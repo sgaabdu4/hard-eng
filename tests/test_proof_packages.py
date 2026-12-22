@@ -1,6 +1,7 @@
 """A regression proof is kept only for lock entries and installs of a closed list (#1634)."""
 
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from typing import cast
 
 import project_files
 import pytest
+import regression_commands
 from conftest import commit
 from gate_config import Gate, Group, listed_names
 from test_plan_order import write
@@ -314,6 +316,11 @@ def test_an_install_that_the_lock_does_not_name_keeps_no_result(
     assert [project.check(), project.check()] == [True, True]
 
 
+def _script(path: Path, text: str) -> None:
+    write(path.parent, path.name, text)
+    path.chmod(0o755)
+
+
 VERSION_FILE = "bin/cache/flutter.version.json"
 OLD, NEW = "a" * 40, "b" * 40
 
@@ -327,6 +334,28 @@ class Sdk:
         self.at(OLD)
         self.version(frameworkVersion="3.50.2", frameworkRevision=OLD)
         self.project()
+        self.name = "dart"
+        for name in ("dart", "flutter"):
+            _script(self.root / "bin" / name, "#!/bin/sh\n")
+            self.starts(name, self.root / "bin" / name)
+
+    def starts(self, name: str, reached: Path) -> None:
+        """The tool of this name on `PATH` is a link to this file."""
+        (self.case.tools / name).unlink(missing_ok=True)
+        (self.case.tools / name).symlink_to(reached)
+
+    def script(self, text: str) -> None:
+        """The tool that the test command names is a script with this text."""
+        (self.case.tools / self.name).unlink()
+        _script(self.case.tools / self.name, text)
+
+    def runs(self, name: str) -> None:
+        self.name = name
+        self.case.command = [name, "test"]
+
+    @property
+    def program(self) -> Path:
+        return self.root / "bin" / self.name
 
     def at(self, head: str) -> None:
         write(self.root, ".git/HEAD", f"{head}\n")
@@ -432,6 +461,184 @@ def test_an_unnamed_flutter_sdk_keeps_no_result(sdk: Sdk, name: str) -> None:
     write(sdk.root, ".git/packed-refs", f"{OLD} refs/heads/stable\n")
     SDK_UNNAMED[name](sdk)
     assert [sdk.case.check(), sdk.case.check()] == [True, True]
+
+
+def _exec(sdk: Sdk, form: str = '{} "$@"', first: str = "#!/bin/sh\n") -> None:
+    sdk.script(f"{first}exec {form.format(sdk.program)}\n")
+
+
+def _first(*folders: str) -> SdkChange:
+    """The gate's own command puts these folders before the rest of `PATH`."""
+
+    def change(sdk: Sdk) -> None:
+        put = ":".join(folder.format(sdk=sdk.root) for folder in folders)
+        sdk.case.command = ["sh", "-c", f"PATH={put}:$PATH {sdk.name} test"]
+
+    return change
+
+
+def _tool_folder(folder: str) -> SdkChange:
+    def change(sdk: Sdk) -> None:
+        (sdk.case.repo / folder).mkdir(parents=True)
+        (sdk.case.repo / folder / sdk.name).symlink_to(sdk.program)
+
+    return change
+
+
+def _two(*steps: SdkChange) -> SdkChange:
+    return lambda sdk: [step(sdk) for step in steps]
+
+
+def _through_link(sdk: Sdk) -> None:
+    (sdk.root.parent / "stable").symlink_to(sdk.root)
+    stable = sdk.root.parent / "stable/bin" / sdk.name
+    sdk.script(f'#!/bin/sh\nexec {stable} "$@"\n')
+
+
+def _record_through_link(sdk: Sdk) -> None:
+    (sdk.root.parent / "stable").symlink_to(sdk.root)
+    sdk.project(place=(sdk.root.parent / "stable").as_uri())
+
+
+def _link_to_link(sdk: Sdk) -> None:
+    middle = sdk.root.parent / "middle"
+    middle.symlink_to(sdk.program)
+    sdk.starts(sdk.name, middle)
+
+
+def _other_sdk(sdk: Sdk) -> Path:
+    other = sdk.root.parent / "other/bin" / sdk.name
+    _script(other, "#!/bin/sh\n")
+    return other
+
+
+def _linked_script(sdk: Sdk) -> None:
+    _script(sdk.root.parent / "script", f'#!/bin/sh\nexec {sdk.program} "$@"\n')
+    sdk.starts(sdk.name, sdk.root.parent / "script")
+
+
+def _folder(sdk: Sdk) -> None:
+    (sdk.case.tools / sdk.name).unlink()
+    (sdk.case.tools / sdk.name).mkdir()
+    sdk.case.patch.setenv("PATH", f"{sdk.case.tools}{os.pathsep}/usr/bin")
+
+
+def _not_found(sdk: Sdk) -> None:
+    (sdk.case.tools / sdk.name).unlink()
+    sdk.case.patch.setenv("PATH", f"{sdk.case.tools}{os.pathsep}/usr/bin")
+
+
+FIRST = ("#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh", "#!/usr/bin/env bash")
+SAME: dict[str, SdkChange] = {
+    "the SDK's own file": _first("{sdk}/bin"),
+    "a link": lambda _sdk: None,
+    "a link to a link": _link_to_link,
+    "a record that names a link": _record_through_link,
+    **{
+        f"a script, {first or 'no first line'}": partial(_exec, first=first)
+        for first in (*(f"{line}\n" for line in FIRST), "")
+    },
+    "a script with a quoted path": partial(_exec, form='"{}" "$@"'),
+    "a script with empty lines": partial(_exec, first="#!/bin/sh\n\n"),
+    "a script that names a link": _through_link,
+}
+OTHER: dict[str, SdkChange] = {
+    "a file of another SDK": lambda sdk: sdk.starts(sdk.name, _other_sdk(sdk)),
+    "another SDK that the gate puts first": lambda sdk: (
+        _other_sdk(sdk),
+        _first("{sdk}/../other/bin")(sdk),
+    ),
+    "the other tool of the SDK": lambda sdk: sdk.starts(
+        sdk.name, sdk.root / "bin" / {"dart": "flutter", "flutter": "dart"}[sdk.name]
+    ),
+    "a script with one command more": partial(_exec, first="#!/bin/sh\nset -e\n"),
+    "a script with a command after": lambda sdk: sdk.script(
+        f'#!/bin/sh\nexec {sdk.program} "$@"\necho done\n'
+    ),
+    "a script with a comment": partial(_exec, first="#!/bin/sh\n# mine\n"),
+    "a script with another first line": partial(_exec, first="#!/bin/zsh\n"),
+    "a script with no exec": lambda sdk: sdk.script(f'#!/bin/sh\n{sdk.program} "$@"\n'),
+    "a script with a variable": lambda sdk: sdk.script(
+        f'#!/bin/sh\nexec "$SDK/bin/{sdk.name}" "$@"\n'
+    ),
+    "a script with a command in the path": lambda sdk: sdk.script(
+        f'#!/bin/sh\nexec "`x`{sdk.program}" "$@"\n'
+    ),
+    "a script with another root": lambda sdk: sdk.script(
+        f'#!/bin/sh\nexec {_other_sdk(sdk)} "$@"\n'
+    ),
+    "a script with the other tool": lambda sdk: sdk.script(
+        f'#!/bin/sh\nexec {sdk.root}/bin/{"dart" if sdk.name == "flutter" else "flutter"} "$@"\n'
+    ),
+    "a script with an argument": partial(_exec, form='{} --quiet "$@"'),
+    "a script with bare arguments": partial(_exec, form="{} $@"),
+    "a link to a script": _linked_script,
+    "a folder": _folder,
+    "no program": _not_found,
+    "a folder of PATH that is not absolute": lambda sdk: sdk.case.patch.setenv(
+        "PATH", f"tools{os.pathsep}{os.environ['PATH']}"
+    ),
+    "a folder of the checkout that the gate puts first": _two(
+        _tool_folder("app/tool"), _first("$PWD/tool")
+    ),
+}
+STARTED = {
+    f"{tool}, {name}": (tool, change, kept)
+    for tool in ("flutter", "dart")
+    for rows, kept in ((SAME, True), (OTHER, False))
+    for name, change in rows.items()
+}
+
+
+@pytest.mark.parametrize("name", STARTED)
+def test_only_the_sdk_of_the_record_as_the_started_program_keeps_the_result(
+    sdk: Sdk, name: str
+) -> None:
+    tool, change, kept = STARTED[name]
+    sdk.runs(tool)
+    change(sdk)
+    assert [sdk.case.check(), sdk.case.check()] == [True, not kept]
+
+
+@pytest.mark.parametrize("tool", ["flutter", "dart"])
+def test_the_run_starts_the_path_that_the_key_read(
+    sdk: Sdk, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    """The gate's command puts the SDK first on `PATH`; the key and the pre-fix run take the program from the one command builder."""
+    import proof_owner
+
+    sdk.runs(tool)
+    _first("{sdk}/bin")(sdk)
+    root, tree = sdk.case.repo, sdk.case.repo.parent / "tree"
+    write(tree, sdk.case.test, "void main() {}\n")
+    gate = cast(Gate, {"name": "t", "role": "tests", "command": sdk.case.command})
+    group = cast(Group, {"path": "app", "language": "dart", "checks": [gate]})
+    asked = (group, gate, sdk.case.test, "tax", "tax")
+    built = regression_commands.build_run(root, tree, *asked)
+    assert built is not None
+    read: list[str] = []
+    named = proof_owner._program
+
+    def program(command: str) -> list[object]:
+        read.append(command)
+        return named(command)
+
+    monkeypatch.setattr(proof_owner, "_program", program)
+    assert sdk.case.check()
+    assert {built[0][0], *read} == {str(sdk.program)}
+
+
+@pytest.mark.parametrize("tool", ["flutter", "dart"])
+def test_a_program_that_is_not_found_keeps_its_name(sdk: Sdk, tool: str) -> None:
+    sdk.runs(tool)
+    _not_found(sdk)
+    gate = cast(Gate, {"name": "t", "role": "tests", "command": sdk.case.command})
+    group = cast(Group, {"path": "app", "language": "dart", "checks": [gate]})
+    built = regression_commands.build_run(
+        sdk.case.repo, sdk.case.repo, group, gate, sdk.case.test, "tax", "tax"
+    )
+    assert built is not None
+    assert built[0][0] == tool
 
 
 def test_a_check_reads_the_flutter_sdk_once(
