@@ -1,3 +1,4 @@
+mod archives;
 mod fake_host;
 mod scratch;
 mod ws;
@@ -1230,5 +1231,50 @@ fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Err
             answer.err
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_archive_that_is_too_large_doubled_or_damaged_is_refused_as_unreadable()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-archives")?;
+    let checks: Vec<&String> = case
+        .jobs
+        .iter()
+        .filter(|job| host_of(job) == "check")
+        .collect();
+    let job = (*checks.first().ok_or("a job of the check host")?).clone();
+    let written = |name: &str, result: Outcome| {
+        record(name, &case.tree, &case.repo.base, ci_writer(RUN, 1), result).to_json()
+    };
+    let mut good = Vec::new();
+    for name in &checks {
+        good.push((
+            format!("{}/{name}.json", case.tree),
+            written(name, Outcome::Success)?.into_bytes(),
+        ));
+    }
+    let failed = written(&job, Outcome::Failure)?;
+    let mut world = standard(&case)?;
+    world.blobs.insert(1000, archives::at_limit(&good)?);
+    let fake = start(world)?;
+    let answer = ask(&case, &fake, &[])?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    drop(fake);
+    let wanted = format!("record-unreadable: job {job}: ");
+    let mut wrong = Vec::new();
+    for (fact, blob, word) in archives::broken(&good, failed.as_bytes())? {
+        let mut world = standard(&case)?;
+        world.blobs.insert(1000, blob);
+        let fake = start(world)?;
+        let answer = ask(&case, &fake, &[])?;
+        if answer.code != Some(1) || !answer.err.lines().any(|line| line.starts_with(&wanted)) {
+            wrong.push(format!(
+                "{fact} ({word}): {:?} {}{}",
+                answer.code, answer.out, answer.err
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
