@@ -282,6 +282,7 @@ fn each_value_of_a_root_field_gives_the_result_of_the_second_table() -> Fine {
         ("~/x", Refused, Free),
         ("./packages/shared-two", Refused, Free),
         ("workspace:*", Refused, Free),
+        ("workspace:packages/shared", Refused, Every),
         ("packages/shared", Free, Free),
         ("@f/shared", Free, Free),
         ("1.0.0", Free, Free),
@@ -741,7 +742,12 @@ fn a_workspace_path_of_an_override_gives_the_result_of_the_same_file_path() -> F
                 let spaces = json!({"workspaces": ["packages/*", "packages/@f/*", TOP]});
                 for side in [&base, &head] {
                     put(side, &merged(fields.clone(), &spaces), &uses("1.0.0"))?;
-                    for (dir, name) in more {
+                    let folders = [
+                        ("packages", "above"),
+                        ("packages/shared/vendor/v", "v"),
+                        ("vendor/v", "v"),
+                    ];
+                    for (dir, name) in more.into_iter().chain(folders) {
                         let text = json!({"name": name, "version": "1.0.0"}).to_string();
                         write(side, &format!("{dir}/package.json"), &text)?;
                     }
