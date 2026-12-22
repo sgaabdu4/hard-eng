@@ -1953,7 +1953,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 28] = [
+const LINK_ROWS: [(&str, &[&str], bool); 37] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2098,6 +2098,53 @@ const LINK_ROWS: [(&str, &[&str], bool); 28] = [
         "an anchor in other letter case",
         &["<https://example.invalid/2>; ANCHOR=\"/other\"; rel=\"next\""],
         false,
+    ),
+    (
+        "an unclosed quoted value on rel",
+        &["<https://example.invalid/2>; rel=\"next"],
+        false,
+    ),
+    (
+        "an unclosed quoted value on a parameter after rel",
+        &["<https://example.invalid/2>; rel=\"next\"; title=\"unclosed"],
+        false,
+    ),
+    (
+        "an unclosed quoted value on rel that ends in a backslash",
+        &["<https://example.invalid/2>; rel=\"next\\"],
+        false,
+    ),
+    (
+        "an unclosed quoted value after rel that ends in a backslash",
+        &["<https://example.invalid/2>; rel=\"next\"; title=\"unclosed\\"],
+        false,
+    ),
+    (
+        "an earlier link with no parameter",
+        &["<https://example.invalid/1>, <https://example.invalid/2>; rel=\"next\""],
+        true,
+    ),
+    (
+        "an earlier link with only another parameter",
+        &[
+            "<https://example.invalid/1>; title=\"first\", <https://example.invalid/2>; rel=\"next\"",
+        ],
+        true,
+    ),
+    (
+        "an anchor with no value",
+        &["<https://example.invalid/2>; anchor; rel=\"next\""],
+        false,
+    ),
+    (
+        "the word anchor inside a quoted value",
+        &["<https://example.invalid/2>; title=\"anchor\"; rel=\"next\""],
+        true,
+    ),
+    (
+        "the word anchor inside the address",
+        &["<https://example.invalid/anchor=1>; rel=\"next\""],
+        true,
     ),
 ];
 
