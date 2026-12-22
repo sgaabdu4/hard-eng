@@ -385,7 +385,6 @@ enum Stop<'a> {
     NotInHead,
     AtBase(&'a PlainPath),
     Start(usize),
-    NoParent(usize),
     Sources(usize, Vec<&'a PlainPath>),
     NotKnown,
 }
@@ -398,7 +397,7 @@ fn walk<'a>(row: &'a Row, file: &'a PlainPath, commits: usize) -> Walk<'a> {
         match step.commit.parents.as_slice() {
             [only] if only == step.parent => {}
             [] => {
-                stop = Some(Stop::NoParent(at));
+                stop = Some(Stop::Start(at));
                 break;
             }
             _ => {
@@ -450,7 +449,7 @@ fn proved_by_every_reading(row: &Row, stop: &Stop) -> Vec<Fault> {
             let files = files.iter().map(|file| file.0.clone()).collect();
             faults.push(Fault::SourceNotKnown(files));
         }
-        Stop::AtBase(_) | Stop::NoParent(_) | Stop::NotKnown => {}
+        Stop::AtBase(_) | Stop::NotKnown => {}
     }
     faults.extend(proved_by_every_begin(row, stop));
     faults.sort();
@@ -484,9 +483,7 @@ fn proved_by_every_begin(row: &Row, stop: &Stop) -> Option<Fault> {
 fn proved_by_begin(row: &Row, stop: &Stop) -> Option<Fault> {
     match stop {
         Stop::AtBase(file) => (!is_unchanged(row, file)).then_some(Fault::TestNotNew),
-        Stop::Start(at) | Stop::NoParent(at) => {
-            (!is_fixed_after(row, *at)).then_some(Fault::NoFixAfterStart)
-        }
+        Stop::Start(at) => (!is_fixed_after(row, *at)).then_some(Fault::NoFixAfterStart),
         Stop::NotInHead | Stop::NotKnown | Stop::Sources(..) => None,
     }
 }
