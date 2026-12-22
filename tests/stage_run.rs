@@ -924,6 +924,43 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "jobs: not read".into(),
         ],
     );
+
+    let mut world = whole.clone();
+    world.artifacts = Some(json!({"total_count": 2, "artifacts": [
+        {"id": 11, "name": "records-check-1", "expired": false,
+         "workflow_run": {"id": 200, "head_sha": head}},
+        {"id": 14, "name": "records-check-1", "expired": false,
+         "workflow_run": {"id": 200, "head_sha": head}}
+    ]}));
+    let (lines, targets) = reported(&repo, world, &push, None)?;
+    check(
+        "two archives with one name",
+        lines,
+        vec![
+            "stage: base-push".into(),
+            "pushed commits: 1, the first parent below them is before: yes".into(),
+            format!("pushed tree: {}", repo.tree),
+            "requests of the pushed commit: 1".into(),
+            format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+            format!("candidate: {head}"),
+            "compare of before and the request head: status ahead, merge base is before: yes".into(),
+            "runs of the request head: 1".into(),
+            "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
+            "jobs of run 200 attempt 1: 0".into(),
+            "archives of run 200: 2".into(),
+            "archive check attempt 1: not read, named twice".into(),
+            "archive check attempt 1: not read, named twice".into(),
+            "jobs: not read".into(),
+        ],
+    );
+    check(
+        "two archives with one name: no download",
+        targets
+            .into_iter()
+            .filter(|target| target.ends_with("/zip") || target.starts_with("/blob/"))
+            .collect(),
+        Vec::new(),
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
@@ -1531,6 +1568,22 @@ fn a_reply_is_fetched_once_and_a_limit_stops_every_later_call() -> Result<(), Bo
     assert!(host.artifacts(REPO, 4).is_err());
     assert_eq!(host.stopped(), Some(Stop::Calls));
     assert_eq!(fake.targets().len(), 3);
+
+    let dir = scratch::scratch("stage-run-deadline")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_millis(300), 10, 1000))
+        .keeping(dir.clone());
+    assert!(host.artifacts(REPO, 6).is_err());
+    assert_eq!(host.stopped(), None);
+    std::thread::sleep(Duration::from_millis(400));
+    let before = fake.targets().len();
+    assert!(host.artifacts(REPO, 7).is_err());
+    assert_eq!(host.stopped(), Some(Stop::Time));
+    assert_eq!(fake.targets().len(), before);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("index.tsv"))?,
+        "0001\t/repos/owner/name/actions/runs/6/artifacts?per_page=100\t200\tnext no\t0001.body\n"
+    );
 
     let dir = scratch::scratch("stage-run-byte-cap")?.join("keep");
     let host = Host::new(fake.address(), true, TOKEN.into())
