@@ -2297,6 +2297,19 @@ fn a_change_in_a_file_that_a_settings_file_inherits_from_changes_the_identity_of
         r#"{ "extends": "@fixture/base-config/tsconfig.json", "include": ["src"] }"#,
     )?;
     repo.append("packages/app-two/src/words.ts", TWICE)?;
+    let out = repo.run("check")?;
+    let refused = "packages/app-two/tsconfig.json extends @fixture/base-config/tsconfig.json: cannot resolve settings base @fixture/base-config/tsconfig.json: a package path is not followed). Name the settings file by a relative path.";
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(said.contains(refused), "{said}");
+    assert_eq!(
+        repo.records(&["js-types"])?["js-types"].result,
+        Outcome::Failure
+    );
+    fs::remove_dir_all(&repo.records)?;
+    fs::write(
+        package.join("tsconfig.json"),
+        r#"{ "extends": "./node_modules/@fixture/base-config/tsconfig.json", "include": ["src"] }"#,
+    )?;
     let before = js_types_inputs(&repo)?;
     fs::write(
         shared.join("tsconfig.json"),
