@@ -1471,6 +1471,30 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Prior(|_| {}),
         },
         FactRow {
+            fact: "the archive holds a JSON file that is not a record beside the record",
+            edit: |w, c| {
+                let record = written_record(
+                    LINT,
+                    Class::Tree,
+                    c,
+                    &facts_of(Earlier::Passed),
+                    Outcome::Success,
+                )?;
+                w.blobs.insert(
+                    CHECK_ARCHIVE,
+                    zip_of(&[
+                        (
+                            "records/js-lint.json".into(),
+                            record.to_json()?.into_bytes(),
+                        ),
+                        ("records/js-lint.evidence.json".into(), b"{}".to_vec()),
+                    ])?,
+                );
+                Ok(())
+            },
+            then: Then::Prior(|_| {}),
+        },
+        FactRow {
             fact: "the record holds fewer paths than the request changed",
             edit: |w, c| {
                 let mut record = written_record(
@@ -1643,13 +1667,14 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 20);
     assert_eq!(
         covered,
         vec![
             "an older run of the commit came first in the list",
             "the run passed on its second attempt",
-            "the archive holds a report beside the record"
+            "the archive holds a report beside the record",
+            "the archive holds a JSON file that is not a record beside the record"
         ]
     );
     assert!(wrong.is_empty(), "{wrong:#?}");
