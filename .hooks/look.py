@@ -625,50 +625,6 @@ def record_path(root: Path, head: str, hashes: list[str]) -> Path:
     return store(root, f"{head}-{key}", STORE).with_suffix(".json")
 
 
-def kept_verdict(
-    root: Path, head: str, digests: list[str], keys: list[str], old: set[str]
-) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`)."""
-    path = record_path(root, head, digests)
-    try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(record, dict) or record.get("outcome") not in VERDICT_OUTCOMES:
-        return None
-    entries = record.get("images")
-    if not isinstance(entries, list) or any(
-        not isinstance(item, dict)
-        or (item.get("skipped") and item.get("sha256") in old)
-        for item in entries
-    ):
-        return None
-    saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
-    return record if saved == sorted(zip(digests, keys, strict=True)) else None
-
-
-def held_from(
-    root: Path,
-    head: str,
-    point: str,
-    kept: dict[str, object] | None,
-    wanted: dict[str, str],
-) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; the other records hold back what `covering_record` covers once each is cut to the images with a counted pass."""
-    from look_passes import held_back
-    from look_records import covering_record
-
-    if kept:
-        return kept, held_back(root, head, point, kept, set(wanted))
-    found = covering_record(
-        root,
-        head,
-        wanted,
-        lambda record, covered: held_back(root, head, point, record, covered),
-    )
-    return found if found else ({}, set())
-
-
 def rerun_refusal(
     root: Path, head: str, digests: list[str], kept: dict[str, object]
 ) -> int:
@@ -781,21 +737,19 @@ def head_and_tree(root: Path) -> list[str]:
     return [head, tree]
 
 
-def sent_line(sent: int, digests: list[str], covered: set[str]) -> str:
-    """How many pictures of the run the reviewer gets, an earlier read holds back and code refused; the three counts add up to the pictures of the run."""
-    held = sum(digest in covered for digest in digests)
-    refused = len(digests) - sent - held
-    return (
-        f"Hard Eng: look: sent {sent} of {len(digests)} pictures to the reviewer; held back {held}"
-        + (f"; {refused} not sent because of measured findings" if refused else "")
-    )
-
-
 @keeping("records", "run")
 def look_command(root: Path, argv: list[str]) -> int:
-    from look_passes import announce_carry, base_point, branch_point, with_passes
-    from look_records import (
+    from look_passes import (
+        announce_carry,
+        base_point,
+        branch_point,
         combined,
+        held_from,
+        kept_verdict,
+        sent_line,
+        with_passes,
+    )
+    from look_records import (
         lacks_record,
         stale_problem,
         with_owner_lines,
