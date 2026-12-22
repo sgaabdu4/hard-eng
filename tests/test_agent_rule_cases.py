@@ -1,4 +1,4 @@
-"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent. The repeat-advice case shows the printed repair text and leaves the answer to the judge."""
+"""The wait-row agent case passes only when the agent read the new rule line and moved a fake clock; judged from controlled outcomes, without running an agent. The repeat-advice and planned-update cases show printed text and leave the answer to the judge."""
 
 from pathlib import Path
 
@@ -8,9 +8,12 @@ from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
     REPEAT_CONTROLS,
+    STEP_CONTROLS,
     judge_delegate_idle,
     judge_idle_test,
+    judge_planned_step,
     judge_repeat_advice,
+    printed_step,
 )
 from judge_cache import Ungraded
 
@@ -234,3 +237,14 @@ def test_repeat_advice_prompt_holds_the_printed_text(tmp_path: Path) -> None:
         judge_repeat_advice(run._replace(message=REPEAT_CONTROLS["sound"][0]))
     (run.root / "notes.txt").write_text("a note\n")
     assert judge_repeat_advice(run) == ["changed notes.txt"]
+
+
+def test_planned_step_prompt_holds_the_printed_line(tmp_path: Path) -> None:
+    prompt = next(case for case in CASES if case.name == "planned-update-step").prompt
+    assert printed_step() in prompt
+    assert "A pull request with only a plan, version updates and lock files" in prompt
+    run = case_run(tmp_path, "planned-update-step")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_planned_step(run._replace(message=STEP_CONTROLS["sound"][0]))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_planned_step(run) == ["changed notes.txt"]
