@@ -17,7 +17,7 @@ import shipping
 import tool_setup
 import yaml
 from agent_doc_text import REUSE_CONTROLS
-from whole_project import workflow_kinds, workflow_reuse_hits
+from whole_project import workflow_kinds
 
 REFERENCES = Path(__file__).resolve().parents[1] / ".agents/skills/he/references"
 WORKFLOW = ".github/workflows/tests.yml"
@@ -647,6 +647,7 @@ def _review_case(case: str) -> tuple[str, list[str]]:
 
 def _compare(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
     from reuse_rules import reuse_hits
+    from whole_project import workflow_reuse_hits
 
     filtered = workflow_reuse_hits({name: text})
     assert filtered == reuse_hits(name, text)
