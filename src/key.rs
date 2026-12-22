@@ -5,13 +5,11 @@ use crate::bunfig;
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::jsonc;
 use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::tsc;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 pub(crate) use disk::Disk;
-use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -58,7 +56,9 @@ pub(crate) enum Repair {
     Changed,
     ProjectFile,
     Json,
+    Relative,
     Extends,
+    Circle,
     Chain,
     Graph,
     Text,
@@ -415,7 +415,8 @@ fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>
             let relative = join(dir, name);
             if fs::symlink_metadata(root.join(&relative)).is_ok() {
                 if name == "tsconfig.json" || name == "jsconfig.json" {
-                    chase(root, &relative, &mut BTreeSet::new(), &mut wanted)?;
+                    let chain = tsc::chain(root, &relative, ends_in_a_file)?;
+                    wanted.extend(chain.into_iter().map(|(file, _)| file));
                 }
                 wanted.insert(relative);
             }
@@ -501,49 +502,6 @@ fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
                 })
         })
         .collect()
-}
-
-fn chase(
-    root: &Path,
-    relative: &str,
-    seen: &mut BTreeSet<String>,
-    found: &mut BTreeSet<String>,
-) -> Result<(), Unnamed> {
-    if !tsc::is_next(seen, relative).map_err(|why| Repair::Chain.refuse(why))? {
-        return Ok(());
-    }
-    let bytes = read_setting(root, relative).ok_or_else(|| {
-        Repair::ProjectFile.refuse(format!("{relative} is not a regular project file"))
-    })?;
-    let value = String::from_utf8(bytes)
-        .ok()
-        .and_then(|text| jsonc::parse(&text))
-        .ok_or_else(|| Repair::Json.refuse(format!("{relative} is not valid JSON")))?;
-    let extends = value.get("extends");
-    if extends.is_some() && !git::is_project_file(root, relative) {
-        return Err(Repair::ProjectFile.refuse(format!(
-            "{relative} is a link, or lies behind a link, and has an extends value"
-        )));
-    }
-    let names = match extends {
-        None => return Ok(()),
-        Some(Value::Array(many)) => many.iter().map(Value::as_str).collect(),
-        Some(one) => one.as_str().map(|one| vec![one]),
-    };
-    let items: Vec<&str> = names.ok_or_else(|| {
-        Repair::Extends.refuse(format!(
-            "{relative} has an extends value that is not text: {}",
-            value["extends"]
-        ))
-    })?;
-    for item in items {
-        let target = tsc::base_file(root, relative, item).map_err(|why| {
-            Repair::ProjectFile.refuse(format!("{relative} extends {item}: {why}"))
-        })?;
-        found.insert(target.clone());
-        chase(root, &target, seen, found)?;
-    }
-    Ok(())
 }
 
 pub(crate) fn installed(root: &Path, top: &Path) -> bool {
