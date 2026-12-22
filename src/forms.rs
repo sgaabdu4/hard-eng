@@ -44,7 +44,7 @@ fn has_no_edge_space(text: &str) -> bool {
 
 /// The id of a commit or a tree.
 pub fn is_object_id(text: &str) -> bool {
-    matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    matches!(text.len(), 40 | 64) && is_hex(text)
 }
 
 /// The name of a branch, a member, a join, a rule, a row or a job of a batch.
@@ -56,12 +56,23 @@ pub fn is_name(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || NAME_MARKS.contains(c))
 }
 
-pub fn is_digest(_: &str) -> bool {
-    false
+pub fn is_digest(text: &str) -> bool {
+    text.len() == 64 && is_hex(text)
 }
 
-pub fn is_job_or_provider_name(_: &str) -> bool {
-    false
+fn is_hex(text: &str) -> bool {
+    text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// A job or a provider of the blocked record: words of small letters and digits, joined by one hyphen.
+pub fn is_job_or_provider_name(text: &str) -> bool {
+    let is_word = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    text.len() <= 64 && text.split('-').all(is_word)
 }
 
 pub fn is_test_name(text: &str) -> bool {
