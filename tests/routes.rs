@@ -384,6 +384,24 @@ fn catalog_places() -> Vec<Row> {
         ),
         ("catalog as default", top(), "catalog:default", User),
         (
+            "catalogs with an empty name, as default",
+            json!({"catalogs": {"": entry()}}),
+            "catalog:default",
+            User,
+        ),
+        (
+            "two tables, the first leaves the project",
+            json!({"catalog": {"alias": "../../far"}, "catalogs": {"default": old()}}),
+            "catalog:",
+            Refused,
+        ),
+        (
+            "two tables, the first names no package",
+            json!({"catalog": {"alias": "workspace:*"}, "catalogs": {"default": entry()}}),
+            "catalog:default",
+            Refused,
+        ),
+        (
             "catalog and catalogs.default",
             json!({"catalog": {"left": "1.0.0"}, "catalogs": {"default": entry()}}),
             "catalog:",
@@ -491,6 +509,7 @@ fn override_keys(field: &str) -> Vec<Row> {
         "@f/shared@>0",
         "@f/shared@npm:x",
         "extname@1.0.0>@f/shared@^1.0.0",
+        "my-@f/shared>@f/shared",
     ] {
         add(key, json!({"root": {field: {key: "workspace:*"}}}), Every);
     }
@@ -564,6 +583,8 @@ fn override_keys(field: &str) -> Vec<Row> {
         let root = json!({field: {key: "catalog:"}, "catalog": {"alias": ALIAS}});
         add(&format!("{key} catalog:"), json!({"root": root}), Every);
     }
+    let empty = json!({field: {"alias": "catalog:default"}, "catalogs": {"": {"alias": ALIAS}}});
+    add("catalog:default", json!({"root": empty}), Every);
     let named = json!({field: {"alias": " catalog:x"}, "catalogs": {"x": {"alias": ALIAS}}});
     add("catalog:x", json!({"root": named}), Every);
     let other = json!({field: {"alias": "catalog:"}, "catalog": {"left": ALIAS}});
@@ -586,6 +607,24 @@ fn each_place_and_key_of_a_root_field_gives_the_result_of_the_third_table() -> F
     ] {
         let root = json!({"overrides": {"alias": first}, "resolutions": {"alias": second}});
         rows.push(row(name, root, uses("1.0.0"), Every));
+    }
+    for field in ["overrides", "resolutions"] {
+        for key in [
+            "plain-two>plain",
+            "plain-two/plain",
+            "plain-two>plain@0.5.0",
+            "@plain/ext>plain",
+        ] {
+            rows.push(Row {
+                target: PLAIN,
+                ..row(
+                    format!("{field} {key}"),
+                    json!({field: {key: "workspace:*"}}),
+                    uses("1.0.0"),
+                    Every,
+                )
+            });
+        }
     }
     let pnpm = json!({"pnpm": {"overrides": {"alias": ALIAS}}});
     rows.push(row("pnpm.overrides", pnpm, uses("1.0.0"), Free));
