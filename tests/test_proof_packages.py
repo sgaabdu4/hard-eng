@@ -439,6 +439,20 @@ def test_a_linked_folder_of_installed_packages_keeps_no_result(
     assert [project.check(), project.check()] == [True, not kept]
 
 
+@pytest.mark.parametrize("language", LOCKS)
+def test_a_checkout_behind_a_link_keeps_the_result(
+    case: Callable[[str], Case], language: str
+) -> None:
+    project = case(language)
+    linked = project.repo.parent / "way"
+    linked.symlink_to(project.repo)
+    project.repo = linked
+    assert [project.check(), project.check()] == [True, False]
+    if language == "python":
+        _moved(VENV, "../other/.venv")(project)
+        assert [project.check(), project.check()] == [True, True]
+
+
 def _script(path: Path, text: str) -> None:
     write(path.parent, path.name, text)
     path.chmod(0o755)

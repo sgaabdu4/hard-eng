@@ -149,6 +149,35 @@ def _member(path: str) -> Change:
     return lambda case: _lock(case, *MEMBERS, path)
 
 
+def _project(case: Case) -> None:
+    """A second Bun project below the root, with its own lock and one workspace."""
+    packages = {"part": ["part@workspace:part"]}
+    spaces = {"": {"name": "site"}, "part": {"name": "part"}}
+    text = {"lockfileVersion": 2, "workspaces": spaces, "packages": packages}
+    write(case.repo, "site/bun.lock", json.dumps(text))
+    for folder in ("site", "site/part"):
+        write(case.repo, f"{folder}/package.json", "{}")
+    commit(case.repo, "site")
+    _folder("site/part", "dep", case)
+    _folder("site", "dep", case)
+
+
+def _apart(entries: bool) -> Change:
+    """The lock stands in the gate's folder and names a package next to it, below a folder that no lock names."""
+
+    def change(case: Case) -> None:
+        (case.repo / "bun.lock").unlink()
+        shutil.rmtree(case.repo / "node_modules")
+        packages = {"shared": ["shared@workspace:../libs/shared"]}
+        text = {"workspaces": {"": {"name": "app"}}, "packages": packages}
+        write(case.repo, "app/bun.lock", json.dumps(text))
+        case.folder = "app"
+        if entries:
+            _folder("libs", "dep", case)
+
+    return change
+
+
 def _commit(case: Case) -> None:
     commit(case.repo, "more")
 
@@ -207,6 +236,25 @@ NEAR: dict[str, tuple[Change, bool]] = {
             ("a folder of the root", "tools/lib"),
         )
     },
+    "a second project with its own lock": (_project, True),
+    "a second project with a link to outside": (
+        _then(_project, _link("site/node_modules/ext", "../outside")),
+        False,
+    ),
+    "a second project with packages below it": (
+        _then(_project, _made("site/lib/node_modules/dep")),
+        False,
+    ),
+    "a second project with a binary lock": (
+        _then(_project, lambda case: write(case.repo, "site/bun.lockb", "x")),
+        False,
+    ),
+    "a linked folder below the root with no target": (
+        _then(_made("tools/lib"), _link("tools/lib/node_modules", "../nothing")),
+        False,
+    ),
+    "a package next to the lock": (_apart(False), True),
+    "a package next to the lock, below other packages": (_apart(True), False),
     "a link to a folder of a member": (
         _link("app/node_modules/dep", "libs/shared/lib"),
         True,
@@ -278,16 +326,31 @@ def test_a_near_form_of_an_install_keeps_the_result_only_when_the_key_names_it(
     assert [case.check(), case.check()] == [True, not kept]
 
 
-@pytest.mark.parametrize("place", ["app", "libs/shared"])
+@pytest.mark.parametrize("place", ["app", "libs/shared", "site"])
 @pytest.mark.parametrize("at", GATES)
-def test_an_install_in_each_workspace_runs_the_proof_again(
+def test_an_install_in_each_workspace_and_project_runs_the_proof_again(
     case: Case, at: str, place: str
 ) -> None:
     case.folder = GATES[at]
+    if place == "site":
+        _project(case)
+        shutil.rmtree(case.repo / "site/node_modules")
     _folder(place, "dep", case)
     assert [case.check(), case.check()] == [True, False]
     os.utime(case.repo / place / "node_modules/dep", (1, 1))
     assert [case.check(), case.check()] == [True, False]
+
+
+def test_a_package_that_moves_to_another_workspace_runs_the_proof_again(
+    case: Case,
+) -> None:
+    _folder("app", "dep", case)
+    (case.repo / "libs/shared/node_modules").mkdir()
+    assert [case.check(), case.check()] == [True, False]
+    (case.repo / "app/node_modules/dep").rename(
+        case.repo / "libs/shared/node_modules/dep"
+    )
+    assert case.check()
 
 
 @pytest.mark.parametrize("place", ["app", "libs/shared"])
