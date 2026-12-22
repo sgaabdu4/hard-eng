@@ -640,3 +640,20 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             .collect(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Reading, Verdict};
+
+    #[test]
+    fn a_reading_with_no_row_and_no_fault_is_blocked() {
+        let reading = Reading {
+            outcome: None,
+            scope: None,
+            undo: None,
+            faults: Vec::new(),
+            rows: Vec::new(),
+        };
+        assert_eq!(reading.verdict(), Verdict::Blocked);
+    }
+}
