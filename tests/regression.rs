@@ -175,10 +175,7 @@ fn a_test_of_the_same_name_that_stays_in_another_file_is_no_source() {
 fn a_branch_with_no_commit_gets_a_result_from_the_base() {
     let never = Fault::FixNeverChanged(texts(&[FIX]));
     let mut held = row(FIRST, &[FIRST], &[]);
-    assert_eq!(
-        choose(&held),
-        Choice::Faulty(vec![never.clone(), Fault::TestNotNew])
-    );
+    assert_eq!(choose(&held), Choice::Faulty(vec![Fault::TestNotNew]));
     held.base_row = base_row(FIRST);
     assert_eq!(choose(&held), Choice::Settled);
     assert_eq!(
@@ -230,10 +227,7 @@ fn a_changed_base_row_does_not_settle_an_old_test() {
     function_name.fixes = set(&["add_total"]);
     assert_eq!(
         choose(&function_name),
-        Choice::Faulty(vec![
-            Fault::FixNeverChanged(texts(&["add_total"])),
-            Fault::TestNotNew,
-        ])
+        Choice::Faulty(vec![Fault::TestNotNew])
     );
     let mut other_name = other_path.clone();
     other_name.base_row = other_name.base_row.map(|mut row| {
@@ -508,6 +502,89 @@ fn a_base_test_that_moves_before_a_join_is_not_new() {
         Choice::Faulty(vec![
             Fault::TestNotNew,
             Fault::SourceNotKnown(texts(&[OTHER, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn a_past_that_may_be_settled_does_not_owe_a_change_of_the_fix_path() {
+    let old_fix = "src/old.rs";
+    let settled = |mut row: Facts| {
+        row.fixes = set(&[old_fix]);
+        row.base_row = base_row(FIRST).map(|old| BaseRowFacts {
+            fixes: set(&[old_fix]),
+            ..old
+        });
+        row
+    };
+    let every = settled(row(
+        JOINED,
+        &[FIRST],
+        &[
+            (&[FIRST, SECOND, OTHER], &[SECOND, OTHER]),
+            (&[SECOND, OTHER, JOINED], &[JOINED]),
+        ],
+    ));
+    assert_eq!(
+        choose(&every),
+        Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[OTHER, SECOND]))])
+    );
+    let one = settled(row(
+        JOINED,
+        &[FIRST, SECOND],
+        &[(&[FIRST, SECOND, JOINED], &[JOINED])],
+    ));
+    assert_eq!(
+        choose(&one),
+        Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[FIRST, SECOND]))])
+    );
+    let mut merged = settled(row(FIRST, &[FIRST], &[(&["README.md"], &[FIRST])]));
+    merged.commits[0].parents.push(SIDE.into());
+    assert_eq!(
+        choose(&merged),
+        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
+    );
+    merged.commits[0].parents = texts(&[SIDE]);
+    assert_eq!(
+        choose(&merged),
+        Choice::Faulty(vec![Fault::OtherParent(vec![id(1)])])
+    );
+}
+
+#[test]
+fn only_a_start_on_the_branch_owes_a_change_of_the_fix_path() {
+    let never = Fault::FixNeverChanged(texts(&[FIX]));
+    let made: (&[&str], &[&str]) = (&[FIRST], &[FIRST]);
+    assert_eq!(
+        choose(&row(FIRST, &[], &[made])),
+        Choice::Faulty(vec![never, Fault::NoFixAfterStart])
+    );
+    assert_eq!(
+        choose(&row(FIRST, &[FIRST], &[made])),
+        Choice::Faulty(vec![Fault::TestNotNew])
+    );
+    let mut cut_off = row(FIRST, &[], &[made]);
+    cut_off.commits[0].parents.clear();
+    assert_eq!(
+        choose(&cut_off),
+        Choice::Faulty(vec![
+            Fault::NoFixAfterStart,
+            Fault::NotOneParent(vec![id(1)]),
+        ])
+    );
+    let joined = row(
+        JOINED,
+        &[],
+        &[
+            (&[FIRST, SECOND], &[FIRST, SECOND]),
+            (&[FIRST, SECOND, JOINED], &[JOINED]),
+        ],
+    );
+    assert_eq!(
+        choose(&joined),
+        Choice::Faulty(vec![
+            Fault::NoFixAfterStart,
+            Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
         ])
     );
 }
@@ -967,6 +1044,7 @@ struct Story {
 enum Fate<'a> {
     AtBase,
     Made(usize),
+    CutOff(usize),
     Joined(&'a [Life]),
     NotKnown,
 }
@@ -1098,7 +1176,7 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
         .filter(|(at, _)| *at <= newest)
         .max_by_key(|(at, _)| *at);
     match bad {
-        Some((at, Link::NoParent)) if *at >= life.made => Fate::Made(*at),
+        Some((at, Link::NoParent)) if *at >= life.made => Fate::CutOff(*at),
         Some((at, _)) if *at >= life.made => Fate::NotKnown,
         _ if !life.joined_from.is_empty() => Fate::Joined(&life.joined_from),
         _ if life.made == 0 => Fate::AtBase,
@@ -1109,7 +1187,12 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
 fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
     let fixed: &[(usize, &str)] = if plant.no_fix_path { &[] } else { &story.fixed };
     let fix_after = |made: usize| fixed.iter().map(|(at, _)| *at).find(|at| *at > made);
-    let mut faults = Vec::new();
+    let mut never = BTreeSet::new();
+    if !plant.no_fix_path {
+        never.clone_from(&story.row.fixes);
+        never.retain(|path| !fixed.iter().any(|(_, fix)| fix == path));
+    }
+    let mut faults = BTreeSet::new();
     let mut answer = None;
     let last = story.row.commits.len();
     match story
@@ -1117,20 +1200,32 @@ fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
         .as_ref()
         .map(|life| (life, fate(life, plant, last)))
     {
-        None => faults.push(Fault::TestNotInHead),
+        None => {
+            faults.insert(Fault::TestNotInHead);
+            faults.extend(never_changed(never));
+        }
         Some((_, Fate::NotKnown)) => {}
         Some((_, Fate::AtBase)) if old == Old::SameRow => answer = Some(Choice::Settled),
-        Some((_, Fate::AtBase)) => faults.push(Fault::TestNotNew),
-        Some((life, Fate::Made(made))) => match fix_after(made) {
-            Some(at) => {
+        Some((_, Fate::AtBase)) => {
+            faults.insert(Fault::TestNotNew);
+        }
+        Some((_, Fate::CutOff(at))) => {
+            faults.extend(fix_after(at).is_none().then_some(Fault::NoFixAfterStart));
+        }
+        Some((_, Fate::Made(made))) if fix_after(made).is_none() => {
+            faults.insert(Fault::NoFixAfterStart);
+            faults.extend(never_changed(never));
+        }
+        Some((life, Fate::Made(made))) => {
+            faults.extend(never_changed(never));
+            if let Some(at) = fix_after(made) {
                 answer = Some(replay(
                     at - 1,
                     &life.file_at[&(at - 1)],
                     &life.file_at[&last],
-                ))
+                ));
             }
-            None => faults.push(Fault::NoFixAfterStart),
-        },
+        }
         Some((life, Fate::Joined(sources))) => {
             let parent = life.made - 1;
             let mut files: Vec<String> = sources
@@ -1139,11 +1234,11 @@ fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
                 .collect();
             files.sort();
             faults.extend(proved_by_every_reading(row, &readings(row)));
-            faults.push(Fault::SourceNotKnown(files));
+            faults.insert(Fault::SourceNotKnown(files));
         }
     }
     if plant.no_fix_path {
-        faults.push(Fault::NoFixPath);
+        faults.insert(Fault::NoFixPath);
     }
     let linked = |other: bool| -> Vec<String> {
         (1..=last)
@@ -1158,24 +1253,19 @@ fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
     };
     let (not_one, other) = (linked(false), linked(true));
     if !not_one.is_empty() {
-        faults.push(Fault::NotOneParent(not_one));
+        faults.insert(Fault::NotOneParent(not_one));
     }
     if !other.is_empty() {
-        faults.push(Fault::OtherParent(other));
+        faults.insert(Fault::OtherParent(other));
     }
-    if faults.is_empty() && answer == Some(Choice::Settled) {
-        return Choice::Settled;
-    }
-    let mut never = story.row.fixes.clone();
-    never.retain(|path| !plant.no_fix_path && !fixed.iter().any(|(_, fix)| fix == path));
-    if !never.is_empty() {
-        faults.push(Fault::FixNeverChanged(never.into_iter().collect()));
-    }
-    faults.sort();
     match answer {
         Some(answer) if faults.is_empty() => answer,
-        _ => Choice::Faulty(faults),
+        _ => Choice::Faulty(faults.into_iter().collect()),
     }
+}
+
+fn never_changed(paths: BTreeSet<String>) -> Option<Fault> {
+    (!paths.is_empty()).then(|| Fault::FixNeverChanged(paths.into_iter().collect()))
 }
 
 fn histories(longest: usize) -> Vec<Vec<Act>> {
@@ -1259,14 +1349,17 @@ fn words(choice: &Choice) -> Vec<&'static str> {
 enum Origin {
     Base,
     Commit(usize),
+    NoParent(usize),
     Hidden,
 }
 
-/// One possible past of the test: where it begins, and its file at each commit from there (0 is the base).
+/// One possible past of the test: where it begins, its file at each commit from there (0 is the base),
+/// and the files that ended together at the last join that it goes through.
 #[derive(Clone)]
 struct Reading<'a> {
     origin: Origin,
     files: BTreeMap<usize, &'a String>,
+    joined: Vec<&'a String>,
 }
 
 /// Every past that ends in the file of the row, listed forward from the base with no result used twice.
@@ -1274,6 +1367,7 @@ fn readings(row: &Facts) -> Vec<Reading<'_>> {
     let begin = |origin, at, file| Reading {
         origin,
         files: BTreeMap::from([(at, file)]),
+        joined: Vec::new(),
     };
     let mut open: Vec<Reading> = Vec::new();
     for file in &row.base.holders {
@@ -1283,26 +1377,30 @@ fn readings(row: &Facts) -> Vec<Reading<'_>> {
     for (at, commit) in (1..).zip(&row.commits) {
         let mut next = Vec::new();
         if commit.parents.len() == 1 && commit.parents[0] == *parent {
+            let ended: Vec<&String> = before.difference(&commit.holders).collect();
             for reading in &open {
                 for file in &commit.holders {
                     let was = reading.files[&(at - 1)];
                     let stays = file == was;
-                    let moves = !commit.holders.contains(was) && !before.contains(file);
+                    let moves = ended.contains(&was) && !before.contains(file);
                     if stays || moves {
                         let mut longer = reading.clone();
                         longer.files.insert(at, file);
+                        if moves && ended.len() > 1 {
+                            longer.joined.clone_from(&ended);
+                        }
                         next.push(longer);
                     }
                 }
             }
-            if before.is_subset(&commit.holders) {
+            if ended.is_empty() {
                 for file in commit.holders.difference(before) {
                     next.push(begin(Origin::Commit(at), at, file));
                 }
             }
         } else {
             let origin = if commit.parents.is_empty() {
-                Origin::Commit(at)
+                Origin::NoParent(at)
             } else {
                 Origin::Hidden
             };
@@ -1325,52 +1423,8 @@ fn fix_after(row: &Facts, start: usize) -> Option<usize> {
         .find(|at| *at > start)
 }
 
-fn proved_by(row: &Facts, reading: &Reading) -> BTreeSet<Fault> {
-    let fault = match reading.origin {
-        Origin::Base => {
-            let same = BaseRowFacts {
-                test: TestFacts {
-                    file: reading.files[&0].clone(),
-                    name: row.test.name.clone(),
-                },
-                fixes: row.fixes.clone(),
-            };
-            (row.base_row != Some(same)).then_some(Fault::TestNotNew)
-        }
-        Origin::Commit(at) => fix_after(row, at)
-            .is_none()
-            .then_some(Fault::NoFixAfterStart),
-        Origin::Hidden => None,
-    };
-    fault.into_iter().collect()
-}
-
-fn proved_by_every_reading(row: &Facts, readings: &[Reading]) -> BTreeSet<Fault> {
-    readings
-        .iter()
-        .map(|reading| proved_by(row, reading))
-        .reduce(|all, one| &all & &one)
-        .unwrap_or_default()
-}
-
-fn from_every_reading(row: &Facts) -> Choice {
-    let readings = readings(row);
-    let mut faults = proved_by_every_reading(row, &readings);
-    if readings.is_empty() {
-        faults.insert(Fault::TestNotInHead);
-    }
-    let sources = (0..row.commits.len())
-        .rev()
-        .map(|at| -> BTreeSet<&String> {
-            readings
-                .iter()
-                .filter_map(|reading| reading.files.get(&at).copied())
-                .collect()
-        })
-        .find(|files| files.len() > 1);
-    if let Some(files) = sources {
-        faults.insert(Fault::SourceNotKnown(files.into_iter().cloned().collect()));
-    }
+/// The faults of the branch that hold for every past.
+fn of_the_branch(row: &Facts) -> BTreeSet<Fault> {
     let (mut not_one, mut other) = (Vec::new(), Vec::new());
     let mut parent = &row.base.id;
     for commit in &row.commits {
@@ -1381,6 +1435,7 @@ fn from_every_reading(row: &Facts) -> Choice {
         }
         parent = &commit.id;
     }
+    let mut faults = BTreeSet::new();
     if !not_one.is_empty() {
         faults.insert(Fault::NotOneParent(not_one));
     }
@@ -1390,30 +1445,86 @@ fn from_every_reading(row: &Facts) -> Choice {
     if row.fixes.is_empty() {
         faults.insert(Fault::NoFixPath);
     }
-    if let ([reading], true) = (readings.as_slice(), faults.is_empty())
-        && reading.origin == Origin::Base
-    {
-        return Choice::Settled;
+    faults
+}
+
+fn owed_changes(row: &Facts) -> Option<Fault> {
+    let mut owed = Vec::new();
+    for path in &row.fixes {
+        if row
+            .commits
+            .iter()
+            .all(|commit| !commit.changes.contains(path))
+        {
+            owed.push(path.clone());
+        }
     }
-    let mut never = row.fixes.clone();
-    for commit in &row.commits {
-        never.retain(|path| !commit.changes.contains(path));
+    (!owed.is_empty()).then_some(Fault::FixNeverChanged(owed))
+}
+
+fn proved_by(row: &Facts, reading: &Reading) -> BTreeSet<Fault> {
+    let mut faults = of_the_branch(row);
+    if !reading.joined.is_empty() {
+        let files = reading.joined.iter().map(|file| (*file).clone()).collect();
+        faults.insert(Fault::SourceNotKnown(files));
     }
-    if !never.is_empty() {
-        faults.insert(Fault::FixNeverChanged(never.into_iter().collect()));
+    match reading.origin {
+        Origin::Base => {
+            let same = BaseRowFacts {
+                test: TestFacts {
+                    file: reading.files[&0].clone(),
+                    name: row.test.name.clone(),
+                },
+                fixes: row.fixes.clone(),
+            };
+            if row.base_row != Some(same) {
+                faults.insert(Fault::TestNotNew);
+            }
+        }
+        Origin::Commit(at) | Origin::NoParent(at) => {
+            if fix_after(row, at).is_none() {
+                faults.insert(Fault::NoFixAfterStart);
+            }
+        }
+        Origin::Hidden => {}
     }
-    if let ([reading], true) = (readings.as_slice(), faults.is_empty())
-        && let Origin::Commit(start) = reading.origin
-        && let Some(fix) = fix_after(row, start)
-    {
-        return Choice::Replay {
-            commit: row.commits[fix - 2].id.clone(),
-            name: row.test.name.clone(),
-            replay_file: reading.files[&(fix - 1)].clone(),
-            head_file: row.test.file.clone(),
-        };
+    if matches!(reading.origin, Origin::Commit(_)) && reading.joined.is_empty() {
+        faults.extend(owed_changes(row));
     }
-    Choice::Faulty(faults.into_iter().collect())
+    faults
+}
+
+fn proved_by_every_reading(row: &Facts, readings: &[Reading]) -> BTreeSet<Fault> {
+    readings
+        .iter()
+        .map(|reading| proved_by(row, reading))
+        .reduce(|all, one| &all & &one)
+        .unwrap_or_else(|| {
+            let mut faults = of_the_branch(row);
+            faults.insert(Fault::TestNotInHead);
+            faults.extend(owed_changes(row));
+            faults
+        })
+}
+
+fn from_every_reading(row: &Facts) -> Choice {
+    let readings = readings(row);
+    let faults = proved_by_every_reading(row, &readings);
+    match readings.as_slice() {
+        [reading] if faults.is_empty() => match reading.origin {
+            Origin::Commit(start) => {
+                let before_fix = fix_after(row, start).map_or(0, |fix| fix - 1);
+                Choice::Replay {
+                    commit: id(before_fix),
+                    name: row.test.name.clone(),
+                    replay_file: reading.files[&before_fix].clone(),
+                    head_file: row.test.file.clone(),
+                }
+            }
+            _ => Choice::Settled,
+        },
+        _ => Choice::Faulty(faults.into_iter().collect()),
+    }
 }
 
 #[derive(Default)]
