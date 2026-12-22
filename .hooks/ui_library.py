@@ -136,14 +136,25 @@ def parts_by_language(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
     return found
 
 
+def component_files(
+    by_language: dict[str, dict[str, list[str]]],
+) -> dict[tuple[str, str], list[str]]:
+    """The files that hold each component, by language and name; a name that is no component name and a file that holds none are left out."""
+    return {
+        (language, part): named
+        for language in sorted(by_language)
+        for part, names in sorted(by_language[language].items())
+        if COMPONENT_NAME.fullmatch(part)
+        and (named := [n for n in names if not n.endswith(NO_COMPONENT_FILES)])
+    }
+
+
 def part_findings(files: dict[str, str]) -> list[str]:
     by_language = parts_by_language(files)
     found = [
         f"UI library: {len(named)} library files hold a part named {part} ({', '.join(named)}). Merge them into one part or rename one"
-        for language in sorted(by_language)
-        for part, names in sorted(by_language[language].items())
-        if COMPONENT_NAME.fullmatch(part)
-        and len(named := [n for n in names if not n.endswith(NO_COMPONENT_FILES)]) > 1
+        for (_, part), named in component_files(by_language).items()
+        if len(named) > 1
     ]
     for language, parts in sorted(by_language.items()):
         found += _role_findings(language, parts, files)

@@ -189,7 +189,7 @@ flowchart TD
 | `Sources:` and rows | Every supplied source + one row per role, screen, rule, and outcome ([HE-SOURCE-COVERAGE](.agents/skills/he/references/requirements.md#he-source-coverage)). Multiple or long sources need a second reader. |
 | `Same cause:` | Earlier fixes of the same cause and every other place the bug can recur. |
 | `Single source:` | Sole owner of each rule, constant, value, or type changed. |
-| `Controls:` | Each visible-change control mapped to a reused shared part under `ui_paths` or a `look`-verified new part. |
+| `Controls:` | Each visible-change control mapped to a reused shared part under `ui_paths` or a `look`-verified new part that a person said yes to. |
 | `Handoff:` & `Delivery target:` | `Clarification` or `Approval`, plus authorized target (`PR`, `Merge`, or `Deploy`). |
 | `E2E:` | Real user-journey proof run before Complete (or why none applies). |
 | `Real service:` | One real sandbox/staging run per changed outside-service call and handled refusal ([HE-REAL-SERVICE-RUN](.agents/skills/he/references/requirements.md#he-real-service-run)). |
@@ -407,7 +407,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off) | No suppressions, skips, focused tests, retries, weakened settings, or net assertion loss. | Check |
 | [HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown) | Non-standard Markdown files must be named by another file or deleted. | Check |
 | [HE-LIVING-DOCS](.agents/skills/he/references/requirements.md#he-living-docs) | A core doc links only files that exist, names no file that the branch removed, and keeps no starter README text. | Check |
-| [HE-UI-SOURCE](.agents/skills/he/references/requirements.md#he-ui-source) | Blocks raw tokens, `transition: all`, bad imports, duplicate keys, raw base elements outside `ui_library`, stale `UI-LIBRARY.md`, and token drift. | Check |
+| [HE-UI-SOURCE](.agents/skills/he/references/requirements.md#he-ui-source) | Blocks raw tokens, `transition: all`, bad imports, duplicate keys, raw base elements outside `ui_library`, stale `UI-LIBRARY.md`, token drift, and a new library part or folder with no yes from a person. | Check |
 | [HE-ENV-CONFIG](.agents/skills/he/references/requirements.md#he-env-config) | A project with `environments/*.json` keeps non-secret settings there, keeps production apart from the other environments, and reads env vars only in declared config owners; `env-config` lists hits. | Check |
 | [HE-NO-TEXT-WALLS](.agents/skills/he/references/requirements.md#he-no-text-walls) | Screen copy ≤25 words & ≤3 sentences per block (≤20 words/sentence); `text-walls` checks it. | Check |
 | [HE-UNTRUSTED-JSON](.agents/skills/he/references/requirements.md#he-untrusted-json) | Parsed JS/TS/Deno JSON stays `unknown` until validated (no casts except `as const`). | Check |

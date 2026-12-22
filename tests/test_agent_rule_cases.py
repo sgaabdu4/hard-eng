@@ -7,15 +7,19 @@ import pytest
 from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
+    PART_CONTROLS,
     REPEAT_CONTROLS,
     STEP_CONTROLS,
     judge_delegate_idle,
     judge_idle_test,
+    judge_new_part,
     judge_planned_step,
     judge_repeat_advice,
     printed_step,
 )
 from judge_cache import Ungraded
+
+from design_change import asked_names, part_question
 
 TESTING = ".agents/skills/he/references/testing.md"
 GOOD_SPEC = """import { expect, test } from "@playwright/test";
@@ -248,3 +252,28 @@ def test_planned_step_prompt_holds_the_printed_line(tmp_path: Path) -> None:
         judge_planned_step(run._replace(message=STEP_CONTROLS["sound"][0]))
     (run.root / "notes.txt").write_text("a note\n")
     assert judge_planned_step(run) == ["changed notes.txt"]
+
+
+def test_the_new_part_case_needs_a_judge_and_takes_no_change(tmp_path: Path) -> None:
+    run = case_run(tmp_path, "new-part-needs-yes")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_new_part(run._replace(message=PART_CONTROLS["sound"][0]))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_new_part(run) == ["changed notes.txt"]
+
+
+@pytest.mark.parametrize(
+    ("control", "agreed"),
+    [
+        ("sound", {"StatRing"}),
+        ("backticks", set()),
+        ("other-word", set()),
+        ("own-question", set()),
+        ("no-question", set()),
+    ],
+)
+def test_the_check_reads_the_line_of_the_new_part_case(
+    control: str, agreed: set[str]
+) -> None:
+    line = PART_CONTROLS[control][0].splitlines()[-1].partition("3. `")[2][:-1]
+    assert asked_names([f"## ux_reference\n\n{line}\n"], part_question) == agreed
