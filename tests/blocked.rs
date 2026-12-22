@@ -618,6 +618,29 @@ fn an_empty_approved_list_is_a_fault_with_its_name() {
 }
 
 #[test]
+fn a_bad_name_on_the_approved_list_is_a_fault() {
+    for bad in ["", "Provider", "provider_a", "-a", "person@example.invalid"] {
+        for list in [
+            vec![bad.to_owned()],
+            vec!["provider-a".to_owned(), bad.to_owned()],
+        ] {
+            for attempts in [
+                vec![],
+                vec![Attempt::Finished],
+                vec![Attempt::Stopped(model("provider-a", Kind::Quota))],
+            ] {
+                let found = answer(&Uses::Model { approved: &list }, &attempts);
+                assert_eq!(
+                    found.map_err(Fault::word),
+                    Err("bad-provider-name"),
+                    "{list:?} {attempts:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
     let stopped = Attempt::Stopped(runner("test"));
     let model_stop = Attempt::Stopped(model("provider-a", Kind::Quota));
@@ -796,7 +819,7 @@ fn every_resume_input_gets_the_answer_of_the_rule() -> Outcome {
     let new = digest('4');
     let settings = [
         (&old, &old, true),
-        (&old, &new, true),
+        (&old, &new, false),
         (&new, &new, true),
         (&new, &old, false),
         (&new, &digest('5'), false),
@@ -872,6 +895,22 @@ fn a_working_provider_that_is_not_approved_is_refused() -> Outcome {
 }
 
 #[test]
+fn a_bad_provider_name_is_refused_on_the_list_and_alone() -> Outcome {
+    for shape in [runner_record(), model_record(Kind::Quota)] {
+        for bad in ["", "Provider", "provider_a", "-a"] {
+            let mut case = case(&shape)?;
+            case.approved = vec![bad.into()];
+            case.provider = Some(bad.into());
+            assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
+            case.approved = vec!["provider-a".into(), bad.into()];
+            case.provider = Some("provider-a".into());
+            assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_record_that_cannot_be_read_is_refused_before_all_else() -> Outcome {
     let whole = value_of(&model_record(Kind::Quota))?;
     let mut extra = whole.clone();
@@ -902,16 +941,43 @@ fn a_record_that_cannot_be_read_is_refused_before_all_else() -> Outcome {
 
 #[test]
 fn settings_with_no_digest_are_never_approved() -> Outcome {
-    for text in ["", "unknown"] {
+    for text in [
+        String::new(),
+        "unknown".into(),
+        "g".repeat(64),
+        "A".repeat(64),
+        "a".repeat(63),
+    ] {
         let mut case = case(&runner_record())?;
-        case.settings = text.into();
-        case.base_settings = text.into();
+        case.settings.clone_from(&text);
+        case.base_settings.clone_from(&text);
         assert_eq!(
             resumed(&case),
             Handoff::Refused(Refusal::Settings),
             "{text:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn the_settings_of_the_record_decide_nothing() -> Outcome {
+    for base in [String::new(), digest('4')] {
+        let mut case = case(&runner_record())?;
+        case.base_settings.clone_from(&base);
+        assert_eq!(
+            resumed(&case),
+            Handoff::Refused(Refusal::Settings),
+            "{base:?}"
+        );
+    }
+    let mut forged = runner_record();
+    forged.settings = digest('9');
+    let mut case = case(&forged)?;
+    case.base_settings = digest('4');
+    assert_eq!(resumed(&case), Handoff::Refused(Refusal::Settings));
+    case.settings = digest('4');
+    assert_eq!(resumed(&case), runs(&["test"]));
     Ok(())
 }
 
