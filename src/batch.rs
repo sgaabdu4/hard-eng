@@ -97,8 +97,15 @@ pub enum Cause {
 pub enum With {
     Base,
     Member(String),
-    Each { members: Vec<String>, base: bool },
-    OneOf { members: Vec<String>, base: bool },
+    Each {
+        members: Vec<String>,
+        base: bool,
+    },
+    /// Possible, not proved. A list of one entry is also not proved.
+    OneOf {
+        members: Vec<String>,
+        base: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,40 +265,47 @@ fn set_aside(
 ) -> Result<Aside, Answer> {
     let member = &members[index];
     let built_here = member.own_base == base.tree;
-    if built_here && tip(base, kept) == base.tree {
-        return Err(Answer::Refused(refuse(
-            &subject(index, member),
-            [(true, Fault::AgainstOwnBase)],
-        )));
-    }
-    let can_cause = |changed: &[String]| match &cause {
-        Cause::Jobs(_) => true,
-        Cause::Paths(paths) => changed
-            .iter()
-            .any(|one| paths.iter().any(|path| touch(one, path))),
+    let passed_on_this = built_here && tip(base, kept) == base.tree;
+    let possible: Vec<&Kept> = kept
+        .iter()
+        .filter(|one| one.changed && !passed_on_this)
+        .collect();
+    let base_possible = !built_here && !passes_here(base, members, facts, member);
+    let (proved, base_proved) = match &cause {
+        Cause::Paths(paths) => {
+            let touches = |changed: &[String]| {
+                changed
+                    .iter()
+                    .any(|one| paths.iter().any(|path| touch(one, path)))
+            };
+            let touching = possible.iter().filter(|one| touches(&one.member.paths));
+            let moved = base_move(base, member, facts);
+            (
+                names(touching),
+                base_possible && moved.is_some_and(|moved| touches(moved)),
+            )
+        }
+        Cause::Jobs(_) if possible.len() + usize::from(base_possible) == 1 => {
+            (names(&possible), base_possible)
+        }
+        Cause::Jobs(_) => (Vec::new(), false),
     };
-    let possible = names(
-        kept.iter()
-            .filter(|one| one.changed && can_cause(&one.member.paths)),
-    );
-    let base_possible = !passes_here(base, members, facts, member)
-        && base_move(base, member, facts).is_some_and(|moved| can_cause(moved));
-    let with = match (possible.as_slice(), base_possible) {
+    let with = match (proved.as_slice(), base_proved) {
         ([], true) => With::Base,
         ([one], false) => With::Member(one.clone()),
-        ([], false) => With::OneOf {
-            members: names(kept.iter()),
-            base: !built_here,
+        ([_, ..], base) => With::Each {
+            members: proved,
+            base,
         },
-        ([_, ..], base) => match &cause {
-            Cause::Paths(_) => With::Each {
-                members: possible,
-                base,
-            },
-            Cause::Jobs(_) => With::OneOf {
-                members: possible,
-                base,
-            },
+        ([], false) if possible.is_empty() && !base_possible => {
+            return Err(Answer::Refused(refuse(
+                &subject(index, member),
+                [(true, Fault::AgainstOwnBase)],
+            )));
+        }
+        ([], false) => With::OneOf {
+            members: names(&possible),
+            base: base_possible,
         },
     };
     Ok(Aside {
@@ -301,8 +315,10 @@ fn set_aside(
     })
 }
 
-fn names<'a>(kept: impl Iterator<Item = &'a Kept<'a>>) -> Vec<String> {
-    kept.map(|one| one.member.branch.name.clone()).collect()
+fn names<'a>(kept: impl IntoIterator<Item = &'a &'a Kept<'a>>) -> Vec<String> {
+    kept.into_iter()
+        .map(|one| one.member.branch.name.clone())
+        .collect()
 }
 
 fn tip<'a>(base: &'a Base, kept: &[Kept<'a>]) -> &'a str {
