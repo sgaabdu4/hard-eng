@@ -442,6 +442,36 @@ def test_two_equal_pictures_that_swap_their_captures_are_both_sent(
     assert [row.sent for row in at.rows(at.run(at.images))] == [True, True]
 
 
+NOT_COUNTED = ("image-1.png: the label [judgement]", "new in a closing read")
+LATER_ON_DEVELOP = ("clean", [NOT_COUNTED], [])
+
+
+@pytest.mark.parametrize("rerun", [False, True], ids=["no-rerun", "rerun"])
+def test_a_rerun_after_a_disproved_dispute_changes_no_later_verdict(
+    scene: Callable[[str, bool], Scene], rerun: bool
+) -> None:
+    """Invariant R of the plan: develop at `aa1445486` gives the pinned value when no rerun comes before the later head."""
+    at = scene("ab", True)
+    at.capture()
+    disproved: tuple[State, ...] = (("none", True), ("moved", False))
+    record = at.stated(at.run(at.images), disproved)
+    at.path(at.images).write_text(json.dumps(record))
+    if rerun:
+        at.run(at.images)
+    at.images[0].write_bytes(PNG + b"drawn again")
+    at.reviewer.repeat = {at.images[0].read_bytes()}
+    (at.project / "notes.txt").write_text("a change that no picture shows\n")
+    at.head = commit(at.project, "notes")
+    at.capture()
+    later = at.run(at.images)
+    moved = cast(list[dict[str, str]], later.get("not_counted", []))
+    fails = [
+        line for line in cast(list[str], later["rules"]) if "[judgement]" in line
+    ]
+    found = [(entry["item"], entry["reason"]) for entry in moved]
+    assert (later["outcome"], found, fails) == LATER_ON_DEVELOP
+
+
 def develop_record(at: Scene, keys: list[str]) -> Record:
     """The record of a clean read of these pictures as develop writes it at `aa1445486`: these fields and no other."""
     return {
@@ -541,6 +571,51 @@ def test_a_picture_held_at_its_own_head_is_an_entry_of_that_head(
     fail = f"Alignment: Fail — {sent['name']}: the card is cramped Fix: move it."
     failed = {**record, "outcome": "findings", "rules": [fail]}
     assert look_records.failing_images(failed) == {sent["sha256"]}
+
+
+@pytest.mark.parametrize("opening", ["", "the cards are uneven; "])
+def test_a_later_fail_asks_the_same_recheck_with_and_without_a_rerun(
+    scene: Callable[[str, bool], Scene], opening: str
+) -> None:
+    at = scene("ab", True)
+    at.capture()
+    first = at.run(at.images)
+    at.path(at.images).write_text(
+        json.dumps(at.stated(first, (("none", True), ("none", False))))
+    )
+    asked = []
+    for record in (first, at.run(at.images)):
+        entries = cast(list[Record], record["images"])
+        fail = f"{opening}{entries[1]['name']}: {LABEL} [judgement]"
+        rules = [f"Alignment: Fail — {fail} Fix: move it."]
+        pairs = [
+            (f"image-{n}.png", str(entry["file"]), str(entry["sha256"]))
+            for n, entry in enumerate(entries, 1)
+        ]
+        items, _ = look_records.earlier_findings(
+            pairs,
+            ["Alignment"],
+            {},
+            look_pictures.Pictures.read(at.project),
+            records=[{**record, "outcome": "findings", "rules": rules}],
+        )
+        asked.append(items)
+    frames = "image-1.png, image-2.png" if opening else "image-2.png"
+    assert [text.partition(" (frames: ")[2] for _, text in asked[0]] == [f"{frames})"]
+    assert asked[1] == asked[0]
+
+
+def test_a_picture_held_at_its_own_head_is_known_by_its_own_file_name(
+    rerun: tuple[Scene, Record, str],
+) -> None:
+    at, record, read = rerun
+    held = cast(list[Record], record["images"])[0]
+    known = look_pictures.Pictures.read(at.project)
+    assert known.entry(held) == ("part-0.png", "/part-0")
+    renamed = {**held, "file": "new.png", "carried_from": at.head}
+    [[(_, picture)], _] = known.held([{"images": [renamed]}, record])
+    own = "part-0.png" if read == at.head else "part-0.png /part-0"
+    assert picture[0] == own
 
 
 def test_a_dispute_at_a_head_can_name_a_picture_held_from_its_first_run(

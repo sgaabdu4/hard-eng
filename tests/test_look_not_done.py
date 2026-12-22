@@ -206,6 +206,32 @@ def test_a_not_done_run_keeps_the_pictures_that_no_problem_names(
     )
 
 
+def test_a_rerun_after_a_not_done_run_reads_a_picture_carried_from_an_older_head(
+    tmp_path: Path, project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from conftest import commit
+    from test_look import good_answer, install_agent, listed, make_images, run_look
+    from test_look_findings_cover import answer
+
+    (project / ".gitignore").write_text(".hard-eng/\n")
+    older = commit(project, "inputs")
+    images = make_images(project, 3)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", images[:1])
+    (project / "README.md").write_text("another note\n")
+    head = commit(project, "notes")
+    refused = "image-2.png: Bad key [align] not centred"
+    install_agent(tmp_path, "claude", 2, answer(2, refused))
+    assert run_look(project, "claude", images)["kept"] == ["image-1.png"]
+    install_agent(tmp_path, "claude", 2, good_answer(2))
+    capsys.readouterr()
+    record = run_look(project, "claude", images)
+    line = "sent 2 of 3 pictures to the reviewer; held back 1"
+    assert line in capsys.readouterr().out
+    read = [entry["passes"] for entry in listed(record, "images")]
+    assert read == [[older, head], [head], [head]]
+
+
 def test_a_word_fail_inside_a_pass_line_does_not_name_a_picture(
     tmp_path: Path, project: Path
 ) -> None:
