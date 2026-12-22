@@ -378,15 +378,22 @@ def entry_problem(
     return None if root is None else mockup_problem(entry, mockup, root, get_state)
 
 
+def control_entries(content: str) -> list[str] | None:
+    """The entries of the one `Controls:` line, none for `None — reason`; None when the section has no such single line."""
+    found = [line[9:] for line in content.splitlines() if line.startswith("Controls:")]
+    if len(found) != 1 or not (line := found[0].strip()):
+        return None
+    if line.startswith("None — ") and line[7:8].strip():
+        return []
+    return line.split("; ")
+
+
 def controls_problem(
     content: str, root: Path | None, tracked: bool = False
 ) -> str | None:
-    found = [line[9:] for line in content.splitlines() if line.startswith("Controls:")]
-    if len(found) != 1 or not found[0].strip():
+    entries = control_entries(content)
+    if entries is None:
         return "ux_reference needs one `Controls:` line: each changed or new control with the shared part it reuses, or `None — reason`"
-    line = found[0].strip()
-    if line.startswith("None — ") and line[7:8].strip():
-        return None
     cached: list[str | object] = []
 
     def get_state(repo: Path) -> str | object:
@@ -394,7 +401,7 @@ def controls_problem(
             cached.append(ignore_state(repo))
         return cached[0]
 
-    for entry in line.split("; "):
+    for entry in entries:
         if problem := entry_problem(entry, root, tracked, get_state):
             return problem
     return None
