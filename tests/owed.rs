@@ -1417,15 +1417,15 @@ fn runs_again(case: &str, step: &str) -> Fine {
         why.contains(&file) || case == "chain" || case == "circle",
         "{case}: {why}"
     );
-    let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Result<String, Box<dyn Error>> {
+    let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Result<[String; 2], Box<dyn Error>> {
         let out = repo.run("verify")?;
         let said = ws::text(&out.stdout);
         assert_eq!(last(&out, 0, true), ALL, "{case}");
         assert!(said.contains(note), "{case}: {said}");
         let ran = started(repo, &[jobs::TEST, jobs::COVERED])?;
         assert_eq!(ran.len(), if runs { 2 } else { 0 }, "{case}: {ran:?}");
-        let mut records = repo.records(&[jobs::TEST])?;
-        Ok(records.remove(jobs::TEST).ok_or("no record")?.inputs)
+        let records = repo.records(&[jobs::TEST, jobs::COVERED])?;
+        Ok([jobs::TEST, jobs::COVERED].map(|job| records[job].inputs.clone()))
     };
     let fault = format!("result store: not used ({why}. {step})");
     let debt = last(&repo.run("check")?, 0, false);
@@ -1446,7 +1446,7 @@ fn runs_again(case: &str, step: &str) -> Fine {
     do_the_step(&mut repo, case, &records)?;
     fs::remove_dir_all(&repo.records)?;
     repo.run("check")?;
-    let key = verify(&repo, "miss, stored, key ", true)?;
+    let [key, _] = verify(&repo, "miss, stored, key ", true)?;
     verify(&repo, &format!("result store: hit, key {key}"), false).map(drop)
 }
 
