@@ -93,9 +93,10 @@ def fresh_review(reviewer: str) -> str:
 
 
 COUNTS_FOR = (
-    "This same-model result counts for this commit and for later commits that change "
-    "only plan or docs files; a code change, or a rebase onto a changed base, needs a "
-    "new review."
+    "This same-model result counts for this commit, and for a later commit when the only "
+    "files that differ between the two are plan files or plain Markdown docs (no rule, "
+    "design or requirements file). Any other difference, and a rebase onto a changed "
+    "base, needs a new review."
 )
 
 
