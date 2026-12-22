@@ -86,12 +86,12 @@ class Reviewer:
         self.frames: dict[str, bytes] = {}
 
     def first(self, _host: str, folder: Path, *_: object) -> tuple[object, ...]:
-        self.runs += 1
         self.frames = {
             f"image-{n}.png": (folder / f"image-{n}.png").read_bytes()
             for n in range(1, len(list(folder.glob("image-*.png"))) + 1)
         }
-        return "claude", False, SimpleNamespace(stdout=""), "", []
+        skipped: list[str] = []
+        return "claude", False, SimpleNamespace(stdout=""), "", skipped
 
     def proof(self, *_: object) -> tuple[dict[str, str], str, str]:
         said = [
@@ -148,6 +148,7 @@ class Scene:
         folder = project / ".hard-eng/browser"
         folder.mkdir(parents=True)
         self.images = [folder / f"part-{n}.png" for n in range(len(pattern))]
+        self.findings: dict[Path, list[Record]] = {image: [] for image in self.images}
         self.pixels = {
             image: 6 if same else 6 + n for n, image in enumerate(self.images)
         }
@@ -173,7 +174,7 @@ class Scene:
                 "sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
                 "route": f"/{image.stem}",
                 "width": 1280,
-                "findings": [],
+                "findings": self.findings.get(image, []),
                 "commit": self.head,
                 "measured": values(radii=[corner]),
             }
@@ -184,6 +185,7 @@ class Scene:
         return look.record_path(self.project, self.head, digests)
 
     def run(self, images: list[Path]) -> Record:
+        self.reviewer.runs += 1
         look.look_command(self.project, ["--host", "codex", *map(str, images)])
         return cast(Record, json.loads(self.path(images).read_text()))
 
@@ -324,7 +326,8 @@ def test_a_rerun_at_the_same_head_keeps_no_carried_entry_of_that_head(
 ) -> None:
     at = scene(pattern, same)
     first = at_one_head(at)
-    path, wrong = at.path(at.images), []
+    path = at.path(at.images)
+    wrong: list[object] = []
     for states, changed in zip(cases(len(pattern)), changes(len(pattern))):
         path.write_text(json.dumps(at.stated(first, states)))
         at.capture(changed)
@@ -340,7 +343,6 @@ def test_a_rerun_at_the_same_head_keeps_no_carried_entry_of_that_head(
             )
             for place, state in enumerate(states)
         ]
-        at.reviewer.runs += 1
         found = at.run(at.images)
         if at.rows(found) != wanted:
             wrong.append((states, changed, wanted, at.rows(found)))
@@ -353,7 +355,8 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_beside_a_new_picture(
 ) -> None:
     at = scene(pattern, same)
     first = at_one_head(at)
-    path, wrong = at.path(at.images), []
+    path = at.path(at.images)
+    wrong: list[object] = []
     new = at.images[0].with_name("new.png")
     new.write_bytes(PNG + b"new")
     at.pixels[new] = 6
@@ -410,6 +413,52 @@ def test_a_capture_that_changes_back_at_the_same_head_is_sent(
     assert [row.sent for row in at.rows(at.run(again))] == [True]
     rows = at.rows(at.run(at.images))
     assert [(row.sent, row.carried_from) for row in rows] == [(True, None)] * 2
+
+
+def test_two_equal_pictures_that_swap_their_captures_are_both_sent(
+    scene: Callable[[str, bool], Scene],
+) -> None:
+    at = scene("aa", False)
+    at.capture()
+    at.run(at.images)
+    one, two = at.images
+    at.pixels = {one: at.pixels[two], two: at.pixels[one]}
+    at.capture()
+    assert [row.sent for row in at.rows(at.run(at.images))] == [True, True]
+
+
+def test_the_findings_of_one_capture_do_not_refuse_its_equal_picture(
+    scene: Callable[[str, bool], Scene],
+) -> None:
+    at = scene("aa", True)
+    at.findings[at.images[0]] = [{"rule": "text-size", "at": "Chip"}]
+    at.capture()
+    record = at.run(at.images)
+    assert record["outcome"] == "findings"
+    assert at.rows(record) == [
+        Row(False, [], [], None),
+        Row(True, [at.head], [], None),
+    ]
+
+
+def test_each_equal_picture_keeps_its_own_items_that_did_not_count(
+    scene: Callable[[str, bool], Scene],
+) -> None:
+    at = scene("aab", True)
+    at.capture()
+    first = at.run(at.images)
+    items = [
+        {"rule": "Alignment", "item": f"image-{n}.png: part {n}", "reason": "old"}
+        for n in (1, 2, 3)
+    ]
+    at.path(at.images).write_text(json.dumps({**first, "not_counted": items}))
+    at.change()
+    at.capture()
+    found = at.run([at.images[place] for place in (2, 1, 0)])
+    assert found["not_counted"] == [
+        {**items[place], "item": f"image-{n}.png: part {place + 1}"}
+        for n, place in enumerate((2, 1, 0), 1)
+    ]
 
 
 @pytest.mark.parametrize("kind", ["none", "holds", "moved", "reused"])
