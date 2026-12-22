@@ -8,20 +8,15 @@ WORKFLOWS = ".github/workflows/"
 
 def push_checks_gap(payload: Mapping[str, object], texts: dict[str, str]) -> str | None:
     """Why setup leaves the key out, or None when the gates and the workflows hold what `"ci"` needs."""
-    from ci_jobs import (
-        is_sharded,
-        lacks_history_scan,
-        needs_workflow,
-        parse_workflows,
-        workflow_gap,
-    )
+    from ci_jobs import is_sharded, lacks_history_scan, needs_workflow
+    from workflow_blocking import policy_gap
 
     block = payload.get("shipping")
     if isinstance(block, dict) and block.get("forge") == "gitlab":
         return "the project uses GitLab, whose pipeline this does not read"
     if lacks_history_scan(payload):
         return "it needs the secrets-history gate and scan_git_history on"
-    gap = workflow_gap(parse_workflows(texts), is_sharded(payload))
+    gap = policy_gap(texts, is_sharded(payload))
     return None if gap is None else f"it needs {needs_workflow(gap)}"
 
 
