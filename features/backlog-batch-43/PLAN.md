@@ -44,7 +44,7 @@ Deliverables: None
 - Brief, ends, "The smallest change at the owner of the fault. No new check, no new option, no new dependency."; "count the lines of each file that you will change"; "name in the plan the owner module that takes the new code": In scope — the diff stays at the owners
 - Brief, ends, "No check becomes weaker. Name the tests that prove the old stops still stop. No suppression, no skip marker, no ignore comment, no allowlist entry, no baseline.": In scope — the old stops still stop
 - Brief, ends, "Say in your report which fixes touch code that a hook runs (Stop, pre-push, session, guard).": In scope — the added work runs only in the fixed cases
-- Brief, ends, "The coordinator times them."; "The coordinator then runs the reader step before the review.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "The coordinator times them." and "The coordinator then runs the reader step before the review."
+- Brief, ends, "The coordinator times them."; "The coordinator then runs the reader step before the review.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "The coordinator times them." and "The coordinator then runs the reader step before the review." The ruling of 22 Dec 2026 moved the reader step to this branch; its own row holds it.
 - Brief, ends, "A rule is a closed table."; "give every combination one stated result, with "all else exactly as on the base". Take the expected values of a test table from the rule, never from the code's own output.": In scope — each row of the two closed tables has a test row
 - Brief, ends, "Every line that a fix prints has a test of its words.": In scope — each printed reason is tested word for word
 - Brief, ends, "Where an issue names more than one form, list the forms and give each a test row or a row that says it is open.": In scope — each row of the two closed tables has a test row
@@ -54,7 +54,7 @@ Deliverables: None
 - Ruling 4, parent and child, "confirmed as a stated limit": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator ruling 4 of 21 Dec 2026; Risks holds the limit and the count
 - Ruling 6, "the proof runs only when its result can change the selected set.": In scope — a one-package project on an update branch starts as many processes as on the base
 - Rulings of 22 Dec 2026, the Reader and judge step for the changed rule text: In scope — an agent that reads the changed rule text selects the right packages
-- Rulings 1, 5 and 7 (the old value stays, "Narrow without a proof" stays `Later`, the reader step is the coordinator's): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator rulings 1, 5 and 7 of 21 Dec 2026
+- Rulings 1, 5 and 7 (the old value stays, "Narrow without a proof" stays `Later`; the reader step of ruling 7 moved to this branch on 22 Dec 2026): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator rulings 1, 5 and 7 of 21 Dec 2026
 - Brief, flow 3, "For a fault that is on the base branch, the escaped-bug step of `.agents/skills/he-learn/SKILL.md` applies."; "Say on the plan's Retro line what you did.": In scope — the Retro line says what the escaped-bug step did
 - Brief, flow 2 to 7 and commands (second reader, plan commit first, red test before its fix, focused tests, static, quick, rest shard, `CI=true` run, commit order, at most 30 commits, "Use `Refs #1427` and `Refs #1449` in commit messages.", no push, no pull request, no rebase, `Status: Ready`) and the report: In scope — the branch is built only as the brief allows
 
@@ -120,6 +120,8 @@ Evidence: On the unchanged hook files, 3 of 8 update reason cases and 30 of 33 g
 E2E: N/A — no user journey; a check picks its packages and prints one line.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
+Reader and judge: reader 1 took no wrong action in 15 cases and was not sure in 4; the section was written again. Reader 2 took no wrong action in 14 cases and was not fully sure in 3; six sentences got small repairs. Case `gates-file-selection`, first run: both clients passed, but the Codex reply named a removed package, so the text and the rubric point were closed for that. Second run on the repaired text: Claude and Codex passed with all six points true.
+
 Retro: Two escaped faults from develop. The gate that should have caught them is the tests gate. The escaped-bug step asks for a case at that gate before the fix; the two test commits are that case. No new rule and no new check.
 
 Delivery target: Merge
