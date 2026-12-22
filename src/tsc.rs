@@ -121,7 +121,8 @@ pub(crate) fn chain(
 }
 
 pub fn settings(root: &Path, file: &str) -> Result<String, String> {
-    let layers = chain(root, file, crate::git::is_project_file).map_err(|why| why.0)?;
+    let layers = chain(root, file, crate::git::is_project_file)
+        .map_err(|why| format!("{}. {}", why.0, why.1.step()))?;
     let mut effective = serde_json::Map::new();
     let mut options = serde_json::Map::new();
     for (_, mut layer) in layers.into_iter().rev() {

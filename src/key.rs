@@ -69,6 +69,36 @@ pub(crate) enum Repair {
 }
 
 impl Repair {
+    pub(crate) fn step(self) -> &'static str {
+        match self {
+            Self::Records => "Move the store and records folders outside the project.",
+            Self::Install => "Install the project packages.",
+            Self::Repository => "Run from a project inside the repository.",
+            Self::Retry => "Retry with the project files available and unchanged.",
+            Self::Ancestor => "Move the project out from under that Bun input.",
+            Self::Nested => "Move the nested repository outside the project.",
+            Self::Link => "Fix the link so it resolves to a project file or folder outside .git.",
+            Self::Name => "Use UTF-8 names for project files and links.",
+            Self::Special => "Move special files outside the project.",
+            Self::Changed => "Finish editing the file before retrying.",
+            Self::Read => {
+                "Fix the input error and make the project files readable before retrying."
+            }
+            Self::ProjectFile => "Use a regular project file with no links in its path.",
+            Self::Json => "Fix the JSON in the settings file.",
+            Self::Relative => "Name the settings file by a relative path.",
+            Self::Extends => "Set extends to a single path.",
+            Self::Circle => "Remove the extends value that makes the circle.",
+            Self::Chain => "Reduce the settings chain to at most 64 files.",
+            Self::Graph => "Fix the workspace package names and dependencies.",
+            Self::Text => "Save the settings file as UTF-8 text.",
+            Self::Bunfig => "Fix the TOML in the Bun settings file.",
+            Self::Preload => "Use a plain ./ path to a project file for the preload.",
+            Self::Source => "Add a test file to the package of the changed source file.",
+            Self::Tool => "Make the pinned Bun executable readable.",
+        }
+    }
+
     pub(crate) fn refuse(self, why: impl Into<String>) -> Unnamed {
         Unnamed(why.into(), self, Part::Digest)
     }
