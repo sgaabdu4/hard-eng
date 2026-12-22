@@ -149,7 +149,7 @@ fn plain_path(file: &str) -> Result<(), Fault> {
 
 fn told(field: &'static str, text: String) -> Result<String, Fault> {
     let hidden = |c: char| c.is_control() && c != '\n' && c != '\t';
-    if text.contains(char::is_alphanumeric) && !text.contains(hidden) {
+    if text.contains(|c: char| c.is_ascii_alphanumeric()) && !text.contains(hidden) {
         Ok(text)
     } else {
         Err(Fault::BadText(field))
@@ -380,7 +380,7 @@ impl fmt::Display for Fault {
         match self {
             Fault::BadText(field) => write!(
                 out,
-                "the {field} needs a letter or a digit, and no control character but a line feed or a tab"
+                "the {field} needs an ASCII letter or digit, and no control character but a line feed or a tab"
             ),
             Fault::BadPath(path) => write!(
                 out,

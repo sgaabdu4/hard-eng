@@ -356,7 +356,7 @@ const PATHS: [(&str, &str, bool); 24] = [
 ];
 
 fn text_fault(field: &str) -> String {
-    format!("the {field} needs a letter or a digit, and no control character")
+    format!("the {field} needs an ASCII letter or digit, and no control character")
 }
 
 fn path_fault(path: &str) -> String {
