@@ -224,11 +224,17 @@ def test_a_ticked_row_reads_the_files_of_the_head_it_judges(
     assert verdict(repository, point, judged) == ["", ""]
 
 
+def crlf_hotfix_plans(root: Path) -> str:
+    """The base commit, with a Hotfix plan and its follow-up written with CRLF line ends and not committed."""
+    write(root, FIXED, "x = 0\n")
+    base = commit(root, "app")
+    write(root, HOTFIX, hotfix().replace("\n", "\r\n"))
+    write(root, FOLLOW, follow_up().replace("\n", "\r\n"))
+    return base
+
+
 def test_a_crlf_hotfix_plan_reads_the_same_at_a_named_commit(repository: Path) -> None:
-    write(repository, FIXED, "x = 0\n")
-    base = commit(repository, "app")
-    write(repository, HOTFIX, hotfix().replace("\n", "\r\n"))
-    write(repository, FOLLOW, follow_up().replace("\n", "\r\n"))
+    base = crlf_hotfix_plans(repository)
     write(repository, FIXED, "x = 1\n")
     head = commit(repository, "hotfix")
     hotfix_problem(repository, base, "HEAD")
