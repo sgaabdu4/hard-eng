@@ -8,6 +8,7 @@ from gate_config import JsonObject
 
 VERSION = re.compile(r"(\d+(?:\.\d+)*)(.*)", re.DOTALL)
 NAME_GAPS = re.compile(r"[-_.]+")
+FIXED_EVENT = "it has a fixed event"
 Bound = tuple[int, ...]
 SEMVER_PRERELEASE = r"(-[0-9A-Za-z.-]+)?"
 PRERELEASE = {
@@ -69,7 +70,7 @@ def range_end(events: list[JsonObject]) -> Bound | None:
     ends: list[object] = []
     for event in events:
         if "fixed" in event:
-            raise ValueError("it has a fixed event")
+            raise ValueError(FIXED_EVENT)
         if set(event) - {"introduced", "last_affected"}:
             raise ValueError("it has an event that Hard Eng cannot read")
         ends += [event["last_affected"]] if "last_affected" in event else []
@@ -85,11 +86,8 @@ def range_end(events: list[JsonObject]) -> Bound | None:
     return core
 
 
-def last_affected(
-    advisory: JsonObject, ecosystem: str, name: str
-) -> list[Bound | None]:
-    """Where each range of the advisory ends; None for a range with no end. Any fixed event is an error."""
-    ranges = [
+def ranges_of(advisory: JsonObject, ecosystem: str, name: str) -> list[JsonObject]:
+    return [
         found
         for entry in objects(advisory.get("affected"))
         if isinstance(entry.get("package"), dict)
@@ -97,6 +95,27 @@ def last_affected(
         and normal(ecosystem, entry["package"].get("name")) == normal(ecosystem, name)
         for found in objects(entry.get("ranges"))
     ]
+
+
+def fixed_releases(advisory: JsonObject, ecosystem: str, name: str) -> list[str]:
+    """The fixed releases that the report holds; a GIT range names commits, and an unreadable record names none."""
+    try:
+        return [
+            event["fixed"]
+            for found in ranges_of(advisory, ecosystem, name)
+            if found.get("type") != "GIT"
+            for event in objects(found.get("events"))
+            if isinstance(event.get("fixed"), str) and event["fixed"]
+        ]
+    except ValueError:
+        return []
+
+
+def last_affected(
+    advisory: JsonObject, ecosystem: str, name: str
+) -> list[Bound | None]:
+    """Where each range of the advisory ends; None for a range with no end. Any fixed event is an error."""
+    ranges = ranges_of(advisory, ecosystem, name)
     if not ranges:
         raise ValueError(f"it has no range for {name}")
     return [range_end(objects(found.get("events"))) for found in ranges]
