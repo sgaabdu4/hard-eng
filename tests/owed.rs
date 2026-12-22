@@ -1107,6 +1107,7 @@ fn settings_input(repo: &mut ws::Repo, case: &str) -> Fine {
         "leaves" => fs::write(config, r#"{"extends":"../../../tsconfig.json"}"#)?,
         "extension" => extend(repo, "../../tsconfig.base")?,
         "newline" => fs::write(config, r#"{"extends":"./a\nb.json"}"#)?,
+        "return" => fs::write(config, r#"{"extends":"./a\rb.json"}"#)?,
         "linked-jsconfig" | "linked-tsconfig" => {
             fs::write(shared.join("settings.json"), r#"{"include":["src"]}"#)?;
             let file = if case == "linked-jsconfig" {
@@ -1149,12 +1150,16 @@ fn settings_input(repo: &mut ws::Repo, case: &str) -> Fine {
         "graph" => repo.edit("packages/consumer/package.json", |s| {
             s.replace("@fixture/app-one", "@fixture/missing")
         })?,
-        "text" | "toml" => {}
+        "text" | "toml" | "linked-source" => {}
         _ => return Err("unknown refusal".into()),
     }
     ws::git(root, &["add", "--", "packages", "bunfig.toml"])?;
     ws::git(root, &["commit", "--allow-empty", "-qm", "settings"])?;
     repo.base = ws::git(root, &["rev-parse", "HEAD"])?;
+    if case == "linked-source" {
+        fs::write(shared.join("tag.txt"), "export type Tag = number;\n")?;
+        symlink("../tag.txt", shared.join("src/tag.ts"))?;
+    }
     if case == "source" {
         fs::write(
             root.join("packages/consumer/src/types.ts"),
@@ -1198,8 +1203,9 @@ fn a_refused_setting_names_the_repair_until_the_cause_is_removed() -> Fine {
             ("no-tests-folder", FILE),
             (
                 "source",
-                "Keep the source file in a package named by the test key.",
+                "Add a test file to the package of the changed source file.",
             ),
+            ("linked-source", FILE),
         ],
     )
 }
@@ -1216,6 +1222,7 @@ fn a_refused_extends_names_the_repair_until_the_cause_is_removed() -> Fine {
             ("absolute", FILE),
             ("leaves", FILE),
             ("newline", FILE),
+            ("return", FILE),
             ("json", "Fix the JSON in the settings file."),
             ("entry", EXTENDS),
             ("value", EXTENDS),
@@ -1304,8 +1311,9 @@ fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
             Ok(_) if case == "source" => {
                 "packages/consumer/src/types.ts is outside the named source files".into()
             }
+            Ok(_) if case == "linked-source" => "packages/shared/src/tag.ts is a link, or lies behind a link, or is not a regular file".into(),
             Ok(_) => return Err(format!("no refusal for {case}").into()),
-            Err(cause) => cause.0.replace('\n', " "),
+            Err(cause) => cause.0.replace(['\r', '\n'], " "),
         };
         let jobs: Vec<_> = JOBS
             .iter()
@@ -1317,6 +1325,13 @@ fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
             jobs.len(),
             jobs.join(", ")
         );
+        let linked = |failing: &str| {
+            let owed = jobs.iter().filter(|job| !job.starts_with(failing));
+            let owed = owed.cloned().collect::<Vec<_>>().join(", ");
+            format!(
+                "0 passed here, 1 failed: {failing}, 5 owed: {owed}. {part} refused ({why}). {repair}"
+            )
+        };
         let failed = format!(
             "0 passed here, 2 failed: js-test, changed-lines-covered, 4 owed: {}. {part} refused ({why}). {repair}",
             jobs[..4].join(", ")
@@ -1331,6 +1346,13 @@ fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
                 };
                 if probe.is_some() && host == "verify" {
                     assert_eq!(last(&out, 1, false), failed, "{case} {host}");
+                } else if case == "linked-source" {
+                    let failing = if host == "check" {
+                        jobs::SWITCH_OFFS
+                    } else {
+                        jobs::COVERED
+                    };
+                    assert_eq!(last(&out, 1, false), linked(failing), "{case} {host}");
                 } else {
                     assert_eq!(last(&out, 0, false), wanted, "{case} {host}");
                 }
@@ -1365,6 +1387,17 @@ fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
             "dangling" | "outside" | "fifo" | "unreadable" => fs::remove_file(extra)?,
             "folder" => fs::remove_dir(extra)?,
             "text" | "toml" => fs::write(bunfig, probe.ok_or("missing settings")?.1)?,
+            "source" => {
+                let file = "packages/consumer/src/summary.test.ts";
+                let test = ws::git(&repo.root, &["show", &format!("HEAD^:{file}")])?;
+                fs::write(repo.root.join(file), test + "\n")?;
+            }
+            "linked-source" => {
+                let source = repo.root.join("packages/shared/src/tag.ts");
+                let text = fs::read(&source)?;
+                fs::remove_file(&source)?;
+                fs::write(source, text)?;
+            }
             _ => {
                 let commit = if case == "no-tests-folder" {
                     "HEAD^"
@@ -1462,7 +1495,7 @@ struct Form {
 
 const PACKAGE_SETTINGS: &str = "node_modules/@fixture/cfg/tsconfig.json";
 
-fn extends_forms() -> [Form; 11] {
+fn extends_forms() -> [Form; 12] {
     use serde_json::{Value, json};
     let form = |name, value: fn(&str, &Path) -> Value, types, key| Form {
         name,
@@ -1512,6 +1545,12 @@ fn extends_forms() -> [Form; 11] {
             |_, _| json!(1),
             Outcome::Failure,
             Key::Refuses("has an extends value that is not text: 1"),
+        ),
+        form(
+            "null",
+            |_, _| json!(null),
+            Outcome::Failure,
+            Key::Refuses("has an extends value that is not text: null"),
         ),
         form(
             "mixed-list",
@@ -1612,6 +1651,411 @@ fn each_extends_form_in_a_package_has_one_key_and_type_result() -> Fine {
 #[test]
 fn each_extends_form_at_the_root_has_one_key_and_type_result() -> Fine {
     check_extends_forms("root")
+}
+
+fn chain_of(repo: &mut ws::Repo, files: usize) -> Fine {
+    let shared = repo.root.join("packages/shared");
+    for number in 1..files {
+        let next = if number + 1 == files {
+            "../../tsconfig.base.json".into()
+        } else {
+            format!("./{}.json", number + 1)
+        };
+        fs::write(
+            shared.join(format!("{number}.json")),
+            serde_json::json!({ "extends": next }).to_string(),
+        )?;
+    }
+    extend(repo, "./1.json")?;
+    ws::git(&repo.root, &["add", "--", "packages"])?;
+    ws::git(&repo.root, &["commit", "-qm", "chain"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+    change(repo, "source")
+}
+
+#[test]
+fn the_type_job_and_the_key_share_one_chain_limit() -> Fine {
+    let mut repo = ws::ready("owed-chain-64")?;
+    chain_of(&mut repo, 63)?;
+    let line = last(&repo.run("check")?, 0, false);
+    assert!(
+        line.starts_with("4 passed here, 0 failed, 2 owed: "),
+        "{line}"
+    );
+    assert_eq!(last(&repo.run("verify")?, 0, true), ALL);
+
+    let mut repo = ws::ready("owed-chain-65")?;
+    chain_of(&mut repo, 64)?;
+    let out = repo.run("check")?;
+    let line = last(&out, 1, false);
+    let cause = "tsconfig.base.json extends too many files";
+    assert!(line.contains("1 failed: js-types,"), "{line}");
+    assert!(
+        line.contains(&format!("Settings refused ({cause}).")),
+        "{line}"
+    );
+    let text = ws::text(&out.stdout) + &ws::text(&out.stderr);
+    let finding = format!("the compiler cannot read the effective settings: {cause}");
+    assert!(text.contains(&finding), "{text}");
+    Ok(())
+}
+
+const LOOSE: &str =
+    r#"{"compilerOptions":{"strict":false,"checkJs":false,"noImplicitAny":false,"types":["bun"]}}"#;
+
+#[test]
+fn a_settings_file_that_the_compiler_prefers_cannot_hide_a_type_error() -> Fine {
+    use std::os::unix::fs::symlink;
+    for case in ["link", "package-link", "package-file"] {
+        let mut repo = ws::ready(&format!("owed-shadow-{case}"))?;
+        let root = &repo.root;
+        let app = root.join("packages/app-one");
+        fs::write(root.join("loose.json"), LOOSE)?;
+        let (value, folder) = if case == "link" {
+            ("../../local", root.clone())
+        } else {
+            ("cfg/local", root.join("node_modules/cfg"))
+        };
+        fs::create_dir_all(&folder)?;
+        let strict = root.join("tsconfig.base.json");
+        match case {
+            "link" => {
+                symlink("loose.json", folder.join("local"))?;
+                fs::copy(strict, folder.join("local.json"))?;
+            }
+            "package-link" => {
+                fs::copy(strict, folder.join("local"))?;
+                symlink("../../loose.json", folder.join("local.json"))?;
+            }
+            _ => {
+                fs::copy(strict, folder.join("local"))?;
+                fs::write(folder.join("local.json"), LOOSE)?;
+            }
+        }
+        fs::write(
+            app.join("tsconfig.json"),
+            serde_json::json!({ "extends": value, "include": ["src"] }).to_string(),
+        )?;
+        ws::git(root, &["add", "-A"])?;
+        ws::git(root, &["commit", "-qm", "settings"])?;
+        repo.base = ws::git(root, &["rev-parse", "HEAD"])?;
+        fs::write(
+            app.join("src/loose.ts"),
+            "export function loose(x) {\n  return x;\n}\n",
+        )?;
+        fs::write(
+            app.join("src/loose.test.ts"),
+            "import { expect, test } from \"bun:test\";\nimport { loose } from \"./loose\";\n\ntest(\"returns its input\", () => {\n  expect(loose(1)).toBe(1);\n});\n",
+        )?;
+        for host in ["check", "verify", "check"] {
+            repo.run(host)?;
+        }
+        let types = &repo.records(&[jobs::TYPES])?[jobs::TYPES];
+        assert_eq!(types.result, Outcome::Failure, "{case}");
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Entry {
+    Absent,
+    Regular,
+    LinkToFile,
+    LinkToFolder,
+    LinkToNothing,
+    Folder,
+}
+
+struct Lookup {
+    name: String,
+    value: &'static str,
+    entries: Vec<(&'static str, Entry)>,
+    manifest: Option<(&'static str, &'static str)>,
+    reads: Option<&'static str>,
+}
+
+const PLAIN: &str = "node_modules/cfg/local";
+const JSON: &str = "node_modules/cfg/local.json";
+const FAR: &str = "node_modules/cfg/local.json";
+const NEAR: &str = "packages/shared/node_modules/cfg/local.json";
+
+fn first_existing(entries: &[(&'static str, Entry)]) -> Option<&'static str> {
+    entries
+        .iter()
+        .find(|(_, entry)| *entry != Entry::Absent)
+        .filter(|(_, entry)| *entry == Entry::Regular)
+        .map(|(path, _)| *path)
+}
+
+fn lookups() -> Vec<Lookup> {
+    use Entry::{Absent, Folder, LinkToFile, LinkToFolder, LinkToNothing, Regular};
+    let mut rows = Vec::new();
+    let states = [
+        Absent,
+        Regular,
+        LinkToFile,
+        LinkToFolder,
+        LinkToNothing,
+        Folder,
+    ];
+    for first in states {
+        for second in [Absent, Regular, LinkToFile] {
+            for (value, one, two) in [
+                ("../../local", "local", "local.json"),
+                ("cfg/local.json", JSON, "node_modules/cfg/local.json.json"),
+            ] {
+                let entries = vec![(one, first), (two, second)];
+                rows.push(Lookup {
+                    name: format!("{value} {first:?} {second:?}"),
+                    value,
+                    reads: first_existing(&entries),
+                    entries,
+                    manifest: None,
+                });
+            }
+            rows.push(Lookup {
+                name: format!("cfg/local {first:?} {second:?}"),
+                value: "cfg/local",
+                entries: vec![(JSON, first), (PLAIN, second)],
+                manifest: None,
+                reads: (first == Regular).then_some(JSON),
+            });
+        }
+        let entries = vec![("local.json", first), ("local.json.json", Regular)];
+        rows.push(Lookup {
+            name: format!("../../local.json {first:?}"),
+            value: "../../local.json",
+            reads: (first == Regular).then_some("local.json"),
+            entries,
+            manifest: None,
+        });
+        let entries = vec![(NEAR, first), (FAR, Regular)];
+        rows.push(Lookup {
+            name: format!("two levels {first:?}"),
+            value: "cfg/local",
+            reads: first_existing(&entries),
+            entries,
+            manifest: None,
+        });
+    }
+    let own = "packages/shared/package.json";
+    let cfg = "node_modules/cfg/package.json";
+    for (value, file, manifest, reads) in [
+        ("cfg/local.json", cfg, r#"{"main":"./other.json"}"#, true),
+        ("cfg/local.json", cfg, r#"{"exports":null}"#, true),
+        ("cfg/local.json", cfg, r#"{"exports":{"./*":"./*"}}"#, true),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./*.json":"./*.json"}}"#,
+            true,
+        ),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./local.json":"./local.json"}}"#,
+            true,
+        ),
+        (
+            "cfg/local",
+            cfg,
+            r#"{"exports":{"./local":"./local.json"}}"#,
+            true,
+        ),
+        ("cfg/local", cfg, r#"{"exports":{"./*":"./*.json"}}"#, true),
+        ("cfg/local", cfg, r#"{"exports":{"./*":"./*"}}"#, false),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./*":"./*","./local.json":"./other.json"}}"#,
+            false,
+        ),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./*":"./*","./loc*":"./other/loc*"}}"#,
+            false,
+        ),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./*":"./*","./local.json":null}}"#,
+            false,
+        ),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":{"./*":{"default":"./other.json"}}}"#,
+            false,
+        ),
+        ("cfg/local.json", cfg, r#"{"exports":{"./":"./"}}"#, false),
+        ("cfg/local.json", cfg, r#"{"exports":{}}"#, false),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"exports":"./other.json"}"#,
+            false,
+        ),
+        (
+            "cfg/local.json",
+            cfg,
+            r#"{"typesVersions":{"*":{"*":["./other/*"]}}}"#,
+            false,
+        ),
+        ("cfg/local.json", cfg, "{", false),
+        ("cfg/local.json", own, r#"{"name":"cfg"}"#, true),
+        (
+            "cfg/local.json",
+            own,
+            r#"{"name":"cfg","exports":{"./*":"./other.json"}}"#,
+            false,
+        ),
+        (
+            "cfg/local.json",
+            "package.json",
+            r#"{"name":"cfg","exports":{"./*":"./other.json"}}"#,
+            false,
+        ),
+    ] {
+        rows.push(Lookup {
+            name: format!("{value} {file} {manifest}"),
+            value,
+            entries: vec![
+                (JSON, Regular),
+                ("node_modules/cfg/other.json", Regular),
+                ("node_modules/cfg/other/local.json", Regular),
+                ("packages/shared/other.json", Regular),
+                ("other.json", Regular),
+            ],
+            manifest: Some((file, manifest)),
+            reads: reads.then_some(JSON),
+        });
+    }
+    rows.push(Lookup {
+        name: "a folder key beside a pattern".into(),
+        value: "cfg/sub/local.json",
+        entries: vec![
+            ("node_modules/cfg/sub/local.json", Regular),
+            ("node_modules/cfg/other/local.json", Regular),
+        ],
+        manifest: Some((cfg, r#"{"exports":{"./*":"./*","./sub/":"./other/"}}"#)),
+        reads: None,
+    });
+    rows.push(Lookup {
+        name: "a root package that names itself above a near file".into(),
+        value: "cfg/local.json",
+        entries: vec![(NEAR, Regular), ("other.json", Regular)],
+        manifest: Some((
+            "package.json",
+            r#"{"name":"cfg","exports":{"./*":"./other.json"}}"#,
+        )),
+        reads: None,
+    });
+    for value in [
+        "..",
+        ".",
+        "",
+        "#cfg/local",
+        "cfg/",
+        "cfg//local",
+        "cfg/./local",
+        "x/../cfg/local",
+        "cfg\\local",
+        "..\\..\\local",
+        "../../x\\local",
+    ] {
+        rows.push(Lookup {
+            name: format!("odd value {value:?}"),
+            value,
+            entries: vec![
+                (JSON, Regular),
+                ("local.json", Regular),
+                ("x/local.json", Regular),
+                ("x\\local.json", Regular),
+                ("node_modules/cfg\\local.json", Regular),
+                ("packages/tsconfig.json", Regular),
+                ("packages/shared.json", Regular),
+            ],
+            manifest: None,
+            reads: None,
+        });
+    }
+    rows
+}
+
+fn marker(path: &str) -> String {
+    path.replace(['/', '.'], "-")
+}
+
+fn place(root: &Path, path: &str, entry: Entry) -> Fine {
+    use std::os::unix::fs::symlink;
+    let settings = |name: &str| {
+        serde_json::json!({ "compilerOptions": { "types": [name], "strict": true, "checkJs": true } })
+            .to_string()
+    };
+    let at = root.join(path);
+    fs::create_dir_all(at.parent().ok_or("no parent")?)?;
+    let name = marker(path);
+    let store = root.join("store").join(&name);
+    fs::create_dir_all(&store)?;
+    fs::write(store.join("tsconfig.json"), settings("behind-a-link"))?;
+    match entry {
+        Entry::Absent => fs::remove_dir_all(store)?,
+        Entry::Regular => fs::write(at, settings(&name))?,
+        Entry::LinkToFile => symlink(store.join("tsconfig.json"), at)?,
+        Entry::LinkToFolder => symlink(store, at)?,
+        Entry::LinkToNothing => symlink("nowhere", at)?,
+        Entry::Folder => {
+            fs::create_dir(&at)?;
+            fs::write(at.join("tsconfig.json"), settings("inside-a-folder"))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_resolver_names_the_file_that_the_pinned_compiler_reads_or_refuses() -> Fine {
+    let bun = ws::hard_eng(Path::new(ws::FIXTURE), &["tools", "path", "bun"])?;
+    let bun = ws::text(&bun.stdout);
+    let mut wrong = Vec::new();
+    for (number, row) in lookups().iter().enumerate() {
+        let root = scratch::scratch(&format!("lookup-{number}"))?;
+        for &(path, entry) in &row.entries {
+            place(&root, path, entry)?;
+        }
+        if let Some((file, body)) = row.manifest {
+            fs::write(root.join(file), body)?;
+        }
+        let project = "packages/shared/tsconfig.json";
+        fs::create_dir_all(root.join("packages/shared/src"))?;
+        fs::write(root.join("packages/shared/src/a.ts"), "export {};\n")?;
+        fs::write(
+            root.join(project),
+            serde_json::json!({ "extends": row.value, "include": ["src"] }).to_string(),
+        )?;
+        let found = hard_eng::tsc::settings(&root, project)
+            .ok()
+            .map(|text| serde_json::from_str::<serde_json::Value>(&text))
+            .transpose()?
+            .map(|value| value["compilerOptions"]["types"][0].to_string());
+        let wanted = row.reads.map(|path| format!("{:?}", marker(path)));
+        if found != wanted {
+            wrong.push(format!(
+                "{}: {found:?}, the rule gives {wanted:?}",
+                row.name
+            ));
+        }
+        if let Some(name) = wanted {
+            let out = hard_eng::work::tool_command(Path::new(bun.trim()), &root)
+                .args(["check", "--no-script", "--no-pretty", "-p", project])
+                .output()?;
+            let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
+            let name = name.trim_matches('"');
+            assert!(said.contains(&format!("'{name}'")), "{}: {said}", row.name);
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
 }
 
 #[test]
