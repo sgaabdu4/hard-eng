@@ -146,7 +146,12 @@ Limits that stay (coordinator's third ruling):
 - An error inside the trial ends `fold` with that error and no refusal line.
 - The landing holds `SIGINT`, `SIGTERM` and `SIGHUP`. `SIGKILL`, `SIGALRM` from a time limit or a power loss inside it can leave the branch reflog and the ref one line apart.
 
-Open, not ruled: the order check still reads `hard-eng.gates.json` and the test files of plan rows from the work tree, as the base does. An uncommitted `ui_paths` edit lets `fold` move the branch into a history that a clean checkout refuses.
+Limits that stay (coordinator's ruling after review round 2):
+
+- `fold` reads `ui_paths` from `hard-eng.gates.json` in the work tree, so an uncommitted edit can change what it joins; same on the base.
+- `fold` checks that the file of a `Pin:` row exists in the work tree, so an uncommitted deletion can change what it joins; same on the base.
+- The order check reads the test file text of a row from the work tree, so an uncommitted edit can change its verdict; same on the base.
+- On a branch that already has a history problem, `fold` can print `fold added a history problem` although the problem was there before and only its commit ID changed; same on the base.
 
 Cost of one whole `fold` run on 100 commits with 20 Regression rows, measured on 22 Dec before rule M, on the code that wrote a plan commit, under the shared heavy lock, at a load of about 10 to 22 on 8 cores:
 
