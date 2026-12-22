@@ -1,5 +1,6 @@
 """The ticked Regression row rule against a generated table of each invariant: the range it reads and the Git starts it adds."""
 
+from collections import Counter
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -199,19 +200,30 @@ BASE_STARTS = {
     "3-2-normal-push": 4,
     "3-2-normal-ci": 28,
 }
-WAITS_FOR_RULING = {
+FAULTED_IN_SHIPPED_SCOPE = {
     f"{rows}-{tests}-faulted-ci" for rows in (1, 2, 3) for tests in (1, 2)
 }
+
+
+def _allowed(cell: str) -> int:
+    _, _, state, path = cell.split("-")
+    if cell in FAULTED_IN_SHIPPED_SCOPE:
+        return 2
+    return 0 if path == "push" or state == "normal" else 1
 
 
 def test_the_row_rule_adds_at_most_one_git_start_in_a_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    over: dict[str, int] = {}
+    added: dict[str, int] = {}
     for cell in S_CELLS:
         with monkeypatch.context() as patched:
             _, starts = _starts(tmp_path / cell, patched, cell)
-        allowed = BASE_STARTS[cell] + (2 if cell in WAITS_FOR_RULING else 1)
-        if starts > allowed:
-            over[cell] = starts - BASE_STARTS[cell]
-    assert over == {}
+        added[cell] = starts - BASE_STARTS[cell]
+    wrong = {
+        cell: extra
+        for cell, extra in added.items()
+        if extra > _allowed(cell) or (cell in FAULTED_IN_SHIPPED_SCOPE and extra != 2)
+    }
+    assert wrong == {}
+    assert sorted(Counter(added.values()).items()) == [(0, 30), (1, 18), (2, 6)]
