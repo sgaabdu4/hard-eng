@@ -1,6 +1,8 @@
 """HE-UI-SOURCE (#1718): a person says yes to each library part and library folder that a branch adds."""
 
+import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -8,6 +10,8 @@ from pathlib import Path
 import pytest
 from comments import validate_suppressions
 from conftest import commit, git, init
+from debt_rules import rule_lines
+from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_setup
 
 SOURCE = Path(__file__).resolve().parents[1]
 UI = "components/ui/"
@@ -66,6 +70,7 @@ def project(
 ) -> Path:
     """A small app on a task branch whose base holds a button, a page frame and a page."""
     root = tmp_path / "repo"
+    root.parent.mkdir(exist_ok=True)
     init(root)
     write(
         root,
@@ -489,3 +494,128 @@ def test_the_folder_bypass_fails(tmp_path: Path) -> None:
     )
     found = findings(root)
     assert len(found) == 1 and "ui_library adds app/billing/* with no yes" in found[0]
+
+
+@pytest.mark.parametrize("pending", [False, True], ids=["recorded", "pending"])
+def test_the_findings_never_enter_the_debt_record(
+    tmp_path: Path, pending: bool
+) -> None:
+    """A record that holds the lines of this rule word for word, or that waits for `adopt`, excuses none, and `adopt` finds none to record."""
+    root = project(tmp_path)
+    write(
+        root,
+        {
+            SPINNER: part("PromoSpinner"),
+            "hard-eng.gates.json": gates([*LIBRARY, "app/screens/*"]),
+        },
+    )
+    found = findings(root)
+    assert len(found) == 2, found
+    recorded = str(rule_lines(root, "main"))
+    assert "the new part" not in recorded and "ui_library adds" not in recorded
+    record: dict[str, object] = {
+        "version": 1,
+        "gates": {},
+        "rules": {"HE-UI-SOURCE": dict.fromkeys(found, 1)},
+        "schedules": [{"total": 2, "prs": 0}],
+    }
+    if pending:
+        record |= {"pending": "an update", "rules": {}, "schedules": []}
+    write(root, {"hard-eng.debt.json": json.dumps(record)})
+    assert findings(root) == found
+
+
+def test_the_words_of_each_finding(tmp_path: Path) -> None:
+    """Plain sentences of at most 20 words, the owner's file first, and a form that passes when it is filled in."""
+    from design_change import DESIGN_HEADER
+
+    root = project(tmp_path)
+    write(
+        root,
+        {
+            SPINNER: part("PromoSpinner"),
+            "hard-eng.gates.json": gates([*LIBRARY, "app/screens/*"]),
+        },
+    )
+    folder, spinner = findings(root)
+    write(root, {"PLAN.md": plan(YES)})
+    entry = findings(root)[-1]
+    assert DESIGN_HEADER == (
+        "HE-UI-SOURCE: A person says yes to each new library part and library folder. "
+        "Autonomous work can use each part that UI-LIBRARY.md lists. "
+        "It cannot approve a new part or folder."
+    )
+    assert folder == (
+        "hard-eng.gates.json: ui_library adds app/screens/* with no yes. "
+        "Remove the entry, or ask the person. "
+        "After a yes, add this row to Sources + coverage in the plan: "
+        "- Library folder: Proposal — add `app/screens/*` to ui_library; "
+        "yes — user, <place of the answer>"
+    )
+    assert spinner == (
+        f"{SPINNER}: the new part PromoSpinner has no yes from a person. "
+        "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
+        "When a person can answer, show them a picture and ask. "
+        "Then write their answer in ux_reference: "
+        '`Decision: add "PromoSpinner" — asked "Add the new part PromoSpinner?", '
+        'the owner said "yes" <YYYY-MM-DD>`'
+    )
+    assert entry == (
+        f"{SPINNER}: the new part PromoSpinner has no `new` entry. "
+        "Add one for this file to the `Controls:` line of the plan."
+    )
+    for text in (DESIGN_HEADER, folder, spinner, entry):
+        prose = re.sub(r"`Decision:.*`|- Library folder:.*", "", text)
+        for sentence in re.split(r"(?<=[.?!]) ", prose):
+            assert len(sentence.split()) <= 20, sentence
+    line = spinner.partition("`")[2].rpartition("`")[0]
+    row = folder[folder.index("- Library folder:") :]
+    write(
+        root,
+        {
+            "PLAN.md": plan(
+                ENTRY,
+                line.replace("<YYYY-MM-DD>", "2026-12-22"),
+                rows=row.replace("<place of the answer>", "chat of 22 December"),
+            )
+        },
+    )
+    assert findings(root) == []
+
+
+TAG = "src/ui/PriceTag.tsx"
+TAG_IMAGE = "mockup-image-bytes"
+TAG_LINES = (
+    f"Controls: Price tag — new `{TAG}` — mockup ![Mockup](design/tag.png)\n",
+    ASKED.format("PriceTag") + "\n",
+)
+
+
+def test_an_extracted_part_passes_with_the_normal_section(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A part cut out of a page with no visible change needs a yes, and ship accepts the normal section with equal Before and After pictures."""
+    old = "Controls: None — the fixture changes only wording.\n"
+    assert old in REAL_UX
+    ux = REAL_UX.replace(old, "".join(TAG_LINES))
+    committed = {TAG: part("PriceTag"), "design/tag.png": TAG_IMAGE}
+
+    def setup(*arguments: object, **options: object) -> object:
+        return ship_setup(*arguments, **options, committed=committed)
+
+    monkeypatch.setattr("test_ui_quality.ship_setup", setup)
+    monkeypatch.setattr("test_ui_quality.BEFORE_BYTES", b"after-390")
+    fixture, _, after = full_ship(tmp_path, monkeypatch, ux=ux)
+    assert after == b"after-390"
+    serve_attachments(monkeypatch, after)
+    digest = hashlib.sha256(TAG_IMAGE.encode()).hexdigest()
+    looks = fixture.root / ".git/hard-eng/look/mockup.json"
+    looks.write_text(json.dumps({"images": [{"sha256": digest, "read": True}]}))
+    ready(fixture.root, fixture)
+
+    root = project(tmp_path / "app", library=["src/ui/*"])
+    text = fixture.plan.read_text()
+    write(root, {TAG: part("PriceTag"), "PLAN.md": text.replace(TAG_LINES[1], "")})
+    assert len(findings(root)) == 1
+    write(root, {"PLAN.md": text})
+    assert findings(root) == []
