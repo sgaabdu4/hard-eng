@@ -56,15 +56,22 @@ COUNTED = (
     f"`{update_runner.UPDATE_COMMAND}` again."
 )
 REPAIR = (
-    f"Fix the failing checks of this repair on main, in a {{request}} of its own, not on branch {BRANCH}."
-    "{adopt} After that {request} merges, run setup again in the root folder of this "
-    f"project: `{SETUP_COMMAND}`. If it prints that an update is ready, run "
-    f"`{update_runner.UPDATE_COMMAND}` again. If it prints no ready update and no error, no "
-    f"repair is needed: close the {{request}} of {BRANCH} when one is open."
+    f"{BRANCH} holds a repair of the Hard Eng install. Do not commit the fix there: make "
+    "a new branch from main, fix the failing checks on it, and open a {request} into "
+    "main.{adopt} After that {request} merges, {rename}run setup again in the root folder "
+    f'of this project: `{SETUP_COMMAND}`. If setup prints "ready on {BRANCH}", run '
+    f"`{update_runner.UPDATE_COMMAND}` again. If setup ends with an error or names "
+    "another step, do that step, then run setup again. If setup prints "
+    f'"{update_runner.NO_NEWER}" and names no step, no repair is needed: close the '
+    f"{{request}} of {BRANCH} when one is open."
 )
 REPAIR_ADOPT = (
-    f" In that {{request}}, also {ADOPT} and commit what it changes. If "
-    "HE-DEBT-SHRINK-ONLY still refuses that {request}, do the step that the refusal names."
+    f" After the fix, {ADOPT} on that new branch and commit what it changes. If "
+    "HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names."
+)
+REPAIR_RENAME = (
+    f"rename {BRANCH}, because it also holds commits that are not part of the repair; "
+    f"they stay on the new name: `git branch -m {BRANCH} <name>`. Then "
 )
 FIX_ROWS = {
     "no record": NO_RECORD,
@@ -188,9 +195,14 @@ def fix_the_base(target: Path, held: str) -> str:
     return git(fix, "rev-parse", "HEAD")
 
 
-def repair_words(held: str, request: str = "pull request") -> str:
+def repair_words(
+    held: str, request: str = "pull request", *, alone: bool = False
+) -> str:
     adopt = "" if held in {"no record", "a mark"} else REPAIR_ADOPT
-    return REPAIR.format(adopt=adopt.format(request=request), request=request)
+    rename = REPAIR_RENAME if alone else ""
+    return REPAIR.format(
+        adopt=adopt.format(request=request), rename=rename, request=request
+    )
 
 
 VERIFIED_IS_HEAD = """
