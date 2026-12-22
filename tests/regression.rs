@@ -905,6 +905,45 @@ fn a_refused_row_has_its_line_beside_a_good_row() {
     );
 }
 
+const MARK: &str = "cafe0123";
+
+/// A well-formed or an ill-formed text of the place, with the mark in it.
+fn marked(place: Place, well_formed: bool) -> String {
+    match (place, well_formed) {
+        (_, false) => format!("{MARK}\n"),
+        (Place::BaseId | Place::CommitId(_) | Place::Parent(_), true) => MARK.repeat(5),
+        (_, true) => MARK.into(),
+    }
+}
+
+#[test]
+fn no_text_of_a_refused_row_is_in_its_result() {
+    let good = faulty_facts();
+    let places = places(good.commits.len());
+    let mut rows = Vec::new();
+    let mut all = good.clone();
+    for place in &places {
+        put(&mut all, *place, &marked(*place, false));
+    }
+    rows.push(all);
+    for bad in &places {
+        let mut facts = good.clone();
+        for place in &places {
+            if *place != Place::RowId {
+                put(&mut facts, *place, &marked(*place, true));
+            }
+        }
+        put(&mut facts, *bad, &marked(*bad, false));
+        rows.push(facts);
+    }
+    for (facts, line) in rows.iter().zip(lines(&rows)) {
+        assert!(format!("{facts:?}").contains(MARK));
+        let result = format!("{:?} {line:?}", Row::new(facts));
+        assert!(result.contains("Refused"), "{result}");
+        assert!(!result.contains(MARK), "{result}");
+    }
+}
+
 #[test]
 fn a_path_takes_only_the_listed_characters() {
     let mut wrong = Vec::new();
