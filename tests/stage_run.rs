@@ -54,22 +54,17 @@ fn the_host_keeps_each_reply_with_its_status_and_never_the_download_address()
     assert_eq!(std::fs::read(dir.join("0002.json"))?, refused);
     assert_eq!(std::fs::read(dir.join("0003.redirect"))?, Vec::<u8>::new());
     assert_eq!(std::fs::read(dir.join("0004.zip"))?, blob);
-    let mut names = Vec::new();
+    let mut files = 0;
     for entry in std::fs::read_dir(&dir)? {
-        let path = entry?.path();
-        let text = String::from_utf8_lossy(&std::fs::read(&path)?).into_owned();
+        let bytes = std::fs::read(entry?.path())?;
+        let holds = |part: &[u8]| bytes.windows(part.len()).any(|window| window == part);
         assert!(
-            !text.contains("secret-signature") && !text.contains("/blob/"),
-            "{} holds the download address",
-            path.display()
+            !holds(b"secret-signature") && !holds(b"/blob/"),
+            "a kept file holds the download address"
         );
-        names.push(
-            path.file_name()
-                .map(|name| name.to_string_lossy().into_owned()),
-        );
+        files += 1;
     }
-    names.sort();
-    assert_eq!(names.len(), 5);
+    assert_eq!(files, 5);
     Ok(())
 }
 
@@ -155,7 +150,12 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
         host.commit_pulls(REPO, "5555555555555555555555555555555555555555")
             .is_err()
     );
-    let targets: Vec<String> = fake.targets().into_iter().map(|seen| seen.target).collect();
+    let seen = fake.targets();
+    assert!(
+        seen.iter()
+            .all(|call| call.authorization.as_deref() == Some("Bearer token"))
+    );
+    let targets: Vec<String> = seen.into_iter().map(|call| call.target).collect();
     assert_eq!(
         targets,
         vec![
