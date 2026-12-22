@@ -5,6 +5,7 @@ import local_ui_proof
 import plan_parent
 import pytest
 from conftest import commit, git
+from plan_hotfix import hotfix_problem
 from plan_order import order_problem
 from test_plan_hotfix import (
     FIXED,
@@ -221,3 +222,14 @@ def test_a_ticked_row_reads_the_files_of_the_head_it_judges(
     git(repository, "switch", "-q", "-")
     assert git(repository, "rev-parse", "HEAD") == old
     assert verdict(repository, point, judged) == ["", ""]
+
+
+def test_a_crlf_hotfix_plan_reads_the_same_at_a_named_commit(repository: Path) -> None:
+    write(repository, FIXED, "x = 0\n")
+    base = commit(repository, "app")
+    write(repository, HOTFIX, hotfix().replace("\n", "\r\n"))
+    write(repository, FOLLOW, follow_up().replace("\n", "\r\n"))
+    write(repository, FIXED, "x = 1\n")
+    head = commit(repository, "hotfix")
+    hotfix_problem(repository, base, "HEAD")
+    hotfix_problem(repository, base, head)
