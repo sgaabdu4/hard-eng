@@ -172,13 +172,33 @@ def versions_only(root: Path, base: str, changed: set[str]) -> bool:
     )
 
 
+def plans_of_change(root: Path, base: str, changed: set[str], plans: set[str]) -> bool:
+    """Each changed plan file is one that the plan check takes for this change: judged by it, with a status, edited in words, and not finished work of the base."""
+    if not plans:
+        return True
+    from change_size import judged_plans, unedited_plans
+    from plans import held_text, plan_status
+
+    _, _, applicable = judged_plans(root, base, changed)
+    judged = {
+        str(path.relative_to(root))
+        for path in applicable
+        if path.is_file() and plan_status(path.read_text())
+    }
+    return plans <= judged - unedited_plans(root, base, plans) and all(
+        plan_status(held_text(root, base, name) or "") != "Complete" for name in plans
+    )
+
+
 def update_versions_only(
-    root: Path, base: str, bumped: set[str], planned: bool
+    root: Path, base: str, bumped: set[str], plans: set[str], changed: set[str]
 ) -> bool:
     """The debt rule's answer: where a manifest, pin file or pointer moved, only those are judged, so a lock file may hold anything. An MCP file or lock files alone get the plan rule's answer."""
     moved = {
         name for name in bumped if PurePosixPath(name).name not in DEPENDENCY_LOCKS
     }
     if moved and moved.isdisjoint(MCP_FILES):
-        return versions_only(root, base, moved)
-    return not planned and versions_only(root, base, bumped)
+        return versions_only(root, base, moved) and plans_of_change(
+            root, base, changed, plans
+        )
+    return not plans and versions_only(root, base, bumped)
