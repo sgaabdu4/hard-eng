@@ -13,6 +13,7 @@ import ci_jobs
 import gate_config
 import pytest
 import shards
+from conftest import SOURCE
 from project_files import KEPT
 from test_shard_workflow import suite_config
 from test_shards import pytest_group, shard_gate
@@ -243,6 +244,20 @@ def test_two_runs_on_one_commit_give_equal_lists_on_every_shard(
             stopped.setattr(socket, "socket", refuse)
             found.append(lists(folder))
     assert found == [BETA_TWICE, BETA_TWICE]
+
+
+def test_every_test_file_of_this_repository_is_in_one_shard() -> None:
+    config = json.loads((SOURCE / "hard-eng.gates.json").read_text())
+    group = config["packages"][0]
+    base, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
+    weights = shards.shard_weights(SOURCE, group, base, sizes)
+    parts = shards.split(weights, shards.shard_count(config))
+    on_disk = sorted(
+        path.relative_to(SOURCE).as_posix()
+        for path in (SOURCE / "tests").rglob("test_*.py")
+    )
+    assert len(on_disk) > 600
+    assert sorted(name for part in parts for name in part) == on_disk
 
 
 @pytest.mark.parametrize(("sizes", "times", "base", "changed", "expected"), FAMILIES)
