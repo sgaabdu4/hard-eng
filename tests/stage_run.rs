@@ -1606,6 +1606,39 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
         judge(covering_world(&repo, &repo.head, &paths)?)?,
         &covered,
     );
+
+    let outside = commit(&repo.root, &[("outside.txt", "new\n")], "outside")?;
+    let moved = Repo {
+        root: repo.root.clone(),
+        before: repo.before.clone(),
+        tree: git(&repo.root, &["rev-parse", &format!("{outside}^{{tree}}")])?,
+        head: outside,
+        pushed: String::new(),
+        forced: String::new(),
+    };
+    let pushed = git(
+        &repo.root,
+        &[
+            "commit-tree",
+            &moved.tree,
+            "-p",
+            &moved.before,
+            "-m",
+            "pushed",
+        ],
+    )?;
+    let (lines, _) = reported_in(
+        &moved,
+        covering_world(&moved, &moved.head, &["a.txt"])?,
+        &push_of(&moved, &pushed, Some(&moved.before))?,
+        Some(vec!["js-lint", "js-test"]),
+        &moved.root.join("proj"),
+    )?;
+    check(
+        "a pushed change outside the project folder",
+        judged_lines(lines),
+        &covered,
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
