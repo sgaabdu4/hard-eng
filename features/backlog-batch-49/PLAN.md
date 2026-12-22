@@ -61,6 +61,9 @@ Deliverables: None
 - Before round 2, R1, the question: In scope — The quoted question must EQUAL the printed question for the names of the line, letter for letter.
 - Before round 2, R2, a section with no visual change: In scope — a section that is not a full one must become the full section first
 - Before round 2, R3, a yes from another session: In scope — The session citation ` (session <id>)` after the date
+- Round 2 rule P, a plan that rides along: In scope — A plan that rides along gives no yes and no entry.
+- Round 2 rule E, the entry step: In scope — `ENTRY_STEP` must be true and enough
+- Round 2 rule E4, three or more parts: In scope — "For three parts" becomes true for three or more
 - Round 1 rule F, a folder yes: In scope — A yes for a new `ui_library` entry covers the components that the matched files held at the branch point.
 - Round 1 rule C, a `new` entry: In scope — A `new` entry counts only on a `Controls:` line that the base's own plan checks judge.
 - Round 1 finding 6, a yes that a later commit took out: In scope — The check of the whole branch against its base, as CI runs it, finds it.
@@ -122,6 +125,9 @@ Authority: Autonomous, batch 49 brief. The coordinator accepted stage 1 with one
 - [x] Logic: one `Decision:` line with several quoted names already gives each name (asked form, one "yes") (stage 2 ruling 4) → `tests/test_design_change.py::test_one_question_can_name_several_parts`
 - [x] Logic: ONE form records a person's yes, for a new part AND for a new `ui_library` entry (rule Y) → `tests/test_design_yes.py::test_only_the_closed_form_is_a_yes`
 - [x] Logic: the folder uses the same line, and a `Proposal` row gives no yes (rule Y4) → `tests/test_design_yes.py::test_the_same_form_records_the_yes_for_a_folder`
+- [x] Logic: A plan that rides along gives no yes and no entry. A plan that no person edited gives none too. (rule P) → `tests/test_design_yes.py::test_a_draft_beside_the_plan_of_the_branch_gives_nothing` and `tests/test_design_yes.py::test_an_old_yes_in_a_plan_that_no_person_edited_gives_nothing`
+- [x] Logic: `ENTRY_STEP` must be true and enough: a plan that follows it, and nothing else, passes this rule and the plan check. (rule E) → `tests/test_design_yes.py::test_the_entry_step_alone_passes_this_rule_and_the_plan_check` and `tests/test_design_yes.py::test_the_entry_step_needs_each_of_its_clauses`
+- [x] Logic: "For three parts" becomes true for three or more (rule E4) → `tests/test_design_yes.py::test_each_printed_form_passes_when_it_is_filled_in`
 - [x] Logic: The quoted question must EQUAL the printed question for the names of the line, letter for letter. (R1) → `tests/test_design_yes.py::test_three_parts_need_the_question_in_the_order_of_the_line` and the question rows of the first table.
 - [x] Logic: a section that is not a full one must become the full section first (R2) → `tests/test_design_yes.py::test_a_printed_step_works_from_a_plan_with_no_visual_section`
 - [x] Logic: The session citation ` (session <id>)` after the date is part of the closed form. (R3) → `tests/test_design_yes.py::test_only_the_closed_form_is_a_yes`
