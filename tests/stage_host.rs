@@ -783,6 +783,7 @@ fn ask<'a>(commits: &'a Commits, candidates: &'a [String], jobs: &'a [JobSpec]) 
         release_branch: RELEASE_BRANCH,
         pushed: PUSHED,
         before: &commits.base,
+        prefix: "",
         candidates,
         jobs,
     }

@@ -529,12 +529,10 @@ fn judged(
         return lines;
     };
     let scope = git::prefix(place.project).and_then(|prefix| {
-        Ok(git::changes(place.project, before)?
-            .into_iter()
-            .map(|change| format!("{prefix}{}", change.path))
-            .collect::<Vec<String>>())
+        let paths = git::changed_between(place.top, before, push.after(), &prefix)?;
+        Ok((prefix, paths))
     });
-    let Ok(scope) = scope else {
+    let Ok((prefix, scope)) = scope else {
         lines.push("jobs: not judged, the changed files are not read".to_owned());
         return lines;
     };
@@ -569,6 +567,7 @@ fn judged(
             release_branch: "",
             pushed: push.after(),
             before,
+            prefix: &prefix,
             candidates: &candidates,
             jobs: &specs,
         },
