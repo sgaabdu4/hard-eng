@@ -14,6 +14,7 @@ from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
 from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
 
+JUDGED = "judged.txt"
 WORD_CHARACTER = re.compile(r"\w")
 DIGIT_RUN = re.compile(r"\d+")
 COUNTED_WORDS = re.compile(r"(?<!\w)N((?: \w+){1,2})")
@@ -523,6 +524,35 @@ def judging_job(shard: str | None) -> bool:
     from ci_jobs import shard_scope
 
     return shard_scope(shard) == "rest"
+
+
+def rules_proof(root: Path, base: str | None) -> str | None:
+    """The commit and the base that a proof of judged rules names; None when the base is no full commit name, which can move between two jobs, or Git sees a change that the commit does not hold."""
+    from project_files import clean_tree
+
+    if not base or len(base) not in (40, 64) or base.strip("0123456789abcdef"):
+        return None
+    state = clean_tree(root)
+    return f"{state[0]} {base}\n" if state and state[1] else None
+
+
+def mark_rules(root: Path, base: str | None) -> None:
+    """Leave the proof that the rest job judged the rules of this commit and passed."""
+    from shards import leave_mark
+
+    if proof := rules_proof(root, base):
+        leave_mark(root, "rest", JUDGED, proof)
+
+
+def rules_judged(root: Path, base: str | None) -> bool:
+    """Whether the downloaded files hold the proof of the rest job for this commit and base."""
+    from shards import KEPT
+
+    try:
+        kept = (root / KEPT / "rest" / JUDGED).read_text()
+    except (OSError, UnicodeDecodeError):
+        return False
+    return kept == rules_proof(root, base)
 
 
 def judged_late(

@@ -41,8 +41,6 @@ ASSIGNED: dict[tuple[str, str, str], tuple[Path, dict[str, str]]] = {}
 PROVEN = "proven.txt"
 FALLOW_STEP = "      - name: Keep the Fallow report"
 RAN = "ran.txt"
-JUDGED = "judged.txt"
-FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 MINIMUM_DECIMALS_FROM = (7, 17, 1)
 PYTEST_FILE = "Move those settings to a file that pytest reads with no option."
@@ -429,31 +427,6 @@ def mark_shard(root: Path, part: str, proven: bool) -> None:
     """Leave one file in the folder of a numbered shard, so that its upload is never empty."""
     if part.isdecimal():
         leave_mark(root, part, PROVEN if proven else RAN, "ok\n")
-
-
-def rules_proof(root: Path, base: str | None) -> str | None:
-    """The commit and the base that a proof of judged rules names; None when the base is no full commit name, which can move between two jobs, or Git sees a change that the commit does not hold."""
-    from project_files import clean_tree
-
-    if not FULL_COMMIT.fullmatch(base or ""):
-        return None
-    state = clean_tree(root)
-    return f"{state[0]} {base}\n" if state and state[1] else None
-
-
-def mark_rules(root: Path, base: str | None) -> None:
-    """Leave the proof that the rest job judged the rules of this commit and passed."""
-    if proof := rules_proof(root, base):
-        leave_mark(root, "rest", JUDGED, proof)
-
-
-def rules_judged(root: Path, base: str | None) -> bool:
-    """Whether the downloaded files hold the proof of the rest job for this commit and base."""
-    try:
-        kept = (root / KEPT / "rest" / JUDGED).read_text()
-    except (OSError, UnicodeDecodeError):
-        return False
-    return kept == rules_proof(root, base)
 
 
 def proven_shard(root: Path) -> bool:
