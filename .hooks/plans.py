@@ -13,6 +13,7 @@ from plan_parent import (
     design_notice,
     each_stage,
     fault_entries,
+    judged_plans,
     scope_problem,
 )
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
@@ -107,8 +108,9 @@ def _plan_files(root: Path) -> list[Path]:
     ]
 
 
-def plan_folders(root: Path) -> set[Path]:
-    return {path.parent.relative_to(root) for path in plan_files(root)} - {Path(".")}
+def plan_folders(root: Path, head: str = "HEAD") -> set[Path]:
+    plans = judged_plans(root, head)
+    return {path.parent.relative_to(root) for path in plans} - {Path(".")}
 
 
 def is_plan_capture(name: str, folders: set[Path]) -> bool:
@@ -336,22 +338,6 @@ def split_rule_line(line: str) -> tuple[str, str, str, str]:
         return label, verdict, text, "needs Pass, Fail or N/A"
     problem = "" if text else "needs text after the dash"
     return label, verdict, text, problem if dash else "needs a dash after the verdict"
-
-
-def judged_plan_controls(
-    content: str, plan: Path | None, age: Callable[[], bool] | None
-) -> None:
-    """A plain `Controls: None — reason` line needs no part checks, so the Stop path loads no new module for it."""
-    lines = [x for x in content.splitlines() if x.startswith("Controls:")]
-    if (
-        len(lines) == 1
-        and lines[0].startswith("Controls: None — ")
-        and lines[0][17:18].strip()
-    ):
-        return
-    from plan_controls import judged_controls, plan_root
-
-    judged_controls(content, plan and plan_root(plan), age)
 
 
 def ux_proof(
@@ -701,6 +687,13 @@ def held_text(
         if env is not None:
             raise ValueError(f"Cannot read {name} at {reference}: {error}") from error
         return None
+
+
+def judged_text(root: Path, name: str, head: str = "HEAD") -> str:
+    """The work-tree text of a plan, or its text at `head` when a caller names that commit."""
+    if head != "HEAD":
+        return _git_output(root, "show", f"{head}:{name}")
+    return (root / name).read_text()
 
 
 def origin_default(root: Path) -> str:

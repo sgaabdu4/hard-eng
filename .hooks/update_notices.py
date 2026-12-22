@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -9,8 +10,12 @@ from update_runner import (
     LOG_FILE,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
+    UPDATE_REF,
     UpdateNeeded,
+    installed_revision,
     last_result,
+    revision_at,
+    update_base,
     update_running,
 )
 
@@ -20,12 +25,112 @@ if TYPE_CHECKING:
     import debt
     from gate_config import Gate
 
-UNFINISHED = (
-    f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
-    f"with `git branch <name> {UPDATE_BRANCH}`, "
-    "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
+OTHER_CODE = (
+    f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "
+    "Hard Eng code in {checkout}. That code is release {held}, and this push is release "
+    "{pushed}. So a failed check above is no result for the pushed release: do not fix "
+    "it yet. First delete the link: `rm {hook}`. Then run setup again in the root folder "
+    "of this project, which installs the hook as a file: `{setup}`. Then run "
+    f"`{UPDATE_COMMAND}` again."
 )
+
+
+def fix_steps(root: Path, repair: bool | None = None) -> str:
+    """What to do about a failed check of the update branch."""
+    from debt import base_record
+    from debt_change import own_record
+    from gate_config import BASE_FIRST
+
+    base = update_base(root)
+    tip = f"origin/{base}"
+    if repair is None:
+        release = revision_at(root, f"origin/{UPDATE_BRANCH}")
+        repair = release is not None and release == revision_at(root, tip)
+    if repair:
+        return older_fix_steps(root, base)
+    again = f"After it merges, run `{UPDATE_COMMAND}` again."
+    if base_record(root, tip) is None:
+        return first_record_steps(f"{base}, in a separate pull request", base, again)
+    if own_record(root, tip) is None:
+        return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
+    where, unavailable = update_place(root)
+    return unavailable or counted_fix_steps(base, where)
+
+
+def counted_fix_steps(base: str, where: str) -> str:
+    """The record of the base can hold lines that are fixed there already, so only the refusal of the debt rule names a count."""
+    from debt import ADOPT
+    from gate_config import DEBT_FILE
+
+    return (
+        f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
+        f"HE-ENV-CONFIG and their plan, which stay uncounted in {DEBT_FILE}: commit them {where}, "
+        f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
+        f"in a separate pull request. In that pull request, also run {ADOPT} and commit its changes. "
+        f"If HE-DEBT-SHRINK-ONLY still refuses that pull request, do the step that the refusal names. "
+        f"After the pull request merges, run `{UPDATE_COMMAND}` again."
+    )
+
+
+def first_record_steps(place: str, base: str, again: str) -> str:
+    from gate_config import BASE_FIRST, DEBT_FILE
+
+    return (
+        f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
+        f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
+        f"be committed on {UPDATE_BRANCH}): fix other checks on {place}. {BASE_FIRST} {again}"
+    )
+
+
+def update_place(root: Path) -> tuple[str, str | None]:
+    """Where the update branch takes a commit, else why its worktree cannot."""
+    from update_pr import publishing_checkout
+
+    existing, unavailable = publishing_checkout(root)
+    if existing is not None:
+        return f"in {existing}", unavailable
+    return own_worktree(root), unavailable
+
+
+def own_worktree(root: Path) -> str:
+    folder = root.parent / f"{root.name}-hard-eng-update"
+    return f"in its own worktree (`git worktree add {folder} {UPDATE_BRANCH}`)"
+
+
+def older_fix_steps(root: Path, base: str) -> str:
+    from gate_config import DEBT_FILE
+    from update_pr import git_lines
+
+    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
+        return first_record_steps(base, base, f"Then run `{UPDATE_COMMAND}` again.")
+    where, unavailable = update_place(root)
+    return unavailable or (
+        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
+        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
+        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
+        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
+    )
+
+
+def other_code_note(root: Path, hook: Path | None) -> str:
+    """The text for a push that `hook` refused, when the hook is the linked form of the Hard Eng launcher and starts the code of a checkout with another release than the pushed one; empty else. A launcher file starts the code of the pushed checkout, and a project's own hook is not judged here."""
+    from hook_chain import SETUP_COMMAND
+    from hook_launchers import is_own
+
+    if hook is None or not hook.is_symlink():
+        return ""
+    checkout = hook.resolve().parent.parent
+    held = installed_revision(checkout) if is_own(checkout, hook) else None
+    pushed = revision_at(root, UPDATE_REF)
+    if not isinstance(held, str) or not pushed or held == pushed:
+        return ""
+    return OTHER_CODE.format(
+        hook=shlex.quote(str(hook)),
+        checkout=checkout,
+        held=held[:12],
+        pushed=pushed[:12],
+        setup=SETUP_COMMAND,
+    )
 
 
 def _git_changed_paths(root: Path, tip: str, head: str) -> set[str] | None:

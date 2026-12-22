@@ -1,21 +1,40 @@
 """`fold` joins a branch's commits under the commit limit, keeps the tree, the plan order and the review records."""
 
 import json
+import os
+import re
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 import fold as fold_module
+import plan_hotfix
+import plan_order
+import plan_order_full
 import plan_parent
+import plans
 import pytest
-from challenge import earlier_reviews, store
+import ship_record
+from challenge import earlier_reviews, shipping_note, store
 from conftest import commit, git
 from fold import fold, fold_command
 from gate_config import DEBT_FILE, SOURCE_FILE
 from look_branch import branch_heads
+from look_records import records_for
 from plan_order import order_problem
+from test_look import (
+    full_plan,
+    good_answer,
+    install_agent,
+    look_project,
+    make_images,
+    run_look,
+)
 from test_plan_order import PLAN, ROW, TEST, plan, write
 from update_pr import RECORD_SUBJECT
 from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
+
+project = pytest.fixture(look_project)
 
 
 def round_robin(root: Path, count: int, files: int) -> None:
@@ -115,7 +134,7 @@ def test_a_fold_that_cannot_reach_the_limit_leaves_the_branch(
     assert fold(repository, base, 2) == 1
     assert git(repository, "rev-parse", "HEAD") == head
     out = capsys.readouterr().out
-    assert "only to 3" in out and "PR of their own" in out
+    assert "to --max 2: no commit can join" in out and "PR of their own" in out
 
 
 def test_a_different_tree_is_refused(
@@ -142,13 +161,13 @@ def test_a_fold_that_adds_a_history_problem_is_refused(
     round_robin(repository, 4, 2)
     head = git(repository, "rev-parse", "HEAD")
 
-    def rule() -> None:
-        if git(repository, "rev-parse", "HEAD") != head:
-            raise ValueError("a history rule broke")
-        if prior_problem is not None:
-            raise ValueError(prior_problem)
+    def rules(root: Path, point: str, judged: str) -> list[Callable[[], object]]:
+        def rule() -> None:
+            if judged != head:
+                raise ValueError("a history rule broke")
+            if prior_problem is not None:
+                raise ValueError(prior_problem)
 
-    def rules(root: Path, point: str | None) -> list[Callable[[], object]]:
         return [rule]
 
     monkeypatch.setattr(plan_parent, "history_jobs", rules)
@@ -403,3 +422,362 @@ def test_a_fold_keeps_the_branch_reflog_and_its_review(repository: Path) -> None
     assert fold(repository, base, 2) == 0
     new = git(repository, "rev-parse", "HEAD")
     assert earlier_reviews(repository, new) == [(old, "codex", "no findings\n")]
+
+
+def cite(root: Path, *ids: str) -> None:
+    write(root, PLAN, plan() + f"\nCommits: {', '.join(ids)}.\n")
+
+
+def code(root: Path, name: str, message: str) -> str:
+    write(root, f"src/{name}.txt", f"{name}\n")
+    return commit(root, message)
+
+
+def cited_branch(root: Path, *names: str) -> tuple[str, str, str]:
+    base = git(root, "rev-parse", "HEAD")
+    write(root, PLAN, plan())
+    commit(root, "plan first")
+    commits = [code(root, name, name) for name in names]
+    cite(root, commits[0][:9])
+    return base, commits[0], commit(root, "plan cites")
+
+
+def regression_plan(*rows: tuple[str, str]) -> str:
+    lines = "\n".join(
+        f"- [ ] Regression: case {number} → `{test}`, fixing `{fixed}`"
+        for number, (test, fixed) in enumerate(rows)
+    )
+    cause = "Same cause: the old value stays."
+    return (
+        plan()
+        .replace("Same cause: N/A — fixture command, not a fix.", cause)
+        .replace(ROW, lines)
+    )
+
+
+def planned_steps(root: Path, text: str, *steps: tuple[str, str]) -> str:
+    base = git(root, "rev-parse", "HEAD")
+    write(root, PLAN, text)
+    commit(root, "plan first")
+    for number, (name, content) in enumerate(steps):
+        write(root, name, content)
+        commit(root, f"s{number}")
+    order_problem(root, base)
+    return base
+
+
+def test_a_fold_keeps_a_python_test_add_where_the_single_commits_show_it(
+    repository: Path,
+) -> None:
+    zero = "def test_0():\n    assert True\n"
+    both = zero + "\n\ndef test_1():\n    assert True\n"
+    base = planned_steps(
+        repository,
+        regression_plan(
+            (f"{TEST}::test_0", "src/fix0.py"), (f"{TEST}::test_1", "src/fix1.py")
+        ),
+        ("src/c.py", "c = 1\n"),
+        ("src/d.py", "d = 1\n"),
+        (TEST, zero + ")\n"),
+        ("src/fix0.py", "x = 1\n"),
+        (TEST, zero),
+        (TEST, zero.replace("True", "1 == 1")),
+        (TEST, both),
+        ("src/fix1.py", "x = 1\n"),
+        (TEST, both + "# done\n"),
+        ("src/a.py", "a = 1\n"),
+        ("src/b.py", "b = 1\n"),
+    )
+    assert fold(repository, base, 10) == 0
+    order_problem(repository, base)
+    assert subjects(repository, base) == [
+        "plan first",
+        *("s0", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s10"),
+    ]
+
+
+def rust_branch(root: Path) -> str:
+    rust = "tests/t.rs"
+    write(root, rust, "// works\n")
+    commit(root, "comment on the base")
+    return planned_steps(
+        root,
+        regression_plan((f"{rust}::works", "src/a.rs")),
+        ("src/a.rs", "fn a() {}\n"),
+        (rust, "use works;\n"),
+        (rust, "// works\nfn works() {}\n"),
+        (rust, "// works\n// done\n"),
+    )
+
+
+def test_a_fold_keeps_a_rust_test_add_where_the_single_commits_show_it(
+    repository: Path,
+) -> None:
+    base = rust_branch(repository)
+    assert fold(repository, base, 4) == 0
+    order_problem(repository, base)
+    assert subjects(repository, base) == ["plan first", "s0", "s1", "s2"]
+
+
+def test_a_fold_looks_past_a_step_that_moves_a_test_add(repository: Path) -> None:
+    base = rust_branch(repository)
+    assert fold(repository, base, 3) == 0
+    order_problem(repository, base)
+    assert subjects(repository, base) == ["plan first", "s0", "s1"]
+
+
+def test_a_fold_keeps_the_clean_look_and_review(tmp_path: Path, project: Path) -> None:
+    git(project, "branch", "-M", "main")
+    base = git(project, "rev-parse", "HEAD")
+    git(project, "switch", "-qc", "work")
+    board = "features/kpi-board/PLAN.md"
+    write(project, ".gitignore", ".hard-eng/\n")
+    write(project, board, full_plan("A KPI board with one card."))
+    commit(project, "inputs")
+    for name in ("one", "two", "three"):
+        code(project, name, name)
+    old = git(project, "rev-parse", "HEAD")
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, good_answer(1))
+    run_look(project, "claude", images, extra=["--plan", board])
+    run_look(project, "claude", images, extra=["--plan", board])
+    output = project / ".hard-eng/review.txt"
+    output.write_text("no findings\n")
+    record = store(project, old).with_suffix(".json")
+    record.parent.mkdir(parents=True, exist_ok=True)
+    review = {"reviewer": "codex", "revision": old, "covers": base}
+    review.update(outcome="clean", output=str(output))
+    record.write_text(json.dumps(review))
+    asked = (tmp_path / "claude.log").read_text()
+    assert fold(project, "main", 3) == 0
+    new = git(project, "rev-parse", "HEAD")
+    assert new != old
+    looks = records_for(project, new)
+    assert [(r["outcome"], r["carried_from"]) for r in looks] == [("clean", old)]
+    note = shipping_note(project, new, verdict=(False, "a big change"))
+    assert note is not None and note.endswith(": clean")
+    assert (tmp_path / "claude.log").read_text() == asked
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["a base", "no base"])
+def test_the_printed_max_of_a_refused_fold_works(
+    repository: Path, capsys: pytest.CaptureFixture[str], named: bool
+) -> None:
+    git(repository, "branch", "-M", "main")
+    base = git(repository, "rev-parse", "HEAD")
+    git(repository, "switch", "-qc", "work")
+    write(repository, PLAN, plan())
+    commit(repository, "plan first")
+    for name in ("one", "two", "three"):
+        code(repository, name, name)
+    write(repository, PLAN, plan() + "\n")
+    head = commit(repository, "plan last")
+    assert fold(repository, base if named else None, 2) == 1
+    assert git(repository, "rev-parse", "HEAD") == head
+    out = capsys.readouterr().out
+    assert "cannot bring the 5 commits to --max 2:" in out and "PR of their own" in out
+    step = re.search(r"Run `python3 \.hooks/hard-eng\.py fold ([^`]+)`, or move", out)
+    assert step is not None
+    asked = ["--base", base] if named else []
+    assert step[1].split() == [*asked, "--max", "3"]
+    assert fold_command(repository, step[1].split()) == 0
+    assert len(subjects(repository, base)) == 3
+
+
+def test_a_refusal_below_one_commit_says_what_a_join_leaves(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    round_robin(repository, 2, 2)
+    assert fold(repository, base, 0) == 1
+    assert "--max 0: fold keeps at least one commit. Run" in capsys.readouterr().out
+
+
+def test_a_refused_fold_that_can_join_nothing_prints_no_max_step(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, plan())
+    commit(repository, "plan first")
+    code(repository, "one", "one")
+    write(repository, PLAN, plan() + "\n")
+    commit(repository, "plan last")
+    assert fold(repository, base, 2) == 1
+    out = capsys.readouterr().out
+    assert (
+        "bring the 3 commits to --max 2: no commit can join the commit before it" in out
+    )
+    assert "fold --" not in out
+    assert "Move the oldest finished commits to a PR of their own." in out
+
+
+RUST_PIN = (
+    "- [ ] Pin: old behavior → `tests/t.rs::works`, and `src/a.rs`",
+    (PLAN, ""),
+    ("src/a.rs", "fn a() {}\n"),
+    ("tests/t.rs", "use works;\n"),
+    ("tests/t.rs", "// works\nfn works() {}\n"),
+)
+RUST_PLAN_FIRST = (
+    "- [ ] The app works → `tests/t.rs::works`",
+    ("tests/t.rs", "use works;\n"),
+    ("tests/t.rs", "// works\nfn works() {}\n"),
+    (PLAN, ""),
+    ("src/a.txt", "a\n"),
+    ("src/b.txt", "b\n"),
+)
+
+
+@pytest.mark.parametrize("case", [RUST_PIN, RUST_PLAN_FIRST], ids=["pin", "plan-first"])
+def test_a_refused_fold_prints_no_step_that_would_fail(
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+    case: tuple[str | tuple[str, str], ...],
+) -> None:
+    row, *steps = case
+    assert isinstance(row, str)
+    write(repository, "tests/t.rs", "// works\n")
+    base = commit(repository, "comment on the base")
+    for number, (name, content) in enumerate(steps):
+        write(repository, name, content or plan().replace(ROW, row))
+        commit(repository, f"s{number}")
+    order_problem(repository, base)
+    head = git(repository, "rev-parse", "HEAD")
+    assert fold(repository, base, 2) == 1
+    assert git(repository, "rev-parse", "HEAD") == head
+    out = capsys.readouterr().out
+    if step := re.search(r"Run `python3 \.hooks/hard-eng\.py fold ([^`]+)`", out):
+        assert fold_command(repository, step[1].split()) == 0
+    assert step is None and "Move the oldest finished commits to a PR" in out
+    assert "only to" not in out
+    assert f"cannot bring the {len(steps)} commits to --max 2:" in out
+
+
+def repository_state(root: Path) -> dict[str, bytes]:
+    meta = root / ".git"
+    held = {
+        path.relative_to(meta).as_posix(): path.read_bytes()
+        for path in meta.rglob("*")
+        if path.is_file() and path.relative_to(meta).parts[0] != "objects"
+    }
+    held["the plan file"] = (root / PLAN).read_bytes()
+    return held
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["", "_history_state"],
+    ids=["no fault", "the check fails"],
+)
+def test_a_refused_fold_writes_no_ref_index_or_plan_file(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    base, _, _ = cited_branch(repository, "one", "two", "three")
+    for path in repository.rglob("*"):
+        if path.is_file() and ".git" not in path.parts:
+            os.utime(path, (1_000_000_000, 1_000_000_000))
+    git(repository, "update-index", "--refresh")
+    if fault:
+        real: Callable[..., object] = getattr(fold_module, fault)
+        calls: list[object] = []
+
+        def failing(*args: object) -> object:
+            calls.append(args)
+            if len(calls) == 2:
+                raise OSError("the second call fails")
+            return real(*args)
+
+        monkeypatch.setattr(fold_module, fault, failing)
+    before = repository_state(repository)
+    with suppress(OSError, ValueError):
+        assert fold(repository, base, 2) == 1
+    assert repository_state(repository) == before
+
+
+def test_a_refused_fold_asks_no_join_question_twice(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base, _, _ = cited_branch(repository, "one", "two", "three")
+    asked: list[tuple[tuple[str, ...], ...]] = []
+    real: Callable[..., bool] = fold_module._moves
+
+    def counted(*args: list[fold_module.Change]) -> bool:
+        asked.append(tuple(tuple(c.sha for c in part) for part in args[-2:]))
+        return real(*args)
+
+    monkeypatch.setattr(fold_module, "_moves", counted)
+    assert fold(repository, base, 2) == 1
+    assert asked and len(asked) == len(set(asked))
+
+
+def unnamed_commit(root: Path, changes: dict[str, str]) -> str:
+    """A commit with `changes` that no branch names; the work tree stays."""
+    branch = git(root, "branch", "--show-current")
+    git(root, "switch", "-qc", "unnamed")
+    for name, text in changes.items():
+        write(root, name, text)
+    sha = commit(root, "unnamed")
+    git(root, "switch", "-q", branch)
+    git(root, "branch", "-qD", "unnamed")
+    return sha
+
+
+def test_the_history_rules_judge_a_commit_that_no_branch_names(
+    repository: Path,
+) -> None:
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, PLAN, plan())
+    commit(repository, "plan first")
+    write(repository, "src/a.py", "x = 1\n")
+    commit(repository, "code")
+    write(repository, TEST, "def test_works():\n    pass\n")
+    commit(repository, "test")
+    text = regression_plan((f"{TEST}::test_works", "src/a.py"))
+    judged = unnamed_commit(repository, {PLAN: text})
+    plan_order_full.full_order_problem(repository, base)
+    with pytest.raises(ValueError, match="regression first"):
+        plan_order_full.full_order_problem(repository, base, judged)
+    assert plans.judged_text(repository, PLAN, judged) == text
+    assert plans.judged_text(repository, PLAN) == plan()
+
+
+def test_each_history_reader_reads_the_commit_it_is_given(repository: Path) -> None:
+    write(repository, "src/a.py", "x = 1\n")
+    base = commit(repository, "base file")
+    write(repository, PLAN, plan())
+    held = commit(repository, "plan first")
+    git(repository, "update-ref", "refs/remotes/origin/main", held)
+    git(
+        repository,
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    )
+    later = regression_plan(("tests/test_app.py::test_works", "src/b.py"))
+    judged = unnamed_commit(
+        repository,
+        {
+            "src/b.py": "x = 1\n",
+            "src/a.py": "",
+            "features/later/PLAN.md": plan(),
+            PLAN: later,
+        },
+    )
+    assert plan_order.read_history(repository, base, {"src/b.py"}) == []
+    assert len(plan_order.read_history(repository, base, {"src/b.py"}, judged)) == 1
+    assert plan_order._commit_date(repository, "src/b.py") == ""
+    assert plan_order._commit_date(repository, "src/b.py", head=judged)
+    assert plan_order._moved(repository, base) == set()
+    cause = plan_order._regression_history(repository, {PLAN})[1][PLAN][1]
+    assert cause.startswith("N/A")
+    cause = plan_order._regression_history(repository, {PLAN}, judged)[1][PLAN][1]
+    assert cause == "the old value stays."
+    assert plan_hotfix.stacked_start(repository, base, {PLAN}) is None
+    assert plan_hotfix.stacked_start(repository, base, {PLAN}, judged) == judged
+    assert plan_hotfix.unlanded_commits(repository, base) == (held, set())
+    assert plan_hotfix.unlanded_commits(repository, base, judged) == (held, {judged})
+    assert ship_record.unshipped_commits(repository, base, base) == {held}
+    assert ship_record.unshipped_commits(repository, base, base, judged) == {
+        held,
+        judged,
+    }

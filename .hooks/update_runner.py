@@ -28,6 +28,8 @@ UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
 UPDATE_SUBJECT = "Update Hard Eng to "
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
+NO_NEWER = "No newer CI-verified Hard Eng revision is available"
+UP_TO_DATE = "Hard Eng already matches the verified source."
 CI_STEP = "CI setup pending: add a `shipping` block with the project's checks and a measured ci_seconds budget to hard-eng.gates.json and merge it to the base branch, then rerun setup"
 HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 
@@ -115,6 +117,12 @@ def revision_at(root: Path, ref: str) -> str | None:
         return read(ref)
 
 
+def held_releases(root: Path, tip: str) -> tuple[str | None, str | None]:
+    """The releases of the base at `tip` and of the update branch, from one Git process."""
+    with source_reader(root) as read:
+        return read(tip), read(UPDATE_REF)
+
+
 def shipping_base(root: Path) -> str:
     try:
         base = json.loads((root / "hard-eng.gates.json").read_text())["shipping"][
@@ -182,19 +190,6 @@ def current_head(root: Path) -> str:
         check=False,
     )
     return found.stdout.strip()
-
-
-def built_commit(candidate: Path, tip: str) -> str | None:
-    """The update worktree is private, so its new HEAD is the updater's commit; a repair keeps the revision and needs its subject."""
-    commit = current_head(candidate)
-    if not commit or commit == tip:
-        return None
-    if revision_at(candidate, commit) != revision_at(candidate, tip):
-        return commit
-    subject = subprocess.check_output(
-        ["git", "log", "-1", "--format=%s", commit], cwd=candidate, text=True
-    )
-    return commit if subject.strip() == REPAIR_SUBJECT else None
 
 
 def tree_entries(
@@ -469,11 +464,22 @@ def lookup_failure(
 
 
 def update_base(root: Path) -> str:
-    from debt_change import default_branch, recorded_default
+    return update_bases(root)[0]
+
+
+def update_bases(root: Path) -> tuple[str, str]:
+    """The branch that the update is built on, and the default branch when that is another one, from one look; else empty."""
+    from debt_change import default_branch
 
     seen, base = default_branch(root)
     if base:
-        return base
+        return base, seen if seen != base else ""
+    return unnamed_base(root, seen), ""
+
+
+def unnamed_base(root: Path, seen: str) -> str:
+    from debt_change import recorded_default
+
     if not seen and (
         subprocess.run(
             ["git", "remote", "get-url", "origin"],
@@ -641,21 +647,12 @@ def repair_checkout(root: Path, previous: str) -> tuple[str, frozenset[str]]:
     return f"This checkout: {'; '.join(notes)}." if notes else "", added
 
 
-def failure_kind(error: Exception) -> type[Exception]:
-    """The base class a caller catches for this error; each takes one message."""
-    from update_checkout import UpdateWorktreeBlocked
-
-    for kind in (UpdateWorktreeBlocked, subprocess.SubprocessError, OSError, TypeError):
-        if isinstance(error, kind):
-            return kind
-    return ValueError
-
-
 def prepare_update(
     root: Path, repair: bool = False, *, take_update: bool = False
 ) -> str:
     """Build the update as one commit on its own branch from the remote base; it first undoes what earlier reruns left in the main hooks folder."""
     from stale_updates import settle_worktree_hook
+    from update_checkout import failure_kind
 
     settle_worktree_hook(root)
     note = ""
@@ -665,11 +662,11 @@ def prepare_update(
             root, json.loads((root / SOURCE_FILE).read_text())["revision"]
         )
     try:
-        base = update_base(root)
+        base, default = update_bases(root)
         if not published(root, base):
             return f"{NOT_PUBLISHED} {note}".strip()
         built = build_update(
-            root, base, repair, take_update=take_update, written=written
+            root, base, repair, default, take_update=take_update, written=written
         )
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as error:
         if not note:
@@ -744,9 +741,13 @@ def existing_update(
     worktree: Path | None,
     primary: bool,
     unavailable: ValueError | None = None,
+    default: str = "",
+    same: bool = False,
 ) -> str | None:
+    """Why the update branch is kept as it is; None when the newest release may replace it. The default branch is asked only when the shipping base lacks the commits, so only before a refusal."""
     from update_checkout import (
         UpdateWorktreeBlocked,
+        landed_on_default,
         refuse_running_checkout,
         save_worktree_edits,
         update_worktree_dirty,
@@ -755,7 +756,11 @@ def existing_update(
 
     commits = local_update_commits(root, tip)
     generated = generated_update(commits)
-    unfinished = not generated and not landed(root, tip, UPDATE_REF)
+    unfinished = (
+        not generated
+        and not landed(root, tip, UPDATE_REF)
+        and not landed_on_default(root, default)
+    )
     if not unfinished and branch_current(root, tip):
         ready = ready_message(revision_at(root, UPDATE_REF) or "")
         first, sep, tail = last_result(root).partition("\n")
@@ -769,14 +774,16 @@ def existing_update(
         and worktree is not None
         and not primary
         and unrecorded_update(root, tip, commits)
+        and not landed_on_default(root, default)
     ):
         if worktree is not None:
             raise UpdateWorktreeBlocked(
                 f"{worktree} holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`."
             )
-        from update_notices import UNFINISHED
+        from update_checkout import unfinished_note
 
-        return UNFINISHED
+        subjects = [subject for _, subject, _ in commits]
+        return unfinished_note(root, tip, subjects, same)
     if worktree is not None:
         refuse_running_checkout(root, worktree, primary)
     return None
@@ -786,6 +793,7 @@ def build_update(
     root: Path,
     base: str,
     repair: bool,
+    default: str = "",
     *,
     take_update: bool = False,
     written: frozenset[str] | None = None,
@@ -794,17 +802,24 @@ def build_update(
     from local_edits import refuse_untracked_overlap
     from update import update
     from update_checkout import (
+        built_commit,
         land_prepared_update,
         read_update_checkout,
         refuse_changed_checkout,
     )
 
     tip = fetch_base(root, base)
-    if update_blocker(root) is None and revision_at(root, tip) is None:
-        return NOT_PUBLISHED
+    same = False
+    if update_blocker(root) is None:
+        held, release = held_releases(root, tip)
+        if held is None:
+            return NOT_PUBLISHED
+        same = held == release
     expected = update_branch_tip(root)
     worktree, primary, unavailable = read_update_checkout(root)
-    if outcome := existing_update(root, tip, worktree, primary, unavailable):
+    if outcome := existing_update(
+        root, tip, worktree, primary, unavailable, default, same
+    ):
         return outcome
     with candidate_worktree(root, tip, claim=True) as candidate:
         use_own_hooks(root, candidate)
@@ -820,7 +835,10 @@ def build_update(
         revision = installed_revision(candidate)
         landed = built_commit(candidate, tip)
     if landed is None or not isinstance(revision, str):
-        return outcome
+        head, sep, tail = outcome.partition("\n")
+        if head.startswith(NO_NEWER):
+            head += f" The installed release was read from origin/{base}."
+        return head + sep + tail
     refuse_untracked_overlap(
         root,
         tip,
@@ -885,33 +903,10 @@ def update_command(*options: str) -> list[str]:
     ]
 
 
-def group_exists(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # macOS refuses signals to a group holding only unreaped zombies.
-        return True
-    return True
-
-
-def stop_group(update: "subprocess.Popen[bytes]") -> None:
-    """Stop the update's whole process group, killing anything that ignores SIGTERM."""
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(update.pid, signum)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            update.poll()
-            if not group_exists(update.pid):
-                return
-            time.sleep(0.1)
-
-
 def run_update(root: Path, *, take_update: bool = False) -> int:
     """Hold the repository's update lock while one update runs in its own process group."""
     from stale_updates import remove_stale_candidates
+    from tidy_guards import stop_group
 
     with lock_file(root).open("a") as handle:
         if not exclusive(handle):

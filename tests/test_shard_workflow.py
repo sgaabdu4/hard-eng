@@ -456,6 +456,7 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
 
     config = json.loads(OWN_GATES.read_text())
     pkg = config["packages"][0]
+    count = shards.shard_count(config)
     base, discovered = shards.discover_test_files(SOURCE, pkg, config["packages"])
     assert base.resolve() == SOURCE.resolve()
     collected_out = subprocess.run(
@@ -484,7 +485,7 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
     assert "dart@latest" not in rest_tools
     dart_shards = [
         number
-        for number in range(1, 13)
+        for number in range(1, count + 1)
         if "dart@latest"
         in ci_setup.impact_tools(
             SOURCE, shards.shard_groups(groups, str(number)), groups
@@ -494,11 +495,11 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
     assert not shards._code_uses_dart(SOURCE / "tests/test_shard_workflow.py")
     expected_dart_shards = [
         number
-        for number in range(1, 13)
+        for number in range(1, count + 1)
         if any(
             _ast_uses_dart(base / name)
             for name in shards.split(
-                shards.shard_weights(SOURCE, pkg, base, discovered), 12
+                shards.shard_weights(SOURCE, pkg, base, discovered), count
             )[number - 1]
         )
     ]

@@ -14,6 +14,7 @@ import agent_hooks
 import hook_chain
 import source_trees
 from gate_config import DEBT_FILE, SOURCE_FILE, load_groups, repository_files
+from hook_chain import install_planned_hook, pre_push_missing
 from local_edits import (
     collect_replaced,
     exclude_block,
@@ -35,7 +36,9 @@ from source_trees import release_scaffold
 from submodules import update_submodules
 from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
+    NO_NEWER,
     REPAIR_SUBJECT,
+    UP_TO_DATE,
     commit_update,
     current_head,
     known_failure,
@@ -302,21 +305,6 @@ def install_paths(names: list[str]) -> str:
         else:
             paths.add(name)
     return " ".join(sorted(paths))
-
-
-def pre_push_missing(root: Path) -> bool:
-    from agent_hooks import project_pre_push
-
-    hook = Path(
-        subprocess.check_output(
-            ["git", "rev-parse", "--git-path", "hooks/pre-push"],
-            cwd=root,
-            text=True,
-        ).strip()
-    )
-    hook = hook if hook.is_absolute() else root / hook
-    target = project_pre_push(root, hook)
-    return not target.exists() and not target.is_symlink()
 
 
 def update_plan(
@@ -612,36 +600,17 @@ def write_links(root: Path, links: dict[str, str | None]) -> None:
             link.symlink_to(target, target_is_directory=True)
 
 
-def install_planned_hook(root: Path, hook: tuple[str, str]) -> bool:
-    name, content = hook
-    target = root / name
-    if (
-        target.is_file()
-        and not target.is_symlink()
-        and target.read_text() == content
-        and target.stat().st_mode & 0o111
-    ):
-        return False
-    hook_chain.preserve(root, target)
-    if target.is_symlink():
-        target.unlink()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content)
-    target.chmod(0o755)
-    return True
-
-
 def repair_current_hook(root: Path, previous: str) -> str:
     worktree = hook_chain.install_worktree_hook(root)
     if not pre_push_missing(root) and not hook_chain.foreign_hook(
         root, hook_chain.locate(root)[1]
     ):
-        return f"No newer CI-verified Hard Eng revision is available{worktree}."
+        return f"{NO_NEWER}{worktree}."
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
         source, old = fetch_sources(Path(temporary), previous, previous)
         _, _, hook, _ = update_plan(root, source, old)
         install_planned_hook(root, hook)
-    return "No newer CI-verified Hard Eng revision is available; installed the missing pre-push hook."
+    return f"{NO_NEWER}; installed the missing pre-push hook."
 
 
 def repair_installation(root: Path, previous: str) -> str:
@@ -669,7 +638,7 @@ def repair_installation(root: Path, previous: str) -> str:
     added: dict[str, str | None] = {
         name: link for name, link in links.items() if link is not None
     }
-    status = "No newer CI-verified Hard Eng revision is available"
+    status = NO_NEWER
     if install_planned_hook(root, hook):
         status += "; installed the missing pre-push hook"
     status += hook_chain.install_worktree_hook(root)
@@ -778,7 +747,7 @@ def install_revision(
     )
     if not changes and not links:
         install_planned_hook(root, hook)
-        return "Hard Eng already matches the verified source."
+        return UP_TO_DATE
     local_settings(root)
     commit_update(root, changes, links, revision)
     retire_local_generation(root)

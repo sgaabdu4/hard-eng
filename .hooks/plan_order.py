@@ -17,6 +17,7 @@ from plans import (
     CHECKBOX_REST,
     PLACEHOLDERS,
     acceptance_references,
+    judged_text,
     line_references,
     plain_path,
     plan_files,
@@ -108,9 +109,11 @@ def _commit(chunk: str) -> Commit:
     return Commit(sha, date, files)
 
 
-def read_history(root: Path, point: str, paths: set[str]) -> list[Commit]:
+def read_history(
+    root: Path, point: str, paths: set[str], head: str = "HEAD"
+) -> list[Commit]:
     """The branch's commits, oldest first, with what each did to these paths."""
-    return _path_history(root, f"{point}..HEAD", paths)
+    return _path_history(root, f"{point}..{head}", paths)
 
 
 def _path_history(
@@ -168,9 +171,9 @@ def _held(root: Path, point: str, name: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _commit_date(root: Path, name: str, *only: str) -> str:
+def _commit_date(root: Path, name: str, *only: str, head: str = "HEAD") -> str:
     done = subprocess.run(
-        ["git", "log", "-1", "--format=%cI", *only, "--", name],
+        ["git", "log", "-1", "--format=%cI", *only, head, "--", name],
         cwd=root,
         capture_output=True,
         text=True,
@@ -182,8 +185,11 @@ def _commit_date(root: Path, name: str, *only: str) -> str:
 class Branch:
     """A branch's history and the facts that a finding needs, each read once."""
 
-    def __init__(self, root: Path, point: str, commits: list[Commit]) -> None:
-        self.root, self.point, self.commits = root, point, commits
+    def __init__(
+        self, root: Path, point: str, commits: list[Commit], head: str = "HEAD"
+    ) -> None:
+        self.root, self.point, self.commits, self.head = root, point, commits, head
+        self.at = () if head == "HEAD" else (head,)
         self.updated: list[datetime | None] = []
         self.held: dict[str, list[str]] = {}
         self.fresh: list[Branch] = []
@@ -212,8 +218,8 @@ class Branch:
         """Whether the commit was written before the installed Hard Eng release, so the rule did not bind it."""
         if not self.updated:
             text = _commit_date(
-                self.root, RULE_FILE, "--diff-filter=A"
-            ) or _commit_date(self.root, SOURCE_FILE)
+                self.root, RULE_FILE, "--diff-filter=A", head=self.head
+            ) or _commit_date(self.root, SOURCE_FILE, head=self.head)
             self.updated.append(datetime.fromisoformat(text) if text else None)
         updated = self.updated[0]
         return (
@@ -225,13 +231,18 @@ class Branch:
         """This range without the commits that the base repository's shipping base holds: each came in through a PR whose own range was judged, and a rebase merge keeps their order. A filtered range marks its scope, so only a run with the same target and ref reuses its pass."""
         if not self.fresh:
             from project_files import KEPT
-            from ship_record import shipped_scope
+            from ship_record import shipped_scope, unshipped_commits
 
             scope = shipped_scope(self.root)
-            shas = _unshipped(self.root, self.point, scope[1]) if scope else None
+            shas = (
+                unshipped_commits(self.root, self.point, scope[1], self.head)
+                if scope
+                else None
+            )
             kept = [c for c in self.commits if shas is None or c.sha in shas]
             same = len(kept) == len(self.commits)
-            self.fresh.append(self if same else Branch(self.root, self.point, kept))
+            fresh = self if same else Branch(self.root, self.point, kept, self.head)
+            self.fresh.append(fresh)
             if not same and (held := KEPT.get("references")) is not None:
                 held[("filtered", str(self.root))] = "\0".join(scope or ())
         return self.fresh[0]
@@ -242,18 +253,6 @@ class Branch:
             if index is None
             else f"commit {self.commits[index].sha[:12]}"
         )
-
-
-def _unshipped(root: Path, point: str, shipped: str) -> frozenset[str] | None:
-    """The commits after `point` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
-    done = subprocess.run(
-        ["git", "rev-list", "HEAD", "--not", point, shipped, "--"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return frozenset(done.stdout.split()) if done.returncode == 0 else None
 
 
 def _rows(lines: list[str]) -> bool:
@@ -516,14 +515,14 @@ def _redrawn(branch: Branch, plan: str) -> bool:
     )
 
 
-def _unchanged(root: Path, plans: list[str]) -> bool:
+def _unchanged(root: Path, plans: list[str], head: str) -> bool:
     """A plan that records `N/A — unchanged:` claims no visible change; ship proves it with equal Before and After captures, so no mock is due."""
     from ui_proof import UNCHANGED_LINE, reference_section
 
     return any(
-        UNCHANGED_LINE.match(reference_section((root / plan).read_text()))
+        UNCHANGED_LINE.match(reference_section(judged_text(root, plan, head)))
         for plan in plans
-        if (root / plan).is_file()
+        if head != "HEAD" or (root / plan).is_file()
     )
 
 
@@ -565,12 +564,13 @@ def mock_first(
         )
 
     screen = first_screen(frozenset())
-    if _unchanged(branch.root, plans):
+    if _unchanged(branch.root, plans, branch.head):
         return None
     if screen is not None:
         from local_ui_proof import format_only_names
 
-        formatted = format_only_names(branch.root, branch.point, sorted(screens))
+        head = None if branch.head == "HEAD" else branch.head
+        formatted = format_only_names(branch.root, branch.point, sorted(screens), head)
         if screen[1] in formatted:
             screen = first_screen(formatted)
     if screen is None:
@@ -699,12 +699,12 @@ def changed_cause(touch: Touch) -> str | None:
 
 
 def _regression_history(
-    root: Path, plans: set[str]
+    root: Path, plans: set[str], head: str = "HEAD"
 ) -> tuple[datetime | None, dict[str, tuple[Commit, str]]]:
     row_pattern = REGRESSION_ROW.replace("[", r"\[").replace("]", r"\]")
     history = _path_history(
         root,
-        "HEAD",
+        head,
         plans | {RULE_FILE},
         "--format=%x01%H %aI %cI",
         f"-G(^{CAUSE_FIELD}|{row_pattern})",
@@ -736,7 +736,7 @@ def old_fix_plans(
     }
     if not first:
         return set()
-    rule, causes = _regression_history(branch.root, set(first))
+    rule, causes = _regression_history(branch.root, set(first), *branch.at)
     if rule is None:
         return set()
     on_branch = {c.sha for c in branch.commits}
@@ -797,17 +797,20 @@ def _late_rows(branch: Branch, plan: str, rows: list[Regression]) -> list[str]:
     return late
 
 
-def _parents(root: Path, plans: dict[str, list[tuple[str, str]]]) -> set[str]:
+def _parents(
+    root: Path, plans: dict[str, list[tuple[str, str]]], head: str = "HEAD"
+) -> set[str]:
     """The parent plans of the changed steps: a step's screens may rest on its parent's mock."""
     from plan_parent import find_plan, parent_name
 
     found: set[str] = set()
     for name in plans:
         try:
-            parent = parent_name(root / name)
+            text = None if head == "HEAD" else judged_text(root, name, head)
+            parent = parent_name(root / name, text)
         except ValueError:
             continue
-        if parent and (path := find_plan(root, parent)):
+        if parent and (path := find_plan(root, parent, head)):
             found.add(path.relative_to(root).as_posix())
     return found
 
@@ -820,7 +823,7 @@ def _landed(
 
     if not hotfixes:
         return set(), None
-    found_base = unlanded_commits(branch.root, branch.point)
+    found_base = unlanded_commits(branch.root, branch.point, branch.head)
     if found_base is None:
         return set(), None
     merged, unlanded = found_base
@@ -889,14 +892,14 @@ def _order_problems(
     return plan_issues + fix_issues + mock_issues
 
 
-def order_problem(root: Path, point: str | None) -> None:
+def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
     """Raise when the branch's history shows code or screen code before the plan that covers it."""
     if point is None or point == "HEAD":
         return
-    if not os.environ.get("HARD_ENG_PUSH_REF"):
+    if head != "HEAD" or not os.environ.get("HARD_ENG_PUSH_REF"):
         from plan_order_full import full_order_problem
 
-        full_order_problem(root, point)
+        full_order_problem(root, point, head)
         return
     changed = changed_files(root, point) or set()
     plans, fixes, hotfixes = _judged(root, changed)
@@ -941,7 +944,7 @@ def unplanned_features(
     branch: Branch, plans: list[str], features: set[str], patterns: list[str]
 ) -> list[str]:
     """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names."""
-    from plan_features import routed_screens, unplanned
+    from plan_features import routed_screens, rows_text, unplanned
 
     root = branch.root
 
@@ -954,10 +957,10 @@ def unplanned_features(
     if not added:
         return []
     routed = routed_screens(root, set(added), patterns)
-    text = "\n".join(_rows_text((root / plan).read_text()) for plan in plans)
+    text = "\n".join(rows_text(judged_text(root, plan, branch.head)) for plan in plans)
     if not unplanned(sorted(added), text, root, routed):
         return []
-    moved = _moved(root, branch.point)
+    moved = _moved(root, branch.point, branch.head)
     kept = [
         name
         for name in sorted(added)
@@ -966,31 +969,14 @@ def unplanned_features(
     return unplanned(kept, text, root, routed)
 
 
-def _moved(root: Path, point: str) -> set[str]:
+def _moved(root: Path, point: str, head: str = "HEAD") -> set[str]:
     """The new paths of files that the branch only moves or renames; a moved screen is no new feature."""
     done = subprocess.run(
         ["git", "-c", "core.quotepath=off", "diff", "--name-status", "-M"]
-        + ["--diff-filter=R", "--no-color", "--no-ext-diff", point, "HEAD"],
+        + ["--diff-filter=R", "--no-color", "--no-ext-diff", point, head, "--"],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
     return {line.split("\t")[-1] for line in done.stdout.splitlines() if "\t" in line}
-
-
-def _rows_text(text: str) -> str:
-    """The parts of a plan that hold its rows: scope and journeys, source rows, acceptance rows and the design record with its decisions."""
-    try:
-        sections = plan_sections(text, allow_placeholders=True)
-    except (ValueError, KeyError):
-        return text
-    return "\n".join(
-        sections.get(name, "")
-        for name in (
-            "Outcome + scope",
-            "Sources + coverage",
-            "Acceptance + steps",
-            "ux_reference",
-        )
-    )

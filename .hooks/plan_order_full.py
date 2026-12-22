@@ -9,7 +9,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 import plan_order
-from plans import _parse_sections, plain_path
+from plan_parent import judged_changed, judged_plans
+from plans import _parse_sections, judged_text, plain_path
 from py_test_boundaries import has_py_test, py_case_unresolvable
 from test_boundaries import (
     TEMPLATE_SUFFIXES,
@@ -248,7 +249,7 @@ class Ticked:
 
 
 def _differing(branch: Branch, files: frozenset[str]) -> frozenset[str]:
-    span = f"{branch.point}...HEAD"
+    span = f"{branch.point}...{branch.head}"
     specs = [f":(literal){name}" for name in sorted(files)]
     done = subprocess.run(
         ["git", "diff", "--name-only", "--no-renames", "-z", span, "--", *specs],
@@ -348,7 +349,7 @@ def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
     return problems
 
 
-def _full_judged(root: Path, changed: set[str]) -> FullJudged:
+def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudged:
     from plan_hotfix import is_hotfix_text
 
     found: dict[str, list[tuple[str, str]]] = {}
@@ -357,9 +358,9 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
     pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
     ticked = Ticked()
-    for path in plan_order.plan_files(root):
+    for path in judged_plans(root, head):
         name = path.relative_to(root).as_posix()
-        text = path.read_text() if name in changed else ""
+        text = judged_text(root, name, head) if name in changed else ""
         if plan_order.plan_status(text) is None:
             continue
         if is_hotfix_text(text):
@@ -419,9 +420,8 @@ def _full_order_problems(
     landed, unlanded = plan_order._landed(branch, found.hotfixes)
     if unlanded is None:
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
-    extra = plan_order.Branch(
-        branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
-    )
+    own = [c for c in branch.commits if c.sha in unlanded]
+    extra = plan_order.Branch(branch.root, branch.point, own, branch.head)
     if landed and plan_issues:
         landed_plans = {k: v for k, v in found.plans.items() if k in landed}
         plan_issues = full_plan_first(
@@ -442,14 +442,14 @@ def _full_order_problems(
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 
 
-def full_order_problem(root: Path, point: str) -> None:
+def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
     """Full-check plan/Regression/Pin commit-order enforcement and Regression candidate caching."""
     from capture_fresh import ui_patterns
     from plan_features import feature, screen_key
     from project_files import KEPT
 
-    changed = plan_order.changed_files(root, point) or set()
-    found = _full_judged(root, changed)
+    changed = judged_changed(root, point, head) or set()
+    found = _full_judged(root, changed, head)
     if not found.plans:
         if "references" in KEPT:
             KEPT["references"][("regression_targets", str(root), point)] = []
@@ -469,7 +469,7 @@ def full_order_problem(root: Path, point: str) -> None:
             KEPT["references"][("regression_targets", str(root), point)] = []
         return
     mocks = set(found.plans) | (
-        plan_order._parents(root, found.plans) if screens or features else set()
+        plan_order._parents(root, found.plans, head) if screens or features else set()
     )
     ordered = {
         name
@@ -479,7 +479,9 @@ def full_order_problem(root: Path, point: str) -> None:
         for name in (path, *files)
     }
     paths = {p for p in mocks | tests | screens | features | ordered if plain_path(p)}
-    branch = plan_order.Branch(root, point, plan_order.read_history(root, point, paths))
+    at = () if head == "HEAD" else (head,)
+    commits = plan_order.read_history(root, point, paths, *at)
+    branch = plan_order.Branch(root, point, commits, head)
     problems, candidates = _full_order_problems(
         branch, found, sorted(mocks), patterns, screens
     )

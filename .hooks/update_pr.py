@@ -9,10 +9,11 @@ from collections.abc import Collection
 from contextlib import nullcontext
 from pathlib import Path
 
-from gate_config import BASE_FIRST, DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
+from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
+from update_notices import fix_steps
 from update_runner import (
     REPAIR_SUBJECT,
     UPDATE_BRANCH,
@@ -24,11 +25,11 @@ from update_runner import (
     fetch_base,
     installed_revision,
     landed,
-    last_result,
     lock_file,
     locked_update,
     revision_at,
     update_base,
+    update_bases,
     update_branch_tip,
     update_running,
 )
@@ -54,6 +55,7 @@ MERGE_METHODS = (
 REPAIR_TITLE = "Repair the Hard Eng installation"
 RECORD_SUBJECT = "Record the old findings of the Hard Eng update"
 KEEP_BRANCH = "hard-eng-update-commits"
+FAILED_UPDATE = "Hard Eng update failed"
 
 
 def merge_method(root: Path, url: str) -> str:
@@ -216,20 +218,6 @@ def generated_update(commits: list[tuple[str, str, list[str]]]) -> bool:
     return all(generated(subject, files) for _, subject, files in commits)
 
 
-def merged_update(root: Path, tip: str) -> bool:
-    """The update branch holds nothing the base lacks, so it is left over from a merged update."""
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    ahead = git_lines(
-        root,
-        "rev-list",
-        "--count",
-        "--right-only",
-        "--cherry-pick",
-        f"{tip}...{branch}",
-    )
-    return ahead == ["0"] or landed(root, tip, branch)
-
-
 def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
     """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale env debt."""
     from debt_update import load_tip
@@ -245,30 +233,6 @@ def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
         )
         refusal, stale = load_tip(tip, stale_args)
         return refusal, text, stale
-
-
-def fix_steps(root: Path) -> str:
-    base = update_base(root)
-    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
-        return (
-            f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
-            f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
-            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}. {BASE_FIRST} Then run `{UPDATE_COMMAND}` again."
-        )
-    existing, unavailable = publishing_checkout(root)
-    if unavailable is not None:
-        return unavailable
-    where = (
-        f"in {existing}"
-        if existing is not None
-        else f"in its own worktree (`git worktree add {root.parent / f'{root.name}-hard-eng-update'} {UPDATE_BRANCH}`)"
-    )
-    return (
-        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
-        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
-        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
-        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
-    )
 
 
 def next_step(root: Path) -> str:
@@ -353,24 +317,23 @@ def generated_commits(lines: list[str]) -> list[tuple[str, str, list[str]]]:
 def on_no_other_branch(
     root: Path, commits: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
-    """The commits that no current remote branch except the update branch holds; unreadable heads keep every commit."""
+    """The commits that no current remote branch except the update branch holds; unreadable heads keep every commit. Before it names one, it fetches the branches that this clone lacks."""
     heads = [
         line.split("\t")
         for line in git_lines(root, "ls-remote", "--heads", "origin") or []
     ]
-    others = [sha for sha, ref in heads if ref != f"refs/heads/{UPDATE_BRANCH}"]
-    listed = git_lines(
-        root,
-        "rev-list",
-        "--ignore-missing",
-        *(sha for sha, _ in commits),
-        "--not",
-        *others,
-    )
+    others = {ref: sha for sha, ref in heads if ref != f"refs/heads/{UPDATE_BRANCH}"}
+    span = [*(sha for sha, _ in commits), "--not", *others.values()]
+    listed = git_lines(root, "rev-list", "--ignore-missing", *span)
+    if listed and git_lines(root, "rev-list", *span) is None:
+        git_lines(root, "fetch", "--quiet", "--no-tags", "origin", *others)
+        listed = git_lines(root, "rev-list", "--ignore-missing", *span)
     return commits if listed is None else [c for c in commits if c[0] in listed]
 
 
 def refusal(commits: list[tuple[str, str]]) -> str:
+    from update_checkout import KEEP_STEPS
+
     shown = "; ".join(f"{sha[:7]} {subject}" for sha, subject in commits[:3])
     count = (
         "1 commit that sits"
@@ -379,10 +342,9 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
     return (
         f"origin/{UPDATE_BRANCH} holds {count} on no other branch: {shown}. The branch was not "
-        f"replaced, because commits that are not generated update commits sit on it. If "
-        f"another branch holds them, run `git fetch origin` first. If none does, push them to "
-        f"their own branch from the fetched tip, `git push origin origin/{UPDATE_BRANCH}:"
-        f"refs/heads/<name>`, then run `{UPDATE_COMMAND}` again."
+        f"replaced, because commits that are not generated update commits sit on it. Keep "
+        f"them on their own branch {KEEP_STEPS.format(name='<name>')} Then run "
+        f"`{UPDATE_COMMAND}` again."
     )
 
 
@@ -622,6 +584,10 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
+        from update_checkout import landed_on_default
+
+        if landed_on_default(root, update_bases(root)[1], remote):
+            return tip[0]
         print(refusal(strays))
         return None
     theirs = revision_at(root, remote)
@@ -719,7 +685,7 @@ def push_lease(root: Path, base: str, check_tip: bool) -> tuple[str | None, bool
     if refusal is not None:
         print(
             f"The new release cannot load the checks of this project on {UPDATE_BRANCH}: "
-            f"{refusal}. {fix_steps(root)}"
+            f"{refusal}. {fix_steps(root, repair=False)}"
         )
         return None, False
     if debt_text != "" and not record_waiting(root, debt_text, stale=stale):
@@ -734,10 +700,11 @@ def settle(
     state: str,
     merge: bool,
     pull: dict[str, JsonValue] | None,
+    repair: bool | None = None,
 ) -> int:
     print(f"Hard Eng update PR {url}: checks {state}.")
     if state == "failing":
-        print(fix_steps(root))
+        print(fix_steps(root, repair))
         return 1
     if state != "passing":
         option = "" if merge else " --no-merge"
@@ -773,25 +740,36 @@ def wait_for_running_update(root: Path) -> None:
         fcntl.flock(handle, fcntl.LOCK_SH)
 
 
-def push_lines(root: Path, expected: str) -> tuple[bool, bool]:
-    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook."""
+def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
+    """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook; say as `pushed_from` does, and name the hook of a refused push that runs another release."""
+    from hook_launchers import hook_identity
+    from update_notices import other_code_note
+
     if git_lines(root, "rev-parse", "HEAD") == git_lines(root, "rev-parse", UPDATE_REF):
-        return pushed_from(root, expected, None)
+        passed, stopped = pushed_from(root, expected, None)
+        note = "" if passed else other_code_note(root, pre_push_hook(root))
+        return passed, stopped, note
     from ship_actions import prepare_checkout, snapshot_environment
 
     environment = snapshot_environment(root)
     with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
-        hook = None if pre_push_hook(tree) else pre_push_hook(root)
-        caller = [] if hook is None else ["-c", f"core.hooksPath={hook.parent}"]
-        return pushed_from(tree, expected, environment, caller)
+        own = pre_push_hook(tree)
+        mine = None if own else pre_push_hook(root)
+        caller = [] if mine is None else ["-c", f"core.hooksPath={mine.parent}"]
+        passed, stopped = pushed_from(tree, expected, environment, caller)
+        if passed:
+            return passed, stopped, ""
+        # A hook in the temporary tree is the pushed one and is gone after the push.
+        if own and (mine := pre_push_hook(root)):
+            mine = mine if hook_identity(own) == hook_identity(mine) else None
+        return passed, stopped, other_code_note(root, mine)
 
 
 def pre_push_hook(checkout: Path) -> Path | None:
-    found = git_lines(
-        checkout, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push"
-    )
-    hook = Path(found[0]) if found else None
+    # `--path-format=absolute` gives the file behind a linked hook, not the hook.
+    found = git_lines(checkout, "rev-parse", "--git-path", "hooks/pre-push")
+    hook = (checkout / found[0]).absolute() if found else None
     return hook if hook and hook.is_file() and os.access(hook, os.X_OK) else None
 
 
@@ -819,8 +797,8 @@ def pushed_from(
     return push.wait() == 0, stopped
 
 
-def failed_push(root: Path, stopped: bool) -> int:
-    """Say what a failed push of the update branch means; a stop by a signal is no fault."""
+def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int:
+    """Say what a failed push of the update branch means; a stop by a signal is no fault, and `other_code` says that another release judged the push."""
     if stopped:
         print(
             f"The push of {UPDATE_BRANCH} was stopped by a signal. The stop is not a "
@@ -828,62 +806,92 @@ def failed_push(root: Path, stopped: bool) -> int:
             f"`{UPDATE_COMMAND}` again."
         )
         return 1
+    if other_code:
+        print(other_code)
+        return 1
     print(
         f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. "
         "If the output says the check was stopped before it finished, the stop is "
         "not a fault, and neither is a gate that the stop ended: fix any other "
         f"failure printed above, then run `{UPDATE_COMMAND}` again. If a failing "
         "check is printed above with no stop line, the new release found a fault "
-        f"in this project. {fix_steps(root)} If no failing check is printed, the "
+        f"in this project. {fix_steps(root, repair)} If no failing check is printed, the "
         f"project is not at fault: run `{UPDATE_COMMAND}` again."
     )
     return 1
+
+
+type Listing = list[tuple[str, str, list[str]]]
+
+
+def outdated(
+    root: Path, tip: str, current: str | None, revision: str | None
+) -> tuple[bool, Listing | None]:
+    """Whether the update branch has nothing that waits to be published, so the newest release may replace it, and its commits when they are read."""
+    from update_checkout import merged_update
+
+    if revision is None:
+        return True, None
+    if revision == current:
+        return merged_update(root, tip), None
+    if unfinished_update(root, tip):
+        return False, None
+    listed = current_commits(root, tip)
+    return listed is None, listed
+
+
+def rebuilt(root: Path, tip: str) -> tuple[str, str | None, Listing | None]:
+    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish."""
+    outcome, listed = locked_update(root), None
+    print(outcome)
+    revision = revision_at(root, UPDATE_REF)
+    if (
+        revision is not None
+        and not outcome.startswith(FAILED_UPDATE)
+        and not unfinished_update(root, tip)
+        and (listed := current_commits(root, tip)) is None
+    ):
+        revision = None
+    return outcome, revision, listed
+
+
+def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
+    """The release and commits that the update branch has to publish, and whether they are a repair; else say why nothing is published, and give the exit code."""
+    from update_checkout import held_alone, kept_subjects, nothing_note
+
+    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    outcome: str | None = None
+    stale, listed = outdated(root, tip, current, revision)
+    while True:
+        if stale:
+            outcome, revision, listed = rebuilt(root, tip)
+        if (outcome or "").startswith(FAILED_UPDATE):
+            return 1
+        if listed is None:
+            listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
+        if revision is not None and revision != current:
+            return revision, listed, False
+        kept = kept_subjects(root, tip, listed)
+        if revision is not None and open_repair(root, base, tip, kept):
+            return revision, listed, True
+        if outcome is not None or held_alone(root, tip, kept):
+            print(nothing_note(root, base, current, outcome, kept))
+            return 0
+        stale = True
 
 
 def publish(root: Path, merge: bool = True) -> int:
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
-    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
-    listed: list[tuple[str, str, list[str]]] | None = None
-    if (
-        revision is None
-        or (revision == current and merged_update(root, tip))
-        or (
-            revision != current
-            and not unfinished_update(root, tip)
-            and (listed := current_commits(root, tip)) is None
-        )
-    ):
-        outcome = locked_update(root)
-        print(outcome)
-        if outcome.startswith("Hard Eng update failed"):
-            return 1
-        revision = revision_at(root, UPDATE_REF)
-        if revision is not None and not (
-            unfinished_update(root, tip)
-            or (listed := current_commits(root, tip)) is not None
-        ):
-            revision = None
-    if listed is None:
-        listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
-    subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
-    # A merged repair is neither built on the current base nor still open.
-    repair = (
-        revision == current
-        and REPAIR_SUBJECT in subjects
-        and not landed(root, tip, UPDATE_REF)
-        and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
-    )
-    if revision is None or (revision == current and not repair):
-        print(
-            f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
-        )
-        return 0
+    found = waiting(root, base, tip)
+    if isinstance(found, int):
+        return found
+    revision, listed, repair = found
     if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
         return 1
-    lease, fetched = push_lease(root, base, revision != current)
+    lease, fetched = push_lease(root, base, not repair)
     if lease is None:
         return 1
     if not (
@@ -892,11 +900,18 @@ def publish(root: Path, merge: bool = True) -> int:
         and pushes_to_fetch_url(root)
     ):
         expected = f"--force-with-lease={UPDATE_REF}:{lease}"
-        pushed_ok, stopped = push_lines(root, expected)
+        pushed_ok, stopped, other_code = push_lines(root, expected)
         if not pushed_ok:
-            return failed_push(root, stopped)
+            return failed_push(root, stopped, other_code, repair)
     title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
+
+
+def open_repair(root: Path, base: str, tip: str, kept: list[str]) -> bool:
+    """A repair on the update branch still waits for its merge: it is built on the current base, or its pull request is open."""
+    return REPAIR_SUBJECT in kept and (
+        holds(root, tip, UPDATE_REF) or _has_open_update(root, base)
+    )
 
 
 def _has_open_update(root: Path, base: str) -> bool:
@@ -922,7 +937,7 @@ def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int
             title,
             BODY,
             merge,
-            fix_steps(root),
+            lambda: fix_steps(root, title == REPAIR_TITLE),
             UPDATE_COMMAND,
         )
     pull = open_pull(root)
@@ -953,4 +968,4 @@ def _publish_pull_request(root: Path, base: str, title: str, merge: bool) -> int
     )
     if pull is not None and pull.get("headRefOid") != head:
         state = "pending"
-    return settle(root, url, head, state, merge, pull)
+    return settle(root, url, head, state, merge, pull, title == REPAIR_TITLE)
