@@ -2,11 +2,18 @@
 
 import json
 from itertools import product
+from pathlib import Path
 from typing import NamedTuple
+
+import ci_jobs
+from shipping import ShippingError
+from whole_project import switch_offs
 
 GITHUB = ".github/workflows/hard-eng.yml"
 GITLAB = ".gitlab-ci.yml"
 GATES = "hard-eng.gates.json"
+OTHER_NAME = ".github/workflows/ci.yml"
+FILE, POLICY = "file", "policy"
 CHECK = 'python3 .hooks/hard-eng.py check --base "$BASE_SHA"'
 BASE = "${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}"
 NOT_CANCELLED = "    if: ${{ !cancelled() }}\n"
@@ -219,3 +226,29 @@ def gates(policy: str, forge: str, *, sharded: bool = True) -> str:
             "shipping": shipping,
         }
     )
+
+
+def refusals(
+    root: Path, name: str, text: str, entry: str, *, sharded: bool = True
+) -> list[str]:
+    """What one of the two checks says: the scan of the workflow file, which runs with each policy, or the shipping policy `ci`, which reads a GitHub workflow of any name."""
+    forge = "gitlab" if name == GITLAB else "github"
+    config = gates("ci" if entry == POLICY else "local", forge, sharded=sharded)
+    if entry == FILE:
+        (root / GATES).write_text(config)
+        return switch_offs(root, {name: text, GATES: config}, set())
+    path = root / (OTHER_NAME if name == GITHUB else name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    (root / GATES).write_text(config)
+    try:
+        ci_jobs.load_checked_policy(root, json.loads(config))
+    except ShippingError as error:
+        return [str(error)]
+    return []
+
+
+def numbered(*edits: str) -> str:
+    if len(edits) < 2:
+        return "".join(edits)
+    return ", ".join(f"({place}) {edit}" for place, edit in enumerate(edits, 1))

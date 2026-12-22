@@ -7,7 +7,6 @@ from itertools import product
 from pathlib import Path
 from typing import NamedTuple, cast
 
-import ci_jobs
 import pytest
 import shards
 from ci_setup import adapt_ci
@@ -17,6 +16,7 @@ from gate_config import GateConfig
 from gitlab_ci import configure_gitlab_ci
 from join_forms import (
     CHECK,
+    FILE,
     GATES,
     GITHUB,
     GITHUB_CELLS,
@@ -25,16 +25,18 @@ from join_forms import (
     GITLAB_CELLS,
     GITLAB_CONDITION,
     GITLAB_WAIT,
+    OTHER_NAME,
+    POLICY,
     SAFE_GITHUB,
     SAFE_GITLAB,
     Cell,
     gates,
     github_text,
     gitlab_text,
+    numbered,
+    refusals,
     step,
 )
-from shipping import ShippingError
-from whole_project import switch_offs
 
 ACCEPTED, REFUSED = "accepted", "refused"
 ANY: frozenset[str] = frozenset()
@@ -78,29 +80,7 @@ def result_of(table: list[Row], cell: Cell) -> str:
     )
 
 
-FILE, POLICY = "file", "policy"
 ENTRIES = pytest.mark.parametrize("entry", [FILE, POLICY])
-OTHER_NAME = ".github/workflows/ci.yml"
-
-
-def refusals(
-    root: Path, name: str, text: str, entry: str, *, sharded: bool = True
-) -> list[str]:
-    """What one of the two checks says: the scan of the workflow file, which runs with each policy, or the shipping policy `ci`, which reads a GitHub workflow of any name."""
-    forge = "gitlab" if name == GITLAB else "github"
-    config = gates("ci" if entry == POLICY else "local", forge, sharded=sharded)
-    if entry == FILE:
-        (root / GATES).write_text(config)
-        return switch_offs(root, {name: text, GATES: config}, set())
-    path = root / (OTHER_NAME if name == GITHUB else name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    (root / GATES).write_text(config)
-    try:
-        ci_jobs.load_checked_policy(root, json.loads(config))
-    except ShippingError as error:
-        return [str(error)]
-    return []
 
 
 FORGES = pytest.mark.parametrize(
@@ -242,12 +222,6 @@ ADD_REST = "add a job `rest` with the runner, the tools and the `BASE_SHA` of yo
 Edit = tuple[str, str, str]
 
 
-def numbered(*edits: str) -> str:
-    if len(edits) < 2:
-        return "".join(edits)
-    return ", ".join(f"({place}) {edit}" for place, edit in enumerate(edits, 1))
-
-
 def needs_edit(name: str, cell: Cell, rest: str) -> Edit:
     """The `needs` line of the join, the last job of each text, with the rest job added to the jobs it names now."""
     old = GITLAB_WAIT[cell.wait][1] if name == GITLAB else GITHUB_WAIT[cell.wait]
@@ -281,7 +255,7 @@ def github_edits(cell: Cell) -> list[Edit]:
     if cell.rest == "unpaired":
         edits.append(
             (
-                f"remove the line `{DOCS_CONDITION}` from the `check --shard rest` step of job `checks`",
+                f"remove the condition `{DOCS_CONDITION}` from the `check --shard rest` step of job `checks`",
                 f"      - {DOCS_CONDITION}\n        env:\n",
                 "      - env:\n",
             )
@@ -405,7 +379,7 @@ FORMS = {
         GITHUB,
         SAFE_GITHUB._replace(rest="unpaired"),
         CAN_PASS,
-        "remove the line `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks`",
+        "remove the condition `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks`",
     ),
     "gitlab-no-wait": (
         GITLAB,
