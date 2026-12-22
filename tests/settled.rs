@@ -1094,3 +1094,67 @@ fn a_settled_repeat_opens_each_settings_file_one_time() -> Fine {
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_command_judges_its_settings_one_time() -> Fine {
+    use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify, InotifyEvent};
+    let prepared = |host: &'static str, fault: bool| -> Result<ws::Repo, Box<dyn Error>> {
+        let repo = ws::ready(&format!("settled-judge-{host}-{fault}"))?;
+        let text = if fault { LEAVES } else { "{}" };
+        put(&repo.root.join("packages/app-one/jsconfig.json"), text)?;
+        put(
+            &repo.root.join("packages/app-one/src/place.test.ts"),
+            "import { expect, test } from \"bun:test\";\n\ntest(`never stored: ${import.meta.dir}`, () => {\n  expect(1).toBe(1);\n});\n",
+        )?;
+        Ok(repo)
+    };
+    let mut repos = Vec::new();
+    for host in ["check", "verify"] {
+        repos.push((host, [prepared(host, false)?, prepared(host, true)?]));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    for (host, pair) in &mut repos {
+        for repo in pair {
+            commit_all(repo)?;
+            ws::git(&repo.root, &["update-index", "--really-refresh"])?;
+            repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+            repo.run(host)?;
+        }
+    }
+    let opens = |host: &str, repo: &ws::Repo| -> Result<usize, Box<dyn Error>> {
+        let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+        watch.add_watch(
+            &repo.root.join("packages/app-two/package.json"),
+            AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
+        )?;
+        let out = said(&repo.run(host)?);
+        assert!(
+            !out.contains(" failed:") && !out.contains("result store: hit"),
+            "{host}: {out}"
+        );
+        let mut found = 0;
+        loop {
+            match watch.read_events() {
+                Ok(events) => {
+                    let opened =
+                        |event: &&InotifyEvent| event.mask.contains(AddWatchFlags::IN_OPEN);
+                    found += events.iter().filter(opened).count();
+                }
+                Err(nix::errno::Errno::EAGAIN) => return Ok(found),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    };
+    let mut wrong = Vec::new();
+    for (host, [sound, faulty]) in &repos {
+        let (sound, faulty) = (opens(host, sound)?, opens(host, faulty)?);
+        if faulty != sound + 1 {
+            wrong.push(format!(
+                "{host}: {sound} opens with no fault, {faulty} with a fault"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    Ok(())
+}
