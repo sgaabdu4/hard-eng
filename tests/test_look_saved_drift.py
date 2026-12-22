@@ -210,7 +210,11 @@ def test_a_saved_record_with_no_drift_asks_for_no_drift(
 
 
 def step_in(shown: str) -> list[str]:
-    return [line for line in shown.splitlines() if "take the missing base" in line]
+    return [
+        line
+        for line in shown.splitlines()
+        if "take a base capture of each page" in line
+    ]
 
 
 def test_the_printed_step_lets_an_old_difference_pass(
@@ -226,7 +230,7 @@ def test_the_printed_step_lets_an_old_difference_pass(
     [step] = step_in(shown)
     lines = shown.splitlines()
     assert SAME_PART in lines[lines.index(step) - 1]
-    assert "base capture of /a and /b," in step
+    assert "each with its own session name: /a, /b. `look` passes" in step
     [point] = re.findall(r"`git switch --detach (\w+)`", step)
     takes = re.findall(
         r"`python3 \.hooks/hard-eng\.py browser capture '<url>/(\w+)' "
@@ -238,7 +242,7 @@ def test_the_printed_step_lets_an_old_difference_pass(
         for width in WIDTHS:
             taken = git(root, "rev-parse", point).strip()
             capture(root, page, name, OLD[page], width, taken)
-    assert "run `look` again" in step
+    assert step.endswith("After these steps, run `look` again on the same images.")
     assert run_look(root, "codex", images)["outcome"] == "clean"
     assert step_in(capsys.readouterr().out) == []
 
@@ -254,7 +258,7 @@ LACKING: dict[str, tuple[Pages, Pages, list[str]]] = {
             "b": [button(12), button(22, lines=2)],
             "c": [button(12, lines=2)],
         },
-        ["/a and /b and /c"],
+        ["/a, /b, /c"],
     ),
 }
 
@@ -274,7 +278,7 @@ def test_the_step_names_the_pages_with_no_clean_base_capture(
     assert [
         named[1]
         for step in steps
-        if (named := re.search(r"base capture of (.+?), then", step))
+        if (named := re.search(r"session name: (.+?)\. `look`", step))
     ] == pages
     assert len(steps) == len(pages)
 
