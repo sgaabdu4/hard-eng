@@ -1901,12 +1901,19 @@ fn an_unknown_key_is_named_by_its_object_and_its_index() {
     change(&mut bad.outer, "proof.rule", "unknown");
     change(&mut bad.proof, "file", "unknown");
     change(&mut bad.proof, "evil", "unknown");
+    change(&mut bad.proof, "proof.rule", "unknown");
     let mut shape = file(vec![bad]);
     change(&mut shape.fields, "file", "unknown first");
     change(&mut shape.fields, "id", "unknown");
     let reading = read(&shape, Moment::Verify);
     assert_eq!(reading.faults, [unknown("file", 0), unknown("file", 6)]);
-    let expected = [("row", 0), ("proof", 2), ("proof", 3), ("row", 4)];
+    let expected = [
+        ("row", 0),
+        ("proof", 2),
+        ("proof", 3),
+        ("proof", 4),
+        ("row", 4),
+    ];
     let expected = expected.map(|(object, index)| unknown(object, index));
     assert_eq!(reading.rows[0].result, faulty(expected.to_vec()));
 }
@@ -2006,10 +2013,14 @@ fn a_path_that_is_not_plain_makes_no_other_path_a_folder() {
         ("src", "src/"),
         ("src", "src/a:b"),
         ("a/b", "a/b//c"),
+        ("b.rs", "b.rs/"),
     ] {
         let found = Facts::new(names(&[plain, odd]), BTreeSet::new(), BTreeSet::new());
         assert_eq!(found, Err(vec![not_plain(Tree::Base, odd)]));
     }
+    let found = Facts::new(names(&[".", "./b.rs"]), BTreeSet::new(), BTreeSet::new());
+    let expected = [".", "./b.rs"].map(|path| not_plain(Tree::Base, path));
+    assert_eq!(found, Err(expected.to_vec()));
 }
 
 #[test]
