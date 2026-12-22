@@ -4,7 +4,7 @@ use crate::host::{CommitPull, Host, Limits, PAGE, Run, RunRef};
 use crate::jobs;
 use crate::record::{Record, decimal};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
-use crate::stage_host::{Ask, gather, job_spec};
+use crate::stage_host::{Ask, gather, job_spec, too_large};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -302,11 +302,15 @@ fn records_name(name: &str) -> Option<(&'static str, u32)> {
     Some((part, attempt))
 }
 
-fn count(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+fn count(bytes: &[u8]) -> Result<(usize, usize), String> {
+    let not_zip = |_| "not a zip archive".to_owned();
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(not_zip)?;
+    if let Some(word) = too_large(&mut archive) {
+        return Err(format!("not read, {word}"));
+    }
     let (mut files, mut records) = (0, 0);
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).ok()?;
+        let mut entry = archive.by_index(index).map_err(not_zip)?;
         if !entry.is_file() {
             continue;
         }
@@ -323,7 +327,7 @@ fn count(bytes: &[u8]) -> Option<(usize, usize)> {
             records += 1;
         }
     }
-    Some((files, records))
+    Ok((files, records))
 }
 
 fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
@@ -355,10 +359,10 @@ fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
         } else {
             match host.download(repo, artifact.id) {
                 Err(_) => "not read".to_owned(),
-                Ok(bytes) => count(&bytes).map_or_else(
-                    || "not a zip archive".to_owned(),
-                    |(files, records)| format!("read, {files} files, {records} records"),
-                ),
+                Ok(bytes) => match count(&bytes) {
+                    Ok((files, records)) => format!("read, {files} files, {records} records"),
+                    Err(state) => state,
+                },
             }
         };
         lines.push(format!("archive {part} attempt {attempt}: {state}"));
