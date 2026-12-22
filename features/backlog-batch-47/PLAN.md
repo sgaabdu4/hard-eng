@@ -34,13 +34,15 @@ Deliverables: None
 - Brief, end 5, hooks: In scope — The hook entries (stop, pre-push, session, guard) get no added call on their normal path
 - Brief, limit, the plan stays: In scope — A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed
 - Brief, limit, a wrong lock: In scope — A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule
+- Coordinator ruling, end S, callers: In scope — every caller of a function that this branch changed gets the `develop` answer, except the two debt callers that the issue names
 - Brief, not in scope: any change of `lock_lines.py` or `dependency_versions.py` content rules, a lighter plan form, `go.sum` and the rebuild: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 
 ## Repository context
 
-Owners: `.hooks/change_size.py` `bump_with_notes` judges the files of a dependency bump, path first; the plan rule and the debt rule both ask it. `.hooks/debt_change.py` `dependency_bump` is the debt side; `debt.require_shrink` and `keeps_schedules` use its answer. `.hooks/dependency_versions.py` `versions_only` judges content. `change_size._counted_lines` gives the printed reason.
+Owners: `.hooks/change_size.py` `bump_with_notes` judges the files of a dependency bump, path first; the plan rule and the debt rule both ask it. `.hooks/debt_change.py` `dependency_bump` answers as on `develop` by default; the debt rule alone passes `planned`, from `debt_change.record_problems` and `debt_schedule.keeps_schedules`. `.hooks/dependency_versions.py` `versions_only` judges content. `change_size._counted_lines` gives the printed reason.
 Same cause: batch 42 tried to judge lock content and was stopped after three review rounds; nothing of it lands. The fault here is that the debt rule reuses the path list of the plan rule, so any plan file removes the exemption.
-Single source: lock names are `project_files.DEPENDENCY_LOCKS`, plan paths `plans.is_plan_path`, root notes `change_size._bump_note`, candidate paths `change_size._bump_candidate`. `command grep -rn "bump_with_notes\|dependency_bump" .hooks` finds one owner and two callers. No second list is written.
+Single source: lock names are `project_files.DEPENDENCY_LOCKS`, plan paths `plans.is_plan_path`, root notes `change_size._bump_note`, candidate paths `change_size._bump_candidate`. No second list is written.
+Callers, by `command grep -rn "<name>(" .hooks`: `dependency_bump` has `debt_change.record_problems` and `debt_schedule.keeps_schedules`, which pass `planned`, and `ship_scope.ship_size`, which does not. `bump_with_notes` has `debt_change.dependency_bump` and `change_size.dependency_bump_needs_no_plan`. `_counted_lines` has `change_size._verdict`, so its reason reaches `size_verdict`, which `change_size.plan_not_needed`, `challenge`, `challenge_tree.join_verdict` and `ship_scope.ship_size` read. `ship_size` has `ship_scope.delivery_scope`, `ship_actions` and `ship_status`. `planned_update_note`, `update_versions_only`, `is_lock` and `plans_of_change` are new, with callers only in this change.
 
 ## Decisions + authorization
 
@@ -59,8 +61,9 @@ Four builder readings, each with a test row:
 - The form does not ask for a plan file; the plan rule asks for one by itself.
 - The plan check also takes a plan of other work that the change edits, and it cannot tell such a plan from a carried-on plan. So only a plan that the base does not hold counts. This is one condition more than the owner has.
 
-- [ ] Regression: a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`; the fix changes `.hooks/change_size.py`, `.hooks/dependency_versions.py` and `.hooks/debt_change.py`. `dependency_versions.py` only gains the choice of which files `versions_only` judges and which plans are of this change; no content rule changes.
+- [ ] Regression: a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix → `tests/test_planned_update.py::test_an_update_with_its_plan_owes_no_tenth`; the fix changes `.hooks/change_size.py`, `.hooks/dependency_versions.py`, `.hooks/debt_change.py` and `.hooks/debt_schedule.py`. `dependency_versions.py` only gains the choice of which files `versions_only` judges and which plans are of this change; no content rule changes.
 - [ ] Logic: For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`; A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed; the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both → `tests/test_planned_update.py::test_a_lock_that_gains_or_loses_entries_still_needs_a_plan`
+- [ ] Logic: every caller of a function that this branch changed gets the `develop` answer, except the two debt callers that the issue names → `tests/test_planned_update.py::test_ship_still_needs_a_plan_for_a_changed_lock` and `tests/test_planned_update.py::test_the_plan_check_still_needs_a_plan_for_the_same_change`
 - [ ] Logic: The debt rule has one new passing form, stated by what MAY be in the change; At least one manifest, pin file or pointer must have changed; Any other path gives the base answer; an MCP file gets the base answer, an added or removed lock has any content, and no plan file is asked for → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
 - [ ] Logic: Plan files means only the plan files of this change: the files that the plan check itself takes as the plans of the change; A changed file that only has a plan file's name, or a plan of other work that the change edits, gives the base answer → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
 - [ ] Logic: The printed refusal is two sentences of at most 20 words each; the first keeps the words of `develop`, and the second says what a plan gives → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update`
@@ -82,6 +85,7 @@ Execution: One builder. One slice: the debt form, then the printed sentence. A s
 - A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed.
 - A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule.
 - The added sentence prints only where lock files sit beside manifests that the content rule reads, and nothing else changed.
+- `ship` and `challenge` read the same reason text, so they print the added sentence too. Their big or small answer is that of `develop`; only the text differs.
 - A manifest edit that changes only white space counts as changed, by the words of end 2. The form allows no source file, so no code can land through it.
 - A plan that an earlier merged pull request started is not a plan of this change, so that update owes the debt cut.
 - A plan beside a manifest that changes more than versions now costs one content read in the debt check.
