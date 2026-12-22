@@ -10,10 +10,11 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple, cast
 
 from dart_test_report import (
+    _dart_no_start,
+    _dart_passes,
     dart_events,
     dart_json_verdict,
     dart_test_state,
-    start_error,
 )
 from gate_config import Gate, Group
 from py_test_splice import _py_test_nodes
@@ -826,27 +827,6 @@ def ended_run(
     return ended._replace(state=ERROR, clash=clash) if clash else ended, ran
 
 
-def _dart_no_start(
-    path: str, name: str, pre_fix: str, code: int, output: str, copies: Sequence[str]
-) -> str:
-    return (
-        f"`{path}::{name}` could not start on the pre-fix tree at `{pre_fix[:12]}` "
-        f"(exit {code}): {start_error(output) or 'no output'}"
-        f"{stale_copies(copies)}"
-    )
-
-
-def _dart_passes(path: str, name: str, pre_fix: str, copies: Sequence[str]) -> str:
-    if not copies:
-        return passes_before(path, name, pre_fix)
-    return (
-        f"`{path}::{name}` passes on the pre-fix tree at `{pre_fix[:12]}`, but that "
-        "tree holds generated files copied from the checkout while its Dart "
-        "sources differ, so they may hold fixed code: "
-        + ", ".join(f"`{copy}`" for copy in copies[:5])
-    )
-
-
 def judge_named(
     ended: Ended,
     ran: tuple[int, str],
@@ -907,17 +887,6 @@ def _failed_output(lang: str | None, output: str) -> bool:
     if lang == "swift":
         return "✘ test " in low or ("test case " in low and " failed" in low)
     return False
-
-
-def stale_copies(copies: Sequence[str]) -> str:
-    """The sentence that names the generated files a pre-fix tree that could not start got as copies."""
-    if not copies:
-        return ""
-    return (
-        " That tree holds generated files copied from the checkout while its "
-        "Dart sources differ, so they may be stale: "
-        + ", ".join(f"`{copy}`" for copy in copies[:5])
-    )
 
 
 def copied_files(copies: Sequence[str]) -> str:
