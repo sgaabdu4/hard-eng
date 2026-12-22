@@ -14,7 +14,7 @@ from agent_update_cases import (
     judge_update_texts,
 )
 from judge_cache import Ungraded
-from test_printed_steps import COUNTED, RECORDED
+from test_printed_steps import COUNTED
 from update_checkout import KEEP_ORIGIN, LEFT_OVER
 from update_notices import OTHER_CODE
 
@@ -49,7 +49,7 @@ def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
     """`test_printed_steps` compares these words with what the code prints."""
     [case] = [case for case in CASES if case.name == "update-fix-texts"]
     where = "in its own worktree (`git worktree add /work/shop-hard-eng-update hard-eng/update`)"
-    steps = COUNTED.replace("{where}", where).replace("{share}", RECORDED)
+    steps = COUNTED.replace("{where}", where)
     assert case.prompt.count(steps) == 1
     sound = FIX_CONTROLS["sound"][0]
     assert all(text != sound for text, passes in FIX_CONTROLS.values() if not passes)

@@ -1,12 +1,12 @@
 """The steps that a failed update push prints for the project's own checks: a test does the named steps and nothing else, and the next update push then passes the check that refused the first one."""
 
 import json
+import re
 from pathlib import Path
 from unittest import mock
 
 import debt
 import pytest
-import update_notices
 import update_pr
 import update_runner
 from conftest import commit, git
@@ -30,8 +30,6 @@ from test_update_pr_hygiene import (
 
 __all__ = ["built", "gh", "world"]
 
-ALSO = "in a separate pull request into the base branch. In that pull request, also "
-RECORDED = "fix 3 of the lines that hard-eng.debt.json records, then "
 AGAIN = f"After it merges, run `{update_runner.UPDATE_COMMAND}` again."
 NO_RECORD = (
     "main holds no hard-eng.debt.json yet, so the first record refuses most fixes "
@@ -45,7 +43,10 @@ COUNTED = (
     "`environments/*.json` fixes for HE-ENV-CONFIG and their plan, which stay uncounted "
     "in hard-eng.debt.json: commit them {where}, then run "
     f"`{update_runner.UPDATE_COMMAND}` from that worktree to push them. Fix other checks "
-    f"on main first, {ALSO}{{share}}{ADOPT} and commit its changes. {AGAIN}"
+    f"on main first, in a separate pull request. In that pull request, also {ADOPT} and "
+    "commit its changes. If HE-DEBT-SHRINK-ONLY still refuses that pull request, do the step "
+    "that the refusal names. After the pull request merges, run "
+    f"`{update_runner.UPDATE_COMMAND}` again."
 )
 OLDER_NO_RECORD = (
     "main holds no hard-eng.debt.json yet, so the first record refuses most fixes "
@@ -64,9 +65,9 @@ OLDER_COUNTED = (
 FIX_ROWS = {
     "no record": NO_RECORD,
     "a mark": MARKED,
-    "a share": COUNTED.replace("{share}", RECORDED),
-    "no share": COUNTED.replace("{share}", ""),
-    "a waiting record": COUNTED.replace("{share}", ""),
+    "a share": COUNTED,
+    "no share": COUNTED,
+    "a waiting record": COUNTED,
 }
 
 
@@ -106,8 +107,24 @@ def give_the_base(target: Path, held: str) -> None:
     merged(base)
 
 
-def test_each_record_with_new_fix_steps_has_a_followed_row() -> None:
-    assert set(update_notices.FIX_STATES) == set(FIX_ROWS)
+def test_the_fix_steps_ask_for_no_fix_of_a_recorded_line_that_is_gone(
+    built: tuple[Path, Path, Path],
+) -> None:
+    """The base fixed every recorded line and its record still holds them, so `adopt` alone passes the debt rule."""
+    _, target, _ = built
+    give_the_base(target, "a share")
+    cleared = on_base(target, "cleared")
+    (cleared / "src/many.py").write_text("good = 1\n")
+    commit(cleared, "No old finding is left")
+    merged(cleared)
+    steps = update_pr.fix_steps(target, repair=False)
+    assert not re.search(r"\b\d+ (of|more|lines|recorded|findings)\b", steps)
+
+    fix = on_base(target, "fix")
+    (fix / "fixed.txt").write_text("the fault is gone\n")
+    assert debt.record(fix, [], set(), {}) == 0
+    commit(fix, "Fix the check")
+    debt.require_shrink(fix, "origin/main", full=True)
 
 
 @pytest.mark.parametrize("pushed", [False, True], ids=["refused push", "failing PR"])
@@ -140,11 +157,15 @@ def test_the_printed_fix_on_the_base_lets_the_next_update_publish(
     monkeypatch.delenv(PUSH_CODE, raising=False)
     gh.pulls = [{**pull, "statusCheckRollup": list[object]()} for pull in gh.pulls]
     commit(fix, "Fix the check")
-    if held == "a share":
-        todos(fix, 27)
     if held not in {"no record", "a mark"}:
         assert debt.record(fix, [], set(), {}) == 0
-        commit(fix, "The named share and the record")
+        commit(fix, "The record")
+    if held == "a share":
+        with pytest.raises(ValueError, match="Fix 3 more recorded findings, then run"):
+            debt.require_shrink(fix, "origin/main", full=True)
+        todos(fix, 27)
+        assert debt.record(fix, [], set(), {}) == 0
+        commit(fix, "The step of the refusal")
     debt.require_shrink(fix, "origin/main", full=True)
     assert rule_blocks(fix, "origin/main") == []
     merged(fix)
