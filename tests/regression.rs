@@ -1,5 +1,5 @@
 use hard_eng::regression::{
-    Base, Choice, Commit, Fault, Line, Row, Run, Side, State, Test, choose, lines, prove,
+    Base, BaseRow, Choice, Commit, Fault, Line, Row, Run, Side, State, Test, choose, lines, prove,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +32,7 @@ fn row(file: &str, base: &[&str], commits: &[(&[&str], &[&str])]) -> Row {
             name: NAME.into(),
         },
         fixes: set(&[FIX]),
-        at_base: false,
+        base_row: None,
         base: Base {
             id: id(0),
             holders: set(base),
@@ -48,6 +48,16 @@ fn row(file: &str, base: &[&str], commits: &[(&[&str], &[&str])]) -> Row {
             })
             .collect(),
     }
+}
+
+fn base_row(file: &str) -> Option<BaseRow> {
+    Some(BaseRow {
+        test: Test {
+            file: file.into(),
+            name: NAME.into(),
+        },
+        fixes: set(&[FIX]),
+    })
 }
 
 fn replay(at: usize, file: &str) -> Choice {
@@ -114,11 +124,14 @@ fn a_repair_row_for_a_file_that_changed_before_replays_before_the_repair_issue_1
 fn a_moved_old_test_is_settled_issue_1586() {
     let commits: &[(&[&str], &[&str])] = &[(&[FIRST, SECOND], &[SECOND]), (&[FIX], &[SECOND])];
     let mut old = row(SECOND, &[FIRST], commits);
-    old.at_base = true;
+    old.base_row = base_row(FIRST);
     assert_eq!(choose(&old), Choice::Settled);
     old.fixes = set(&["src/not-changed-here.rs"]);
+    if let Some(row) = &mut old.base_row {
+        row.fixes = old.fixes.clone();
+    }
     assert_eq!(choose(&old), Choice::Settled);
-    old.at_base = false;
+    old.base_row = None;
     old.fixes = set(&[FIX]);
     assert_eq!(choose(&old), Choice::Faulty(vec![Fault::TestNotNew]));
 }
@@ -155,7 +168,7 @@ fn a_branch_with_no_commit_gets_a_result_from_the_base() {
         choose(&held),
         Choice::Faulty(vec![never.clone(), Fault::TestNotNew])
     );
-    held.at_base = true;
+    held.base_row = base_row(FIRST);
     assert_eq!(choose(&held), Choice::Settled);
     assert_eq!(
         choose(&row(FIRST, &[], &[])),
@@ -309,7 +322,7 @@ fn story(acts: &[Act], held: bool, at_base: bool) -> Option<Story> {
         });
     }
     let mut row = row(&file, if held { &[FIRST] } else { &[] }, &[]);
-    row.at_base = at_base;
+    row.base_row = if at_base { base_row(FIRST) } else { None };
     row.commits = commits;
     Some(Story { row, life, fixed })
 }
@@ -317,7 +330,12 @@ fn story(acts: &[Act], held: bool, at_base: bool) -> Option<Story> {
 fn plant(row: &mut Row, plant: Plant) {
     match plant {
         Plant::None => {}
-        Plant::NoFixPath => row.fixes.clear(),
+        Plant::NoFixPath => {
+            row.fixes.clear();
+            if let Some(row) = &mut row.base_row {
+                row.fixes.clear();
+            }
+        }
         Plant::TwoParents(at) => row.commits[at - 1].parents.push("side".into()),
         Plant::NoParent(at) => row.commits[at - 1].parents.clear(),
         Plant::OtherParent(at) => row.commits[at - 1].parents = vec!["side".into()],
@@ -346,7 +364,7 @@ fn expected(story: &Story, plant: Plant) -> Choice {
             match &life.joined {
                 _ if !reached => {}
                 Some((_, sources)) => faults.push(Fault::SourceNotKnown(sources.clone())),
-                None if life.made == 0 && story.row.at_base => {
+                None if life.made == 0 && story.row.base_row.is_some() => {
                     answer = Some(Choice::Settled);
                 }
                 None if life.made == 0 => faults.push(Fault::TestNotNew),
@@ -435,7 +453,7 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
             };
             let parents: Vec<_> = told.row.commits.iter().map(|c| c.parents.clone()).collect();
             for planted in plants(acts.len()) {
-                let fixes = told.row.fixes.clone();
+                let (fixes, before) = (told.row.fixes.clone(), told.row.base_row.clone());
                 plant(&mut told.row, planted);
                 let want = expected(&told, planted);
                 let got = choose(&told.row);
@@ -449,6 +467,7 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
                     ));
                 }
                 told.row.fixes = fixes;
+                told.row.base_row = before;
                 for (commit, parents) in told.row.commits.iter_mut().zip(&parents) {
                     commit.parents = parents.clone();
                 }
@@ -530,7 +549,7 @@ fn a_bad_row_leaves_the_line_of_the_good_row_unchanged_issue_1634() {
     bad.fixes = set(&["add_total"]);
     let mut old = row(FIRST, &[FIRST], &[]);
     old.id = "old".into();
-    old.at_base = true;
+    old.base_row = base_row(FIRST);
     let good_line = line("good", replay(1, FIRST));
     let bad_line = line(
         "bad",
