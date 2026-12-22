@@ -42,7 +42,7 @@ LEFT_OVER = (
 KEEP_STEPS = (
     f"in this clone: `git fetch origin`, then `git branch {{name}} origin/{UPDATE_BRANCH}`. "
     f"Then delete {UPDATE_BRANCH} on origin, which closes its open pull request: `git push "
-    f"--force-with-lease={UPDATE_BRANCH} origin --delete {UPDATE_BRANCH}`."
+    f"--force-with-lease={UPDATE_BRANCH}:{{name}} origin --delete {UPDATE_BRANCH}`."
 )
 KEEP_ORIGIN = (
     f" origin/{UPDATE_BRANCH} holds commits too. Keep them on a new branch "
