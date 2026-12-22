@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod settings;
-pub(crate) use settings::{Verdicts, type_job_reads};
+pub(crate) use settings::{Packages, Verdicts, type_job_reads};
 
 const FILE_BATCH: usize = 256;
 
@@ -262,12 +262,12 @@ impl Disk {
         self.verdicts.values().flatten().next()
     }
 
-    pub(super) fn type_fault(&self, file: &str) -> Option<&Unnamed> {
-        let path = join(&self.prefix, file);
-        self.verdicts
-            .get(&path)?
-            .as_ref()
-            .filter(|_| type_job_reads(&self.prefix, &path, &self.verdicts))
+    pub(super) fn type_fault(&self, packages: &Packages<'_>) -> Option<&Unnamed> {
+        self.verdicts.iter().find_map(|(path, fault)| {
+            fault
+                .as_ref()
+                .filter(|_| type_job_reads(&self.prefix, path, packages))
+        })
     }
 
     pub(crate) fn directory(

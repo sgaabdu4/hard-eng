@@ -456,6 +456,7 @@ impl Context<'_> {
             base: &self.base,
             bun: &hash,
             disk,
+            pick: &self.pick,
             files: &self.lintable,
         };
         Some(
@@ -709,6 +710,7 @@ pub(crate) fn prior(
         base: stamp.base,
         bun: &hash,
         disk,
+        pick: &loaded.pick,
         files: lintable,
     };
     for name in [jobs::FORMAT, jobs::LINT, jobs::TYPES] {
