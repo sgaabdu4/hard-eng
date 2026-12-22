@@ -311,7 +311,7 @@ pub struct Changed {
     pub repair: BTreeSet<NonZeroU32>,
 }
 
-/// A file with no state was never in the change; `Left` was in it at an earlier read round and is not in it now.
+/// A file with no state was never in the change; `Left` was in it at an earlier read round, not at the newest one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileState {
     Changed(Changed),
@@ -371,7 +371,7 @@ pub enum Fault {
     BadPath(String),
     NoRound,
     CarriedAfterOpen,
-    RepairInFirstRound,
+    LaterStateInFirstRound,
     UnknownPoint(NonZeroU32),
     DeclinedPoint(NonZeroU32),
     ClosedPoint(NonZeroU32),
@@ -562,8 +562,8 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     for file in input.files.keys() {
         plain_path(file)?;
     }
-    if before.is_none() && input.files.values().any(repaired) {
-        return Err(Fault::RepairInFirstRound);
+    if before.is_none() && input.files.values().any(is_later) {
+        return Err(Fault::LaterStateInFirstRound);
     }
     let files: BTreeSet<String> = blocking_files(&before.unwrap_or_default())
         .intersection(&blocking_files(&newest))
@@ -594,10 +594,10 @@ fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
         .collect()
 }
 
-fn repaired(file: &FileState) -> bool {
+fn is_later(file: &FileState) -> bool {
     match file {
         FileState::Changed(lines) => !lines.repair.is_empty(),
-        FileState::Left => false,
+        FileState::Left => true,
     }
 }
 
