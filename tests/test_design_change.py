@@ -28,6 +28,21 @@ YES = ASKED.format("PromoSpinner")
 HEADER = "HE-UI-SOURCE: A person says yes"
 NO_YES = "has no yes from a person"
 NO_ENTRY = "has no `new` entry"
+YES_STEP = (
+    "In a web library, a name that draws nothing on the screen belongs in a `.ts` file. "
+    "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
+    "When a person can answer, show them a picture and ask. "
+    "Then write their answer in ux_reference: "
+    '`Decision: add "<part>" — asked "Add the new part <part>?", '
+    'the owner said "yes" <YYYY-MM-DD>`'
+)
+ENTRY_STEP = "Add one for each file to the `Controls:` line of the plan."
+FOLDER_STEP = (
+    "Remove the entry, or ask the person. "
+    "After a yes, add this row to Sources + coverage in the plan: "
+    "- Library folder: Proposal — add `<entry>` to ui_library; "
+    "yes — user, <place of the answer>"
+)
 
 
 def part(name: str, body: str = "<i />") -> str:
@@ -91,17 +106,23 @@ def project(
     return root
 
 
-def findings(root: Path, *, full: bool = True) -> list[str]:
-    """The lines of this rule that the real check refuses the branch with; in CI the debt rule repeats the lines of a stale record in its own block."""
+def block(root: Path, *, full: bool = True) -> list[str]:
+    """The findings and steps that the real check prints below the header of this rule; in CI the debt rule repeats the lines of a stale record in its own block."""
     try:
         validate_suppressions(root, None, full=full)
     except ValueError as error:
         return [
-            line.strip()
-            for line in str(error).partition(HEADER)[2].splitlines()
-            if ": the new part " in line or ": ui_library adds " in line
+            line.strip() for line in str(error).partition(HEADER)[2].splitlines()[1:]
         ]
     return []
+
+
+def findings(root: Path, *, full: bool = True) -> list[str]:
+    return [
+        line
+        for line in block(root, full=full)
+        if ": the new part " in line or ": ui_library adds " in line
+    ]
 
 
 def test_the_reproduction_fails_until_the_part_goes(tmp_path: Path) -> None:
@@ -216,6 +237,17 @@ def test_two_parts_and_one_yes_give_one_finding(tmp_path: Path) -> None:
     assert f"{SPINNER}: the new part PromoCard {NO_YES}" in found[0]
     write(root, {"PLAN.md": plan(ENTRY, YES, ASKED.format("PromoCard"))})
     assert findings(root) == []
+
+
+def test_one_question_can_name_several_parts(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    three = "".join(map(part, ("PromoSpinner", "PromoCard", "PromoRing")))
+    line = (
+        'Decision: add "PromoSpinner", "PromoCard" — asked "Add the new parts '
+        'PromoSpinner and PromoCard?", the owner said "yes" 2026-12-22'
+    )
+    write(root, {SPINNER: three, "PLAN.md": plan(ENTRY, line)})
+    assert findings(root) == [f"{SPINNER}: the new part PromoRing {NO_YES}."]
 
 
 @pytest.mark.parametrize(
@@ -343,8 +375,7 @@ def test_names_that_the_count_decides(tmp_path: Path, name: str, text: str) -> N
     """The name filter of the library reader counts each one in a `.tsx` file; the repair is a `.ts` file."""
     root = project(tmp_path)
     write(root, {f"{FILE}.tsx": text})
-    found = findings(root)
-    assert len(found) == 1 and f"the new part {name} {NO_YES}" in found[0]
+    assert block(root) == [f"{FILE}.tsx: the new part {name} {NO_YES}.", YES_STEP]
     write(root, {f"{FILE}.tsx": None, f"{FILE}.ts": text})
     assert findings(root) == []
 
@@ -517,6 +548,20 @@ def test_the_folder_bypass_fails(tmp_path: Path) -> None:
     assert len(found) == 1 and "ui_library adds app/billing/* with no yes" in found[0]
 
 
+def test_a_yes_for_a_folder_is_no_yes_for_its_parts(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    kit = "app/kit/Promo.tsx"
+    write(
+        root,
+        {
+            "hard-eng.gates.json": gates([*LIBRARY, "app/kit/*"]),
+            kit: part("PromoSpinner"),
+            "PLAN.md": plan(rows=yes_row("app/kit/*")),
+        },
+    )
+    assert findings(root) == [f"{kit}: the new part PromoSpinner {NO_YES}."]
+
+
 @pytest.mark.parametrize("pending", [False, True], ids=["recorded", "pending"])
 def test_the_findings_never_enter_the_debt_record(
     tmp_path: Path, pending: bool
@@ -558,50 +603,70 @@ def test_the_words_of_each_finding(tmp_path: Path) -> None:
             "hard-eng.gates.json": gates([*LIBRARY, "app/screens/*"]),
         },
     )
-    folder, spinner = findings(root)
-    write(root, {"PLAN.md": plan(YES)})
-    entry = findings(root)[-1]
+    folder = "hard-eng.gates.json: ui_library adds app/screens/* with no yes."
+    spinner = f"{SPINNER}: the new part PromoSpinner {NO_YES}."
+    entry = f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."
     assert DESIGN_HEADER == (
         "HE-UI-SOURCE: A person says yes to each new library part and library folder. "
         "Autonomous work can use each part that UI-LIBRARY.md lists. "
         "It cannot approve a new part or folder."
     )
-    assert folder == (
-        "hard-eng.gates.json: ui_library adds app/screens/* with no yes. "
-        "Remove the entry, or ask the person. "
-        "After a yes, add this row to Sources + coverage in the plan: "
-        "- Library folder: Proposal — add `app/screens/*` to ui_library; "
-        "yes — user, <place of the answer>"
-    )
-    assert spinner == (
-        f"{SPINNER}: the new part PromoSpinner has no yes from a person. "
-        "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
-        "When a person can answer, show them a picture and ask. "
-        "Then write their answer in ux_reference: "
-        '`Decision: add "PromoSpinner" — asked "Add the new part PromoSpinner?", '
-        'the owner said "yes" <YYYY-MM-DD>`'
-    )
-    assert entry == (
-        f"{SPINNER}: the new part PromoSpinner has no `new` entry. "
-        "Add one for this file to the `Controls:` line of the plan."
-    )
-    for text in (DESIGN_HEADER, folder, spinner, entry):
+    assert block(root) == [folder, FOLDER_STEP, spinner, YES_STEP]
+    write(root, {"PLAN.md": plan(YES)})
+    assert block(root) == [folder, FOLDER_STEP, entry, ENTRY_STEP]
+    for text in (DESIGN_HEADER, *block(root), spinner, YES_STEP):
         prose = re.sub(r"`Decision:.*`|- Library folder:.*", "", text)
         for sentence in re.split(r"(?<=[.?!]) ", prose):
             assert len(sentence.split()) <= 20, sentence
-    line = spinner.partition("`")[2].rpartition("`")[0]
-    row = folder[folder.index("- Library folder:") :]
+    line = YES_STEP[YES_STEP.index("Decision:") : -1].replace("<part>", "PromoSpinner")
+    row = FOLDER_STEP[FOLDER_STEP.index("- Library folder:") :]
     write(
         root,
         {
             "PLAN.md": plan(
                 ENTRY,
                 line.replace("<YYYY-MM-DD>", "2026-12-22"),
-                rows=row.replace("<place of the answer>", "chat of 22 December"),
+                rows=row.replace("<entry>", "app/screens/*").replace(
+                    "<place of the answer>", "chat of 22 December"
+                ),
             )
         },
     )
     assert findings(root) == []
+
+
+def test_a_bulk_add_prints_each_step_one_time(tmp_path: Path) -> None:
+    """Thirty parts in three files give thirty short lines and one step, for each kind of finding."""
+    root = project(tmp_path)
+    names = [f"Promo{number:02}" for number in range(30)]
+    files = {
+        f"{UI}molecules/Set{group}.tsx": names[group * 10 : group * 10 + 10]
+        for group in range(3)
+    }
+    write(root, {file: "".join(map(part, held)) for file, held in files.items()})
+
+    def lines(words: str) -> list[str]:
+        return [
+            f"{file}: the new part {name} {words}."
+            for file, held in files.items()
+            for name in held
+        ]
+
+    assert block(root) == [*lines(NO_YES), YES_STEP]
+    write(root, {"PLAN.md": plan(*map(ASKED.format, names))})
+    assert block(root) == [*lines(NO_ENTRY), ENTRY_STEP]
+    folders = ["app/a/*", "app/b/*"]
+    write(
+        root,
+        {
+            **dict.fromkeys(files),
+            "hard-eng.gates.json": gates([*LIBRARY, *folders]),
+        },
+    )
+    assert block(root) == [
+        *(f"hard-eng.gates.json: ui_library adds {f} with no yes." for f in folders),
+        FOLDER_STEP,
+    ]
 
 
 TAG = "src/ui/PriceTag.tsx"
