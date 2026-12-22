@@ -512,14 +512,7 @@ fn ends_in_a_file(root: &Path, relative: &str) -> bool {
     let name = relative.rsplit('/').next().unwrap_or(relative);
     git::is_project_file(root, relative)
         || (SETTINGS.contains(&name) || name.starts_with(".env"))
-            && root.join(relative).canonicalize().is_ok_and(|target| {
-                target.is_file()
-                    && git::repository(root).is_ok_and(|top| {
-                        target
-                            .strip_prefix(&top)
-                            .is_ok_and(|target| crate::plain::is_inside(target))
-                    })
-            })
+            && git::repository(root).is_ok_and(|top| input(&top, &root.join(relative)).is_some())
 }
 
 pub(crate) fn input(top: &Path, file: &Path) -> Option<String> {
