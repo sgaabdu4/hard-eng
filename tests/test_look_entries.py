@@ -443,7 +443,7 @@ def test_two_equal_pictures_that_swap_their_captures_are_both_sent(
 
 
 NOT_COUNTED = ("image-1.png: the label [judgement]", "new in a closing read")
-LATER_ON_DEVELOP = ("clean", [NOT_COUNTED], [])
+LATER_ON_DEVELOP = ("clean", [NOT_COUNTED])
 
 
 @pytest.mark.parametrize("rerun", [False, True], ids=["no-rerun", "rerun"])
@@ -465,11 +465,9 @@ def test_a_rerun_after_a_disproved_dispute_changes_no_later_verdict(
     at.capture()
     later = at.run(at.images)
     moved = cast(list[dict[str, str]], later.get("not_counted", []))
-    fails = [
-        line for line in cast(list[str], later["rules"]) if "[judgement]" in line
-    ]
     found = [(entry["item"], entry["reason"]) for entry in moved]
-    assert (later["outcome"], found, fails) == LATER_ON_DEVELOP
+    assert (later["outcome"], found) == LATER_ON_DEVELOP
+    assert "[judgement]" not in "".join(cast(list[str], later["rules"]))
 
 
 def develop_record(at: Scene, keys: list[str]) -> Record:
