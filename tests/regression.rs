@@ -203,6 +203,44 @@ fn every_reason_that_can_be_known_is_in_one_result() {
     );
 }
 
+#[test]
+fn a_changed_base_row_does_not_settle_an_old_test() {
+    let other_fix = "src/other.rs";
+    let mut old = row(
+        FIRST,
+        &[FIRST],
+        &[(&[FIRST], &[FIRST]), (&[other_fix], &[FIRST])],
+    );
+    old.base_row = base_row(FIRST);
+    assert_eq!(choose(&old), Choice::Settled);
+    let not_new = Choice::Faulty(vec![Fault::TestNotNew]);
+    let mut other_path = old.clone();
+    other_path.fixes = set(&[other_fix]);
+    assert_eq!(choose(&other_path), not_new);
+    let mut function_name = old.clone();
+    function_name.fixes = set(&["add_total"]);
+    assert_eq!(
+        choose(&function_name),
+        Choice::Faulty(vec![
+            Fault::FixNeverChanged(texts(&["add_total"])),
+            Fault::TestNotNew,
+        ])
+    );
+    let mut other_name = other_path.clone();
+    other_name.base_row = other_name.base_row.map(|mut row| {
+        row.test.name = "keeps_another_total".into();
+        row.fixes = set(&[other_fix]);
+        row
+    });
+    assert_eq!(choose(&other_name), not_new);
+    let mut other_file = other_path;
+    other_file.base_row = base_row(SECOND).map(|mut row| {
+        row.fixes = set(&[other_fix]);
+        row
+    });
+    assert_eq!(choose(&other_file), not_new);
+}
+
 const JOINED: &str = "tests/joined.rs";
 
 #[test]
@@ -378,6 +416,9 @@ struct Plant {
 enum Old {
     NoRow,
     SameRow,
+    OtherFile,
+    OtherName,
+    OtherFixes,
 }
 
 /// What the builder of a history did to one test.
@@ -501,16 +542,22 @@ fn planted(row: &Row, plant: &Plant, old: Old) -> Row {
             Link::TwoOtherParents => texts(&["side", "elsewhere"]),
         };
     }
-    row.base_row = match old {
-        Old::NoRow => None,
-        Old::SameRow => Some(BaseRow {
-            test: Test {
-                file: FIRST.into(),
-                name: NAME.into(),
-            },
-            fixes: row.fixes.clone(),
-        }),
+    let mut at_base = BaseRow {
+        test: Test {
+            file: FIRST.into(),
+            name: NAME.into(),
+        },
+        fixes: row.fixes.clone(),
     };
+    match old {
+        Old::NoRow | Old::SameRow => {}
+        Old::OtherFile => at_base.test.file = OTHER.into(),
+        Old::OtherName => at_base.test.name = "keeps_another_total".into(),
+        Old::OtherFixes => {
+            at_base.fixes.insert("src/another.rs".into());
+        }
+    }
+    row.base_row = (old != Old::NoRow).then_some(at_base);
     row
 }
 
@@ -651,6 +698,17 @@ fn plants(commits: usize) -> Vec<Plant> {
     plants
 }
 
+fn old_rows(commits: usize) -> &'static [Old] {
+    let all = &[
+        Old::NoRow,
+        Old::SameRow,
+        Old::OtherFile,
+        Old::OtherName,
+        Old::OtherFixes,
+    ];
+    if commits > 2 { &all[..2] } else { all }
+}
+
 fn words(choice: &Choice) -> Vec<&'static str> {
     match choice {
         Choice::Replay { .. } => vec!["replay"],
@@ -682,9 +740,9 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
                     continue;
                 };
                 for plant in plants(acts.len()) {
-                    for old in [Old::NoRow, Old::SameRow] {
-                        let want = expected(&told, &plant, old);
-                        let got = choose(&planted(&told.row, &plant, old));
+                    for old in old_rows(acts.len()) {
+                        let want = expected(&told, &plant, *old);
+                        let got = choose(&planted(&told.row, &plant, *old));
                         size += 1;
                         for word in words(&want) {
                             *counts.entry(word).or_default() += 1;
