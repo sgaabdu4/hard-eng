@@ -56,7 +56,7 @@ impl fmt::Display for Fault {
             Fault::NotPrepared => out.write_str(
                 "git cannot make an empty repository in the folder for temporary files; `git init --bare --object-format=sha1` in a new folder there shows the reason",
             ),
-            Fault::NoRepository => out.write_str("there is no git repository here that the program can open; give the folder of a repository, with the rights to read it, and run again"),
+            Fault::NoRepository => out.write_str("there is no git repository here that the program can open; give the folder of a repository, with the rights to enter and read it, and run again"),
             Fault::Refused => out.write_str(
                 "git refuses the repository in this folder; `git status` there shows the reason, or no fault when git trusts the folder only through an environment variable: then put safe.directory into a settings file of git and run again",
             ),
