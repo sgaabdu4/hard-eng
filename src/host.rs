@@ -433,13 +433,12 @@ impl Host {
             Ok(given) => given,
             Err(word) => return Answer::Failed(word),
         };
-        let mut request = self
-            .agent
-            .get(url)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28");
+        let mut request = self.agent.get(url);
         if side == Side::Api {
-            request = request.header("Authorization", &format!("Bearer {}", self.token));
+            request = request
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", &format!("Bearer {}", self.token));
         }
         let mut response = match request.config().timeout_global(Some(time)).build().call() {
             Ok(response) => response,
