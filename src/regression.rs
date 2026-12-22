@@ -44,7 +44,12 @@ pub struct Line {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    Replay { commit: String, file: String },
+    Replay {
+        commit: String,
+        name: String,
+        replay_file: String,
+        head_file: String,
+    },
     Settled,
     Faulty(Vec<Fault>),
 }
@@ -205,7 +210,9 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
         if !step.commit.changes.is_disjoint(&row.fixes) {
             replay = Some(Choice::Replay {
                 commit: step.parent.into(),
-                file: file.clone(),
+                name: row.test.name.clone(),
+                replay_file: file.clone(),
+                head_file: row.test.file.clone(),
             });
         }
     }

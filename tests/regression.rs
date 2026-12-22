@@ -63,10 +63,12 @@ fn base_row(file: &str) -> Option<BaseRow> {
     })
 }
 
-fn replay(at: usize, file: &str) -> Choice {
+fn replay(at: usize, file: &str, head_file: &str) -> Choice {
     Choice::Replay {
         commit: id(at),
-        file: file.into(),
+        name: NAME.into(),
+        replay_file: file.into(),
+        head_file: head_file.into(),
     }
 }
 
@@ -82,7 +84,7 @@ fn a_test_before_its_fix_replays_on_the_parent_of_the_fix() {
             (&[FIX], &[FIRST]),
         ],
     );
-    assert_eq!(choose(&row), replay(2, FIRST));
+    assert_eq!(choose(&row), replay(2, FIRST, FIRST));
 }
 
 #[test]
@@ -120,7 +122,7 @@ fn a_repair_row_for_a_file_that_changed_before_replays_before_the_repair_issue_1
             (&[FIX], &[SECOND]),
         ],
     );
-    assert_eq!(choose(&row), replay(3, SECOND));
+    assert_eq!(choose(&row), replay(3, SECOND, SECOND));
 }
 
 #[test]
@@ -150,7 +152,7 @@ fn a_test_that_moves_after_its_fix_replays_in_its_old_file() {
             (&[FIRST, SECOND], &[SECOND]),
         ],
     );
-    assert_eq!(choose(&row), replay(1, FIRST));
+    assert_eq!(choose(&row), replay(1, FIRST, SECOND));
 }
 
 #[test]
@@ -160,7 +162,7 @@ fn a_test_of_the_same_name_that_stays_in_another_file_is_no_source() {
         &[FIRST],
         &[(&[SECOND], &[FIRST, SECOND]), (&[FIX], &[FIRST, SECOND])],
     );
-    assert_eq!(choose(&row), replay(1, SECOND));
+    assert_eq!(choose(&row), replay(1, SECOND, SECOND));
 }
 
 #[test]
@@ -636,7 +638,13 @@ fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
         Some((_, Fate::AtBase)) if old == Old::SameRow => answer = Some(Choice::Settled),
         Some((_, Fate::AtBase)) => faults.push(Fault::TestNotNew),
         Some((life, Fate::Made(made))) => match fix_after(made) {
-            Some(at) => answer = Some(replay(at - 1, &life.file_at[&(at - 1)])),
+            Some(at) => {
+                answer = Some(replay(
+                    at - 1,
+                    &life.file_at[&(at - 1)],
+                    &life.file_at[&last],
+                ))
+            }
             None => faults.push(Fault::NoFixAfterStart),
         },
         Some((life, Fate::Joined(sources))) => {
@@ -880,7 +888,7 @@ fn a_bad_row_leaves_the_line_of_the_good_row_unchanged_issue_1634() {
     let mut old = row(FIRST, &[FIRST], &[]);
     old.id = "old".into();
     old.base_row = base_row(FIRST);
-    let good_line = line("good", replay(1, FIRST));
+    let good_line = line("good", replay(1, FIRST, FIRST));
     let bad_line = line(
         "bad",
         Choice::Faulty(vec![
