@@ -280,6 +280,10 @@ fn is_object(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && is_hex(text)
 }
 
+fn are_objects(tree: &str, base: &str) -> bool {
+    is_object(tree) && is_object(base) && tree.len() == base.len()
+}
+
 fn is_digest(text: &str) -> bool {
     text.len() == 64 && is_hex(text)
 }
@@ -375,10 +379,7 @@ fn check(facts: &Facts, known: &Known<'_>) -> Result<(), Problem> {
         Problem::Value("causes"),
     )?;
     require(is_object(tree), Problem::Value("tree"))?;
-    require(
-        is_object(base) && base.len() == tree.len(),
-        Problem::Value("base"),
-    )?;
+    require(are_objects(tree, base), Problem::Value("base"))?;
     require(is_digest(settings), Problem::Value("settings"))?;
     let mut seen = BTreeSet::new();
     for Done { job, inputs } in done {
@@ -527,15 +528,25 @@ pub struct Now<'a> {
     pub provider: Option<&'a str>,
 }
 
+/// `kept` points at records that the caller still has to read; no entry says that a job passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Work {
+    pub kept: Vec<Done>,
+    pub again: Vec<String>,
+    pub left_blocked: Vec<String>,
+    pub left_free: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
-    Resume(Vec<String>),
+    Resume(Work),
     Refused(Refusal),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     Unreadable,
+    Object,
     Settings,
     Provider,
 }
@@ -544,6 +555,7 @@ impl Refusal {
     pub fn word(self) -> &'static str {
         match self {
             Refusal::Unreadable => "unreadable-record",
+            Refusal::Object => "bad-object-id",
             Refusal::Settings => "settings-not-approved",
             Refusal::Provider => "provider-not-approved",
         }
@@ -555,14 +567,17 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         return Handoff::Refused(Refusal::Unreadable);
     };
     let Now {
-        tree: _,
-        base: _,
+        tree,
+        base,
         settings,
         base_settings,
         inputs,
         known,
         provider,
     } = now;
+    if !are_objects(tree, base) {
+        return Handoff::Refused(Refusal::Object);
+    }
     if !is_digest(settings) || settings != base_settings {
         return Handoff::Refused(Refusal::Settings);
     }
@@ -575,11 +590,18 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     if !may_run || !approved.iter().all(|name| is_name(name)) {
         return Handoff::Refused(Refusal::Provider);
     }
-    let again = facts
+    let (kept, again) = facts
         .done
         .into_iter()
-        .filter(|done| inputs.get(&done.job) != Some(&done.inputs))
-        .map(|done| done.job);
-    let left = facts.left.into_iter().map(|left| left.job);
-    Handoff::Resume(again.chain(left).collect())
+        .partition(|done: &Done| inputs.get(&done.job) == Some(&done.inputs));
+    let (blocked, free): (Vec<Left>, _) =
+        facts.left.into_iter().partition(|left| left.needs_blocked);
+    let names = |list: Vec<Left>| list.into_iter().map(|left| left.job).collect();
+    let again: Vec<Done> = again;
+    Handoff::Resume(Work {
+        kept,
+        again: again.into_iter().map(|done| done.job).collect(),
+        left_blocked: names(blocked),
+        left_free: names(free),
+    })
 }
