@@ -110,3 +110,5 @@
 - The stage job has `continue-on-error`, so it cannot make a push run red while it only prints. Slice 3c must remove that key when it gives the job a reader.
 - Not checked on the host: that a step time limit ends as a failed step which the job's `continue-on-error` takes, and that the upload step then runs. The GitHub documentation says that a job time limit cancels the job, and it does not say that `continue-on-error` covers a cancelled job. A cancelled run from outside is not covered.
 - The `next` column reads the first `Link` header only and looks for the text `rel="next"` in the whole header. Slice 3b, the first slice that acts on a next page, owns a strict reading.
+- The stage row that checks a stalled signed body ends in under one second can fail on a loaded runner with no fault in the code. The next slice releases the body through a channel in place of the clock limit, as its first commit.
+- No stage test builds a host with `loopback = false`, so a removal of `self.loopback &&` in `Host::download` is caught by no test. The next slice adds that row as its first commit.
