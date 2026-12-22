@@ -58,6 +58,9 @@ Deliverables: None
 - Stage 2 ruling 5, `ux.md` standard patterns: In scope — The task's authorization still stands for a difference from a table row, EXCEPT a new library part or a new library folder, which need a person's yes
 - Round 1 rule Y, one form of a yes: In scope — ONE form records a person's yes, for a new part AND for a new `ui_library` entry
 - Round 1 rule Y, exact names: In scope — A name counts only when it is equal to the part name or the entry text, letter for letter.
+- Before round 2, R1, the question: In scope — The quoted question must EQUAL the printed question for the names of the line, letter for letter.
+- Before round 2, R2, a section with no visual change: In scope — a section that is not a full one must become the full section first
+- Before round 2, R3, a yes from another session: In scope — The session citation ` (session <id>)` after the date
 - Round 1 rule F, a folder yes: In scope — A yes for a new `ui_library` entry covers the components that the matched files held at the branch point.
 - Round 1 rule C, a `new` entry: In scope — A `new` entry counts only on a `Controls:` line that the base's own plan checks judge.
 - Round 1 finding 6, a yes that a later commit took out: In scope — The check of the whole branch against its base, as CI runs it, finds it.
@@ -119,6 +122,9 @@ Authority: Autonomous, batch 49 brief. The coordinator accepted stage 1 with one
 - [x] Logic: one `Decision:` line with several quoted names already gives each name (asked form, one "yes") (stage 2 ruling 4) → `tests/test_design_change.py::test_one_question_can_name_several_parts`
 - [x] Logic: ONE form records a person's yes, for a new part AND for a new `ui_library` entry (rule Y) → `tests/test_design_yes.py::test_only_the_closed_form_is_a_yes`
 - [x] Logic: the folder uses the same line, and a `Proposal` row gives no yes (rule Y4) → `tests/test_design_yes.py::test_the_same_form_records_the_yes_for_a_folder`
+- [x] Logic: The quoted question must EQUAL the printed question for the names of the line, letter for letter. (R1) → `tests/test_design_yes.py::test_three_parts_need_the_question_in_the_order_of_the_line` and the question rows of the first table.
+- [x] Logic: a section that is not a full one must become the full section first (R2) → `tests/test_design_yes.py::test_a_printed_step_works_from_a_plan_with_no_visual_section`
+- [x] Logic: The session citation ` (session <id>)` after the date is part of the closed form. (R3) → `tests/test_design_yes.py::test_only_the_closed_form_is_a_yes`
 - [x] Logic: A name counts only when it is equal to the part name or the entry text, letter for letter. (rule Y2) → `tests/test_design_yes.py::test_a_line_whose_question_leaves_out_a_name_gives_no_yes_at_all` and the letter case rows of the first table.
 - [x] Logic: a plan whose only source is the request can hold the yes for a folder (finding 4) → `tests/test_design_yes.py::test_ship_accepts_the_folder_yes_in_a_plan_with_one_request`
 - [x] Logic: A yes for a new `ui_library` entry covers the components that the matched files held at the branch point. (rule F) → `tests/test_design_yes.py::test_a_folder_yes_covers_what_the_folder_held`
