@@ -1,3 +1,6 @@
+use ast_grep_core::AstGrep;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::SupportLang;
 use hard_eng::blocked::{
     Answer, Attempt, Blocked, Cause, Done, Facts, Fault, Handoff, Kind, Known, Left, Next, Now,
     Owner, Problem, Refusal, Uses, Work, answer, resume,
@@ -122,8 +125,8 @@ fn build(facts: &Facts) -> Result<Blocked, Problem> {
     Blocked::new(facts.clone(), &lists().known())
 }
 
-fn read(value: &Value) -> Result<Blocked, Problem> {
-    Blocked::from_json(&value.to_string(), &lists().known())
+fn read(value: &Value) -> Result<Facts, Problem> {
+    Blocked::from_json(&value.to_string())
 }
 
 fn value_of(facts: &Facts) -> Result<Value, Box<dyn Error>> {
@@ -220,13 +223,12 @@ fn the_record_holds_these_fields_and_no_other() -> Outcome {
 
 #[test]
 fn each_shape_reads_back_as_written() -> Outcome {
-    let lists = lists();
     for shape in every_shape() {
         let record = build(&shape)?;
         assert_eq!(record.facts(), &shape);
         let text = record.to_json()?;
-        assert_eq!(Blocked::from_json(&text, &lists.known())?, record);
-        assert_eq!(read(&serde_json::from_str(&text)?)?, record);
+        assert_eq!(Blocked::from_json(&text)?, shape);
+        assert_eq!(read(&serde_json::from_str(&text)?)?, shape);
     }
     Ok(())
 }
@@ -337,29 +339,23 @@ fn a_repeated_field_is_refused_by_name_at_every_level() -> Outcome {
         assert!(text.contains(first), "{first} is not in {text}");
         let name = first.split(':').next().unwrap_or_default();
         let twice = text.replacen(first, &format!("{name}:\"x\",{first}"), 1);
-        assert_eq!(
-            Blocked::from_json(&twice, &lists().known()),
-            Err(Problem::Repeated(field))
-        );
+        assert_eq!(Blocked::from_json(&twice), Err(Problem::Repeated(field)));
     }
     let twice = text.replacen("\"by\":", "\"by\":\"person\",\"by\":", 1);
-    assert_eq!(
-        Blocked::from_json(&twice, &lists().known()),
-        Err(Problem::Value("next"))
-    );
+    assert_eq!(Blocked::from_json(&twice), Err(Problem::Value("next")));
     Ok(())
 }
 
 #[test]
 fn a_value_of_another_shape_is_refused_by_name() -> Outcome {
-    let secret = json!("planted-secret");
+    let secret = json!("planted secret");
     let shapes = [
         json!(null),
         json!(7),
         json!(1.5),
         json!(-1),
         json!([secret]),
-        json!({"planted-secret": secret}),
+        json!({"planted secret": secret}),
         secret,
         json!(["runner_stopped", "test"]),
     ];
@@ -404,15 +400,11 @@ fn a_value_of_another_shape_is_refused_by_name() -> Outcome {
         "{",
         "[]",
         "null",
-        "\"planted-secret\"",
+        "\"planted secret\"",
         &format!("[{whole}]"),
         &format!("{whole}{whole}"),
     ] {
-        assert_eq!(
-            Blocked::from_json(text, &lists().known()),
-            Err(Problem::NotObject),
-            "{text}"
-        );
+        assert_eq!(Blocked::from_json(text), Err(Problem::NotObject), "{text}");
     }
     Ok(())
 }
@@ -452,9 +444,6 @@ fn building_and_reading_refuse_the_same_facts_for_the_same_reason() -> Outcome {
         "TOKEN_abc",
         "line\nbreak",
         "é",
-        "some-account",
-        "550e8400-e29b-41d4-a716-446655440000",
-        "sk-proj-0123456789abcdef0123456789abcdef",
     ];
     let mut cases: Vec<(Facts, Problem)> = Vec::new();
     for bad in texts {
@@ -552,7 +541,97 @@ fn building_and_reading_refuse_the_same_facts_for_the_same_reason() -> Outcome {
         assert_eq!(build(facts), Err(*wanted), "{facts:?}");
         assert_eq!(read(&unchecked(facts)?), Err(*wanted), "{facts:?}");
     }
-    assert_eq!(cases.len(), 124);
+    assert_eq!(cases.len(), 97);
+    Ok(())
+}
+
+#[test]
+fn a_name_off_the_lists_is_never_built_and_a_record_that_holds_it_is_still_read() -> Outcome {
+    let whole = value_of(&several_facts())?;
+    let places: [(&[&str], &str); 5] = [
+        (&["/causes/0/job", "/left/2/job"], "causes.job"),
+        (
+            &["/causes/1/job", "/causes/2/job", "/left/1/job"],
+            "causes.job",
+        ),
+        (&["/causes/2/provider"], "causes.provider"),
+        (&["/done/0/job"], "done.job"),
+        (&["/left/0/job"], "left.job"),
+    ];
+    for stranger in [
+        "some-account",
+        "550e8400-e29b-41d4-a716-446655440000",
+        "sk-proj-0123456789abcdef0123456789abcdef",
+    ] {
+        for (pointers, field) in places {
+            let mut value = whole.clone();
+            for pointer in pointers {
+                change(&mut value, pointer, json!(stranger))?;
+            }
+            if field == "causes.provider" {
+                change(&mut value, "/causes/1/provider", json!("1"))?;
+            }
+            let facts = read(&value)?;
+            let mut lists = lists();
+            lists.approved.push("1".into());
+            assert_eq!(
+                Blocked::new(facts.clone(), &lists.known()),
+                Err(Problem::Value(field)),
+                "{facts:?}"
+            );
+            let bare = serde_json::to_string(&facts)?;
+            assert_eq!(Blocked::from_json(&bare), Err(Problem::Missing("next")));
+            let mut case = case(&several_facts())?;
+            case.record = value.to_string();
+            let shown = format!("{:?}", resumed(&case));
+            assert!(
+                shown.starts_with("Resume") && !shown.contains(stranger),
+                "{shown}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_record_is_made_at_one_place_and_that_place_checks_the_lists() -> Outcome {
+    let doc = StrDoc::try_new(include_str!("../src/blocked.rs"), SupportLang::Rust)?;
+    assert!(!doc.tree.root_node().has_error());
+    let tree = AstGrep::doc(doc);
+    let all: Vec<_> = tree.root().dfs().collect();
+    let makes: Vec<_> = all
+        .iter()
+        .filter(|node| node.kind() == "struct_expression")
+        .filter(|node| {
+            node.field("name")
+                .is_some_and(|name| ["Blocked", "Self"].contains(&name.text().as_ref()))
+        })
+        .collect();
+    assert_eq!(makes.len(), 1);
+    let door = makes[0]
+        .ancestors()
+        .find(|node| node.kind() == "function_item")
+        .ok_or("no function")?;
+    let name = door.field("name").ok_or("no name")?;
+    assert_eq!(name.text(), "new");
+    assert_eq!(
+        door.text().matches("check(&facts, Some(known))?;").count(),
+        1
+    );
+    let item = all
+        .iter()
+        .find(|node| {
+            node.kind() == "struct_item"
+                && node
+                    .field("name")
+                    .is_some_and(|name| name.text() == "Blocked")
+        })
+        .ok_or("no struct")?;
+    let derive = item.prev().ok_or("no derive")?;
+    assert_eq!(
+        derive.text(),
+        "#[derive(Debug, Clone, PartialEq, Eq, Serialize)]"
+    );
     Ok(())
 }
 
@@ -620,10 +699,13 @@ fn holds_as_names(text: &str) -> bool {
     by_done.done = vec![done(text, 'a')];
     let mut by_left = work("other");
     by_left.left.push(left(text, false));
-    let held = [work(text), by_provider, by_done, by_left]
-        .map(|facts| Blocked::new(facts, &lists.known()).is_ok());
-    assert_eq!(held, [held[0]; 4], "{text:?}");
-    held[0]
+    let held = [work(text), by_provider, by_done, by_left].map(|facts| {
+        let checked = unchecked(&facts).map(|value| read(&value));
+        let is_read = checked.is_ok_and(|found| found == Err(Problem::Value("next")));
+        (is_read, Blocked::new(facts, &lists.known()).is_ok())
+    });
+    assert_eq!(held, [(held[0].0, held[0].0); 4], "{text:?}");
+    held[0].0
 }
 
 #[test]
@@ -633,7 +715,7 @@ fn a_problem_repeats_nothing_of_the_input() -> Outcome {
         "sk-live-secret /srv/work/file",
         "Bearer_SECRET_KEY",
         "ghp_SECRET_https://example.invalid/repo",
-        "planted-secret",
+        "planted secret",
         "missing field `tree`",
     ];
     let mut spots = BTreeSet::new();
@@ -1115,6 +1197,8 @@ struct Case {
 }
 
 fn case(record: &Facts) -> Result<Case, Box<dyn Error>> {
+    let done = record.done.iter().map(|done| done.job.clone());
+    let left = record.left.iter().map(|left| left.job.clone());
     Ok(Case {
         record: build(record)?.to_json()?,
         tree: record.tree.clone(),
@@ -1126,7 +1210,10 @@ fn case(record: &Facts) -> Result<Case, Box<dyn Error>> {
             .iter()
             .map(|done| (done.job.clone(), done.inputs.clone()))
             .collect(),
-        lists: lists(),
+        lists: Lists {
+            approved: approved(2),
+            jobs: done.chain(left).collect(),
+        },
         provider: Some("provider-b".into()),
     })
 }
@@ -1146,13 +1233,14 @@ fn resumed(case: &Case) -> Handoff {
     )
 }
 
-fn runs(kept: &[Done], again: &[&str], blocked: &[&str], free: &[&str]) -> Handoff {
+fn runs(kept: &[Done], again: &[&str], blocked: &[&str], free: &[&str], next: &[Next]) -> Handoff {
     let names = |list: &[&str]| list.iter().map(|job| (*job).into()).collect();
     Handoff::Resume(Work {
         kept: kept.to_vec(),
         again: names(again),
         left_blocked: names(blocked),
         left_free: names(free),
+        next: next.to_vec(),
     })
 }
 
@@ -1178,9 +1266,9 @@ fn every_resume_input_gets_the_answer_of_the_rule() -> Outcome {
         (None, true, false),
     ];
     let mut count = 0;
-    for (shape, waiting, is_runner) in [
-        (runner_facts(), "test", true),
-        (model_facts(Kind::Quota), "review", false),
+    for (shape, waiting, is_runner, action) in [
+        (runner_facts(), "test", true, START_RUNNER),
+        (model_facts(Kind::Quota), "review", false, WAIT_OR_CHOOSE),
     ] {
         for (now, base, settings_hold) in settings {
             for (provider, runner_holds, model_holds) in providers {
@@ -1210,7 +1298,7 @@ fn every_resume_input_gets_the_answer_of_the_rule() -> Outcome {
                                     (_, Some('b')) => (vec![types_done], vec!["lint"]),
                                     _ => (vec![], vec!["lint", "types"]),
                                 };
-                                runs(&kept, &again, &[waiting], &[])
+                                runs(&kept, &again, &[waiting], &[], &[action])
                             };
                             assert_eq!(
                                 resumed(&case),
@@ -1234,12 +1322,18 @@ fn a_working_provider_that_is_not_approved_is_refused() -> Outcome {
     case.provider = Some("provider-z".into());
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
     case.provider = Some("provider-b".into());
-    assert_eq!(resumed(&case), runs(&both_done(), &[], &["review"], &[]));
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["review"], &[], &[WAIT_OR_CHOOSE])
+    );
     let mut case = self::case(&runner_facts())?;
     case.lists.approved = Vec::new();
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
     case.provider = None;
-    assert_eq!(resumed(&case), runs(&both_done(), &[], &["test"], &[]));
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["test"], &[], &[START_RUNNER])
+    );
     Ok(())
 }
 
@@ -1332,6 +1426,16 @@ fn a_changed_base_never_makes_a_good_record_unreadable_and_decides_the_work() ->
                 assert_eq!(work.left_blocked, waiting, "{places:?}");
                 let free: Vec<&str> = ["docs"].into_iter().filter(|job| listed(job)).collect();
                 assert_eq!(work.left_free, free, "{places:?}");
+                let next: Vec<Next> = [
+                    (true, START_RUNNER),
+                    (a, SIGN_IN),
+                    (listed("docs"), Next::DoLeftWork),
+                    (b, WAIT_OR_CHOOSE),
+                ]
+                .into_iter()
+                .filter_map(|(holds, action)| holds.then_some(action))
+                .collect();
+                assert_eq!(work.next, next, "{places:?} {a} {b}");
                 let mut held: Vec<String> = work.kept.into_iter().map(|done| done.job).collect();
                 held.extend(work.again);
                 held.extend(work.left_blocked);
@@ -1358,7 +1462,13 @@ fn one_model_cause_among_several_needs_a_provider() -> Outcome {
     let mut case = case(&several_facts())?;
     assert_eq!(
         resumed(&case),
-        runs(&both_done(), &[], &["review", "test"], &["docs"])
+        runs(
+            &both_done(),
+            &[],
+            &["review", "test"],
+            &["docs"],
+            &[START_RUNNER, SIGN_IN, Next::DoLeftWork, WAIT_OR_CHOOSE]
+        )
     );
     case.provider = None;
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Provider));
@@ -1443,7 +1553,10 @@ fn the_settings_of_the_record_decide_nothing() -> Outcome {
     case.base_settings = digest('4');
     assert_eq!(resumed(&case), Handoff::Refused(Refusal::Settings));
     case.settings = digest('4');
-    assert_eq!(resumed(&case), runs(&both_done(), &[], &["test"], &[]));
+    assert_eq!(
+        resumed(&case),
+        runs(&both_done(), &[], &["test"], &[], &[START_RUNNER])
+    );
     Ok(())
 }
 
@@ -1456,8 +1569,19 @@ fn a_digest_of_another_job_keeps_nothing() -> Outcome {
         .collect();
     assert_eq!(
         resumed(&case),
-        runs(&[], &["lint", "types"], &["test"], &[])
+        runs(&[], &["lint", "types"], &["test"], &[], &[START_RUNNER])
     );
+    Ok(())
+}
+
+#[test]
+fn a_job_listed_twice_stands_in_one_part_one_time() -> Outcome {
+    let mut case = case(&several_facts())?;
+    case.lists.jobs.push("new".into());
+    let once = resumed(&case);
+    assert!(matches!(&once, Handoff::Resume(work) if work.again == ["new"]));
+    case.lists.jobs.extend(case.lists.jobs.clone());
+    assert_eq!(resumed(&case), once);
     Ok(())
 }
 
@@ -1481,7 +1605,7 @@ fn a_bad_object_id_now_is_refused_and_a_changed_one_is_not() -> Outcome {
         case.tree = tree.into();
         case.base = base.into();
         let wanted = if holds {
-            runs(&both_done(), &[], &["test"], &[])
+            runs(&both_done(), &[], &["test"], &[], &[START_RUNNER])
         } else {
             Handoff::Refused(Refusal::Object)
         };
