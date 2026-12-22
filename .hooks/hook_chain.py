@@ -10,6 +10,7 @@ from hook_launchers import (
     OLD_HUSKY_WORKTREE_LAUNCHER,
     OLD_WORKTREE_LAUNCHER,
     WORKTREE_LAUNCHER,
+    hook_identity,
     is_own,
 )
 
@@ -42,7 +43,11 @@ def worktree_hook(root: Path, name: str = "post-checkout") -> tuple[Path, str]:
     """The hook that prepares each new linked worktree (post-checkout) and syncs a moved submodule (all three)."""
     hook, target = locate(root, name)
     check_free(root, target)
-    return target, HUSKY_WORKTREE_LAUNCHER if target != hook else WORKTREE_LAUNCHER
+    return target, (
+        HUSKY_WORKTREE_LAUNCHER
+        if hook_identity(target) != hook_identity(hook)
+        else WORKTREE_LAUNCHER
+    )
 
 
 def project_copy(hook: Path) -> Path:
@@ -253,7 +258,9 @@ def chain_one_hook(
         hook, target = locate(root, name)
     except ValueError:
         return {}
-    husky = target != hook or (hook.parent == root / ".husky/_" and not hook.exists())
+    shim_hook = hook_identity(root / ".husky/_" / hook.name)
+    shimmed = hook_identity(hook) == shim_hook and not hook.exists()
+    husky = hook_identity(target) != hook_identity(hook) or shimmed
     target = root / ".husky" / hook.name if husky else target
     check_free(root, target)
     if (
