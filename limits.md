@@ -16,7 +16,7 @@
 
 - A settings fault refuses all jobs of a run when it is in the `tsconfig.json` of a picked package, in the `extends` chain of that file, or in the `package.json` of the project root, of a picked package or of a workspace dependency of one. The next two points name more refusals. A fault in any other `tsconfig.json`, `jsconfig.json` or `package.json` makes the test and coverage jobs run again in each `verify`. That includes a file in a test fixture or in a folder inside a package, the `tsconfig.json` of the project root, and the `tsconfig.json` of a package that is not picked. An installed `package.json` is not judged. A settings file that a picked package names in `references` is judged by the type job, and a fault there fails that job. The pass line names the file and the step when the result store is on. An installed file cannot be repaired for long, so its package must change.
 
-- The package graph reads the `package.json` of the project root and of each workspace package as strict JSON. So a comment, a trailing comma or any syntax fault there refuses all jobs, also in a package that is not picked. A name that stands two times, U+2028 and U+2029 are no syntax fault for that reader, so the point above decides them. A dependency value that is a path must end in a workspace package. Any other path value, and each value that itself starts with `/` or `~/`, refuses all jobs, also in a package that is not picked. The program reads a value as a path after `file:` or `link:`, and also when the value, or the rest of it after `workspace:`, starts with `.`, `/` or `~/`. Spaces before the value do not count.
+- The package graph reads the `package.json` of the project root and of each workspace package as strict JSON. So a comment, a trailing comma or any syntax fault there refuses all jobs, also in a package that is not picked. A name that stands two times, U+2028 and U+2029 are no syntax fault for that reader, so the point above decides them. A dependency value that is a path must end in a workspace package. Any other path value, and each value that itself starts with `/` or `~/`, refuses all jobs, also in a package that is not picked. The program reads a dependency value as a path after `file:` or `link:`, and also when the value, or the rest of it after `workspace:`, starts with `.`, `/` or `~/`. Spaces before the value do not count.
 
 - A `package.json` or `bunfig.toml` that is not a regular file, such as a folder or a link to one, refuses all jobs when it lies in or above the folder of a changed JavaScript or TypeScript file, of a package whose tests run, or of a workspace dependency of that package. That holds also in a test fixture.
 
@@ -24,11 +24,13 @@
 
 - A catalog value that a dependency uses is judged like a value in that dependency, but its path starts at the project root. A `catalog:` value with no entry adds no link and no refusal by itself, because the package tool decides that case.
 
-- A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields gives a link when it lies in a workspace package or in a folder above one. Any other path there adds no link and no refusal by itself.
+- A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields gives a link when it lies in a workspace package or in a folder above one. All the text after `workspace:` counts as a path from the project root in these two fields. So a workspace package in a folder with a name like a version range, or below such a folder, gets a link too. Any other path there adds no link and no refusal by itself.
 
 - A package can import a dependency that only the `package.json` of the project root states. The package graph gives no link for such a dependency, also when it is a workspace package.
 
 - The package graph does not read the `package.json` of an installed package, so it does not see a workspace package that an installed package depends on.
+
+- No test changes a settings file that Git ignores during a run that a settings fault refuses.
 
 - The compiler also reads a `package.json` in a folder inside a package when the package compiles a file in that folder. The type job then uses what the compiler reads, also when that file is not in the plain form. The key holds the file, so a change of it runs the type job again.
 
