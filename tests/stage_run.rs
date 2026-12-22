@@ -623,6 +623,7 @@ struct World {
     blob: Option<Vec<u8>>,
     pause: Duration,
     limits: Limits,
+    next: Vec<&'static str>,
 }
 
 fn pull(number: u64, head: &str, merged: bool, base_ref: &str, base: &str) -> Value {
@@ -664,6 +665,7 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
         blob: Some(archive(repo)?),
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
+        next: Vec::new(),
     })
 }
 
@@ -671,21 +673,28 @@ fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
     serve(move |seen, port| {
         let path = seen.target.split('?').next().unwrap_or("");
         let found = |value: &Option<Value>| value.as_ref().map_or_else(Reply::missing, Reply::json);
+        let listed = |list: &str, value: &Option<Value>| {
+            let mut reply = found(value);
+            if world.next.iter().any(|name| *name == list) {
+                reply.links = vec![format!("<http://127.0.0.1:{port}/?page=2>; rel=\"next\"")];
+            }
+            reply
+        };
         let zip = path
             .strip_prefix("/repos/owner/name/actions/artifacts/")
             .and_then(|rest| rest.strip_suffix("/zip"));
         let reply = if path.ends_with("/pulls") && path.starts_with("/repos/owner/name/commits/") {
-            found(&world.pulls)
+            listed("pulls", &world.pulls)
         } else if path.starts_with("/repos/owner/name/compare/") {
             found(&world.compare)
         } else if path == "/repos/owner/name/actions/runs" {
-            found(&world.runs)
+            listed("runs", &world.runs)
         } else if path.starts_with("/repos/owner/name/actions/runs/200/attempts/")
             && path.ends_with("/jobs")
         {
-            found(&world.jobs)
+            listed("jobs", &world.jobs)
         } else if path == "/repos/owner/name/actions/runs/200/artifacts" {
-            found(&world.artifacts)
+            listed("artifacts", &world.artifacts)
         } else if let Some(id) = zip {
             Reply::redirect(format!("http://127.0.0.1:{port}/blob/{id}"))
         } else if path.starts_with("/blob/") {
@@ -1186,6 +1195,21 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
         vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
     );
 
+    let mut world = whole_world(&repo)?;
+    world.next = vec!["pulls"];
+    let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
+    let mut want = start.clone();
+    want.extend([
+        "requests of the pushed commit: 1, cut".to_owned(),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
+        "jobs: 0".to_owned(),
+    ]);
+    assert_eq!(lines, want);
+    assert_eq!(
+        targets,
+        vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
+    );
+
     let side = |number: u64, head_repo: Value, base_repo: Value| {
         json!({
             "number": number, "merged_at": "2026-12-22T01:34:10Z",
@@ -1407,6 +1431,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
         blob: Some(writer.finish()?.into_inner()),
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
+        next: Vec::new(),
     })
 }
 
