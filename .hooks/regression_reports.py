@@ -47,7 +47,6 @@ from run_recap import (
     PASSED,
     SKIPPED,
     SKIPS,
-    clash_of,
     not_red,
     owed_why,
     passes_before,
@@ -792,6 +791,22 @@ class NoResult(Exception):
     ) -> None:
         super().__init__(why)
         self.ran, self.started = ran, started
+
+
+def clash_of(
+    said: tuple[str, bool], ends: tuple[int, int | None], *, coded: bool, head: bool
+) -> tuple[str, str] | None:
+    """What the report and the run say when they disagree: `said` is the result and whether the whole report proves it, `ends` the exit code and the one code that a failure must have. A report with its own last word (Dart, Xcode; not `coded`) needs the exit code only for a pass at the head."""
+    (state, whole), (code, red) = said, ends
+    fits = {
+        PASSED: whole and (code == 0 or not coded and not head),
+        FAILED: not coded or (code != 0 if red is None else code == red),
+    }
+    if fits.get(state, True):
+        return None
+    if whole:
+        return state, f"ended with exit code {code}"
+    return state, f"failed (exit code {code})"
 
 
 def ended_run(

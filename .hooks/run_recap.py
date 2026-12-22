@@ -154,22 +154,6 @@ def head_refusal(test: str, end: tuple[str, str]) -> str:
     return f"{test} {ends}, so it cannot prove the fix; {step}"
 
 
-def clash_of(
-    said: tuple[str, bool], ends: tuple[int, int | None], *, coded: bool, head: bool
-) -> tuple[str, str] | None:
-    """What the report and the run say when they disagree: `said` is the result and whether the whole report proves it, `ends` the exit code and the one code that a failure must have. A report with its own last word (Dart, Xcode; not `coded`) needs the exit code only for a pass at the head."""
-    (state, whole), (code, red) = said, ends
-    fits = {
-        PASSED: whole and (code == 0 or not coded and not head),
-        FAILED: not coded or (code != 0 if red is None else code == red),
-    }
-    if fits.get(state, True):
-        return None
-    if whole:
-        return state, f"ended with exit code {code}"
-    return state, f"failed (exit code {code})"
-
-
 def owed_why(state: str, clash: tuple[str, str] | None, *, expected: bool) -> str:
     """Why the result of a test proves nothing."""
     if clash:
