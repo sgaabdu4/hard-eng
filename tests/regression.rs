@@ -1,5 +1,6 @@
 use hard_eng::regression::{
-    Base, BaseRow, Choice, Commit, Fault, Line, Row, Run, Side, State, Test, choose, lines, prove,
+    Base, BaseRow, Choice, Commit, Fault, Line, Row, Run, Runs, Side, State, Test, choose, lines,
+    prove,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -783,7 +784,7 @@ fn every_pair_of_runs_has_one_stated_meaning() {
     let mut counts = [0; 3];
     for replay in RUNS {
         for head in RUNS {
-            let got = prove(replay, head);
+            let got = prove(Runs { replay, head });
             let runs = [replay, head];
             let faults: Vec<_> = sides
                 .iter()
@@ -811,7 +812,10 @@ fn every_pair_of_runs_has_one_stated_meaning() {
 #[test]
 fn a_test_that_did_not_start_before_the_fix_is_no_proof() {
     assert_eq!(
-        prove(Run::DidNotStart, Run::Passed),
+        prove(Runs {
+            replay: Run::DidNotStart,
+            head: Run::Passed
+        }),
         State::Failed(vec![(Side::Replay, Run::DidNotStart)])
     );
 }
