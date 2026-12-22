@@ -243,17 +243,20 @@ pub fn packages(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-pub fn with_dependencies(root: &Path, dirs: &BTreeSet<String>) -> Option<BTreeSet<String>> {
-    let real_root = root.canonicalize().ok()?;
+pub fn with_dependencies(
+    root: &Path,
+    dirs: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Option<Cause>> {
+    let real_root = root.canonicalize().map_err(|_| None)?;
     let state = load(root, &real_root, Side::Head);
-    if !state.problems.is_empty() {
-        return None;
+    if let Some(cause) = state.problems.into_iter().next() {
+        return Err(Some(cause));
     }
     let mut found = BTreeSet::new();
     let mut queue: Vec<&str> = dirs.iter().map(String::as_str).collect();
     while let Some(dir) = queue.pop() {
         if !state.packages.contains_key(dir) {
-            return None;
+            return Err(None);
         }
         if found.insert(dir.to_owned()) {
             queue.extend(
@@ -266,7 +269,7 @@ pub fn with_dependencies(root: &Path, dirs: &BTreeSet<String>) -> Option<BTreeSe
             );
         }
     }
-    Some(found)
+    Ok(found)
 }
 
 pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&'a String> {
@@ -360,7 +363,9 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
             let named = by_name.get(&dependency.name);
             let unmapped = match path_in_spec(&dependency.spec) {
                 Some(rest) => {
-                    let target = (side == Side::Head || !rest.starts_with('/'))
+                    let is_allowed = !rest.starts_with('/')
+                        || side == Side::Head && !dependency.spec.starts_with('/');
+                    let target = is_allowed
                         .then(|| map_path(root, real_root, &dir, rest))
                         .flatten()
                         .filter(|to| state.packages.contains_key(to));
@@ -399,15 +404,22 @@ fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<
 }
 
 fn path_in_spec(spec: &str) -> Option<&str> {
+    let is_path = |text: &&str| text.starts_with(['.', '/']) || text.starts_with(HOME);
     match spec.strip_prefix("workspace:") {
-        Some(rest) => rest.starts_with('.').then_some(rest),
+        Some(rest) => Some(rest).filter(is_path),
         None => spec
             .strip_prefix("file:")
-            .or_else(|| spec.strip_prefix("link:")),
+            .or_else(|| spec.strip_prefix("link:"))
+            .or_else(|| Some(spec).filter(is_path)),
     }
 }
 
+const HOME: &str = "~/";
+
 fn map_path(root: &Path, real_root: &Path, from: &str, rest: &str) -> Option<String> {
+    if rest.starts_with(HOME) {
+        return None;
+    }
     let (target, base) = if rest.starts_with('/') {
         (PathBuf::from(rest), real_root.to_owned())
     } else {
@@ -451,7 +463,7 @@ fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
                     match version.as_str() {
                         Some(text) => out.push(Dependency {
                             name: name.clone(),
-                            spec: text.to_owned(),
+                            spec: text.trim_start().to_owned(),
                         }),
                         None => return false,
                     }

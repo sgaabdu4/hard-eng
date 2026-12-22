@@ -586,13 +586,16 @@ fn a_package_behind_a_folder_link_has_no_dependency_closure() -> Result<(), Box<
             let dirs = BTreeSet::from([SHARED.to_owned()]);
             assert_eq!(
                 with_dependencies(&root, &dirs),
-                Some(dirs.clone()),
+                Ok(dirs.clone()),
                 "{pattern}"
             );
             std::fs::rename(root.join(linked), root.join("moved"))?;
             std::os::unix::fs::symlink(target, root.join(linked))?;
             assert!(root.join(SHARED).join("package.json").is_file());
-            assert_eq!(with_dependencies(&root, &dirs), None, "{pattern} {linked}");
+            assert!(
+                with_dependencies(&root, &dirs).is_err(),
+                "{pattern} {linked}"
+            );
         }
     }
     Ok(())
