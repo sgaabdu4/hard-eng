@@ -23,6 +23,7 @@ pub enum Commit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
     NoRepository,
+    Refused,
     BadCommit(Commit),
     NotLocal(Commit),
     NoMergeBase(Commit),
@@ -44,6 +45,9 @@ impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Fault::NoRepository => out.write_str("git cannot read a repository in this folder"),
+            Fault::Refused => out.write_str(
+                "git refuses the repository in this folder; `git status` there shows the reason",
+            ),
             Fault::BadCommit(commit) => write!(
                 out,
                 "{commit} is not named by 40 or 64 lower-case hex digits"
