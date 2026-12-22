@@ -171,13 +171,13 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     head = "HE-DEBT-SHRINK-ONLY: "
     can_never = "that hard-eng.debt.json can never record; fix them on"
     expected = [
-        f"{head}./tests changed in this release and fails in a way hard-eng.debt.json cannot record; fix it on {place}",
+        f"{head}the check ./tests changed in this release, and hard-eng.debt.json cannot record its failure; fix it on {place}",
         f"{head}./lint has 1 finding {can_never} {place}",
         f"{head}rule HE-ENV-CONFIG has 2 findings {can_never} {place}",
         f"{head}rule HE-NO-SWITCH-OFF has 1 finding {can_never} {place}",
     ]
     if change == "join":
         expected.append(
-            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; fix them on {place}"
+            f"{head}the merged tree fails with 1 finding that hard-eng.debt.json does not hold; do not add them to that file, fix them on {place}"
         )
     assert str(refused.value).splitlines() == expected

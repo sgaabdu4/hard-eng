@@ -27,17 +27,18 @@ if TYPE_CHECKING:
     from gate_config import Gate
 
 HOOK_CODE = re.compile(r"(/[^\s'\"$]+)/\.hooks/hard-eng\.py")
-KEEP_IT = (
-    f"keep it on its own branch with `git branch <name> {UPDATE_BRANCH}`, "
-    "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
-)
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
-    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, {KEEP_IT}"
+    f"`{UPDATE_COMMAND}`, or commit any edits in its worktree, keep it on its own branch "
+    f"with `git branch <name> {UPDATE_BRANCH}`, "
+    "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
 LEFT_OVER = (
-    f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
-    f"beside an update that the base branch already holds; {KEEP_IT}"
+    f"No update was prepared. Hard Eng update branch {UPDATE_BRANCH} holds commits that "
+    "the base branch lacks, on top of a release that the base branch already holds. First "
+    f"save those commits on a new branch: `git branch <name> {UPDATE_BRANCH}`. Then run "
+    f"`python3 .hooks/hard-eng.py update`: it replaces {UPDATE_BRANCH} with the newer "
+    "update. The new branch is yours to merge or to delete."
 )
 
 
@@ -58,18 +59,16 @@ def base_note(root: Path) -> str:
     mine, built = committed_base(root, "HEAD"), named or default
     if not (default and mine) or mine == built:
         return ""
-    rerun = "then run `git fetch origin` and `python3 .hooks/hard-eng.py update`."
-    if not named:
-        return (
-            f"This branch names the shipping base `{mine}`, and origin/{default} names "
-            f"none. The update is built on `{built}`. To build it on `{mine}`, {default} "
-            f"must take the setting first, by a release; {rerun}"
-        )
+    held = f"`{named}`" if named else "not set"
     return (
-        f"The shipping base differs: `shipping.base` is `{named}` on origin/{default} and "
-        f"`{mine}` on this branch. The update is built on `{built}`. To build it on "
-        f"`{mine}`, bring that value to {default} by a release, {rerun} To keep "
-        f"`{named}`, set `shipping.base` to `{named}` in hard-eng.gates.json on this branch."
+        f"`shipping.base` in hard-eng.gates.json is {held} on origin/{default} and "
+        f"`{mine}` on this branch. An update follows origin/{default}: it is built on "
+        f"`{built}`, and its pull request goes into `{built}`. In both cases below you can "
+        f"publish an update that is ready. If `{built}` is correct, set `shipping.base` to "
+        f"`{built}` on this branch. If `{mine}` is correct, get the setting `{mine}` onto "
+        f"{default} with a release of this project. Then run `git fetch origin` and "
+        "`python3 .hooks/hard-eng.py update`: from then on, an update is built on "
+        f"`{mine}`."
     )
 
 
@@ -83,12 +82,13 @@ def other_code_note(root: Path, hook: Path | None) -> str:
     if code is None or not isinstance(held, str) or not pushed or held == pushed:
         return ""
     return (
-        f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. The "
-        f"pre-push hook {hook} runs the Hard Eng code of {code[1]}, release {held[:12]}, "
-        f"and not the pushed release {pushed[:12]}, so a failing check above is the "
-        "answer of that code and not of the pushed release. Delete that hook. Write an "
-        'executable file in its place that runs `python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" '
-        f"pre-push`, then run `{UPDATE_COMMAND}` again."
+        f"The push of {UPDATE_BRANCH} failed. The pre-push hook {hook} runs the Hard Eng "
+        f"code of {code[1]}, which is release {held[:12]}. The pushed release is "
+        f"{pushed[:12]}. So a check that failed above did not judge the pushed release: do "
+        "not fix that check yet. First replace the hook: copy any other command out of "
+        "it, delete it, then write an executable file at the same path that runs `python3 "
+        '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
+        f"commands. Then run `{UPDATE_COMMAND}` again."
     )
 
 

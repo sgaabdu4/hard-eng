@@ -814,7 +814,7 @@ def build_update(
     if landed is None or not isinstance(revision, str):
         head, sep, tail = outcome.partition("\n")
         if head.startswith(NO_NEWER):
-            head += f" It compared the release on origin/{base}."
+            head += f" The installed release was read from origin/{base}."
         return head + sep + tail
     refuse_untracked_overlap(
         root,
