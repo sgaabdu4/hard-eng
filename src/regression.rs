@@ -125,6 +125,9 @@ pub fn choose(row: &Row) -> Choice {
     if row.fixes.is_empty() {
         faults.push(Fault::NoFixPath);
     }
+    if required(row).any(str::is_empty) {
+        faults.push(Fault::EmptyFact);
+    }
     if faults.is_empty() && answer == Some(Choice::Settled) {
         return Choice::Settled;
     }
@@ -142,6 +145,13 @@ pub fn choose(row: &Row) -> Choice {
         Some(answer) if faults.is_empty() => answer,
         _ => Choice::Faulty(faults),
     }
+}
+
+fn required(row: &Row) -> impl Iterator<Item = &str> {
+    [&row.id, &row.test.file, &row.test.name, &row.base.id]
+        .into_iter()
+        .chain(row.commits.iter().map(|commit| &commit.id))
+        .map(String::as_str)
 }
 
 fn is_unchanged(row: &Row, file: &String) -> bool {
