@@ -1847,8 +1847,9 @@ fn judge(world: &World, base_known: bool) -> Vec<Answer> {
 fn every_world_of_up_to_three_members_ends_right_and_names_the_true_causes() {
     let worlds: Vec<World> = (1..=3).flat_map(worlds_of).collect();
     assert_eq!(worlds.len(), 13_820);
-    for (index, world) in worlds.iter().enumerate() {
-        judge(world, index / 4 % 2 == 0);
+    for world in &worlds {
+        judge(world, false);
+        judge(world, true);
     }
 }
 
@@ -1856,8 +1857,9 @@ fn every_world_of_up_to_three_members_ends_right_and_names_the_true_causes() {
 fn worlds_of_four_members_with_mixed_bases_end_right_and_name_the_true_causes() {
     let worlds = worlds_of(4);
     assert_eq!(worlds.len(), 5_832);
-    for (index, world) in worlds.iter().enumerate() {
-        judge(world, index / 8 % 2 == 0);
+    for world in &worlds {
+        judge(world, false);
+        judge(world, true);
     }
 }
 
