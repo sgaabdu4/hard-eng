@@ -231,6 +231,7 @@ def test_a_workflow_that_was_refused_before_keeps_its_first_line(
 
 
 CAN_PASS = "job `join` can end green without a successful `check --shard rest` of the same run: "
+NOT_NAMED = "job `join` does not name job `checks` of the same pipeline in `needs`, so Hard Eng cannot prove that job `join` ends green only after a successful `check --shard rest` in job `checks`: "
 ANY_RESULT = "if: ${{ !cancelled() }}"
 SET_CONDITION = f"set `{ANY_RESULT}` on job `join`, because a join that GitHub skips after a failed job `checks` counts as passed"
 STEPS = "    steps:\n"
@@ -342,7 +343,9 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
     for cell in changed:
         text = text_of(name, cell)
         edits = gitlab_edits(cell) if name == GITLAB else github_edits(cell)
-        line = CAN_PASS + numbered(*(words for words, _, _ in edits))
+        proved = name == GITHUB or cell.condition in AFTER_A_FAILURE
+        first = CAN_PASS if proved else NOT_NAMED
+        line = first + numbered(*(words for words, _, _ in edits))
         if not any(hit.endswith(line) for hit in refusals(tmp_path, name, text, FILE)):
             unnamed.append(cell)
         for words, old, new in edits:
@@ -357,27 +360,37 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
 GUARD_LINE = "- {if: needs.checks.result != 'success', run: exit 1}"
 ADD_GUARD = f"add this as the first step of job `join`: `{GUARD_LINE}`"
 SET_NEEDS = "set `needs: [parts, checks]` in job `join`"
+ONLY_AFTER_SUCCESS = "set `when: on_success` in job `join`, so that it does not run when job `checks` fails"
 FORMS = {
-    "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), SET_NEEDS),
-    "github-no-guard": (GITHUB, SAFE_GITHUB._replace(guard="absent"), ADD_GUARD),
+    "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), CAN_PASS, SET_NEEDS),
+    "github-no-guard": (
+        GITHUB,
+        SAFE_GITHUB._replace(guard="absent"),
+        CAN_PASS,
+        ADD_GUARD,
+    ),
     "github-no-wait-no-guard": (
         GITHUB,
         SAFE_GITHUB._replace(wait="none", guard="absent"),
+        CAN_PASS,
         numbered(SET_NEEDS, ADD_GUARD),
     ),
     "github-skipped-join": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", guard="absent"),
+        CAN_PASS,
         numbered(SET_CONDITION, ADD_GUARD),
     ),
     "github-through-another-job": (
         GITHUB,
         SAFE_GITHUB._replace(wait="through-any-result"),
+        CAN_PASS,
         "set `needs: [parts, middle, checks]` in job `join`",
     ),
     "github-no-rest": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", rest="absent"),
+        CAN_PASS,
         numbered(
             f"{ADD_REST}`- run: {CHECK} --shard rest`",
             "set `needs: [parts, checks, rest]` in job `join`",
@@ -388,40 +401,62 @@ FORMS = {
     "github-rest-with-no-fallback": (
         GITHUB,
         SAFE_GITHUB._replace(rest="unpaired"),
+        CAN_PASS,
         "remove the line `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks`",
     ),
-    "gitlab-no-wait": (GITLAB, SAFE_GITLAB._replace(wait="none"), SET_NEEDS),
+    "gitlab-no-wait": (
+        GITLAB,
+        SAFE_GITLAB._replace(wait="none"),
+        NOT_NAMED,
+        SET_NEEDS,
+    ),
     "gitlab-only-by-stage": (
         GITLAB,
         SAFE_GITLAB._replace(wait="later-stage"),
+        NOT_NAMED,
         SET_NEEDS,
+    ),
+    "gitlab-through-another-job": (
+        GITLAB,
+        SAFE_GITLAB._replace(wait="through-plain"),
+        NOT_NAMED,
+        "set `needs: [parts, middle, checks]` in job `join`",
+    ),
+    "gitlab-only-by-stage-when-always": (
+        GITLAB,
+        SAFE_GITLAB._replace(wait="later-stage", condition="always"),
+        CAN_PASS,
+        numbered(SET_NEEDS, ONLY_AFTER_SUCCESS),
     ),
     "gitlab-when-always": (
         GITLAB,
         SAFE_GITLAB._replace(condition="always"),
-        "set `when: on_success` in job `join`, so that it does not run when job `checks` fails",
+        CAN_PASS,
+        ONLY_AFTER_SUCCESS,
     ),
 }
 
 
-@pytest.mark.parametrize(("name", "cell", "edits"), FORMS.values(), ids=FORMS.keys())
+@pytest.mark.parametrize(
+    ("name", "cell", "first", "edits"), FORMS.values(), ids=FORMS.keys()
+)
 def test_each_form_of_the_issue_is_refused_with_its_line_word_for_word(
-    tmp_path: Path, name: str, cell: Cell, edits: str
+    tmp_path: Path, name: str, cell: Cell, first: str, edits: str
 ) -> None:
     text = text_of(name, cell)
-    assert f"{name}:1 {CAN_PASS}{edits}" in refusals(tmp_path, name, text, FILE)
+    assert f"{name}:1 {first}{edits}" in refusals(tmp_path, name, text, FILE)
 
 
 @pytest.mark.parametrize(
-    ("name", "cell", "edits"),
+    ("name", "cell", "first", "edits"),
     [form for form in FORMS.values() if form[1].rest == "covers"],
     ids=[key for key, form in FORMS.items() if form[1].rest == "covers"],
 )
 def test_the_policy_check_says_the_same_line_for_a_workflow_of_any_name(
-    tmp_path: Path, name: str, cell: Cell, edits: str
+    tmp_path: Path, name: str, cell: Cell, first: str, edits: str
 ) -> None:
     file = name if name == GITLAB else Path(OTHER_NAME).name
-    line = f"on every pull request: {file}:1 {CAN_PASS}{edits}. Branch protection"
+    line = f"on every pull request: {file}:1 {first}{edits}. Branch protection"
     said = refusals(tmp_path, name, text_of(name, cell), POLICY)
     assert [text for text in said if line in text], said
 
@@ -512,7 +547,10 @@ def test_the_join_must_name_each_job_that_runs_the_rest_gates(
             "set `needs: [parts, checks, apple]` in job `join`",
             f"add this as the first step of job `join`: `{APPLE_GUARD}`",
         )
-    line = f"{name}:1 {CAN_PASS}{edits}"
+    first = CAN_PASS if name == GITHUB else NOT_NAMED
+    if name == GITLAB and "\nwhole:" in text:
+        first = first.replace("`checks`", "`whole`").replace(" --shard rest", "")
+    line = f"{name}:1 {first}{edits}"
     assert refusals(tmp_path, name, text, FILE) == ([line] if edits else [])
 
 
