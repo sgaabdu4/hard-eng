@@ -21,10 +21,11 @@ class RefusedPackage(ValueError):
         self.name = name
 
 
-def refused_package(item: JsonObject, name: str, reason: str) -> RefusedPackage:
+def refused_package(
+    item: JsonObject, package: JsonObject, name: str, reason: str
+) -> RefusedPackage:
     from osv_unfixed import FIXED_EVENT, fixed_releases
 
-    package = item["package"]
     found = item.get("vulnerabilities")
     notices = [
         (
@@ -87,13 +88,13 @@ def validate_osv_package(
     if left:
         name = f"{package.get('name') or commit}@{package.get('version')}"
         if unfixed is None:
-            raise refused_package(item, name, "")
+            raise refused_package(item, package, name, "")
         from osv_unfixed import accept_unfixed
 
         try:
             accept_unfixed(item, unfixed)
         except ValueError as error:
-            raise refused_package(item, name, str(error)) from error
+            raise refused_package(item, package, name, str(error)) from error
     if image:
         origin = package["image_origin_details"]
         if not isinstance(origin, dict):
@@ -141,19 +142,19 @@ def read_packages(
     count = open_ = 0
     try:
         for result in results:
+            source = result["source"]
+            if not isinstance(source, dict):
+                raise TypeError("OSV source must be an object")
             if not all(
-                isinstance(result["source"][key], str) and result["source"][key]
-                for key in ("path", "type")
+                isinstance(source[key], str) and source[key] for key in ("path", "type")
             ):
                 raise ValueError("OSV report is missing its scan source")
             packages = result["packages"]
             if not isinstance(packages, list):
                 raise TypeError("OSV packages must be a list")
-            for item in packages:
+            for item in cast(list[JsonObject], packages):
                 try:
-                    open_ += validate_osv_package(
-                        item, result["source"], layers, image, unfixed
-                    )
+                    open_ += validate_osv_package(item, source, layers, image, unfixed)
                 except RefusedPackage as error:
                     refused[str(error)] = error.name
                 count += 1
