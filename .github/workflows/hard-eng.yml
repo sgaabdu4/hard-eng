@@ -27,7 +27,7 @@ jobs:
   checks:
     name: hard-eng-checks
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       EXTRA_SDK_TOOLS: ""
       MISE_FETCH_REMOTE_VERSIONS_CACHE: 0s
@@ -163,7 +163,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       SHARD: ${{ matrix.shard }}
       EXTRA_SDK_TOOLS: ""
