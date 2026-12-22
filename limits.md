@@ -87,9 +87,14 @@
 - The reverse property test of `%` in `tests/forms.rs` does not mix `%` with `.` or `/` in one text. Separate tests cover them.
 - `src/git.rs` and `src/tools.rs` check tool output and the tool lock with forms of their own, which are not the same as the owner in `src/forms.rs`.
 - `is_key` in `src/store.rs` is a copy of the digest form in `src/forms.rs`. A later slice moves it.
-- No command calls the batch decision in `src/batch.rs` yet. The program that calls it must join, check and store the facts.
+- No command calls the batch decision in `src/batch.rs` or its reader in `src/batch_git.rs` yet. The reader makes the joins. The program that calls it must check each joined tree, store the results and answer for the pass of each member.
 - In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
-- The program that will call the batch decision writes each path in the form of `src/forms.rs`, with `%25` for a `%` in a file name.
+- The joins of a batch need Git 2.45 or later. With an older Git the reader refuses the first join.
+- The joins of a batch use no setting of the clone. A merge driver that only the clone has does not run, so a file that needs it can be a conflict in the batch and none in the clone.
+- When a branch moved a file, Git names the conflict by the new name. If the other branch lists only the old name, the batch answer is `OneOf` for every possible cause.
+- A member with more than one merge base with the base commit is refused. In a clone without the whole history, a member can be refused with "share no commit" although the full history has one.
+- Each join of a batch writes its new trees and files as loose objects into the store of the clone. Git removes them later when nothing names them.
+- For a member in conflict the reader also joins it onto each tree that a member joined so far, so the number of joins can grow with the square of the number of members.
 - The batch decision checks only the whole joined tree. A member that fails before a later join takes the failure back stays in the batch, because the whole tree passes.
 - A `OneOf` answer is possible and not proved, and it can miss the change that started the conflict. An example: two sources touch the path, and an unrelated change came between an earlier tree with no conflict and an earlier tree with the conflict. The answer then names only the two sources.
 - When the base moved and no passed check of the member alone on this base is known, a `OneOf` answer can name the base and miss an earlier member. With that passed check the answer can name this member, so it is not a part of the answer without the check.
@@ -99,8 +104,6 @@
 - When some but not all sources that touch a path stand in an earlier tree with a conflict in a folder of the path, or in a path below it, that join changes nothing. Two or more sources touch the path then, so the answer is `OneOf` these sources.
 - The batch decision does not read a recorded join of the member onto a tree that is not on the walk.
 - The second refusal while the batch sets a member aside is never reached. With no other possible cause the member stands on this base's own tree, and the first check of the facts has refused that failure. No test covers the line.
-- Four batch checks read each element of a list, but no test puts the wrong or equal element in the middle: a path, a job name, a name in an answer, and a joined tree that equals a member's tree. The next batch slice adds these rows first.
-- The batch walk tests do not have a chain of three ways back that cross, or a way back inside a way that another crosses. The next batch slice adds both.
 - A blocked record with only a runner cause does not check that the working provider is approved. The reader checks approval before it runs a model job.
 - For a blocked record that asks for a provider, an empty approved list and a badly formed working provider give only the name fault. The provider fault shows on the next call.
 - While `causes` or `left` of a blocked record, or the type or kind of a cause, or the flag of a left job cannot be read, only the form of `next` is checked. A difference from the causes shows on the next call.
