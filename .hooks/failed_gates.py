@@ -8,6 +8,7 @@ FAILED_COMMAND_LINE = re.compile(
     r"(?:[^\n]*? @ (\S+))?"
 )
 DEBT_FAILED = re.compile(r"(?m)^FAIL (\S+) @ (\S+): ")
+FAILED_PROOF = re.compile(r"(?m)^  regression proof failed: .*\n")
 
 
 FIRST_LINES = 5
@@ -33,7 +34,7 @@ def place(package: str) -> str:
 
 
 def failure_summary(log: str) -> str:
-    """Failed gate names, then the first failing gate's output from its start, then the first lines of each other failing gate."""
+    """Failed gate names, then the first failing gate's output from its start, then the first lines of each other failing gate, then each failed regression proof."""
     from debt import bounded, keep_debt_lines
 
     found = [*FAILED_COMMAND_LINE.finditer(log), *DEBT_FAILED.finditer(log)]
@@ -63,6 +64,7 @@ def failure_summary(log: str) -> str:
         + bounded(keep_debt_lines(shown[0], log))
         + "".join(re.findall(beyond, shown[1])[:1])
         + (OTHERS + "".join(others) if others else "")
+        + bounded("".join(FAILED_PROOF.findall(log)))
     )
 
 
