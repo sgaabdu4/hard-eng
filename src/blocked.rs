@@ -326,13 +326,15 @@ fn is_same_action(form: &Node, given: &Node) -> bool {
     let (Node::Object(form), Node::Object(given)) = (form, given) else {
         return false;
     };
+    let has = |name: &str, word: &str| {
+        given.iter().any(|(given_name, given_word)| {
+            given_name == name && matches!(given_word, Node::Text(text) if text == word)
+        })
+    };
     form.len() == given.len()
-        && form.iter().all(|(name, word)| {
-            given.iter().any(|(given_name, given_word)| {
-            given_name == name
-                && matches!((word, given_word), (Node::Text(one), Node::Text(two)) if one == two)
-        })
-        })
+        && form
+            .iter()
+            .all(|(name, word)| matches!(word, Node::Text(word) if has(name, word)))
 }
 
 /// The actions that a record can hold: it never approves a provider.
