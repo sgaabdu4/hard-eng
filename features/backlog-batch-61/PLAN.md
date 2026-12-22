@@ -130,16 +130,16 @@ Changed cells: GitHub 138 with `ci` and 282 with `local`; GitLab 108 with each p
 
 ### Rules X, Y and Z, after review round 1
 
-Rule X: one function, `read_run` in `.hooks/workflow_blocking.py`, reads the text of a `run` step. It joins the lines that end with `\` and removes comments and quotes. `ci_jobs.step_runs_check` and the join judgement both call it. A step is a join when that text holds the merge command, and not when `echo` or `printf` prints it. The function is in that file and not in `.hooks/ci_jobs.py`, which has no room for it.
+Rule X: one function, `read_run` in `.hooks/workflow_blocking.py`, reads the text of a `run` step. It joins the lines that end with `\` and removes comments and quotes. `ci_jobs.step_runs_check` and the join judgement both call it. A step is a join when that text holds the merge command, also when a pipe or `|| true` follows it, and also as `--shard=merge`. A command that `echo` or `printf` prints is none; only the part of the line after the last `;`, `&` or `|` counts for that. The function is in that file and not in `.hooks/ci_jobs.py`, which has no room for it. It reads each text one time.
 
 Rule Y: no edit names the join as a job to wait for.
 
 Rule Z, the same-job form: one job runs `check --shard rest`, or the whole check, and `check --shard merge`. Read by the builder on 22 Dec 2026:
 
-- GitLab, "Scripts and job logs", section on exit codes: "When script commands return an exit code other than zero, the job fails and further commands do not execute."
-- GitHub Actions, "Evaluate expressions", on the condition of a step: "A default status check of `success()` is applied unless you include one of these functions." The functions are `success()`, `always()`, `cancelled()` and `failure()`.
+- GitLab documentation, page `ci/yaml/script`, "Ignore non-zero exit codes": "When script commands return an exit code other than zero, the job fails and further commands do not execute."
+- GitHub documentation, reference page on expressions, status check functions: "A default status check of `success()` is applied unless you include one of these functions." The functions are `success()`, `always()`, `cancelled()` and `failure()`.
 
-So a step condition with none of the four functions does not let the step run after a failed step. A condition with one of them is refused.
+So a step condition with none of the four functions does not let the step run after a failed step. A condition with one of them is refused. This is the closed test for "an expression that the code cannot read". Both sentences came through a page reader and not from the page itself.
 
 GitHub, 324 cells: 5 `rest` steps, 3 orders, 4 conditions of the merge step, 4 steps between, 3 heads of the job.
 
@@ -213,7 +213,7 @@ For a GitLab join that also runs after a failed job, the first sentence ends wit
 | Fault | Edit |
 |---|---|
 | no job has the `rest` check | add a job `rest` with the runner, the tools and the `BASE_SHA` of your other check jobs, and with this step: `- run: python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest` |
-| the `rest` step has no fallback pair | remove the line `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks` |
+| the `rest` step has no fallback pair | remove the condition `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks` |
 | `needs` does not name the `rest` job | set `needs: [parts, checks]` in job `join` |
 | the same on GitLab, when `needs` holds a mapping | add `- checks` to `needs` of job `join` |
 | GitHub, the join has no `!cancelled()` | set `if: ${{ !cancelled() }}` on job `join`, because a join that GitHub skips after a failed job `checks` counts as passed |
@@ -222,6 +222,20 @@ For a GitLab join that also runs after a failed job, the first sentence ends wit
 
 The guard is not the form with `test` in `run`, because `zizmor` with the persona of the gate reports template injection for it. It reports none for the printed step. 
 The edits come in the order of this table. The `needs` line keeps the jobs that the join names now and adds the numbered test jobs and the `rest` job. The check does not look at the runner and the tools of a new `rest` job, so the edit names them.
+
+A job that runs the `rest` check and the merge itself, in a form that is not accepted, gets this start. With the whole check, `the whole `check`` stands in place of `check --shard rest`:
+
+`` job `join` runs `check --shard rest` itself, but not in the form that Hard Eng can prove: <edit> ``
+
+A missing `!cancelled()` or a condition on the `rest` step keeps the sentence on a green end, because it is true there. The edits:
+
+| Fault | Edit |
+|---|---|
+| GitHub, the `rest` step is not before the merge step | move `check --shard rest` to a step before the `check --shard merge` step of job `join` |
+| GitHub, a step can run after a failed one | remove the condition `if: always()` from step 2 of job `join`, because that step can run after a failed step |
+| GitHub, the job can be skipped | set `if: ${{ !cancelled() }}` on job `join`, because a join that GitHub skips after a failed job `parts` counts as passed |
+| GitLab, the `rest` line is not before the merge line | move `check --shard rest` to a `script` line before the `check --shard merge` line of job `join` |
+| GitLab, the job runs after any result | set `when: on_success` in job `join`, so that it does not run when a job that it waits for failed |
 
 ## Acceptance + steps
 
@@ -236,10 +250,10 @@ The edits come in the order of this table. The `needs` line keeps the jobs that 
 - [x] Logic: no cell goes from refused to accepted → `tests/test_join_needs_rest.py::test_no_cell_goes_from_refused_to_accepted`
 - [x] Regression: the join must name each job that runs the gates of `rest`, also a whole check and each language part; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_join_must_name_each_job_that_runs_the_rest_gates`
 - [x] Regression: a GitLab join that does not name the `rest` job gets the sentence on the proof, and `when: always` keeps the sentence on a green end; the fix changes `.hooks/workflow_blocking.py` → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
-- [ ] Regression: a join that is written with a line break, quotes or a comment is judged as on one plain line; the fix changes `.hooks/workflow_blocking.py` and `.hooks/ci_jobs.py` → `tests/test_join_own_rest.py::test_a_join_in_another_written_form_is_judged_as_on_one_plain_line`
-- [ ] Regression: each cell of the same-job table has its result for both forges and both policies; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_each_cell_of_the_same_job_table_has_its_result`
-- [ ] Regression: no printed edit makes a job need itself; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_no_printed_edit_makes_a_job_need_itself`
-- [ ] Regression: each refusal of the same-job form is word for word, and its edits give a pass; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_each_same_job_refusal_is_word_for_word_and_its_edits_give_a_pass`
+- [x] Regression: a join that is written with a line break, quotes or a comment is judged as on one plain line; the fix changes `.hooks/workflow_blocking.py` and `.hooks/ci_jobs.py` → `tests/test_join_own_rest.py::test_a_join_in_another_written_form_is_judged_as_on_one_plain_line`
+- [x] Regression: each cell of the same-job table has its result for both forges and both policies; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_each_cell_of_the_same_job_table_has_its_result`
+- [x] Regression: no printed edit makes a job need itself; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_no_printed_edit_makes_a_job_need_itself`
+- [x] Regression: each refusal of the same-job form is word for word, and its edits give a pass; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_own_rest.py::test_each_same_job_refusal_is_word_for_word_and_its_edits_give_a_pass`
 - [x] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
 - [x] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
 - [x] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
@@ -270,7 +284,7 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
 - Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The time of the hook entries is not measured here; the coordinator runs `hook_work.py`.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 670, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
+- Size: `.hooks/ci_jobs.py` 992 lines, `.hooks/gitlab_ci.py` 992, `.hooks/workflow_blocking.py` 776, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
 
 ## ux_reference
 
@@ -280,6 +294,8 @@ N/A — no screen changes.
 
 Result: Pending
 Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files passed, 158 tests. The new GitLab sentence: 10 failed, 58 passed without its fix, and 68 passed with it. The clear words for a join with `when: always`: 5 failed, 63 passed without the fix, and 68 passed with it. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They passed again after the rebase onto `56a211d87`. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
+Review round 1 gave three faults, and rules X, Y and Z repair them. The tests of these rules on the head before the repair: 31 failed, 73 passed. After it they pass, 36 in the new file. Each newly refused same-job cell names its edits, and the edits give a pass, for both forges and both checks.
+A new Reader read eight same-job lines with their files. It named the right change for each one. It found "a step of its own", "remove the line", a plain `check` and "a failed job" unclear; each is reworded, and it then named no unclear target.
 The count for each direction: 146 generated texts, none with a new refusal. Cells from refused to accepted: 0 for both forges and both checks. With no sharded gate each cell keeps its result.
 The printed edits: 282 refused GitHub cells give 84 different texts after the edits. `actionlint` and `zizmor` report nothing on a printed edit; what they report comes from the short test text around it. The own workflow of this repository, made unsafe and then repaired by the three edits, gives no report from either.
 The Reader read each form of the line two times, in two wordings. After its second report only the reason for the join condition changed, and nobody read that last form again but the agent case. It read the new GitLab sentence one time; then the sentence got the name of the job in place of "it", and the job that runs the check. A new Reader with no context then read the three GitLab forms with their files. It named the right change for each one. It found three unclear parts in the form with two faults: `:1`, "of the same run" and the two numbers. The last two are repaired, and the same Reader then named both changes and no unclear word. `:1` stays, because each line of the check for this file has it. The first Reader asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
