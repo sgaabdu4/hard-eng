@@ -1741,7 +1741,7 @@ fn a_conflict_that_no_known_change_touches_leaves_out_what_is_proved_not_to_be_t
 #[test]
 fn a_list_of_causes_refuses_each_form_that_no_answer_has() {
     let long = "a".repeat(129);
-    let rows: [(&[&str], bool, bool, bool); 18] = [
+    let rows: [(&[&str], bool, bool, bool); 19] = [
         (&[], false, false, false),
         (&[], true, false, true),
         (&["a"], false, false, true),
@@ -1760,6 +1760,7 @@ fn a_list_of_causes_refuses_each_form_that_no_answer_has() {
         (&["a", "é"], false, false, false),
         (&["a", &long], false, false, false),
         (&["a", "b", "c"], false, true, true),
+        (&["a", "b c", "d"], false, false, false),
     ];
     for (names, base, in_proved, in_possible) in rows {
         let members = texts(names);
@@ -2152,6 +2153,49 @@ fn two_ways_back_that_cross_leave_every_member_of_both_as_a_source() {
             there_and_back(&["A", "B", "B", "A", "B"], shared),
             &["moved.ts"],
             one_of(&["a", "b", "d", "e"], false),
+        ),
+    ]);
+}
+
+#[test]
+fn long_walks_with_ways_back_keep_each_member_that_an_uncrossed_way_does_not_take_away() {
+    let names = ["a", "b", "c", "d", "e", "f", "g"];
+    let story = |trees: [&'static str; 7]| {
+        let from = ["base"].into_iter().chain(trees);
+        let mut joins: Vec<_> = from
+            .zip(names)
+            .zip(trees)
+            .map(|((onto, name), made)| (onto, name, tree(made)))
+            .collect();
+        joins.push((trees[6], "last", conflict(&["shared.ts"])));
+        joins
+    };
+    let members = || {
+        let mut all: Vec<_> = names.iter().map(|name| here(name, &["own.ts"])).collect();
+        all.push(here("last", &["shared.ts"]));
+        all
+    };
+    names_in_each_story(vec![
+        (
+            "a chain of three ways back, each crossed by the next",
+            members(),
+            story(["A", "B", "A", "C", "B", "D", "C"]),
+            &["moved.ts"],
+            one_of(&names, false),
+        ),
+        (
+            "a way back inside a second one, both crossed by a third",
+            members(),
+            story(["A", "B", "C", "B", "A", "D", "C"]),
+            &["moved.ts"],
+            one_of(&names, false),
+        ),
+        (
+            "an uncrossed way back inside a way that another crosses",
+            members(),
+            story(["A", "B", "C", "B", "D", "A", "D"]),
+            &["moved.ts"],
+            one_of(&["a", "b", "e", "f", "g"], false),
         ),
     ]);
 }
@@ -2869,6 +2913,29 @@ fn one_bad_text_before_a_good_one_is_refused() {
     );
 }
 
+#[test]
+fn one_bad_text_between_two_good_ones_is_refused() {
+    let bad_middle = vec!["a.ts".to_owned(), "../bad".into(), "c.ts".into()];
+    let (base, mut members, mut made) = ready_pair();
+    members[1].paths = bad_middle.clone();
+    made.moves
+        .insert(moved("old-base", "base-2"), bad_middle.clone());
+    made.joins
+        .insert(onto("base", "b"), Joined::Conflict { paths: bad_middle });
+    made.checks
+        .insert(id("+b"), failed(&["lint", "bad job", "test"]));
+    let of = |subject, fault| Refusal { subject, fault };
+    assert_eq!(
+        next(&base, &members, &made),
+        Answer::Refused(vec![
+            at(2, Fault::BadPath),
+            of(Subject::Move { place: 2 }, Fault::BadPath),
+            of(Subject::Join { place: 3 }, Fault::BadPath),
+            of(Subject::Check { place: 2 }, Fault::BadName),
+        ])
+    );
+}
+
 fn three_with(change: fn(&mut Branch)) -> Vec<Fault> {
     let mut members = ["a", "b", "c"].map(|name| member(name, &["x.ts"]));
     for member in &mut members {
@@ -2932,6 +2999,23 @@ fn a_whole_of_two_members_that_equals_a_tree_that_passed_alone_needs_no_check() 
     assert_eq!(
         next(&base(), &members, &made),
         review("alone-b", &["a", "b"], vec![])
+    );
+}
+
+#[test]
+fn a_whole_that_equals_the_tree_of_the_middle_member_needs_no_check() {
+    let members = ["a", "b", "c"].map(|name| member(name, &["x.ts"]));
+    let made = facts(
+        &[
+            ("base", "a", tree("+a")),
+            ("+a", "b", tree("+a+b")),
+            ("+a+b", "c", tree("alone-b")),
+        ],
+        &[],
+    );
+    assert_eq!(
+        next(&base(), &members, &made),
+        review("alone-b", &["a", "b", "c"], vec![])
     );
 }
 
