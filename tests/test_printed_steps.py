@@ -162,11 +162,33 @@ def test_the_fix_steps_of_a_repair_keep_the_older_words(
     _, target, _ = built
     if held != "no record":
         give_the_base(target, held)
-    git(target, "branch", "-f", BRANCH, "origin/main")
+    git(target, "update-ref", f"refs/remotes/origin/{BRANCH}", "origin/main")
     older = OLDER_NO_RECORD if held == "no record" else OLDER_COUNTED
     expected = older.replace("{where}", own_worktree(target))
     assert update_pr.fix_steps(target) == expected
     assert update_pr.fix_steps(target, repair=True) == expected
+
+
+@pytest.mark.parametrize("here", ["no branch", "the new release"])
+def test_the_next_step_of_a_failing_repair_pull_request_keeps_the_older_words(
+    built: tuple[Path, Path, Path], gh: FakeGh, here: str
+) -> None:
+    """The pull request holds the branch on origin, and this clone has no update branch or another one."""
+    _, target, _ = built
+    git(
+        target,
+        "push",
+        "-q",
+        "--no-verify",
+        "origin",
+        f"+origin/main:refs/heads/{BRANCH}",
+    )
+    if here == "no branch":
+        git(target, "branch", "-D", BRANCH)
+    gh.shown_head = git(target, "rev-parse", "origin/main")
+    pull = {"url": "https://example.com/pull/7", "title": update_pr.REPAIR_TITLE}
+    gh.pulls = [{**pull, "statusCheckRollup": FAILING, "isCrossRepository": False}]
+    assert OLDER_NO_RECORD in update_pr.next_step(target)
 
 
 @pytest.mark.parametrize("held", ["no record", "a share"])
