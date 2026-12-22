@@ -59,14 +59,15 @@ enum Class {
 }
 
 impl Story {
-    /// The class in words: a repair needs a second read round, and a line as on the base is base.
-    fn class(self, rounds: usize) -> Class {
+    /// The class in words: a repair needs a second read round, and it can put a line back as on the base.
+    fn class(self, rounds: usize, rebased: bool) -> Class {
         match (self, rounds) {
             (Story::Unchanged | Story::OnTheBase | Story::AfterFThenBack, _) => Class::Base,
             (Story::BeforeF, _) => Class::FirstChange,
             (Story::BeforeAndAfterF | Story::BeforeFThenBack, 1) => Class::FirstChange,
-            (Story::AfterF, 1) | (Story::BeforeFThenBack, _) => Class::Base,
-            (Story::AfterF | Story::BeforeAndAfterF, _) => Class::Repair,
+            (Story::AfterF, 1) => Class::Base,
+            (Story::BeforeFThenBack, _) if rebased => Class::Base,
+            (Story::AfterF | Story::BeforeAndAfterF | Story::BeforeFThenBack, _) => Class::Repair,
         }
     }
 
@@ -132,30 +133,39 @@ impl Case {
         text
     }
 
+    fn written(&self, head: usize, rounds: usize) -> bool {
+        let mut lines = self.lines.iter();
+        lines.any(|story| story.written(head, rounds).is_some())
+    }
+
+    /// A file that is as on the base has left the change, so each line of it is base.
     fn classes(&self, rounds: usize, rebased: bool) -> Vec<Class> {
         let above = (rebased && self.pushed_down).then_some(Class::Base);
-        let lines = self.lines.iter().map(|story| story.class(rounds));
+        let lines = self.lines.iter().map(|story| {
+            if self.written(rounds, rounds) {
+                story.class(rounds, rebased)
+            } else {
+                Class::Base
+            }
+        });
         above.into_iter().chain(lines).collect()
     }
 
     fn state(&self, rounds: usize, rebased: bool) -> Option<FileState> {
-        let classes = self.classes(rounds, rebased);
-        let of = |wanted: &[Class]| -> Vec<u32> {
-            (1..)
-                .zip(&classes)
-                .filter(|(_, class)| wanted.contains(class))
-                .map(|(number, _)| number)
-                .collect()
-        };
-        let branch = of(&[Class::FirstChange, Class::Repair]);
-        let written = |head| {
-            self.lines
-                .iter()
-                .any(|story| story.written(head, rounds).is_some())
-        };
-        if !branch.is_empty() {
-            Some(changed(&branch, &of(&[Class::Repair])))
-        } else if (1..rounds).any(written) {
+        let first = if rebased && self.pushed_down { 2 } else { 1 };
+        let branch: Vec<u32> = (first..)
+            .zip(&self.lines)
+            .filter(|(_, story)| story.written(rounds, rounds).is_some())
+            .map(|(number, _)| number)
+            .collect();
+        let repair: Vec<u32> = (1..)
+            .zip(self.classes(rounds, rebased))
+            .filter(|(_, class)| *class == Class::Repair)
+            .map(|(number, _)| number)
+            .collect();
+        if self.written(rounds, rounds) {
+            Some(changed(&branch, &repair))
+        } else if (1..rounds).any(|head| self.written(head, rounds)) {
             Some(FileState::Left)
         } else {
             None
@@ -241,6 +251,7 @@ fn each_line_has_the_class_of_its_story(rounds: usize) -> Result<(), Box<dyn Err
         }
         assert_eq!(found.files(), &wanted, "{rounds} rounds, rebased {rebased}");
         assert!(found.unknown().is_empty());
+        assert_eq!(found.rebased(), rebased && rounds > 1, "{rounds} rounds");
         let mut history = History::default();
         for _ in 1..rounds {
             history.add(Entry::Read(Reply::new(vec![])))?;
@@ -290,6 +301,156 @@ fn each_number_is_a_number_of_the_newest_head() -> Result<(), Box<dyn Error>> {
         round_lines(&root, &ids[0], &[&ids[1], &ids[2]]).map_err(|faults| format!("{faults:?}"))?;
     let wanted = BTreeMap::from([("a.rs".to_string(), changed(&[1, 3, 4], &[1, 4]))]);
     assert_eq!(found.files(), &wanted);
+    Ok(())
+}
+
+/// The file on the first base, the file on the moved base, each read head with a yes when it stands on the moved base.
+type SmallHistory = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, bool)],
+    &'static str,
+    bool,
+);
+
+/// Each letter of the text is a line, and each letter of the classes is `R` repair, `F` first change or `b` base.
+const SMALL_HISTORIES: [SmallHistory; 11] = [
+    (
+        "an equal line below",
+        "aa",
+        "aa",
+        &[("aba", false), ("abaa", false)],
+        "bFFR",
+        false,
+    ),
+    (
+        "an equal line above",
+        "a",
+        "a",
+        &[("xa", false), ("axa", false)],
+        "RFF",
+        false,
+    ),
+    (
+        "put back",
+        "abcd",
+        "abcd",
+        &[("aXcD", false), ("abcD", false)],
+        "bRbF",
+        false,
+    ),
+    (
+        "put back where the branch only deletes",
+        "abc",
+        "abc",
+        &[("Xbc", false), ("ac", false)],
+        "Rb",
+        false,
+    ),
+    (
+        "limit: an equal line below, rebased",
+        "aa",
+        "taa",
+        &[("aba", false), ("tabaa", true)],
+        "bbFFb",
+        true,
+    ),
+    (
+        "limit: an equal line above, rebased",
+        "pqra",
+        "tpqra",
+        &[("pqrxa", false), ("tpqraxa", true)],
+        "bbbbbFF",
+        true,
+    ),
+    (
+        "limit: put back, rebased",
+        "abcd",
+        "tabcd",
+        &[("aXcD", false), ("tabcD", true)],
+        "bbbbF",
+        true,
+    ),
+    (
+        "limit: put back where the branch only deletes, rebased",
+        "abc",
+        "tabc",
+        &[("Xbc", false), ("tac", true)],
+        "bbb",
+        true,
+    ),
+    (
+        "the base adds an equal line, rebased",
+        "abcdef",
+        "}abcdef",
+        &[("abcde}f", false), ("}abcde}}f", true)],
+        "bbbbbbFRb",
+        true,
+    ),
+    (
+        "only the middle head stands on the moved base",
+        "abcd",
+        "tabcd",
+        &[("aXcD", false), ("taXcD", true), ("abcD", false)],
+        "bRbF",
+        false,
+    ),
+    (
+        "one read round on the moved base",
+        "abc",
+        "tabc",
+        &[("taXc", true)],
+        "bbFb",
+        false,
+    ),
+];
+
+#[test]
+fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(), Box<dyn Error>> {
+    let root = scratch("review-lines-small")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let mut add = |parents: &[usize], text: &str| {
+        let lines: String = text.chars().map(|line| format!("{line}\n")).collect();
+        commits.add(parents, &[(PLAIN, b"a", lines.as_bytes())])
+    };
+    let mut places = vec![];
+    for (_, old, moved, heads, _, _) in SMALL_HISTORIES {
+        let first = add(&[], old);
+        let base = add(&[first], moved);
+        let heads = heads.iter().map(|(text, on_moved)| {
+            let below = if *on_moved { base } else { first };
+            add(&[below], text)
+        });
+        places.push((base, heads.collect::<Vec<_>>()));
+    }
+    let ids = commits.ids()?;
+    let mut found = vec![];
+    let mut wanted = vec![];
+    for ((base, heads), (row, _, _, texts, classes, rebased)) in places.iter().zip(SMALL_HISTORIES)
+    {
+        let heads: Vec<&str> = heads.iter().map(|head| ids[*head].as_str()).collect();
+        let read =
+            round_lines(&root, &ids[*base], &heads).map_err(|faults| format!("{faults:?}"))?;
+        let Some(FileState::Changed(lines)) = read.files().get("a") else {
+            return Err(format!("{row}: {read:?}").into());
+        };
+        let newest = texts.last().ok_or(row)?.0;
+        let letters: String = (1..)
+            .map_while(NonZeroU32::new)
+            .take(newest.len())
+            .map(
+                |line| match (lines.repair.contains(&line), lines.branch.contains(&line)) {
+                    (true, _) => 'R',
+                    (false, true) => 'F',
+                    (false, false) => 'b',
+                },
+            )
+            .collect();
+        found.push((row, letters, read.rebased()));
+        wanted.push((row, classes.to_owned(), rebased));
+    }
+    assert_eq!(found, wanted);
     Ok(())
 }
 
@@ -563,6 +724,11 @@ fn rows() -> Vec<Row> {
             changed(&[], &[]),
         ),
         row(
+            b"mode-and-back",
+            [old, edited, Some(("100755", OLD))],
+            changed(&[], &[2]),
+        ),
+        row(
             b"line-ends",
             [
                 old,
@@ -578,7 +744,7 @@ fn rows() -> Vec<Row> {
         row(
             b"was-a-link",
             [old, link(b"x"), edited],
-            changed(&[2], &[2]),
+            changed(&[2], &[1, 2, 3]),
         ),
         row(b"odd: \xff%.rs", [old, old, edited], changed(&[2], &[2])),
         row(b"odd-left: \xff%.rs", [old, edited, old], FileState::Left),
@@ -588,6 +754,7 @@ fn rows() -> Vec<Row> {
         unknown(b"null", [old, null, null]),
         unknown(b"was-not-text", [old, not_text, edited]),
         unknown(b"had-a-null", [old, null, edited]),
+        unknown(b"was-not-text-and-cut", [old, not_text, text(b"one\n")]),
     ]
 }
 
@@ -628,7 +795,7 @@ fn each_kind_of_file_has_its_state_and_a_file_without_lines_is_named_as_unknown(
         found.unknown(),
         &unknown.map(|row| plain(row.name)).collect()
     );
-    assert_eq!((found.files().len(), found.unknown().len()), (21, 6));
+    assert_eq!((found.files().len(), found.unknown().len()), (23, 7));
     let mut history = History::default();
     for _ in 0..2 {
         history.add(Entry::Read(Reply::new(vec![])))?;
