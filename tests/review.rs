@@ -1814,6 +1814,132 @@ fn a_faulty_stored_history_is_damaged_also_when_its_digest_matches() {
     }
 }
 
+type Door = fn(&str) -> Vec<String>;
+
+const MARK: &str = "zq9mark";
+const MARK_NUMBER: &str = "4071";
+
+fn heard<T: std::fmt::Debug, E: std::fmt::Display + std::fmt::Debug>(read: Result<T, E>) -> String {
+    match read {
+        Ok(value) => format!("read as {value:?}"),
+        Err(error) => format!("{error}; {error:?}"),
+    }
+}
+
+fn heard_by_serde<T: DeserializeOwned + std::fmt::Debug>(text: &str) -> Vec<String> {
+    let held = format!(r#"{{"value":{text}}}"#);
+    vec![
+        heard(serde_json::from_str::<T>(text)),
+        heard(serde_json::from_str::<Stored<T>>(&held)),
+    ]
+}
+
+/// Each row puts the marker, or the marker number, in one place of a good text.
+fn marked() -> Vec<(&'static str, String)> {
+    let keys = [
+        r#""findings":"#,
+        r#""claim":"#,
+        r#""file":"src/a.rs""#,
+        r#""file":"src/b.rs""#,
+        r#""reason":"#,
+        r#""digest":"#,
+        r#""number":"#,
+        r#""type":"read""#,
+        r#""type":"declined""#,
+        r#""type":"carried""#,
+    ];
+    let keys = keys.map(|from| (from, format!(r#""{MARK}":1,{from}"#)));
+    let values = [
+        (r#""kind":"must_fix""#, format!(r#""kind":"{MARK}""#)),
+        (r#""type":"read""#, format!(r#""type":"{MARK}""#)),
+        (r#""file":"src/a.rs""#, format!(r#""file":"{MARK}:""#)),
+        (r#""file":"src/b.rs""#, format!(r#""file":"{MARK}:""#)),
+        (r#""claim":"c""#, format!(r#""claim":"{MARK}\u0000""#)),
+        (r#""trigger":"t""#, format!(r#""trigger":"{MARK}\u0000""#)),
+        (r#""remedy":"r""#, format!(r#""remedy":"{MARK}\u0000""#)),
+        (r#""reason":"why""#, format!(r#""reason":"{MARK}\u0000""#)),
+        (r#""digest":""#, format!(r#""digest":"{MARK}"#)),
+    ];
+    let types = [
+        r#""findings":"#,
+        r#""place":"#,
+        r#""other_places":"#,
+        r#""entries":"#,
+        r#""finding":"#,
+        r#""decline":"#,
+        r#""line":"#,
+        r#""point":"#,
+        r#""number":"#,
+    ];
+    let types = types.map(|from| (from, format!(r#"{from}"{MARK}","x":"#)));
+    let numbers = [
+        r#""line":"#,
+        r#""point":"#,
+        r#""number":"#,
+        r#""claim":"#,
+        r#""reason":"#,
+    ];
+    let below = numbers.map(|from| (from, format!(r#"{from}-{MARK_NUMBER},"x":"#)));
+    let above = numbers.map(|from| (from, format!(r#"{from}500000{MARK_NUMBER},"x":"#)));
+    [&keys[..], &values, &types, &below, &above].concat()
+}
+
+#[test]
+fn no_fault_repeats_a_key_a_value_or_a_number_of_its_input() {
+    let decline = r#"{"point":1,"reason":"why"}"#;
+    let settled = format!(r#"{{"type":"declined","decline":{decline}}}"#);
+    let carried = r#"{"type":"carried"}"#.to_string();
+    let history = sealed(&[stored_round(&[(1, 0)]), settled, carried]);
+    let doors: [(&str, String, Door); 5] = [
+        ("reply", reply_text(FINDING), heard_by_serde::<Reply>),
+        ("finding", FINDING.into(), heard_by_serde::<Finding>),
+        ("place", PLACE.into(), heard_by_serde::<Place>),
+        ("decline", decline.into(), heard_by_serde::<Decline>),
+        ("history", history, heard_by_serde::<History>),
+    ];
+    let mut unused: BTreeSet<String> = marked().into_iter().map(|(_, to)| to).collect();
+    let mut wrong = vec![];
+    for (name, good, read) in doors {
+        for said in read(&good) {
+            assert!(said.starts_with("read as"), "{name}: {said}");
+        }
+        let mut texts = vec![
+            format!(r#""{MARK}""#),
+            format!(r#"["{MARK}"]"#),
+            format!("{good} {MARK}"),
+        ];
+        for (from, to) in marked().into_iter().filter(|(from, _)| good.contains(from)) {
+            texts.push(good.replacen(from, &to, 1));
+            unused.remove(&to);
+        }
+        for text in texts {
+            for said in read(&text) {
+                let repeats = said.contains(MARK) || said.contains(MARK_NUMBER);
+                if repeats || said.starts_with("read as") {
+                    wrong.push(format!("{name}: {said}"));
+                }
+            }
+        }
+    }
+    assert!(unused.is_empty(), "{unused:?}");
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
+#[test]
+fn a_refused_file_name_is_not_in_its_fault() {
+    let name = format!("{MARK}:");
+    let files = BTreeMap::from([(name.clone(), FileState::Changed(Changed::default()))]);
+    for said in [
+        heard(Place::new(name, None)),
+        heard(decided(&[read(&[])], files)),
+    ] {
+        assert!(
+            said.starts_with(PATH_FAULT) && !said.contains(MARK),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn a_lost_round_never_moves_a_decline_to_another_point() -> Result<(), Box<dyn Error>> {
     let history = recorded(&[
