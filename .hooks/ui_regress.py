@@ -760,14 +760,11 @@ def _base_steps(
         return _at_update(update, take)
     if stuck:
         return f"This branch changes the capture tool. {stuck}"
-    return f"{_at_base(base, take)}. If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
-
-
-def _at_base(base: str, take: str) -> str:
-    return (
+    steps = (
         f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data and signed-in role, "
         f"{take}, then switch back to the branch and serve it again"
     )
+    return f"{steps}. If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
 
 
 def _update_anchor(
