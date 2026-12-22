@@ -54,7 +54,7 @@ TOOLS = {name: shutil.which(name) for name in ("bun", "dart")}
 
 
 def bun_lock(*entries: list[object], sha: str = "A") -> str:
-    zod = ["zod@1.0.0", "", {}, f"sha512-{sha * 86}=="]
+    zod: list[object] = ["zod@1.0.0", "", {"os": "x"}, f"sha512-{sha * 86}=="]
     held = {str(entry[0]).split("@")[0]: entry for entry in (zod, *entries)}
     spaces: dict[str, object] = {"": {"name": "app"}}
     return json.dumps({"lockfileVersion": 2, "workspaces": spaces, "packages": held})
@@ -501,6 +501,12 @@ def test_only_a_proved_result_is_kept(
     assert [project.check(), project.check()] == [True, False]
 
 
+def test_an_install_during_the_run_keeps_no_result(case: Callable[[str], Case]) -> None:
+    project = case("javascript")
+    project.during = _file("app/node_modules/zod/package.json", "{}").__get__(project)
+    assert [project.check(), project.check(), project.check()] == [True, True, False]
+
+
 def test_an_owed_proof_runs_again(
     repository: Path, real_check: Callable[..., Check], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -737,10 +743,13 @@ def _with(first: Change, *rest: Change) -> Change:
     return change
 
 
-def _store_link(case: Case) -> None:
-    store = case.repo / "app/node_modules/.bun/zod@1.0.0/node_modules"
-    store.mkdir(parents=True)
-    (store / "dep").symlink_to(case.repo / "shared")
+def _live_link(folder: str) -> Change:
+    def change(case: Case) -> None:
+        store = case.repo / "app/node_modules" / folder
+        store.mkdir(parents=True)
+        (store / "dep").symlink_to(case.repo / "shared")
+
+    return change
 
 
 SHARED_PATH = KINDS["path inside, covered"]
@@ -776,10 +785,16 @@ DISAGREE: dict[str, tuple[str, Change]] = {
             case.repo / "shared"
         ),
     ),
-    "Bun store link to a live package": (
-        "javascript",
-        _with(SHARED_PATH["javascript"], _store_link),
-    ),
+    **{
+        f"live Bun link in {folder}": (
+            "javascript",
+            _with(SHARED_PATH["javascript"], _live_link(folder)),
+        )
+        for folder in (
+            *(".bun/zod@1.0.0/node_modules", ".bun/node_modules"),
+            *(".bin", "zod/node_modules"),
+        )
+    },
     "built code of a Bun path package": (
         "javascript",
         _with(SHARED_PATH["javascript"], _file("shared/dist/index.js")),
