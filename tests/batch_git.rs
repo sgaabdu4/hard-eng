@@ -1685,6 +1685,11 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
     let base_r = edits(&old, &["r"], "base");
     let base_p = edits(&old, &["p"], "base");
     let base_s = edits(&old, &["s"], "base");
+    let mut no_r = base_r.clone();
+    no_r.remove("r");
+    let base_pr = edits(&old, &["p", "r"], "base");
+    let base_ps = edits(&old, &["p", "s"], "base");
+    let with_sub = changed(&old, &[("sub/r", &nine(&[]))]);
     let mut wrong = vec![];
     for (place, (row, base, members, paths, names, with_base)) in [
         (
@@ -1757,6 +1762,84 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
             vec!["m1", "m2"],
             true,
         ),
+        (
+            "one member, and its pair has a conflict only in a path that is not reported",
+            &with_sub,
+            vec![
+                (false, away(&with_sub)),
+                (false, edits(&with_sub, &["p", "sub/r"], "b")),
+                (
+                    false,
+                    changed(&with_sub, &[("sub/.gitattributes", "r merge=union\n")]),
+                ),
+                (false, edits(&with_sub, &["p", "sub/r"], "last")),
+            ],
+            vec!["p"],
+            vec!["m1", "m2", "m3"],
+            false,
+        ),
+        (
+            "one member, and its pair has a conflict in one of the two reported paths",
+            &old,
+            vec![
+                (false, without.clone()),
+                (false, edits(&old, &["p", "r"], "b")),
+                (false, edits(&old, &["p", "r"], "last")),
+            ],
+            vec!["p", "r"],
+            vec!["m1", "m2"],
+            false,
+        ),
+        (
+            "two members, each with a conflict alone, and no pair has the one in `p`",
+            &old,
+            vec![
+                (false, without.clone()),
+                (false, edits(&old, &["p", "r"], "b")),
+                (false, edits(&old, &["s"], "c")),
+                (false, edits(&old, &["p", "r", "s"], "last")),
+            ],
+            vec!["p", "r", "s"],
+            vec!["m1", "m2", "m3"],
+            false,
+        ),
+        (
+            "one member that has a conflict with the base in the reported path",
+            &base_r,
+            vec![
+                (
+                    false,
+                    changed(&base_r, &[(".gitattributes", "r merge=union\n")]),
+                ),
+                (true, edits(&old, &["r"], "b")),
+                (false, no_r),
+            ],
+            vec!["r"],
+            vec!["m1", "m2"],
+            false,
+        ),
+        (
+            "the base alone, and it has a conflict in one of the two reported paths",
+            &base_pr,
+            vec![
+                (false, away(&base_pr)),
+                (true, edits(&old, &["p", "r"], "last")),
+            ],
+            vec!["p", "r"],
+            vec!["m1"],
+            true,
+        ),
+        (
+            "the base alone, and it has a conflict only in a path that is not reported",
+            &base_ps,
+            vec![
+                (false, edits(&away(&base_ps), &["s"], "last")),
+                (true, edits(&old, &["p", "s"], "last")),
+            ],
+            vec!["p"],
+            vec!["m1"],
+            true,
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -1826,6 +1909,9 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
     let old = with_setting();
     let other = |base: &Files| (false, changed(base, &[("other", "o\n")]));
     let base_s = edits(&old, &["s"], "base");
+    let deep = changed(&old, &[("sub/x/s", &nine(&[]))]);
+    let base_deep = edits(&deep, &["sub/x/s"], "base");
+    let with_r = edits(&base_deep, &["r"], "b");
     let rows = [
         (
             &old,
@@ -1835,6 +1921,7 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 (false, edits(&old, &["s"], "c")),
                 (false, edits(&old, &["r", "s"], "last")),
             ],
+            ["r", "s"],
             Proved::new(vec!["m2".into(), "m3".into()], false).ok_or("no cause")?,
             // Four joins of the walk and three of the last member onto the trees before.
             7 + 2,
@@ -1846,12 +1933,31 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 (false, edits(&base_s, &["r"], "b")),
                 (true, edits(&old, &["r", "s"], "last")),
             ],
+            ["r", "s"],
             Proved::new(vec!["m2".into()], true).ok_or("no cause")?,
             // Three joins of the walk and two of the last member. The base needs no more.
             5 + 1,
         ),
+        // The setting of m2 hides the conflict of the base from the pair, and m1 stops that setting.
+        (
+            &base_deep,
+            vec![
+                (
+                    false,
+                    changed(&base_deep, &[("sub/x/.gitattributes", "s merge\n")]),
+                ),
+                (
+                    false,
+                    changed(&with_r, &[("sub/.gitattributes", "x/s merge=union\n")]),
+                ),
+                (true, edits(&deep, &["r", "sub/x/s"], "last")),
+            ],
+            ["r", "sub/x/s"],
+            Proved::new(vec!["m2".into()], true).ok_or("no cause")?,
+            5 + 1,
+        ),
     ];
-    for (place, (base, members, cause, count)) in rows.into_iter().enumerate() {
+    for (place, (base, members, paths, cause, count)) in rows.into_iter().enumerate() {
         if let (Some(root), Ok(ids), Ok(row)) = (
             std::env::var_os("LIST_ROOT"),
             std::env::var("LIST_IDS"),
@@ -1869,7 +1975,7 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 .collect();
             let (answer, mut batch) = end_of(Path::new(&root), ids[0], &given)?;
             let last = given.last().ok_or("no member")?;
-            let wanted = aside(last.name, last.head, &["r", "s"], With::Each(cause));
+            let wanted = aside(last.name, last.head, &paths, With::Each(cause));
             assert_eq!(asides(&answer), [wanted]);
             assert_eq!(batch.answer()?, answer, "again");
             return Ok(());
