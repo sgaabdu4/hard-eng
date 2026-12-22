@@ -1077,6 +1077,10 @@ fn settings_input(repo: &mut ws::Repo, case: &str) -> Fine {
             fs::set_permissions(base, fs::Permissions::from_mode(0o000))?;
             fs::write(config, r#"{"extends":"../../node_modules/base.json"}"#)?;
         }
+        "git-folder" => {
+            fs::copy(root.join("tsconfig.base.json"), root.join(".git/base.json"))?;
+            fs::write(config, r#"{"extends":"../../.git/base.json"}"#)?;
+        }
         "backslash" => fs::write(config, r#"{"extends":"../..\\tsconfig.base.json"}"#)?,
         "folder" if case == "folder-tsconfig" => {
             fs::create_dir(root.join("config"))?;
@@ -1217,6 +1221,7 @@ fn extend(repo: &ws::Repo, target: &str) -> Fine {
 
 const FILE: &str = "Use a regular project file with no links in its path.";
 const EXTENDS: &str = "Set extends to a single path.";
+const GIT_FOLDER: &str = "Move the settings file out of the .git folder.";
 const SOURCE: &str = "Add a test file to the package of the changed source file.";
 const RELATIVE: &str = "Name the settings file by a relative path.";
 
@@ -1263,6 +1268,8 @@ fn a_refused_extends_names_the_repair_until_the_cause_is_removed() -> Fine {
             ("json", "Fix the JSON in the settings file."),
             ("root-list", "Fix the JSON in the settings file."),
             ("bytes", "Save the settings file as UTF-8 text."),
+            ("git-folder", GIT_FOLDER),
+            ("git-folder-tsconfig", GIT_FOLDER),
             ("chain", "Reduce the settings chain to at most 64 files."),
             ("circle", "Remove the extends value that makes the circle."),
             ("entry", EXTENDS),
@@ -1554,6 +1561,10 @@ fn do_the_step(repo: &mut ws::Repo, case: &str, records: &Path) -> Fine {
         | "absolute" | "backslash" => extend("../../tsconfig.base.json")?,
         "json" | "bytes" => fs::write(config, "{}\n")?,
         "root-list" => extend("../../tsconfig.base.json")?,
+        "git-folder" => {
+            fs::rename(root.join(".git/base.json"), root.join("moved.json"))?;
+            extend("../../moved.json")?;
+        }
         "chain" => fs::write(shared.join("63.json"), "{}\n")?,
         "circle" => fs::write(shared.join("circle.json"), "{}\n")?,
         "linked-package" => extend("../../node_modules/store/cfg/tsconfig.json")?,
@@ -2166,20 +2177,187 @@ fn a_referenced_settings_file_with_a_refused_base_prints_the_step_that_settles_i
     Ok(())
 }
 
+const POSITIONS: [&str; 5] = [
+    "first",
+    "referenced",
+    "base-of-first",
+    "base-of-referenced",
+    "base-of-base",
+];
+
+struct Chain {
+    repo: ws::Repo,
+    file: String,
+}
+
+fn write_chain(position: &str, place: &str) -> Result<Chain, Box<dyn Error>> {
+    let mut repo = ws::ready(&format!("owed-chain-{position}-{place}"))?;
+    let root = repo.root.clone();
+    let shared = "packages/shared";
+    let file = match (position, place) {
+        ("first", _) => format!("{shared}/tsconfig.json"),
+        ("referenced", "installed") => format!("{shared}/node_modules/chain.json"),
+        ("referenced", _) => format!("{shared}/{place}.json"),
+        (_, "installed") => "node_modules/chain.json".into(),
+        (_, "git") => ".git/chain.json".into(),
+        _ => format!("{place}.json"),
+    };
+    let put = |path: &str, value: serde_json::Value| -> Fine {
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().ok_or("no parent")?)?;
+        Ok(fs::write(target, value.to_string() + "\n")?)
+    };
+    let up = format!("../../{file}");
+    let own = serde_json::json!({ "files": [], "references": [{ "path": "./own.json" }] });
+    match position {
+        "first" => {}
+        "referenced" => {
+            let path = file.replace(shared, ".");
+            put(
+                "packages/shared/tsconfig.json",
+                serde_json::json!({ "files": [], "references": [{ "path": path }] }),
+            )?;
+        }
+        "base-of-first" => put(
+            "packages/shared/tsconfig.json",
+            serde_json::json!({ "extends": up, "include": ["src"] }),
+        )?,
+        "base-of-referenced" => {
+            put("packages/shared/tsconfig.json", own)?;
+            put(
+                "packages/shared/own.json",
+                serde_json::json!({ "extends": up, "include": ["src"] }),
+            )?;
+        }
+        _ => {
+            put("packages/shared/tsconfig.json", own)?;
+            put(
+                "packages/shared/own.json",
+                serde_json::json!({ "extends": "./middle.json", "include": ["src"] }),
+            )?;
+            put(
+                "packages/shared/middle.json",
+                serde_json::json!({ "extends": up }),
+            )?;
+        }
+    }
+    let mut value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("tsconfig.base.json"))?)?;
+    if matches!(position, "first" | "referenced") {
+        let sources = if place == "installed" {
+            "../src"
+        } else {
+            "src"
+        };
+        value["include"] = serde_json::json!([sources]);
+    }
+    put(&file, value)?;
+    if place == "ignored" {
+        fs::write(root.join(".git/info/exclude"), format!("/{file}\n"))?;
+        ws::git(&root, &["rm", "-q", "--cached", "--ignore-unmatch", &file])?;
+    }
+    ws::git(&root, &["add", "-A"])?;
+    ws::git(&root, &["commit", "--allow-empty", "-qm", "chain"])?;
+    repo.base = ws::git(&root, &["rev-parse", "HEAD"])?;
+    change(&mut repo, "source")?;
+    Ok(Chain { repo, file })
+}
+
+fn loosen(chain: &Chain) -> Fine {
+    chain.repo.edit(&chain.file, |text| {
+        text.replace("\"strict\":true", "\"strict\":false")
+    })
+}
+
 #[test]
-fn a_base_file_that_the_disk_digest_skips_changes_the_key() -> Fine {
-    let repo = ws::ready("owed-skipped-base")?;
-    let base = repo.root.join(".git/base.json");
-    fs::write(&base, "{}")?;
-    fs::write(
-        repo.root.join("packages/shared/jsconfig.json"),
-        r#"{"extends":"../../.git/base.json"}"#,
-    )?;
-    let key = || snapshot(&repo).map(|s| s.finish(TREE).key).map_err(|e| e.0);
-    let before = key()?;
-    assert_eq!(before, key()?);
-    fs::write(&base, "{ }")?;
-    assert_ne!(before, key()?);
+fn a_change_of_any_file_of_the_settings_chain_is_a_new_type_check() -> Fine {
+    for position in POSITIONS {
+        for place in ["tracked", "ignored", "installed"] {
+            if (position, place) == ("first", "installed") {
+                continue;
+            }
+            let chain = write_chain(position, place)?;
+            let types = || -> Result<Record, Box<dyn Error>> {
+                chain.repo.run("check")?;
+                let record = chain.repo.records(&[jobs::TYPES])?[jobs::TYPES].clone();
+                fs::remove_dir_all(&chain.repo.records)?;
+                Ok(record)
+            };
+            assert_eq!(types()?.result, Outcome::Success, "{position} {place}");
+            assert!(
+                matches!(types()?.evidence, Evidence::StoreHit { .. }),
+                "{position} {place}: no hit"
+            );
+            loosen(&chain)?;
+            assert_eq!(types()?.result, Outcome::Failure, "{position} {place}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_settings_file_that_the_key_cannot_hold_is_refused_with_its_step() -> Fine {
+    for position in ["base-of-first", "base-of-referenced", "base-of-base"] {
+        let mut chain = write_chain(position, "git")?;
+        for host in ["check", "verify", "check"] {
+            let out = chain.repo.run(host)?;
+            let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
+            assert!(!readiness(&said), "{position} {host}: {said}");
+            if host == "check" {
+                assert_eq!(out.status.code(), Some(1), "{position}: {said}");
+                let line = said.lines().find(|line| line.contains("(js-types)"));
+                assert!(
+                    line.is_some_and(|line| line.contains(GIT_FOLDER)),
+                    "{position}: {said}"
+                );
+            }
+        }
+        let root = &chain.repo.root;
+        fs::rename(root.join(&chain.file), root.join("chain.json"))?;
+        let from = if position == "base-of-base" {
+            "middle"
+        } else if position == "base-of-referenced" {
+            "own"
+        } else {
+            "tsconfig"
+        };
+        chain
+            .repo
+            .edit(&format!("packages/shared/{from}.json"), |text| {
+                text.replace("../../.git/chain.json", "../../chain.json")
+            })?;
+        chain.repo.run("check")?;
+        assert_eq!(last(&chain.repo.run("verify")?, 0, true), ALL, "{position}");
+        chain.file = "chain.json".into();
+        loosen(&chain)?;
+        let out = chain.repo.run("check")?;
+        assert!(
+            ws::text(&out.stderr).contains("strict is off"),
+            "{position}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn no_position_of_the_settings_chain_reads_a_git_folder() -> Fine {
+    let root = scratch::scratch("chain-git-folder")?;
+    for file in [
+        ".git/chain.json",
+        ".GIT/chain.json",
+        "packages/shared/.git/chain.json",
+        "node_modules/cfg/.git/chain.json",
+    ] {
+        place(&root, file, Entry::Regular)?;
+        let base = serde_json::json!({ "extends": format!("./{file}") }).to_string();
+        fs::write(root.join("own.json"), base)?;
+        for start in [file, "own.json"] {
+            let why = hard_eng::tsc::settings(&root, start)
+                .err()
+                .ok_or_else(|| format!("{start} is accepted for {file}"))?;
+            assert!(why.ends_with(GIT_FOLDER), "{start} {file}: {why}");
+        }
+    }
     Ok(())
 }
 
