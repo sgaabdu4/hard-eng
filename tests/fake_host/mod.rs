@@ -1,10 +1,12 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+const HOLD: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -195,8 +197,10 @@ fn answer(
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.flush();
     std::thread::sleep(reply.stall);
-    if let Some(release) = &reply.release {
-        let _ = release.recv();
+    if let Some(release) = &reply.release
+        && let Err(RecvTimeoutError::Timeout) = release.recv_timeout(HOLD)
+    {
+        return;
     }
     let _ = stream.write_all(&reply.body);
 }
