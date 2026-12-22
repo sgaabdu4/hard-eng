@@ -29,6 +29,7 @@ REPAIR_SUBJECT = "Install Hard Eng"
 UPDATE_SUBJECT = "Update Hard Eng to "
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 NO_NEWER = "No newer CI-verified Hard Eng revision is available"
+UP_TO_DATE = "Hard Eng already matches the verified source."
 CI_STEP = "CI setup pending: add a `shipping` block with the project's checks and a measured ci_seconds budget to hard-eng.gates.json and merge it to the base branch, then rerun setup"
 HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 

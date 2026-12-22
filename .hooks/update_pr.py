@@ -53,6 +53,7 @@ MERGE_METHODS = (
 REPAIR_TITLE = "Repair the Hard Eng installation"
 RECORD_SUBJECT = "Record the old findings of the Hard Eng update"
 KEEP_BRANCH = "hard-eng-update-commits"
+FAILED_UPDATE = "Hard Eng update failed"
 
 
 def merge_method(root: Path, url: str) -> str:
@@ -841,52 +842,77 @@ def failed_push(root: Path, stopped: bool, other_code: str) -> int:
     return 1
 
 
-def publish(root: Path, merge: bool = True) -> int:
-    from update_checkout import holds_changes, merged_update
+type Listing = list[tuple[str, str, list[str]]]
 
+
+def outdated(
+    root: Path, tip: str, current: str | None, revision: str | None
+) -> tuple[bool, Listing | None]:
+    """Whether the update branch has nothing that waits to be published, so the newest release may replace it, and its commits when they are read."""
+    from update_checkout import merged_update
+
+    if revision is None:
+        return True, None
+    if revision == current:
+        return merged_update(root, tip), None
+    if unfinished_update(root, tip):
+        return False, None
+    listed = current_commits(root, tip)
+    return listed is None, listed
+
+
+def rebuilt(root: Path, tip: str) -> tuple[str, str | None, Listing | None]:
+    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish."""
+    outcome, listed = locked_update(root), None
+    print(outcome)
+    revision = revision_at(root, UPDATE_REF)
+    if (
+        revision is not None
+        and not outcome.startswith(FAILED_UPDATE)
+        and not unfinished_update(root, tip)
+        and (listed := current_commits(root, tip)) is None
+    ):
+        revision = None
+    return outcome, revision, listed
+
+
+def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
+    """The release and commits that the update branch has to publish, and whether they are a repair; else say why nothing is published, and give the exit code."""
+    from update_checkout import held_alone, kept_subjects, nothing_note
+
+    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    outcome: str | None = None
+    stale, listed = outdated(root, tip, current, revision)
+    while True:
+        if stale:
+            outcome, revision, listed = rebuilt(root, tip)
+        if (outcome or "").startswith(FAILED_UPDATE):
+            return 1
+        if listed is None:
+            listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
+        if revision is not None and revision != current:
+            return revision, listed, False
+        kept = kept_subjects(root, tip, listed)
+        if revision is not None and open_repair(root, base, tip, kept):
+            return revision, listed, True
+        if outcome is not None or held_alone(root, tip, kept):
+            print(nothing_note(root, base, current, outcome, kept))
+            return 0
+        stale = True
+
+
+def publish(root: Path, merge: bool = True) -> int:
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
-    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
-    listed: list[tuple[str, str, list[str]]] | None = None
-    if (
-        revision is None
-        or (revision == current and merged_update(root, tip))
-        or (
-            revision != current
-            and not unfinished_update(root, tip)
-            and (listed := current_commits(root, tip)) is None
-        )
-    ):
-        outcome = locked_update(root)
-        print(outcome)
-        if outcome.startswith("Hard Eng update failed"):
-            return 1
-        revision = revision_at(root, UPDATE_REF)
-        if revision is not None and not (
-            unfinished_update(root, tip)
-            or (listed := current_commits(root, tip)) is not None
-        ):
-            revision = None
-    if listed is None:
-        listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
-    subjects = [subject for line, subject, _ in listed if not line.startswith("=")]
-    # A merged repair is neither built on the current base nor still open.
-    repair = (
-        revision == current
-        and REPAIR_SUBJECT in subjects
-        and not holds_changes(root, tip, UPDATE_REF)
-        and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
-    )
-    if revision is None or (revision == current and not repair):
-        from update_checkout import nothing_note
-
-        print(nothing_note(root, base, tip, None if revision is None else subjects))
-        return 0
+    found = waiting(root, base, tip)
+    if isinstance(found, int):
+        return found
+    revision, listed, repair = found
     if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
         return 1
-    lease, fetched = push_lease(root, base, revision != current)
+    lease, fetched = push_lease(root, base, not repair)
     if lease is None:
         return 1
     if not (
@@ -900,6 +926,13 @@ def publish(root: Path, merge: bool = True) -> int:
             return failed_push(root, stopped, other_code)
     title = REPAIR_TITLE if repair else f"{UPDATE_SUBJECT}{revision[:12]}"
     return _publish_pull_request(root, base, title, merge)
+
+
+def open_repair(root: Path, base: str, tip: str, kept: list[str]) -> bool:
+    """A repair on the update branch still waits for its merge: it is built on the current base, or its pull request is open."""
+    return REPAIR_SUBJECT in kept and (
+        holds(root, tip, UPDATE_REF) or _has_open_update(root, base)
+    )
 
 
 def _has_open_update(root: Path, base: str) -> bool:

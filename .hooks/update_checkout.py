@@ -4,10 +4,19 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
-from gate_config import DEBT_FILE
+from gate_config import DEBT_FILE, SOURCE_FILE
 from project_files import UPDATE_BRANCH, UPDATE_REF, git_folder, update_branch_tip
 from submodules import MovedPin, query
-from update_runner import REPAIR_SUBJECT, UPDATE_COMMAND, last_result, revision_at
+from update_runner import (
+    NO_NEWER,
+    REPAIR_SUBJECT,
+    UP_TO_DATE,
+    UPDATE_COMMAND,
+    last_result,
+    ready_message,
+    revision_at,
+    update_base,
+)
 
 UNFINISHED = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds unfinished work; finish it with "
@@ -15,9 +24,21 @@ UNFINISHED = (
     f"with `git branch <name> {UPDATE_BRANCH}`, "
     "then run `python3 .hooks/hard-eng.py update`, before a newer update is prepared."
 )
+HELD_RELEASE = "a release that the base branch already holds"
+OLDER_RELEASE = "an older release than the base branch holds"
+OLD_REPAIR = (
+    f"Nothing was published. {UPDATE_BRANCH} holds a repair for an older {{base}}, and no "
+    "pull request is open for it. Run setup again in the root folder of this project: "
+    "`{setup}`. If it prints that an update is ready, run "
+    f"`{UPDATE_COMMAND}` again. If not, no repair is needed."
+)
+HELD_TWICE = (
+    "Nothing was published: Hard Eng is current on {base}. "
+    f"{UPDATE_BRANCH} holds commits that {{base}} lacks, and another branch holds them too."
+)
 LEFT_OVER = (
     f"Hard Eng update branch {UPDATE_BRANCH} holds commits that the base branch lacks, "
-    "on top of a release that the base branch already holds. First rename that branch, "
+    f"on top of {HELD_RELEASE}. First rename that branch, "
     f"which keeps its commits: `git branch -m {UPDATE_BRANCH} <name>`.{{origin}} Then run "
     "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
     "commits stay in this clone, on each branch that you named."
@@ -105,33 +126,78 @@ def holds_changes(root: Path, base: str, branch: str) -> bool:
     )
 
 
-def left_over_note(root: Path) -> str:
+def left_over_note(root: Path, older: bool = False) -> str:
     """The steps for a person's commits on the update branch. A push to another branch name is judged as ordinary work, so a hook can refuse it; a deletion on origin is not judged."""
     from update_pr import fetch_update_branch
 
-    return LEFT_OVER.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
+    text = LEFT_OVER.replace(HELD_RELEASE, OLDER_RELEASE) if older else LEFT_OVER
+    return text.format(origin=KEEP_ORIGIN if fetch_update_branch(root) else "")
+
+
+def repair_waits(root: Path, tip: str) -> bool:
+    """`update-pr` still publishes the repair on the update branch; a forge that gives no answer counts as yes."""
+    from update_pr import open_repair
+
+    try:
+        return open_repair(root, update_base(root), tip, [REPAIR_SUBJECT])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
 
 
 def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
-    """The refusal for an update branch that has not landed: `update-pr` publishes nothing for a release that the base at `tip` holds, except a repair."""
-    held = revision_at(root, tip)
-    left_over = held is not None and held == revision_at(root, UPDATE_REF)
-    if left_over and REPAIR_SUBJECT not in subjects:
-        return f"No update was prepared. {left_over_note(root)}"
-    return UNFINISHED
+    """The refusal for an update branch that has not landed: `update-pr` finishes a branch that brings a release or a repair to the base at `tip`, not one with a release that the base holds or held before."""
+    held, release = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    if held is None or release is None:
+        return UNFINISHED
+    if REPAIR_SUBJECT in subjects and repair_waits(root, tip):
+        return UNFINISHED
+    past = ("log", "-1", "--format=%h", f"-S{release}", tip, "--", SOURCE_FILE)
+    if held != release and not query(None, root, *past):
+        return UNFINISHED
+    return f"No update was prepared. {left_over_note(root, held != release)}"
 
 
-def nothing_note(root: Path, base: str, tip: str, subjects: list[str] | None) -> str:
-    """Why `update-pr` publishes nothing: the update branch, when it holds commits with `subjects`, has a person's commits that the base at `tip` lacks, or Hard Eng is current; a repair is no such commit."""
+def kept_subjects(
+    root: Path, tip: str, listed: list[tuple[str, str, list[str]]]
+) -> list[str]:
+    """The subjects of a person's commits and of a repair that the base at `tip` lacks, by patch and by content; the update's own commit is no such commit."""
+    from update_pr import generated
+
+    kept = [
+        subject
+        for line, subject, files in listed
+        if not line.startswith("=")
+        and (subject == REPAIR_SUBJECT or not generated(subject, files))
+    ]
+    return kept if kept and not holds_changes(root, tip, UPDATE_REF) else []
+
+
+def held_alone(root: Path, tip: str, kept: list[str]) -> bool:
+    """The update branch alone holds a person's commits, so an update refuses to replace it."""
     from update_pr import generated_update, local_update_commits
+    from update_runner import landed
 
-    if (
-        subjects is not None
-        and REPAIR_SUBJECT not in subjects
+    return (
+        bool(kept)
         and not generated_update(local_update_commits(root, tip))
-        and not holds_changes(root, tip, UPDATE_REF)
-    ):
+        and not landed(root, tip, UPDATE_REF)
+    )
+
+
+def nothing_note(
+    root: Path, base: str, current: str | None, outcome: str | None, kept: list[str]
+) -> str:
+    """Why `update-pr` publishes nothing. `outcome` is what the update said; it is None when none ran, because the update branch alone holds a person's commits. An update that is ready with the release `current` of the base changes nothing there. `kept` has the `kept_subjects`."""
+    from hook_chain import SETUP_COMMAND
+
+    if outcome is None:
         return f"Nothing was published. {left_over_note(root)}"
+    if not outcome.startswith((NO_NEWER, UP_TO_DATE, ready_message(current or ""))):
+        return "Nothing was published: the lines above give the reason."
+    if REPAIR_SUBJECT in kept:
+        return OLD_REPAIR.format(base=base, setup=SETUP_COMMAND)
+    if kept:
+        return HELD_TWICE.format(base=base)
     return f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
 
 

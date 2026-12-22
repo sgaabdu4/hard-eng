@@ -38,6 +38,7 @@ from update_gates import BYTE_PLAN, formatter_pin_changed, validate_gates
 from update_runner import (
     NO_NEWER,
     REPAIR_SUBJECT,
+    UP_TO_DATE,
     commit_update,
     current_head,
     known_failure,
@@ -746,7 +747,7 @@ def install_revision(
     )
     if not changes and not links:
         install_planned_hook(root, hook)
-        return "Hard Eng already matches the verified source."
+        return UP_TO_DATE
     local_settings(root)
     commit_update(root, changes, links, revision)
     retire_local_generation(root)
