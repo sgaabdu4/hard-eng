@@ -559,8 +559,11 @@ struct World {
     pulls: Option<Value>,
     compare: Option<Value>,
     runs: Option<Value>,
+    jobs: Option<Value>,
     artifacts: Option<Value>,
     blob: Option<Vec<u8>>,
+    pause: Duration,
+    limits: Limits,
 }
 
 fn pull(number: u64, head: &str, merged: bool, base_ref: &str, base: &str) -> Value {
@@ -597,7 +600,10 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
             {"id": 13, "name": "rule-cases", "expired": false,
              "workflow_run": {"id": 200, "head_sha": repo.head}}
         ]})),
+        jobs: Some(json!({"total_count": 0, "jobs": []})),
         blob: Some(archive(repo)?),
+        pause: Duration::ZERO,
+        limits: hard_eng::stage_run::limits(),
     })
 }
 
@@ -607,26 +613,38 @@ fn reported(
     push: &Push,
     listed: Option<Vec<&'static str>>,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    let limits = world.limits;
     let fake = serve(move |seen, port| {
         let path = seen.target.split('?').next().unwrap_or("");
         let found = |value: &Option<Value>| value.as_ref().map_or_else(Reply::missing, Reply::json);
-        if path.ends_with("/pulls") && path.starts_with("/repos/owner/name/commits/") {
+        let zip = path
+            .strip_prefix("/repos/owner/name/actions/artifacts/")
+            .and_then(|rest| rest.strip_suffix("/zip"));
+        let reply = if path.ends_with("/pulls") && path.starts_with("/repos/owner/name/commits/") {
             found(&world.pulls)
         } else if path.starts_with("/repos/owner/name/compare/") {
             found(&world.compare)
         } else if path == "/repos/owner/name/actions/runs" {
             found(&world.runs)
+        } else if path.starts_with("/repos/owner/name/actions/runs/200/attempts/")
+            && path.ends_with("/jobs")
+        {
+            found(&world.jobs)
         } else if path == "/repos/owner/name/actions/runs/200/artifacts" {
             found(&world.artifacts)
-        } else if path == "/repos/owner/name/actions/artifacts/11/zip" {
-            Reply::redirect(format!("http://127.0.0.1:{port}/blob/11"))
-        } else if path == "/blob/11" {
+        } else if let Some(id) = zip {
+            Reply::redirect(format!("http://127.0.0.1:{port}/blob/{id}"))
+        } else if path.starts_with("/blob/") {
             world.blob.clone().map_or_else(Reply::missing, Reply::bytes)
         } else {
             Reply::missing()
+        };
+        Reply {
+            pause: world.pause,
+            ..reply
         }
     })?;
-    let host = Host::new(fake.address(), true, TOKEN.into());
+    let host = Host::new(fake.address(), true, TOKEN.into()).limited(limits);
     let place = Place {
         top: &repo.root,
         project: &repo.root.join("proj"),
@@ -674,6 +692,7 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
             "runs of the request head: 1".to_owned(),
             "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".to_owned(),
+            "jobs of run 200 attempt 1: 0".to_owned(),
             "archives of run 200: 3".to_owned(),
             "archive check attempt 1: read, 2 files, 1 records".to_owned(),
             "archive verify attempt 1: expired".to_owned(),
@@ -690,10 +709,10 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             format!("/repos/owner/name/commits/{pushed}/pulls"),
             format!("/repos/owner/name/compare/{before}...{head}"),
             "/repos/owner/name/actions/runs".to_owned(),
+            "/repos/owner/name/actions/runs/200/attempts/1/jobs".to_owned(),
             "/repos/owner/name/actions/runs/200/artifacts".to_owned(),
             "/repos/owner/name/actions/artifacts/11/zip".to_owned(),
             "/blob/11".to_owned(),
-            "/repos/owner/name/actions/runs".to_owned(),
         ]
     );
     Ok(())
@@ -745,6 +764,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
         format!("candidate: {head}"),
         "runs of the request head: 1".into(),
         "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
+        "jobs of run 200 attempt 1: 0".into(),
         "archives of run 200: 3".into(),
         "archive check attempt 1: read, 2 files, 1 records".into(),
         "archive verify attempt 1: expired".into(),
@@ -863,6 +883,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "compare of before and the request head: not read".into(),
             "runs of the request head: 1".into(),
             "run 200 attempt 1: completed success, requests listed 0, tree equal, tree in local store yes".into(),
+            "jobs of run 200 attempt 1: 0".into(),
             "archives of run 200: not read".into(),
             "jobs: not read".into(),
         ],
@@ -870,6 +891,12 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
 
     let mut world = whole.clone();
     world.blob = Some(b"not a zip".to_vec());
+    world.artifacts = Some(json!({"total_count": 2, "artifacts": [
+        {"id": 11, "name": "records-check-2", "expired": false,
+         "workflow_run": {"id": 200, "head_sha": head}},
+        {"id": 12, "name": "records-verify-1", "expired": true,
+         "workflow_run": {"id": 200, "head_sha": head}}
+    ]}));
     world.runs = Some(json!({"total_count": 1, "workflow_runs": [{
         "id": 200, "path": ".github/workflows/ci.yml", "head_sha": head,
         "event": "pull_request", "run_attempt": 2, "status": "in_progress",
@@ -890,13 +917,240 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
             "compare of before and the request head: status ahead, merge base is before: yes".into(),
             "runs of the request head: 1".into(),
             "run 200 attempt 2: in_progress none, requests listed absent, tree other, tree in local store no".into(),
-            "archives of run 200: 3".into(),
-            "archive check attempt 1: not a zip archive".into(),
-            "archive verify attempt 1: expired".into(),
+            "jobs of run 200 attempt 2: 0".into(),
+            "archives of run 200: 2".into(),
+            "archive check attempt 2: not a zip archive".into(),
+            "archive verify attempt 1: not read, other attempt".into(),
             "jobs: not read".into(),
         ],
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+fn run_entry(id: u64, path: &str, attempt: u32, head: &str, tree: &str) -> Value {
+    json!({
+        "id": id, "path": path, "head_sha": head, "event": "pull_request",
+        "run_attempt": attempt, "status": "completed", "conclusion": "success",
+        "head_branch": "task", "head_repository": {"id": 1, "full_name": REPO},
+        "repository": {"id": 1, "full_name": REPO},
+        "head_commit": {"id": head, "tree_id": tree}, "pull_requests": []
+    })
+}
+
+#[test]
+fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result<(), Box<dyn Error>>
+{
+    let repo = repo("stage-run-many")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let (head, before, tree, pushed) = (&repo.head, &repo.before, &repo.tree, &repo.pushed);
+    let mut world = whole_world(&repo)?;
+    world.runs = Some(json!({"total_count": 3, "workflow_runs": [
+        run_entry(150, ".github/workflows/ci.yml", 4, head, "HEAD"),
+        run_entry(300, ".github/workflows/other.yml", 1, head, tree),
+        run_entry(200, ".github/workflows/ci.yml", 30, head, tree)
+    ]}));
+    let owned = |id: u64, name: String, owner: u64| {
+        json!({"id": id, "name": name, "expired": false,
+               "workflow_run": {"id": owner, "head_sha": head}})
+    };
+    let mut artifacts = vec![
+        owned(1, "records-check-0".into(), 200),
+        owned(2, "records-lint-30".into(), 200),
+        owned(3, "records-check-31".into(), 999),
+    ];
+    let mut archives = vec![
+        "archives of run 200: 63".to_owned(),
+        "archive check attempt 31: not read, other run".to_owned(),
+    ];
+    for attempt in 1..=30_u64 {
+        for (part, id) in [("check", 100 + attempt), ("verify", 200 + attempt)] {
+            artifacts.push(owned(id, format!("records-{part}-{attempt}"), 200));
+            archives.push(if attempt == 30 {
+                format!("archive {part} attempt 30: read, 2 files, 1 records")
+            } else {
+                format!("archive {part} attempt {attempt}: not read, other attempt")
+            });
+        }
+    }
+    world.artifacts = Some(json!({"total_count": 63, "artifacts": artifacts}));
+    let (lines, targets) = reported(&repo, world, &push, Some(vec!["js-lint"]))?;
+    let mut want = vec![
+        "stage: base-push".to_owned(),
+        "pushed commits: 1, the first parent below them is before: yes".to_owned(),
+        format!("pushed tree: {tree}"),
+        "requests of the pushed commit: 1".to_owned(),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1"),
+        format!("candidate: {head}"),
+        "compare of before and the request head: status ahead, merge base is before: yes".to_owned(),
+        "runs of the request head: 2".to_owned(),
+        "run 150 attempt 4: completed success, requests listed 0, tree other, tree in local store no".to_owned(),
+        "run 200 attempt 30: completed success, requests listed 0, tree equal, tree in local store yes".to_owned(),
+        "jobs of run 200 attempt 30: 0".to_owned(),
+    ];
+    want.extend(archives);
+    want.extend([
+        "jobs: 1".to_owned(),
+        "job js-lint: run no-prior".to_owned(),
+        format!("gap {head} - runs.workflow_runs[].pull_requests"),
+    ]);
+    assert_eq!(lines, want);
+    assert_eq!(
+        targets,
+        vec![
+            format!("/repos/owner/name/commits/{pushed}/pulls"),
+            format!("/repos/owner/name/compare/{before}...{head}"),
+            "/repos/owner/name/actions/runs".to_owned(),
+            "/repos/owner/name/actions/runs/200/attempts/30/jobs".to_owned(),
+            "/repos/owner/name/actions/runs/200/artifacts".to_owned(),
+            "/repos/owner/name/actions/artifacts/130/zip".to_owned(),
+            "/blob/130".to_owned(),
+            "/repos/owner/name/actions/artifacts/230/zip".to_owned(),
+            "/blob/230".to_owned(),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Result<(), Box<dyn Error>>
+{
+    let repo = repo("stage-run-no-candidate")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let (head, before, tree, pushed) = (&repo.head, &repo.before, &repo.tree, &repo.pushed);
+    let start = vec![
+        "stage: base-push".to_owned(),
+        "pushed commits: 1, the first parent below them is before: yes".to_owned(),
+        format!("pushed tree: {tree}"),
+    ];
+    let mut world = whole_world(&repo)?;
+    world.pulls = Some(Value::Array(
+        (1..=100)
+            .map(|number| pull(number, head, true, BRANCH, before))
+            .collect(),
+    ));
+    let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
+    let mut want = start.clone();
+    want.push("requests of the pushed commit: 100, cut".to_owned());
+    want.extend((1..=100).map(|number| {
+        format!("request {number}: head {head}, merged yes, base branch asked, base {before}, head repository 1")
+    }));
+    want.push("jobs: 0".to_owned());
+    assert_eq!(lines, want);
+    assert_eq!(
+        targets,
+        vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
+    );
+
+    let side = |number: u64, head_repo: Value, base_repo: Value| {
+        json!({
+            "number": number, "merged_at": "2026-12-22T01:34:10Z",
+            "head": {"ref": "task", "sha": head, "repo": head_repo},
+            "base": {"ref": BRANCH, "sha": before, "repo": base_repo}
+        })
+    };
+    let mut world = whole_world(&repo)?;
+    world.pulls = Some(json!([
+        side(7, json!({"id": 2}), json!({"id": 1})),
+        side(8, Value::Null, json!({"id": 1})),
+        side(9, json!({}), json!({}))
+    ]));
+    let (lines, _) = reported(&repo, world, &push, Some(Vec::new()))?;
+    let mut want = start;
+    want.extend([
+        "requests of the pushed commit: 3".to_owned(),
+        format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 2"),
+        format!("request 8: head {head}, merged yes, base branch asked, base {before}, head repository none"),
+        format!("request 9: head {head}, merged yes, base branch asked, base {before}, head repository none"),
+        "candidate: none, 0 fit".to_owned(),
+        "jobs: 0".to_owned(),
+    ]);
+    assert_eq!(lines, want);
+    Ok(())
+}
+
+#[test]
+fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-limits")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let want = |word: &str| {
+        vec![
+            "stage: base-push".to_owned(),
+            "pushed commits: 1, the first parent below them is before: yes".to_owned(),
+            format!("pushed tree: {}", repo.tree),
+            "requests of the pushed commit: not read".to_owned(),
+            "jobs: 0".to_owned(),
+            format!("stage: refused, {word}"),
+        ]
+    };
+    let mut slow = whole_world(&repo)?;
+    slow.pause = Duration::from_secs(1);
+    slow.limits = Limits::new(Duration::from_millis(250), 10, 1024 * 1024);
+    let (lines, targets) = reported(&repo, slow, &push, Some(Vec::new()))?;
+    assert_eq!(lines, want("time-limit"));
+    assert_eq!(targets.len(), 1);
+    let mut large = whole_world(&repo)?;
+    large.limits = Limits::new(Duration::from_secs(60), 10, 64);
+    let (lines, targets) = reported(&repo, large, &push, Some(Vec::new()))?;
+    assert_eq!(lines, want("byte-limit"));
+    assert_eq!(targets.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-keep-full")?;
+    let root = repo.root.to_str().ok_or("scratch path")?;
+    let keep = repo.root.join("keep");
+    std::fs::create_dir_all(&keep)?;
+    std::fs::write(keep.join("old"), "x")?;
+    let keep_text = keep.to_str().ok_or("scratch path")?;
+    let calls = Cell::new(0);
+    let connect = || {
+        calls.set(calls.get() + 1);
+        Err::<Host, String>("no host".into())
+    };
+    let vars = push_vars(&repo.pushed);
+    let file = ends(&repo.before, &repo.pushed);
+    let get = |name: &str| vars.get(name).cloned();
+    let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
+    let words = [
+        "--root",
+        root,
+        "--base",
+        &repo.before,
+        "--base-branch",
+        BRANCH,
+        "--keep",
+        keep_text,
+    ];
+    let refused = (
+        vec![
+            "stage: refused, the keep folder is not empty".to_owned(),
+            "parts: check run, verify run".to_owned(),
+        ],
+        0,
+    );
+    assert_eq!(run(&words, &get, &read, &connect), refused);
+    let not_a_folder = repo.root.join("proj/a.txt");
+    let not_a_folder = not_a_folder.to_str().ok_or("scratch path")?;
+    let mut file_words = words;
+    file_words[7] = not_a_folder;
+    assert_eq!(run(&file_words, &get, &read, &connect), refused);
+    assert_eq!(calls.get(), 0);
+    std::fs::remove_file(keep.join("old"))?;
+    assert_eq!(
+        run(&words, &get, &read, &connect),
+        (
+            vec![
+                "stage: refused, no host connection".to_owned(),
+                "parts: check run, verify run".to_owned()
+            ],
+            0
+        )
+    );
+    assert_eq!(calls.get(), 1);
     Ok(())
 }
 
