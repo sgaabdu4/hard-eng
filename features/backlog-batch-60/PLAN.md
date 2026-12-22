@@ -153,11 +153,29 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: On `70e37d0d0`, the head before this record: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0; the commit order check printed `order: None`. With `CI=true`, the five changed test files gave 183 passed. The red commit gives 15 failed and 140 passed in its four test files: the changed rows only.
+Probe: the real `challenge` command, and the functions that the push hook and `ship` call, in a fixture project; `4f1898b46` against `70e37d0d0`, 1,232 cells each. It has the columns command and "another agent can run". A state is a place, a record and the commands that ran before.
+
+| Reader | Cells | Changed | What changed |
+| --- | --- | --- | --- |
+| plain | 308 | 105 | in 104, "open" became the record; one is the case below |
+| `--local` | 308 | 18 | each has a plain read before it, which used the record up on the base; counted over `--local` runs alone, 0 |
+| push gate | 308 | 2 | see below |
+| ship stage | 308 | 2 | see below |
+
+With no plain read before, 0 of 528 `--local`, push and ship cells change. The two push cells, the two ship cells and that one plain cell are one case: a same-model review with findings, a plain read, then one `--local` run. On the base the plain read used the record up, so that `--local` run started a new review, which was clean here. Now it shows the findings, and a second `--local` run starts the new review. So the head is the stricter one there.
+On the head, no state gives different answers of the plain command and the gates (0 of 308), and no plain, push or ship read changes a record that existed (18 on the base).
+Callers: the other test files that reach `finished`, `shown`, `host_review`, `save`, `carried`, `checked_review` and `shipping_note`, and the files that read the agent cases, pass. Those that read the printed label ran again after the join exception. The ten tests that gave errors in a scratch clone with no submodules pass here.
+Joins: in a probe, a plan-only commit after a join with a conflict or with an edit carries no review, for the same agent and for another agent. A branch that merged its base carries it, and there the sentence prints.
+Reader: two passes by new Claude Opus sessions. The first found that the text did not say that a rebase needs a new review; the sentence now says it. The second got no facts and answered six of six cases right. It noted that a configuration file is neither "docs" nor "code" in the sentence; the words are those of the ruling, so they stay.
+Agent run: one Claude run of the case `same-model-result` answered the four questions right. No other model could grade it, because that family had no usage.
+Size: `.hooks/challenge.py` 997 to 993 lines, `.hooks/challenge_host.py` 616 to 609, `.hooks/challenge_label.py` 155 to 162.
+Cost: the regex compiles and the modules loaded are equal to the base for `challenge` (69 and 115), `challenge_host` (168 and 170), `challenge_label` (0 and 57) and `push_text` (10 and 85), each in a new process.
+Not checked: a real push, a real `ship` run, the hook times and the whole test suite.
 E2E: N/A — no user journey; the closed table runs through the functions that the command, the push hook and `ship` call.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: Pending — the escaped bug has a red test first; no new rule text and no new check.
+Retro: The escaped bug → `tests/test_challenge_one_answer.py::test_each_reader_gives_the_answer_of_the_table`, red before the fix; no new rule text and no new check. Two old tests held the fault as correct → None — rulings 1 and 2 decide them. The first rest run refused the plan with no `Regression:` row → None — the check named the row, and it is added. The first wide probe of `develop` read hook files that changed during the run → None — a probe outside the repository; it ran again from a clean copy.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
