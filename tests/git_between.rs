@@ -254,14 +254,22 @@ fn the_names_start_at_the_top_of_the_repository_whatever_a_setting_says()
     let top = scratch("between-top")?;
     let mut commits = Commits::new(&top, "sha1")?;
     commits.add(&[], &[(PLAIN, b"old", b"a\nb\nc\n")]);
-    let files: [File; 2] = [(PLAIN, b"new", b"a\nb\nc\n"), (PLAIN, b"app/in", b"1\n")];
+    let files: [File; 3] = [
+        (MODULE, b"module", MODULE_1),
+        (PLAIN, b"new", b"a\nb\nc\n"),
+        (PLAIN, b"app/in", b"1\n"),
+    ];
     commits.add(&[], &files);
     let ids = commits.ids()?;
     let app = top.join("app");
     std::fs::create_dir(&app)?;
-    for setting in ["diff.relative", "diff.renames"] {
+    for (setting, value) in [
+        ("diff.relative", "true"),
+        ("diff.renames", "true"),
+        ("diff.ignoreSubmodules", "all"),
+    ] {
         let set = hard_eng::work::tool_command(Path::new("git"), &top)
-            .args(["config", setting, "true"])
+            .args(["config", setting, value])
             .status()?;
         assert!(set.success());
     }
@@ -271,6 +279,7 @@ fn the_names_start_at_the_top_of_the_repository_whatever_a_setting_says()
         found,
         BTreeMap::from([
             ("app/in".to_string(), lines(&[(1, "1")])),
+            ("module".to_string(), Between::Unknown),
             ("new".to_string(), new),
             ("old".to_string(), Between::Deleted),
         ])
