@@ -48,7 +48,10 @@ TWO, THREE = ["<part A>", "<part B>"], ["<part A>", "<part B>", "<part C>"]
 SECTION_STEP = (
     "A ux_reference section that is `N/A` must first become the full section: "
     "see Record in .agents/skills/he-plan/references/ux.md. "
-    "Then write their answer in the ux_reference section of the plan: "
+    "If the branch changes a Ready or Complete plan, write in that plan and not in a Draft plan. "
+)
+ANSWER_STEP = (
+    f"{SECTION_STEP}Then write their answer in the ux_reference section of the plan: "
 )
 YES_STEP = (
     "In a web library, move each name that draws nothing on the screen to a `.ts` file. "
@@ -56,19 +59,25 @@ YES_STEP = (
     "Write in the plan which part you want. "
     "When a person can answer, show them a picture of the part. "
     "Ask the question in the form below, word for word. "
-    f"{SECTION_STEP}"
+    f"{ANSWER_STEP}"
     f"{yes_line(['<part>'], part_question(['<part>']))} "
     f"One question can ask for several parts: {yes_line(TWO, part_question(TWO))} "
-    f"For three parts, ask: `{part_question(THREE)}`"
+    f"Three or more parts go in one line in the same way: {yes_line(THREE, part_question(THREE))}"
 )
 ENTRY_STEP = (
-    "Add one for each file to the `Controls:` line of the plan, with `; ` between two entries: "
-    "<control> — new `<file>` — mockup ![<name>](<image in the repository>)"
+    f"{SECTION_STEP}"
+    "Add one entry for each file to the `Controls:` line of the plan, with `; ` between two entries. "
+    "If the line is `Controls: None — <reason>`, the first entry replaces `None — <reason>`. "
+    "Commit each image in a folder that Git does not ignore. "
+    "Open each image: `python3 .hooks/hard-eng.py look <image in the repository>`. "
+    "Write each path from the repository root. "
+    "No path holds a space, and no image path holds a `)`. "
+    "The form of an entry: <control> — new `<file>` — mockup ![<name>](<image in the repository>)"
 )
 FOLDER_STEP = (
     "Remove the entry, or show the person the folder and the parts in it. "
     "Ask the question in the form below, word for word. "
-    f"{SECTION_STEP}"
+    f"{ANSWER_STEP}"
     f"{yes_line(['<entry>'], folder_question(['<entry>']))}"
 )
 YES_FORM = re.compile(
