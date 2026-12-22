@@ -695,7 +695,8 @@ def _run_one_target(
         return None
     except UnnamedTest as error:
         assert item.on_missing is not None
-        why = str(error) if item.quick else run_recap.WHY[run_recap.NOT_RUN]
+        broken = error.ended.state == run_recap.ERROR and not item.quick
+        why = run_recap.WHY[run_recap.NOT_RUN] if broken else str(error)
         item.on_missing(f"on the pre-fix tree: {why}")
         return None
 
@@ -726,6 +727,7 @@ def _replay_named(
         cwd,
         partial(run_proof, cmd, cwd, env, timeout, report, item.group.get("language")),
         quick=item.quick,
+        head=False,
     )
     return judge_named(
         ended,

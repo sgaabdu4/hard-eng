@@ -352,12 +352,15 @@ def _head_node(
     raise UnnamedTest(ended)
 
 
-def _head_end(ended: Ended, *, quick: bool) -> str:
-    """The end at the head that proves a wrong row, or nothing; the full check also refuses an error of the test itself, and only owes a file that does not load."""
-    if ended.expected:
-        return run_recap.EXPECTED
-    own_error = ended.state == run_recap.ERROR and ended.node is not None
-    return run_recap.ERROR if own_error and not quick else ""
+def _head_end(ended: Ended, *, quick: bool) -> tuple[str, str] | None:
+    """The end at the head that proves a wrong row, or nothing; the full check also refuses an error of the test itself, and only owes a result with no full name."""
+    if ended.expected and (quick or ended.node is not None):
+        return run_recap.HEAD_ENDS[run_recap.EXPECTED]
+    if ended.state != run_recap.ERROR or ended.node is None or quick:
+        return None
+    if ended.clash:
+        return run_recap.clash_end(*ended.clash)
+    return run_recap.HEAD_ENDS[run_recap.ERROR]
 
 
 def _head_target(
@@ -372,7 +375,7 @@ def _head_target(
     name = f"`{cand.path}::{cand.node}`"
     if swift_lock(group, cand.files):
         return _refused(tally, cand, run_recap.SWIFT_LOCK)
-    end = run_recap.FAILED
+    end = run_recap.HEAD_ENDS[run_recap.FAILED]
     try:
         with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
             scratch = Path(directory)
@@ -383,9 +386,10 @@ def _head_target(
     except OSError as error:
         raise NoResult(f"(no exit code): {error}", started=False) from error
     except UnnamedTest as error:
-        end, node = _head_end(error.ended, quick=tally.quick), None
-        if not end:
+        refused = _head_end(error.ended, quick=tally.quick)
+        if refused is None:
             raise
+        end, node = refused, None
     if node is None and tally.building:
         tally.owe(run_recap.head_refusal("the test", end), cand)
         return None
@@ -475,12 +479,11 @@ def _ci_target(
     except NeedsXcode:
         tally.owe(f"its tests gate {key} needs Xcode on macOS", cand)
     except UnnamedTest as error:
-        state = error.ended.state
+        state, why = error.ended.state, str(error)
         if state == run_recap.ERROR and not tally.quick:
             state = run_recap.NOT_RUN
-        tally.owe(
-            f"its tests gate {key} at the head: {run_recap.WHY[state]}", cand, state
-        )
+            why = run_recap.WHY[state]
+        tally.owe(f"its tests gate {key} at the head: {why}", cand, state)
     except NoResult as error:
         state = run_recap.NOT_RUN if error.started else ""
         reason = f"its tests gate {key} gave no result at the head {error}"
