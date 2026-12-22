@@ -1944,7 +1944,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 12] = [
+const LINK_ROWS: [(&str, &[&str], bool); 15] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2002,6 +2002,23 @@ const LINK_ROWS: [(&str, &[&str], bool); 12] = [
         "text after the address that is not a parameter",
         &["<https://example.invalid/2> x; rel=\"next\""],
         false,
+    ),
+    (
+        "an anchor before rel",
+        &["<https://example.invalid/2>; anchor=\"https://example.invalid/other\"; rel=\"next\""],
+        false,
+    ),
+    (
+        "an anchor after rel",
+        &["<https://example.invalid/2>; rel=\"next\"; anchor=\"/other\""],
+        false,
+    ),
+    (
+        "an anchored link, then a next link with no anchor",
+        &[
+            "<https://example.invalid/1>; anchor=\"/other\"; rel=\"next\", <https://example.invalid/2>; rel=\"next\"",
+        ],
+        true,
     ),
     (
         "a bare next before a second link",
