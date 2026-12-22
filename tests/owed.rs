@@ -1220,8 +1220,8 @@ fn extend(repo: &ws::Repo, target: &str) -> Fine {
 }
 
 const FILE: &str = "Use a regular project file with no links in its path.";
-const EXTENDS: &str = "Set extends to a single path.";
-const GIT_FOLDER: &str = "Move the settings file out of the .git folder.";
+const EXTENDS: &str = "Set extends to a single relative path.";
+const GIT_FOLDER: &str = "Name a settings file outside .git.";
 const SOURCE: &str = "Add a test file to the package of the changed source file.";
 const RELATIVE: &str = "Name the settings file by a relative path.";
 
@@ -2376,6 +2376,48 @@ fn the_type_job_refuses_a_linked_and_an_unreadable_settings_file() -> Fine {
     );
     let why = settings("closed.json").err().unwrap_or_default();
     assert!(why.starts_with("closed.json cannot be read: "), "{why}");
+    Ok(())
+}
+
+#[test]
+fn a_refused_base_is_told_on_one_line_with_a_step_that_fits_its_cause() -> Fine {
+    let root = scratch::scratch("lookup-refusal-words")?;
+    fs::write(root.join(".git"), "gitdir: ../elsewhere\n")?;
+    for (base, why) in [
+        (
+            r"./a\nb\r\u001bc.json",
+            format!(
+                "own.json extends ./a b  c.json: cannot resolve settings base ./a b  c.json: no such file. {FILE}"
+            ),
+        ),
+        (
+            "./",
+            format!(
+                "own.json extends ./: cannot resolve settings base ./: the project root is not a regular project file. {FILE}"
+            ),
+        ),
+        (
+            "./.git",
+            format!("the key does not read .git, because it is or lies in .git. {GIT_FOLDER}"),
+        ),
+    ] {
+        fs::write(root.join("own.json"), format!(r#"{{"extends":"{base}"}}"#))?;
+        assert_eq!(hard_eng::tsc::settings(&root, "own.json"), Err(why));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_git_folder_in_any_letter_case_has_one_answer_in_the_walk() -> Fine {
+    let step = "Move the nested repository outside the project.";
+    for folder in [".GIT", "packages/.Git", "node_modules/extra/.git"] {
+        let repo = ws::ready("owed-git-letter-case")?;
+        fs::create_dir_all(repo.root.join(folder))?;
+        repo.append("packages/shared/src/money.ts", EDIT)?;
+        let line = last(&repo.run("verify")?, 0, false);
+        assert!(line.contains("Digest refused ("), "{folder}: {line}");
+        assert!(line.ends_with(step), "{folder}: {line}");
+    }
     Ok(())
 }
 
