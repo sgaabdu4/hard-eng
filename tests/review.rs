@@ -200,6 +200,10 @@ fn a_reader_gets_each_part_of_a_reply_and_a_decline() -> Result<(), Box<dyn Erro
     let decline: Decline = serde_json::from_str(r#"{"point":4,"reason":"why"}"#)?;
     assert_eq!((decline.point().get(), decline.reason()), (4, "why"));
     assert_eq!(
+        Decline::from_json(r#"{"point":4,"reason":"why"}"#)?,
+        decline
+    );
+    assert_eq!(
         serde_json::to_string(&decline)?,
         r#"{"point":4,"reason":"why"}"#
     );
@@ -228,7 +232,9 @@ fn form_faults() -> Vec<String> {
         (r#""claim":"c""#, r#""claim":"c","score":1"#),
         (r#""claim":"c""#, r#""claim":"c","claim":"d""#),
         (r#""line":7"#, r#""row":7"#),
+        (r#""claim":"c","#, ""),
         (r#""trigger":"t","#, ""),
+        (r#","remedy":"r""#, ""),
         (r#""kind":"must_fix","#, ""),
         (r#""file":"src/a.rs","#, ""),
         (r#""line":7"#, r#""line":0"#),
@@ -455,7 +461,7 @@ fn a_reply_reads_the_same_through_each_door() {
         );
         rows += 1;
     }
-    assert_eq!(rows, 11 + 8 + 5 + 172);
+    assert_eq!(rows, 13 + 8 + 5 + 172);
 }
 
 #[test]
@@ -479,6 +485,7 @@ fn each_text_follows_its_rule_when_a_program_builds_the_value() {
             ("trigger", built("c", value, "r")),
             ("remedy", built("c", "t", value)),
             ("reason", Decline::new(number(1), value.into()).map(|_| ())),
+            ("reason", Decline::from_json(&json).map(|_| ())),
         ] {
             let wanted = if good {
                 Ok(())
@@ -588,6 +595,8 @@ fn a_bad_file_name_is_told_after_a_missing_round_and_before_a_later_state() {
     let bad = Err(Fault::BadPath);
     assert_eq!(decided(&[], files.clone()), Err(Fault::NoRound));
     assert_eq!(decided(&[read(&[])], files), bad);
+    let around = touched(&["a.rs", "b//b.rs", "c.rs"]);
+    assert_eq!(decided(&[read(&[])], around), bad);
 }
 
 #[test]
@@ -691,6 +700,20 @@ fn each_fault_prints_one_plain_sentence_that_repeats_no_input() {
         rows += 1;
     }
     assert_eq!(rows, 12);
+}
+
+#[test]
+fn a_later_state_of_the_middle_file_is_refused_in_the_first_round() {
+    let repaired = FileState::Changed(Changed {
+        branch: lines(&[1]),
+        repair: lines(&[1]),
+    });
+    for middle in [repaired, FileState::Left] {
+        let mut files = touched(&["a.rs", "c.rs"]);
+        files.insert("b.rs".into(), middle);
+        let refused = Err(Fault::LaterStateInFirstRound);
+        assert_eq!(decided(&[read(&[])], files), refused);
+    }
 }
 
 #[test]
@@ -1151,11 +1174,15 @@ fn a_must_fix_counts_for_the_repeated_file_in_every_file_that_it_lists() {
     let only = must("a.rs", 3, "a");
     let others = [place("c.rs", 1), place("d.rs", 1), place("a.rs", 0)];
     let last = || finding(Kind::MustFix, place("b.rs", 3), &others, "3");
+    let around = [place("c.rs", 1), place("a.rs", 0), place("d.rs", 1)];
+    let middle = || finding(Kind::MustFix, place("b.rs", 3), &around, "4");
     for rounds in [
         [read(&[both("1")]), read(std::slice::from_ref(&only))],
         [read(std::slice::from_ref(&only)), read(&[both("2")])],
         [read(&[last()]), read(std::slice::from_ref(&only))],
-        [read(&[only]), read(&[last()])],
+        [read(std::slice::from_ref(&only)), read(&[last()])],
+        [read(&[middle()]), read(std::slice::from_ref(&only))],
+        [read(&[only]), read(&[middle()])],
     ] {
         assert_eq!(step(&rounds), approach(&["a.rs"]));
     }
@@ -1176,7 +1203,7 @@ fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place()
         must("a.rs", 30, "c"),
         must("b.rs", 10, "c"),
         must("not-in-the-change.rs", 10, "c"),
-        must("a.rs", 0, "c"),
+        finding(Kind::MustFix, place("a.rs", 0), &[place("a.rs", 12)], "c"),
     ];
     let mut history = vec![read(&[must("a.rs", 11, "older")]), read(&newest)];
     let expected = Origins {
@@ -1187,6 +1214,11 @@ fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place()
     };
     assert_eq!(origins(&history, &[12, 20]), Ok(expected));
     history.push(decline(3, "why"));
+    assert_eq!(origins(&history, &[12, 20]), Ok(expected));
+    for point in [2, 4, 5, 6, 7, 8] {
+        history.push(decline(point, "why"));
+    }
+    assert_eq!(step(&history), Ok(Step::Clean));
     assert_eq!(origins(&history, &[12, 20]), Ok(expected));
 }
 
@@ -1287,6 +1319,26 @@ fn a_must_fix_with_no_line_has_no_place_in_every_state_of_its_file() {
         let decision = decided(&rounds, files.collect());
         let origins = decision.map(|decision| decision.origins);
         assert_eq!(origins, Ok(NO_PLACE), "{state:?}");
+    }
+}
+
+#[test]
+fn a_new_point_never_gets_the_number_of_a_higher_point_that_closed() {
+    let new = |claim| must("a.rs", 3, claim);
+    let mut rounds = vec![
+        read(&[new("1"), new("2"), new("3")]),
+        read(&[named(1, new("1"))]),
+        read(&[named(1, new("1")), new("4")]),
+    ];
+    let points = judge(&rounds).map(|decision| decision.points);
+    let numbers = points.map(|points| {
+        let numbers = points.iter().map(|point| point.number.get());
+        numbers.collect::<Vec<_>>()
+    });
+    assert_eq!(numbers, Ok(vec![1, 4]));
+    for closed in [2, 3] {
+        rounds[2] = read(&[named(closed, new("again"))]);
+        assert_eq!(judge(&rounds), Err(Fault::ClosedPoint(number(closed))));
     }
 }
 
@@ -2054,8 +2106,24 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             assert!(said.starts_with(fault), "{row}: {said}");
         }
     }
-    for text in [r#"["",[]]"#, r#"{"entries":[]}"#, r#"{"digest":""}"#] {
+    let empty = sealed(&[]);
+    let empty_list = format!(r#"["{}",[]]"#, sha256_hex(b"[]"));
+    let round = sealed(&[stored_round(&[])]);
+    let no_findings = round.replace(r#","findings":[]"#, "");
+    assert_ne!(no_findings, round);
+    for good in [&empty, &round] {
+        assert!(said(History::from_json(good)).starts_with("read as"));
+    }
+    for text in [
+        &empty_list,
+        &no_findings,
+        r#"{"entries":[]}"#,
+        r#"{"digest":""}"#,
+    ] {
         assert_eq!(History::from_json(text), Err(Fault::BadShape), "{text}");
+        for said in heard_by_serde::<History>(text) {
+            assert!(said.starts_with(SHAPE_FAULT), "{text}: {said}");
+        }
     }
     Ok(())
 }
