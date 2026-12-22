@@ -485,7 +485,7 @@ def _pending_judge_problems(
         from update_runner import UPDATE_BRANCH
 
         return [
-            f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; set any edits aside with `git stash`, run `git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`, so the update commit's own Hard Eng runs; it rebuilds the update when the base moved, records them into the update commit and replaces the branch"
+            f"HE-DEBT-SHRINK-ONLY: the waiting {DEBT_FILE} records no old finding of {', '.join(changed)}, which this update changed; if you have edits that are not committed, set them aside with `git stash`; run `git fetch origin +{UPDATE_BRANCH}:refs/remotes/origin/{UPDATE_BRANCH}`, then `git switch --detach origin/{UPDATE_BRANCH}`, then `python3 .hooks/hard-eng.py update-pr`, so the update commit's own Hard Eng runs; it rebuilds the update when the base moved, records those findings into the update commit and replaces the branch; then go back with `git switch -`, and if you set edits aside, put them back with `git stash pop`"
         ]
     if kind != "env":
         return []

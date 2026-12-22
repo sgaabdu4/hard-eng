@@ -1,3 +1,5 @@
+import os
+import shlex
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -6,6 +8,18 @@ MERGED_SKILL = ".agents/skills/trello-coordinator/"
 SHOWN_LINES = 40
 CONFLICT_HEADING = "has local edits on the same lines as this update."
 SETUP_STOPPED = "Setup stopped: "
+WHOSE_EDITS = "A person or an agent made these edits, or a Git hook of the project or a stopped update left them."
+
+
+def edits_back(checkout: Path, holder: Path) -> str:
+    """The step after a stash: a new branch at the commit of the edits takes them with no conflict, and with the hooks off no hook writes them again. `holder` is the update checkout, or `checkout` is a submodule in it."""
+    git = f"git -C {shlex.quote(str(holder))} -c core.hooksPath={os.devnull}"
+    if checkout == holder:
+        back = f"put the edits back on a new branch of their own with `{git} stash branch <branch>`"
+    else:
+        pop = f"git -C {shlex.quote(str(checkout))} stash pop"
+        back = f"move {holder} to a new branch and put the edits back with `{git} switch -c <branch> && {pop}`"
+    return f"{back}, then rerun `python3 .hooks/hard-eng.py update`, which leaves that checkout alone. {WHOSE_EDITS}"
 
 
 def differs(root: Path, name: str) -> ValueError:
