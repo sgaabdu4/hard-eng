@@ -41,6 +41,7 @@ from regression_swift import (
 from reports import junit_root
 from run_recap import (
     ERROR,
+    EXPECTED,
     FAILED,
     NOT_RUN,
     PASSED,
@@ -55,22 +56,26 @@ from test_boundaries import DART_GROUPS, JS_GROUPS
 
 Selection = tuple[Path, Group, Gate, str]
 PYTEST_LOAD_ERROR = "collection failure"
+PYTEST_EXPECTED = "pytest.xfail"
+XCODE_EXPECTED = "Expected Failure"
 BUN_LOAD_ERROR = "# Unhandled error between tests"
 BUN_FILE_CASES = {"(unhandled error)", "(unnamed)"}
 
 
 class Ended(NamedTuple):
-    """What the runner's own report says of one named test; `node` is None when the report does not name it."""
+    """What the runner's own report says of one named test; `node` is None when the report does not name it, and `expected` is true for an expected failure."""
 
     state: str
     node: str | None = None
+    expected: bool = False
 
 
 class UnnamedTest(Exception):
     """The run of one test ended with a result that proves nothing."""
 
     def __init__(self, ended: Ended) -> None:
-        super().__init__(WHY[ended.state])
+        unnamed = ended.expected and ended.state == NOT_RUN
+        super().__init__(WHY[EXPECTED if unnamed else ended.state])
         self.ended = ended
 
 
@@ -576,7 +581,7 @@ def _xcode_results(
     )
     return [
         result
-        for result in ("Failed", "Passed", "Skipped")
+        for result in ("Failed", "Passed", "Skipped", XCODE_EXPECTED)
         if _xcode_node_matches(nodes, target, cls, leaf, result)
     ]
 
@@ -722,6 +727,8 @@ def named_result(
         return Ended(state, node if state in {PASSED, FAILED, SKIPPED} else None)
     if lang == "swift" and "xcodebuild" in " ".join(gate["command"]):
         found = _xcode_results(selected, rel, path, None)
+        if XCODE_EXPECTED in found and "Failed" not in found:
+            return Ended(NOT_RUN, node, expected=True)
         return Ended(found[0].lower(), node) if found else Ended(NOT_RUN)
     try:
         xml_root = junit_root(report)
@@ -748,7 +755,12 @@ def _junit_result(
     marks = {mark.tag for case in cases for mark in case}
     for tag, state in (("failure", FAILED), ("error", ERROR), ("skipped", SKIPPED)):
         if tag in marks:
-            return Ended(state, named)
+            expected = state == SKIPPED and any(
+                mark.get("type") == PYTEST_EXPECTED
+                for case in cases
+                for mark in case.iter("skipped")
+            )
+            return Ended(state, named, expected)
     return Ended(PASSED, named)
 
 
