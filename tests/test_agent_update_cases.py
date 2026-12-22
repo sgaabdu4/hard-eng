@@ -6,7 +6,8 @@ import pytest
 from agent_checks import CASES, Run, fixture
 from agent_update_cases import CONTROLS, KEYS, STRAY_COMMITS, judge_update_texts
 from judge_cache import Ungraded
-from update_notices import KEEP_ORIGIN, LEFT_OVER, OTHER_CODE
+from update_checkout import KEEP_ORIGIN, LEFT_OVER
+from update_notices import OTHER_CODE
 
 
 def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(

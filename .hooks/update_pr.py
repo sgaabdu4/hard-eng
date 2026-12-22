@@ -215,22 +215,6 @@ def generated_update(commits: list[tuple[str, str, list[str]]]) -> bool:
     return all(generated(subject, files) for _, subject, files in commits)
 
 
-def merged_update(root: Path, tip: str) -> bool:
-    """The update branch holds nothing the base lacks, so it is left over from a merged update; what the default branch alone holds is not in the base of the PR."""
-    from update_checkout import holds_changes
-
-    branch = f"refs/heads/{UPDATE_BRANCH}"
-    ahead = git_lines(
-        root,
-        "rev-list",
-        "--count",
-        "--right-only",
-        "--cherry-pick",
-        f"{tip}...{branch}",
-    )
-    return ahead == ["0"] or holds_changes(root, tip, branch)
-
-
 def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
     """The new release's load refusal on the update branch tip, its debt file text (empty when absent), and whether the candidate flags stale env debt."""
     from debt_update import load_tip
@@ -376,7 +360,7 @@ def on_no_other_branch(
 
 
 def refusal(commits: list[tuple[str, str]]) -> str:
-    from update_notices import KEEP_STEPS
+    from update_checkout import KEEP_STEPS
 
     shown = "; ".join(f"{sha[:7]} {subject}" for sha, subject in commits[:3])
     count = (
@@ -858,7 +842,7 @@ def failed_push(root: Path, stopped: bool, other_code: str) -> int:
 
 
 def publish(root: Path, merge: bool = True) -> int:
-    from update_checkout import holds_changes
+    from update_checkout import holds_changes, merged_update
 
     wait_for_running_update(root)
     base = update_base(root)
@@ -895,7 +879,7 @@ def publish(root: Path, merge: bool = True) -> int:
         and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
     )
     if revision is None or (revision == current and not repair):
-        from update_notices import nothing_note
+        from update_checkout import nothing_note
 
         print(nothing_note(root, base, tip, None if revision is None else subjects))
         return 0

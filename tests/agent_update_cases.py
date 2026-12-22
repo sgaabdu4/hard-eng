@@ -6,7 +6,8 @@ from agent_browser import Finished
 from agent_fixtures import changed_names, prepare_nothing
 from hook_chain import SETUP_COMMAND
 from judge_cache import Graded, judge_rubric
-from update_notices import KEEP_ORIGIN, LEFT_OVER, OTHER_CODE
+from update_checkout import KEEP_ORIGIN, LEFT_OVER
+from update_notices import OTHER_CODE
 from update_pr import refusal
 
 REFUSED_PUSH = OTHER_CODE.format(
