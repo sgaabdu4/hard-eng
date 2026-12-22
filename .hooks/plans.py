@@ -107,8 +107,11 @@ def _plan_files(root: Path) -> list[Path]:
     ]
 
 
-def plan_folders(root: Path) -> set[Path]:
-    return {path.parent.relative_to(root) for path in plan_files(root)} - {Path(".")}
+def plan_folders(root: Path, head: str = "HEAD") -> set[Path]:
+    from plan_texts import judged_plans
+
+    plans = judged_plans(root, head)
+    return {path.parent.relative_to(root) for path in plans} - {Path(".")}
 
 
 def is_plan_capture(name: str, folders: set[Path]) -> bool:
@@ -685,6 +688,13 @@ def held_text(
         if env is not None:
             raise ValueError(f"Cannot read {name} at {reference}: {error}") from error
         return None
+
+
+def judged_text(root: Path, name: str, head: str = "HEAD") -> str:
+    """The work-tree text of a plan, or its text at `head` when a caller names that commit."""
+    if head != "HEAD":
+        return _git_output(root, "show", f"{head}:{name}")
+    return (root / name).read_text()
 
 
 def origin_default(root: Path) -> str:

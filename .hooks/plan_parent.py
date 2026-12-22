@@ -20,8 +20,10 @@ def header(path: Path) -> str:
     return plan_text(path).split("\n## ", 1)[0]
 
 
-def parent_name(path: Path) -> str | None:
-    found = PARENT_LINE.findall(header(path))
+def parent_name(path: Path, text: str | None = None) -> str | None:
+    """The plan's `Parent:` path, read from `text` when a caller judges another commit's plan."""
+    above = header(path) if text is None else text.split("\n## ", 1)[0]
+    found = PARENT_LINE.findall(above)
     if len(found) > 1:
         raise ValueError("plan needs one 'Parent:' line at most")
     if found and not found[0]:
@@ -29,14 +31,14 @@ def parent_name(path: Path) -> str | None:
     return found[0] if found else None
 
 
-def find_plan(root: Path, name: str) -> Path | None:
-    from plans import plan_files
+def find_plan(root: Path, name: str, head: str = "HEAD") -> Path | None:
+    from plan_texts import judged_plans
 
     wanted = PurePosixPath(name).as_posix().lower()
     return next(
         (
             path
-            for path in plan_files(root)
+            for path in judged_plans(root, head)
             if path.relative_to(root).as_posix().lower() == wanted
         ),
         None,
@@ -102,13 +104,15 @@ def stage_faults(root: Path, path: Path, error: ValueError) -> ValueError:
     return PlanFaults([f"{name}: {entry}" for entry in entries])
 
 
-def history_jobs(root: Path, point: str | None) -> list[Callable[[], object]]:
+def history_jobs(
+    root: Path, point: str | None, head: str = "HEAD"
+) -> list[Callable[[], object]]:
     from plan_hotfix import hotfix_problem
     from plan_order import order_problem
 
     return [
-        lambda: order_problem(root, point),
-        lambda: hotfix_problem(root, point),
+        lambda: order_problem(root, point, head),
+        lambda: hotfix_problem(root, point, head),
     ]
 
 

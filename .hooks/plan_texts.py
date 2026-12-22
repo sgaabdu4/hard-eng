@@ -4,7 +4,48 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from gate_config import changed_files
 from plans import is_plan_path
+from project_files import keep
+
+
+def judged_plans(root: Path, head: str = "HEAD") -> list[Path]:
+    """The plans that a check judges: the checkout's, or those that `head` holds when a caller names it."""
+    if head == "HEAD":
+        from plans import plan_files
+
+        return plan_files(root)
+    return list(
+        keep(
+            "listings",
+            ("judged_plans", str(root), head),
+            lambda: _held_plans(root, head),
+        )
+    )
+
+
+def _held_plans(root: Path, head: str) -> list[Path]:
+    listed = subprocess.check_output(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", head], cwd=root, text=True
+    )
+    entries = (entry.split("\t", 1) for entry in listed.split("\0") if entry)
+    return sorted(
+        root / name
+        for meta, name in entries
+        if meta.startswith("100") and is_plan_path(Path(name))
+    )
+
+
+def judged_changed(root: Path, point: str, head: str = "HEAD") -> set[str] | None:
+    """The files a check judges as changed since `point`: against the checkout, or `head` when a caller names it."""
+    if head == "HEAD":
+        return changed_files(root, point)
+    listed = subprocess.check_output(
+        ["git", "diff", "--name-only", "--no-renames", "-z", point, head, "--"],
+        cwd=root,
+        text=True,
+    )
+    return set(listed.split("\0")) - {""}
 
 
 def batch_git_texts(root: Path, specs: Sequence[str]) -> dict[str, str]:
