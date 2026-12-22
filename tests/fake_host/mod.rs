@@ -17,6 +17,7 @@ pub struct Reply {
     pub body: Vec<u8>,
     pub link: Option<String>,
     pub pause: Duration,
+    pub stall: Duration,
     pub short: bool,
 }
 
@@ -28,6 +29,7 @@ impl Reply {
             body: value.to_string().into_bytes(),
             link: None,
             pause: Duration::ZERO,
+            stall: Duration::ZERO,
             short: false,
         }
     }
@@ -39,6 +41,7 @@ impl Reply {
             body,
             link: None,
             pause: Duration::ZERO,
+            stall: Duration::ZERO,
             short: false,
         }
     }
@@ -50,6 +53,7 @@ impl Reply {
             body: Vec::new(),
             link: None,
             pause: Duration::ZERO,
+            stall: Duration::ZERO,
             short: false,
         }
     }
@@ -61,6 +65,7 @@ impl Reply {
             body: b"{}".to_vec(),
             link: None,
             pause: Duration::ZERO,
+            stall: Duration::ZERO,
             short: false,
         }
     }
@@ -172,5 +177,7 @@ fn answer(
     }
     head.push_str("\r\n");
     let _ = stream.write_all(head.as_bytes());
+    let _ = stream.flush();
+    std::thread::sleep(reply.stall);
     let _ = stream.write_all(&reply.body);
 }
