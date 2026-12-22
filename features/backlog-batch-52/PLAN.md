@@ -1,6 +1,6 @@
 # An old difference between two changed pages fails nothing
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -48,7 +48,7 @@ Deliverables: None
 - Coordinator ruling, 21 Dec 2026: not in this batch, any change of the drift limit: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - Coordinator ruling, 21 Dec 2026: not in this batch, any change of the capture format: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - Coordinator ruling, 21 Dec 2026: not in this batch, any change of the record format: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
-- Rulings V5, S, S6 and S7: a step from `look` for a missing base capture left the batch by the coordinator's stop rule, see the issue: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- Rulings V5, S, S6 and S7: a step from `look` for a missing base capture left the batch by the coordinator's stop rule, see issue #1763: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - Coordinator ruling, 21 Dec 2026: not in this batch, any change of a printed drift line that still fails, except the pair that coordinator answer 2 names: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 
 ## Repository context
@@ -96,7 +96,7 @@ Saved records (ruling after round 1): `look_skipped.drift_fail` owns the stored 
 - [x] Logic: Name the tests that prove the old stops still stop. An existing test expectation never changes → `tests/test_ui_drift.py::test_ship_refuses_drift_between_two_captured_screens`, `tests/test_look_drift_first.py::test_a_cross_page_clash_sends_no_picture`, `tests/test_look_untouched.py::test_old_pages_leave_the_drift_check_to_the_pages_that_the_change_drew`, `tests/test_ui_regress.py::test_a_changed_screen_with_old_findings_stays_in_the_drift_check`, `tests/test_one_refusal_plans.py::test_a_failing_group_beside_real_drift_and_a_real_base_comparison`
 - [x] Logic: One owner in `look_skipped.py` answers "is this drift hit old" for every caller, through the reader that `old_findings` uses → N/A — the owner of a rule is a fact of the code; the review reads it
 - [x] Logic: No rule text changes → N/A — the diff holds no file under `.agents/skills/` and no `AGENTS*.md` file
-- [ ] Logic: No file passes 1,000 lines. No hook becomes slower → N/A — line counts, and the coordinator's hook work measure
+- [x] Logic: No file passes 1,000 lines. No hook becomes slower → N/A — line counts, and the coordinator's hook work measure
 - [x] Logic: The batch folder holds the red and green logs and a `hooks-after.patch` with sha256 values. At most 19 commits → N/A — files and a count, shown in the report
 - [x] Logic: For the escaped bug on the base branch, the regression test is the prevention → `tests/test_look_old_drift.py::test_look_passes_an_old_difference_of_two_redrawn_pages`
 - [x] Regression: a saved `findings` record that holds the drift Fail text is dropped when that text is not what the present drift lines give (rule V, V1). The states are: no base capture yet; a dirty base capture that is then clean; a base branch that is fetched later; each with `look`, `look --all`, `look prepare` and the pre-push proof. Two more rows: a record with 0 skipped pictures, and a record that names pair a and b while now only b and c differ → `tests/test_look_saved_drift.py::test_a_saved_refusal_ends_once_the_base_captures_show_an_old_difference`, `tests/test_look_saved_drift.py::test_a_refusal_with_no_skipped_picture_ends_too` and `tests/test_look_saved_drift.py::test_a_saved_refusal_that_names_an_old_pair_gives_way_to_the_new_pair`; fixes `.hooks/look_passes.py`
@@ -106,7 +106,7 @@ Saved records (ruling after round 1): `look_skipped.drift_fail` owns the stored 
 - [x] Logic: A 1 px row and two ancestor rows (findings 2 and 3): each fails with the weaker rule that the reviewer named → `tests/test_look_old_drift.py::test_only_a_pair_with_its_base_values_is_old`, `r1-weaker-1px.log` and `r1-weaker-ancestor.log`
 - [x] Logic: The Writing Great Skills Reader read V3's sentence → N/A — a reader report
 - [x] Logic: `look` prints no new line for a pair with a missing base capture (rule S7). `look` and the local proof print the whole text that the base prints, word for word; the row fails with the line in place → `tests/test_look_old_drift.py::test_a_pair_with_a_missing_base_capture_prints_only_the_known_text`
-- [ ] Logic: Last checks: static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None`; each changed test file passes one time with `CI=true` → N/A — command results, kept in the batch folder
+- [x] Logic: Last checks: static, quick and the rest shard print 5, 7 and 22 `PASS` lines, and the commit order check prints `order: None`; each changed test file passes one time with `CI=true` → N/A — command results, kept in the batch folder
 
 ## Baseline + execution
 
@@ -117,7 +117,7 @@ Execution: One builder: the red tests, then the fix. The second reader runs befo
 ## Risks + recovery
 
 An old result in error hides a new difference; the table test holds each such row. Revert the fix commit to restore the base verdict; no stored record changes its format.
-Stated limit (rule S7): a pair that fails only because a base capture is missing gets no step from `look`, as on the base; the local proof still prints its steps.
+Stated limit (rule S7): a pair that fails only because a base capture is missing gets no step from `look`, as on the base; the local proof still prints its steps. Issue #1763 holds this case.
 Tests that left with the line: `tests/test_look_base_step.py`, `tests/test_look_base_step_browser.py` and two tests of `tests/test_look_saved_drift.py`. They protected only the printed step of `look`: the states and capture forms in which it printed, and its commands in a real browser. The exact-output row above proves the new state, and `s7-base.jsonl` against `s7-head.jsonl` compares five callers with the base.
 Stated limit, accepted by the coordinator: when new words change the line count of a part, the check sees another part and the hit fails as on the base.
 Existing tests: 13 test files name a function that changes. `drift_problem`: `test_ui_drift.py`, `test_ui_finding_names.py`, `test_ui_regress.py`, `test_one_refusal_families.py`. `screens_problem`: `test_one_refusal_families.py`, `test_one_refusal_plans.py`. `measured_fails`: `test_ui_regress.py`. No test calls `drift_lines`, `refused_places` or `with_owner_lines` by name; the `look` tests reach them. `measure_verdict`: `test_ui_drift.py`, `test_look_untouched.py`, `test_ui_loading_browser.py`, `test_ui_flash_guards.py`. `old_finder`: also `test_ui_regress_app_commit.py`, `test_base_capture_counts.py`, `test_start_script_proof.py`, `test_ui_regress_absent.py`, `test_browser_capture_states.py`. No expected value changes. Two tests replace `drift_problem` with a function of one argument, so that call form stays.
@@ -132,13 +132,18 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Red on the unchanged code: 8 failed, 15 passed (`red.log`). Green on the fix: 23 passed (`green.log`), and 23 passed with `CI=true` (`ci-true.log`). Three weaker rules in a scratch copy: the table fails for each of them. Round 1: 11 rows red, then green (`r1-red.log`, `r1-green.log`). The focused test files pass (`focused-1.log`, `focused-2.log`, `focused-plain.log`, `focused-browser.log`). The last checks run on the final head; their results are in the report.
-Not checked: a base capture at an older commit than the branch point or on a Hard Eng update route in the work count, macOS, and a run with a real reviewer model.
+Result: Passed
+Evidence: On `6fc385b70`, base `94157bf4a`, each run with exit 0: static passed 5 gates, quick 7 and the rest shard 22, and the commit order check printed `order: None`. The two changed test files with `CI=true`: 45 passed. Every test file that names `look`, the drift check or their helpers: 3,048 passed in 97 files and 1,017 passed in 17 browser files.
+Red replay by the coordinator on `6fc385b70`: the 6 tests of the two Regression rows fail on the code before their fix; 0 pass there.
+Exact output: the row for a pair with a missing base capture fails on `09e0b1803` (2 failed) and passes on `94157bf4a` (2 passed). 260 outputs of `look`, `look --all`, `look prepare`, the local proof and `ship ready` on the code of `8054b5834` equal those of `94157bf4a`. In 32 of them the run stopped before the drift check, on both sides.
+Weaker rules in scratch copies: before the review, three weaker rules each failed the table. On `0589ed705`, a 1 px tolerance and a base capture from another commit each fail their rows.
+Hook work, measured by the coordinator on `6fc385b70` against `94157bf4a`: for stop, pre-push, session, guard and guard-sibling the tool prints "counts head <= base: yes; CPU difference inside the control band: yes".
+Review: three rounds and two closed checks, through `challenge`. The three rounds and the first closed check were by another model family than the builder (Gemini). Round 1 on `0274d6e5b` had 3 `must fix`: a saved refusal stayed after the base captures changed, and two test rows were missing. Round 2 on `9561d8c8a` had 1 `must fix`, round 3 on `d22298252` had 4 and the first closed check on `09e0b1803` had 1, each in a new printed step of `look`. That step left the batch (#1763). The last closed check on `6fc385b70`, the reviewed head, is clean: 0 `must fix`, 0 `worth fixing`. It was by a new Claude Sonnet session, the same model family as the builder, because the Gemini model ran out of usage and Codex was out too. The owner's rule of 22 Dec 2026 allows this.
+Not checked: the whole test suite on one machine, macOS, a run with a real reviewer model, and the work count for a base capture at an older commit than the branch point or on a Hard Eng update route.
 E2E: N/A — no user journey changes.
 Real service: N/A — the change reads local capture records only and calls no outside service.
 AI calls: N/A — no model call is added.
-Retro: Escaped bug on the base branch: the drift check had no case for an old difference. The tests of the drift check should have caught it → `tests/test_look_old_drift.py`, red before the fix. No rule text and no new check.
+Retro: Escaped bug on the base branch: the drift check had no case for an old difference, and its tests should have caught it → `tests/test_look_old_drift.py::test_look_passes_an_old_difference_of_two_redrawn_pages`. Round 1: a saved refusal stayed after the base captures changed → `tests/test_look_saved_drift.py::test_a_saved_refusal_ends_once_the_base_captures_show_an_old_difference`. Round 1: no row for a 1 px change or a base capture at another commit → `tests/test_look_old_drift.py::test_only_a_pair_with_its_base_values_is_old`. Rounds 2 and 3 and the first closed check: a new printed step of `look` did not work in one more state each time → the step is removed, `tests/test_look_old_drift.py::test_a_pair_with_a_missing_base_capture_prints_only_the_known_text`, and #1763 holds the facts that such a step needs. The security gate refused an in-process cache and a shell call only in the end checks → a step: run the static gates after the first commit of each new file. A static run hit a Semgrep time-out on a busy machine → None — outside cause, and the next run passed. The order check refused two rows with the label Regression for text that the base never had → a step: run the order check with the first plan commit of each round. No rule text and no new check.
 
 Delivery target: Merge
-Delivery: Pending — required remote proof.
+Delivery: Pending — the coordinator moves the branch onto `develop`, runs the last checks, opens the pull request and lands it.
