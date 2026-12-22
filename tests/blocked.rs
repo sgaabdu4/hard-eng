@@ -329,6 +329,16 @@ fn an_unknown_field_is_refused_with_no_name_at_every_level() -> Outcome {
 }
 
 #[test]
+fn a_runner_cause_has_no_field_of_a_model_cause() -> Outcome {
+    for (field, good) in [("provider", "provider-a"), ("kind", "quota")] {
+        let mut value = value_of(&several_facts())?;
+        value["causes"][0][field] = json!(good);
+        assert_eq!(read(&value), Err(only(Problem::UnknownField)), "{field}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_missing_field_is_refused_by_name_at_every_level() -> Outcome {
     let mut count = 0;
     for pointer in LEVELS {
