@@ -156,6 +156,21 @@ fn a_name_has_1_to_128_characters() {
 }
 
 #[test]
+fn a_name_may_repeat_each_mark() {
+    for mark in ["-", "_", ".", "/", "+", "@", "#", "="] {
+        for count in 1..=3 {
+            let marks = mark.repeat(count);
+            assert_each(
+                is_name,
+                &[&format!("a{marks}b"), &format!("a{marks}")],
+                true,
+            );
+            assert_each(is_name, &[&marks, &format!("{marks}a")], false);
+        }
+    }
+}
+
+#[test]
 fn a_test_name_takes_only_printable_ascii() {
     assert_every_character(is_test_name, |c| {
         let printable = (0x20..=0x7e).contains(&u32::from(c));
