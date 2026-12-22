@@ -57,6 +57,13 @@ fn ready<'a>(name: &'a str, head: &'a str) -> Ready<'a> {
     }
 }
 
+/// Notes a wrong row, so that one run shows each wrong row of a table.
+fn note<T: PartialEq + std::fmt::Debug>(wrong: &mut Vec<String>, row: &str, found: T, wanted: T) {
+    if found != wanted {
+        wrong.push(format!("{row}: {found:?}, not {wanted:?}"));
+    }
+}
+
 fn faults(list: &[Fault]) -> String {
     list.iter().map(|one| format!("{one}. ")).collect()
 }
@@ -304,6 +311,128 @@ fn a_store_with_a_lost_object_names_the_member_that_git_cannot_show_or_join() ->
             fs::rename(&away, &stored)?;
         }
     }
+    Ok(())
+}
+
+#[test]
+fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() -> Tested {
+    use Commit::{Base, Member};
+    use Fault::{BadCommit, NoMergeBase, NotLocal, Unread};
+    let root = scratch("batch-git-lost-all")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let old = files(&[("a.ts", "a\n"), ("dir/b.ts", "b\n")]);
+    let before = commit(&mut commits, &[], &old);
+    let start = commit(&mut commits, &[before], &changed(&old, &[("s.ts", "s\n")]));
+    let old = changed(&old, &[("s.ts", "s\n")]);
+    let base = commit(
+        &mut commits,
+        &[start],
+        &changed(&old, &[("dir/b.ts", "base\n")]),
+    );
+    let a = commit(&mut commits, &[start], &changed(&old, &[("a.ts", "one\n")]));
+    let b = commit(&mut commits, &[start], &changed(&old, &[("a.ts", "two\n")]));
+    let between = commit(&mut commits, &[start], &changed(&old, &[("a.ts", "way\n")]));
+    let c = commit(
+        &mut commits,
+        &[between],
+        &changed(&old, &[("a.ts", "three\n")]),
+    );
+    let other = commit(&mut commits, &[], &files(&[("o.ts", "o\n")]));
+    let ids = commits.ids()?;
+    let id = |place: usize| ids[place].as_str();
+    let tree = |place: usize| format!("{}^{{tree}}", ids[place]);
+    let absent = "1".repeat(40);
+    let whole = [id(a), id(b)];
+    let mut wrong = vec![];
+    for (row, lost, shallow, base_id, heads, wanted) in [
+        (
+            "the files of the base",
+            vec![tree(base)],
+            None,
+            id(base),
+            &whole[..],
+            vec![Unread(Base)],
+        ),
+        (
+            "a folder that only the base changed",
+            vec![format!("{}:dir", ids[base])],
+            None,
+            id(base),
+            &whole,
+            vec![Unread(Base)],
+        ),
+        (
+            "a commit between the merge base and a head",
+            vec![ids[between].clone()],
+            None,
+            id(base),
+            &[id(a), id(c)],
+            vec![Unread(Member(2))],
+        ),
+        (
+            "the history ends at the merge base",
+            vec![ids[before].clone()],
+            Some(id(start)),
+            id(base),
+            &[id(a)],
+            vec![Unread(Member(1))],
+        ),
+        (
+            "one of each",
+            vec![
+                tree(base),
+                tree(a),
+                tree(b),
+                tree(other),
+                ids[between].clone(),
+            ],
+            None,
+            id(base),
+            &[id(b), "", id(a), &absent, id(c), id(other)],
+            vec![
+                Unread(Base),
+                Unread(Member(1)),
+                BadCommit(Member(2)),
+                Unread(Member(3)),
+                NotLocal(Member(4)),
+                Unread(Member(5)),
+                NoMergeBase(Member(6)),
+                Unread(Member(6)),
+            ],
+        ),
+        (
+            "a bad base does not hide a lost object of a head",
+            vec![tree(a)],
+            None,
+            MARK,
+            &whole,
+            vec![BadCommit(Base), Unread(Member(1))],
+        ),
+    ] {
+        let mut away = vec![];
+        for (place, object) in lost.iter().enumerate() {
+            let name = String::from_utf8(git(&root, &["rev-parse", "--verify", object])?)?;
+            let (folder, rest) = name.trim().split_at_checked(2).ok_or(row)?;
+            let stored = root.join(".git/objects").join(folder).join(rest);
+            away.push((root.join(format!("away-{place}")), stored));
+        }
+        for (away, stored) in &away {
+            fs::rename(stored, away)?;
+        }
+        if let Some(end) = shallow {
+            fs::write(root.join(".git/shallow"), format!("{end}\n"))?;
+        }
+        let given: Vec<_> = heads.iter().map(|head| ready("a", head)).collect();
+        let found = Batch::read(&root, base_id, &given).err();
+        for (away, stored) in &away {
+            fs::rename(away, stored)?;
+        }
+        if shallow.is_some() {
+            fs::remove_file(root.join(".git/shallow"))?;
+        }
+        note(&mut wrong, row, found, Some(wanted));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
 
@@ -616,6 +745,153 @@ fn a_conflict_for_which_git_lists_no_file_names_each_path_of_its_message() -> Te
 }
 
 #[test]
+fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Tested {
+    let mut wrong = vec![];
+    let text = nine(&[]);
+    let (one, two) = ("one\n".repeat(9), "two\n".repeat(9));
+    let file = ("k.ts", "k\n");
+    let moved = files(&[file, ("new.ts", &text)]);
+    let gone = files(&[file]);
+    let there = files(&[file, ("old.ts", &text)]);
+    let at_x = files(&[("x/1.ts", &one), ("x/2.ts", &two)]);
+    let at_y = files(&[("y/1.ts", &one), ("y/2.ts", &two)]);
+    let plus = |from: &Files, path: &str| changed(from, &[(path, "own\n")]);
+    let member = |name: &str| With::Member(name.into());
+    let each = Proved::new(vec!["a".into(), "b".into()], false).ok_or("no cause")?;
+    let own = |place: usize| format!("file {place}\n").repeat(5);
+    let at = |folders: [&str; 4]| -> Files {
+        let four = folders.iter().enumerate();
+        four.map(|(place, folder)| (format!("{folder}/f{place}.ts"), own(place)))
+            .chain([("both.ts".to_owned(), nine(&[]))])
+            .collect()
+    };
+    let line = |from: &Files, word: &str| changed(from, &[("both.ts", &nine(&[(1, word)]))]);
+    let both_new = [("w/new.ts", "1\n"), ("x/new.ts", "2\n")];
+    let (two_folders, one_folder) = (at(["w", "w", "x", "x"]), at(["y"; 4]));
+    let (whole, split) = (at(["x"; 4]), at(["y", "y", "z", "z"]));
+    for (place, (old, a, b, c, paths, with)) in [
+        // `a` deletes the file, `b` adds a file at its new name, `c` renames it.
+        (
+            &there,
+            gone.clone(),
+            plus(&there, "new.ts"),
+            moved.clone(),
+            vec!["new.ts", "old.ts"],
+            With::Each(each.clone()),
+        ),
+        // `a` renames the file, `c` deletes it.
+        (
+            &there,
+            moved,
+            plus(&there, "b.ts"),
+            gone,
+            vec!["new.ts", "old.ts"],
+            member("a"),
+        ),
+        // `a` renames the folder, `b` adds a file at the new place, `c` adds it at the old place.
+        (
+            &at_x,
+            at_y.clone(),
+            plus(&at_x, "y/new.ts"),
+            changed(&at_x, &[("x/new.ts", "c\n")]),
+            vec!["x/new.ts", "y/new.ts"],
+            one_of(&["a", "b"], false)?,
+        ),
+        (
+            &at_x,
+            at_y,
+            plus(&at_x, "b.ts"),
+            plus(&at_x, "x/new "),
+            vec!["x/new%20", "y/new%20"],
+            one_of(&["a", "b"], false)?,
+        ),
+        // `a` moves two folders into one, `b` and `c` change the same line, `c` adds a file to each folder.
+        (
+            &two_folders,
+            one_folder.clone(),
+            line(&two_folders, "b"),
+            changed(&line(&two_folders, "c"), &both_new),
+            vec!["both.ts", "w/new.ts", "x/new.ts", "y/new.ts"],
+            one_of(&["a", "b"], false)?,
+        ),
+        // `a` splits a folder; the rest is as in the row before, in both orders of `a` and `b`.
+        (
+            &whole,
+            split.clone(),
+            line(&whole, "b"),
+            changed(&line(&whole, "c"), &[("x/new.ts", "new\n")]),
+            vec!["both.ts", "x"],
+            With::Each(each.clone()),
+        ),
+        (
+            &whole,
+            line(&whole, "b"),
+            split,
+            changed(&line(&whole, "c"), &[("x/new.ts", "new\n")]),
+            vec!["both.ts", "x"],
+            With::Each(each.clone()),
+        ),
+        // `a` adds a file, `c` adds a folder with the same name.
+        (
+            &there,
+            plus(&there, "t "),
+            plus(&there, "b.ts"),
+            plus(&there, "t /1.ts"),
+            vec!["t%20"],
+            member("a"),
+        ),
+        (
+            &there,
+            plus(&there, "t /1.ts"),
+            plus(&there, "b.ts"),
+            plus(&there, "t "),
+            vec!["t%20"],
+            member("a"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = scratch(&format!("batch-git-named-{place}"))?;
+        let mut commits = Commits::new(&root, "sha1")?;
+        let base = commit(&mut commits, &[], old);
+        for own in [a, b, c] {
+            commit(&mut commits, &[base], &own);
+        }
+        let ids = commits.ids()?;
+        let given = [
+            ready("a", &ids[1]),
+            ready("b", &ids[2]),
+            ready("c", &ids[3]),
+        ];
+        let (answer, _) = end_of(&root, &ids[base], &given)?;
+        let wanted = aside("c", &ids[3], &paths, with);
+        let row = format!("row {place}");
+        note(&mut wrong, &row, asides(&answer), vec![wanted]);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_file_and_a_link_with_a_space_at_the_end_of_the_name_are_one_conflict_path() -> Tested {
+    let root = scratch("batch-git-link")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let rest = (PLAIN, b"k".as_slice(), b"k\n".as_slice());
+    let base = commits.add(&[], &[rest]);
+    let file = commits.add(&[base], &[rest, (PLAIN, b"kind ", b"file\n")]);
+    let link = commits.add(&[base], &[rest, ("120000", b"kind ", b"k")]);
+    let ids = commits.ids()?;
+    for (first, last) in [(file, link), (link, file)] {
+        let given = [ready("a", &ids[first]), ready("c", &ids[last])];
+        let (answer, _) = end_of(&root, &ids[base], &given)?;
+        let wanted = aside("c", &ids[last], &["kind%20"], With::Member("a".into()));
+        assert_eq!(asides(&answer), [wanted], "{answer:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_folder_of_a_linked_checkout_gives_the_answer_of_the_repository() -> Tested {
     let trio = Trio::new("batch-git-linked", 1)?;
     let linked = scratch("batch-git-linked-checkout")?;
@@ -771,74 +1047,289 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
     Ok(())
 }
 
+/// Answers each check with a failure when the tree has all files of `fails`, and gives the names that go out.
+fn out_of(mut batch: Batch, root: &Path, fails: &str) -> Result<String, Box<dyn Error>> {
+    for _ in 0..12 {
+        let answer = batch.answer()?;
+        let Answer::Check { tree, .. } = answer else {
+            let out = asides(&answer).into_iter().map(|one| one.member.name);
+            return Ok(out.collect::<Vec<_>>().join(" "));
+        };
+        let names = String::from_utf8(git(root, &["ls-tree", "--name-only", &tree])?)?;
+        let has = |file: &str| names.lines().any(|one| one == file);
+        let result = if fails.split(' ').all(has) {
+            Checked::Failed {
+                jobs: vec!["types".into()],
+            }
+        } else {
+            Checked::Passed
+        };
+        batch.checked(&tree, result);
+    }
+    Err("the batch does not end".into())
+}
+
+/// One batch: the files of the older base and of the base, then each member with `true` for the older base.
+struct Walk {
+    row: &'static str,
+    old: Files,
+    base: Files,
+    members: Vec<(bool, Files)>,
+    fails: &'static str,
+    out: &'static str,
+    /// The last member joins exactly these trees.
+    onto: Vec<Files>,
+}
+
+fn walks() -> [Walk; 3] {
+    let old = files(&[("shared", "old\n")]);
+    let with = |list: &[(&str, &str)]| changed(&old, list);
+    let (a, b, d, e) = (("shared", "a\n"), ("b", "b\n"), ("d", "d\n"), ("e", "e\n"));
+    let both = (".gitattributes", "shared merge=union\n");
+    let (one, two, three) = (
+        files(&[("shared", "one\n")]),
+        files(&[("shared", "two\n")]),
+        files(&[("shared", "three\n")]),
+    );
+    [
+        Walk {
+            row: "a failed check starts the walk again without the third member",
+            old: old.clone(),
+            base: old.clone(),
+            members: [a, b, d, e, ("shared", "c\n")]
+                .map(|own| (false, with(&[own])))
+                .to_vec(),
+            fails: "b d",
+            out: "m3 m5",
+            onto: vec![
+                old.clone(),
+                with(&[a]),
+                with(&[a, b]),
+                with(&[a, b, d]),
+                with(&[a, b, d, e]),
+                with(&[a, b, e]),
+            ],
+        },
+        Walk {
+            row: "the last member conflicts only after the second one is out",
+            old: old.clone(),
+            base: old.clone(),
+            members: [a, both, e, ("shared", "c\n")]
+                .map(|own| (false, with(&[own])))
+                .to_vec(),
+            fails: ".gitattributes",
+            out: "m2 m4",
+            onto: vec![old.clone(), with(&[a]), with(&[a, both, e]), with(&[a, e])],
+        },
+        Walk {
+            row: "the second member brings back the tree of the base",
+            old: one.clone(),
+            base: two.clone(),
+            members: vec![(false, one.clone()), (true, two.clone()), (true, three)],
+            fails: "no such file",
+            out: "m3",
+            onto: vec![one, two],
+        },
+    ]
+}
+
 #[test]
-fn no_join_is_made_two_times_when_a_failed_check_starts_the_batch_again() -> Tested {
-    if let (Some(root), Ok(given)) = (std::env::var_os("AGAIN_ROOT"), std::env::var("AGAIN_IDS")) {
+fn each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk() -> Tested {
+    if let (Some(root), Ok(given)) = (std::env::var_os("WALK_ROOT"), std::env::var("WALK_IDS")) {
         let root = Path::new(&root);
         let ids: Vec<&str> = given.split(' ').collect();
-        let given: Vec<_> = ["a", "b", "d", "e", "c"]
+        let names: Vec<String> = (1..ids.len()).map(|place| format!("m{place}")).collect();
+        let given: Vec<_> = names
             .iter()
             .zip(&ids[1..])
             .map(|(name, head)| ready(name, head))
             .collect();
-        let mut batch = read(root, ids[0], &given)?;
-        for _ in 0..12 {
-            let Answer::Check { tree, .. } = batch.answer()? else {
-                break;
-            };
-            let names = String::from_utf8(git(root, &["ls-tree", "--name-only", &tree])?)?;
-            let fails = ["b", "d"]
-                .iter()
-                .all(|name| names.lines().any(|one| one == *name));
-            let result = if fails {
-                Checked::Failed {
-                    jobs: vec!["types".into()],
-                }
-            } else {
-                Checked::Passed
-            };
-            batch.checked(&tree, result);
-        }
-        let out: Vec<String> = asides(&batch.answer()?)
-            .into_iter()
-            .map(|one| one.member.name)
-            .collect();
-        assert_eq!(out, ["d", "c"]);
+        let batch = read(root, ids[0], &given)?;
+        let out = out_of(batch, root, &std::env::var("WALK_FAILS")?)?;
+        assert_eq!(out, std::env::var("WALK_OUT")?);
         return Ok(());
     }
-    let dir = scratch("batch-git-again")?;
-    let root = dir.join("repo");
-    let mut commits = Commits::new(&root, "sha1")?;
-    let old = files(&[("shared", "old\n")]);
-    let base = commit(&mut commits, &[], &old);
-    let own = [("shared", "a\n"), ("b", "b\n"), ("d", "d\n"), ("e", "e\n")];
-    for one in own.iter().chain(&[("shared", "c\n")]) {
-        commit(&mut commits, &[base], &changed(&old, &[*one]));
+    for (place, walk) in walks().into_iter().enumerate() {
+        let dir = scratch(&format!("batch-git-walk-{place}"))?;
+        let root = dir.join("repo");
+        let mut commits = Commits::new(&root, "sha1")?;
+        let old = commit(&mut commits, &[], &walk.old);
+        let base = commit(&mut commits, &[old], &walk.base);
+        for (on_old, own) in &walk.members {
+            let parent = if *on_old { old } else { base };
+            commit(&mut commits, &[parent], own);
+        }
+        let count = walk.members.len();
+        let onto = walk.onto.iter().map(|tree| commit(&mut commits, &[], tree));
+        let onto: Vec<usize> = onto.collect();
+        let ids = commits.ids()?;
+        let starts = git_starts(
+            "each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk",
+            &dir,
+            &[
+                ("WALK_ROOT", &shown(&root)),
+                ("WALK_IDS", &ids[base..=base + count].join(" ")),
+                ("WALK_FAILS", walk.fails),
+                ("WALK_OUT", walk.out),
+            ],
+        )?;
+        let joins: Vec<&str> = starts
+            .iter()
+            .filter_map(|start| start.split_once(" merge-tree "))
+            .map(|(_, join)| join)
+            .collect();
+        let row = walk.row;
+        let different: std::collections::BTreeSet<_> = joins.iter().collect();
+        assert_eq!(different.len(), joins.len(), "{row}: {joins:?}");
+        let last = tree_of(&root, &ids[base + count])?;
+        let mut found: Vec<&str> = joins
+            .iter()
+            .filter_map(|join| join.strip_suffix(&last)?.trim_end().rsplit(' ').next())
+            .collect();
+        found.sort_unstable();
+        let mut wanted: Vec<String> = onto
+            .iter()
+            .map(|tree| tree_of(&root, &ids[*tree]))
+            .collect::<Result<_, _>>()?;
+        wanted.sort();
+        assert_eq!(found, wanted, "{row}");
     }
-    let whole = commit(&mut commits, &[base], &files(&own));
-    let without_d = commit(&mut commits, &[base], &files(&[own[0], own[1], own[3]]));
-    let ids = commits.ids()?;
-    let starts = git_starts(
-        "no_join_is_made_two_times_when_a_failed_check_starts_the_batch_again",
-        &dir,
-        &[
-            ("AGAIN_ROOT", &shown(&root)),
-            ("AGAIN_IDS", &ids[..6].join(" ")),
-        ],
-    )?;
-    let joins: Vec<&str> = starts
-        .iter()
-        .filter_map(|start| start.split_once(" merge-tree "))
-        .map(|(_, join)| join)
-        .collect();
-    let c = tree_of(&root, &ids[5])?;
-    for onto in [whole, without_d] {
-        let join = format!("{} {c}", tree_of(&root, &ids[onto])?);
-        assert!(joins.iter().any(|one| one.ends_with(&join)), "{joins:?}");
-    }
-    let different: std::collections::BTreeSet<_> = joins.iter().collect();
-    assert_eq!(different.len(), joins.len(), "{joins:?}");
     Ok(())
+}
+
+/// Runs one test of this file again in a child process with more variables.
+fn again(test: &str, set: &[(&str, &str)]) -> Tested {
+    let child = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", test])
+        .envs(set.iter().copied())
+        .output()?;
+    if child.status.success() && String::from_utf8(child.stdout.clone())?.contains("1 passed") {
+        Ok(())
+    } else {
+        Err(format!("{set:?}: {child:?}").into())
+    }
+}
+
+/// The same repository in a folder that this process has not read before.
+fn not_seen(root: &Path) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let place = scratch(&format!(
+        "{}-moved",
+        root.file_name().and_then(|n| n.to_str()).ok_or("name")?
+    ))?;
+    fs::remove_dir(&place)?;
+    fs::rename(root, &place)?;
+    Ok(place)
+}
+
+#[test]
+fn no_setting_that_git_reads_for_a_clone_changes_a_read() -> Tested {
+    let story = |root: &Path, trio: &Trio, row: &str| -> Tested {
+        let given = trio.given();
+        let (answer, _) = end_of(root, &trio.ids[0], &given).map_err(|e| format!("{row}: {e}"))?;
+        let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
+        let kept = [given[0], given[2]];
+        let wanted = review(&trio.base, &trio.without_b, &kept, vec![found]);
+        if answer == wanted {
+            Ok(())
+        } else {
+            Err(format!("{row}: {answer:?}").into())
+        }
+    };
+    if let Ok(given) = std::env::var("CALLER_TRIO") {
+        let words: Vec<&str> = given.split('\n').collect();
+        let [root, base, without_b, ids @ ..] = words.as_slice() else {
+            return Err("no story is given".into());
+        };
+        let trio = Trio {
+            root: root.into(),
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+            base: (*base).to_owned(),
+            without_b: (*without_b).to_owned(),
+        };
+        return story(&trio.root, &trio, "the caller");
+    }
+    let mut wrong = vec![];
+    let order = "[diff]\n\torderFile = /absent/order\n";
+    for (row, config, own) in [
+        ("order", order, ""),
+        (
+            "order-of-the-checkout",
+            "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tworktreeConfig = true\n",
+            order,
+        ),
+        ("bare-setting", "[core]\n\tbare = true\n", ""),
+    ] {
+        let trio = Trio::new(&format!("batch-git-setting-{row}"), 1)?;
+        let file = trio.root.join(".git/config");
+        fs::write(&file, fs::read_to_string(&file)? + config)?;
+        fs::write(trio.root.join(".git/config.worktree"), own)?;
+        wrong.extend(story(&not_seen(&trio.root)?, &trio, row).err());
+    }
+    let trio = Trio::new("batch-git-bare", 1)?;
+    let bare = scratch("batch-git-bare-clone")?;
+    git(&trio.root, &["clone", "-q", "--bare", ".", &shown(&bare)])?;
+    wrong.extend(story(&bare, &trio, "a bare repository").err());
+    let test = "no_setting_that_git_reads_for_a_clone_changes_a_read";
+    let person = bare.join("person");
+    fs::write(&person, order)?;
+    let words = [&shown(&trio.root), &trio.base, &trio.without_b];
+    let ids = trio.ids.iter().take(4);
+    let given = words.into_iter().chain(ids).map(String::as_str);
+    let given = given.collect::<Vec<_>>().join("\n");
+    let global = [
+        ("CALLER_TRIO", given.as_str()),
+        ("GIT_CONFIG_GLOBAL", &shown(&person)),
+    ];
+    wrong.extend(again(test, &global).err());
+    let count = [
+        ("CALLER_TRIO", given.as_str()),
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "diff.orderFile"),
+        ("GIT_CONFIG_VALUE_0", "/absent/order"),
+    ];
+    wrong.extend(again(test, &count).err());
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_repository_that_git_refuses_has_one_fault_of_its_own() -> Tested {
+    let mut wrong = vec![];
+    for (row, config) in [
+        ("worktree", "[core]\n\tworktree = /absent/checkout\n"),
+        ("version", "[core]\n\trepositoryformatversion = 99\n"),
+        ("broken", "[core\n"),
+    ] {
+        let trio = Trio::new(&format!("batch-git-refused-{row}"), 1)?;
+        let file = trio.root.join(".git/config");
+        fs::write(&file, fs::read_to_string(&file)? + config)?;
+        let root = not_seen(&trio.root)?;
+        let found = Batch::read(&root, &trio.ids[0], &trio.given()).err();
+        note(&mut wrong, row, found, Some(vec![Fault::Refused]));
+        let found = Batch::read(&root, MARK, &[ready("a", ""), trio.given()[0]]).err();
+        let wanted = vec![
+            Fault::Refused,
+            Fault::BadCommit(Commit::Base),
+            Fault::BadCommit(Commit::Member(1)),
+        ];
+        note(&mut wrong, row, found, Some(wanted));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn with_no_folder_for_git_the_base_is_not_read() -> Tested {
+    if std::env::var_os("NO_FOLDER").is_some() {
+        let trio = Trio::new("batch-git-no-folder", 1)?;
+        let found = Batch::read(&trio.root, &trio.ids[0], &trio.given()).err();
+        assert_eq!(found, Some(vec![Fault::Unread(Commit::Base)]));
+        return Ok(());
+    }
+    let file = scratch("batch-git-no-folder-file")?.join("file");
+    fs::write(&file, "")?;
+    let set = [("NO_FOLDER", "1"), ("TMPDIR", &shown(&file))];
+    again("with_no_folder_for_git_the_base_is_not_read", &set)
 }
 
 #[test]
@@ -1061,6 +1552,10 @@ fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
     match fault {
         Fault::NoRepository => (
             "git cannot read a repository in this folder",
+            Some(Fault::Refused),
+        ),
+        Fault::Refused => (
+            "git refuses the repository in this folder; `git status` there shows the reason",
             Some(Fault::BadCommit(Commit::Base)),
         ),
         Fault::BadCommit(_) => (
@@ -1100,5 +1595,5 @@ fn each_fault_prints_one_plain_sentence() {
         next = after;
         rows += 1;
     }
-    assert_eq!(rows, 7);
+    assert_eq!(rows, 8);
 }
