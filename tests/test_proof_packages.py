@@ -339,12 +339,13 @@ class Sdk:
         self,
         description: object = "flutter",
         folder: str = "packages/dep",
+        place: str = "",
         **record: object,
     ) -> None:
-        engine = f"{self.root.as_uri()}/bin/cache/pkg/sky_engine"
-        uris = {"dep": f"{self.root.as_uri()}/{folder}", "sky_engine": engine}
-        records = json.loads(dart_records(**uris))
-        records |= {"flutterRoot": self.root.as_uri(), **record}
+        place = place or self.root.as_uri()
+        engine = f"{place}/bin/cache/pkg/sky_engine"
+        records = json.loads(dart_records(dep=f"{place}/{folder}", sky_engine=engine))
+        records |= {"flutterRoot": place, **record}
         entry = dart_entry("sdk", description)
         write(self.case.repo, LOCKS["dart"], dart_lock(dep=entry, sky_engine=entry))
         write(self.case.repo, RECORDS, json.dumps(records))
@@ -410,7 +411,7 @@ def test_another_flutter_sdk_runs_the_proof_again(sdk: Sdk, name: str) -> None:
 SDK_UNNAMED: dict[str, SdkChange] = {
     "missing root": lambda sdk: shutil.rmtree(sdk.root),
     "root that the records do not name": lambda sdk: sdk.project(flutterRoot=None),
-    "root that is no file address": lambda sdk: sdk.project(flutterRoot=str(sdk.root)),
+    "root that is no file address": lambda sdk: sdk.project(place=str(sdk.root)),
     "missing version file": lambda sdk: (sdk.root / VERSION_FILE).unlink(),
     "unreadable version file": lambda sdk: write(sdk.root, VERSION_FILE, "{"),
     "empty version": lambda sdk: sdk.version(frameworkVersion=""),
