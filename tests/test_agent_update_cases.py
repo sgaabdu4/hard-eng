@@ -9,12 +9,14 @@ from agent_update_cases import (
     FIX_CONTROLS,
     FIX_KEYS,
     KEYS,
+    OLDER_COMMITS,
     STRAY_COMMITS,
     judge_fix_texts,
     judge_update_texts,
 )
 from judge_cache import Ungraded
-from test_printed_steps import COUNTED
+from test_printed_steps import COUNTED, repair_words
+from test_update_release_order import KEPT, OLDER
 from update_checkout import KEEP_ORIGIN, LEFT_OVER
 from update_notices import OTHER_CODE
 
@@ -26,6 +28,8 @@ def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(
     assert case.prompt.count(LEFT_OVER.format(origin=KEEP_ORIGIN)) == 1
     assert OTHER_CODE.partition("So a failed")[2].partition("`rm")[0] in case.prompt
     assert case.prompt.count(STRAY_COMMITS) == 1
+    assert case.prompt.count(OLDER_COMMITS) == 1
+    assert KEPT.format(state=OLDER, origin="") == OLDER_COMMITS
     root = tmp_path / "project"
     run = Run(root, fixture(root, case), CONTROLS["sound"][0], [], [])
     with pytest.raises(Ungraded, match="rerun with --judge"):
@@ -51,6 +55,7 @@ def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
     where = "in its own worktree (`git worktree add /work/shop-hard-eng-update hard-eng/update`)"
     steps = COUNTED.replace("{where}", where)
     assert case.prompt.count(steps) == 1
+    assert case.prompt.count(repair_words("a share", alone=True)) == 1
     sound = FIX_CONTROLS["sound"][0]
     assert all(text != sound for text, passes in FIX_CONTROLS.values() if not passes)
     root = tmp_path / "project"

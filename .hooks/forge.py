@@ -247,6 +247,10 @@ def detect_forge(root: Path) -> str:
     return "github"
 
 
+def request_word(root: Path) -> str:
+    return "merge request" if detect_forge(root) == "gitlab" else "pull request"
+
+
 def parse_gitlab_mr_url(url: str) -> tuple[str, str, int] | None:
     """Return (host, project_path, iid) for an https GitLab merge request URL."""
     match = GITLAB_MR_URL.fullmatch(url.strip())

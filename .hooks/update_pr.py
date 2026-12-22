@@ -28,6 +28,7 @@ from update_runner import (
     lock_file,
     locked_update,
     revision_at,
+    source_reader,
     update_base,
     update_bases,
     update_branch_tip,
@@ -158,19 +159,19 @@ def publishing_checkout(root: Path) -> tuple[Path | None, str | None]:
     return checkout, str(error) if error is not None else None
 
 
-def unfinished_update(root: Path, tip: str) -> bool:
+def unfinished_update(root: Path, tip: str, single: bool = True) -> bool:
+    """The update branch holds work that the base lacks; a `single` commit counts when a person made it."""
     worktree, _ = publishing_checkout(root)
     if worktree is not None and git_lines(worktree, "status", "--porcelain") != []:
         return True
     span = f"{tip}...{UPDATE_REF}"
-    ahead = subprocess.run(
-        ["git", "rev-list", "--count", "--right-only", "--cherry-pick", span],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+    listing = ["log", "--right-only", "--cherry-pick", "--format=%x01%h%x1f%s"]
+    ahead = generated_commits(git_lines(root, *listing, "--name-only", span) or [])
+    alone = single and any(
+        not generated(subject, files) and subject != RECORD_SUBJECT
+        for _, subject, files in ahead
     )
-    if ahead.returncode != 0 or int(ahead.stdout) <= 1:
+    if len(ahead) <= 1 and not alone:
         return False
     return not landed(root, tip, UPDATE_REF)
 
@@ -809,6 +810,14 @@ def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int
     if other_code:
         print(other_code)
         return 1
+    if repair:
+        print(
+            f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. If they show "
+            f"no failing check, the project is not at fault: run `{UPDATE_COMMAND}` again. A check "
+            "or a gate that was stopped before it finished is no failing check. If they show a "
+            f"failing check, do these steps: {fix_steps(root, repair)}"
+        )
+        return 1
     print(
         f"The push of {UPDATE_BRANCH} failed; the lines above give the reason. "
         "If the output says the check was stopped before it finished, the stop is "
@@ -824,47 +833,47 @@ def failed_push(root: Path, stopped: bool, other_code: str, repair: bool) -> int
 type Listing = list[tuple[str, str, list[str]]]
 
 
-def outdated(
-    root: Path, tip: str, current: str | None, revision: str | None
-) -> tuple[bool, Listing | None]:
-    """Whether the update branch has nothing that waits to be published, so the newest release may replace it, and its commits when they are read."""
-    from update_checkout import merged_update
+def rebuilt(root: Path, tip: str, held: bool) -> tuple[str, str | None, Listing | None]:
+    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish; a branch that was `held` back stays so."""
+    from update_checkout import held_back, held_releases
 
-    if revision is None:
-        return True, None
-    if revision == current:
-        return merged_update(root, tip), None
-    if unfinished_update(root, tip):
-        return False, None
-    listed = current_commits(root, tip)
-    return listed is None, listed
-
-
-def rebuilt(root: Path, tip: str) -> tuple[str, str | None, Listing | None]:
-    """Prepare the newest release: what the update said, and the release and commits that the update branch then has to publish."""
     outcome, listed = locked_update(root), None
     print(outcome)
-    revision = revision_at(root, UPDATE_REF)
-    if (
-        revision is not None
-        and not outcome.startswith(FAILED_UPDATE)
-        and not unfinished_update(root, tip)
-        and (listed := current_commits(root, tip)) is None
-    ):
-        revision = None
-    return outcome, revision, listed
+    releases = held_releases(root, tip)
+    revision = releases.branch
+    if revision is None or outcome.startswith(FAILED_UPDATE):
+        return outcome, revision, None
+    if unfinished_update(root, tip, single=releases.base is not None):
+        nothing = held or (revision != releases.base and held_back(root, tip, releases))
+    else:
+        listed = current_commits(root, tip)
+        nothing = listed is None
+    return outcome, None if nothing else revision, listed
 
 
 def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
     """The release and commits that the update branch has to publish, and whether they are a repair; else say why nothing is published, and give the exit code."""
-    from update_checkout import held_alone, kept_subjects, nothing_note
+    from update_checkout import (
+        branch_releases,
+        held_alone,
+        kept_subjects,
+        nothing_note,
+        older_alone,
+        outdated,
+    )
 
-    current, revision = revision_at(root, tip), revision_at(root, UPDATE_REF)
+    current = revision_at(root, tip)
+    with source_reader(root) as read:
+        releases = branch_releases(read, current)
+    revision = releases.branch
     outcome: str | None = None
-    stale, listed = outdated(root, tip, current, revision)
+    stale, listed, held = outdated(root, tip, releases)
+    if held and (outcome := older_alone(root, tip, releases)):
+        print(outcome)
+        stale, revision = False, None
     while True:
         if stale:
-            outcome, revision, listed = rebuilt(root, tip)
+            outcome, revision, listed = rebuilt(root, tip, held)
         if (outcome or "").startswith(FAILED_UPDATE):
             return 1
         if listed is None:

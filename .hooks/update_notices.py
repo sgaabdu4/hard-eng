@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from update_runner import (
     LOG_FILE,
+    NO_NEWER,
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
@@ -37,9 +38,9 @@ OTHER_CODE = (
 
 def fix_steps(root: Path, repair: bool | None = None) -> str:
     """What to do about a failed check of the update branch."""
-    from debt import base_record
+    from debt import base_record, repair_counts
     from debt_change import own_record
-    from gate_config import BASE_FIRST
+    from gate_config import BASE_FIRST, DEBT_FILE
 
     base = update_base(root)
     tip = f"origin/{base}"
@@ -47,10 +48,19 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
         release = revision_at(root, f"origin/{UPDATE_BRANCH}")
         repair = release is not None and release == revision_at(root, tip)
     if repair:
-        return older_fix_steps(root, base)
+        from forge import request_word
+        from update_checkout import holds_alone
+
+        counted, alone = repair_counts(root, tip), holds_alone(root, tip)
+        return repair_fix_steps(base, request_word(root), counted, alone)
     again = f"After it merges, run `{UPDATE_COMMAND}` again."
     if base_record(root, tip) is None:
-        return first_record_steps(f"{base}, in a separate pull request", base, again)
+        return (
+            f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
+            f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
+            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}, in a separate pull "
+            f"request. {BASE_FIRST} {again}"
+        )
     if own_record(root, tip) is None:
         return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
     where, unavailable = update_place(root)
@@ -72,16 +82,6 @@ def counted_fix_steps(base: str, where: str) -> str:
     )
 
 
-def first_record_steps(place: str, base: str, again: str) -> str:
-    from gate_config import BASE_FIRST, DEBT_FILE
-
-    return (
-        f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
-        f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
-        f"be committed on {UPDATE_BRANCH}): fix other checks on {place}. {BASE_FIRST} {again}"
-    )
-
-
 def update_place(root: Path) -> tuple[str, str | None]:
     """Where the update branch takes a commit, else why its worktree cannot."""
     from update_pr import publishing_checkout
@@ -97,18 +97,29 @@ def own_worktree(root: Path) -> str:
     return f"in its own worktree (`git worktree add {folder} {UPDATE_BRANCH}`)"
 
 
-def older_fix_steps(root: Path, base: str) -> str:
-    from gate_config import DEBT_FILE
-    from update_pr import git_lines
+def repair_fix_steps(base: str, request: str, counted: bool, alone: bool) -> str:
+    """A repair brings no other release, so the debt rule judges it with any fix beside it as ordinary work; the fix goes on the base, and setup builds the repair there again. Setup keeps a branch that `alone` holds commits of a person, so that branch gets another name first."""
+    from debt import ADOPT
+    from hook_chain import SETUP_COMMAND
 
-    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
-        return first_record_steps(base, base, f"Then run `{UPDATE_COMMAND}` again.")
-    where, unavailable = update_place(root)
-    return unavailable or (
-        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
-        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
-        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
-        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
+    adopt = f"Then run {ADOPT} on that branch and commit what it changes. "
+    refused = f"If HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names. "
+    rename = (
+        f"rename {UPDATE_BRANCH}, because it also holds commits that are not part of the repair; "
+        f"they stay on the new name: `git branch -m {UPDATE_BRANCH} <name>`. Then "
+    )
+    return (
+        f"{UPDATE_BRANCH} holds a repair of the Hard Eng install. Do not commit the fix there: make "
+        f"a new branch from {base} and fix the failing checks on it. {adopt if counted else ''}Open a "
+        f"{request} into {base}. {refused if counted else ''}After that {request} merges, "
+        f"{rename if alone else ''}run setup again in the root folder of this project: "
+        f'`{SETUP_COMMAND}`. If setup prints "ready on {UPDATE_BRANCH}", run `{UPDATE_COMMAND}` '
+        'again. If setup prints "Installed files are not committed", this project refused the commit '
+        f"of the repair: remove the cause that the brackets name, with a {request} into {base} when a "
+        "tracked file holds it. Do not commit the files yourself: the repair is not in this folder. Then run setup again. If setup prints "
+        f'"{NO_NEWER}" and not "Installed files are not committed", no repair is needed: close the '
+        f"{request} of {UPDATE_BRANCH} if one is open. In each other case, do the step that setup "
+        "names, then run setup again."
     )
 
 
