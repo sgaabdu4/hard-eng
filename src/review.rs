@@ -153,7 +153,8 @@ fn plain_path(file: &str) -> Result<(), Fault> {
 
 fn told(field: &'static str, text: String) -> Result<String, Fault> {
     let hidden = |c: char| c.is_control() && c != '\n' && c != '\t';
-    if text.contains(|c: char| c.is_ascii_alphanumeric()) && !text.contains(hidden) {
+    let shown = text.replace("\r\n", "\n");
+    if text.contains(|c: char| c.is_ascii_alphanumeric()) && !shown.contains(hidden) {
         Ok(text)
     } else {
         Err(Fault::BadText(field))
