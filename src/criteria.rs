@@ -11,17 +11,27 @@ pub enum Moment {
     Verify,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `rules` holds the rule IDs that the program holds, each in the one form that the program prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
-    pub base: BTreeSet<String>,
-    pub head: BTreeSet<String>,
-    pub rules: BTreeSet<String>,
+    base: BTreeSet<String>,
+    head: BTreeSet<String>,
+    rules: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BadFact {
+    NotPlainPath(String),
+    Folder(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
-    pub faults: Vec<Fault>,
-    pub rows: Vec<Judged>,
+    outcome: Option<String>,
+    scope: Option<String>,
+    undo: Option<String>,
+    faults: Vec<Fault>,
+    rows: Vec<Judged>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +44,10 @@ pub struct Judged {
 pub enum RowResult {
     Ready(Row),
     Waiting(Vec<Missing>),
-    Faulty(Vec<Fault>),
+    Faulty {
+        faults: Vec<Fault>,
+        missing: Vec<Missing>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,12 +88,26 @@ pub enum SameCause {
 pub struct Missing {
     pub field: String,
     pub path: String,
+    pub not_in: NotIn,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotIn {
+    Head,
+    EitherTree,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fault {
-    pub field: String,
+    pub place: Place,
     pub reason: Reason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    File,
+    Row,
+    Field(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,12 +121,14 @@ pub enum Reason {
     Empty,
     NotText,
     NotList,
+    NotTextOrList,
     UnsupportedKind(String),
     SharedId(String),
     UnknownRule(String),
     NotPlainPath(String),
     NotInBase(String),
-    MissingFile(String),
+    NotInHead(String),
+    NotInEitherTree(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,7 +148,10 @@ enum Class {
 impl Reason {
     fn class(&self) -> Class {
         match self {
-            Reason::NotPlainPath(_) | Reason::NotInBase(_) | Reason::MissingFile(_) => Class::Path,
+            Reason::NotPlainPath(_)
+            | Reason::NotInBase(_)
+            | Reason::NotInHead(_)
+            | Reason::NotInEitherTree(_) => Class::Path,
             Reason::SharedId(_) | Reason::UnknownRule(_) => Class::Name,
             Reason::NotJson(_)
             | Reason::NotObject
@@ -130,14 +162,45 @@ impl Reason {
             | Reason::Empty
             | Reason::NotText
             | Reason::NotList
+            | Reason::NotTextOrList
             | Reason::UnsupportedKind(_) => Class::Form,
         }
     }
 }
 
+impl Facts {
+    pub fn new(
+        base: BTreeSet<String>,
+        head: BTreeSet<String>,
+        rules: BTreeSet<String>,
+    ) -> Result<Facts, Vec<BadFact>> {
+        Ok(Facts { base, head, rules })
+    }
+}
+
 impl Reading {
+    pub fn outcome(&self) -> Option<&str> {
+        self.outcome.as_deref()
+    }
+
+    pub fn scope(&self) -> Option<&str> {
+        self.scope.as_deref()
+    }
+
+    pub fn undo(&self) -> Option<&str> {
+        self.undo.as_deref()
+    }
+
+    pub fn faults(&self) -> &[Fault] {
+        &self.faults
+    }
+
+    pub fn rows(&self) -> &[Judged] {
+        &self.rows
+    }
+
     pub fn verdict(&self) -> Verdict {
-        let faulty = |row: &Judged| matches!(row.result, RowResult::Faulty(_));
+        let faulty = |row: &Judged| matches!(row.result, RowResult::Faulty { .. });
         let ready = |row: &Judged| matches!(row.result, RowResult::Ready(_));
         if !self.faults.is_empty() || self.rows.iter().any(faulty) {
             Verdict::Blocked
@@ -148,12 +211,12 @@ impl Reading {
         }
     }
 
-    fn ended_by(field: &str, reason: Reason) -> Reading {
+    fn ended_by(place: Place, reason: Reason) -> Reading {
         Reading {
-            faults: vec![Fault {
-                field: field.into(),
-                reason,
-            }],
+            outcome: None,
+            scope: None,
+            undo: None,
+            faults: vec![Fault { place, reason }],
             rows: Vec::new(),
         }
     }
@@ -276,11 +339,12 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn fault_at(&mut self, place: Place, reason: Reason) {
+        self.faults.push(Fault { place, reason });
+    }
+
     fn fault(&mut self, field: &str, reason: Reason) {
-        self.faults.push(Fault {
-            field: field.into(),
-            reason,
-        });
+        self.fault_at(Place::Field(field.into()), reason);
     }
 
     fn fields<'j>(
@@ -307,11 +371,11 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn entries<'j>(&mut self, field: &str, json: &'j Json) -> Option<&'j [(String, Json)]> {
+    fn entries<'j>(&mut self, place: Place, json: &'j Json) -> Option<&'j [(String, Json)]> {
         if let Json::Object(entries) = json {
             return Some(entries);
         }
-        self.fault(field, Reason::NotObject);
+        self.fault_at(place, Reason::NotObject);
         None
     }
 
@@ -358,7 +422,7 @@ impl<'a> Walk<'a> {
 
     fn row(mut self, json: &Json) -> Judged {
         let (mut id, mut text, mut proof) = (None, None, None);
-        if let Some(entries) = self.entries("row", json) {
+        if let Some(entries) = self.entries(Place::Row, json) {
             self.fields(
                 "",
                 &ROW_FIELDS,
@@ -387,10 +451,16 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         let result = match row {
-            _ if !self.faults.is_empty() => RowResult::Faulty(self.faults),
+            _ if !self.faults.is_empty() => RowResult::Faulty {
+                faults: self.faults,
+                missing: Vec::new(),
+            },
             _ if !self.missing.is_empty() => RowResult::Waiting(self.missing),
             Some(row) => RowResult::Ready(row),
-            None => RowResult::Faulty(self.faults),
+            None => RowResult::Faulty {
+                faults: self.faults,
+                missing: Vec::new(),
+            },
         };
         Judged { id, result }
     }
@@ -404,7 +474,7 @@ impl<'a> Walk<'a> {
     }
 
     fn proof(&mut self, field: &str, json: &Json) -> Option<Proof> {
-        let entries = self.entries(field, json)?;
+        let entries = self.entries(Place::Field(field.into()), json)?;
         let prefix = format!("{field}.");
         let is_kind = |entry: &&(String, Json)| entry.0 == "kind";
         let kind = entries
@@ -507,8 +577,9 @@ impl<'a> Walk<'a> {
             Moment::Plan => self.missing.push(Missing {
                 field: field.into(),
                 path: path.into(),
+                not_in: NotIn::Head,
             }),
-            Moment::Verify => self.fault(field, Reason::MissingFile(path.into())),
+            Moment::Verify => self.fault(field, Reason::NotInHead(path.into())),
         }
     }
 }
@@ -540,14 +611,17 @@ fn shared_ids(rows: &[&Json]) -> BTreeSet<String> {
 pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let entries = match serde_json::from_str(text) {
         Ok(Json::Object(entries)) => entries,
-        Ok(_) => return Reading::ended_by("file", Reason::NotObject),
-        Err(error) => return Reading::ended_by("file", Reason::NotJson(error.to_string())),
+        Ok(_) => return Reading::ended_by(Place::File, Reason::NotObject),
+        Err(error) => return Reading::ended_by(Place::File, Reason::NotJson(error.to_string())),
     };
     if entries
         .iter()
         .any(|(name, value)| name == "schema_version" && !matches!(value, Json::Whole(1)))
     {
-        return Reading::ended_by("schema_version", Reason::UnknownVersion);
+        return Reading::ended_by(
+            Place::Field("schema_version".into()),
+            Reason::UnknownVersion,
+        );
     }
     let no_id = BTreeSet::new();
     let mut walk = Walk::new(moment, facts, &no_id);
@@ -566,6 +640,9 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     );
     let shared = shared_ids(&rows);
     Reading {
+        outcome: None,
+        scope: None,
+        undo: None,
         faults: walk.faults,
         rows: rows
             .iter()
