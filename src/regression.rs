@@ -96,27 +96,24 @@ pub fn lines(rows: &[Row]) -> Vec<Line> {
 
 pub fn choose(row: &Row) -> Choice {
     let mut faults = Vec::new();
-    let answer = match trace(row) {
-        Trace::NotInHead => {
-            faults.push(Fault::TestNotInHead);
-            None
+    let mut answer = None;
+    let head = row.commits.last().map_or(&row.base.holders, |c| &c.holders);
+    if head.contains(&row.test.file) {
+        let walk = walk(row, &row.test.file, row.commits.len());
+        match walk.stop {
+            Stop::AtBase if row.base_row.is_some() => answer = Some(Choice::Settled),
+            Stop::AtBase => faults.push(Fault::TestNotNew),
+            Stop::Start(_) if walk.replay.is_none() => faults.push(Fault::NoFixAfterStart),
+            Stop::Start(_) => answer = walk.replay,
+            Stop::Sources(at, files) => {
+                faults.extend(proved_by_every_source(row, at, &files));
+                faults.push(Fault::SourceNotKnown(files.into_iter().cloned().collect()));
+            }
+            Stop::NotKnown => {}
         }
-        Trace::AtBase if row.base_row.is_some() => Some(Choice::Settled),
-        Trace::AtBase => {
-            faults.push(Fault::TestNotNew);
-            None
-        }
-        Trace::New { replay: None } => {
-            faults.push(Fault::NoFixAfterStart);
-            None
-        }
-        Trace::New { replay } => replay,
-        Trace::LinkBroken => None,
-        Trace::Sources(files) => {
-            faults.push(Fault::SourceNotKnown(files));
-            None
-        }
-    };
+    } else {
+        faults.push(Fault::TestNotInHead);
+    }
     faults.extend(link_faults(row));
     if row.fixes.is_empty() {
         faults.push(Fault::NoFixPath);
@@ -140,59 +137,105 @@ pub fn choose(row: &Row) -> Choice {
     }
 }
 
-enum Trace {
-    NotInHead,
-    AtBase,
-    New { replay: Option<Choice> },
-    LinkBroken,
-    Sources(Vec<String>),
+struct Walk<'a> {
+    stop: Stop<'a>,
+    replay: Option<Choice>,
 }
 
-fn trace(row: &Row) -> Trace {
-    let mut file = &row.test.file;
-    let head = row.commits.last().map_or(&row.base.holders, |c| &c.holders);
-    if !head.contains(file) {
-        return Trace::NotInHead;
-    }
+enum Stop<'a> {
+    AtBase,
+    Start(usize),
+    Sources(usize, Vec<&'a String>),
+    NotKnown,
+}
+
+fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
+    let mut file = file;
     let mut replay = None;
-    for (parent, before, commit) in steps(row).rev() {
-        if commit.parents != [parent] {
-            return Trace::LinkBroken;
-        }
-        if !before.contains(file) {
-            let ended: Vec<&String> = before.difference(&commit.holders).collect();
-            match ended.as_slice() {
-                [] => return Trace::New { replay },
-                [old] => file = old,
-                _ => return Trace::Sources(ended.into_iter().cloned().collect()),
+    let mut stop = Stop::AtBase;
+    for (at, step) in steps(row).enumerate().take(commits).rev() {
+        match step.commit.parents.as_slice() {
+            [only] if only == step.parent => {}
+            [] => {
+                stop = Stop::Start(at);
+                break;
+            }
+            _ => {
+                stop = Stop::NotKnown;
+                break;
             }
         }
-        if !commit.changes.is_disjoint(&row.fixes) {
+        if !step.before.contains(file) {
+            let ended: Vec<&String> = step.before.difference(&step.commit.holders).collect();
+            match ended.as_slice() {
+                [] => {
+                    stop = Stop::Start(at);
+                    break;
+                }
+                [old] => file = old,
+                _ => {
+                    stop = Stop::Sources(at, ended);
+                    break;
+                }
+            }
+        }
+        if !step.commit.changes.is_disjoint(&row.fixes) {
             replay = Some(Choice::Replay {
-                commit: parent.into(),
+                commit: step.parent.into(),
                 file: file.clone(),
             });
         }
     }
-    Trace::AtBase
+    Walk { stop, replay }
 }
 
-fn steps(
-    row: &Row,
-) -> impl DoubleEndedIterator<Item = (&str, &BTreeSet<String>, &Commit)> + use<'_> {
+fn proved_by_every_source(row: &Row, joined: usize, files: &[&String]) -> Option<Fault> {
+    let at_base = files
+        .iter()
+        .filter(|file| row.base.holders.contains(**file))
+        .count();
+    let mut stops = files.iter().map(|file| walk(row, file, joined).stop);
+    if at_base == files.len() {
+        return stops
+            .all(|stop| matches!(stop, Stop::AtBase))
+            .then_some(Fault::TestNotNew);
+    }
+    let Some(Stop::Start(start)) = stops.next() else {
+        return None;
+    };
+    let one_start = stops.all(|stop| matches!(stop, Stop::Start(at) if at == start));
+    let fixed = row
+        .commits
+        .iter()
+        .skip(start + 1)
+        .any(|commit| !commit.changes.is_disjoint(&row.fixes));
+    (at_base == 0 && one_start && !fixed).then_some(Fault::NoFixAfterStart)
+}
+
+struct Step<'a> {
+    parent: &'a str,
+    before: &'a BTreeSet<String>,
+    commit: &'a Commit,
+}
+
+fn steps(row: &Row) -> impl DoubleEndedIterator<Item = Step<'_>> + ExactSizeIterator {
     row.commits.iter().enumerate().map(|(at, commit)| {
         let before = at.checked_sub(1).and_then(|before| row.commits.get(before));
-        let (id, holders) = before.map_or((&row.base.id, &row.base.holders), |before| {
+        let (parent, before) = before.map_or((&row.base.id, &row.base.holders), |before| {
             (&before.id, &before.holders)
         });
-        (id.as_str(), holders, commit)
+        Step {
+            parent,
+            before,
+            commit,
+        }
     })
 }
 
 fn link_faults(row: &Row) -> Vec<Fault> {
     let mut not_one = Vec::new();
     let mut other = Vec::new();
-    for (parent, _, commit) in steps(row) {
+    for Step { parent, commit, .. } in steps(row) {
         match commit.parents.as_slice() {
             [only] if only == parent => {}
             [_] => other.push(commit.id.clone()),
