@@ -10,23 +10,23 @@
 
 - If the input digest cannot be computed, jobs that need it stay owed until the reported cause is fixed, for example by moving the records folder outside the project.
 
-- The key reads a linked `package.json`, `tsconfig.json`, `jsconfig.json`, `bunfig.toml` or `.env*` file when the link ends in a regular file of the repository. It refuses a linked `tsconfig.json` or `jsconfig.json` that has an `extends`. Use a regular file there to settle the jobs.
+- The key reads a linked `package.json`, `tsconfig.json`, `jsconfig.json`, `bunfig.toml` or `.env*` file when the link ends in a regular file of the repository. A linked `tsconfig.json` or `jsconfig.json` that has an `extends` counts as a settings fault. Use a regular file there.
 
 - The key and the type job follow `extends` with the same code. Both accept only one relative path to a regular project file outside `.git`. When a folder or link has the same name as the settings file, write `.json`. A project that takes its compiler settings from a package must name the file by a relative path, also into `node_modules`. With a package path the type job fails and the jobs stay owed. An installed settings file that a package names in its `extends` and that itself extends a package is refused too, and the printed step then applies to that installed file. A later version may ask the compiler for the effective settings in place of a model.
 
-- `bun test` also reads settings files that the type job does not read: a `jsconfig.json`, a root `tsconfig.json`, a `tsconfig.json` in a folder with no `package.json`, and the `paths` and `baseUrl` of an installed package. A fault in one of them, also in a test fixture, makes the test and coverage jobs run again in each `verify`. The pass line names the file and the step. An installed file cannot be repaired for long, so its package must change.
+- A settings fault refuses all jobs of a run when it is in the `tsconfig.json` of a picked package, in the `extends` chain of that file, or in the `package.json` of the project root, of a picked package or of a workspace dependency of one. A fault in any other `tsconfig.json`, `jsconfig.json` or `package.json` makes the test and coverage jobs run again in each `verify`. That includes the settings of a test fixture, of a folder inside a package, of the project root and of a dependency. The pass line names the file and the step when the result store is on. An installed file cannot be repaired for long, so its package must change.
 
-- A settings file must be plain JSON with comments and trailing commas: double quotes, standard escapes and numbers, and no name two times in one object. Bun accepts more forms. The program refuses those, because the tools can read them in different ways.
+- With `module` set to `nodenext` the compiler also reads a `package.json` in a folder inside a package. The type job then uses what the compiler reads, also when that file is not in the plain form. The key holds the file, so a change of it runs the type job again.
 
-- Each text in a settings file must be a path inside the repository and outside `.git`, except for the names in the table of `src/tsc.rs`. So a text that is no path but looks like one, such as a value that starts with `/`, is refused too.
+- A settings file must be plain JSON with comments and trailing commas: double quotes, standard escapes and numbers, and no name two times in one object. The characters U+2028 and U+2029 are not accepted in it, because the tools end a line comment there and the parser of the program does not. Bun accepts more forms. The program refuses those, because the tools can read them in different ways.
 
-- A `paths` target with a `*` takes the text of the import. An import such as `@x/../../outside/a` can so name a file outside the repository. The type job refuses such a file when it exists. A stored result can still be used when all three conditions are true: an import walks out through the alias with `..`, the alias has a second target that exists, and the outside file is added later before that target.
+- Each text in a `tsconfig.json` or `jsconfig.json` of the repository, and in each file of its `extends` chain, must be a path inside the repository and outside `.git`, except for the names in the table of `src/tsc.rs`. So a text that is no path but looks like one, such as a value that starts with `/`, is a fault too. In an installed settings file this rule holds only for `baseUrl` and `paths`. No path in a `package.json` is judged.
+
+- The key promises the files of the repository and the pinned tools. A file outside the repository or in `.git` is state of the machine, like the clock or the network. A stored test result can still be used after such a file changed, by any route. The routes found are a `baseUrl` with a bare import that holds `..`, a `paths` target with `*` and an import that holds `..`, a path field of a `package.json` such as `main` or `module`, and code that opens a file by its path. A run in CI does not use the result store, so its tests run.
 
 - The program judges a settings file by its exact name. A disk that ignores letter case can also open `Tsconfig.json`. That is not checked, and a job on macOS must show it.
 
-- The package graph refuses a package behind a folder link, so no settings file is read through such a link. Only the shapes on Linux were tried.
-
-- The program does not judge the paths in `imports` and `exports` of a `package.json`. When such a path leaves the repository, only the file list of the compiler shows it, and the type job then refuses the file.
+- The package graph refuses a package behind a folder link, so the program takes no package settings through such a link. Only the shapes on Linux were tried.
 
 - Each run reads every installed `tsconfig.json` and `jsconfig.json` one time. With 1,000 of them in 50,000 installed files, a settled `check` or `verify` of a debug build took 20 to 60 ms longer.
 
