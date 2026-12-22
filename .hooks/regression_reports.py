@@ -7,7 +7,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from dart_test_report import (
     dart_events,
@@ -41,13 +41,14 @@ from regression_swift import (
 from reports import junit_root
 from run_recap import (
     ERROR,
-    EXPECTED,
     FAILED,
     NOT_RUN,
     PASSED,
     SKIPPED,
-    WHY,
+    SKIPS,
+    clash_of,
     not_red,
+    owed_why,
     passes_before,
 )
 from shard_discovery import pytest_config_for_paths
@@ -55,27 +56,25 @@ from shards import shard_folder
 from test_boundaries import DART_GROUPS, JS_GROUPS
 
 Selection = tuple[Path, Group, Gate, str]
-PYTEST_LOAD_ERROR = "collection failure"
-PYTEST_EXPECTED = "pytest.xfail"
+PYTEST_EXPECTED = "skipped[@type='pytest.xfail']"
 XCODE_EXPECTED = "Expected Failure"
 BUN_LOAD_ERROR = "# Unhandled error between tests"
-BUN_FILE_CASES = {"(unhandled error)", "(unnamed)"}
 
 
 class Ended(NamedTuple):
-    """What the runner's own report says of one named test; `node` is None when the report does not name it, and `expected` is true for an expected failure."""
+    """The result of one named test by the report and the exit code of its run; the default check only owes a row whose `node` is None, and `clash` holds what the report and the run say when they disagree."""
 
     state: str
     node: str | None = None
     expected: bool = False
+    clash: tuple[str, str] | None = None
 
 
 class UnnamedTest(Exception):
     """The run of one test ended with a result that proves nothing."""
 
     def __init__(self, ended: Ended) -> None:
-        unnamed = ended.expected and ended.state == NOT_RUN
-        super().__init__(WHY[EXPECTED if unnamed else ended.state])
+        super().__init__(owed_why(ended.state, ended.clash, expected=ended.expected))
         self.ended = ended
 
 
@@ -559,31 +558,39 @@ def _xcode_head_proven(
         and passed > 0
     ):
         return False
-    return "Passed" in _xcode_results((root, group, gate, node), rel, test_path, since)
+    selected = (root, group, gate, node)
+    return "Passed" in _xcode_results(selected, rel, test_path, since)[0]
+
+
+def _xcode_fails(nodes: list[object]) -> bool:
+    """A test or a suite of the bundle failed; an earlier try of a test that a retry passed does not count."""
+    return any(
+        item.get("result") == "Failed"
+        or item.get("nodeType") != "Test Case"
+        and _xcode_fails(cast(list[object], item.get("children") or []))
+        for item in nodes
+        if isinstance(item, dict)
+    )
 
 
 def _xcode_results(
     selected: Selection, rel: str, test_path: str, since: float | None
-) -> list[str]:
-    """Each result that the bundle gives to this test, a failure first."""
+) -> tuple[list[str], bool]:
+    """Each result that the bundle gives to this test, a failure first, and whether the bundle holds a failure."""
     root, group, gate, node = selected
     found = _xcode_test_nodes(root, group, gate, since)
-    if found is None:
-        return []
+    if not found or not found[0]:
+        return [], False
     nodes, exec_cwd = found
-    if not nodes:
-        return []
     leaf = node.rsplit("::", 1)[-1]
     pkg_dir = root / group["path"]
     target = _xcode_target_for(pkg_dir, pkg_dir, rel, live_cwd=exec_cwd)
     cls = (
         _swift_declaring_class(root / test_path, leaf) or PurePosixPath(test_path).stem
     )
-    return [
-        result
-        for result in ("Failed", "Passed", "Skipped", XCODE_EXPECTED)
-        if _xcode_node_matches(nodes, target, cls, leaf, result)
-    ]
+    kinds = ("Failed", "Passed", "Skipped", XCODE_EXPECTED)
+    results = [k for k in kinds if _xcode_node_matches(nodes, target, cls, leaf, k)]
+    return results, _xcode_fails(nodes)
 
 
 def _report_directory(root: Path, group: Group, gate: Gate) -> Path | None:
@@ -712,6 +719,11 @@ def _junit_head(
     )
 
 
+def _is_xcode(group: Group, gate: Gate) -> bool:
+    command = " ".join(gate["command"])
+    return group.get("language") == "swift" and "xcodebuild" in command
+
+
 def named_result(
     selected: Selection, report: Path, path: str, cwd: Path, output: str
 ) -> Ended:
@@ -721,15 +733,19 @@ def named_result(
     if lang == "dart":
         leaf = node.rsplit("::", 1)[-1]
         exact = _resolve_grouped_title(root / path, leaf, DART_GROUPS)
-        state = dart_test_state(
+        state, proven = dart_test_state(
             output, exact, lambda place: _path_matches_attr(place, rel, path)
         )
-        return Ended(state, node if state in {PASSED, FAILED, SKIPPED} else None)
-    if lang == "swift" and "xcodebuild" in " ".join(gate["command"]):
-        found = _xcode_results(selected, rel, path, None)
+        return Ended(state, node if proven else None)
+    if _is_xcode(group, gate):
+        found, fails = _xcode_results(selected, rel, path, None)
         if XCODE_EXPECTED in found and "Failed" not in found:
-            return Ended(NOT_RUN, node, expected=True)
-        return Ended(found[0].lower(), node) if found else Ended(NOT_RUN)
+            return Ended(NOT_RUN, expected=True)
+        if not found:
+            return Ended(ERROR if fails else NOT_RUN)
+        state = found[0].lower()
+        owed = state == SKIPPED or fails and state == PASSED
+        return Ended(state, None if owed else node)
     try:
         xml_root = junit_root(report)
     except (OSError, ValueError, ET.ParseError):
@@ -750,28 +766,17 @@ def _junit_result(
         named = _py_node(node, cases, mods, cls_part)
     else:
         cases = _generic_cases(root, group, xml_root, rel, path, node)
-    if not cases or named is None:
-        return Ended(ERROR if _file_error(xml_root) else NOT_RUN)
+    if not cases:
+        broken = any(mark.tag in {"failure", "error"} for mark in xml_root.iter())
+        return Ended(ERROR if broken else NOT_RUN)
+    if named is None:
+        return Ended(NOT_RUN)
     marks = {mark.tag for case in cases for mark in case}
     for tag, state in (("failure", FAILED), ("error", ERROR), ("skipped", SKIPPED)):
         if tag in marks:
-            expected = state == SKIPPED and any(
-                mark.get("type") == PYTEST_EXPECTED
-                for case in cases
-                for mark in case.iter("skipped")
-            )
-            return Ended(state, named, expected)
+            marked = any(case.find(PYTEST_EXPECTED) is not None for case in cases)
+            return Ended(state, named, state == SKIPPED and marked)
     return Ended(PASSED, named)
-
-
-def _file_error(xml_root: ET.Element) -> bool:
-    """The report holds an error of the test file: pytest and Bun give it a case of its own."""
-    return any(
-        error.get("message") == PYTEST_LOAD_ERROR for error in xml_root.iter("error")
-    ) or any(
-        case.get("name") in BUN_FILE_CASES and case.find("failure") is not None
-        for case in xml_root.iter("testcase")
-    )
 
 
 class NoResult(Exception):
@@ -796,8 +801,9 @@ def ended_run(
     start: Callable[[], subprocess.CompletedProcess[str]],
     *,
     quick: bool,
+    head: bool = True,
 ) -> tuple[Ended, subprocess.CompletedProcess[str]]:
-    """Run one test and read its result from the report; Bun prints a load error and writes no report."""
+    """Run one test and read its result from the report and the exit code; Bun prints a load error and writes no report."""
     try:
         ran = start()
     except NoResult as error:
@@ -808,7 +814,16 @@ def ended_run(
         if ended.state != ERROR:
             raise
         return ended, ran
-    return named_result(selected, report, path, cwd, ran.stdout or ""), ran
+    ended = named_result(selected, report, path, cwd, ran.stdout or "")
+    _, group, gate, _ = selected
+    lang = group.get("language")
+    clash = clash_of(
+        (ended.state, ended.node is not None),
+        (ran.returncode, 1 if lang == "python" else None),
+        coded=lang != "dart" and not _is_xcode(group, gate),
+        head=head,
+    )
+    return ended._replace(state=ERROR, clash=clash) if clash else ended, ran
 
 
 def _dart_no_start(
@@ -847,10 +862,14 @@ def judge_named(
         return _dart_passes(*test, copies)
     # A quick run got a pass at the head from this machine, so a load error is the fault of the tree.
     refused = ended.node is not None or quick
-    if ended.state == ERROR and refused or ended.state == SKIPPED and not quick:
-        if ended.node is None and test[0].endswith(".dart"):
-            return _dart_no_start(*test, *ran, copies)
-        return not_red(*test, *ran)
+    if ended.state == SKIPPED and ended.node is not None and not quick:
+        return not_red(*test, ran[0], SKIPS)
+    if ended.state == ERROR and refused:
+        if not test[0].endswith(".dart"):
+            return not_red(*test, *ran)
+        if ended.clash:
+            return not_red(*test, ran[0], str(UnnamedTest(ended)))
+        return _dart_no_start(*test, *ran, copies)
     raise UnnamedTest(ended)
 
 

@@ -24,14 +24,19 @@ PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
     "not run",
 )
 EXPECTED = "expected failure"
+FIX_HEAD = "make it pass at the head first"
 HEAD_ENDS = {
-    FAILED: ("fails", ""),
-    ERROR: ("ends with an error", ""),
-    EXPECTED: ("is marked as an expected failure", "remove the mark and "),
+    FAILED: ("fails at the head", FIX_HEAD),
+    ERROR: ("ends with an error at the head", FIX_HEAD),
+    EXPECTED: (
+        "is marked as an expected failure at the head",
+        f"remove the mark and {FIX_HEAD}",
+    ),
 }
+SKIPS = "the runner reports this test as skipped"
 WHY = {
     ERROR: "the runner reports an error for this test or its file",
-    SKIPPED: "the runner reports this test as skipped; only a check in which it runs can prove it",
+    SKIPPED: f"{SKIPS}; only a check in which it runs can prove it",
     NOT_RUN: "its result does not name this test",
     EXPECTED: "the runner reports an expected failure of this test",
 }
@@ -144,12 +149,40 @@ class Tally:
             )
 
 
-def head_refusal(test: str, end: str) -> str:
-    ends, step = HEAD_ENDS[end]
-    return (
-        f"{test} {ends} at the head, so it cannot prove the fix; {step}make it pass at "
-        "the head first"
-    )
+def head_refusal(test: str, end: tuple[str, str]) -> str:
+    ends, step = end
+    return f"{test} {ends}, so it cannot prove the fix; {step}"
+
+
+def clash_of(
+    said: tuple[str, bool], ends: tuple[int, int | None], *, coded: bool, head: bool
+) -> tuple[str, str] | None:
+    """What the report and the run say when they disagree: `said` is the result and whether the whole report proves it, `ends` the exit code and the one code that a failure must have. A report with its own last word (Dart, Xcode; not `coded`) needs the exit code only for a pass at the head."""
+    (state, whole), (code, red) = said, ends
+    fits = {
+        PASSED: whole and (code == 0 or not coded and not head),
+        FAILED: not coded or (code != 0 if red is None else code == red),
+    }
+    if fits.get(state, True):
+        return None
+    if whole:
+        return state, f"ended with exit code {code}"
+    return state, f"failed (exit code {code})"
+
+
+def owed_why(state: str, clash: tuple[str, str] | None, *, expected: bool) -> str:
+    """Why the result of a test proves nothing."""
+    if clash:
+        said, run = clash
+        return f"the report says that this test {said}, but its run {run}"
+    return WHY[EXPECTED if expected and state == NOT_RUN else state]
+
+
+def clash_end(said: str, run: str) -> tuple[str, str]:
+    """The end at the head of a test whose report says one thing and whose run says another."""
+    clean = "make the run of this one test end with exit code 0 first"
+    ends = f"{said} at the head by its report, but its run {run}"
+    return ends, FIX_HEAD if said == FAILED else clean
 
 
 def passes_before(path: str, name: str, pre_fix: str) -> str:

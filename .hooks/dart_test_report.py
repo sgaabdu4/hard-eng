@@ -11,7 +11,6 @@ from gate_config import JsonObject
 WHITESPACE_RUN = re.compile(r"\s+")
 FLUTTER_FAILURE = "Test failed. See exception logs above"
 PRINT_LIMIT = 600
-FILE_CASES = ("loading ", "(setUpAll)")
 
 
 def _line_events(line: str) -> list[JsonObject] | None:
@@ -179,8 +178,10 @@ def dart_json_verdict(output: str) -> str | None:
     return "fail" if failed > 0 else ("pass" if passed > 0 else None)
 
 
-def dart_test_state(output: str, exact: str, in_file: Callable[[str], bool]) -> str:
-    """The result of one named test in the events of a finished run."""
+def dart_test_state(
+    output: str, exact: str, in_file: Callable[[str], bool]
+) -> tuple[str, bool]:
+    """The result of one named test in the events of a finished run, and whether the report as a whole proves it: a pass needs a last word that says that the run passed."""
     from run_recap import ERROR, FAILED, NOT_RUN, PASSED, SKIPPED
 
     suites: dict[object, str] = {}
@@ -200,9 +201,11 @@ def dart_test_state(output: str, exact: str, in_file: Callable[[str], bool]) -> 
             if name == exact and in_file(place):
                 skipped = event.get("skipped") is not False
                 seen.add(SKIPPED if skipped else PASSED if passed else FAILED)
-            elif name.startswith(FILE_CASES) and not passed:
+            elif not passed:
                 seen.add(ERROR)
     if not events or events[-1].get("type") != "done":
-        return NOT_RUN
+        return NOT_RUN, False
     order = (FAILED, SKIPPED, PASSED, ERROR)
-    return next((state for state in order if state in seen), NOT_RUN)
+    state = next((state for state in order if state in seen), NOT_RUN)
+    won = events[-1].get("success") is True
+    return state, state == FAILED or won and state == PASSED
