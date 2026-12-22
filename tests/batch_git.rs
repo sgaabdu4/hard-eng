@@ -1861,6 +1861,106 @@ fn no_cause_is_proved_when_an_earlier_setting_makes_a_part_of_the_conflict() -> 
     Ok(())
 }
 
+/// Each row has a named member with no reported path of its own: its pair has no conflict, only one
+/// in a path that is not reported, or only the one that the base alone has.
+#[test]
+fn a_member_with_no_reported_path_of_its_own_is_no_proved_cause() -> Tested {
+    let setting = |words: &[(usize, &str)]| (".gitattributes", nine(words));
+    let union = (1, "r merge=union");
+    let texts = |own: &[(&str, String)]| -> Files {
+        let list = own.iter().map(|(path, text)| (*path, text.as_str()));
+        files(&list.collect::<Vec<_>>())
+    };
+    let start = |z: bool| {
+        let mut all = texts(&[setting(&[union]), ("p", nine(&[])), ("r", nine(&[]))]);
+        all.extend(z.then(|| ("z".to_owned(), nine(&[]))));
+        all
+    };
+    let line = |from: &Files, path: &str, words: &[(usize, &str)]| {
+        let mut all = from.clone();
+        all.insert(path.into(), nine(words));
+        all
+    };
+    let probe = |z: bool| {
+        let old = start(z);
+        let mut base = line(&old, "r", &[(1, "base")]);
+        let mut second = line(&base, "r", &[(1, "base"), (9, "m2")]);
+        let mut last = line(&line(&old, "p", &[(5, "last")]), "r", &[(9, "last")]);
+        let mut late = "r merge".to_owned();
+        if z {
+            base = line(&base, "z", &[(1, "base")]);
+            second = line(&second, "z", &[(1, "base"), (9, "m2")]);
+            last = line(&last, "z", &[(9, "last")]);
+            late += "\nz merge=union";
+        }
+        let binary = [union, (5, "r merge=binary")];
+        let members = vec![
+            (false, line(&base, ".gitattributes", &[union, (9, &late)])),
+            (
+                false,
+                line(&line(&base, ".gitattributes", &binary), "p", &[(5, "m1")]),
+            ),
+            (false, second),
+            (true, last),
+        ];
+        (old, base, members)
+    };
+    let renamed = |from: &Files, to: &str| {
+        let mut all = from.clone();
+        all.remove("a");
+        all.insert(to.into(), nine(&[]));
+        all
+    };
+    let old = texts(&[
+        (".gitattributes", "b merge=union\n".into()),
+        ("a", nine(&[])),
+        ("s", nine(&[])),
+    ]);
+    let base = line(&old, "s", &[(5, "base")]);
+    let members = vec![
+        (false, changed(&base, &[(".gitattributes", "")])),
+        (false, changed(&base, &[("b", "own\n")])),
+        (false, renamed(&base, "c")),
+        (true, line(&renamed(&old, "b"), "s", &[(5, "last")])),
+    ];
+    let (plain, other) = (probe(false), probe(true));
+    let mut wrong = vec![];
+    for (place, (row, (old, base, members), paths, with_base)) in [
+        ("no conflict", plain, vec!["p", "r"], false),
+        ("only a path not reported", other, vec!["p", "r"], false),
+        (
+            "only the path of the base",
+            (old, base, members),
+            vec!["a", "b", "c", "s"],
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = scratch(&format!("batch-git-no-share-{place}"))?;
+        let ids = batch_ids(&root, &old, &base, &members)?;
+        let names = ["m0", "m1", "m2", "last"];
+        let given: Vec<_> = names
+            .iter()
+            .zip(&ids[1..])
+            .map(|(name, head)| ready(name, head))
+            .collect();
+        let (_, mut batch) = end_of(&root, &ids[0], &given)?;
+        let on_base = Join {
+            onto: tree_of(&root, &ids[0])?,
+            member: batch.members()[3].branch.clone(),
+        };
+        if let Some(Joined::Tree(tree)) = batch.facts().joins.get(&on_base).cloned() {
+            batch.checked(&tree, Checked::Passed);
+        }
+        let wanted = aside("last", &ids[4], &paths, one_of(&names[..3], with_base)?);
+        note(&mut wrong, row, asides(&batch.answer()?), vec![wanted]);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
 /// The decision leaves out a base on which the member passed alone. So does the reader.
 #[test]
 fn a_base_on_which_the_last_member_passed_alone_is_no_possible_cause() -> Tested {
@@ -2179,6 +2279,71 @@ impl Story {
     }
 }
 
+/// A join that Git makes for the test, not for the reader.
+fn joined_by_git(
+    root: &Path,
+    base: &str,
+    onto: &str,
+    head: &str,
+) -> Result<Joined, Box<dyn Error>> {
+    let from = String::from_utf8(git(root, &["merge-base", base, head])?)?;
+    let done = hard_eng::work::tool_command(Path::new("git"), root)
+        .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+        .args(["-z", &format!("--merge-base={}", from.trim()), onto, head])
+        .output()?;
+    let text = String::from_utf8(done.stdout.clone())?;
+    let mut parts = text.split_terminator('\0').map(str::to_owned);
+    match (done.status.code(), parts.next()) {
+        (Some(0), Some(tree)) => Ok(Joined::Tree(tree)),
+        (Some(1), Some(_)) => Ok(Joined::Conflict {
+            paths: parts.filter(|path| !path.is_empty()).collect(),
+        }),
+        _ => Err(format!("{done:?}").into()),
+    }
+}
+
+/// Whether each named cause has a reported path of its own and each reported path is of a named
+/// cause. `None` for an answer that names no proved cause of a conflict.
+fn stands(
+    root: &Path,
+    base: &str,
+    given: &[Ready],
+    one: &Aside,
+) -> Result<Option<bool>, Box<dyn Error>> {
+    let (names, with_base) = match &one.with {
+        With::Base => (vec![], true),
+        With::Member(name) => (vec![name.clone()], false),
+        With::Each(causes) => (causes.members().to_vec(), causes.base()),
+        With::OneOf(_) => return Ok(None),
+    };
+    let Cause::Paths(reported) = &one.cause else {
+        return Ok(None);
+    };
+    let in_conflict = |onto: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(match joined_by_git(root, base, onto, &one.member.head)? {
+            Joined::Tree(_) => vec![],
+            Joined::Conflict { paths } => paths,
+        })
+    };
+    let of_base = in_conflict(base)?;
+    let mut shares = vec![];
+    for name in names {
+        let cause = given.iter().find(|own| own.name == name).ok_or("no name")?;
+        let mut share = match joined_by_git(root, base, base, cause.head)? {
+            Joined::Tree(tree) => in_conflict(&tree)?,
+            Joined::Conflict { .. } => vec![],
+        };
+        share.retain(|path| !of_base.contains(path));
+        shares.push(share);
+    }
+    shares.extend(with_base.then_some(of_base));
+    let of_cause = |path: &String| shares.iter().any(|share| share.contains(path));
+    let has_own = |share: &Vec<String>| share.iter().any(|path| reported.contains(path));
+    Ok(Some(
+        shares.iter().all(has_own) && reported.iter().all(of_cause),
+    ))
+}
+
 #[test]
 fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of_the_story()
 -> Tested {
@@ -2226,32 +2391,43 @@ fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of
         } else {
             review(&tree(*base)?, &tree(*whole)?, &kept, set_aside)
         };
+        let mut judged = 0;
+        for one in asides(&answer) {
+            match stands(&root, &ids[*base], &given, &one).map_err(|error| error.to_string())? {
+                Some(false) => return Err(format!("{story:?}: no proof of {one:#?}")),
+                Some(true) => judged += 1,
+                None => {}
+            }
+        }
         if answer == wanted {
-            Ok(())
+            Ok(judged)
         } else {
             Err(format!("{story:?}: {answer:#?}, not {wanted:#?}"))
         }
     };
     let rows: Vec<_> = stories.iter().zip(&places).collect();
     assert_eq!(rows.len(), 216);
-    let wrong: Vec<String> = std::thread::scope(|scope| {
+    let ends: Vec<Result<usize, String>> = std::thread::scope(|scope| {
         let runs: Vec<_> = rows
             .chunks(54)
             .map(|part| {
-                scope.spawn(move || -> Vec<String> {
-                    part.iter().filter_map(|row| judge(*row).err()).collect()
+                scope.spawn(move || -> Vec<Result<usize, String>> {
+                    part.iter().map(|row| judge(*row)).collect()
                 })
             })
             .collect();
         runs.into_iter()
             .flat_map(|run| {
                 run.join()
-                    .unwrap_or_else(|_| vec!["a thread stopped".into()])
+                    .unwrap_or_else(|_| vec![Err("a thread stopped".into())])
             })
             .collect()
     });
+    let wrong: Vec<_> = ends.iter().filter_map(|end| end.as_ref().err()).collect();
     let first = &wrong[..wrong.len().min(2)];
     assert!(wrong.is_empty(), "{} stories: {first:#?}", wrong.len());
+    let judged: usize = ends.iter().flatten().sum();
+    assert_eq!(judged, 336, "each proved cause is judged");
     Ok(())
 }
 
