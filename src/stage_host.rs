@@ -8,10 +8,12 @@ use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
 use crate::tools::sha256_hex;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 use std::path::Path;
 
 const MAX_RECORD: u64 = 8 * 1024 * 1024;
+const MAX_ENTRIES: usize = 512;
+const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
 
 pub struct Ask<'a> {
     pub root: &'a Path,
@@ -636,6 +638,19 @@ fn archive(
     }
 }
 
+pub fn too_large<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Option<&'static str> {
+    if archive.len() > MAX_ENTRIES {
+        return Some("more than 512 entries");
+    }
+    let mut unpacked: u64 = 0;
+    for index in 0..archive.len() {
+        if let Ok(entry) = archive.by_index_raw(index) {
+            unpacked = unpacked.saturating_add(entry.size());
+        }
+    }
+    (unpacked > MAX_UNPACKED).then_some("more than 64 MiB unpacked")
+}
+
 fn open(bytes: &[u8], job: &str) -> Found {
     if job == jobs::ANALYZE {
         return Found::Unreadable("the analyzer report is not read by the stage adapter".into());
@@ -644,6 +659,9 @@ fn open(bytes: &[u8], job: &str) -> Found {
         Ok(archive) => archive,
         Err(error) => return Found::Unreadable(format!("not a zip archive: {error}")),
     };
+    if let Some(word) = too_large(&mut archive) {
+        return Found::Unreadable(format!("the archive holds {word}"));
+    }
     let own = format!("{job}.json");
     let mut records = Vec::new();
     for index in 0..archive.len() {
