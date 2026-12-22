@@ -9,7 +9,7 @@ import dependency_versions
 import plans
 import pytest
 import ship_scope
-from change_size import dependency_bump_needs_no_plan
+from change_size import dependency_bump_needs_no_plan, size_verdict
 from conftest import commit, git, init
 from shipping import ShippingError
 from test_debt_schedule import adopted, project, schedules
@@ -208,64 +208,60 @@ KEPT = ". A pull request with only a plan, version updates and lock files owes n
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
 
 
-def branched(tmp_path: Path, files: dict[str, str | None]) -> Path:
-    """A feature branch that holds the change and no plan."""
+def branched(
+    tmp_path: Path,
+    files: dict[str, str | None],
+    plans_held: dict[str, str] | None = None,
+) -> Path:
+    """A feature branch that holds the change, not yet committed."""
     root = tmp_path / "repo"
     init(root)
-    held = {"pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES, **UNREAD}
-    write(root, {**BASE, **held})
+    locks = {"pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES, **UNREAD}
+    write(root, {**BASE, **locks, **(plans_held or {})})
     commit(root, "base")
     git(root, "switch", "-qc", "update")
     write(root, files)
     return root
 
 
-@pytest.mark.parametrize(
-    ("files", "reason"),
-    [
-        (
-            {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS},
-            f"it changes pyproject.toml, which {VERSION_ONLY}{KEPT}",
-        ),
-        (
-            {"package.json": manifest("1.0.1"), "pnpm-lock.yaml": GAINS},
-            f"it changes package.json, which {VERSION_ONLY}{KEPT}",
-        ),
-        (
-            {"package.json": manifest("1.0.1"), "bun.lock": GAINS},
-            f"it changes bun.lock, which {VERSION_ONLY}{KEPT}",
-        ),
-        ({"package.json": SCRIPTS}, f"it changes package.json, which {VERSION_ONLY}"),
-        ({"uv.lock": GAINS}, f"it changes uv.lock, which {VERSION_ONLY}"),
-        (
-            {".mcp.json": mcp("1.0.1"), "uv.lock": GAINS},
-            f"it changes uv.lock, which {VERSION_ONLY}",
-        ),
-        (
-            {"deno.json": "{ }\n", "bun.lock": GAINS},
-            f"it changes bun.lock, which {VERSION_ONLY}",
-        ),
-        (
-            {"setup.cfg": "[options]\n", "uv.lock": GAINS},
-            f"it changes uv.lock, which {VERSION_ONLY}",
-        ),
-        (
-            {"package.json": manifest("1.0.1"), "bun.lock": GAINS, SOURCE: "V = 2\n"},
-            f"it changes bun.lock, which {VERSION_ONLY}",
-        ),
-    ],
-    ids=[
-        "uv pair",
-        "pnpm pair",
-        "bun pair",
-        "manifest alone",
-        "lock alone",
-        "MCP file and lock",
-        "unread deno manifest and lock",
-        "unread setup manifest and lock",
-        "pair beside a source file",
-    ],
-)
+REFUSALS: dict[str, tuple[dict[str, str | None], str]] = {
+    "uv pair": (
+        {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS},
+        f"it changes pyproject.toml, which {VERSION_ONLY}{KEPT}",
+    ),
+    "pnpm pair": (
+        {"package.json": manifest("1.0.1"), "pnpm-lock.yaml": GAINS},
+        f"it changes package.json, which {VERSION_ONLY}{KEPT}",
+    ),
+    "bun pair": (
+        {"package.json": manifest("1.0.1"), "bun.lock": GAINS},
+        f"it changes bun.lock, which {VERSION_ONLY}{KEPT}",
+    ),
+    "manifest alone": (
+        {"package.json": SCRIPTS},
+        f"it changes package.json, which {VERSION_ONLY}",
+    ),
+    "lock alone": ({"uv.lock": GAINS}, f"it changes uv.lock, which {VERSION_ONLY}"),
+    "MCP file and lock": (
+        {".mcp.json": mcp("1.0.1"), "uv.lock": GAINS},
+        f"it changes uv.lock, which {VERSION_ONLY}",
+    ),
+    "unread deno manifest and lock": (
+        {"deno.json": "{ }\n", "bun.lock": GAINS},
+        f"it changes bun.lock, which {VERSION_ONLY}",
+    ),
+    "unread setup manifest and lock": (
+        {"setup.cfg": "[options]\n", "uv.lock": GAINS},
+        f"it changes uv.lock, which {VERSION_ONLY}",
+    ),
+    "pair beside a source file": (
+        {"package.json": manifest("1.0.1"), "bun.lock": GAINS, SOURCE: "V = 2\n"},
+        f"it changes bun.lock, which {VERSION_ONLY}",
+    ),
+}
+
+
+@pytest.mark.parametrize(("files", "reason"), REFUSALS.values(), ids=REFUSALS)
 def test_the_refusal_names_the_planned_update(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -353,3 +349,37 @@ def test_the_plan_check_still_needs_a_plan_for_the_same_change(
     assert not dependency_bump_needs_no_plan(root, base, set(files))
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root, base=base)
+
+
+WALKED: dict[str, dict[str, str | None]] = {
+    **EXEMPT,
+    **OWES,
+    **{name: files for name, (files, _) in REFUSALS.items()},
+    **{
+        f"{name}, no plan": {"package.json": manifest("1.0.1"), LOCK: lock}
+        for name, lock in NO_PLAN.items()
+    },
+}
+DEVELOP_REFUSED = (False, False, False)
+DEVELOP_PASSED = {
+    "lock by lines alone, no plan": (True, True, False),
+    "plan alone": (True, False, True),
+}
+
+
+@pytest.mark.parametrize("name", WALKED)
+def test_every_caller_outside_the_debt_rule_answers_as_develop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """What `develop` answered for `ship`, for the plan check and for the size."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    files = WALKED[name]
+    root = branched(tmp_path, files, HELD_PLANS)
+    base = git(root, "rev-parse", "HEAD").strip()
+    commit(root, "change")
+    answers = (
+        ship_scope.ship_size(root)[0],
+        dependency_bump_needs_no_plan(root, base, set(files)),
+        size_verdict(root)[0],
+    )
+    assert answers == DEVELOP_PASSED.get(name, DEVELOP_REFUSED)
