@@ -588,9 +588,7 @@ impl Host {
                 )));
             }
         };
-        let safe =
-            location.starts_with("https://") || (self.loopback && location.starts_with(LOOPBACK));
-        if !safe {
+        if !safe_redirect(&location, self.loopback) {
             return Err(HostError(format!(
                 "GET {path}: the redirect leads to an address that is not https"
             )));
@@ -609,6 +607,10 @@ impl Host {
     }
 }
 
+fn safe_redirect(location: &str, loopback: bool) -> bool {
+    location.starts_with("https://") || (loopback && location.starts_with(LOOPBACK))
+}
+
 fn whole<T>(path: &str, total: u64, items: Vec<T>) -> Result<Vec<T>, HostError> {
     if total != items.len() as u64 {
         return Err(HostError(format!(
@@ -617,4 +619,22 @@ fn whole<T>(path: &str, total: u64, items: Vec<T>) -> Result<Vec<T>, HostError> 
         )));
     }
     Ok(items)
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_loopback_host_follows_a_redirect_to_a_loopback_http_address() {
+    let rows = [
+        ("https://example.invalid/blob/9", false, true),
+        ("https://example.invalid/blob/9", true, true),
+        ("http://127.0.0.1:9/blob/9", false, false),
+        ("http://127.0.0.1:9/blob/9", true, true),
+        ("http://example.invalid/blob/9", true, false),
+        ("http://example.invalid/blob/9", false, false),
+    ];
+    let wrong: Vec<_> = rows
+        .iter()
+        .filter(|(location, loopback, safe)| safe_redirect(location, *loopback) != *safe)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
 }
