@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import look
+import look_passes
 import look_records
 import pytest
 import ui_measure
@@ -78,7 +79,7 @@ def covering(
         digests,
         look_records.lacks_record(project, digests),
     )
-    return look_records.covering_record(
+    return look_passes.covering_record(
         project,
         head(project),
         dict(zip(digests, keys, strict=True)),

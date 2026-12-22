@@ -381,7 +381,7 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
 ) -> None:
     import json
 
-    import look_records
+    import look_passes
     import native_ui
 
     repo, old_web, middle, head, look_dir = _carry_chain_repo(tmp_path)
@@ -391,9 +391,9 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
         "outcome": "clean",
         "images": [{"sha256": "d1", "read": True}],
     }
-    mid_record = look_records.combined([shot1], ["d1"], base_old, {"d1"}, None)
+    mid_record = look_passes.combined([shot1], ["d1"], base_old, {"d1"}, None)
     mid_record["head"] = middle
-    head_record = look_records.combined(
+    head_record = look_passes.combined(
         [shot1, shot2],
         ["d1", "d2"],
         mid_record,
@@ -420,7 +420,7 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
         "outcome": "clean",
         "images": [{"sha256": "d4", "read_at": "T4", "read": True}],
     }
-    native_reused = look_records.combined(
+    native_reused = look_passes.combined(
         [shot1], ["d4"], native_base, {"d4"}, None, repo
     )
     native_reused_head = "d" * 40
@@ -455,7 +455,7 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
 ) -> None:
     import json
 
-    import look_records
+    import look_passes
     import native_ui
 
     repo, old_web, middle, _, look_dir = _carry_chain_repo(tmp_path)
@@ -490,7 +490,7 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
     assert native_ui.backing_record_is_web(
         repo, legacy_head, visible, {"d3"}, lambda _: True
     )
-    reused = look_records.combined([shot1], ["d3"], legacy_record, {"d3"}, None, repo)
+    reused = look_passes.combined([shot1], ["d3"], legacy_record, {"d3"}, None, repo)
     reused_head = "c" * 40
     reused["head"] = reused_head
     (look_dir / f"{middle}-legacy.json").unlink()
@@ -773,12 +773,12 @@ def _write_carried_look(
     import json
 
     import look
-    import look_records
+    import look_passes
 
     shot = tmp_path / "shot.png"
     shot.write_bytes(after)
     digest = ui_proof.sha256(after)
-    carried = look_records.combined([shot], [digest], old_record, {digest}, None, root)
+    carried = look_passes.combined([shot], [digest], old_record, {digest}, None, root)
     carried["head"] = new_head
     record_path = look.record_path(root, new_head, [digest])
     record_path.parent.mkdir(parents=True, exist_ok=True)

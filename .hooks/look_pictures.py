@@ -243,7 +243,7 @@ class Pictures:
 
 
 def carried(item: Mapping[str, object]) -> bool:
-    """Whether an image entry was carried from an earlier record (see `look_records.combined`): its verdict and points are those of the read that it carries, under the name that read used."""
+    """Whether an image entry was carried from an earlier record (see `look_passes.combined`): its verdict and points are those of the read that it carries, under the name that read used."""
     return "carried_from" in item
 
 
@@ -292,7 +292,7 @@ def design_deltas(
     links: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, "Delta"], dict[str, str]]:
     """The design lines added or changed since the entry that last judged each picture on this branch, carried or read (see `_newest_reads`), when its own inputs equal that entry, by digest; and the key that holds back each picture. A picture whose design change only removed lines is wanted with the key of that read, so a clean counted read holds it back as when the design did not change, unless that read lists an old measured item on it (see `_old_items`); every other picture is wanted with its own key. `keyed` gives the keys of this run under another design digest. `links` are the rename links of the run (see `look_ends.rename_links`), so a renamed picture matches the read of its earlier name. With `every` (`look --all`) each picture gets a full read."""
-    from look_records import unambiguous_keys
+    from look_passes import unambiguous_keys
 
     wanted = unambiguous_keys(digests, keys)
     open_ = (
@@ -364,7 +364,7 @@ def keys_under(
 
 
 def _held_now(root: Path, head: str, point: str, wanted: dict[str, str]) -> set[str]:
-    """The digests whose newest record on this branch under the key of this run is of this head, or covers them with a counted pass (see `look_passes.held_back`), so the match of develop (see `look_records.covering_record`) decides them; a record that failed the picture, or whose pass is from before the branch work, leaves it to a design-delta read."""
+    """The digests whose newest record on this branch under the key of this run is of this head, or covers them with a counted pass (see `look_passes.held_back`), so the match of develop (see `look_passes.covering_record`) decides them; a record that failed the picture, or whose pass is from before the branch work, leaves it to a design-delta read."""
     from look_passes import held_back
     from look_records import branch_records
 

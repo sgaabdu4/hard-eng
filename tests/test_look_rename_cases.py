@@ -6,7 +6,7 @@ import pytest
 from conftest import git
 from look import record_path
 from look_answer import fail_parts
-from look_records import combined
+from look_passes import combined
 from test_look import (
     PNG,
     good_answer,
