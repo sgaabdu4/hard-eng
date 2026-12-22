@@ -4,19 +4,24 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// A test process and each Git start of a test get this in the place of the machine and the person.
-/// Without a home folder and with no other variable, Git finds no settings of a person.
-const SEALED: [(&str, &str); 2] = [("HOME", "/absent/home"), ("GIT_CONFIG_NOSYSTEM", "1")];
+/// These close the places of the machine that are a part of Git: its system settings, its system
+/// attributes and its template folder.
+const SEALED: [(&str, &str); 3] = [
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_ATTR_NOSYSTEM", "1"),
+    ("GIT_TEMPLATE_DIR", ""),
+];
 
-/// Git in `root` for the test itself. It has no variable of the machine but the two places.
+/// Git in `root` for the test itself.
 pub fn own_git(root: &Path) -> Command {
     let mut command = hard_eng::work::tool_command(Path::new("git"), root);
     command.envs(SEALED);
     command
 }
 
-/// One test of this file in a new process. Of the machine, it has only the folders of the programs
-/// and of temporary files. `SEALED_TEST` names the test.
+/// One test of this file in a new process. Of the variables of the machine, it has only the folders
+/// of the programs and of temporary files. Without a home folder, Git finds no file of a person.
+/// `SEALED_TEST` names the test.
 pub fn child(test: &str) -> Result<Command, Box<dyn Error>> {
     let mut command = Command::new(std::env::current_exe()?);
     command.args(["--exact", test]).env_clear().envs(SEALED);
