@@ -7,12 +7,17 @@ from typing import cast
 import gate_config
 import pytest
 from conftest import commit, configure, gate, git
+from test_e2e_writes import JOURNEY
 from test_shards import provisioned_nothing, serve
 
 FINDING = "a rule finding"
 TODO = "new.py:1 holds a TODO marker"
 STAGING = "a deferred service run"
 PROOF = "coverage/shards/rest/judged.txt"
+DRIFT = {
+    ".mcp.json": '{"mcpServers": {"docs": {"url": "https://one.example/mcp"}}}\n',
+    ".codex/config.toml": '[mcp_servers.docs]\nurl = "https://two.example/mcp"\n',
+}
 
 
 def leave_proof(root: Path, content: str | bytes) -> None:
@@ -226,26 +231,41 @@ def test_a_passed_rest_job_leaves_the_proof_that_the_join_reads(
 
 
 @pytest.mark.parametrize(
-    ("shard", "options"),
+    ("host", "shard", "options"),
     [
-        (None, {}),
-        ("1", {}),
-        ("merge", {}),
-        ("rest", {"quick": True}),
-        ("rest", {"verify_plan": False}),
-        ("rest", {"failing": True}),
-        ("rest", {"changed": True}),
+        ("GITHUB_ACTIONS", None, {}),
+        ("GITHUB_ACTIONS", "1", {}),
+        ("GITHUB_ACTIONS", "merge", {}),
+        ("GITHUB_ACTIONS", "rest", {"quick": True}),
+        ("GITHUB_ACTIONS", "rest", {"verify_plan": False}),
+        ("GITHUB_ACTIONS", "rest", {"failing": True}),
+        ("GITHUB_ACTIONS", "rest", {"changed": True}),
+        ("", "rest", {}),
     ],
-    ids=["no shard", "part", "join", "quick", "no plans", "failed gate", "open change"],
+    ids=[
+        "no shard",
+        "part",
+        "join",
+        "quick",
+        "no plans",
+        "failed gate",
+        "open change",
+        "local rest",
+    ],
 )
 def test_no_other_check_leaves_the_proof(
     runner: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
+    host: str,
     shard: str | None,
     options: dict[str, bool],
 ) -> None:
+    options = dict(options)
     base = change(runner.ROOT, "")
     only_rules(runner, monkeypatch, "")
+    monkeypatch.delenv("CI", raising=False)
+    if host:
+        monkeypatch.setenv(host, "true")
     failing = options.pop("failing", False)
     if failing:
         checks = [gate("broken", "raise SystemExit(1)")]
@@ -256,6 +276,57 @@ def test_no_other_check_leaves_the_proof(
     result = runner.check(base=base, shard=shard, **options)
     assert result == int(failing)
     assert not (runner.ROOT / PROOF).exists()
+
+
+def test_a_local_rest_check_leaves_no_proof_and_does_no_work_for_one(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    base = change(runner.ROOT, "")
+    (runner.ROOT / ".gitignore").write_text("__pycache__/\n")
+    commit(runner.ROOT, "coverage is not ignored")
+    only_rules(runner, monkeypatch, "")
+    monkeypatch.delenv("CI", raising=False)
+    trace = tmp_path_factory.mktemp("trace") / "git.txt"
+
+    def status_starts() -> int:
+        trace.write_text("")
+        with monkeypatch.context() as traced:
+            traced.setenv("GIT_TRACE", str(trace))
+            assert runner.check(base=base, shard="rest") == 0
+        return trace.read_text().count("built-in: git status")
+
+    with monkeypatch.context() as unmarked:
+        unmarked.setattr(runner, "mark_part", provisioned_nothing)
+        status_starts()
+        expected = status_starts()
+    assert (status_starts(), expected > 0) == (expected, True)
+    assert not (runner.ROOT / PROOF).exists()
+    assert git(runner.ROOT, "status", "--short") == ""
+
+
+@pytest.mark.parametrize(
+    ("files", "fault"),
+    [(DRIFT, "docs"), ({"e2e/orders.spec.ts": JOURNEY}, "e2e/orders.spec.ts:5")],
+    ids=["settings", "test write"],
+)
+def test_a_join_after_a_local_rest_check_judges_the_files_that_it_left_out(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str],
+    fault: str,
+) -> None:
+    for name, text in files.items():
+        (runner.ROOT / name).parent.mkdir(parents=True, exist_ok=True)
+        (runner.ROOT / name).write_text(text)
+    base = change(runner.ROOT, "")
+    only_rules(runner, monkeypatch, "")
+    monkeypatch.delenv("CI", raising=False)
+    assert runner.check(base=base, shard="rest") == 0
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert found(runner, capsys, base, "merge", fault)
 
 
 @pytest.mark.parametrize("fault", [TODO, STAGING], ids=["rule", "plan"])
