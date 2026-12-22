@@ -614,15 +614,18 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
 
 
 def mark_part(
-    shard: str | None, proven: bool, base: str | None = None, judged: bool = False
+    shard: str | None,
+    proven: bool,
+    base: str | None = None,
+    judged: set[str] | None = None,
 ) -> None:
     if shard:
         from debt import mark_rules
         from shards import mark_shard
 
         mark_shard(ROOT, shard, proven)
-        if judged and shard == "rest":
-            mark_rules(ROOT, base)
+        if judged is not None and shard == "rest":
+            mark_rules(ROOT, base, judged)
 
 
 def judged_by_rest(base: str | None) -> bool:
@@ -758,7 +761,8 @@ def check(
             )
             if not failed and ("limit lines",) in KEPT["references"]:
                 print(*keep("references", ("limit lines",), list), sep="\n")
-            mark_part(shard, False, base, not (failed or quick) and verify_plan)
+            full_pass = not (failed or quick) and verify_plan
+            mark_part(shard, False, base, rules[0] if full_pass else None)
             return int(failed)
     except Exception as error:
         process_group.ci_repro_note(ROOT, base, shard, FAILED_GATES, [str(error)])
