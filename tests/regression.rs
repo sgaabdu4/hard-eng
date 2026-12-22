@@ -783,8 +783,39 @@ fn places(commits: usize) -> Vec<Place> {
 
 fn ill_formed(place: Place) -> Vec<String> {
     match place {
-        Place::RowId | Place::TestName => texts(&["", "\n", "a\tb", "a\0", "a\u{7f}", "\u{85}a"]),
-        Place::BaseRowName => ill_formed(Place::TestName),
+        Place::RowId => texts(&[
+            "",
+            " ",
+            "\n",
+            "-a",
+            "/a",
+            "a b",
+            "a:b",
+            "a\u{7f}",
+            "é",
+            "\u{200b}",
+            "\u{feff}a",
+            "a".repeat(129).as_str(),
+        ]),
+        Place::TestName | Place::BaseRowName => texts(&[
+            "",
+            " ",
+            "\n",
+            " a",
+            "a ",
+            "--",
+            "a\tb",
+            "a\0",
+            "a\u{7f}",
+            "\u{85}a",
+            "é a",
+            "\u{200b}",
+            "\u{feff}a",
+            "\u{202e}abc",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a".repeat(513).as_str(),
+        ]),
         Place::BaseId | Place::CommitId(_) | Place::Parent { .. } => {
             let mut ids: Vec<String> = [0, 1, 39, 41, 63, 65]
                 .map(|length| "a".repeat(length))
@@ -941,36 +972,79 @@ fn no_text_of_a_refused_row_is_in_its_result() {
     }
 }
 
-#[test]
-fn a_path_takes_only_the_listed_characters() {
+/// The texts that the form judges wrongly, with every character alone, at the start, at the end and in the middle.
+fn judged_wrongly(takes: fn(&str) -> bool, want: fn(char) -> [bool; 4]) -> Vec<String> {
     let mut wrong = Vec::new();
-    let mut taken = 0;
-    let mut path = String::new();
+    let mut text = String::new();
     for c in '\0'..=char::MAX {
-        let listed = matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9')
-            || [
-                ' ', '.', '_', '-', '+', '@', '~', '#', '%', '=', ',', '(', ')', '[', ']', '{',
-                '}', '!', '$', '&', '\'',
-            ]
-            .contains(&c);
-        taken += usize::from(listed);
-        let edge = listed && c != ' ';
-        for (before, after, want) in [
-            ("", "", edge && c != '.'),
-            ("", "b", edge),
-            ("b", "", edge),
-            ("b", "b", listed || c == '/'),
-        ] {
-            path.clear();
-            path.push_str(before);
-            path.push(c);
-            path.push_str(after);
-            if PlainPath::new(&path).is_some() != want {
-                wrong.push(path.clone());
+        let places = [("", ""), ("", "b"), ("b", ""), ("b", "b")];
+        for ((before, after), want) in places.into_iter().zip(want(c)) {
+            text.clear();
+            text.push_str(before);
+            text.push(c);
+            text.push_str(after);
+            if takes(&text) != want {
+                wrong.push(text.clone());
             }
         }
     }
-    assert_eq!(taken, 26 + 26 + 10 + 21);
+    wrong
+}
+
+fn is_letter_or_digit(c: char) -> bool {
+    matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9')
+}
+
+#[test]
+fn a_path_takes_only_the_listed_characters() {
+    let wrong = judged_wrongly(
+        |text| PlainPath::new(text).is_some(),
+        |c| {
+            let marks = [
+                ' ', '.', '_', '-', '+', '@', '~', '#', '%', '=', ',', '(', ')', '[', ']', '{',
+                '}', '!', '$', '&', '\'',
+            ];
+            let listed = is_letter_or_digit(c) || marks.contains(&c);
+            let edge = listed && c != ' ';
+            [edge && c != '.', edge, edge, listed || c == '/']
+        },
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} wrong, first {:?}",
+        wrong.len(),
+        wrong[0]
+    );
+}
+
+#[test]
+fn a_row_id_takes_only_the_listed_characters() {
+    let wrong = judged_wrongly(
+        |text| RowId::new(text).is_some(),
+        |c| {
+            let first = is_letter_or_digit(c);
+            let listed = first || ['.', '_', '-', '/', '+', '@', '#', '='].contains(&c);
+            [first, first, listed, listed]
+        },
+    );
+    assert!(
+        wrong.is_empty(),
+        "{} wrong, first {:?}",
+        wrong.len(),
+        wrong[0]
+    );
+}
+
+#[test]
+fn a_test_name_takes_only_printable_ascii() {
+    let wrong = judged_wrongly(
+        |text| TestName::new(text).is_some(),
+        |c| {
+            let printable = ('\u{20}'..='\u{7e}').contains(&c);
+            let edge = printable && c != ' ';
+            [is_letter_or_digit(c), edge, edge, printable]
+        },
+    );
     assert!(
         wrong.is_empty(),
         "{} wrong, first {:?}",
@@ -984,9 +1058,16 @@ fn each_checked_text_takes_its_own_form() {
     for path in ["a", ".a", "a.", "...", "a b/c", "a/..b", "[id]/(x)/{y}.ts"] {
         assert!(PlainPath::new(path).is_some(), "{path:?}");
     }
-    for name in ["a", " ", "keeps the total › é", "a/b::c"] {
+    for name in [
+        "a",
+        "a/b::c",
+        "(1) keeps the total!",
+        "a".repeat(512).as_str(),
+    ] {
         assert!(TestName::new(name).is_some(), "{name:?}");
-        assert!(RowId::new(name).is_some(), "{name:?}");
+    }
+    for row_id in ["a", "7", "area/total-is-kept", "a".repeat(128).as_str()] {
+        assert!(RowId::new(row_id).is_some(), "{row_id:?}");
     }
     for id in [SIDE, LONG_ID] {
         assert!(CommitId::new(id).is_some(), "{id:?}");
