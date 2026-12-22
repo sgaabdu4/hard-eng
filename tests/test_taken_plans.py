@@ -459,6 +459,25 @@ STARTS: dict[str, tuple[Files, Files, int, str]] = {
 }
 
 
+Checked = tuple[int, str]
+
+
+def counted_checks(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[Callable[[], Checked], int], Checked] = lambda check, _: check(),
+) -> list[object]:
+    """The arguments of each check that a Stop starts; `answer` gets the real check and its number, and gives the answer that the hook reads."""
+    real: Callable[..., Checked] = agent_hooks.run_check
+    runs: list[object] = []
+
+    def run(*arguments: object, **named: object) -> Checked:
+        runs.append(arguments)
+        return answer(lambda: real(*arguments, **named), len(runs))
+
+    monkeypatch.setattr(agent_hooks, "run_check", run)
+    return runs
+
+
 @pytest.mark.parametrize("row", STARTS)
 def test_the_second_look_starts_by_the_table(
     tmp_path: Path, row: str, monkeypatch: pytest.MonkeyPatch
@@ -468,19 +487,16 @@ def test_the_second_look_starts_by_the_table(
     root = project(tmp_path / "project", {}, gate)
     payload = helper(root, taken)
     write(root, work)
-    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
-    runs: list[object] = []
 
-    def run(*arguments: object, **named: object) -> tuple[int, str]:
-        runs.append(arguments)
+    def answered(check: Callable[[], Checked], _: int) -> Checked:
         if row == "the check crashed":
             return 1, "a crash"
-        answer = real(*arguments, **named)
+        answer = check()
         if row == "refused, a file changed":
             write(root, {"a.py": "value = 3\n"})
         return answer
 
-    monkeypatch.setattr(agent_hooks, "run_check", run)
+    runs = counted_checks(monkeypatch, answered)
     with (root / ".git/hard-eng-check.lock").open("w") as lock:
         if row == "another check holds the lock":
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -657,26 +673,23 @@ def test_a_second_look_that_fails_gives_the_first_answer(
     root = project(tmp_path / "project", {})
     payload = helper(root, READY)
     write(root, SMALL)
-    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
-    runs: list[object] = []
 
     def fail(*_arguments: object) -> dict[str, str]:
         raise STOPPED[row]
 
     with (root / ".git/hard-eng-check.lock").open("w") as lock:
 
-        def run(*arguments: object, **named: object) -> tuple[int, str]:
-            runs.append(arguments)
-            if len(runs) == 2:
+        def answered(check: Callable[[], Checked], number: int) -> Checked:
+            if number == 2:
                 fail()
-            answer = real(*arguments, **named)
+            answer = check()
             if row == "Git cannot be read":
                 monkeypatch.setattr(agent_hooks, "dirty_files", fail)
             if row == "another check takes the lock":
                 fcntl.flock(lock, fcntl.LOCK_EX)
             return answer
 
-        monkeypatch.setattr(agent_hooks, "run_check", run)
+        runs = counted_checks(monkeypatch, answered)
         shown = stop(root, payload)
     assert shown.verdict == "blocks"
     assert f"Hard Eng: {WORDS}" in shown.words
@@ -691,14 +704,7 @@ def test_a_passed_second_look_is_remembered_until_a_file_changes(
     root = project(tmp_path / "project", {})
     payload = helper(root, READY)
     write(root, SMALL)
-    real: Callable[..., tuple[int, str]] = agent_hooks.run_check
-    runs: list[object] = []
-
-    def run(*arguments: object, **named: object) -> tuple[int, str]:
-        runs.append(arguments)
-        return real(*arguments, **named)
-
-    monkeypatch.setattr(agent_hooks, "run_check", run)
+    runs = counted_checks(monkeypatch)
     assert stop(root, payload) == ("passes", QUICK)
     assert stop(root, payload) == ("passes", agent_hooks.UNCHANGED_PASS)
     assert len(runs) == 2
