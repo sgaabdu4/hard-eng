@@ -451,6 +451,34 @@ fn a_base_test_that_moves_before_a_join_is_not_new() {
 }
 
 #[test]
+fn a_source_that_is_the_unchanged_base_row_is_not_an_old_test_of_a_new_row() {
+    let mut one = row(
+        JOINED,
+        &[FIRST, SECOND],
+        &[(&[FIRST, SECOND, JOINED], &[JOINED]), (&[FIX], &[JOINED])],
+    );
+    one.base_row = base_row(FIRST);
+    assert_eq!(
+        choose(&one),
+        Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[FIRST, SECOND]))])
+    );
+    let mut every = row(
+        JOINED,
+        &[FIRST],
+        &[
+            (&[FIRST, SECOND, OTHER], &[SECOND, OTHER]),
+            (&[SECOND, OTHER, JOINED], &[JOINED]),
+            (&[FIX], &[JOINED]),
+        ],
+    );
+    every.base_row = base_row(FIRST);
+    assert_eq!(
+        choose(&every),
+        Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[OTHER, SECOND]))])
+    );
+}
+
+#[test]
 fn a_joined_source_counts_as_all_of_its_own_sources() {
     let last = "tests/last.rs";
     let sources = Fault::SourceNotKnown(texts(&[JOINED, OTHER]));
@@ -780,26 +808,7 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
     }
 }
 
-/// The faults that hold for each test that could be the source.
-fn proved(
-    life: &Life,
-    plant: &Plant,
-    newest: usize,
-    fix_after: &impl Fn(usize) -> Option<usize>,
-) -> BTreeSet<Fault> {
-    match fate(life, plant, newest) {
-        Fate::AtBase => BTreeSet::from([Fault::TestNotNew]),
-        Fate::Made(made) if fix_after(made).is_none() => BTreeSet::from([Fault::NoFixAfterStart]),
-        Fate::Made(_) | Fate::NotKnown => BTreeSet::new(),
-        Fate::Joined(sources) => sources
-            .iter()
-            .map(|source| proved(source, plant, life.made - 1, fix_after))
-            .reduce(|all, one| all.intersection(&one).cloned().collect())
-            .unwrap_or_default(),
-    }
-}
-
-fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
+fn expected(story: &Story, plant: &Plant, old: Old, row: &Row) -> Choice {
     let fixed: &[(usize, &str)] = if plant.no_fix_path { &[] } else { &story.fixed };
     let fix_after = |made: usize| fixed.iter().map(|(at, _)| *at).find(|at| *at > made);
     let mut faults = Vec::new();
@@ -831,7 +840,7 @@ fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
                 .map(|source| source.file_at[&parent].clone())
                 .collect();
             files.sort();
-            faults.extend(proved(life, plant, last, &fix_after));
+            faults.extend(proved_by_every_reading(row, &readings(row)));
             faults.push(Fault::SourceNotKnown(files));
         }
     }
@@ -884,12 +893,8 @@ fn histories(longest: usize) -> Vec<Vec<Act>> {
     all
 }
 
-/// One planted fault up to three commits, and each pair of bad links up to two commits.
-fn plants(commits: usize) -> Vec<Plant> {
+fn single_plants(commits: usize) -> Vec<Plant> {
     let mut plants = vec![Plant::default()];
-    if commits > 3 {
-        return plants;
-    }
     plants.push(Plant {
         no_fix_path: true,
         links: Vec::new(),
@@ -900,6 +905,16 @@ fn plants(commits: usize) -> Vec<Plant> {
             links: vec![(at, link)],
         }));
     }
+    plants
+}
+
+/// One planted fault up to three commits, and each pair of bad links up to two commits.
+fn plants(commits: usize) -> Vec<Plant> {
+    let mut plants = vec![Plant::default()];
+    if commits > 3 {
+        return plants;
+    }
+    plants = single_plants(commits);
     if commits == 2 {
         for first in LINKS {
             plants.extend(LINKS.map(|second| Plant {
@@ -942,6 +957,319 @@ fn words(choice: &Choice) -> Vec<&'static str> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Base,
+    Commit(usize),
+    Hidden,
+}
+
+/// One possible past of the test: where it begins, and its file at each commit from there (0 is the base).
+#[derive(Clone)]
+struct Reading<'a> {
+    origin: Origin,
+    files: BTreeMap<usize, &'a String>,
+}
+
+/// Every past that ends in the file of the row, listed forward from the base with no result used twice.
+fn readings(row: &Row) -> Vec<Reading<'_>> {
+    let begin = |origin, at, file| Reading {
+        origin,
+        files: BTreeMap::from([(at, file)]),
+    };
+    let mut open: Vec<Reading> = Vec::new();
+    for file in &row.base.holders {
+        open.push(begin(Origin::Base, 0, file));
+    }
+    let (mut parent, mut before) = (&row.base.id, &row.base.holders);
+    for (at, commit) in (1..).zip(&row.commits) {
+        let mut next = Vec::new();
+        if commit.parents.len() == 1 && commit.parents[0] == *parent {
+            for reading in &open {
+                for file in &commit.holders {
+                    let was = reading.files[&(at - 1)];
+                    let stays = file == was;
+                    let moves = !commit.holders.contains(was) && !before.contains(file);
+                    if stays || moves {
+                        let mut longer = reading.clone();
+                        longer.files.insert(at, file);
+                        next.push(longer);
+                    }
+                }
+            }
+            if before.is_subset(&commit.holders) {
+                for file in commit.holders.difference(before) {
+                    next.push(begin(Origin::Commit(at), at, file));
+                }
+            }
+        } else {
+            let origin = if commit.parents.is_empty() {
+                Origin::Commit(at)
+            } else {
+                Origin::Hidden
+            };
+            for file in &commit.holders {
+                next.push(begin(origin, at, file));
+            }
+        }
+        open = next;
+        (parent, before) = (&commit.id, &commit.holders);
+    }
+    open.retain(|reading| reading.files[&row.commits.len()] == &row.test.file);
+    open
+}
+
+fn fix_after(row: &Row, start: usize) -> Option<usize> {
+    (1..)
+        .zip(&row.commits)
+        .filter(|(_, commit)| commit.changes.iter().any(|path| row.fixes.contains(path)))
+        .map(|(at, _)| at)
+        .find(|at| *at > start)
+}
+
+fn proved_by(row: &Row, reading: &Reading) -> BTreeSet<Fault> {
+    let fault = match reading.origin {
+        Origin::Base => {
+            let same = BaseRow {
+                test: Test {
+                    file: reading.files[&0].clone(),
+                    name: row.test.name.clone(),
+                },
+                fixes: row.fixes.clone(),
+            };
+            (row.base_row != Some(same)).then_some(Fault::TestNotNew)
+        }
+        Origin::Commit(at) => fix_after(row, at)
+            .is_none()
+            .then_some(Fault::NoFixAfterStart),
+        Origin::Hidden => None,
+    };
+    fault.into_iter().collect()
+}
+
+fn proved_by_every_reading(row: &Row, readings: &[Reading]) -> BTreeSet<Fault> {
+    readings
+        .iter()
+        .map(|reading| proved_by(row, reading))
+        .reduce(|all, one| &all & &one)
+        .unwrap_or_default()
+}
+
+fn from_every_reading(row: &Row) -> Choice {
+    let readings = readings(row);
+    let mut faults = proved_by_every_reading(row, &readings);
+    if readings.is_empty() {
+        faults.insert(Fault::TestNotInHead);
+    }
+    let sources = (0..row.commits.len())
+        .rev()
+        .map(|at| -> BTreeSet<&String> {
+            readings
+                .iter()
+                .filter_map(|reading| reading.files.get(&at).copied())
+                .collect()
+        })
+        .find(|files| files.len() > 1);
+    if let Some(files) = sources {
+        faults.insert(Fault::SourceNotKnown(files.into_iter().cloned().collect()));
+    }
+    let (mut not_one, mut other) = (Vec::new(), Vec::new());
+    let mut parent = &row.base.id;
+    for commit in &row.commits {
+        if commit.parents.len() != 1 {
+            not_one.push(commit.id.clone());
+        } else if commit.parents[0] != *parent {
+            other.push(commit.id.clone());
+        }
+        parent = &commit.id;
+    }
+    if !not_one.is_empty() {
+        faults.insert(Fault::NotOneParent(not_one));
+    }
+    if !other.is_empty() {
+        faults.insert(Fault::OtherParent(other));
+    }
+    if row.fixes.is_empty() {
+        faults.insert(Fault::NoFixPath);
+    }
+    if let ([reading], true) = (readings.as_slice(), faults.is_empty())
+        && reading.origin == Origin::Base
+    {
+        return Choice::Settled;
+    }
+    let mut never = row.fixes.clone();
+    for commit in &row.commits {
+        never.retain(|path| !commit.changes.contains(path));
+    }
+    if !never.is_empty() {
+        faults.insert(Fault::FixNeverChanged(never.into_iter().collect()));
+    }
+    if let ([reading], true) = (readings.as_slice(), faults.is_empty())
+        && let Origin::Commit(start) = reading.origin
+        && let Some(fix) = fix_after(row, start)
+    {
+        return Choice::Replay {
+            commit: row.commits[fix - 2].id.clone(),
+            name: row.test.name.clone(),
+            replay_file: reading.files[&(fix - 1)].clone(),
+            head_file: row.test.file.clone(),
+        };
+    }
+    Choice::Faulty(faults.into_iter().collect())
+}
+
+#[derive(Default)]
+struct Compared {
+    rows: usize,
+    counts: BTreeMap<&'static str, usize>,
+    wrong: Vec<String>,
+}
+
+impl Compared {
+    fn row(&mut self, row: &Row) {
+        let want = from_every_reading(row);
+        let got = choose(row);
+        self.rows += 1;
+        for word in words(&want) {
+            *self.counts.entry(word).or_default() += 1;
+        }
+        if got != want {
+            self.wrong
+                .push(format!("{row:?}: got {got:?}, want {want:?}"));
+        }
+    }
+
+    fn end(&self, table: &str) {
+        println!("{table}: {} rows, {:?}", self.rows, self.counts);
+        assert!(
+            self.wrong.is_empty(),
+            "{} of {} differ, first: {}",
+            self.wrong.len(),
+            self.rows,
+            self.wrong[0]
+        );
+    }
+}
+
+/// `holders` is the files that hold the test at the base and at each commit; `fixed` has one bit for each commit.
+fn graph(file: &str, holders: &[BTreeSet<String>], fixed: usize) -> Row {
+    let mut row = row(file, &[], &[]);
+    row.base.holders = holders[0].clone();
+    for (at, held) in (1..).zip(&holders[1..]) {
+        let fix = fixed & (1 << (at - 1)) != 0;
+        row.commits.push(Commit {
+            id: id(at),
+            parents: vec![id(at - 1)],
+            changes: set(&[if fix { FIX } else { "README.md" }]),
+            holders: held.clone(),
+        });
+    }
+    row
+}
+
+const OLD_ROWS: [Old; 3] = [Old::NoRow, Old::SameRow, Old::OtherFixes];
+
+#[test]
+fn every_holder_graph_of_three_commits_agrees_with_its_readings() {
+    let files = [FIRST, SECOND, OTHER];
+    let held: Vec<BTreeSet<String>> = (0..8)
+        .map(|bits| {
+            (0..3)
+                .filter(|at| bits & (1 << at) != 0)
+                .map(|at| files[at].into())
+                .collect()
+        })
+        .collect();
+    let links = [
+        vec![],
+        vec![(1, Link::NoParent)],
+        vec![(2, Link::NoParent)],
+        vec![(1, Link::OtherParent)],
+        vec![(2, Link::SecondParent)],
+    ];
+    let mut graphs = 0;
+    let mut compared = Compared::default();
+    for shape in 0..8 * 8 * 8 * 8 {
+        let holders = [0, 3, 6, 9].map(|bits| held[(shape >> bits) & 7].clone());
+        for fixed in [0, 1, 2, 4] {
+            let row = graph(SECOND, &holders, fixed);
+            for links in &links {
+                graphs += 1;
+                for old in OLD_ROWS {
+                    let plant = Plant {
+                        no_fix_path: false,
+                        links: links.clone(),
+                    };
+                    compared.row(&planted(&row, &plant, old));
+                }
+            }
+        }
+    }
+    assert_eq!(graphs, 81_920);
+    compared.end("holder graphs");
+}
+
+#[test]
+fn chosen_graphs_of_four_to_six_commits_agree_with_their_readings() {
+    let last = "tests/last.rs";
+    let graphs: [&[&[&str]]; 7] = [
+        &[&[FIRST], &[SECOND, OTHER], &[JOINED], &[JOINED], &[last]],
+        &[&[], &[FIRST], &[SECOND, OTHER], &[JOINED], &[last]],
+        &[
+            &[FIRST, SECOND],
+            &[JOINED],
+            &[FIRST, OTHER],
+            &[FIRST, OTHER],
+            &[last],
+        ],
+        &[
+            &[FIRST, OTHER],
+            &[FIRST, SECOND, OTHER],
+            &[JOINED, OTHER],
+            &[JOINED, OTHER],
+            &[last],
+        ],
+        &[
+            &[FIRST, SECOND],
+            &[OTHER, JOINED],
+            &[OTHER, JOINED],
+            &[last],
+            &[last],
+        ],
+        &[
+            &[],
+            &[FIRST, SECOND],
+            &[JOINED],
+            &[OTHER, SECOND],
+            &[OTHER, JOINED],
+            &[last],
+        ],
+        &[
+            &[FIRST, SECOND, OTHER],
+            &[JOINED, OTHER],
+            &[FIRST, SECOND, OTHER],
+            &[JOINED, SECOND],
+            &[OTHER, FIRST],
+            &[OTHER, FIRST],
+            &[last],
+        ],
+    ];
+    let mut compared = Compared::default();
+    for held in graphs {
+        let holders: Vec<BTreeSet<String>> = held.iter().map(|files| set(files)).collect();
+        let commits = holders.len() - 1;
+        for fixed in 0..1 << commits {
+            let row = graph(last, &holders, fixed);
+            for plant in single_plants(commits) {
+                for old in OLD_ROWS {
+                    compared.row(&planted(&row, &plant, old));
+                }
+            }
+        }
+    }
+    compared.end("chosen graphs");
+}
+
 #[test]
 fn every_short_history_gets_the_result_that_its_builder_knows() {
     let mut size = 0;
@@ -955,8 +1283,10 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
                 };
                 for plant in plants(acts.len()) {
                     for old in old_rows(acts.len()) {
-                        let want = expected(&told, &plant, *old);
-                        let got = choose(&planted(&told.row, &plant, *old));
+                        let row = planted(&told.row, &plant, *old);
+                        let want = expected(&told, &plant, *old, &row);
+                        let got = choose(&row);
+                        assert_eq!(from_every_reading(&row), want, "{row:?}");
                         size += 1;
                         for word in words(&want) {
                             *counts.entry(word).or_default() += 1;
