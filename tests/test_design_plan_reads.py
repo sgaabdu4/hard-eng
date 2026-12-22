@@ -1,16 +1,26 @@
-"""HE-UI-SOURCE (#1718): a plan that nobody can read, or a plan with code blocks, changes no result of the check."""
+"""HE-UI-SOURCE (#1718): the design check reads each plan as the plan check reads it, and a plan that nobody can read changes no result."""
 
+import ast
 import json
 import os
+import random
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from conftest import commit, git
+from decision_lines import scan_decisions
+from plan_controls import control_entries
+from plans import plan_sections
 from test_design_change import (
+    ASKED,
     ENTRY,
+    HEADER,
     LIBRARY,
+    NO_ENTRY,
+    NO_YES,
     PAGE,
     SOURCE,
     SPINNER,
@@ -50,6 +60,33 @@ BYTES = "'utf-8' codec can't decode byte 0xff"
 TWO = "plan needs one 'Parent:' line at most"
 EMPTY = "'Parent:' needs the parent plan's path"
 Plans = dict[str, str | bytes]
+BLOCKS = {
+    "four spaces": "    ```",
+    "tab": "\t```",
+    "four spaces in three marks": "```\n    ```\ncode\n```",
+    "tab in three marks": "```\n\t```\ncode\n```",
+    "four spaces in four marks": "````\n    ````\ncode\n````",
+    "four spaces in tildes": "~~~\n    ~~~\ncode\n~~~",
+    "two lines with four spaces": "```\n    ```\n    ```\n```",
+    "three marks in four": "````text\n```\ncode\n````",
+    "word line": "```npm test``` starts it.",
+    "plain": "```\ncode\n```",
+    "longer end": "```\ncode\n`````",
+    "end with words": "```\n``` text\ncode\n```",
+    "tildes in backticks": "```\n~~~\ncode\n```",
+    "no end": "```\ncode",
+    "marks inside a line": "Use ``` here.",
+}
+HIDING = [
+    "four spaces",
+    "tab",
+    "four spaces in three marks",
+    "tab in three marks",
+    "four spaces in four marks",
+    "four spaces in tildes",
+    "three marks in four",
+    "word line",
+]
 
 
 def no_text(plan: str) -> bytes:
@@ -133,9 +170,7 @@ def family(name: str, stage: str) -> tuple[Plans, Plans]:
         return {PARENT: no_text(own)}, {PARENT: own}
     if name == "bytes on disk":
         return {}, {PARENT: no_text(own)}
-    block = (
-        "````text\n```\ncode\n````" if where == "four" else "```npm test``` starts it."
-    )
+    block = BLOCKS[where]
     if fault == "own":
         return {}, {PARENT: with_context(own, block)}
     child = with_context(step(status=stage), block)
@@ -151,10 +186,10 @@ FAMILIES: dict[str, list[str]] = {
     "epic: two parents": [TWO],
     "epic: empty parent": [EMPTY],
     "bytes at the branch point": [],
-    "four: own": [],
-    "four: landed": [],
-    "span: own": [],
-    "span: landed": [],
+    "plain: own": [],
+    "plain: landed": [],
+    "two lines with four spaces: own": [],
+    "two lines with four spaces: landed": [],
 }
 
 
@@ -166,6 +201,19 @@ def test_a_plan_changes_no_result_of_the_check(
     """Each expected value is the result of the same run on the base of this branch, 960d8173b."""
     root = spinner_branch(tmp_path, *family(name, stage))
     assert check_run(root, stage) == (1, True, [*FAMILIES[name], SCREENS])
+
+
+@pytest.mark.parametrize("stage", ["Ready", "Complete"])
+@pytest.mark.parametrize("where", ["own", "landed"])
+@pytest.mark.parametrize("block", HIDING)
+def test_a_yes_that_the_plan_check_does_not_read_is_no_yes(
+    tmp_path: Path, block: str, where: str, stage: str
+) -> None:
+    """The known limit: these fence marks hide the rest of the plan from the plan check, so its yes line counts for neither check. The gates still run."""
+    root = spinner_branch(tmp_path, *family(f"{block}: {where}", stage))
+    code, gates_ran, said = check_run(root, stage)
+    assert (code, gates_ran, said[0], len(said)) == (1, True, SCREENS, 2)
+    assert said[1].startswith(HEADER)
 
 
 @pytest.mark.parametrize("stage", ["Ready", "Complete"])
@@ -186,46 +234,101 @@ def test_a_new_part_with_no_yes_is_found_beside_an_old_plan_with_no_text(
     assert findings(root) == NO_SPINNER_YES
 
 
-@pytest.mark.parametrize(
-    ("text", "hidden"),
-    [
-        (f"```\n{ENTRY}\n```", True),
-        (f"````\n```\n{ENTRY}\n````", True),
-        (f"~~~~ md\n~~~\n{ENTRY}\n~~~~~", True),
-        (f"```\n``` text\n{ENTRY}\n```", True),
-        (f"```\n~~~\n{ENTRY}\n```", True),
-        (f"```\n{ENTRY}", True),
-        (f"```\ncode\n`````\n{ENTRY}", False),
-        (f"~~~ a `b`\ncode\n~~~\n{ENTRY}", False),
-        (f"```npm test``` starts it.\n{ENTRY}", False),
-        (f"``` a `b` c\n{ENTRY}", False),
-        (f"Use ``` here.\n{ENTRY}", False),
-        (f"```\r\ncode\r\n```\r\n{ENTRY}", False),
-    ],
-    ids=[
-        "three",
-        "three-in-four",
-        "tildes-and-a-longer-end",
-        "end-with-words-is-no-end",
-        "other-mark-is-no-end",
-        "no-end",
-        "longer-end",
-        "tilde-block-with-a-backtick-word",
-        "span-at-the-line-start",
-        "backtick-in-the-opening-line",
-        "marks-inside-a-line",
-        "windows-line-ends",
-    ],
-)
+def read_by_the_plan_check(text: str) -> tuple[set[str], list[str]]:
+    """The `Decision:` lines and the `Controls:` entries that the plan check reads in this plan, from the owner of each."""
+    section = plan_sections(text, allow_placeholders=True)["ux_reference"]
+    return {line for _, line, _ in scan_decisions(text)}, control_entries(section) or []
+
+
+def expected(
+    yes_plan: str, entry_plan: str, name: str = "PromoSpinner", file: str = SPINNER
+) -> list[str]:
+    """The finding for a new part when the check uses exactly those lines."""
+    if ASKED.format(name) not in read_by_the_plan_check(yes_plan)[0]:
+        return [f"{file}: the new part {name} {NO_YES}."]
+    entries = read_by_the_plan_check(entry_plan)[1]
+    if any(f"new `{file}`" in entry for entry in entries):
+        return []
+    return [f"{file}: the new part {name} {NO_ENTRY}."]
+
+
+@pytest.mark.parametrize("landed", [False, True], ids=["own", "landed"])
+@pytest.mark.parametrize("place", ["context", "section"])
+@pytest.mark.parametrize("block", list(BLOCKS))
 def test_which_lines_stand_in_a_code_block(
-    tmp_path: Path, text: str, hidden: bool
+    tmp_path: Path, block: str, place: str, landed: bool
 ) -> None:
-    """A yes and an entry after the end of a block count; an entry inside a block does not."""
-    now = document(entry="").replace("\nCapture:", f"\n{text}\nCapture:", 1)
-    now = now.replace("## ux_reference\n", f"## ux_reference\n{YES}\n")
-    root = spinner_branch(tmp_path, {}, {PARENT: now})
-    found = findings(root)
-    assert len(found) == int(hidden), found
+    """The yes and the entry stand after these lines; the design check uses the lines that the plan check reads, also when a Markdown viewer shows the block another way."""
+
+    def after(plan: Callable[..., str], line: str) -> str:
+        if place == "context":
+            return with_context(plan(line), BLOCKS[block])
+        return plan(line, entry=f"{BLOCKS[block]}\n{ENTRY}")
+
+    if landed:
+        parent, child = after(document, YES), after(step, "")
+        root = spinner_branch(tmp_path, {PARENT: parent}, {STEP: child})
+        assert findings(root) == expected(parent, child)
+    else:
+        own = after(document, YES)
+        assert findings(spinner_branch(tmp_path, {}, {PARENT: own})) == expected(
+            own, own
+        )
+
+
+def fence_lines(rng: random.Random) -> str:
+    """Up to four lines, most of them fence marks: 3 to 5 marks after 0 to 8 spaces or a tab."""
+    lines: list[str] = []
+    for _ in range(rng.randrange(5)):
+        indent = rng.choice(["\t", *(" " * width for width in range(9))])
+        mark = rng.choice("`~") * rng.randint(3, 5)
+        tail = rng.choice(["", "", "", " text", "npm test``` starts it."])
+        lines.append(rng.choice([f"{indent}{mark}{tail}"] * 3 + ["code"]))
+    return "\n".join(lines)
+
+
+def test_generated_plans_are_read_as_the_plan_check_reads_them(tmp_path: Path) -> None:
+    """300 plans, each with its own new part: 200 hold the yes themselves, and for 100 it landed in the parent."""
+    rng = random.Random(1718)
+    held: Plans = {}
+    now: Plans = {}
+    wanted: list[str] = []
+    for number in range(300):
+        name = f"Part{number}"
+        file = f"components/ui/organisms/{name}.tsx"
+        entry = f"{fence_lines(rng)}\n{ENTRY.replace(SPINNER, file)}"
+        line = f"{fence_lines(rng)}\n{ASKED.format(name)}\n{fence_lines(rng)}"
+        above = f"features/plan{number}/PLAN.md"
+        text = with_context(document(line, entry=entry), fence_lines(rng))
+        child = text
+        now[file] = part(name)
+        if number < 200:
+            now[above] = text
+        else:
+            held[above] = text
+            child = document(parent=above, entry=entry)
+            now[f"features/plan{number}/step/PLAN.md"] = child
+        wanted += expected(text, child, name, file)
+    root = spinner_branch(tmp_path, held, {**now, PARENT: document(YES)})
+    assert 50 < len(wanted) < 250
+    assert sorted(findings(root)) == sorted(wanted)
+
+
+def test_the_design_check_has_no_reader_of_code_blocks() -> None:
+    """The owners decide which lines are plan lines, so the module holds one pattern, the form of a yes, and no fence mark."""
+    tree = ast.parse((SOURCE / ".hooks/design_change.py").read_text())
+    patterns = [
+        ast.unparse(node.targets[0])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign) and "re.compile(" in ast.unparse(node.value)
+    ]
+    words = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ]
+    assert patterns == ["YES_FORM"]
+    assert not [word for word in words if "```" in word or "~" in word]
 
 
 def test_a_landed_yes_after_a_code_block_counts_with_windows_line_ends(
