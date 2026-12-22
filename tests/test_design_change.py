@@ -33,7 +33,7 @@ NO_ENTRY = "has no `new` entry"
 SECTION_STEP = (
     "A ux_reference section that is `N/A` must first become the full section: "
     "see Record in .agents/skills/he-plan/references/ux.md. "
-    "A Draft plan beside a Ready or Complete plan does not count. "
+    "If the branch changes a Ready or Complete plan, write in that plan and not in a Draft plan. "
 )
 ANSWER_STEP = (
     f"{SECTION_STEP}Then write their answer in the ux_reference section of the plan: "
@@ -50,13 +50,14 @@ YES_STEP = (
     "One question can ask for several parts: "
     '`Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", '
     'the owner said "yes" <YYYY-MM-DD>` '
-    "A question for three or more parts has `, ` between the names and `and` before the last one. "
-    "Example: `Add the new parts <part A>, <part B> and <part C>?`"
+    "Three or more parts go in one line in the same way: "
+    '`Decision: add "<part A>", "<part B>", "<part C>" — asked "Add the new parts <part A>, <part B> and <part C>?", '
+    'the owner said "yes" <YYYY-MM-DD>`'
 )
 ENTRY_STEP = (
     f"{SECTION_STEP}"
     "Add one entry for each file to the `Controls:` line of the plan, with `; ` between two entries. "
-    "If the line is `None — <reason>`, the first entry replaces it. "
+    "If the line is `Controls: None — <reason>`, the first entry replaces `None — <reason>`. "
     "Commit each image in a folder that Git does not ignore. "
     "Open each image: `python3 .hooks/hard-eng.py look <image in the repository>`. "
     "Write each path from the repository root. "

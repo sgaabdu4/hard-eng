@@ -405,7 +405,7 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
     """One part, two and three parts in one line, two files on the `Controls:` line, and one folder."""
     root = project(tmp_path)
     write(root, {SPINNER: part("PromoSpinner"), CARD: part("PromoCard")})
-    one, two = forms(YES_STEP)
+    one, two, three = forms(YES_STEP)
     form = ENTRY_STEP[ENTRY_STEP.index("<control>") :]
     entries = "; ".join(
         filled(
@@ -427,11 +427,7 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
     pair = filled(two, blanks)
     write(root, {"PLAN.md": plan(f"Controls: {entries}", pair)})
     assert block(root) == []
-    three = YES_STEP.rpartition("Example: `")[2].removesuffix("`")
-    line = said(
-        'add "PromoSpinner", "PromoCard", "PromoRing"',
-        filled(three, {**blanks, "<part C>": "PromoRing"}),
-    )
+    line = filled(three, {**blanks, "<part C>": "PromoRing"})
     ring = {CARD: part("PromoCard") + part("PromoRing")}
     write(root, {**ring, "PLAN.md": plan(f"Controls: {entries}", line)})
     assert block(root) == []
@@ -448,7 +444,7 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
     assert block(root) == []
 
 
-REPLACES = "If the line is `None — <reason>`, the first entry replaces it. "
+REPLACES = "If the line is `Controls: None — <reason>`, the first entry replaces `None — <reason>`. "
 TRACKED = "Commit each image in a folder that Git does not ignore. "
 OPENED = (
     "Open each image: `python3 .hooks/hard-eng.py look <image in the repository>`. "
@@ -486,6 +482,7 @@ def follow(root: Path, step: str, parts: dict[str, str]) -> None:
     if OPENED in step:
         with pytest.MonkeyPatch.context() as patch:
             fake_reviewer(root.parent, patch, 1)
+            patch.setenv("CLAUDECODE", "1")
             for image in images.values():
                 assert look.look_command(root, [image]) == 0
 
@@ -546,11 +543,52 @@ def test_the_entry_step_needs_each_of_its_clauses(
         plans.validate_plan(with_yes / "PLAN.md")
 
 
+ONE_LINE = "ux_reference needs one `Controls:` line"
+FORM = "needs `— reuses `<repo path>`` or `— new `<repo path>` — mockup"
+
+
+@pytest.mark.parametrize(
+    ("controls", "words"),
+    [
+        (f"Spinner — new `{UI}Promo Spinner.tsx` — {MOCKUP}", FORM),
+        (f"Spinner — new `{UI}Promo`Spinner.tsx` — {MOCKUP}", FORM),
+        (f"Spinner — new `{SPINNER}` — mockup ![A]b](design/spinner.png)", FORM),
+        (f"Spinner — new `{SPINNER}` — mockup ![A](design/a b.png)", FORM),
+        (f"Spinner — new `{SPINNER}` — mockup ![A](design/a(1).png)", FORM),
+        (f"Spinner; round — new `{SPINNER}`", FORM),
+        (f" — new `{SPINNER}` — {MOCKUP}", FORM),
+        (f"Spinner — new `{SPINNER}` — {MOCKUP}\nControls: None — two", ONE_LINE),
+        ("", ONE_LINE),
+    ],
+    ids=[
+        "space-in-file",
+        "backtick-in-file",
+        "bracket-in-name",
+        "space-in-image",
+        "parenthesis-in-image",
+        "separator-in-control",
+        "no-control",
+        "two-lines",
+        "empty-line",
+    ],
+)
+def test_the_plan_check_names_the_form_for_an_entry_of_another_form(
+    with_yes: Path, controls: str, words: str
+) -> None:
+    path = with_yes / "PLAN.md"
+    none = "Controls: None — the fixture changes only wording."
+    path.write_text(path.read_text().replace(none, f"Controls: {controls}"))
+    assert NO_ENTRY in block(with_yes)[0]
+    with pytest.raises(ValueError) as error:
+        plans.validate_plan(path)
+    assert words in str(error.value)
+
+
 def test_the_rule_text_holds_each_printed_form() -> None:
     rules = SOURCE / ".agents/skills/he/references/ui-source.md"
     text = rules.read_text(encoding="utf-8")
     printed = [*forms(YES_STEP), *forms(FOLDER_STEP)]
-    assert len(printed) == 3
+    assert len(printed) == 4
     assert [form for form in printed if f"`{form}`" not in text] == []
 
 
