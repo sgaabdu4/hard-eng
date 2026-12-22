@@ -999,6 +999,32 @@ fn a_record_that_cannot_be_read_is_refused_before_all_else() -> Outcome {
 }
 
 #[test]
+fn a_refusal_and_a_record_carry_no_planted_text() -> Outcome {
+    let whole = value_of(&model_record(Kind::Quota))?;
+    let secret = "ghp_SECRET_https://example.invalid/repo";
+    let mut shown = Vec::new();
+    for pointer in ["/left/0/needs_blocked", "/cause/kind", "/cause/type"] {
+        let mut value = whole.clone();
+        change(&mut value, pointer, json!(secret))?;
+        shown.push(value.to_string());
+    }
+    let mut unknown = whole;
+    unknown[secret] = json!(1);
+    shown.push(unknown.to_string());
+    let mut leaks = 0;
+    for text in shown {
+        let mut case = case(&model_record(Kind::Quota))?;
+        case.record = text;
+        leaks += usize::from(format!("{:?}", resumed(&case)).contains(secret));
+    }
+    let long = ["word"; 100].join("-");
+    let mut record = model_record(Kind::Quota);
+    record.cause = model(&long, Kind::Quota);
+    assert_eq!((leaks, record.to_json().is_ok()), (0, false));
+    Ok(())
+}
+
+#[test]
 fn settings_with_no_digest_are_never_approved() -> Outcome {
     for text in [
         String::new(),
