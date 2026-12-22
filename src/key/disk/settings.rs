@@ -18,7 +18,7 @@ enum Kind {
     Main,
 }
 
-const ONLY_TESTS_READ: [(Kind, &str); 4] = [
+const TESTS_RUN_AGAIN: [(Kind, &str); 4] = [
     (Kind::Installed, "the compiler opens no installed settings"),
     (Kind::Jsconfig, "the type job starts at tsconfig.json"),
     (
@@ -27,7 +27,7 @@ const ONLY_TESTS_READ: [(Kind, &str); 4] = [
     ),
     (
         Kind::OtherManifest,
-        "the folder is not the project root, a picked package or its dependency",
+        "the type job uses it as the compiler reads it, and the key holds it",
     ),
 ];
 
@@ -58,9 +58,9 @@ fn in_project<'a>(prefix: &str, path: &'a str) -> Option<&'a str> {
     path.strip_prefix(prefix)?.strip_prefix('/')
 }
 
-pub(crate) fn type_job_reads(prefix: &str, path: &str, packages: &Packages<'_>) -> bool {
+pub(crate) fn refuses_all(prefix: &str, path: &str, packages: &Packages<'_>) -> bool {
     let kind = kind(in_project(prefix, path), path, packages);
-    !ONLY_TESTS_READ.iter().any(|(only, _)| *only == kind)
+    !TESTS_RUN_AGAIN.iter().any(|(only, _)| *only == kind)
 }
 
 struct Files<'a> {
