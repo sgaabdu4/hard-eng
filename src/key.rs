@@ -58,7 +58,6 @@ pub(crate) enum Repair {
     Special,
     Changed,
     ProjectFile,
-    Unsupported,
     Json,
     Extends,
     Chain,
