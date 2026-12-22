@@ -23,7 +23,7 @@ The check validates structure + declarations, not evidence truth, approval, rele
 ## Affected selection
 
 - A `hard-eng.gates.json` change selects the packages whose own entries changed or are new, the package whose folder holds the file, and each package that names the file in `impact_inputs`. Dependents follow as for any changed file.
-- Every package is selected when the file has a removed or renamed entry, a change outside `packages`, a setting that Hard Eng gives no package scope, a side that cannot be read, another package order, or only new spaces or key order. The check prints the cause.
+- Every package is selected when the file has a removed or renamed entry, a change outside `packages`, a top-level key that Hard Eng does not know (changed or not), a side that cannot be read, another package order, or only new spaces or key order. The check prints the cause.
 - Before push, Python and Dart tests, chained scripts and packages whose coverage a Fallow gate reuses stay full.
 
 ## Cited CI run
