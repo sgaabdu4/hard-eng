@@ -21,15 +21,17 @@ DESIGN_HEADER = (
     "It cannot approve a new part or folder."
 )
 YES_STEP = (
+    "In a web library, a name that draws nothing on the screen belongs in a `.ts` file. "
     "Use the parts in UI-LIBRARY.md. List the wish in the plan. "
     "When a person can answer, show them a picture and ask. "
     "Then write their answer in ux_reference: "
-    '`Decision: add "{part}" — asked "Add the new part {part}?", the owner said "yes" <YYYY-MM-DD>`'
+    '`Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`'
 )
+ENTRY_STEP = "Add one for each file to the `Controls:` line of the plan."
 FOLDER_STEP = (
     "Remove the entry, or ask the person. "
     "After a yes, add this row to Sources + coverage in the plan: "
-    "- Library folder: Proposal — add `{entry}` to ui_library; yes — user, <place of the answer>"
+    "- Library folder: Proposal — add `<entry>` to ui_library; yes — user, <place of the answer>"
 )
 
 
@@ -106,31 +108,33 @@ def new_entry_files(texts: list[str]) -> set[str]:
     }
 
 
+def with_step(found: list[str], step: str) -> list[str]:
+    return [*found, step] if found else []
+
+
 def part_problems(
     root: Path, names: set[str], added: list[tuple[str, str]]
 ) -> list[str]:
     plans = changed_plans(root, names)
     agreed, entered = asked_names(plans), new_entry_files(plans)
-    found: list[str] = []
+    unasked: list[str] = []
+    unlisted: list[str] = []
     for name, part in added:
         if normal(part) not in agreed:
-            found.append(
-                f"{name}: the new part {part} has no yes from a person. {YES_STEP.format(part=part)}"
-            )
+            unasked.append(f"{name}: the new part {part} has no yes from a person.")
         elif name not in entered:
-            found.append(
-                f"{name}: the new part {part} has no `new` entry. Add one for this file to the `Controls:` line of the plan."
-            )
-    return found
+            unlisted.append(f"{name}: the new part {part} has no `new` entry.")
+    return [*with_step(unasked, YES_STEP), *with_step(unlisted, ENTRY_STEP)]
 
 
 def folder_problems(root: Path, names: set[str], added: list[str]) -> list[str]:
     plans = changed_plans(root, names) if added else []
-    return [
-        f"{SETTINGS}: ui_library adds {entry} with no yes. {FOLDER_STEP.format(entry=entry)}"
+    found = [
+        f"{SETTINGS}: ui_library adds {entry} with no yes."
         for entry in added
         if not plan_records_yes(plans, f"`{entry}`")
     ]
+    return with_step(found, FOLDER_STEP)
 
 
 def design_problems(
