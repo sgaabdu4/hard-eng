@@ -167,6 +167,36 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
+#[test]
+fn the_git_of_these_tests_does_not_read_the_home_settings_of_the_machine()
+-> Result<(), Box<dyn Error>> {
+    let test = "the_git_of_these_tests_does_not_read_the_home_settings_of_the_machine";
+    let dir = scratch::scratch(&format!("stage-host-sealed-{}", std::process::id()))?;
+    if std::env::var("SEALED_TEST").is_ok_and(|own| own == test) {
+        git(&dir, &["init", "-q"])?;
+        assert_ne!(git(&dir, &["symbolic-ref", "--short", "HEAD"])?, "hostile");
+        return Ok(());
+    }
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home)?;
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[init]\n\tdefaultBranch = hostile\n",
+    )?;
+    let done = std::process::Command::new(std::env::current_exe()?)
+        .args(["--exact", test])
+        .env("SEALED_TEST", test)
+        .env("HOME", &home)
+        .output()?;
+    let text = String::from_utf8(done.stdout)?;
+    assert!(
+        done.status.success() && text.contains("1 passed"),
+        "{text}{}",
+        done.stderr.escape_ascii()
+    );
+    Ok(())
+}
+
 struct Commits {
     root: PathBuf,
     base: String,
