@@ -1,0 +1,265 @@
+# Backlog batch 57: Stop does not ask a branch to complete a plan that it took unchanged, with one owner of the plan list (#999, problem 1)
+
+Status: Ready
+
+## Outcome + scope
+
+Stop no longer asks a branch to complete a plan that the branch took unchanged from another branch. When the check refuses a turn and no gate failed, Stop judges the turn a second time, and each reader then gets the list of plans from one owner, already without the taken plans. Non-goals: a change to a push, to `ship` or to CI; a held check lock at Stop (#999, problem 2); open lines that wait on a person, a device or a link; a taken Draft plan; the files on disk that a project gate reads.
+Journeys: N/A — only hooks and checks change.
+
+## Sources + coverage
+
+Sources: builder brief for batch 57 (`builder-brief.md`), read in full; issue #999 with its two comments (`issue-999.md`), read in full; the note of the first try (`next-try.md`), read in full; the last review record of the first try (`record-closed2.txt`), read in full; the shared builder rules (`shared-rules.md`), read in full; the coordinator's rulings on this plan (`coordinator-rulings-plan.md`), read in full
+Reviewer: A second reader read only the sources and this plan. It gave 38 points in four lists. Lacking: the large cross table with both session starts, the guard run on the head of the first try, ask 1 of the issue, 13 reader names, counts of file opens and patterns, the fact that tells Stop that no gate failed, red first for the guard and the cost rows, and some line counts. Wrong: the taken Draft had no row of its own, and five pointers. No source: the test for a changed file, the ID in the switch. Contradictions: a lost note made a gate run two times, an own step below a taken parent can pass where the tree without the parent refuses, the cost table had no row for gates or for three plans, and a read error reversed a rule of the first try. Each one is repaired below, or it was a question that the coordinator has answered.
+Deliverables: None
+
+- Issue #999, problem 1, reproduction and suggestion 1: In scope — a branch made from a branch with a Ready plan, with one code change and no plan change, is not asked to complete that plan
+- Brief, one invariant, with ruling Q3: In scope — the result of the second look equals the result of the same check on a tree that does not hold the taken plans, except that a taken parent of an own step stays and is judged
+- Brief, first clause: In scope — Stop is never less strict than the base, unless the tree without the taken plans passes
+- Brief, "A push does not change": In scope — a push gives the same answer as on the base
+- Brief, R1, one owner of the list: In scope — no reader takes the set away itself
+- Brief, R1, the two readers of the whole list: In scope — the search for a step's named parent, and the search for the taken plans
+- Brief, R2, `plan_parent.py` may change: In scope — a step still finds its taken parent
+- Brief, R3, an own Complete parent above a taken Ready step: In scope — an own Complete parent above a taken Ready step passes, because the tree without the step passes
+- Brief, R4, the start, widened by ruling Q10: In scope — the second look starts after any refusal with no failed gate, when a taken plan exists
+- Brief, R4, the gates: In scope — no gate runs two times in one Stop
+- Brief, R5, cost: In scope — a Stop that passes at the first run, or that a gate refuses, does no added work
+- Brief, R5, the cost of the refused path: In scope — The count of Git starts of the refused path is recorded in Verification
+- Rulings, cost, a refusal with no taken plan: In scope — a Stop that is refused with no failed gate and with no taken plan adds at most 2 Git starts in the hook, none in the check, and no file write
+- Rulings, Q1, the form of the word: In scope — the word from the first look to the hook is an exit code, and no caller that compares the code with 1 gets another code
+- Brief, R6, the guard: In scope — a guard test fails when any code other than the two named readers reads a taken plan in the second look
+- Brief, R7, line room, with the ruling on line room: In scope — no changed file ends above 985 lines and no test is removed
+- Brief, R8, patterns: In scope — no hook file gets a new pattern at import or inside a function
+- Last review record, finding 1, the requirement scan: In scope — an unknown ID, a retired ID and a copied sentence in a taken plan refuse no turn
+- Last review record, finding 2, the steps: In scope — a taken step does not carry the branch's own Draft parent
+- Brief, stage 1, point 3, the third family: In scope — a taken Complete step proves no tick of the branch's own Ready parent
+- Note of the first try, section 6, point 1, the generated table: In scope — the generated table crosses the state of a taken plan with the state of the own plan
+- Note of the first try, section 6, point 1, the 810 trees: In scope — the cross table of the first try, 810 trees with two Stops each and both starts of the session
+- Note of the first try, section 6, point 3, the fence: In scope — the guard is red on the head of the first try for both findings
+- Note of the first try, section 4, the rule text and the judge case: In scope — `plan-checks.md` states what Stop does with a taken plan
+- Brief, known limit, "accepted: a project gate that reads files from the disk still sees a taken plan": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the brief accepts this limit
+- Issue #999, comment of 17 Dec, ask 1, "judge only plans that the session's own commits touch": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the invariant of the brief leaves out taken plans alone
+- Issue #999, problem 2, suggestion 2, the comment of 16 Dec and form 4 of the comment of 17 Dec, a held check lock at Stop: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the brief names "#999, problem 1" alone
+- Issue #999, comment of 17 Dec, form 1, old base plans under a newer rule, and form 2, a reviewer that gets the owner's findings: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the brief names "#999, problem 1" alone
+- Issue #999, comment of 17 Dec, form 3 and ask 2, an open line that waits on a person, a device or a time: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the brief names "#999, problem 1" alone
+- Q1, the word from the first look to the hook: Proposal — the check that Stop starts ends with its own exit code: 3 when it refused and each gate passed, 4 when it refused before its gates; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q2, a refusal that comes before the gates: Proposal — the second look then runs the gates, for the first time in that Stop; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q3, an own step below a taken parent: Proposal — a taken plan that an own step names as its parent is not hidden, in the second look and in the comparison tree; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q4, the words of a second refusal: Proposal — the refusal of the second look does not repeat the lines of the gates that passed in the first look, and a comparison leaves those lines out; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q5, listings of the whole project: Proposal — each Git listing that a quick check or Stop can reach and that can hold a plan name goes through the one helper, also when its reader judges no plan; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q6, pictures of a taken plan: Proposal — the pictures in the folder of a taken plan stay in the tree and count as files of the change; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q7, a read error in the second check: Proposal — Stop shows the error of the second check, in place of the rule of the first try that reads the words of that error to go back to the first answer; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q8, a file that changed between the two looks: Proposal — the first answer stays, because the gates did not see the new file; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q9, a taken Draft plan: Proposal — a Draft plan that the branch took unchanged is judged as on the base; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Q10, a refusal by another rule, such as the comment rule: Proposal — any refusal with no failed gate starts the search for taken plans; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+
+## Repository context
+
+Owners, with the lines on the base and the lines expected after the change. No file of this batch may end above 985. The counts are from `e4bdb1862`; the build counts again on the new base.
+
+| Module | Base | After | What it owns in this change |
+| --- | --- | --- | --- |
+| `.hooks/project_files.py` | 964 | 972 | New: `LEFT_OUT`, the paths that the second look hides, and `left_out`, the exclude paths that each Git listing adds at its end. #1634 adds 9 lines here, so 981 |
+| `.hooks/plans.py` | 986 | 980 | `_git_output` adds `left_out` to a `git diff` call that ends with `--`, because such a call lists the whole tree. `_plan_files` lists through `_git_output`, names `left_out` itself, keeps the options of `GIT_LISTING`, and gets 11 lines shorter; `validate_decisions` asks `names_seen` |
+| `.hooks/plan_parent.py` | 448 | 456 | New `names_seen`: the names that a commit holds, without the hidden ones, for `git ls-tree` alone, which takes no exclude path. `find_plan` does not change |
+| `.hooks/taken_plans.py` | new | 190 | `taken_plans` (the search, with the parents that stay), `second_look` for the hook, `hide` and `owed` for the check |
+| `.hooks/gate_times.py` | 322 | 350 | It owns the record of the gates and each check loads it already. New: the state of the gate run, `exit_code`, and `owed`, which gives every gate when nothing is hidden |
+| `.hooks/gate_runner.py` | 977 | 983 | Declares `--stop-look` beside `--base`; `run_gates` notes the state; `check_command` calls `hide`; `run` ends with `exit_code` |
+| `.hooks/agent_hooks.py` | 999 | 977 | `checked_changes` asks for the second look; `run_check` adds the option; `dirty_files` and `untracked` use `left_out` |
+| `.hooks/turn_text.py` | 116 | 165 | Takes `passed_notice`, `completion_notice` and `show_decisions` from `agent_hooks.py`. This module owns the words at the end of a turn, these three make such words, and each Stop loads it already |
+| `.hooks/pbt_guards.py` | 993 | 978 | `_js_candidate_paths` goes: it is a copy of `whole_project.listed_names`. Its caller asks that owner. The walk for a folder without Git goes too: a check always runs in Git, and its 84 tests pass with the walk refused. The check has loaded that owner by then, and both lists have the same files |
+| `.hooks/requirement_registry.py`, `.hooks/gate_config.py`, `.hooks/comments.py` | 519, 985, 983 | not more | The two scans, `_changed` and `diff_lines` use `left_out`, each in place |
+| `.hooks/turn_rules.py`, `.hooks/text_walls.py`, `.hooks/generated_marks.py` | 625, 664, 744 | not more than 1 each | `own_since`, `old_names`, `listed_with_blobs` and `tracked_index` use `left_out` |
+| `.hooks/update.py`, `.hooks/update_gates.py`, `.hooks/update_pr.py`, `.hooks/whole_project.py` | 967, 958, 971, 922 | not more than 1 each | `update_in_diff`, `changed_gate_keys`, `project_setup_edit` and `listed_names` use `left_out`. The first and the third count are from the newer base `baa5f22ff`. #1718 adds 23 lines to the last file |
+| `.hooks/env_config_dotenv.py`, `.hooks/fallow_settings.py`, `.hooks/scope_check.py` | 197, 333, 247 | not more than 1 each | `tracked_git_paths`, `workspace_package` and `tracked` use `left_out` |
+| `.agents/skills/he/references/plan-checks.md`, `pyproject.toml`, `tests/agent_checks.py` | 79, 46, 964 | 79, 46, 966 | The rule text (words in one line), the import sort name, the judge case |
+| `tests/test_taken_plans.py`, `tests/test_taken_table.py`, `tests/test_taken_readers.py`, `tests/test_taken_cost.py`, `tests/agent_stop_cases.py`, `tests/test_agent_stop_cases.py` | new | 600, 160, 220, 120, 110, 60 | The rows below |
+
+`taken_plans.py` is a new module because no existing owner fits: it holds the rule for a taken plan, it loads only after a refusal, and each module that a Stop loads anyway would make a passing Stop read it. It joins `known-first-party` in `pyproject.toml`.
+
+Line room: `.hooks/ci_jobs.py` (994), `.hooks/debt_change.py` (998), `.hooks/reports.py` (1,000) and `.hooks/process_group.py` (997) are above 985 on the base, and this batch changes none of them. `committed_names` in `debt_change.py`, `_branch_change` in `change_size.py` and `no_change` in `debt.py` list through `_git_output`, so they are right with no edit. The move to `turn_text.py` is the only move of old code. When a count at the build passes 985, stop and report; no code is squeezed.
+
+Readers of the plan list and of plan steps on the base. "By itself" means that the reader is right with no change of its own, because its source is right.
+
+| Reader | Source of its list | In the second look |
+| --- | --- | --- |
+| `plans.plan_files` | Git `ls-files` | the owner |
+| `plan_parent.judged_plans`, `plans.plan_folders`, `planning_only`, `planning_feedback`, `build_in_progress`, `plan_parent.plans_below`, `steps` | `plan_files` | by itself |
+| `rides_on_steps`, `carried_by_steps`, `design_notice`, `close_problem`, `may_ride_along`, `plan_progress._proofs`, `required_ticks_only` | `steps` | by itself: finding 2, R3 and the third family |
+| `waits_on_design_only`, `no_screen_step`, `status_problem` | the one plan, or the step and its parent, that the caller gives | by itself for an own plan; a taken parent of an own step is not hidden (Q3) |
+| `change_size.judged_plans`, `released_plans`, `held_by_base`, `moved_plans`, `reformatted_plans`, `fails_todays_rules`, `unedited_plans`, `plan_tests`, `plan_skips`, `plans.validate_plans`, `plan_stage`, `dependency_versions.plans_of_change`, `debt_change.dependency_bump`, `comments.validate_comments` | `plan_files` and `changed_files` | by itself |
+| `local_ui_proof._active_plan_texts`, `ui_needs` | `change_size.judged_plans` | by itself; only a full check reaches them |
+| `agent_hooks.record_session` | `dirty_files`, at the start of the session | runs before any look |
+| `gate_config.packages_for`, `dependency_graph.shared_for`, `nightly_e2e_repair._docs_only_change` | `plan_folders` | by itself |
+| `changed_parents`, `named_parents`, `turn_rules.plan_problems`, `turn_text.with_turn_problems`, `plan_coverage.edit_refusals` | the changed names | by itself |
+| `removed_tests.recorded_removals`, `removed_files`, `secret_text.plan_home_paths`, `one_piece_keys`, `pbt_guards.pbt_added_hits` | the changed lines of `diff_lines` | by itself |
+| `requirement_references` (called by `validate_requirements`, `requirement_tests` and `untested_requirements`), `copied_requirements` | Git `grep`, Git `ls-files` | the helper: finding 1 |
+| `dirty_files`, `untracked`, `own_since`, `_changed`, `_branch_change`, `diff_lines`, `committed_names`, `no_change`, `old_names`, `update_in_diff`, `changed_gate_keys`, `project_setup_edit` | Git `diff`, `log`, `ls-files --others` | `left_out`, by an edit or through `_git_output` |
+| `listed_with_blobs` with `regular_files`, `tracked_index`, `whole_project.listed_names`, `tracked_git_paths`, `workspace_package`, `scope_check.tracked` | Git `ls-files` of the whole project | the helper. The first try kept `listed_with_blobs` out, because its list also proves copies by blob. On the tree without the plan the proof has no such entry too, so the answers are equal |
+| `validate_decisions` | Git `ls-tree` of the base commit, which takes no exclude path | `names_seen`, which gives the names without the hidden ones |
+| `find_plan`, with `step_parent` and `parent_problem` | `plan_files` | by itself: a taken parent of an own step is not hidden |
+| `taken_plans`: the search for the taken plans, and the search for the parents that own steps name | `plan_files`, before anything is hidden | sees the whole list, on purpose |
+| `clean_tree`, `update_only`, `debt.worktree`, `failures.checkout_state` | Git `status`, `diff` against `HEAD` | not a reader of plans: a yes or no, or a hash, for the real checkout; a committed plan is not in the output |
+| `held_text`, `judged_text`, `touched_since_update`, `is_tracked`, `pointer_moved`, `_removed_check` | Git, for one name that the caller gives | not a list: the name comes from an owner above |
+| `accepted_decisions`, `_schema_names`, `_all_css_entries`, `_tracked_python_files`, `listed_screens`, `drifted_submodules`, `name_changes`, `package_removals` | Git, for one folder, one file type, or removed files | cannot give an unchanged plan |
+| `plan_ci_run._same_code` | Git `diff` between two commits | leaves each plan path out on the base already |
+
+How the list was made: a search of the call graph from the two entry points (`agent_hooks.completion` and `gate_runner.check`) for each Git listing, disk walk and use of a plan name; each hit was read by hand. A trace of file opens and Git commands on the base, with four trees, then found no reader outside the list. The search follows calls by name, so it gives too many hits, not too few, except for a call through a stored function. The guard test covers that part. `in_build` of the old note is not on this base; it belonged to the first try. Not in a quick check, by the code of `check`: the branch history checks, the parent progress check, the proof owner, `mistakes`, `fold`, `live_change`, the real service records, and the look, challenge, ship and push modules.
+Same cause: the first try repaired the readers one by one: it had one owner of the set of taken plans and no owner of the list, so each reader that did not ask was a hole (two closed review checks; hurt). This plan makes the list right at its source. Searched `ls-files`, `grep`, `--name-only`, `--name-status`, `--numstat`, `ls-tree`, `plan_files`, `plan_folders`, `steps` and `find_plan` in `.hooks/`; each place is in the table above.
+Single source: the taken plans have one owner, `taken_plans` in `.hooks/taken_plans.py`; what is hidden has one owner, `LEFT_OUT` in `.hooks/project_files.py`, and only `taken_plans.py` writes it. Paths searched: `.hooks/`, `tests/` and `.agents/skills/he*`. The one stated rule is in `plan-checks.md`.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's builder brief and the rulings of 22 Dec 2026 authorize this plan and, later, local commits and checks on this branch. The build starts only when the coordinator says so: after pull request 1759 (#1718) and the first slice of #1634 are on `develop`, and after this branch is rebased. The coordinator owns the reader step, the hook timing, the review, the push and the pull request.
+
+Decision: a taken plan is a plan whose text equals its text at the commit of another branch where this branch started. It is Ready, or it is Complete and the base branch does not hold the same text. A taken plan that an own step names in its `Parent:` line stays: it is not hidden, and it is judged. An own step is a step that the branch added or changed, or a taken Draft step, which is judged as on the base (Q9). This changes the first clause of the brief for this shape only: Stop can refuse there although the tree without the parent has another answer.
+
+Decision: what a Stop does. All else is exactly as on the base.
+
+| The first look | Taken plan | A file changed since the first look | Answer |
+| --- | --- | --- | --- |
+| passes or finds no change | not asked | not asked | the first |
+| starts no check: an incomplete Draft plan or a held lock stops the turn | not asked | not asked | the first |
+| a gate failed | not asked | not asked | the first |
+| the check ended with any other code: it crashed, reached its time limit, was killed, or could not finish a dependency install | not asked | not asked | the first |
+| the check refused and no gate failed | none | not asked | the first |
+| the check refused and no gate failed | one or more | yes | the first; the next Stop checks again |
+| the check refused and no gate failed | one or more | no | the second look's, also when it refuses |
+| the same, and the second look ends with an exception in the hook, or its check reaches its time limit | one or more | no | the first |
+
+How Stop knows that no gate failed (Q1): by the exit code of its own check. I took the exit code and no note, so nothing is written.
+
+| Exit code of the check that Stop starts | Meaning |
+| --- | --- |
+| 0 | passed |
+| 1 | a gate failed, an install did not finish, or a crash; as on the base |
+| 3 | refused, and each gate passed |
+| 4 | refused before its gates ran |
+
+Only a check with `--stop-look` can end with 3 or 4, and only Stop gives that option. So no caller that compares the code with 1 gets another code. One test on the base needs this: `tests/test_problems.py` runs `check --quick`, gets a refusal before the gates and expects code 1. All other readers in `.hooks/` and the workflows ask only for zero or not zero. Codes 1 and 2 stay out of use for this, because Python and the argument reader give them on their own. The code passes through the restart with `uv`, which replaces the process.
+
+An incomplete Draft plan is not a refusal of the check (R4). A taken plan cannot cause that stop: without the taken plans the same Draft plans are read, or more of them. The table has rows with an own Draft plan that hold this.
+
+Decision: which gates the second check runs.
+
+| The first check | A gate of the second check | Result |
+| --- | --- | --- |
+| code 3 | the first check selected it too | does not run; counted as run |
+| code 3 | the first check did not select it | runs one time |
+| code 4 | any | runs one time |
+| any other code | any | there is no second check |
+
+`--stop-look` takes one of three fixed words: `first` for the first check, `passed` after code 3, `owed` after code 4. So no caller can name a plan. `passed` and `owed` without `--quick`, or with `--static`, are refused before any gate. A quick check never writes the pass record that a push reads, so `passed` cannot stand in for a full check.
+
+The second row is real: a picture in the folder of a taken plan belongs to no plan in the second look, so the check then selects every package. An exit code cannot carry the gate names, and it does not have to. The second check hides those pictures too, for one more selection, and so gets the selection of the first check. It does this only when such a picture changed and no package reads it. In each other case the two selections are equal. A gate that fails in the second check is shown as a failed gate, as on the base.
+
+Decision: how the hook finds the taken plans with at most 2 Git starts.
+
+1. No start: read the statuses of the plans. Read the branch name and the start commit from the `HEAD` file and the reference logs in the Git folder. No start commit, or a branch made again from its own copy: no taken plan.
+2. First start: one `git cat-file --batch` gives the text of each Ready and Complete plan at the start commit and at the base branch. The base branch is the one of the shipping policy; without a policy, `origin/main`, `main`, `origin/HEAD` or `master`. A plan is left when its text equals the text at the start commit and, for a Complete plan, the base branch does not hold it. No plan is left, or no such base branch exists: no taken plan.
+3. Second start: one `git for-each-ref --contains <start commit>` shows that another branch holds the start commit. When only this branch or its own copies hold it: no taken plan. When the base branch holds it, only a Ready plan stays.
+
+The hint of the ruling, one comparison with the merge base, also needs a start to find that merge base. The text at the tip of the base branch gives the same answer without it, except in two states. A Complete plan of a parent branch that is already merged is not taken. An old plan of the base branch that the base branch changed later is taken when the start commit is not on the base branch. Both follow the words of the first Decision, but the code of the first try used the merge base. That exact form needs 2 starts in the common state and 3 when a plan is unchanged and no other branch holds the start commit: one for the merge base, one for the texts, one for the branches. The hook of the base asks for no merge base that could be used again. This plan takes the tip, because its limit holds in each state.
+
+Decision: the second look is one more call of the same functions with `LEFT_OUT` set and a new `listings` scope, so no answer of the first look is read again. Only `taken_plans.py` puts a path into `LEFT_OUT`. `completion` empties it at the end of the turn, because the rules for the last message read the plans of the turn too.
+
+## Acceptance + steps
+
+- [ ] Regression: a branch made from a branch with a Ready plan, with one code change and no plan change, is not asked to complete that plan. Rows: the branch made with a branch name, from `HEAD`, from a commit ID, as a worktree, and pushed later → `tests/test_taken_plans.py::test_a_stop_does_not_ask_a_branch_to_complete_a_plan_that_it_took`; fixes `.hooks/taken_plans.py` and `.hooks/agent_hooks.py`
+- [ ] Regression: an unknown ID, a retired ID and a copied sentence in a taken plan refuse no turn. Rows: each of the three in a taken Ready plan and in a taken Complete plan that the base branch does not hold, beside a small change and beside an own Complete plan; the copied sentence comes from `docs/requirements.md` and from `.agents/skills/he/references/requirements.md` (finding 1) → `tests/test_taken_plans.py::test_the_requirement_scan_does_not_read_a_taken_plan`; fixes `.hooks/requirement_registry.py`
+- [ ] Regression: a taken step does not carry the branch's own Draft parent: Stop blocks, with the answer of the tree without the step. Rows: a taken Ready step with a Passed result (`planning_feedback`), and a taken Ready step with a Pending result beside a taken Ready plan (`build_in_progress`) (finding 2). Each row has an own Complete plan and a code change of 180 lines. On the base both rows block with other words; on the head of the first try both pass → `tests/test_taken_plans.py::test_a_taken_step_does_not_carry_an_own_draft_parent`; fixes `.hooks/plans.py`
+- [ ] Regression: a taken Complete step proves no tick of the branch's own Ready parent: with an own Complete step, a parent whose old text breaks a rule and a new tick, Stop blocks for the parent, as on the tree without the taken plans (third family). On the base the row blocks for another plan, so the test is red by the words; on the head of the first try Stop passes → `tests/test_taken_plans.py::test_a_taken_step_proves_no_tick_of_an_own_parent`; fixes `.hooks/plans.py`
+- [ ] Regression: an own Complete parent above a taken Ready step passes, because the tree without the step passes (R3) → `tests/test_taken_plans.py::test_an_own_parent_closes_above_a_taken_step`; fixes `.hooks/plans.py`
+- [ ] Logic: the result of the second look equals the result of the same check on a tree that does not hold the taken plans, except that a taken parent of an own step stays and is judged: the generated table crosses the state of a taken plan with the state of the own plan, 12 rows with 6 taken states each, and new shapes with a taken step below an own Draft, Ready and Complete parent. Each expected value comes from the base code: with the plans where the base passes, on the tree without them where it refuses → `tests/test_taken_table.py::test_a_stop_answers_as_without_the_taken_plans_unless_the_base_passes`
+- [ ] Logic: the cross table of the first try, 810 trees with two Stops each and both starts of the session, is run one time at the end, on the base, on the head and on the trees without the taken plans; each difference is a fault → N/A — a measurement of several thousand Stops, too long for the test suite; the result is in Verification
+- [ ] Logic: Stop is never less strict than the base, unless the tree without the taken plans passes: each shape of the table has its own row for the verdict, not only for the words → `tests/test_taken_table.py::test_a_stop_passes_only_where_the_base_or_the_tree_without_the_plans_passes`
+- [ ] Logic: a plan that is not taken is judged as on the base. Rows: a plan that the branch edited, added, renamed or got by a merge with a change, a taken Draft (Q9), a branch with no known start, and a branch made again from its own pushed copy → `tests/test_taken_plans.py::test_a_plan_that_is_not_taken_is_judged_as_before`
+- [ ] Logic: a step still finds its taken parent: the search for a step's named parent, and the search for the taken plans, see the whole list. Both are in `taken_plans.py`, and a named parent stays in the list. Rows: an own Complete step below a taken Ready parent, beside a taken plan with an unknown ID, passes, and with the unknown ID in the parent itself it is refused as on the base (Q3); an own Ready step below a taken Complete parent is refused as on the base → `tests/test_taken_plans.py::test_a_step_finds_its_taken_parent`
+- [ ] Logic: a guard test fails when any code other than the two named readers reads a taken plan in the second look, so no reader takes the set away itself. It traces each file open and each Git command of the hook and of the check while `LEFT_OUT` is set, runs each Git command again after the turn, and looks for the path and for a marker line of the taken plan in the output. The taken plan holds one line for each known rule: an unknown ID, a retired ID, a copied sentence, a `Removed test:` line, a home-folder path and a `Parent:` line. Both named readers are in `taken_plans.py`. The one plan path that the guard allows elsewhere is a taken parent of an own step, because it is not hidden. Trees: a Python project, a JavaScript project with an environment file and a changed screen, a merge in progress, a session that starts on the base branch, and two sessions in one checkout → `tests/test_taken_readers.py::test_only_the_two_named_readers_see_a_taken_plan`
+- [ ] Logic: the guard bites: in a copy of the hooks, one scan is put back to its own Git command, and in a second copy the lister of the steps asks for the whole list; the guard names each function → `tests/test_taken_readers.py::test_the_guard_names_a_reader_that_asks_git_itself`
+- [ ] the guard is red on the head of the first try for both findings → N/A — one run against a copy of `42f4003f8`; the result is in Verification
+- [ ] Logic: no line of a taken plan speaks for the change or against it: its `Removed test:` line covers no removed test, its home-folder path refuses no turn, and a decision record that applies to its folder is not called empty → `tests/test_taken_plans.py::test_no_line_of_a_taken_plan_speaks_for_the_change_or_against_it`
+- [ ] Logic: a version update beside a taken plan gets the same sentence about debt fixes as without the plan → `tests/test_taken_plans.py::test_a_version_update_beside_a_taken_plan_owes_no_debt_fixes`
+- [ ] Logic: the second look starts after any refusal with no failed gate, when a taken plan exists. Rows: each line of the first decision table, with the count of checks that Stop started; a refusal by the comment rule beside a taken plan (Q10); a gate that prints the words of a plan refusal changes nothing → `tests/test_taken_plans.py::test_the_second_look_starts_by_the_table`
+- [ ] Logic: no gate runs two times in one Stop. Rows: each line of the second decision table, with the count of gate runs; a changed picture in the folder of a taken plan, which a package reads and which no package reads → `tests/test_taken_plans.py::test_no_gate_runs_two_times_in_one_stop`
+- [ ] Logic: a second look that cannot start, stops at its time limit or cannot read Git in the hook gives the first answer, and a file that changed after the first look is not recorded as verified → `tests/test_taken_plans.py::test_a_second_look_that_fails_gives_the_first_answer`
+- [ ] Logic: the word from the first look to the hook is an exit code, and no caller that compares the code with 1 gets another code. Rows: 3, 4 and 1 with the option, for a plan refusal, a refusal by a rule, a failed gate, an install that does not finish and a crash; 1 without the option for each of them → `tests/test_taken_plans.py::test_only_the_check_of_a_stop_has_its_own_exit_codes`
+- [ ] Logic: `--stop-look` takes three fixed words; a path or a glob is an argument error, `passed` and `owed` are refused in a full or static check, and with no taken plan `owed` answers as without the option → `tests/test_taken_plans.py::test_the_stop_option_takes_only_its_three_words`
+- [ ] Logic: a Stop that passes at the first run, or that a gate refuses, does no added work: it does not load `taken_plans.py`, and its counts of imports, file opens other than plans, process starts and compiled patterns equal those of the same tree without the taken plan, in the hook and in the check. This row is green on the base by its nature; a copy of the hooks where each Stop searches for taken plans proves that it bites → `tests/test_taken_cost.py::test_a_stop_that_passes_or_that_a_gate_refuses_does_no_added_work`
+- [ ] Logic: a Stop that is refused with no failed gate and with no taken plan adds at most 2 Git starts in the hook, none in the check, and no file write. Rows: one own Ready plan beside 30 old Complete plans, a taken plan that the branch edited, a deleted parent branch, a branch made again from its own copy, no reference log, and no known base branch → `tests/test_taken_cost.py::test_a_refusal_with_no_taken_plan_adds_two_git_starts_at_most`
+- [ ] Logic: a refused Stop starts Git at most as often as the limits in the cost table of this plan, for no taken plan, one and three. The limits stand before the code; a count above one is a finding, never an edit of the limit → `tests/test_taken_cost.py::test_a_refused_stop_starts_git_as_often_as_planned`
+- [ ] Logic: a push gives the same answer as on the base: it still refuses a taken Ready plan and an own Complete parent above a taken Ready step → `tests/test_taken_plans.py::test_a_push_still_judges_a_taken_plan`
+- [ ] `plan-checks.md` states what Stop does with a taken plan, and the judge case of the first try is repaired in two points: its prompt says that plan C covers the change, and the point `none` is split so that each point has one fail condition → `tests/test_agent_stop_cases.py::test_the_taken_plan_case_is_graded_only_after_a_read_of_its_rule_line`
+- [ ] The count of Git starts of the refused path is recorded in Verification, with the counts of passing Stops against the base (the count script of the first try) and the `hook_work.py` output for `stop`, `pre-push`, `session` and `guard` → N/A — a measurement against the base; the coordinator runs the timing
+- [ ] no changed file ends above 985 lines and no test is removed → N/A — a line count of each changed file and the diff show it
+- [ ] no hook file gets a new pattern at import or inside a function → N/A — the regex count of `hook_work.py` and the security gate show it
+
+Commit order, 12 commits and 4 for repairs of the static, quick and rest checks. The brief's limit of 16 is enough for the build. A review finding needs a red test and a fix, so each one adds 2.
+
+1. This plan, with the rulings. The build starts at commit 2, after the word of the coordinator and the rebase.
+2. Red: `tests/test_taken_plans.py`, all rows. The rows "is judged as before" and "a push" are green on the base and stay green.
+3. Red: `tests/test_taken_table.py`, with the new shapes.
+4. Red: `tests/test_taken_readers.py` and `tests/test_taken_cost.py`. On the base the guard is red because no second look runs.
+5. Move `passed_notice`, `completion_notice` and `show_decisions` to `.hooks/turn_text.py`, with no edit.
+6. `left_out` and `names_seen`, and each listing of the table above uses them; no answer changes, because nothing is hidden yet.
+7. The copy of the project list in `pbt_guards.py` goes to its owner.
+8. `taken_plans.py`, the option, the exit codes and the second look; the red rows of commits 2 to 4 turn green, except the gate counts.
+9. The owed gates; the gate counts turn green.
+10. The rule text.
+11. The judge case with its two repairs.
+12. The measured counts, the cross table and the guard run on the first try, in this plan.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `e4bdb1862`, the head of `origin/develop`, `check --base origin/develop --quick --plan-stage Draft` exited 0; with no change only the secret scan ran.
+Faults, run on the same commit with a real Stop: an unknown ID and a copied sentence in a taken plan block, and the tree without the plan passes. An own Complete parent above a taken Ready step blocks, and the tree without the step passes. The two shapes of finding 2 block on the base and on the tree without the plans.
+Third family, run on the base and on the head of the first try (`42f4003f8`): the base blocks, the tree without the taken plans blocks for the parent (`plan needs one 'E2E:' field, found 0`), and the head of the first try passes. So the claim that the old note had only by reading is true.
+An own step below a taken parent, run on the base: with a taken Ready parent alone, Stop passes, and the tree without the parent blocks (`is not a plan; name an existing plan`). With a second taken plan that names an unknown ID, the base blocks too. So for this shape R1 and the invariant give two answers (Q3).
+Search for taken plans, run as a scratch script on 16 branch shapes: each answer was as expected, with 0 to 2 Git starts. On this repository, with 35 Ready and Complete plans, it made 1 start in 0.024 seconds and found no taken plan. The script is not the product code.
+Execution: One builder, in the order above. The coordinator runs the reader step, the two judge cases, the hook timing and the review.
+
+Cost, in Git starts of one Stop on a small test project. "Measured" is a trace of the base. The limits come from the measured second look of the first try (hook 19 and second check 37 for one taken plan, 20 and 39 for three; hook 18 when no plan is taken). The hook of this base has one more start in each look than the base of the first try.
+
+| Stop | Hook, base | Check, base | Limit after the change: hook, first check, second check |
+| --- | --- | --- | --- |
+| passes at the first run | 6 | 30 | 6, 30, none; no added import, file open or pattern |
+| a gate refuses | 10 | 27 | 10, 27, none; no added import, file open or pattern |
+| the check refuses, no taken plan | 10 | 27 | 12, 27, none; no file write. Expected: 10 with no Ready or Complete plan, 11 when no plan is left after the first start, 12 at most |
+| the check refuses, one taken plan | 10 | 27 | 21, 27, 37 |
+| the check refuses, three taken plans | 10 | 28 | 22, 28, 39 |
+
+A second look that refuses too has the 4 Git starts of the repeat note that each refused Stop has on the base, on top of the hook limit. A second look adds one process start for its check. It adds no gate run when the first check ran its gates; when the first check refused before its gates, it runs them one time, as a Stop on the tree without the taken plans does. A refusal by another rule beside a taken plan costs the same (Q10). A changed picture in the folder of a taken plan adds the listings of one more selection to the second check; the build reports that count. Time is not measured yet.
+
+## Risks + recovery
+
+- Existing tests: `run_check` is replaced in `tests/test_push_check.py`, `tests/test_stop_checks.py`, `tests/test_agent_hooks.py`, `tests/test_shared_checkout.py` and `tests/test_hook_setup.py`, so it keeps its two results, and their code 1 keeps the first answer. `tests/test_requirements.py` reads both scans, `tests/test_plan_parent_index.py` reads `plan_files` and `close_problem`, `tests/test_backend_queries.py` reads `GIT_LISTING`, which stays, `tests/test_problems.py` expects code 1 from a refused quick check, which stays, `tests/test_debt_hop.py` reads `diff_lines`, `tests/test_stop_checks.py` reads `dirty_files`, and `tests/test_derived_copies.py`, `tests/test_plan_controls.py` and `tests/test_removed_tests.py` read `listed_with_blobs`. No test calls `find_plan` or the three moved functions by name. No expected value of a test on the base changes. The test of the first try for a parent above a taken step is not on the base; its opposite is the R3 row.
+- Shared reach: `plan_files` is also called by `plan_order.py`, `live_change.py`, `mistakes.py`, `plan_progress.py`, `change_size.py` and `proof_owner.py`, `find_plan` by `plan_order.py`, `plan_progress.py` and `plan_hotfix.py`, and `diff_lines` by `removed_tests.py` and `debt_rules.py`. `LEFT_OUT` is empty in each run but a second look, so they answer as on the base. `_git_output` has 62 calls. A scan of the syntax trees found 6 that end with `--`, and all 6 are `git diff`: 3 in `change_size.py`, 1 each in `debt.py`, `debt_change.py` and `update_drops.py`. No call that lists commits is changed, and a change shows only while something is hidden. `.hooks/whole_project.py` (#1718), `.hooks/project_files.py` (#1634) and perhaps `.hooks/update.py` (#1703) change in other branches, so the build waits for the first two.
+- Cost: no added import, file read, process start or pattern for a Stop that passes or that a gate refuses, for a session start, a guard or a push. Each listing makes one more function call.
+- Boundary: the change writes no file outside the project folder and no new file in the Git folder. The hook reads the `HEAD` file and the reference logs there.
+- The two exit codes must reach the hook as they are. A test runs the check through its restart with `uv` too. The start in a sandbox without a network uses the same restart.
+- A person can run `check --quick --stop-look passed` by hand, and it then runs no gate. It writes no pass record, and a push, a full check and CI do not read its answer.
+- Rule text or printed text: `plan-checks.md` changes, so the reader step and the two judge cases are owed. No printed instruction block changes, and no new rule can stop work.
+- The guard sees only the trees that it runs. A reader for a Flutter, Swift, Dart, Supabase or Deno project that asks Git itself is found by the code search of this plan, not by the guard.
+- A Stop can now pass where the later push refuses: an own Complete parent above a taken Ready step. The push gives the same refusal as on the base.
+- The size of a change counts from the branch point with the base branch. When the parent branch already makes the change big, Stop still asks the helper branch for a plan of its own.
+- The start of a branch comes from the local reference logs. When they are missing, or Git keeps references in another form, Stop refuses as on the base. The same holds for a project that has no shipping policy and whose base branch is none of the four names. The base also reads the Git setting `init.defaultBranch`; this search does not, because that is one more start.
+- Recovery: revert the branch. No file stays behind.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending — the build has not started.
+E2E: Required — a real Stop (`hard-eng.py stop claude`) on a branch made from a branch with a Ready plan; expected: the turn ends.
+Real service: N/A — no outside service is called by the change.
+AI calls: N/A — none in the product; the judge case is a test of the rule text.
+Retro: Pending.
+
+Delivery target: Merge
+Delivery: Pending — the pull request run and the merge by the coordinator.
