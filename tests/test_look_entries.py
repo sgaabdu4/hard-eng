@@ -9,10 +9,13 @@ from types import SimpleNamespace
 from typing import NamedTuple, cast
 
 import look
+import look_dispute
 import look_passes
+import look_pictures
 import look_records
 import look_repair
 import look_reviewer
+import native_ui
 import pytest
 from conftest import commit, git
 from test_look import PNG, full_plan, look_project, usability_rules
@@ -42,6 +45,9 @@ class Row(NamedTuple):
     passes: list[str]
     disputes: list[str]
     carried_from: str | None
+
+
+After = tuple[tuple[State, ...], Record, list[Row]]
 
 
 def cases(count: int) -> list[tuple[State, ...]]:
@@ -264,7 +270,7 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head(
     at.change()
     at.capture()
     wrong: list[object] = []
-    after: list[tuple[tuple[State, ...], Record, list[Row]]] = []
+    after: list[After] = []
     for states in cases(len(pattern)):
         record = at.stated(first, states)
         path.write_text(json.dumps(record))
@@ -287,6 +293,14 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head(
         after.append((states, found, wanted))
         at.path(at.images).unlink()
     path.unlink()
+    if len(pattern) < 3:
+        wrong += wrong_at_the_next_head(at, after)
+    assert wrong == []
+
+
+def wrong_at_the_next_head(at: Scene, after: list[After]) -> list[object]:
+    """The rows that differ from the table when each of these records backs one more head; runs of three pictures skip it, since a second head asks each entry the same question."""
+    wrong: list[object] = []
     second, path = at.head, at.path(at.images)
     (at.project / "notes.txt").write_text("a change that no picture shows\n")
     at.head = commit(at.project, "notes")
@@ -305,7 +319,7 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head(
         if at.rows(found) != wanted:
             wrong.append((states, "second", wanted, at.rows(found)))
         at.path(at.images).unlink()
-    assert wrong == []
+    return wrong
 
 
 def at_one_head(at: Scene) -> tuple[Record, Path, list[object]]:
@@ -413,16 +427,152 @@ def test_a_capture_that_changes_back_at_the_same_head_is_sent(
     assert [(row.sent, row.carried_from) for row in rows] == [(True, None)] * 2
 
 
+@pytest.mark.parametrize("later", [False, True], ids=["same-head", "later-head"])
 def test_two_equal_pictures_that_swap_their_captures_are_both_sent(
-    scene: Callable[[str, bool], Scene],
+    scene: Callable[[str, bool], Scene], later: bool
 ) -> None:
     at = scene("aa", False)
     at.capture()
     at.run(at.images)
+    if later:
+        at.change()
     one, two = at.images
     at.pixels = {one: at.pixels[two], two: at.pixels[one]}
     at.capture()
     assert [row.sent for row in at.rows(at.run(at.images))] == [True, True]
+
+
+def develop_record(at: Scene, keys: list[str]) -> Record:
+    """The record of a clean read of these pictures as develop writes it at `aa1445486`: these fields and no other."""
+    return {
+        "reviewer": "claude",
+        "fresh_same_agent": False,
+        "images": [
+            {
+                "name": f"image-{n}.png",
+                "file": image.name,
+                "sha256": look.sha256(image.read_bytes()),
+                "read": True,
+                "read_at": "2026-12-22T01:29:37Z",
+                "inputs": key,
+                "picture": f"{image.name} /{image.stem}",
+                "passes": [at.head],
+            }
+            for n, (image, key) in enumerate(zip(at.images, keys, strict=True), 1)
+        ],
+        "outcome": "clean",
+        "rules": [f"{name}: Pass — ok" for name, _ in usability_rules()],
+        "details": {f"image-{n}.png": "a card" for n in (1, 2)},
+        "session": "session",
+        "head": at.head,
+        "tree": git(at.project, "rev-parse", "HEAD^{tree}").strip(),
+    }
+
+
+@pytest.mark.parametrize("form", ["own", "develop"])
+@pytest.mark.parametrize("swapped", [False, True], ids=["keys", "keys-swapped"])
+@pytest.mark.parametrize("changed", [0, 1], ids=["first", "second"])
+def test_of_two_equal_pictures_only_the_one_whose_key_changed_is_sent(
+    scene: Callable[[str, bool], Scene], form: str, swapped: bool, changed: int
+) -> None:
+    at = scene("aa", False)
+    if swapped:
+        one, two = at.images
+        at.pixels = {one: at.pixels[two], two: at.pixels[one]}
+    at.capture()
+    first = at.run(at.images)
+    if form == "develop":
+        keys = [str(entry["inputs"]) for entry in cast(list[Record], first["images"])]
+        at.path(at.images).write_text(json.dumps(develop_record(at, keys)))
+    old = at.head
+    at.change()
+    at.capture(changed)
+    assert at.rows(at.run(at.images)) == [
+        Row(True, [at.head], [], None)
+        if place == changed
+        else Row(False, [old], [], old)
+        for place in (0, 1)
+    ]
+
+
+@pytest.fixture(params=[False, True], ids=["first-read", "older-read"])
+def rerun(
+    scene: Callable[[str, bool], Scene], request: pytest.FixtureRequest
+) -> tuple[Scene, Record, str]:
+    """A second run at one head that holds the first picture back and sends the second one, whose Fail a dispute disproved; the head that read the first picture is this one or an older one."""
+    at = scene("ab", True)
+    at.capture()
+    first = at.run(at.images)
+    read = at.head
+    if request.param:
+        passed: tuple[State, ...] = (("none", True), ("none", False))
+        at.path(at.images).write_text(json.dumps(at.stated(first, passed)))
+        at.change()
+        at.capture()
+        first = at.run(at.images)
+    entries = cast(list[Record], first["images"])
+    entries[1]["passes"] = []
+    at.path(at.images).write_text(json.dumps(first))
+    record = at.run(at.images)
+    assert [row.sent for row in at.rows(record)] == [False, True]
+    return at, record, read
+
+
+def test_a_picture_held_at_its_own_head_keeps_the_pass_of_its_read(
+    rerun: tuple[Scene, Record, str],
+) -> None:
+    at, record, read = rerun
+    held, _ = cast(list[Record], record["images"])
+    assert look_passes.entry_passes(record, held) == [read]
+    old_form = {key: value for key, value in held.items() if key != "passes"}
+    own = [read] if read == at.head else []
+    assert look_passes.entry_passes(record, old_form) == own
+    look_passes.with_cleared(record, at.head, {str(held["name"])})
+    assert held["passes"] == [read]
+
+
+def test_a_picture_held_at_its_own_head_is_an_entry_of_that_head(
+    rerun: tuple[Scene, Record, str],
+) -> None:
+    at, record, read = rerun
+    held, sent = cast(list[Record], record["images"])
+    assert look_pictures.carried(held) == (read != at.head)
+    fail = f"Alignment: Fail — {sent['name']}: the card is cramped Fix: move it."
+    failed = {**record, "outcome": "findings", "rules": [fail]}
+    assert look_records.failing_images(failed) == {sent["sha256"]}
+
+
+def test_a_dispute_at_a_head_can_name_a_picture_held_from_its_first_run(
+    rerun: tuple[Scene, Record, str],
+) -> None:
+    at, record, read = rerun
+    held, sent = cast(list[Record], record["images"])
+    passed = [(image, look.sha256(image.read_bytes())) for image in at.images]
+    assert look_dispute.image_of(record, str(sent["name"]), passed) == passed[1]
+    if read == at.head:
+        assert look_dispute.image_of(record, str(held["name"]), passed) == passed[0]
+    items = [f"{held['name']}: {LABEL}"]
+    entry = {"items": items, "rules": ["Alignment"], "carried_from": at.head}
+    disputed = {**record, "disputes": [entry]}
+    assert look_dispute.decided_rules(disputed, items) == set()
+
+
+def test_a_picture_held_at_its_own_head_names_each_head_that_read_or_carried_it(
+    rerun: tuple[Scene, Record, str],
+) -> None:
+    at, record, read = rerun
+    held, _ = cast(list[Record], record["images"])
+    digest, heads = str(held["sha256"]), list(dict.fromkeys([read, at.head]))
+    earlier = [head for head in heads if head != at.head]
+    hop = (at.head, digest, held["read_at"])
+    assert look_records.legacy_carried_heads(at.project, [hop]) == earlier
+    origins = native_ui._record_origins(at.project, record, {digest})
+    assert origins == heads[::-1]
+    (at.project / "notes.txt").write_text("a change that no picture shows\n")
+    at.head = commit(at.project, "notes")
+    at.capture()
+    later = cast(list[Record], at.run(at.images)["images"])[0]
+    assert (later["carried_from"], later["carried_heads"]) == (heads[-1], heads)
 
 
 def test_the_findings_of_one_capture_do_not_refuse_its_equal_picture(
