@@ -9,7 +9,7 @@ Journeys: N/A — no person uses a screen or a message here; CI jobs run tests a
 
 ## Sources + coverage
 
-Sources: issue #1711 (`issue-1711.md`), read in full; issue #1710 (`issue-1710.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the coordinator's ruling of 22 Dec 2026 on this plan (`coordinator-ruling.md`), read in full
+Sources: issue #1711 (`issue-1711.md`), read in full; issue #1710 (`issue-1710.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full; the coordinator's ruling of 22 Dec 2026 on this plan (`coordinator-ruling.md`), read in full; the coordinator's second ruling of 22 Dec 2026 (`coordinator-ruling-2.md`), read in full
 Reviewer: One second reader read only the four sources and a copy of this plan. Lacking: the percent over the mean with its reason, equal results of the two sides, the stored times and the coverage join among the readers of the count, the number for 14, the same commit range, the installed workflow text, the last question of #1710, the checkout that stays, the module for new lines and the Retro line. Wrong: the 15 percent row, two baselines for 12, the commit order, the second skipped step, a fixed 16 against the keep rule, and a claim that no expected value changes. No source: the 10 percent bound and the choice of three runs. Each one is repaired below or stated as a departure under Decisions.
 Deliverables: None
 
@@ -24,6 +24,7 @@ Deliverables: None
 - Ruling 1, "give it one owner and derive the others, or fail a test when they differ": In scope — the count has one owner, `hard-eng.gates.json`
 - Ruling 2, "read for each job the time from created to started, and the end of the slowest shard counted from the start of the run": In scope — the wait of each job, the end of the slowest shard counted from the run start
 - Ruling 3, "16 stays only when the slowest shard ends at least 60 s earlier (counted from the run start) than with 12 on the same commit range, in two runs": In scope — 16 stays only when the slowest shard ends at least 60 s earlier than with 12
+- Second ruling, "also read one case where two `Hard Eng` runs overlap": In scope — 16 also stays only when it does not end later than 12 while two `Hard Eng` runs overlap
 - Ruling 4, "use the last three finished `develop` runs before your branch"; a departure, because those runs ran no tests (Decisions): In scope — The three pull request runs that proved the last three `develop` commits are a second reference for 12
 - Ruling 5, 12, 14 and 16 work at every reader, and "A test proves the join for 16": In scope — the split, the stored times, `impact`, the generated job list, the join of the tests and the join of the coverage work for 12, 14 and 16
 - Ruling 5, the branch protection: In scope — No required check name holds a shard number
@@ -168,6 +169,18 @@ Decision: the shard count lives in one place, the `shards` value of the tests ga
 Decision: the shard count is the last code commit, after the stored times. So the same pull request can run first with 12 and then with 16, and only the count differs. This departs from the accepted words "by the last commit"; the data is the same.
 Decision: two runs with 12 and two runs with 16 on this pull request decide the 60 s.
 Decision: the comparison of ruling 4 cannot use the `develop` runs. The last three reuse the proof of their pull request, and each shard job takes 11 to 20 s. The runs that proved the same three commits had 12 shards. Their slowest shard ended 568 s, 560 s and 527 s after the run start (runs 51017100021, 51013260350, 51010759925). The wait from created to started was at most 22 s, 18 s and 8 s.
+Decision: the measures with 12 shards while runs overlap (20 Dec 2026). "End" is the end of the slowest shard, counted from the first created job.
+
+| Case | Run | Start | Wait of the 12 shards | End |
+|---|---|---|---|---|
+| one run | 51010759925 | 08:27:50 | 6 to 8 s | 527 s |
+| two runs, 11 s apart | 50664153600 | 18:36:42 | 6 to 22 s | 499 s |
+| two runs, 11 s apart | 50664173155 | 18:36:53 | 5 to 10 s | 529 s |
+| four runs in five minutes, the second | 50661708406 | 18:14:15 | 5 to 7 s | 491 s |
+| four runs in five minutes, the third | 50661756617 | 18:14:43 | 5 to 76 s | 526 s |
+| four runs in five minutes, the fourth | 50661965187 | 18:16:29 | 56 to 193 s | 675 s |
+
+Two runs with 12 shards held 26 `Hard Eng` jobs at one time with no added wait. The wait came in the case of four runs: the last three held up to 36 jobs at one time. The jobs of the first run and the Canary jobs come on top and are not counted here. So the limit of the account is above 26; its value is not known. Two runs with 16 shards hold 34 such jobs, and only a real overlap can show their wait.
 Decision: the required checks of `develop` are `hard-eng` and `canary`; those of `main` are `hard-eng`, `canary` and `release source`. Read on 22 Dec 2026. No name holds a shard number, so no setting changes.
 
 ## Acceptance + steps
@@ -186,6 +199,7 @@ Decision: the required checks of `develop` are `hard-eng` and `canary`; those of
 - [ ] The test count and the verdict are equal on both sides → N/A — only a CI run can prove it
 - [ ] The checkout text of the join does not change, and the workflow text of an installed project does not change → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`, with no change to the generator
 - [ ] 16 stays only when the slowest shard ends at least 60 s earlier than with 12 on the same commit range, in two runs. If jobs wait and the gain is smaller, 14 runs by the same measure; if 14 also gains less than 60 s, 12 comes back → N/A — only a CI run can prove it
+- [ ] 16 also stays only when it does not end later than 12 while two `Hard Eng` runs overlap; else 14 by the same measure, or 12. The report gives the wait of each job and the end of the slowest shard beside the numbers of the single runs → N/A — only a CI run can prove it
 - [ ] The three pull request runs that proved the last three `develop` commits are a second reference for 12 → N/A — a read of past runs, stated under Decisions
 - [ ] No required check name holds a shard number → N/A — a read of the branch protection, stated under Decisions
 - [ ] The job names, the triggers and every other job stay → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`
