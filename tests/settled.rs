@@ -783,6 +783,42 @@ fn a_fault_that_the_type_job_or_the_graph_meets_refuses_every_job_and_stores_not
     in_groups(&rows, |row| (row.name, run_refused(row)))
 }
 
+const REFUSED: &str = "packages/app-one/tsconfig.json";
+
+fn with_settings_fault(name: &str) -> Result<ws::Repo, Box<dyn Error>> {
+    let mut repo = ws::ready(name)?;
+    put(&repo.root.join(REFUSED), LEAVES)?;
+    commit_all(&mut repo)?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    Ok(repo)
+}
+
+#[test]
+fn a_refused_check_reads_the_disk_one_time_as_no_job_gets_a_key() -> Fine {
+    let repo = with_settings_fault("settled-one-walk")?;
+    let out = said(&repo.run("check")?);
+    let end = out.lines().last().unwrap_or_default();
+    assert!(
+        end.contains("Settings refused (") && end.contains(REFUSED),
+        "{out}"
+    );
+    assert_eq!(out.matches("disk walk: ").count(), 1, "{out}");
+    Ok(())
+}
+
+#[test]
+fn a_verify_with_two_faults_names_the_settings_fault_first() -> Fine {
+    let repo = with_settings_fault("settled-two-faults")?;
+    fs::create_dir_all(repo.root.join("packages/app-one/src/bunfig.toml"))?;
+    let out = said(&repo.run("verify")?);
+    let end = out.lines().last().unwrap_or_default();
+    assert!(
+        end.contains("Settings refused (") && end.contains(REFUSED) && end.ends_with(PATH),
+        "{out}"
+    );
+    Ok(())
+}
+
 fn run_route(name: &str, dependency: &str, field: Option<&str>) -> Fine {
     let mut repo = ws::ready(&format!("settled-route-{name}"))?;
     let app = repo.root.join(APP);
