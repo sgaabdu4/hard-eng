@@ -469,7 +469,9 @@ impl Host {
             }
             Side::Api => "next no",
         };
-        if (300..400).contains(&status) {
+        let kept =
+            !(300..400).contains(&status) && (side == Side::Api || (200..300).contains(&status));
+        if !kept {
             self.keep(shown, &status.to_string(), next, None);
             return Answer::Reply {
                 status,
@@ -480,13 +482,7 @@ impl Host {
         match response.body_mut().with_config().limit(room).read_to_vec() {
             Ok(body) => {
                 self.settle(body.len(), None);
-                let whole = (200..300).contains(&status) || side == Side::Api;
-                self.keep(
-                    shown,
-                    &status.to_string(),
-                    next,
-                    whole.then_some(body.as_slice()),
-                );
+                self.keep(shown, &status.to_string(), next, Some(&body));
                 Answer::Reply {
                     status,
                     body,
