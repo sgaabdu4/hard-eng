@@ -48,8 +48,9 @@ def state_key(root: Path, point: str, plans: list[Path]) -> tuple[Path, str] | N
 def branch_blobs(root: Path, point: str) -> list[tuple[str, dict[str, list[str]]]]:
     """Each commit of the branch, oldest first, with the blob id of each file that it changed, before and after it; a missing file has an empty id."""
     log = ["log", "--reverse", "--raw", "--no-abbrev", "--no-renames", "-z"]
+    log += ["--no-show-signature", "--format=%x01%H", f"{point}..HEAD"]
     done = subprocess.run(
-        ["git", *log, "--no-show-signature", "--format=%x01%H", f"{point}..HEAD"],
+        ["git", *log],
         cwd=root,
         capture_output=True,
         text=True,
