@@ -320,10 +320,10 @@ fn set_aside(
     }
     let proved = match &cause {
         Cause::Paths(paths) => {
-            let clean = clean_joins(base, facts, kept, member);
+            let earlier = earlier_joins(base, facts, kept, member);
             let counts: Vec<usize> = paths
                 .iter()
-                .map(|path| touching(&sources, &clean, path))
+                .map(|path| touching(&sources, &earlier, path))
                 .collect();
             if !counts.contains(&0) {
                 sources.retain(|one| paths.iter().any(|path| one.touches(path)));
@@ -373,35 +373,55 @@ impl Source<'_> {
 }
 
 /// A member alone on a way back that another crosses counts as none: the tree also stood without it.
-/// Sources that all stood in one tree of a clean join count as none: a later change takes part.
-fn touching(sources: &[Source], clean: &[Vec<Source>], path: &str) -> usize {
+/// So do sources that do not agree with an earlier join: a later or an earlier change takes part.
+fn touching(sources: &[Source], earlier: &[Earlier], path: &str) -> usize {
     let found: Vec<&Source> = sources.iter().filter(|one| one.touches(path)).collect();
-    let all_stood = |changes: &Vec<Source>| found.iter().all(|one| one.stood_in(changes));
     match found.as_slice() {
         [one] if one.crossed => 0,
-        _ if clean.iter().any(all_stood) => 0,
+        _ if earlier.iter().any(|join| join.speaks_against(&found, path)) => 0,
         _ => found.len(),
     }
 }
 
-/// The changes in each earlier tree of the walk onto which the member joined with no conflict.
-fn clean_joins<'a>(
+/// A recorded join of the member onto an earlier tree of the walk, with the changes in that tree.
+struct Earlier<'a> {
+    changes: Vec<Source<'a>>,
+    conflict: &'a [String],
+}
+
+impl Earlier<'_> {
+    /// All of them stood there with no conflict in the path, or the conflict was there without them.
+    fn speaks_against(&self, found: &[&Source], path: &str) -> bool {
+        let mut stood = found.iter().map(|one| one.stood_in(&self.changes));
+        if self.conflict.iter().any(|one| one == path) {
+            !stood.any(|here| here)
+        } else {
+            stood.all(|here| here)
+        }
+    }
+}
+
+fn earlier_joins<'a>(
     base: &'a Base,
-    facts: &Facts,
+    facts: &'a Facts,
     kept: &[Kept<'a>],
     member: &Member,
-) -> Vec<Vec<Source<'a>>> {
-    let joined = |before: &&[Kept]| {
-        let join = Join {
-            onto: tip(base, before).into(),
-            member: member.branch.clone(),
-        };
-        matches!(facts.joins.get(&join), Some(Joined::Tree(_)))
-    };
+) -> Vec<Earlier<'a>> {
     (0..kept.len())
-        .map(|count| &kept[..count])
-        .filter(joined)
-        .map(|before| net_changes(base, before))
+        .filter_map(|count| {
+            let before = &kept[..count];
+            let joined = facts.joins.get(&Join {
+                onto: tip(base, before).into(),
+                member: member.branch.clone(),
+            })?;
+            Some(Earlier {
+                changes: net_changes(base, before),
+                conflict: match joined {
+                    Joined::Tree(_) => &[],
+                    Joined::Conflict { paths } => paths,
+                },
+            })
+        })
         .collect()
 }
 
