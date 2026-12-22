@@ -580,14 +580,14 @@ fn each_path_follows_its_rule_in_a_place_and_in_the_files_of_the_change() {
         assert_eq!(built, wanted(), "{name}");
         for state in [FileState::Changed(Changed::default()), FileState::Left] {
             let files = BTreeMap::from([("a.rs".into(), state.clone()), (path.into(), state)]);
-            let decision = decided(&[read(&[])], files).map(|_| ());
+            let decision = decided(&[read(&[]), read(&[])], files).map(|_| ());
             assert_eq!(decision, wanted(), "{name}");
         }
     }
 }
 
 #[test]
-fn a_bad_file_name_is_told_after_a_missing_round_and_before_early_repair_lines() {
+fn a_bad_file_name_is_told_after_a_missing_round_and_before_a_later_state() {
     let repair = Changed {
         branch: lines(&[1]),
         repair: lines(&[1]),
@@ -596,6 +596,51 @@ fn a_bad_file_name_is_told_after_a_missing_round_and_before_early_repair_lines()
     let bad = Err(Fault::BadPath("./a.rs".into()));
     assert_eq!(decided(&[], files.clone()), Err(Fault::NoRound));
     assert_eq!(decided(&[read(&[])], files), bad);
+}
+
+#[test]
+fn no_file_of_the_first_round_has_repair_lines_or_left_the_change() {
+    let changed = || FileState::Changed(Changed::default());
+    let repaired = || {
+        FileState::Changed(Changed {
+            branch: lines(&[1]),
+            repair: lines(&[1]),
+        })
+    };
+    let refused = Err(Fault::LaterStateInFirstRound);
+    let clean = Ok(Step::Clean);
+    for (row, first, last, in_first) in [
+        ("both changed", changed(), changed(), clean.clone()),
+        (
+            "repair lines in the first file",
+            repaired(),
+            changed(),
+            refused.clone(),
+        ),
+        (
+            "repair lines in the last file",
+            changed(),
+            repaired(),
+            refused.clone(),
+        ),
+        (
+            "the first file left",
+            FileState::Left,
+            changed(),
+            refused.clone(),
+        ),
+        ("the last file left", changed(), FileState::Left, refused),
+    ] {
+        let files = BTreeMap::from([("a.rs".into(), first), ("b.rs".into(), last)]);
+        let step = |events: &[Event]| decided(events, files.clone()).map(|decision| decision.step);
+        assert_eq!(step(&[read(&[])]), in_first, "{row}");
+        assert_eq!(
+            step(&[read(&[]), Event::Carried]),
+            in_first,
+            "{row}, carried"
+        );
+        assert_eq!(step(&[read(&[]), read(&[])]), clean, "{row}, second round");
+    }
 }
 
 #[test]
@@ -792,7 +837,7 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
         ("neither", 30, BASE, BASE),
         ("no line", 0, NO_PLACE, NO_PLACE),
     ];
-    let refused = Err(Fault::RepairInFirstRound);
+    let refused = Err(Fault::LaterStateInFirstRound);
     let mut rows = 0;
     for (position, line, in_first, in_later) in positions {
         for (kind, first, later) in [
@@ -824,7 +869,7 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
 fn a_carried_result_does_not_make_the_first_round_a_later_one() {
     let open = read(&[must("a.rs", 12, "c")]);
     let one = [read(&[]), Event::Carried];
-    assert_eq!(origins(&one, &[12]), Err(Fault::RepairInFirstRound));
+    assert_eq!(origins(&one, &[12]), Err(Fault::LaterStateInFirstRound));
     assert_eq!(origins(&one, &[]), Ok(NONE));
     let two = [read(&[]), Event::Carried, open];
     assert_eq!(origins(&two, &[12]), Ok(REPAIR));
