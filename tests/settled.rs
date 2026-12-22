@@ -783,6 +783,54 @@ fn a_fault_that_the_type_job_or_the_graph_meets_refuses_every_job_and_stores_not
     in_groups(&rows, |row| (row.name, run_refused(row)))
 }
 
+fn run_route(name: &str, dependency: &str, field: Option<&str>) -> Fine {
+    let mut repo = ws::ready(&format!("settled-route-{name}"))?;
+    let app = repo.root.join(APP);
+    repo.edit("packages/app-one/package.json", |text| {
+        text.replace(
+            "\"@fixture/shared\": \"workspace:*\"",
+            &format!("\"alias\": \"{dependency}\""),
+        )
+    })?;
+    if let Some(field) = field {
+        repo.edit("package.json", |text| {
+            let entry = format!("\"{field}\": {{\"alias\": \"npm:@fixture/shared@1.0.0\"}},\n  ");
+            text.replacen("\"private\"", &format!("{entry}\"private\""), 1)
+        })?;
+    }
+    std::os::unix::fs::symlink("../../shared", app.join("node_modules/alias"))?;
+    put(
+        &app.join("src/tag.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { tag } from \"alias\";\n\ntest(\"the tag is 1\", () => {\n  expect(tag).toBe(1);\n});\n",
+    )?;
+    let shared = "packages/shared/src/index.ts";
+    repo.append(shared, "\nexport const tag: number = 1;\n")?;
+    commit_all(&mut repo)?;
+    repo.edit(shared, |text| text.replace("number = 1", "number = 2"))?;
+    if tool_passes(&repo, Tool::Test)? {
+        return Err("the test passes after the change".into());
+    }
+    repo.run("check")?;
+    let said = said(&repo.run("verify")?);
+    if !said.contains(&format!("failed: {}", jobs::TEST)) {
+        return Err(format!("the failed test counts as passed: {said}").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_behind_an_alias_or_a_root_field_runs_the_tests_of_the_user() -> Fine {
+    let rows = [
+        ("npm", "npm:@fixture/shared@1.0.0", None),
+        ("catalog", "catalog:", Some("catalog")),
+        ("overrides", "1.0.0", Some("overrides")),
+        ("resolutions", "1.0.0", Some("resolutions")),
+    ];
+    in_groups(&rows, |(name, dependency, field)| {
+        (*name, run_route(name, dependency, *field))
+    })
+}
+
 #[test]
 fn a_run_in_ci_uses_no_stored_test_result() -> Fine {
     let mut repo = ws::ready("settled-ci")?;
