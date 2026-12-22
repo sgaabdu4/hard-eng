@@ -134,3 +134,51 @@ def test_the_guard_names_a_reader_that_asks_git_itself(
     code.write_text(own)
     found = readers(root, traced_stop(root, "one", tmp_path / "trace"))
     assert any(named in each for each in found), found
+
+
+ASKS = "import subprocess, tempfile; git = ['git', 'cat-file', "
+NAME = f"'HEAD:{TAKEN}'"
+INPUTS = {
+    "a batch read by name": (
+        f"{ASKS}'--batch']; subprocess.run(git, cwd=root, input={NAME}, text=True, check=True)",
+        True,
+    ),
+    "a batch read by blob": (
+        f"{ASKS}'--batch']; blob = subprocess.check_output(['git', 'ls-tree', '-r', 'HEAD'], cwd=root, text=True).split('{TAKEN}')[0].split()[-1]; subprocess.check_output(git, cwd=root, input=blob.encode())",
+        True,
+    ),
+    "a size by name": (
+        f"{ASKS}'--batch-check=%(objectsize)']; subprocess.run(git, cwd=root, input={NAME}, text=True, check=True)",
+        True,
+    ),
+    "input from a file": (
+        f"{ASKS}'--batch-check=%(objectsize)']; names = tempfile.TemporaryFile(); names.write({NAME}.encode()); names.seek(0); subprocess.run(git, cwd=root, stdin=names, check=True)",
+        True,
+    ),
+    "input in parts": (
+        f"{ASKS}'--batch-check=%(objectsize)']; asked = subprocess.Popen(git, cwd=root, stdin=subprocess.PIPE, text=True); asked.stdin.write({NAME}); asked.communicate()",
+        True,
+    ),
+    "a batch read of another file": (
+        f"{ASKS}'--batch']; subprocess.run(git, cwd=root, input='HEAD:a.py', text=True, check=True)",
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("row", INPUTS)
+def test_the_guard_knows_what_a_git_command_gets_as_input(
+    tmp_path: Path, row: str
+) -> None:
+    line, named = INPUTS[row]
+    root = tmp_path / "project"
+    branch(root, "a Python project")
+    code = root / ".hooks/requirement_registry.py"
+    code.write_text(
+        f"{code.read_text()}\n\nreal = validate_requirements\n\n\n"
+        f"def validate_requirements(root, *rest, **named):\n    {line}\n"
+        "    return real(root, *rest, **named)\n"
+    )
+    found = readers(root, traced_stop(root, "one", tmp_path / "trace"))
+    ours = {each for each in found if "cat-file" in each}
+    assert bool(ours) == named, found
