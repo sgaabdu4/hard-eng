@@ -230,13 +230,19 @@ def test_a_workflow_that_was_refused_before_keeps_its_first_line(
     assert first in refusals(tmp_path, name, text_of(name, cell), entry)[0]
 
 
-CAN_PASS = (
-    "job join can end green without a successful `check --shard rest` of the same run: "
-)
+CAN_PASS = "job `join` can end green without a successful `check --shard rest` of the same run: "
 ANY_RESULT = "if: ${{ !cancelled() }}"
+SET_CONDITION = f"set `{ANY_RESULT}` on job `join`, because a join that GitHub skips after a failed job `checks` counts as passed"
 STEPS = "    steps:\n"
 DOCS_CONDITION = "if: steps.impact.outputs.docs_only != 'true'"
+ADD_REST = "add a job `rest` with the runner, the tools and the `BASE_SHA` of your other check jobs, and with this step: "
 Edit = tuple[str, str, str]
+
+
+def numbered(*edits: str) -> str:
+    if len(edits) < 2:
+        return "".join(edits)
+    return ", ".join(f"({place}) {edit}" for place, edit in enumerate(edits, 1))
 
 
 def needs_edit(name: str, cell: Cell, rest: str) -> Edit:
@@ -251,7 +257,7 @@ def needs_edit(name: str, cell: Cell, rest: str) -> Edit:
     line = f"needs: [{', '.join([*named, rest])}]"
     head = f"join:\n  stage: {GITLAB_WAIT[cell.wait][0]}\n" if name == GITLAB else ""
     return (
-        f"set `{line}` in job join",
+        f"set `{line}` in job `join`",
         head + old,
         f"{head}{indent}{line}\n",
     )
@@ -260,7 +266,7 @@ def needs_edit(name: str, cell: Cell, rest: str) -> Edit:
 def guard_edit(rest: str) -> Edit:
     line = f"- {{if: needs.{rest}.result != 'success', run: exit 1}}"
     return (
-        f"add this first step to job join: `{line}`",
+        f"add this as the first step of job `join`: `{line}`",
         STEPS,
         f"{STEPS}      {line}\n",
     )
@@ -272,7 +278,7 @@ def github_edits(cell: Cell) -> list[Edit]:
     if cell.rest == "unpaired":
         edits.append(
             (
-                f"remove the line `{DOCS_CONDITION}` from job checks",
+                f"remove the line `{DOCS_CONDITION}` from the `check --shard rest` step of job `checks`",
                 f"      - {DOCS_CONDITION}\n        env:\n",
                 "      - env:\n",
             )
@@ -282,7 +288,7 @@ def github_edits(cell: Cell) -> list[Edit]:
         step = f"- run: {CHECK} --shard rest"
         edits.append(
             (
-                f"add a job `rest` with the step `{step}`",
+                f"{ADD_REST}`{step}`",
                 "jobs:\n",
                 f"jobs:\n  rest:\n    runs-on: x\n    steps:\n      {step}\n",
             )
@@ -291,7 +297,11 @@ def github_edits(cell: Cell) -> list[Edit]:
         edits.append(needs_edit(GITHUB, cell, rest))
     if cell.condition == "none":
         edits.append(
-            (f"set `{ANY_RESULT}` in job join", STEPS, f"    {ANY_RESULT}\n{STEPS}")
+            (
+                SET_CONDITION.replace("checks", rest),
+                STEPS,
+                f"    {ANY_RESULT}\n{STEPS}",
+            )
         )
     if rest == "rest" or cell.guard not in FAILS_THE_JOIN:
         edits.append(guard_edit(rest))
@@ -302,12 +312,14 @@ def gitlab_edits(cell: Cell) -> list[Edit]:
     edits = [] if cell.wait in NAMED else [needs_edit(GITLAB, cell, "checks")]
     if cell.condition in AFTER_A_FAILURE:
         place = (
-            "the rule of job join" if cell.condition == "rule-always" else "job join"
+            "each merge request rule of job `join`"
+            if cell.condition == "rule-always"
+            else "job `join`"
         )
         condition = GITLAB_CONDITION[cell.condition]
         edits.append(
             (
-                f"set `when: on_success` in {place}",
+                f"set `when: on_success` in {place}, so that it does not run when job `checks` fails",
                 f"{condition}  script:\n",
                 condition.replace("always", "on_success") + "  script:\n",
             )
@@ -330,7 +342,7 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
     for cell in changed:
         text = text_of(name, cell)
         edits = gitlab_edits(cell) if name == GITLAB else github_edits(cell)
-        line = CAN_PASS + ", then ".join(words for words, _, _ in edits)
+        line = CAN_PASS + numbered(*(words for words, _, _ in edits))
         if not any(hit.endswith(line) for hit in refusals(tmp_path, name, text, FILE)):
             unnamed.append(cell)
         for words, old, new in edits:
@@ -343,36 +355,40 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
 
 
 GUARD_LINE = "- {if: needs.checks.result != 'success', run: exit 1}"
-SET_CONDITION = "set `if: ${{ !cancelled() }}` in job join"
-ADD_GUARD = f"add this first step to job join: `{GUARD_LINE}`"
-SET_NEEDS = "set `needs: [parts, checks]` in job join"
+ADD_GUARD = f"add this as the first step of job `join`: `{GUARD_LINE}`"
+SET_NEEDS = "set `needs: [parts, checks]` in job `join`"
 FORMS = {
     "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), SET_NEEDS),
     "github-no-guard": (GITHUB, SAFE_GITHUB._replace(guard="absent"), ADD_GUARD),
     "github-no-wait-no-guard": (
         GITHUB,
         SAFE_GITHUB._replace(wait="none", guard="absent"),
-        f"{SET_NEEDS}, then {ADD_GUARD}",
+        numbered(SET_NEEDS, ADD_GUARD),
     ),
     "github-skipped-join": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", guard="absent"),
-        f"{SET_CONDITION}, then {ADD_GUARD}",
+        numbered(SET_CONDITION, ADD_GUARD),
     ),
     "github-through-another-job": (
         GITHUB,
         SAFE_GITHUB._replace(wait="through-any-result"),
-        "set `needs: [parts, middle, checks]` in job join",
+        "set `needs: [parts, middle, checks]` in job `join`",
     ),
     "github-no-rest": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", rest="absent"),
-        f"add a job `rest` with the step `- run: {CHECK} --shard rest`, then set `needs: [parts, checks, rest]` in job join, then {SET_CONDITION}, then {ADD_GUARD.replace('checks', 'rest')}",
+        numbered(
+            f"{ADD_REST}`- run: {CHECK} --shard rest`",
+            "set `needs: [parts, checks, rest]` in job `join`",
+            SET_CONDITION.replace("checks", "rest"),
+            ADD_GUARD.replace("checks", "rest"),
+        ),
     ),
     "github-rest-with-no-fallback": (
         GITHUB,
         SAFE_GITHUB._replace(rest="unpaired"),
-        "remove the line `if: steps.impact.outputs.docs_only != 'true'` from job checks",
+        "remove the line `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks`",
     ),
     "gitlab-no-wait": (GITLAB, SAFE_GITLAB._replace(wait="none"), SET_NEEDS),
     "gitlab-only-by-stage": (
@@ -383,7 +399,7 @@ FORMS = {
     "gitlab-when-always": (
         GITLAB,
         SAFE_GITLAB._replace(condition="always"),
-        "set `when: on_success` in job join",
+        "set `when: on_success` in job `join`, so that it does not run when job `checks` fails",
     ),
 }
 
@@ -437,16 +453,17 @@ APPLE_GUARD = GUARD_LINE.replace("checks", "apple")
             split_by_language(github_text(SAFE_GITHUB)).replace(
                 "needs: [parts, checks]", "needs: [parts, checks, apple]"
             ),
-            f"add this first step to job join: `{APPLE_GUARD}`",
+            f"add this as the first step of job `join`: `{APPLE_GUARD}`",
         ),
         (
             GITHUB,
             github_text(SAFE_GITHUB._replace(wait="none", rest="absent")).replace(
                 "  join:\n", f"{WHOLE}  join:\n"
             ),
-            "set `needs: [parts, whole]` in job join, then add this first step to job join: `"
-            + GUARD_LINE.replace("checks", "whole")
-            + "`",
+            numbered(
+                "set `needs: [parts, whole]` in job `join`",
+                ADD_GUARD.replace("checks", "whole"),
+            ),
         ),
         (
             GITHUB,
@@ -458,7 +475,7 @@ APPLE_GUARD = GUARD_LINE.replace("checks", "apple")
             gitlab_text(SAFE_GITLAB._replace(wait="none", rest="absent")).replace(
                 "join:\n", GITLAB_WHOLE
             ),
-            "set `needs: [parts, whole]` in job join",
+            "set `needs: [parts, whole]` in job `join`",
         ),
         (
             GITLAB,
@@ -466,7 +483,7 @@ APPLE_GUARD = GUARD_LINE.replace("checks", "apple")
                 "  needs: [parts]\n",
                 "  needs:\n    - job: parts\n      artifacts: true\n",
             ),
-            "add `- checks` to `needs` of job join",
+            "add `- checks` to `needs` of job `join`",
         ),
         (
             GITLAB,
@@ -474,7 +491,7 @@ APPLE_GUARD = GUARD_LINE.replace("checks", "apple")
                 "  needs: [parts]\n",
                 "  needs:\n    - parts\n    - job: checks\n      pipeline: $OTHER\n",
             ),
-            "add `- checks` to `needs` of job join",
+            "add `- checks` to `needs` of job `join`",
         ),
     ],
     ids=[
@@ -491,7 +508,10 @@ def test_the_join_must_name_each_job_that_runs_the_rest_gates(
     tmp_path: Path, name: str, text: str, edits: str | None
 ) -> None:
     if edits is None:
-        edits = f"set `needs: [parts, checks, apple]` in job join, then add this first step to job join: `{APPLE_GUARD}`"
+        edits = numbered(
+            "set `needs: [parts, checks, apple]` in job `join`",
+            f"add this as the first step of job `join`: `{APPLE_GUARD}`",
+        )
     line = f"{name}:1 {CAN_PASS}{edits}"
     assert refusals(tmp_path, name, text, FILE) == ([line] if edits else [])
 
@@ -504,6 +524,22 @@ def test_one_safe_workflow_is_enough_for_the_policy_check(tmp_path: Path) -> Non
         path.write_text(github_text(SAFE_GITHUB))
         assert refusals(tmp_path, GITHUB, unsafe, POLICY) == []
         path.unlink()
+
+
+@pytest.mark.parametrize("called", ["generated-block", "absent"])
+def test_a_called_workflow_is_judged_by_its_own_join(
+    tmp_path: Path, called: str
+) -> None:
+    """The file that calls it has an unsafe join of its own, so it must still count as the caller."""
+    text = github_text(SAFE_GITHUB._replace(guard=called))
+    path = tmp_path / ".github/workflows/called.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(text.replace("  pull_request:", "  workflow_call:"))
+    caller = github_text(SAFE_GITHUB._replace(guard="absent")).replace(
+        "jobs:\n", "jobs:\n  call:\n    uses: ./.github/workflows/called.yml\n"
+    )
+    said = refusals(tmp_path, GITHUB, caller, POLICY)
+    assert bool(said) is (called == "absent"), said
 
 
 def test_the_scan_of_a_change_reads_the_config_for_an_unsafe_join(
