@@ -228,7 +228,7 @@ def screens_problem(
     if drift and point and (base := point()):
         from look_skipped import new_drift
 
-        drift = new_drift((root, base, head), evidence, records).lines
+        drift = new_drift((root, base, head), evidence, records)
     problems = [
         *drift,
         library_problem(library, routes, records, named),
