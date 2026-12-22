@@ -6,11 +6,13 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 
 import agent_hooks
 import change_size
 import failed_gates
 import gate_cache
+import plan_order
 import plan_tests
 import process_group
 import project_files
@@ -21,7 +23,13 @@ from gate_config import JsonObject
 from test_plan_order import PLAN, write
 from test_plans import install_native_hooks
 from test_proof_kept import KEPT, PY_FIXED, PY_RED, _bun_fix
-from test_regression_owed import FAILED, PROVED, _configure, _one
+from test_regression_owed import (
+    FAILED,
+    PROVED,
+    _configure,
+    _expect,
+    _one,
+)
 from test_regression_red import _fix_plan, _python_group, _stub_finish_check
 
 import proof_owner
@@ -208,6 +216,63 @@ def test_a_quick_run_proves_a_right_row(repository: Path, quick: Quick) -> None:
     assert quick("Ready") == (False, [PROVED])
 
 
+FIXTURE = "import pytest\n@pytest.fixture\ndef four() -> int:\n    return 4\n"
+READS = "from pathlib import Path\nfrom src.calc import total\ndef test_tax() -> None:\n    assert total(2) >= int(Path('tests/n.txt').read_text())\n"
+ASKS = "from src.calc import total\ndef test_tax(four: int) -> None:\n    assert total(2) == four\n"
+
+
+@pytest.mark.parametrize("fix_committed", [True, False])
+def test_an_untracked_test_input_shows_a_wrong_row(
+    repository: Path, quick: Quick, *, fix_committed: bool
+) -> None:
+    before = _fixed(repository, READS, PY_FIXED)
+    if not fix_committed:
+        git(repository, "reset", "-q", "--soft", "HEAD~1")
+        git(repository, "reset", "-q")
+    write(repository, "tests/n.txt", "2")
+    line = (
+        f"FAIL `{TAX}` passes on the code before the fix at `{before[:12]}`; it does "
+        "not reproduce the bug."
+    )
+    assert quick() == (True, [line, FAILED])
+    commit(repository, "the data")
+    assert quick()[0]
+
+
+def test_an_untracked_test_input_leaves_a_right_row_proved(
+    repository: Path, quick: Quick
+) -> None:
+    _fixed(repository, ASKS)
+    write(repository, "tests/conftest.py", FIXTURE)
+    assert quick() == (False, [PROVED])
+    commit(repository, "the fixture")
+    assert quick() == (False, [KEPT])
+
+
+def test_the_count_holds_a_kept_row_beside_a_new_one(
+    repository: Path, quick: Quick
+) -> None:
+    write(repository, "src/rate.py", "def rate() -> int:\n    return 1\n")
+    _base(repository)
+    second = "- [ ] Regression: rate; `src/rate.py` → `tests/test_rate.py::test_rate`"
+    write(repository, PLAN, _fix_plan(f"{ROW}\n{second}"))
+    commit(repository, "two rows")
+    write(repository, "tests/test_calc.py", PY_RED)
+    write(
+        repository,
+        "tests/test_rate.py",
+        "from src.rate import rate\ndef test_rate() -> None:\n    assert rate() == 2\n",
+    )
+    commit(repository, "tests")
+    write(repository, "src/calc.py", PY_FIXED)
+    commit(repository, "first fix")
+    assert quick() == (False, [PROVED])
+    write(repository, "src/rate.py", "def rate() -> int:\n    return 2\n")
+    commit(repository, "second fix")
+    two = PROVED.replace("1 proved", "2 proved (1 from an earlier check)")
+    assert quick() == (False, [two])
+
+
 def test_a_failure_at_the_head_fails_only_outside_a_build(
     repository: Path, quick: Quick
 ) -> None:
@@ -283,6 +348,40 @@ def test_a_test_that_is_not_committed_is_not_judged(
     assert quick("Ready") == (False, [])
 
 
+MANY = (
+    "import pytest\n\nCASES = [str(n) for n in range(2)]\n\n\n"
+    '@pytest.mark.parametrize("x", CASES)\ndef test_discount(x: str) -> None:\n    assert x\n'
+)
+OPEN_NODES = {
+    "not written": ("tests/test_calc.py::test_discount", ""),
+    "in another file": ("tests/test_sale.py::test_discount", "def test_a(): ...\n"),
+    "a dynamic case": ("tests/test_sale.py::test_discount[0]", MANY),
+}
+
+
+@pytest.mark.parametrize("label", ["Regression", "Pin"])
+@pytest.mark.parametrize("state", OPEN_NODES)
+def test_an_open_row_beside_a_committed_fix_is_not_judged(
+    repository: Path, quick: Quick, state: str, label: str
+) -> None:
+    node, held = OPEN_NODES[state]
+    if held:
+        write(repository, "tests/test_sale.py", held)
+    _base(repository)
+    second = f"- [ ] {label}: a sale skips tax; `src/calc.py` → `{node}`"
+    write(repository, PLAN, _fix_plan(f"{ROW}\n{second}"))
+    commit(repository, "a second row")
+    write(repository, "tests/test_calc.py", PY_RED)
+    commit(repository, "test")
+    write(repository, "src/calc.py", PY_FIXED)
+    commit(repository, "fix")
+    failed, lines = quick("Ready")
+    assert not failed, lines
+    assert not [line for line in lines if "test_discount" in line]
+    with pytest.raises(ValueError, match="test_discount"):
+        plan_order.order_problem(repository, "main")
+
+
 @pytest.fixture
 def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """What the proofs of a quick run start: a search, a tree before a fix, a test, or another process."""
@@ -351,6 +450,67 @@ def test_a_repeat_quick_run_starts_no_process(
     for _ in range(2):
         assert quick("Ready") == (False, [KEPT])
         assert starts == []
+
+
+@pytest.mark.parametrize("stage", [None, "Ready"])
+def test_a_dart_row_is_owed_and_starts_no_proof(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    quick: Quick,
+    starts: list[str],
+    stage: str | None,
+) -> None:
+    run = Mock(side_effect=OSError("a test run started"))
+    monkeypatch.setattr(proof_owner, "run_proof", run)
+    row, source = "app/test/calc_test.dart::tax", "app/lib/calc.dart"
+    reason = "Hard Eng proves a Dart row in the full check, not at the fix"
+    owed = (False, _expect(reason, row))
+    groups = _one("dart", ["dart", "test"])
+    groups[0]["path"] = "app"
+    _configure(repository, groups)
+    write(repository, ".hooks/hard-eng.py", "")
+    write(repository, source, "int total(int x) => x;\n")
+    commit(repository, "base")
+    git(repository, "branch", "-f", "main")
+    git(repository, "checkout", "-qb", "task")
+    text = f"- [ ] Regression: total skips tax; `{source}` → `{row}`"
+    write(repository, PLAN, _fix_plan(text))
+    commit(repository, "plan")
+    test = "void main() { test('tax', () { expect(total(2), 4); }); }\n"
+    write(repository, "app/test/calc_test.dart", test)
+    commit(repository, "test")
+    write(repository, source, "int total(int x) => x * 2;\n")
+    assert (quick(stage), _ran(starts)) == (owed, ["search"])
+    commit(repository, "fix")
+    assert (quick(stage), _ran(starts)) == (owed, ["search"])
+    for name in (source, "app/lib/other.dart", "app/pubspec.lock"):
+        write(repository, name, "// an edit\n")
+        assert (quick(stage), _ran(starts)) == (owed, [])
+    assert not run.called
+
+
+def test_two_dart_rows_of_one_test_are_one_owed_proof(
+    repository: Path, quick: Quick
+) -> None:
+    row, sources = "app/test/calc_test.dart::tax", ("app/lib/a.dart", "app/lib/b.dart")
+    groups = _one("dart", ["dart", "test"])
+    groups[0]["path"] = "app"
+    _configure(repository, groups)
+    write(repository, ".hooks/hard-eng.py", "")
+    commit(repository, "base")
+    git(repository, "branch", "-f", "main")
+    git(repository, "checkout", "-qb", "task")
+    rows = [f"- [ ] Regression: tax; `{name}` → `{row}`" for name in sources]
+    write(repository, PLAN, _fix_plan("\n".join(rows)))
+    commit(repository, "plan")
+    write(
+        repository, "app/test/calc_test.dart", "void main() { test('tax', () {}); }\n"
+    )
+    commit(repository, "test")
+    for name in sources:
+        write(repository, name, "int total(int x) => x * 2;\n")
+    reason = "Hard Eng proves a Dart row in the full check, not at the fix"
+    assert quick("Ready") == (False, _expect(reason, row))
 
 
 QUICK_CHECK_MODULES = """
@@ -590,6 +750,55 @@ def test_a_committed_edit_that_breaks_the_test_fails_the_quick_run(
     _ran(starts)
     assert quick() == (False, [KEPT])
     assert _ran(starts) == ["search"]
+
+
+def _converted(repo: Path) -> None:
+    """Git writes the fix file again, with the line ends that its attribute asks for."""
+    (repo / "src/calc.py").unlink()
+    git(repo, "checkout", "-q", "--", "src/calc.py")
+    assert b"\r\n" in (repo / "src/calc.py").read_bytes()
+    assert not git(repo, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("converted_first", [True, False])
+@pytest.mark.parametrize("setting", ["attribute", "autocrlf"])
+def test_a_committed_edit_of_a_file_that_git_converts_is_judged(
+    repository: Path, quick: Quick, setting: str, *, converted_first: bool
+) -> None:
+    """The second form has a record from before the conversion, when an editor wrote the file with other line ends."""
+    if setting == "attribute":
+        write(repository, ".gitattributes", "*.py text eol=crlf\n")
+    else:
+        git(repository, "config", "core.autocrlf", "true")
+    _fixed(repository)
+    if converted_first:
+        _converted(repository)
+    assert quick() == (False, [PROVED])
+    if not converted_first:
+        _converted(repository)
+        assert not quick()[0]
+    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x * 300\n")
+    commit(repository, "more")
+    _converted(repository)
+    for _ in range(2):
+        failed, lines = quick()
+        assert failed
+        assert lines[0].startswith(f"FAIL `{TAX}` fails at the head")
+
+
+def test_a_file_that_git_stores_as_it_is_keeps_its_record(
+    repository: Path, quick: Quick
+) -> None:
+    """Git leaves a file alone whose commit already holds the other line ends."""
+    _base(repository)
+    write(repository, "tests/test_calc.py", PY_RED)
+    commit(repository, "test")
+    fixed = PY_FIXED.replace("\n", "\r\n").encode()
+    (repository / "src/calc.py").write_bytes(fixed)
+    commit(repository, "fix")
+    git(repository, "config", "core.autocrlf", "true")
+    assert quick() == (False, [PROVED])
+    assert quick() == (False, [KEPT])
 
 
 @pytest.mark.parametrize("name", ["src/calc.py", "src/more.py"])

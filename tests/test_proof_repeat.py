@@ -21,7 +21,8 @@ __all__ = ["case"]
 OUTSIDE = {
     name
     for name in CHANGES
-    if not name.split(", ")[1].startswith(
+    if CHANGES[name][0] != "dart"
+    and not name.split(", ")[1].startswith(
         ("commit ", "overlaid", "deleted", "target", "test ")
     )
 }
@@ -37,8 +38,8 @@ def _row_record(project: Case) -> tuple[list[Check], FixedRow, dict[str, object]
     )
     listed_names(project.repo)
     with project_files.keeping("references"):
-        read, program = proof_packages._held_packages, proof_owner._dart_program
-        made = proof_packages.row_inputs(project.repo, gates, row, read, program)
+        read = proof_packages._held_packages
+        made = proof_packages.row_inputs(project.repo, gates, row, read)
     assert made is not None
     record = proof_owner._record(project.repo, made, {})
     return gates, row, json.loads(json.dumps(record))
