@@ -1,7 +1,7 @@
 use crate::decision::Found;
 use crate::forms::is_object_id;
 use crate::git::{self, GitError};
-use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, PAGE, Run, Step};
+use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step, whole};
 use crate::jobs;
 use crate::record::{Kind, Outcome, Record, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
@@ -144,7 +144,8 @@ fn pulls_of<'a>(
         .get_or_init(|| {
             host.commit_pulls(ask.repo, ask.pushed)
                 .ok()
-                .filter(|pulls| (pulls.len() as u64) < PAGE)
+                .filter(|(pulls, next)| whole(None, pulls.len(), *next))
+                .map(|(pulls, _)| pulls)
         })
         .as_deref()
 }

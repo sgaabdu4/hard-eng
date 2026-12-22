@@ -117,6 +117,7 @@ enum Answer {
         status: u16,
         body: Vec<u8>,
         location: Option<String>,
+        next: bool,
     },
     Failed(&'static str),
 }
@@ -458,17 +459,15 @@ impl Host {
                 .map(str::to_owned)
         };
         let location = header("location");
+        let named_next = side == Side::Api
+            && response
+                .headers()
+                .get_all("link")
+                .iter()
+                .any(|value| value.to_str().is_ok_and(link_names_next));
         let next = match side {
             Side::Signed => "-",
-            Side::Api
-                if response
-                    .headers()
-                    .get_all("link")
-                    .iter()
-                    .any(|value| value.to_str().is_ok_and(link_names_next)) =>
-            {
-                "next yes"
-            }
+            Side::Api if named_next => "next yes",
             Side::Api => "next no",
         };
         let kept =
@@ -479,6 +478,7 @@ impl Host {
                 status,
                 body: Vec::new(),
                 location,
+                next: named_next,
             };
         }
         match response.body_mut().with_config().limit(room).read_to_vec() {
@@ -489,6 +489,7 @@ impl Host {
                     status,
                     body,
                     location,
+                    next: named_next,
                 }
             }
             Err(ureq::Error::BodyExceedsLimit(_)) => self.failed(shown, Failure::OverCap),
@@ -517,18 +518,27 @@ impl Host {
     }
 
     fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {
+        self.page(path).map(|(value, _)| value)
+    }
+
+    fn page<T: DeserializeOwned>(&self, path: &str) -> Result<(T, bool), HostError> {
         let url = format!("{}{path}", self.api);
         match self.fetch(&url, path.to_owned(), Side::Api) {
             Answer::Failed(word) => Err(HostError(format!(
                 "GET {path}: no whole answer was read ({word})."
             ))),
             Answer::Reply {
-                status: 200, body, ..
-            } => serde_json::from_slice(&body).map_err(|error| {
-                HostError(format!(
-                    "GET {path}: the answer is not in a shape the program knows: {error}"
-                ))
-            }),
+                status: 200,
+                body,
+                next,
+                ..
+            } => serde_json::from_slice(&body)
+                .map(|value| (value, next))
+                .map_err(|error| {
+                    HostError(format!(
+                        "GET {path}: the answer is not in a shape the program knows: {error}"
+                    ))
+                }),
             Answer::Reply { status, .. } => Err(HostError(format!(
                 "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
             ))),
@@ -539,8 +549,12 @@ impl Host {
         self.json(&format!("/repos/{repo}/pulls/{number}"))
     }
 
-    pub fn commit_pulls(&self, repo: &str, commit: &str) -> Result<Vec<CommitPull>, HostError> {
-        self.json(&format!(
+    pub fn commit_pulls(
+        &self,
+        repo: &str,
+        commit: &str,
+    ) -> Result<(Vec<CommitPull>, bool), HostError> {
+        self.page(&format!(
             "/repos/{repo}/commits/{commit}/pulls?per_page={PAGE}"
         ))
     }
@@ -549,21 +563,21 @@ impl Host {
         let path = format!(
             "/repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page={PAGE}"
         );
-        let runs: Runs = self.json(&path)?;
-        whole(&path, runs.total_count, runs.workflow_runs)
+        let (runs, next): (Runs, bool) = self.page(&path)?;
+        listed(&path, runs.total_count, runs.workflow_runs, next)
     }
 
     pub fn jobs(&self, repo: &str, run: u64, attempt: u32) -> Result<Vec<Job>, HostError> {
         let path =
             format!("/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page={PAGE}");
-        let jobs: Jobs = self.json(&path)?;
-        whole(&path, jobs.total_count, jobs.jobs)
+        let (jobs, next): (Jobs, bool) = self.page(&path)?;
+        listed(&path, jobs.total_count, jobs.jobs, next)
     }
 
     pub fn artifacts(&self, repo: &str, run: u64) -> Result<Vec<Artifact>, HostError> {
         let path = format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page={PAGE}");
-        let found: Artifacts = self.json(&path)?;
-        whole(&path, found.total_count, found.artifacts)
+        let (found, next): (Artifacts, bool) = self.page(&path)?;
+        listed(&path, found.total_count, found.artifacts, next)
     }
 
     pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compared, HostError> {
@@ -693,11 +707,17 @@ fn safe_redirect(location: &str, loopback: bool) -> bool {
     location.starts_with("https://") || (loopback && location.starts_with(LOOPBACK))
 }
 
-fn whole<T>(path: &str, total: u64, items: Vec<T>) -> Result<Vec<T>, HostError> {
-    if total != items.len() as u64 {
+pub fn whole(total: Option<u64>, count: usize, next: bool) -> bool {
+    let count = count as u64;
+    !next && total.map_or(count < PAGE, |total| total == count)
+}
+
+fn listed<T>(path: &str, total: u64, items: Vec<T>, next: bool) -> Result<Vec<T>, HostError> {
+    if !whole(Some(total), items.len(), next) {
         return Err(HostError(format!(
-            "GET {path}: the host lists {total} items and gave {}, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page.",
-            items.len()
+            "GET {path}: the host lists {total} items, gave {}{}, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page.",
+            items.len(),
+            if next { " and names a next page" } else { "" }
         )));
     }
     Ok(items)

@@ -1,6 +1,6 @@
 use crate::forms::{is_name, is_object_id};
 use crate::git;
-use crate::host::{CommitPull, Host, Limits, PAGE, Run, RunRef};
+use crate::host::{CommitPull, Host, Limits, Run, RunRef, whole};
 use crate::jobs;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
@@ -401,11 +401,11 @@ fn same_repository(pull: &CommitPull) -> bool {
 
 fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<String> {
     let base_branch = push.base_branch();
-    let Ok(pulls) = host.commit_pulls(push.repo(), push.after()) else {
+    let Ok((pulls, next)) = host.commit_pulls(push.repo(), push.after()) else {
         lines.push("requests of the pushed commit: not read".to_owned());
         return None;
     };
-    let cut = pulls.len() as u64 >= PAGE;
+    let cut = !whole(None, pulls.len(), next);
     lines.push(format!(
         "requests of the pushed commit: {}{}",
         pulls.len(),
