@@ -54,6 +54,7 @@ pub struct Left {
 pub enum Next {
     StartRunner { by: Owner },
     SignIn { by: Owner },
+    ApproveProvider { by: Owner },
     DoLeftWork,
     WaitOrChoose { by: Owner },
 }
@@ -320,15 +321,82 @@ impl Saved {
         &self.facts
     }
 
-    pub fn next(&self, now: &Known<'_>) -> Vec<Next> {
-        next(&self.facts, Some(now))
+    /// What to do while no provider is chosen. It is empty only when each listed job is kept.
+    pub fn next(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Vec<Next> {
+        let work = self.work(now, inputs);
+        let no_provider = |job: &&String| {
+            self.has_model_cause(job, None) && !self.has_model_cause(job, Some(now.approved))
+        };
+        if !now.jobs.iter().any(|job| no_provider(&job)) {
+            return work.next;
+        }
+        let [_, _, approve, _, wait_or_choose] = ACTIONS;
+        let choose = if now.approved.is_empty() {
+            approve
+        } else {
+            wait_or_choose
+        };
+        let free = !work.left_free.is_empty() || !work.again.iter().all(|job| no_provider(&job));
+        let more = [can_run(free), &[choose]].concat();
+        actions(self.active_causes(now), &more)
+    }
+
+    fn active_causes(&self, now: &Known<'_>) -> impl Iterator<Item = &Cause> {
+        self.facts.causes.iter().filter(|cause| match cause {
+            Cause::RunnerStopped { job } => now.jobs.contains(job),
+            Cause::Model { job, provider, .. } => {
+                now.jobs.contains(job) && now.approved.contains(provider)
+            }
+        })
+    }
+
+    fn has_model_cause(&self, name: &str, approved: Option<&[String]>) -> bool {
+        self.facts.causes.iter().any(|cause| match cause {
+            Cause::RunnerStopped { .. } => false,
+            Cause::Model { job, provider, .. } => {
+                job == name && approved.is_none_or(|listed| listed.contains(provider))
+            }
+        })
+    }
+
+    fn work(&self, now: &Known<'_>, inputs: &BTreeMap<String, String>) -> Work {
+        let blocked: BTreeSet<&String> = self
+            .active_causes(now)
+            .map(|cause| match cause {
+                Cause::RunnerStopped { job } | Cause::Model { job, .. } => job,
+            })
+            .collect();
+        let mut work = Work {
+            kept: Vec::new(),
+            again: Vec::new(),
+            left_blocked: Vec::new(),
+            left_free: Vec::new(),
+            next: Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        for job in now.jobs.iter().filter(|job| seen.insert(*job)) {
+            let is_equal = |done: &&Done| done.job == *job && inputs.get(job) == Some(&done.inputs);
+            let is_free = |left: &Left| left.job == *job && !left.needs_blocked;
+            if let Some(done) = self.facts.done.iter().find(is_equal) {
+                work.kept.push(done.clone());
+            } else if blocked.contains(job) {
+                work.left_blocked.push(job.clone());
+            } else if self.facts.left.iter().any(is_free) {
+                work.left_free.push(job.clone());
+            } else {
+                work.again.push(job.clone());
+            }
+        }
+        let free = !work.left_free.is_empty() || !work.again.is_empty();
+        work.next = actions(self.active_causes(now), can_run(free));
+        work
     }
 }
 
 impl Blocked {
     pub fn new(facts: Facts, known: &Known<'_>) -> Result<Blocked, Problem> {
         check(&facts, Some(known))?;
-        let next = next(&facts, None);
+        let next = own_actions(&facts);
         Ok(Blocked { facts, next })
     }
 
@@ -346,7 +414,7 @@ impl Blocked {
             left: list(left, "left", read_left)?,
         };
         check(&facts, None)?;
-        let derived = serde_json::to_string(&self::next(&facts, None))
+        let derived = serde_json::to_string(&own_actions(&facts))
             .and_then(|text| serde_json::from_str::<Node>(&text))
             .map_err(|_| Problem::Value("next"))?;
         require(*next == derived, Problem::Value("next"))?;
@@ -420,37 +488,42 @@ fn check(facts: &Facts, lists: Option<&Known<'_>>) -> Result<(), Problem> {
     require(causes.iter().all(is_left), Problem::Value("left"))
 }
 
-fn next(facts: &Facts, lists: Option<&Known<'_>>) -> Vec<Next> {
-    let is_approved = |name| lists.is_none_or(|known| known.approved.contains(name));
-    let is_listed = |name| lists.is_none_or(|known| known.jobs.contains(name));
-    let mut runner = false;
-    let mut sign_in = false;
-    let mut wait = false;
-    for cause in &facts.causes {
-        match cause {
-            Cause::RunnerStopped { .. } => runner = true,
-            Cause::Model { provider, .. } if !is_approved(provider) => {}
+/// A person's steps stand first.
+const ACTIONS: [Next; 5] = [
+    Next::StartRunner { by: Owner::Person },
+    Next::SignIn { by: Owner::Person },
+    Next::ApproveProvider { by: Owner::Person },
+    Next::DoLeftWork,
+    Next::WaitOrChoose {
+        by: Owner::AgentApp,
+    },
+];
+
+fn actions<'a>(causes: impl Iterator<Item = &'a Cause>, more: &[Next]) -> Vec<Next> {
+    let [start_runner, sign_in, _, _, wait_or_choose] = ACTIONS;
+    let mut found: Vec<Next> = causes
+        .map(|cause| match cause {
+            Cause::RunnerStopped { .. } => start_runner,
             Cause::Model { kind, .. } => match kind {
-                Kind::SignIn => sign_in = true,
-                Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => wait = true,
+                Kind::SignIn => sign_in,
+                Kind::Quota | Kind::Connection | Kind::TimeOut | Kind::Silence => wait_or_choose,
             },
-        }
-    }
-    let free = facts
-        .left
-        .iter()
-        .any(|left| !left.needs_blocked && is_listed(&left.job));
-    let person = Owner::Person;
-    let agent_app = Owner::AgentApp;
-    [
-        (runner, Next::StartRunner { by: person }),
-        (sign_in, Next::SignIn { by: person }),
-        (free, Next::DoLeftWork),
-        (wait, Next::WaitOrChoose { by: agent_app }),
-    ]
-    .into_iter()
-    .filter_map(|(holds, action)| holds.then_some(action))
-    .collect()
+        })
+        .collect();
+    found.extend(more);
+    ACTIONS
+        .into_iter()
+        .filter(|action| found.contains(action))
+        .collect()
+}
+
+fn own_actions(facts: &Facts) -> Vec<Next> {
+    let free = facts.left.iter().any(|left| !left.needs_blocked);
+    actions(facts.causes.iter(), can_run(free))
+}
+
+fn can_run(holds: bool) -> &'static [Next] {
+    if holds { &[Next::DoLeftWork] } else { &[] }
 }
 
 pub enum Uses<'a> {
@@ -567,6 +640,8 @@ pub struct Now<'a> {
 }
 
 /// Each job of the list now stands in one part. `kept` points at records that the caller still has to read.
+/// A job of `left_blocked` waits for an action of `next`; a job of `again` or `left_free` can run now.
+/// `next` is empty only when each listed job is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Work {
     pub kept: Vec<Done>,
@@ -621,42 +696,13 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
         return Handoff::Refused(Refusal::Settings);
     }
     let approved = known.approved;
-    let next = saved.next(known);
-    let facts = saved.facts;
-    let needs_no_model = |cause: &Cause| matches!(cause, Cause::RunnerStopped { .. });
-    let may_run = match provider {
-        Some(provider) => approved.iter().any(|name| name == provider),
-        None => facts.causes.iter().all(needs_no_model),
-    };
-    if !may_run || !approved.iter().all(|name| is_name(name)) {
+    let is_approved = |name: &str| approved.iter().any(|listed| listed == name);
+    let asks = known
+        .jobs
+        .iter()
+        .any(|job| saved.has_model_cause(job, None));
+    if !approved.iter().all(|name| is_name(name)) || (asks && !provider.is_some_and(is_approved)) {
         return Handoff::Refused(Refusal::Provider);
     }
-    let mut done: BTreeMap<String, Done> = facts
-        .done
-        .into_iter()
-        .map(|done| (done.job.clone(), done))
-        .collect();
-    let left: BTreeMap<String, bool> = facts
-        .left
-        .into_iter()
-        .map(|left| (left.job, left.needs_blocked))
-        .collect();
-    let mut work = Work {
-        kept: Vec::new(),
-        again: Vec::new(),
-        left_blocked: Vec::new(),
-        left_free: Vec::new(),
-        next,
-    };
-    let mut seen = BTreeSet::new();
-    for job in known.jobs.iter().filter(|job| seen.insert(*job)) {
-        let equal = |done: &Done| inputs.get(job) == Some(&done.inputs);
-        match (done.remove(job).filter(equal), left.get(job)) {
-            (Some(done), _) => work.kept.push(done),
-            (None, Some(true)) => work.left_blocked.push(job.clone()),
-            (None, Some(false)) => work.left_free.push(job.clone()),
-            (None, None) => work.again.push(job.clone()),
-        }
-    }
-    Handoff::Resume(work)
+    Handoff::Resume(saved.work(known, inputs))
 }
