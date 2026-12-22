@@ -1998,7 +1998,7 @@ fn a_file_with_a_fault_of_its_own_gives_no_header() {
 }
 
 #[test]
-fn a_text_with_a_stray_control_character_gives_no_value() {
+fn a_refused_id_skips_the_shared_id_check() {
     let twin = || row("test", "dup\0");
     let mut shape = file(vec![twin(), twin()]);
     for bad in &mut shape.rows {
