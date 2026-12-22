@@ -673,9 +673,9 @@ fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
     serve(move |seen, port| {
         let path = seen.target.split('?').next().unwrap_or("");
         let found = |value: &Option<Value>| value.as_ref().map_or_else(Reply::missing, Reply::json);
-        let listed = |list: &str, value: &Option<Value>| {
+        let listed = |list: &'static str, value: &Option<Value>| {
             let mut reply = found(value);
-            if world.next.iter().any(|name| *name == list) {
+            if world.next.contains(&list) {
                 reply.links = vec![format!("<http://127.0.0.1:{port}/?page=2>; rel=\"next\"")];
             }
             reply
@@ -2734,8 +2734,9 @@ fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), 
     })?;
     let dir = scratch::scratch("stage-run-link-rows")?.join("keep");
     let host = Host::new(fake.address(), true, TOKEN.into()).keeping(dir.clone());
+    let mut read = Vec::new();
     for run in 0..LINK_ROWS.len() {
-        host.artifacts(REPO, u64::try_from(run)?)?;
+        read.push(host.artifacts(REPO, u64::try_from(run)?).is_ok());
     }
     let index = std::fs::read_to_string(dir.join("index.tsv"))?;
     let lines: Vec<&str> = index.lines().collect();
@@ -2743,8 +2744,11 @@ fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), 
     let wrong: Vec<&str> = LINK_ROWS
         .iter()
         .zip(&lines)
-        .filter(|((_, _, next), line)| line.contains("\tnext yes\t") != *next)
-        .map(|((name, _, _), _)| *name)
+        .zip(&read)
+        .filter(|(((_, _, next), line), read)| {
+            line.contains("\tnext yes\t") != *next || **read == *next
+        })
+        .map(|(((name, _, _), _), _)| *name)
         .collect();
     assert!(wrong.is_empty(), "{wrong:?}");
     Ok(())
@@ -2786,7 +2790,8 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
         }
     })?;
     let host = Host::new(fake.address(), true, "token".into());
-    let pulls = host.commit_pulls(REPO, HEAD)?;
+    let (pulls, next) = host.commit_pulls(REPO, HEAD)?;
+    assert!(!next);
     let read: Vec<_> = pulls
         .iter()
         .map(|pull| {

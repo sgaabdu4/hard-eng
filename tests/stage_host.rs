@@ -681,9 +681,9 @@ fn requests_of(world: &World) -> Value {
     }
 }
 
-fn page(world: &World, list: &str, value: &Value) -> Reply {
+fn page(world: &World, list: &'static str, value: &Value) -> Reply {
     let mut reply = Reply::json(value);
-    if world.next.iter().any(|name| *name == list) {
+    if world.next.contains(&list) {
         reply.links = vec!["<https://example.invalid/2>; rel=\"next\"".into()];
     }
     reply
@@ -2485,7 +2485,8 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
             "jobs",
             "artifacts",
             "compare",
-            "download"
+            "download",
+            "whole"
         ],
         "a new host call needs its reply type among the roots of the field table"
     );
