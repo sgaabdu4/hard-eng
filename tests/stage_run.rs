@@ -1255,16 +1255,17 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
         "job js-lint: covered by run 200 attempt 1".to_owned(),
         "job js-test: covered by run 200 attempt 1".to_owned(),
     ];
-    let judge = |world: World| -> Result<Vec<String>, Box<dyn Error>> {
+    let judge_in = |world: World, project: &Path| -> Result<Vec<String>, Box<dyn Error>> {
         let (lines, _) = reported_in(
             &repo,
             world,
             &push,
             Some(vec!["js-lint", "js-test"]),
-            &repo.root,
+            project,
         )?;
         Ok(judged_lines(lines))
     };
+    let judge = |world: World| judge_in(world, &repo.root);
     let mut wrong = Vec::new();
     let mut check = |case: &str, got: Vec<String>, want: &[String]| {
         if got != want {
@@ -1319,6 +1320,22 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
             "job js-test: run head-lacks-base".to_owned(),
             format!("gap {} - compare.behind_by", repo.head),
         ],
+    );
+
+    check(
+        "the project is a folder below the top, and its records name paths from the project",
+        judge_in(
+            covering_world(&repo, &repo.head, &["a.txt"])?,
+            &repo.root.join("proj"),
+        )?,
+        &covered,
+    );
+
+    std::fs::write(repo.root.join("tools.lock.json"), "{\"changed\": true}\n")?;
+    check(
+        "a file changed in the work tree and not pushed",
+        judge(covering_world(&repo, &repo.head, &paths)?)?,
+        &covered,
     );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
