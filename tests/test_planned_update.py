@@ -151,6 +151,50 @@ def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None
         debt.require_shrink(project, main)
 
 
+VERSION_ONLY = "needs a plan unless only dependency versions change"
+KEPT = "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
+SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
+
+
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        (
+            {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS},
+            f"it changes pyproject.toml, which {VERSION_ONLY}{KEPT}",
+        ),
+        (
+            {"package.json": manifest("1.0.1"), "pnpm-lock.yaml": GAINS},
+            f"it changes package.json, which {VERSION_ONLY}{KEPT}",
+        ),
+        (
+            {"package.json": manifest("1.0.1"), "bun.lock": GAINS},
+            f"it changes bun.lock, which {VERSION_ONLY}{KEPT}",
+        ),
+        ({"package.json": SCRIPTS}, f"it changes package.json, which {VERSION_ONLY}"),
+        ({"uv.lock": GAINS}, f"it changes uv.lock, which {VERSION_ONLY}"),
+    ],
+    ids=["uv pair", "pnpm pair", "bun pair", "manifest alone", "lock alone"],
+)
+def test_the_refusal_names_the_planned_update(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    files: dict[str, str | None],
+    reason: str,
+) -> None:
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    root = tmp_path / "repo"
+    init(root)
+    write(root, {**BASE, "pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES})
+    commit(root, "base")
+    git(root, "switch", "-qc", "update")
+    write(root, files)
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root)
+    assert f"Size: big, because {reason}; a plan is needed." in capsys.readouterr().out
+
+
 def test_a_change_with_another_path_starts_no_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
