@@ -180,36 +180,12 @@ pub(crate) fn refused(
         }
     }
     let line = counts(0, &failed, &owed);
-    use crate::key::{Part, Repair};
+    use crate::key::Part;
     let part = match cause.2 {
         Part::Digest => "Digest",
         Part::Settings => "Settings",
     };
-    let repair = match cause.1 {
-        Repair::Records => "Move the store and records folders outside the project.",
-        Repair::Install => "Install the project packages.",
-        Repair::Repository => "Run from a project inside the repository.",
-        Repair::Retry => "Retry with the project files available and unchanged.",
-        Repair::Ancestor => "Move the project out from under that Bun input.",
-        Repair::Nested => "Move the nested repository outside the project.",
-        Repair::Link => "Fix the link so it resolves to a project file or folder outside .git.",
-        Repair::Name => "Use UTF-8 names for project files and links.",
-        Repair::Special => "Move special files outside the project.",
-        Repair::Changed => "Finish editing the file before retrying.",
-        Repair::Read => "Fix the input error and make the project files readable before retrying.",
-        Repair::ProjectFile => "Use a regular project file with no links in its path.",
-        Repair::Json => "Fix the JSON in the settings file.",
-        Repair::Relative => "Name the settings file by a relative path.",
-        Repair::Extends => "Set extends to a single path.",
-        Repair::Circle => "Remove the extends value that makes the circle.",
-        Repair::Chain => "Reduce the settings chain to at most 64 files.",
-        Repair::Graph => "Fix the workspace package names and dependencies.",
-        Repair::Text => "Save the settings file as UTF-8 text.",
-        Repair::Bunfig => "Fix the TOML in the Bun settings file.",
-        Repair::Preload => "Use a plain ./ path to a project file for the preload.",
-        Repair::Source => "Add a test file to the package of the changed source file.",
-        Repair::Tool => "Make the pinned Bun executable readable.",
-    };
+    let repair = cause.1.step();
     let cause = cause.0.replace(['\r', '\n'], " ");
     format!("{line}. {part} refused ({cause}). {repair}")
 }
