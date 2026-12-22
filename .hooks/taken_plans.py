@@ -103,9 +103,9 @@ def holders(
     root: Path, start: str, branch: str, bases: tuple[str, ...]
 ) -> tuple[bool, bool]:
     """Whether a branch other than this one and its own copies holds the start commit, and whether the base branch holds it."""
-    form = ["--format=%(refname)", "--contains", start, "refs/heads", "refs/remotes"]
+    listing = ["git", "for-each-ref", "--format=%(refname)", "--contains", start]
     listed = subprocess.run(
-        ["git", "for-each-ref", *form],
+        [*listing, "refs/heads", "refs/remotes"],
         cwd=root,
         capture_output=True,
         text=True,
