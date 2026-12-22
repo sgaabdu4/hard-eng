@@ -880,33 +880,10 @@ def update_command(*options: str) -> list[str]:
     ]
 
 
-def group_exists(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        # macOS refuses signals to a group holding only unreaped zombies.
-        return True
-    return True
-
-
-def stop_group(update: "subprocess.Popen[bytes]") -> None:
-    """Stop the update's whole process group, killing anything that ignores SIGTERM."""
-    for signum in (signal.SIGTERM, signal.SIGKILL):
-        with suppress(ProcessLookupError, PermissionError):
-            os.killpg(update.pid, signum)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            update.poll()
-            if not group_exists(update.pid):
-                return
-            time.sleep(0.1)
-
-
 def run_update(root: Path, *, take_update: bool = False) -> int:
     """Hold the repository's update lock while one update runs in its own process group."""
     from stale_updates import remove_stale_candidates
+    from tidy_guards import stop_group
     from update_notices import base_note
 
     with lock_file(root).open("a") as handle:

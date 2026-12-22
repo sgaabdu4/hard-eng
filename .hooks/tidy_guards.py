@@ -587,3 +587,27 @@ def owned(copy: Path) -> Generator[None]:
     with (copy / OWNER_LOCK).open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def group_exists(group: int) -> bool:
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # macOS refuses signals to a group holding only unreaped zombies.
+        return True
+    return True
+
+
+def stop_group(update: "subprocess.Popen[bytes]") -> None:
+    """Stop the update's whole process group, killing anything that ignores SIGTERM."""
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(update.pid, signum)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            update.poll()
+            if not group_exists(update.pid):
+                return
+            time.sleep(0.1)
