@@ -57,18 +57,19 @@ COUNTED = (
 )
 REPAIR = (
     f"{BRANCH} holds a repair of the Hard Eng install. Do not commit the fix there: make "
-    "a new branch from main, fix the failing checks on it, and open a {request} into "
-    "main.{adopt} After that {request} merges, {rename}run setup again in the root folder "
+    "a new branch from main and fix the failing checks on it. {adopt}Open a {request} into "
+    "main. {refused}After that {request} merges, {rename}run setup again in the root folder "
     f'of this project: `{SETUP_COMMAND}`. If setup prints "ready on {BRANCH}", run '
-    f"`{update_runner.UPDATE_COMMAND}` again. If setup ends with an error or names "
-    "another step, do that step, then run setup again. If setup prints "
-    f'"{update_runner.NO_NEWER}" and names no step, no repair is needed: close the '
-    f"{{request}} of {BRANCH} when one is open."
+    f"`{update_runner.UPDATE_COMMAND}` again. If setup prints "
+    '"Installed files are not committed", this project refused the commit of the repair: '
+    "remove the cause that the brackets name, with a {request} into main when a tracked "
+    "file holds it. Do not commit the files yourself: the repair is not in this folder. Then run setup again. If setup prints "
+    f'"{update_runner.NO_NEWER}" and not "Installed files are not committed", no repair is '
+    f"needed: close the {{request}} of {BRANCH} if one is open. In each other case, do the "
+    "step that setup names, then run setup again."
 )
-REPAIR_ADOPT = (
-    f" After the fix, {ADOPT} on that new branch and commit what it changes. If "
-    "HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names."
-)
+REPAIR_ADOPT = f"Then {ADOPT} on that branch and commit what it changes. "
+REPAIR_REFUSED = "If HE-DEBT-SHRINK-ONLY fails on that {request}, do the step that its message names. "
 REPAIR_RENAME = (
     f"rename {BRANCH}, because it also holds commits that are not part of the repair; "
     f"they stay on the new name: `git branch -m {BRANCH} <name>`. Then "
@@ -198,10 +199,12 @@ def fix_the_base(target: Path, held: str) -> str:
 def repair_words(
     held: str, request: str = "pull request", *, alone: bool = False
 ) -> str:
-    adopt = "" if held in {"no record", "a mark"} else REPAIR_ADOPT
-    rename = REPAIR_RENAME if alone else ""
+    counted = held not in {"no record", "a mark"}
     return REPAIR.format(
-        adopt=adopt.format(request=request), rename=rename, request=request
+        adopt=REPAIR_ADOPT if counted else "",
+        refused=REPAIR_REFUSED.format(request=request) if counted else "",
+        rename=REPAIR_RENAME if alone else "",
+        request=request,
     )
 
 
