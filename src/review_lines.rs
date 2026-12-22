@@ -24,7 +24,7 @@ impl RoundLines {
         &self.unknown
     }
 
-    /// Whether the newest read head has another merge base with the base commit than the first one.
+    /// Whether the newest read head has another merge base with the base commit than the first one; then each branch line is a repair line.
     pub fn rebased(&self) -> bool {
         self.rebased
     }
@@ -102,9 +102,7 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
     for (path, change) in git::added_between(root, newest_base, newest).map_err(unread(last))? {
         let branch = match change {
             Between::Added(lines) => {
-                if !rebased || !lines.is_empty() {
-                    has_lines.insert(path.clone());
-                }
+                has_lines.insert(path.clone());
                 numbers(&lines)
             }
             Between::Deleted => BTreeSet::new(),
@@ -113,10 +111,14 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
                 BTreeSet::new()
             }
         };
-        let repair = BTreeSet::new();
+        let repair = if rebased {
+            branch.clone()
+        } else {
+            BTreeSet::new()
+        };
         changed.insert(path, Changed { branch, repair });
     }
-    if let Some(first) = earlier.first() {
+    if let Some(first) = earlier.first().filter(|_| !rebased) {
         let since_first =
             git::added_between_matching(root, first, newest, |path| has_lines.contains(path));
         for (path, change) in since_first.map_err(unread(last))? {
@@ -125,9 +127,6 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
             };
             if let Between::Added(lines) = change {
                 file.repair = numbers(&lines);
-                if rebased {
-                    file.repair.retain(|line| file.branch.contains(line));
-                }
             } else {
                 *file = Changed::default();
                 unknown.insert(path);
