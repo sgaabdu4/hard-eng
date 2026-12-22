@@ -2582,6 +2582,13 @@ impl Broken {
         Ok(fs::write(&file, fs::read_to_string(&file)? + text)?)
     }
 
+    /// A git that fails the question for the repository with the given words of another version.
+    fn says(&mut self, words: &str) -> Tested {
+        self.program(&format!(
+            "#!/bin/sh\ncase \" $* \" in *' --git-common-dir '*) echo \"fatal: {words}\" >&2; exit 128;; esac\nexec 'GIT' \"$@\"\n"
+        ))
+    }
+
     /// A git first on PATH, from outside the repository.
     fn program(&mut self, script: &str) -> Tested {
         let found = std::process::Command::new("sh")
@@ -2688,6 +2695,102 @@ fn places() -> Vec<Place> {
                 own.root = own.outside.path().to_owned();
                 git(&own.root, &["init", "-q"])?;
                 own.lock(own.root.join(".git"), 0o000)
+            },
+        ),
+        row(
+            ask,
+            "the repository is gone below another one, in the words of git 2.56.1",
+            Fault::NoRepository,
+            |own| {
+                own.root = own.root.join("checkout");
+                fs::create_dir(&own.root)?;
+                let file = own.root.join(".git");
+                fs::write(&file, "gitdir: /absent/repository\n")?;
+                own.says(&format!(
+                    "gitfile does not point to a valid repository: {}",
+                    shown(&file)
+                ))
+            },
+        ),
+        row(
+            ask,
+            "a pipe has the name of the repository, in the words of git 2.56.1",
+            Fault::NoRepository,
+            |own| {
+                own.root = own.outside.path().to_owned();
+                let pipe = own.root.join(".git");
+                let made = std::process::Command::new("mkfifo").arg(&pipe).status()?;
+                assert!(made.success());
+                own.says(&format!("not a regular file: '{}'", shown(&pipe)))
+            },
+        ),
+        row(
+            ask,
+            "a link to itself has the name of the repository, in the words of git 2.56.1",
+            Fault::NoRepository,
+            |own| {
+                own.root = own.outside.path().to_owned();
+                let link = own.root.join(".git");
+                std::os::unix::fs::symlink(".git", &link)?;
+                own.says(&format!("error reading '{}'", shown(&link)))
+            },
+        ),
+        row(
+            ask,
+            "a refused repository above the folder of a link, in the words for no repository",
+            Fault::Refused,
+            |own| {
+                let inside = own.root.join("inside");
+                fs::create_dir(&inside)?;
+                own.root = own.outside.path().join("link");
+                std::os::unix::fs::symlink(&inside, &own.root)?;
+                own.says("not a git repository (or any of the parent directories): .git")
+            },
+        ),
+        row(
+            ask,
+            "no repository, and a setting of the person prints other lines first",
+            Fault::NoRepository,
+            |own| {
+                let settings = own.dir.join("settings");
+                fs::write(&settings, "[trace2]\n\tnormalTarget = 2\n")?;
+                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                own.root = own.outside.path().to_owned();
+                Ok(())
+            },
+        ),
+        row(
+            ask,
+            "a file names a repository with a broken setting",
+            Fault::Refused,
+            |own| {
+                own.setting("[core\n")?;
+                let text = format!("gitdir: {}\n", shown(&own.root.join(".git")));
+                own.root = own.outside.path().to_owned();
+                Ok(fs::write(own.root.join(".git"), text)?)
+            },
+        ),
+        row(
+            ask,
+            "a bare repository is not permitted",
+            Fault::Refused,
+            |own| {
+                let settings = own.dir.join("settings");
+                fs::write(&settings, "[safe]\n\tbareRepository = explicit\n")?;
+                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                own.root = own.outside.path().to_owned();
+                git(&own.root, &["init", "-q", "--bare"]).map(drop)
+            },
+        ),
+        row(
+            ask,
+            "a broken setting of the person",
+            Fault::Refused,
+            |own| {
+                let settings = own.dir.join("settings");
+                fs::write(&settings, "[core\n")?;
+                own.set.push(("GIT_CONFIG_GLOBAL", shown(&settings)));
+                Ok(())
             },
         ),
         row(ask, "the checkout is gone", Fault::Refused, |own| {
