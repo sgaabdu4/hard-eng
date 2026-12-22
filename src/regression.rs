@@ -5,7 +5,7 @@ pub struct Row {
     pub id: String,
     pub test: Test,
     pub fixes: BTreeSet<String>,
-    pub at_base: bool,
+    pub base_row: Option<BaseRow>,
     pub base: Base,
     pub commits: Vec<Commit>,
 }
@@ -14,6 +14,12 @@ pub struct Row {
 pub struct Test {
     pub file: String,
     pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BaseRow {
+    pub test: Test,
+    pub fixes: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,7 +101,7 @@ pub fn choose(row: &Row) -> Choice {
             faults.push(Fault::TestNotInHead);
             None
         }
-        Trace::AtBase if row.at_base => Some(Choice::Settled),
+        Trace::AtBase if row.base_row.is_some() => Some(Choice::Settled),
         Trace::AtBase => {
             faults.push(Fault::TestNotNew);
             None
