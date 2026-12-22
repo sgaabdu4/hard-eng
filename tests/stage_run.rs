@@ -1768,6 +1768,98 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
     Ok(())
 }
 
+fn key_lines(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| line.starts_with("key "))
+        .cloned()
+        .collect()
+}
+
+fn keys_in_place(lines: &[String]) -> bool {
+    let key = lines.iter().position(|line| line.starts_with("key "));
+    let last_job = lines.iter().rposition(|line| line.starts_with("job "));
+    let first_gap = lines.iter().position(|line| line.starts_with("gap "));
+    key.is_some_and(|at| {
+        last_job.is_none_or(|job| job < at) && first_gap.is_none_or(|gap| at < gap)
+    })
+}
+
+fn lint_archive(repo: &Repo, names: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for name in names {
+        writer.start_file(*name, options)?;
+        writer.write_all(
+            earlier_record(repo, "js-lint", Class::Tree, &RECORDS_PATHS)?
+                .to_json()?
+                .as_bytes(),
+        )?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+#[test]
+fn each_check_job_of_the_list_prints_one_key_line_for_its_record_side() -> Result<(), Box<dyn Error>>
+{
+    let repo = repo("stage-run-key-records")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let covering = || covering_world(&repo, &repo.head, &RECORDS_PATHS);
+    let mut rows = vec![(
+        "the jobs of the run name no check job",
+        whole_world(&repo)?,
+        "key js-lint: no record, the job of a request run is not read",
+    )];
+    let mut world = covering()?;
+    world.blob = Some(lint_archive(&repo, &[])?);
+    rows.push((
+        "the archive holds no record of the job",
+        world,
+        "key js-lint: no record",
+    ));
+    let mut world = covering()?;
+    if let Some(artifacts) = world.artifacts.as_mut() {
+        artifacts["artifacts"][0]["expired"] = json!(true);
+    }
+    rows.push((
+        "the archive of the check job expired",
+        world,
+        "key js-lint: no record, the archive expired",
+    ));
+    let mut world = covering()?;
+    world.blob = Some(b"not a zip".to_vec());
+    rows.push((
+        "the archive is not read",
+        world,
+        "key js-lint: record not read",
+    ));
+    let mut world = covering()?;
+    world.blob = Some(lint_archive(
+        &repo,
+        &["one/js-lint.json", "two/js-lint.json"],
+    )?);
+    rows.push((
+        "the archive holds two records of the job",
+        world,
+        "key js-lint: record not read, named twice",
+    ));
+    let mut wrong = Vec::new();
+    for (case, world, want) in rows {
+        let (lines, _) = reported_in(
+            &repo,
+            world,
+            &push,
+            Some(vec!["js-lint", "js-test"]),
+            &repo.root,
+        )?;
+        if key_lines(&lines) != [want] || !keys_in_place(&lines) {
+            wrong.push(format!("{case}: got {lines:#?}, want {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-limits")?;
