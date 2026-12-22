@@ -363,23 +363,30 @@ impl Source<'_> {
     }
 }
 
-/// A join that comes back to an earlier tree takes away each member that joined since that tree.
-fn net_changes<'a>(base: &Base, kept: &[Kept<'a>]) -> Vec<Source<'a>> {
-    let mut trees = vec![base.tree.as_str()];
-    let mut sources = Vec::new();
-    for one in kept {
-        if let Some(place) = trees.iter().position(|tree| *tree == one.tree) {
-            trees.truncate(place + 1);
-            sources.truncate(place);
-        } else {
-            trees.push(one.tree);
-            sources.push(Source {
-                member: Some(&one.member.branch.name),
-                paths: &one.member.paths,
-            });
-        }
-    }
-    sources
+/// A way back to an earlier tree takes away the members on it, but not when another way back crosses
+/// it: then each of the two could have made the tree, and every member of both stays possible.
+fn net_changes<'a>(base: &'a Base, kept: &[Kept<'a>]) -> Vec<Source<'a>> {
+    let trees: Vec<&str> = std::iter::once(base.tree.as_str())
+        .chain(kept.iter().map(|one| one.tree))
+        .collect();
+    let crossed = |from: usize, to: usize| {
+        trees[from + 1..to]
+            .iter()
+            .any(|inside| trees[..from].contains(inside) || trees[to + 1..].contains(inside))
+    };
+    let taken_away = |join: usize| {
+        (0..=join).any(|from| {
+            (join + 1..trees.len()).any(|to| trees[from] == trees[to] && !crossed(from, to))
+        })
+    };
+    kept.iter()
+        .enumerate()
+        .filter(|(join, _)| !taken_away(*join))
+        .map(|(_, one)| Source {
+            member: Some(&one.member.branch.name),
+            paths: &one.member.paths,
+        })
+        .collect()
 }
 
 fn tip<'a>(base: &'a Base, kept: &[Kept<'a>]) -> &'a str {
