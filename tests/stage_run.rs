@@ -2529,7 +2529,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 64] = [
+const LINK_ROWS: [(&str, &[&str], bool); 66] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2854,6 +2854,16 @@ const LINK_ROWS: [(&str, &[&str], bool); 64] = [
         &["<https://example.invalid/!~>; rel=\"next\""],
         true,
     ),
+    (
+        "a tab before a parameter",
+        &["<https://example.invalid/2>;\trel=\"next\""],
+        true,
+    ),
+    (
+        "an opening bracket right inside the address",
+        &["<https://example.invalid/1<https://example.invalid/9>; rel=\"next\""],
+        false,
+    ),
 ];
 
 #[test]
@@ -2951,7 +2961,8 @@ fn a_list_reply_tells_an_unread_link_header_apart_from_a_named_next_page()
     Ok(())
 }
 
-const UNREAD_LINKS: [&str; 40] = [
+const UNREAD_LINKS: [&str; 41] = [
+    "an opening bracket right inside the address",
     "next only inside the address",
     "next only inside another parameter",
     "a second rel parameter of one link",
