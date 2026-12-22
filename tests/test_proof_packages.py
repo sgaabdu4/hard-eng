@@ -459,6 +459,10 @@ SDK_UNNAMED: dict[str, SdkChange] = {
     "root that the records do not name": lambda sdk: sdk.project(flutterRoot=None),
     "root that is no file address": lambda sdk: sdk.project(place=str(sdk.root)),
     "root with an encoded colon": lambda sdk: sdk.project(flutterRoot=_encoded(sdk)),
+    "root with a relative address": lambda sdk: (
+        sdk.project(place="../../../flutter"),
+        sdk.case.patch.chdir(sdk.case.repo / "app/.dart_tool"),
+    ),
     "package with an encoded colon": lambda sdk: sdk.project(
         place=_encoded(sdk), flutterRoot=sdk.root.as_uri()
     ),
