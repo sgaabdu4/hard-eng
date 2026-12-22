@@ -1,6 +1,9 @@
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 const REAL_API: &str = "https://api.github.com";
@@ -51,6 +54,13 @@ pub struct Host {
     token: String,
     loopback: bool,
     agent: ureq::Agent,
+    kept: Option<Kept>,
+}
+
+struct Kept {
+    dir: PathBuf,
+    count: AtomicU32,
+    faults: AtomicU32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -105,6 +115,14 @@ pub struct RunRepository {
 pub struct HeadCommit {
     pub id: Option<String>,
     pub tree_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CommitPull {
+    pub number: u64,
+    pub merged_at: Option<String>,
+    pub head: RunRef,
+    pub base: RunRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -207,6 +225,44 @@ impl Host {
             token,
             loopback,
             agent,
+            kept: None,
+        }
+    }
+
+    pub fn keeping(mut self, dir: PathBuf) -> Host {
+        self.kept = Some(Kept {
+            dir,
+            count: AtomicU32::new(0),
+            faults: AtomicU32::new(0),
+        });
+        self
+    }
+
+    pub fn kept(&self) -> Option<(u32, u32)> {
+        self.kept.as_ref().map(|kept| {
+            (
+                kept.count.load(Ordering::SeqCst),
+                kept.faults.load(Ordering::SeqCst),
+            )
+        })
+    }
+
+    fn keep(&self, path: &str, status: u16, body: &[u8], kind: &str) {
+        let Some(kept) = &self.kept else {
+            return;
+        };
+        let number = kept.count.fetch_add(1, Ordering::SeqCst) + 1;
+        let written = std::fs::create_dir_all(&kept.dir)
+            .and_then(|()| std::fs::write(kept.dir.join(format!("{number:04}.{kind}")), body))
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(kept.dir.join("index.tsv"))?
+                    .write_all(format!("{number:04}\t{status}\t{kind}\t{path}\n").as_bytes())
+            });
+        if written.is_err() {
+            kept.faults.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -232,19 +288,20 @@ impl Host {
         let url = format!("{}{path}", self.api);
         let mut response = self.get(&url, true)?;
         let status = response.status().as_u16();
+        let read = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_BODY)
+            .read_to_vec();
+        self.keep(path, status, read.as_deref().unwrap_or_default(), "json");
         if status != 200 {
             return Err(HostError(format!(
                 "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
             )));
         }
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_BODY)
-            .read_to_vec()
-            .map_err(|error| {
-                HostError(format!("GET {path}: the answer cannot be read: {error}"))
-            })?;
+        let bytes = read.map_err(|error| {
+            HostError(format!("GET {path}: the answer cannot be read: {error}"))
+        })?;
         serde_json::from_slice(&bytes).map_err(|error| {
             HostError(format!(
                 "GET {path}: the answer is not in a shape the program knows: {error}"
@@ -254,6 +311,12 @@ impl Host {
 
     pub fn pull(&self, repo: &str, number: u64) -> Result<Pull, HostError> {
         self.json(&format!("/repos/{repo}/pulls/{number}"))
+    }
+
+    pub fn commit_pulls(&self, repo: &str, commit: &str) -> Result<Vec<CommitPull>, HostError> {
+        self.json(&format!(
+            "/repos/{repo}/commits/{commit}/pulls?per_page={PAGE}"
+        ))
     }
 
     pub fn runs(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
@@ -286,6 +349,7 @@ impl Host {
         let url = format!("{}{path}", self.api);
         let response = self.get(&url, true)?;
         let status = response.status().as_u16();
+        self.keep(&path, status, &[], "redirect");
         if !matches!(status, 301 | 302 | 303 | 307 | 308) {
             return Err(HostError(format!(
                 "GET {path}: the host answered {status}, and a redirect was expected"
@@ -306,16 +370,19 @@ impl Host {
         }
         let mut blob = self.get(&location, false)?;
         let blob_status = blob.status().as_u16();
+        let read = blob.body_mut().with_config().limit(MAX_BODY).read_to_vec();
+        self.keep(
+            &path,
+            blob_status,
+            read.as_deref().unwrap_or_default(),
+            "zip",
+        );
         if blob_status != 200 {
             return Err(HostError(format!(
                 "GET {path}: the download answered {blob_status}"
             )));
         }
-        blob.body_mut()
-            .with_config()
-            .limit(MAX_BODY)
-            .read_to_vec()
-            .map_err(|error| HostError(format!("GET {path}: the download failed: {error}")))
+        read.map_err(|error| HostError(format!("GET {path}: the download failed: {error}")))
     }
 }
 

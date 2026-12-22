@@ -2221,7 +2221,10 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
             "is_repo_name",
             "api_address",
             "new",
+            "keeping",
+            "kept",
             "pull",
+            "commit_pulls",
             "runs",
             "jobs",
             "artifacts",
@@ -2229,6 +2232,10 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
             "download"
         ],
         "a new host call needs its reply type among the roots of the field table"
+    );
+    assert!(
+        !include_str!("../src/stage_host.rs").contains("commit_pulls"),
+        "the reader may read the requests of a commit only after their reply type is a root of the field table"
     );
 }
 
