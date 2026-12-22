@@ -536,11 +536,12 @@ def rules_proof(root: Path, base: str | None) -> str | None:
     return f"{state[0]} {base}\n" if state and state[1] else None
 
 
-def mark_rules(root: Path, base: str | None) -> None:
-    """Leave the proof that the rest job judged the rules of this commit and passed."""
+def mark_rules(root: Path, base: str | None, changed: set[str]) -> None:
+    """Leave the proof that the rest job judged the rules of this commit and passed; a run whose scans left the unchanged files out leaves none."""
     from shards import leave_mark
+    from whole_project import whole_scan
 
-    if proof := rules_proof(root, base):
+    if whole_scan(changed) and (proof := rules_proof(root, base)):
         leave_mark(root, "rest", JUDGED, proof)
 
 
