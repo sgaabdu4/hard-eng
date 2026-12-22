@@ -73,6 +73,7 @@ pub enum Fault {
     BadTree,
     BadPath,
     NotPassedAlone,
+    AgainstOwnBase,
     NoBaseMove,
     NoMovedPath,
     NoMove,
