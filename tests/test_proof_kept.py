@@ -752,6 +752,12 @@ def _live_link(folder: str) -> Change:
     return change
 
 
+def _dart_path(source: str, relative: bool, uri: str, case: Case) -> None:
+    _dart(case, source, {"path": "../shared", "relative": relative}, uri)
+
+
+WHEEL = f"wheels = [{{ url = 'x', hash = 'sha256:{'0' * 64}' }}]"
+REGISTRY = "source = { registry = 'https://pypi.org/simple' }"
 SHARED_PATH = KINDS["path inside, covered"]
 DISAGREE: dict[str, tuple[str, Change]] = {
     "Dart SDK package": (
@@ -816,6 +822,80 @@ DISAGREE: dict[str, tuple[str, Change]] = {
         _file(LOCKS["python"], uv_lock('source = { registry = "../wheels" }')),
     ),
     "import line of no package": ("python", _file(f"{SITE}/x.pth", "import other\n")),
+    **{
+        f"Python {name}": ("python", _file(LOCKS["python"], uv_lock(source)))
+        for name, source in (
+            ("git package with hashes", f"source = {{ git = 'x' }}\n{WHEEL}"),
+            ("package with a weak hash", f"{REGISTRY}\n{WHEEL.replace('sha', 'md')}"),
+        )
+    },
+    "Python package with no version": (
+        "python",
+        _file(LOCKS["python"], uv_lock().replace('version = "1"', 'version = ""')),
+    ),
+    "installed copy of a folder": (
+        "python",
+        _with(
+            SHARED_PATH["python"],
+            lambda case: write(
+                case.repo,
+                f"{SITE}/dep-1.dist-info/direct_url.json",
+                json.dumps({"url": str(case.repo / "shared"), "dir_info": {}}),
+            ),
+        ),
+    ),
+    "no installed Python package": (
+        "python",
+        lambda case: shutil.rmtree(case.repo / f"{SITE}/six-1.dist-info"),
+    ),
+    "no folder of Python packages": (
+        "python",
+        lambda case: shutil.rmtree(case.repo / SITE),
+    ),
+    "binary Bun lock next to the text": ("javascript", _file("app/bun.lockb")),
+    "unknown part of a Bun lock": (
+        "javascript",
+        _file(
+            LOCKS["javascript"],
+            bun_lock().replace('"workspaces"', '"a": 1, "workspaces"'),
+        ),
+    ),
+    "Bun entry with one part more": (
+        "javascript",
+        _file(
+            LOCKS["javascript"],
+            bun_lock(["dep@1.0.0", "", {}, f"sha512-{'A' * 86}==", "more"]),
+        ),
+    ),
+    "Bun packages of no lock": (
+        "javascript",
+        lambda case: (case.repo / "node_modules/x").mkdir(parents=True),
+    ),
+    "Bun folder that no lock names": (
+        "javascript",
+        lambda case: (
+            shutil.rmtree(case.repo / "app/node_modules"),
+            (case.repo / LOCKS["javascript"]).rename(case.repo / "bun.lock"),
+        )[0],
+    ),
+    "hosted Dart package with no version": (
+        "dart",
+        _with(
+            _file(LOCKS["dart"], dart_lock().replace('"1.0.0"', '"any"')),
+            _file(RECORDS, dart_records(path="file:///c/hosted/pub.dev/path-any")),
+        ),
+    ),
+    **{
+        f"Dart path package, {name}": (
+            "dart",
+            partial(_dart_path, source, relative, uri),
+        )
+        for name, source, relative, uri in (
+            ("of another source", "other", True, "../../shared"),
+            ("not relative", "path", False, "../../shared"),
+            ("installed from another folder", "path", True, "../"),
+        )
+    },
 }
 
 
