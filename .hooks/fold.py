@@ -451,7 +451,7 @@ def fold(root: Path, base: str | None, limit: int | None) -> int:
     old = _git(root, "rev-parse", "HEAD").strip()
     point = _git(root, "merge-base", base, old).strip()
     changes = _changes(root, point, old)
-    if len(changes) <= limit:
+    if len(changes) <= max(limit, 0):
         print(f"Hard Eng: the branch has {len(changes)} commits; nothing to fold.")
         return 0
     rules = _rules(root, point, old, changes)
