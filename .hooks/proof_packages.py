@@ -35,6 +35,11 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 HEX_HASH = re.compile(r"[0-9a-f]{64}")
 
 
+ADDRESS = re.compile(
+    r"(?:file://|\.\.)(?:/(?:[\w.~!$&'()*+,;=:@-]|%[0-9A-Fa-f]{2})+)*/?", re.ASCII
+)
+
+
 BUN_LOCK_KEYS = frozenset(
     {"lockfileVersion", "configVersion", "workspaces", "packages", "overrides"}
     | {"trustedDependencies", "patchedDependencies", "catalog", "catalogs"}
@@ -137,6 +142,7 @@ def _bun_lock(covered: Covered, base: Path) -> set[Path]:
     _need(lock.keys() <= BUN_LOCK_KEYS)
     names = {name for name in lock["workspaces"] if name}
     for entry in lock["packages"].values():
+        _need(entry[0].count("@", 1) == 1)
         place = entry[0].rpartition("@")[2]
         if place.startswith("workspace:") and len(entry) == 1:
             names.add(place.removeprefix("workspace:"))
@@ -257,6 +263,14 @@ class DartEntry(TypedDict):
     description: DartSource
 
 
+def _address(raw: str) -> str:
+    """The path that an address of the package records names, absolute or from the folder of the records. Its raw text is judged before it is decoded, and a `..` stands only at its start."""
+    _need(ADDRESS.fullmatch(raw))
+    path = unquote(raw.removeprefix("file://"))
+    _need(os.path.normpath(path) == path.rstrip("/"))
+    return path
+
+
 def _dart_packages(
     root: Path, group: Group, gate: Gate, sdk: SdkReader
 ) -> list[object]:
@@ -267,36 +281,34 @@ def _dart_packages(
     covered.real(base / ".dart_tool")
     lock = _pub_lock(base / "pubspec.lock")
     config = json.loads((base / ".dart_tool/package_config.json").read_text())
-    records = {r["name"]: unquote(r["rootUri"]) for r in config["packages"]}
+    records = {r["name"]: _address(r["rootUri"]) for r in config["packages"]}
     _need("chrome" not in command and lock.keys() <= records.keys())
     of_sdk = {name for name, entry in lock.items() if entry["source"] == "sdk"}
     for name in records.keys() - of_sdk:
         _dart_record(covered, base, name, records[name], lock.get(name))
     facts = [""]
     if of_sdk:
-        place = unquote(config["flutterRoot"])
+        place = _address(config["flutterRoot"])
         for name in of_sdk:
             _need(lock[name]["description"] == "flutter")
             folders = (f"{place}/packages/{name}", f"{place}/bin/cache/pkg/{name}")
             _need(records[name] in folders)
-        _need(place.startswith("file:///"))
-        found = place.removeprefix("file://")
-        facts = [found, *sdk(Path(found))]
+        _need(os.path.isabs(place))
+        facts = [place, *sdk(Path(place))]
     return [*facts]
 
 
 def _dart_record(
-    covered: Covered, base: Path, name: str, uri: str, entry: DartEntry | None
+    covered: Covered, base: Path, name: str, path: str, entry: DartEntry | None
 ) -> None:
     if entry is not None and entry["source"] == "hosted":
         _need(PINNED.fullmatch(entry["version"]))
         _need(HEX_HASH.fullmatch(entry["description"]["sha256"]))
-        *_, hosted, _, installed = uri.rstrip("/").split("/")
+        *_, hosted, _, installed = path.rstrip("/").split("/")
         _need((hosted, installed) == ("hosted", f"{name}-{entry['version']}"))
-        _need(uri.startswith("file:///"))
-        _need(not os.path.islink(uri.removeprefix("file://").rstrip("/")))
+        _need(os.path.isabs(path) and not os.path.islink(path.rstrip("/")))
         return
-    folder = covered.folder(base / ".dart_tool", uri, "pubspec.yaml")
+    folder = covered.folder(base / ".dart_tool", path, "pubspec.yaml")
     if entry is not None:
         place = entry["description"]
         _need(entry["source"] == "path" and place["relative"] is True)
