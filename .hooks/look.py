@@ -748,6 +748,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         kept_verdict,
         sent_line,
         with_passes,
+        with_run_names,
     )
     from look_records import (
         lacks_record,
@@ -783,8 +784,10 @@ def look_command(root: Path, argv: list[str]) -> int:
         root, head, point, run, keyed, design_digest, args.all, links
     )
     base, held = held_from(root, head, point, kept, wanted, args.all)
-    if kept and (kept["outcome"] != "clean" or len(held) == len(run)):
-        return rerun_refusal(root, head, digests, kept)
+    if (saved := with_run_names(root, head, kept, run)) and (
+        saved["outcome"] != "clean" or len(held) == len(run)
+    ):
+        return rerun_refusal(root, head, digests, saved)
     announce_carry(held, head, tree)
     open_places = [place for place in range(len(run)) if place not in held]
     if (
