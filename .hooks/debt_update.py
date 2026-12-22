@@ -385,9 +385,13 @@ def _join_diff(
     return extra, missing
 
 
-def fix_place(root: Path, base: str) -> str:
-    """The one branch where a fix goes: an installed base with no debt record refuses most fixes beside its first record."""
-    first = git_file(root, base, DEBT_FILE) is None
+def fix_place(root: Path, base: str, join: bool) -> str:
+    """The branch where a fix commit is accepted. A join with a commit of its own is no join any more; an installed base with no record that its own PRs count against refuses most fixes beside its first record."""
+    from debt_change import own_record
+
+    if join:
+        return "the base branch, or on the default branch when only it holds them, in their own pull request; then join again"
+    first = own_record(root, base) is None
     installed = git_file(root, base, SOURCE_FILE) is not None
     return "the base branch" if first and installed else "the checked branch"
 
@@ -407,14 +411,16 @@ def _derive_for_judge(
         root, base, run, found, held, None, with_rules
     )
     counts = Counter(left_out) + rule_counts
+    unrecorded = bool(refused or counts)
+    place = fix_place(root, base, held is None) if unrecorded else ""
     problems = (
         [
-            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix the reported project files on {fix_place(root, base)}"
+            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix the reported project files on {place}"
             for key in refused
         ]
         + notes
         + [
-            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files on {fix_place(root, base)}"
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files on {place}"
             for key, count in sorted(counts.items())
             if count
         ]
@@ -457,7 +463,7 @@ def _judge_join_or_merged(
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files on {fix_place(root, base)}"
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files on {fix_place(root, base, True)}"
             )
         elif extra and not direct_join(root, base):
             problems.append(
