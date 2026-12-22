@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -209,3 +209,37 @@ def dart_test_state(
     state = next((state for state in order if state in seen), NOT_RUN)
     won = events[-1].get("success") is True
     return state, state == FAILED or won and state == PASSED
+
+
+def _dart_no_start(
+    path: str, name: str, pre_fix: str, code: int, output: str, copies: Sequence[str]
+) -> str:
+    return (
+        f"`{path}::{name}` could not start on the pre-fix tree at `{pre_fix[:12]}` "
+        f"(exit {code}): {start_error(output) or 'no output'}"
+        f"{stale_copies(copies)}"
+    )
+
+
+def _dart_passes(path: str, name: str, pre_fix: str, copies: Sequence[str]) -> str:
+    from run_recap import passes_before
+
+    if not copies:
+        return passes_before(path, name, pre_fix)
+    return (
+        f"`{path}::{name}` passes on the pre-fix tree at `{pre_fix[:12]}`, but that "
+        "tree holds generated files copied from the checkout while its Dart "
+        "sources differ, so they may hold fixed code: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )
+
+
+def stale_copies(copies: Sequence[str]) -> str:
+    """The sentence that names the generated files a pre-fix tree that could not start got as copies."""
+    if not copies:
+        return ""
+    return (
+        " That tree holds generated files copied from the checkout while its "
+        "Dart sources differ, so they may be stale: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )
