@@ -136,9 +136,15 @@ fn value_of(facts: &Facts) -> Result<Value, Box<dyn Error>> {
 }
 
 fn unchecked(facts: &Facts) -> Result<Value, serde_json::Error> {
-    let mut value = serde_json::to_value(facts)?;
-    value["next"] = json!([]);
-    Ok(value)
+    Ok(json!({
+        "causes": serde_json::to_value(&facts.causes)?,
+        "tree": facts.tree,
+        "base": facts.base,
+        "settings": facts.settings,
+        "done": serde_json::to_value(&facts.done)?,
+        "left": serde_json::to_value(&facts.left)?,
+        "next": [],
+    }))
 }
 
 fn paths(value: &Value, at: &str, seen: &mut BTreeSet<String>) {
@@ -582,8 +588,6 @@ fn a_name_off_the_lists_is_never_built_and_a_record_that_holds_it_is_still_read(
                 Err(Problem::Value(field)),
                 "{facts:?}"
             );
-            let bare = serde_json::to_string(&facts)?;
-            assert_eq!(Blocked::from_json(&bare), Err(Problem::Missing("next")));
             let mut case = case(&several_facts())?;
             case.record = value.to_string();
             let shown = format!("{:?}", resumed(&case));
@@ -597,44 +601,43 @@ fn a_name_off_the_lists_is_never_built_and_a_record_that_holds_it_is_still_read(
 }
 
 #[test]
-fn a_record_is_made_at_one_place_and_that_place_checks_the_lists() -> Outcome {
+fn a_record_is_made_and_read_at_one_place_each_and_only_a_made_one_is_written() -> Outcome {
     let doc = StrDoc::try_new(include_str!("../src/blocked.rs"), SupportLang::Rust)?;
     assert!(!doc.tree.root_node().has_error());
     let tree = AstGrep::doc(doc);
     let all: Vec<_> = tree.root().dfs().collect();
-    let makes: Vec<_> = all
-        .iter()
-        .filter(|node| node.kind() == "struct_expression")
-        .filter(|node| {
-            node.field("name")
-                .is_some_and(|name| ["Blocked", "Self"].contains(&name.text().as_ref()))
-        })
-        .collect();
-    assert_eq!(makes.len(), 1);
-    let door = makes[0]
-        .ancestors()
-        .find(|node| node.kind() == "function_item")
-        .ok_or("no function")?;
-    let name = door.field("name").ok_or("no name")?;
-    assert_eq!(name.text(), "new");
-    assert_eq!(
-        door.text().matches("check(&facts, Some(known))?;").count(),
-        1
-    );
-    let item = all
-        .iter()
-        .find(|node| {
-            node.kind() == "struct_item"
-                && node
-                    .field("name")
-                    .is_some_and(|name| name.text() == "Blocked")
-        })
-        .ok_or("no struct")?;
-    let derive = item.prev().ok_or("no derive")?;
-    assert_eq!(
-        derive.text(),
-        "#[derive(Debug, Clone, PartialEq, Eq, Serialize)]"
-    );
+    let plain = "#[derive(Debug, Clone, PartialEq, Eq)]";
+    for (name, door) in [
+        ("Self", None),
+        ("Facts", Some(("from_json", ""))),
+        ("Blocked", Some(("new", "check(&facts, Some(known))?;"))),
+        ("Saved", Some(("from_json", "check(&facts, None)?;"))),
+    ] {
+        let makes: Vec<_> = all
+            .iter()
+            .filter(|node| node.kind() == "struct_expression")
+            .filter(|node| node.field("name").is_some_and(|found| found.text() == name))
+            .collect();
+        assert_eq!(makes.len(), usize::from(door.is_some()), "{name}");
+        let Some((function, check)) = door else {
+            continue;
+        };
+        let place = makes[0]
+            .ancestors()
+            .find(|node| node.kind() == "function_item")
+            .ok_or("no function")?;
+        let found = place.field("name").ok_or("no name")?;
+        assert_eq!(found.text(), function, "{name}");
+        assert!(place.text().contains(check), "{name}");
+        let item = all
+            .iter()
+            .filter(|node| node.kind() == "struct_item")
+            .find(|node| node.field("name").is_some_and(|found| found.text() == name))
+            .ok_or("no struct")?;
+        let derive = item.prev().ok_or("no derive")?;
+        assert_eq!(derive.text(), plain, "{name}");
+        assert!(!item.text().contains("serde"), "{name}");
+    }
     Ok(())
 }
 
