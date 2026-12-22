@@ -258,10 +258,23 @@ def missing_tests(root: Path, references: list[tuple[str, str]]) -> list[str]:
     return missing
 
 
+def note_regression_rows(root: Path, judged: list[Path]) -> None:
+    """Leave the changed plans that hold a `Regression:` row, and the branch's changed files when this check already asked for them, to the end of a quick run."""
+    from plan_parent import plan_text
+    from project_files import KEPT
+
+    plans = [path for path in judged if "] Regression:" in plan_text(path)]
+    if plans and (held := KEPT.get("references")) is not None:
+        asked = ("changed", str(root), str(held.get(("branch_point", str(root)))))
+        names = KEPT.get("listings", {}).get(asked)
+        held[("regression rows", str(root))] = (plans, names)
+
+
 def unchanged_plan_test_problem(
     root: Path, paths: list[Path], judged: list[Path], changed: set[str]
 ) -> None:
     """A change to a test file also judges every other Complete plan that names a test in it."""
+    note_regression_rows(root, judged)
     tests = [name for name in changed if names_tests(PurePosixPath(name))]
     for path in paths:
         if path in judged:

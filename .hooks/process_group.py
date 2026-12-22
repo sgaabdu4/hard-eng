@@ -535,10 +535,12 @@ def finish_check(
     skipped, red = list[str](), list[str]()
     if verify_plan:
         skipped = change_size.plan_skips(root, base, groups, int(started), bool(late))
-        if not (quick or static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
+        rows = ("regression rows", str(root)) in KEPT.get("references", {}) or not quick
+        if rows and not (static or gate or os.environ.get("HARD_ENG_PUSH_REF")):
             from proof_owner import check_regressions as _red
 
-            red = _red(root, base, groups, failed_gates, shard, started)
+            stage = plan_stage or "" if quick else None
+            red = _red(root, base, groups, failed_gates, shard, started, stage)
     others = (late, rules, red, skipped, not quick and ci_duties(root, base))
     failed |= any(others[2:])
     if failed:
