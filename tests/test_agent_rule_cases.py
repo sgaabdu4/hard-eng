@@ -262,10 +262,11 @@ def test_the_new_part_case_needs_a_judge_and_takes_no_change(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("control", "agreed"), [("sound", {"statring"}), ("no-question", set())]
+    ("control", "agreed"),
+    [("sound", {"statring"}), ("backticks", {"statring"}), ("no-question", set())],
 )
 def test_the_check_reads_the_line_of_the_new_part_case(
     control: str, agreed: set[str]
 ) -> None:
-    line = PART_CONTROLS[control][0].splitlines()[-1].partition("3. ")[2].strip("`")
+    line = PART_CONTROLS[control][0].splitlines()[-1].partition("3. `")[2][:-1]
     assert asked_names([f"## ux_reference\n\n{line}\n"]) == agreed
