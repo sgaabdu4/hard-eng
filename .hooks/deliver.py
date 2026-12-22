@@ -94,7 +94,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     )
     add_parser(
         "tool-pins",
-        help="Report each pinned tool that trails its newest stable release; exit 1 unless a dated hold names it",
+        help="Report each pinned tool or action that trails its newest stable release; exit 1 unless a dated hold names it",
     )
     add_parser(
         "shard-times",
@@ -239,7 +239,7 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
     if args.command == "tool-pins":
         from tool_pins import tool_pins_command
 
-        return tool_pins_command()
+        return tool_pins_command(root)
     if args.command == "shard-times":
         from shards import shard_times_command
 
