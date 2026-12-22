@@ -22,9 +22,15 @@ The check validates structure + declarations, not evidence truth, approval, rele
 
 ## Affected selection
 
-- A `hard-eng.gates.json` change selects the packages whose own entries changed or are new, the package whose folder holds the file, and each package that names the file in `impact_inputs`. Dependents follow as for any changed file.
-- Every package is selected when the file has a removed or renamed entry, a change outside `packages`, a top-level key that Hard Eng does not know (changed or not), a side that cannot be read, another package order, or only new spaces or key order. The check prints the cause.
-- Before push, Python and Dart tests, chained scripts and packages whose coverage a Fallow gate reuses stay full.
+The check compares `hard-eng.gates.json` with its version at the base.
+
+- Changed entries: when no rule below selects every package, the check selects each package whose own entry is new or changed, the root package `.`, and each package with an `impact_inputs` path that is or contains the file.
+- Dependents: CI also selects the packages that depend on a selected package. Before push, the check leaves them to CI.
+- Every package, in CI and before push: an entry was removed or renamed, the existing entries have another order, a top-level key other than `packages` changed, one of the two versions cannot be read, or spaces or key order changed and nothing else did.
+- Unknown key: when the file has a top-level key that Hard Eng does not know, each change of the file selects every package, even when that key did not change. The known keys are the fields of `GateConfig` in `.hooks/gate_config.py`.
+- Hard Eng update: these rules also apply when the update changed this file. An installed file selects no package while it equals the verified release. After a hand edit, a file in `.hooks/` or `.agents/skills/he/` selects every package, also when it is a Markdown file.
+- Cause: when one of these rules selects every package, the check prints `Checking every package:` with the cause.
+- Tests that run in full, with coverage, before push: Python and Dart tests, a test command that chains scripts, and `bun test` with a coverage threshold in `bunfig.toml`. All JavaScript tests also run in full when a selected package has a Fallow gate that reads coverage.
 
 ## Cited CI run
 
