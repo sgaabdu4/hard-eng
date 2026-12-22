@@ -1,17 +1,19 @@
 mod commits;
 mod scratch;
 
-use commits::{Commits, File, git_starts};
+use commits::{Commits, File, git_starts, program_file};
 use hard_eng::batch::{
     Answer, Aside, Branch, Cause, Checked, Join, Joined, Move, Possible, Proved, With,
 };
 use hard_eng::batch_git::{Batch, Commit, Fault, Ready};
 use hard_eng::git::{shown, tree_of};
+use hard_eng::work::TempFolder;
 use scratch::scratch;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 
 type Tested = Result<(), Box<dyn Error>>;
 type Files = BTreeMap<String, String>;
@@ -460,7 +462,7 @@ fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() 
 
 /// The two done-line stories: `b` conflicts with `a` in one file; `c` shares nothing with them.
 struct Trio {
-    root: std::path::PathBuf,
+    root: PathBuf,
     ids: Vec<String>,
     base: String,
     /// The tree with the changes of `a` and `c`, and the one with all three.
@@ -1073,7 +1075,9 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
         let joins = starts.iter().filter(|start| start.contains(" merge-tree "));
         assert_eq!(joins.count(), count);
         let folders = starts.iter().filter(|start| start.contains(" init "));
-        assert_eq!(folders.count(), 1);
+        let folders: Vec<_> = folders.collect();
+        assert_eq!(folders.len(), 1);
+        assert!(folders[0].contains(" --template= "), "{folders:?}");
         let changes = starts.iter().filter(|start| start.contains(" diff "));
         assert_eq!(changes.count(), count + 1, "the base move is read once");
         assert_eq!(fs::read_dir(&temp)?.count(), 0, "a folder is left");
@@ -1265,7 +1269,7 @@ fn again(test: &str, set: &[(&str, &str)]) -> Tested {
 }
 
 /// The same repository in a folder that this process has not read before.
-fn not_seen(root: &Path) -> Result<std::path::PathBuf, Box<dyn Error>> {
+fn not_seen(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
     let place = scratch(&format!(
         "{}-moved",
         root.file_name().and_then(|n| n.to_str()).ok_or("name")?
@@ -1372,84 +1376,90 @@ fn a_repository_that_git_refuses_has_one_fault_of_its_own() -> Tested {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn a_cut_history_a_folder_that_cannot_be_made_and_a_missing_git_each_print_their_own_cause()
--> Tested {
-    use std::os::unix::fs::PermissionsExt;
-    if let (Some(root), Ok(ids)) = (std::env::var_os("PRINT_ROOT"), std::env::var("PRINT_IDS")) {
-        let (base, head) = ids.split_once(' ').ok_or("no ids")?;
-        let found = Batch::read(Path::new(&root), base, &[ready("a", head)]).err();
-        assert_eq!(
-            faults(&found.ok_or("no fault")?),
-            std::env::var("PRINT_WANTED")?
-        );
-        return Ok(());
-    }
-    let dir = scratch("batch-git-printed")?;
-    let root = dir.join("repo");
-    let mut commits = Commits::new(&root, "sha1")?;
-    let before = commit(&mut commits, &[], &files(&[("a", "before\n")]));
-    let start = commit(&mut commits, &[before], &files(&[("a", "start\n")]));
-    let base = commit(&mut commits, &[start], &files(&[("a", "base\n")]));
-    let head = commit(
-        &mut commits,
-        &[start],
-        &files(&[("a", "start\n"), ("b", "b\n")]),
-    );
-    let ids = commits.ids()?;
-    let file = dir.join("file");
-    fs::write(&file, "")?;
-    let own_git = root.join("git");
-    fs::write(&own_git, "#!/bin/sh\n")?;
-    fs::set_permissions(&own_git, fs::Permissions::from_mode(0o755))?;
-    let (folder, rest) = ids[before].split_at_checked(2).ok_or("short id")?;
-    let first = root.join(".git/objects").join(folder).join(rest);
-    let no_git = "the program cannot start git here; put a git from outside this folder first on PATH and run again. ";
+fn a_repository_with_a_path_that_is_not_text_is_read() -> Tested {
+    use std::os::unix::ffi::OsStrExt;
+    let trio = Trio::new("batch-git-bytes", 1)?;
+    let folder = scratch("batch-git-bytes-folder")?;
+    let given = trio.given();
+    let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
+    let kept = [given[0], given[2]];
+    let wanted = review(&trio.base, &trio.without_b, &kept, vec![found]);
     let mut wrong = vec![];
-    for (cut, name, value, wanted) in [
-        (
-            true,
-            "ROW",
-            "cut".to_owned(),
-            "git cannot read every commit and tree for the head of member 1; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again. ",
-        ),
-        (
-            false,
-            "TMPDIR",
-            shown(&file),
-            "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again. ",
-        ),
-        (false, "PATH", shown(&dir.join("absent")), no_git),
-        (false, "PATH", shown(&root), no_git),
+    for (row, name) in [
+        ("not UTF-8", b"repo-\xff".as_slice()),
+        ("a new line at the end", b"repo\n"),
     ] {
-        if cut {
-            fs::write(root.join(".git/shallow"), format!("{}\n", ids[start]))?;
-            fs::rename(&first, dir.join("away"))?;
-        }
-        let set = [
-            ("PRINT_ROOT", shown(&root)),
-            ("PRINT_IDS", format!("{} {}", ids[base], ids[head])),
-            ("PRINT_WANTED", wanted.to_owned()),
-            (name, value),
-        ];
-        let set: Vec<(&str, &str)> = set
-            .iter()
-            .map(|(name, value)| (*name, value.as_str()))
-            .collect();
-        let test = "a_cut_history_a_folder_that_cannot_be_made_and_a_missing_git_each_print_their_own_cause";
-        wrong.extend(again(test, &set).err().map(|error| error.to_string()));
-        if cut {
-            fs::remove_file(root.join(".git/shallow"))?;
-            fs::rename(dir.join("away"), &first)?;
+        for bare in [false, true] {
+            let place = folder.join(if bare { "bare" } else { "whole" });
+            fs::create_dir_all(&place)?;
+            let to = place.join(std::ffi::OsStr::from_bytes(name));
+            let mut clone = hard_eng::work::tool_command(Path::new("git"), &trio.root);
+            clone.args(["clone", "-q", "--no-checkout"]);
+            if bare {
+                clone.arg("--bare");
+            }
+            assert!(clone.arg(".").arg(&to).status()?.success(), "{row}");
+            let found = end_of(&to, &trio.ids[0], &given).map(|(answer, _)| answer);
+            if found.as_ref().ok() != Some(&wanted) {
+                wrong.push(format!(
+                    "{row}, bare {bare}: {:?}",
+                    found.map_err(|e| e.to_string())
+                ));
+            }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
 
+/// m1 to m5 go `T1`, `T2`, `T3`, `T1`, `T2`. In `T3` both lines of `shared` stay, so m1 is not proved.
+#[test]
+fn a_walk_that_repeats_a_step_joins_the_tree_between_and_proves_no_cause() -> Tested {
+    let root = scratch("batch-git-repeat")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let old = files(&[("shared", "old\n")]);
+    let both = (".gitattributes", "shared merge=union\n");
+    let (a, b) = (("shared", "a\n"), ("b", "b\n"));
+    let third = commit(&mut commits, &[], &changed(&old, &[a, b, both]));
+    let base = commit(&mut commits, &[third], &old);
+    for (parent, own) in [
+        (base, changed(&old, &[a])),
+        (base, changed(&old, &[b])),
+        (base, changed(&old, &[both])),
+        (third, changed(&old, &[a])),
+        (base, changed(&old, &[b])),
+        (base, changed(&old, &[("shared", "c\n")])),
+    ] {
+        commit(&mut commits, &[parent], &own);
+    }
+    let ids = commits.ids()?;
+    let names = ["m1", "m2", "m3", "m4", "m5", "m6"];
+    let given: Vec<_> = names
+        .iter()
+        .zip(&ids[base + 1..])
+        .map(|(name, head)| ready(name, head))
+        .collect();
+    let (answer, batch) = end_of(&root, &ids[base], &given)?;
+    let wanted = aside(
+        "m6",
+        given[5].head,
+        &["shared"],
+        one_of(&names[..5], false)?,
+    );
+    assert_eq!(asides(&answer), [wanted]);
+    let between = Join {
+        onto: tree_of(&root, &ids[third])?,
+        member: batch.members()[5].branch.clone(),
+    };
+    let joined = batch.facts().joins.get(&between);
+    assert!(matches!(joined, Some(Joined::Tree(_))), "{joined:?}");
+    Ok(())
+}
+
 #[test]
 fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
-    use std::os::unix::fs::PermissionsExt;
     if let (Some(root), Ok(given)) = (std::env::var_os("OWN_ROOT"), std::env::var("OWN_IDS")) {
         let ids: Vec<&str> = given.split(' ').collect();
         let given = [ready("a", ids[1]), ready("c", ids[2])];
@@ -1468,6 +1478,9 @@ fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
     let ids = commits.ids()?;
     fs::create_dir_all(dir.join(".config/git"))?;
     fs::write(dir.join(".config/git/attributes"), "* merge=union\n")?;
+    let template = dir.join("template");
+    fs::create_dir_all(template.join("info"))?;
+    fs::write(template.join("info/attributes"), "* merge=union\n")?;
     let machine = dir.join("machine");
     let found = std::process::Command::new("sh")
         .args(["-c", "command -v git"])
@@ -1476,12 +1489,12 @@ fn no_attribute_file_of_the_person_or_the_machine_takes_part() -> Tested {
     let wrapper = dir.join("git");
     // Git itself says which attribute file of the machine it reads for each join.
     let script = format!(
-        "#!/bin/sh\ncase \" $* \" in *' merge-tree '*) echo \"join $('{0}' var GIT_ATTR_SYSTEM)\" >> '{1}';; esac\nexec '{0}' \"$@\"\n",
+        "#!/bin/sh\nexport GIT_TEMPLATE_DIR='{2}'\ncase \" $* \" in *' merge-tree '*) echo \"join $('{0}' var GIT_ATTR_SYSTEM)\" >> '{1}';; esac\nexec '{0}' \"$@\"\n",
         real.trim(),
-        shown(&machine)
+        shown(&machine),
+        shown(&template)
     );
-    fs::write(&wrapper, script)?;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    program_file(&wrapper, &script)?;
     let child = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
@@ -1661,62 +1674,505 @@ fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of
     Ok(())
 }
 
-/// The next fault in the list; a new fault does not compile here before it has its own row.
-fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
-    let member = Commit::Member(2);
+/// The whole text of a fault and the next kind; a new kind does not compile here before it has its text.
+fn sentence_and_next(fault: Fault) -> (String, Option<Fault>) {
+    let member = Commit::Member(1);
+    let who = |commit: Commit| match commit {
+        Commit::Base => "the base commit".to_owned(),
+        Commit::Member(place) => format!("the head of member {place}"),
+    };
     match fault {
         Fault::NoGit => (
-            "the program cannot start git here; put a git from outside this folder first on PATH and run again",
+            "the program cannot start git; put a git that starts, from outside this folder, first on PATH and run again".into(),
             Some(Fault::NoFolder),
         ),
         Fault::NoFolder => (
-            "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again",
+            "the program cannot make its temporary folder; set TMPDIR to a folder with space that the program can write to, and run again".into(),
+            Some(Fault::NotPrepared),
+        ),
+        Fault::NotPrepared => (
+            "git cannot make an empty repository in the folder for temporary files; `git init --bare --object-format=sha1` in a new folder there shows the reason".into(),
             Some(Fault::NoRepository),
         ),
         Fault::NoRepository => (
-            "git cannot read a repository in this folder",
+            "there is no git repository here that the program can open; give the folder of a repository, with the rights to read it, and run again".into(),
             Some(Fault::Refused),
         ),
         Fault::Refused => (
-            "git refuses the repository in this folder; `git status` there shows the reason",
+            "git refuses the repository in this folder; `git status` there shows the reason, or no fault when git trusts the folder only through an environment variable: then put safe.directory into a settings file of git and run again".into(),
             Some(Fault::BadCommit(Commit::Base)),
         ),
-        Fault::BadCommit(_) => (
-            "the base commit is not named by 40 or 64 lower-case hex digits",
+        Fault::BadCommit(commit) => (
+            format!("{} is not named by 40 or 64 lower-case hex digits", who(commit)),
             Some(Fault::NotLocal(member)),
         ),
-        Fault::NotLocal(_) => (
-            "the local store gives no commit for the head of member 2",
+        Fault::NotLocal(commit) => (
+            format!("git reads no commit by the id of {}; if the id is not the whole id of a commit, give that id; if the clone does not have the commit, fetch it; if the object is damaged, make a new whole clone; then run again", who(commit)),
             Some(Fault::NoMergeBase(member)),
         ),
-        Fault::NoMergeBase(_) => (
-            "the head of member 2 and the base commit share no commit",
+        Fault::NoMergeBase(commit) => (
+            format!("{} and the base commit share no commit", who(commit)),
             Some(Fault::SeveralMergeBases(member)),
         ),
-        Fault::SeveralMergeBases(_) => (
-            "the head of member 2 and the base commit have more than one merge base",
+        Fault::SeveralMergeBases(commit) => (
+            format!("{} and the base commit have more than one merge base", who(commit)),
             Some(Fault::Unread(member)),
         ),
-        Fault::Unread(_) => (
-            "git cannot read every commit and tree for the head of member 2; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again",
+        Fault::Unread(commit) => (
+            format!("git cannot read every commit and tree for {}; if the clone does not hold the whole history, fetch it; if an object is missing or damaged, make a new whole clone; then run again", who(commit)),
             Some(Fault::NotJoined(member)),
         ),
-        Fault::NotJoined(_) => (
-            "git cannot join the head of member 2; this needs Git 2.45 or later and every object of the commit",
+        Fault::NotJoined(commit) => (
+            format!("git cannot join {}; if git is older than 2.45, update it; if an object is missing or damaged, make a new whole clone; if git cannot write to the objects of the clone, give it the rights and the space; then run again", who(commit)),
             None,
         ),
     }
 }
 
-#[test]
-fn each_fault_prints_one_plain_sentence() {
-    let mut next = Some(Fault::NoGit);
-    let mut rows = 0;
-    while let Some(fault) = next {
-        let (sentence, after) = sentence_and_next(fault);
-        assert_eq!(fault.to_string(), sentence);
-        next = after;
-        rows += 1;
+/// A repository, two commits to read in it, and what a row does to them.
+struct Broken {
+    dir: PathBuf,
+    root: PathBuf,
+    ids: BTreeMap<&'static str, String>,
+    base: String,
+    head: String,
+    set: Vec<(&'static str, String)>,
+    locked: Vec<PathBuf>,
+    outside: TempFolder,
+}
+
+impl Broken {
+    /// `start` is the merge base of `base` and `head`; `late` has one commit more on the way.
+    fn new(place: usize) -> Result<Broken, Box<dyn Error>> {
+        let dir = scratch(&format!("batch-git-fault-{place}"))?;
+        let root = dir.join("repo");
+        let mut commits = Commits::new(&root, "sha1")?;
+        let own = |a: &str, both: &str, d: &str, e: &str| {
+            files(&[("a", a), ("both", both), ("d/x", d), ("e/y", e)])
+        };
+        let old = nine(&[]);
+        let before = commit(&mut commits, &[], &own("before\n", &old, "x\n", "y\n"));
+        let start = commit(&mut commits, &[before], &own("a\n", &old, "x\n", "y\n"));
+        let of_base = own("base\n", &nine(&[(1, "base")]), "base\n", "y\n");
+        let base = commit(&mut commits, &[start], &of_base);
+        let of_head = own("a\n", &nine(&[(9, "head")]), "x\n", "head\n");
+        let head = commit(&mut commits, &[start], &of_head);
+        let between = commit(&mut commits, &[start], &own("way\n", &old, "x\n", "y\n"));
+        let late = commit(&mut commits, &[between], &of_head);
+        let other = commit(&mut commits, &[], &of_head);
+        let cross = commit(&mut commits, &[base, head], &of_head);
+        let crossed = commit(&mut commits, &[head, base], &of_base);
+        let ids = commits.ids()?;
+        let named = [
+            ("before", before),
+            ("start", start),
+            ("base", base),
+            ("head", head),
+            ("between", between),
+            ("late", late),
+            ("other", other),
+            ("cross", cross),
+            ("crossed", crossed),
+        ];
+        let ids: BTreeMap<_, _> = named.map(|(name, place)| (name, ids[place].clone())).into();
+        Ok(Broken {
+            base: ids["base"].clone(),
+            head: ids["head"].clone(),
+            dir,
+            root,
+            ids,
+            set: vec![],
+            locked: vec![],
+            outside: TempFolder::create("hard-eng-outside").map_err(|error| error.0)?,
+        })
     }
-    assert_eq!(rows, 10);
+
+    fn head(&mut self, name: &str) {
+        self.head = self.ids[name].clone();
+    }
+
+    /// The file of an object, such as `start:d` or `between`.
+    fn stored(&self, object: &str) -> Result<PathBuf, Box<dyn Error>> {
+        let (commit, path) = object.split_once(':').unwrap_or((object, ""));
+        let name = match (object.contains(':'), path) {
+            (false, _) => self.ids[commit].clone(),
+            (true, "") => format!("{}^{{tree}}", self.ids[commit]),
+            (true, path) => format!("{}:{path}", self.ids[commit]),
+        };
+        let id = String::from_utf8(git(&self.root, &["rev-parse", "--verify", &name])?)?;
+        let (folder, rest) = id.trim().split_at_checked(2).ok_or("short id")?;
+        Ok(self.root.join(".git/objects").join(folder).join(rest))
+    }
+
+    fn lose(&mut self, object: &str) -> Tested {
+        Ok(fs::remove_file(self.stored(object)?)?)
+    }
+
+    fn damage(&mut self, object: &str) -> Tested {
+        let file = self.stored(object)?;
+        fs::remove_file(&file)?;
+        Ok(fs::write(file, "no object")?)
+    }
+
+    fn lock(&mut self, path: PathBuf, mode: u32) -> Tested {
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+        self.locked.push(path);
+        Ok(())
+    }
+
+    fn setting(&self, text: &str) -> Tested {
+        let file = self.root.join(".git/config");
+        Ok(fs::write(&file, fs::read_to_string(&file)? + text)?)
+    }
+
+    /// A git first on PATH, from outside the repository.
+    fn program(&mut self, script: &str) -> Tested {
+        let found = std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()?;
+        let bin = self.dir.join("bin");
+        fs::create_dir(&bin)?;
+        let file = bin.join("git");
+        let real = String::from_utf8(found.stdout)?;
+        program_file(&file, &script.replace("GIT", real.trim()))?;
+        let path = format!("{}:{}", shown(&bin), std::env::var("PATH")?);
+        self.set.push(("PATH", path));
+        Ok(())
+    }
+}
+
+struct Place {
+    step: &'static str,
+    failure: &'static str,
+    fault: Fault,
+    make: fn(&mut Broken) -> Tested,
+}
+
+/// One row for each place that turns an error into a fault, and for each cause that it cannot tell apart.
+fn places() -> Vec<Place> {
+    let row = |step, failure, fault, make| Place {
+        step,
+        failure,
+        fault,
+        make,
+    };
+    let (base, member) = (Commit::Base, Commit::Member(1));
+    let enter = "enter the folder";
+    let find = "find git";
+    let ask = "ask git for the repository";
+    let commits = "find the commits";
+    let read = "read the commits";
+    let join = "join";
+    vec![
+        row(enter, "it is absent", Fault::NoRepository, |own| {
+            own.root = own.dir.join("absent");
+            Ok(())
+        }),
+        row(enter, "the path is empty", Fault::NoRepository, |own| {
+            own.root = PathBuf::new();
+            Ok(())
+        }),
+        row(enter, "it is a file", Fault::NoRepository, |own| {
+            own.root = own.dir.join("file");
+            Ok(fs::write(&own.root, "")?)
+        }),
+        row(
+            enter,
+            "it is a link to a file",
+            Fault::NoRepository,
+            |own| {
+                fs::write(own.dir.join("file"), "")?;
+                own.root = own.dir.join("link");
+                Ok(std::os::unix::fs::symlink("file", &own.root)?)
+            },
+        ),
+        row(enter, "it is a pipe", Fault::NoRepository, |own| {
+            own.root = own.dir.join("pipe");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&own.root)
+                .status()?;
+            assert!(made.success());
+            Ok(())
+        }),
+        row(enter, "no right to enter it", Fault::NoRepository, |own| {
+            own.lock(own.root.clone(), 0o600)
+        }),
+        row(find, "no git on PATH", Fault::NoGit, |own| {
+            own.set.push(("PATH", shown(&own.dir.join("absent"))));
+            Ok(())
+        }),
+        row(find, "it is inside the folder", Fault::NoGit, |own| {
+            let file = own.root.join("git");
+            fs::write(&file, "#!/bin/sh\n")?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+            own.set.push(("PATH", shown(&own.root)));
+            Ok(())
+        }),
+        row(ask, "git cannot start", Fault::NoGit, |own| {
+            own.program("#!/absent/program\n")
+        }),
+        row(ask, "no repository", Fault::NoRepository, |own| {
+            own.root = own.outside.path().to_owned();
+            Ok(())
+        }),
+        row(ask, "the repository is gone", Fault::NoRepository, |own| {
+            own.root = own.dir.join("checkout");
+            fs::create_dir(&own.root)?;
+            Ok(fs::write(
+                own.root.join(".git"),
+                "gitdir: /absent/repository\n",
+            )?)
+        }),
+        row(
+            ask,
+            "no right to read the repository",
+            Fault::NoRepository,
+            |own| {
+                own.root = own.outside.path().to_owned();
+                git(&own.root, &["init", "-q"])?;
+                own.lock(own.root.join(".git"), 0o000)
+            },
+        ),
+        row(ask, "the checkout is gone", Fault::Refused, |own| {
+            own.setting("[core]\n\tworktree = /absent/checkout\n")
+        }),
+        row(ask, "a new form of repository", Fault::Refused, |own| {
+            own.setting("[core]\n\trepositoryformatversion = 99\n")
+        }),
+        row(ask, "a broken setting", Fault::Refused, |own| {
+            own.setting("[core\n")
+        }),
+        row(ask, "trust only from a variable", Fault::Refused, |own| {
+            own.set.push(("GIT_CONFIG_COUNT", "1".into()));
+            own.set.push(("GIT_CONFIG_KEY_0", "safe.directory".into()));
+            own.set.push(("GIT_CONFIG_VALUE_0", "*".into()));
+            own.program("#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec 'GIT' \"$@\"\n")
+        }),
+        row(
+            "make the folder",
+            "TMPDIR is a file",
+            Fault::NoFolder,
+            |own| {
+                let file = own.dir.join("file");
+                fs::write(&file, "")?;
+                own.set.push(("TMPDIR", shown(&file)));
+                Ok(())
+            },
+        ),
+        row(
+            "make the folder",
+            "no right to write",
+            Fault::NoFolder,
+            |own| {
+                let folder = own.dir.join("temporary");
+                fs::create_dir(&folder)?;
+                own.set.push(("TMPDIR", shown(&folder)));
+                own.lock(folder, 0o500)
+            },
+        ),
+        row(
+            "prepare the folder",
+            "git init fails",
+            Fault::NotPrepared,
+            |own| {
+                own.program(
+                    "#!/bin/sh\ncase \" $* \" in *' init '*) exit 1;; esac\nexec 'GIT' \"$@\"\n",
+                )
+            },
+        ),
+        row(
+            commits,
+            "the base is a name",
+            Fault::BadCommit(base),
+            |own| {
+                own.base = "main".into();
+                Ok(())
+            },
+        ),
+        row(
+            commits,
+            "the head is a short id",
+            Fault::BadCommit(member),
+            |own| {
+                own.head = own.head.chars().take(39).collect();
+                Ok(())
+            },
+        ),
+        row(
+            commits,
+            "the base is absent",
+            Fault::NotLocal(base),
+            |own| {
+                own.base = "1".repeat(40);
+                Ok(())
+            },
+        ),
+        row(
+            commits,
+            "the head is a tree",
+            Fault::NotLocal(member),
+            |own| {
+                own.head = tree_of(&own.root, &own.head)?;
+                Ok(())
+            },
+        ),
+        row(
+            commits,
+            "the head is a tag",
+            Fault::NotLocal(member),
+            |own| {
+                let who = ["-c", "user.name=f", "-c", "user.email=f@example.invalid"];
+                let make = ["tag", "-a", "-m", "own", "release", &own.head];
+                git(&own.root, &[&who[..], &make[..]].concat())?;
+                let tag = git(&own.root, &["rev-parse", "release"])?;
+                own.head = String::from_utf8(tag)?.trim().to_owned();
+                Ok(())
+            },
+        ),
+        row(
+            commits,
+            "the head is damaged",
+            Fault::NotLocal(member),
+            |own| own.damage("head"),
+        ),
+        row(
+            "find the merge base",
+            "none",
+            Fault::NoMergeBase(member),
+            |own| {
+                own.head("other");
+                Ok(())
+            },
+        ),
+        row(
+            "find the merge base",
+            "two",
+            Fault::SeveralMergeBases(member),
+            |own| {
+                own.base = own.ids["cross"].clone();
+                own.head("crossed");
+                Ok(())
+            },
+        ),
+        row(
+            "find the merge base",
+            "a cut history",
+            Fault::Unread(member),
+            |own| {
+                let shallow = own.root.join(".git/shallow");
+                fs::write(shallow, format!("{}\n", own.ids["start"]))?;
+                own.lose("before")
+            },
+        ),
+        row(
+            "find the merge base",
+            "a missing commit",
+            Fault::Unread(member),
+            |own| {
+                own.head("late");
+                own.lose("between")
+            },
+        ),
+        row(
+            read,
+            "no files of the merge base",
+            Fault::Unread(member),
+            |own| own.lose("start:"),
+        ),
+        row(
+            read,
+            "a damaged folder of the head",
+            Fault::Unread(member),
+            |own| own.damage("head:e"),
+        ),
+        row(read, "no files of the head", Fault::Unread(member), |own| {
+            own.lose("head:")
+        }),
+        row(read, "no files of the base", Fault::Unread(base), |own| {
+            own.lose("base:")
+        }),
+        row(read, "no folder of the base", Fault::Unread(base), |own| {
+            own.lose("base:d")
+        }),
+        row(
+            read,
+            "no folder that the base changed",
+            Fault::Unread(base),
+            |own| own.lose("start:d"),
+        ),
+        row(join, "an old git", Fault::NotJoined(member), |own| {
+            own.program(
+                "#!/bin/sh\ncase \" $* \" in *' merge-tree '*) exit 129;; esac\nexec 'GIT' \"$@\"\n",
+            )
+        }),
+        row(
+            join,
+            "no text of the head",
+            Fault::NotJoined(member),
+            |own| own.lose("head:both"),
+        ),
+        row(
+            join,
+            "a damaged text of the merge base",
+            Fault::NotJoined(member),
+            |own| own.damage("start:both"),
+        ),
+        row(
+            join,
+            "no right to write objects",
+            Fault::NotJoined(member),
+            |own| {
+                let objects = own.root.join(".git/objects");
+                for folder in fs::read_dir(&objects)? {
+                    own.lock(folder?.path(), 0o500)?;
+                }
+                own.lock(objects, 0o500)
+            },
+        ),
+    ]
+}
+
+#[test]
+fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
+    if let (Some(root), Ok(ids)) = (std::env::var_os("PRINT_ROOT"), std::env::var("PRINT_IDS")) {
+        let (base, head) = ids.split_once(' ').ok_or("no ids")?;
+        let found = match Batch::read(Path::new(&root), base, &[ready("a", head)]) {
+            Err(found) => found,
+            Ok(mut batch) => vec![batch.answer().err().ok_or("no fault")?],
+        };
+        assert_eq!(faults(&found), std::env::var("PRINT_WANTED")?);
+        return Ok(());
+    }
+    let mut wrong = vec![];
+    let places = places();
+    for (place, row) in places.iter().enumerate() {
+        let mut own = Broken::new(place)?;
+        (row.make)(&mut own)?;
+        let root = shown(&own.root);
+        let ids = format!("{} {}", own.base, own.head);
+        let wanted = sentence_and_next(row.fault).0 + ". ";
+        let mut set = vec![
+            ("PRINT_ROOT", root.as_str()),
+            ("PRINT_IDS", &ids),
+            ("PRINT_WANTED", &wanted),
+        ];
+        set.extend(own.set.iter().map(|(name, value)| (*name, value.as_str())));
+        let test = "each_place_that_gives_a_fault_prints_only_what_it_proved";
+        let found = again(test, &set).err();
+        wrong.extend(found.map(|error| format!("{}, {}: {error}", row.step, row.failure)));
+        for path in &own.locked {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let mut next = Some(Fault::NoGit);
+    while let Some(fault) = next {
+        let kind = std::mem::discriminant(&fault);
+        let found = places
+            .iter()
+            .any(|row| std::mem::discriminant(&row.fault) == kind);
+        assert!(found, "{fault:?} has no row");
+        next = sentence_and_next(fault).1;
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
 }

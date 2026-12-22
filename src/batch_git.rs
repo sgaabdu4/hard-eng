@@ -24,6 +24,7 @@ pub enum Commit {
 pub enum Fault {
     NoGit,
     NoFolder,
+    NotPrepared,
     NoRepository,
     Refused,
     BadCommit(Commit),
@@ -51,6 +52,9 @@ impl fmt::Display for Fault {
             ),
             Fault::NoFolder => out.write_str(
                 "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again",
+            ),
+            Fault::NotPrepared => out.write_str(
+                "git cannot make an empty repository in the folder for temporary files; `git init --bare --object-format=sha1` in a new folder there shows the reason",
             ),
             Fault::NoRepository => out.write_str("git cannot read a repository in this folder"),
             Fault::Refused => out.write_str(
