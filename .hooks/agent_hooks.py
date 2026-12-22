@@ -911,13 +911,14 @@ def checked_changes(
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
         run = partial(run_check, root, base, building)
-        returncode, output = again.check(root, current, run) if again else run()
+        returncode, output = again.check(run) if again else run()
         look = partial(checked_session, root, payload, agent, seen)
         if returncode > 2 and not again:
             from taken_plans import second_look
 
             found = (returncode, verified, current)
-            if answer := second_look(root, found, seen, look):
+            answer = second_look(root, found, seen, look)
+            if answer is not None:
                 return answer
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)

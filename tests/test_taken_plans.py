@@ -34,6 +34,9 @@ from test_swift import write
 QUICK = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
+PLANNED = (
+    "Hard Eng: planning checks passed — ready for build within the authorized scope."
+)
 NEEDS_COMPLETE = "plan is Ready; this check requires Complete"
 TAKEN = "features/taken/PLAN.md"
 OTHER = "features/other/PLAN.md"
@@ -95,9 +98,9 @@ class Answer(NamedTuple):
     words: str
 
 
-def stop(root: Path, payload: JsonObject) -> Answer:
+def stop(root: Path, payload: JsonObject, agent: str = "claude") -> Answer:
     """What Stop answers; times, paths, commit IDs and the memory note are left out, because they differ from run to run, and so are the lines of the gates that passed, which the second look does not run again."""
-    shown = agent_hooks.completion(root, payload, "claude")
+    shown = agent_hooks.completion(root, payload, agent)
     words = str(shown.get("reason") or shown.get("systemMessage"))
     words = re.sub(r"(?s)Gate peak memory .*?\n}\n?", "", words.replace(str(root), "R"))
     words = re.sub(r"\d+\.\d+s|\b[0-9a-f]{7,40}\b", "X", words)
@@ -113,7 +116,7 @@ class Tree(NamedTuple):
     base: dict[str, str]
 
 
-def answers(folder: Path, tree: Tree) -> tuple[Answer, Answer]:
+def answers(folder: Path, tree: Tree, agent: str = "claude") -> tuple[Answer, Answer]:
     """The answer of a Stop with the taken plans, and on the same tree without them."""
     found = []
     sides: dict[str, dict[str, str]] = {"with": tree.taken, "without": {}}
@@ -121,7 +124,7 @@ def answers(folder: Path, tree: Tree) -> tuple[Answer, Answer]:
         root = project(folder / name / "project", tree.base)
         payload = helper(root, taken)
         write(root, tree.work)
-        found.append(stop(root, payload))
+        found.append(stop(root, payload, agent))
     return found[0], found[1]
 
 
@@ -507,6 +510,26 @@ def test_the_second_look_starts_by_the_table(
     assert shown.verdict == ("passes" if passes else "blocks")
 
 
+PLAN_TURNS: dict[str, tuple[Files, str, str]] = {
+    "an own Complete plan alone": ({OWN: DONE}, QUICK, "None"),
+    "an own Ready plan alone": ({OWN: plan("Ready")}, PLANNED, "None"),
+    "a note alone": ({"features/own/notes.md": "# Notes\n"}, QUICK, QUICK),
+    "an own Complete plan and a small change": ({OWN: DONE} | SMALL, QUICK, "None"),
+}
+
+
+@pytest.mark.parametrize("agent", ["claude", "agy"])
+@pytest.mark.parametrize("row", PLAN_TURNS)
+def test_a_second_look_that_passes_gives_the_words_of_the_plan_stage(
+    tmp_path: Path, row: str, agent: str
+) -> None:
+    work, *words = PLAN_TURNS[row]
+    tree = Tree({TAKEN: plan("Complete", "Pending")}, work, {})
+    taken, without = answers(tmp_path, tree, agent)
+    assert without == ("passes", words[agent == "agy"])
+    assert taken == without
+
+
 PICTURE = "features/taken/screen.png"
 GATE_RUNS: dict[str, tuple[Files, Files, Files, dict[str, int]]] = {
     "refused after the gates": ({}, READY, {}, {"app": 1}),
@@ -561,7 +584,7 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
     assert Counter(seen.read_text().split()) == runs
     if row == "a picture that no package reads":
         again = quick_check(root, "--quick", "--stop-look", "passed")
-        assert "Hard Eng: gates run in this look: 1." in again.stdout
+        assert "Hard Eng: gates run in this look: 1;" in again.stdout
         assert " checks passed" not in again.stdout
 
 
@@ -640,7 +663,7 @@ ASKED: dict[str, tuple[list[str], int, str]] = {
     "owed in a full check": (["--stop-look", "owed"], 1, ALONE),
     "passed in a static check": (["--static", "--stop-look", "passed"], 1, ALONE),
     "owed in both": (["--quick", "--static", "--stop-look", "owed"], 1, ALONE),
-    "passed": (["--quick", "--stop-look", "passed"], 0, "0 gates ran"),
+    "passed": (["--quick", "--stop-look", "passed"], 0, "gates run in this look: 0;"),
     "owed": (["--quick", "--stop-look", "owed"], 0, QUICK),
 }
 

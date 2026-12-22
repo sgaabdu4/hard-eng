@@ -201,19 +201,16 @@ class Again(NamedTuple):
     def stop(self) -> NoReturn:
         raise BlockingIOError("another check holds the lock of this checkout")
 
-    def check(
-        self,
-        root: Path,
-        files: dict[str, str],
-        run: Callable[[str], tuple[int, str]],
-    ) -> tuple[int, str]:
-        """The second check. After `passed` the first look ran the gates, so the words of a quick pass are true for the turn, and the check itself cannot print them."""
-        from plans import QUICK_PASS, planning_only
+    def check(self, run: Callable[[str], tuple[int, str]]) -> tuple[int, str]:
+        """The second check. After `passed` the first look ran the gates, so the closing words of the plan stage are true for the turn; the check itself cannot print them, and it names the stage."""
+        from plans import PLANNING_PASS, QUICK_PASS
 
         returncode, output = run(self.word)
-        if returncode or self.word != "passed" or planning_only(root, set(files)):
-            return returncode, output
-        return returncode, f"{output}\n{QUICK_PASS}"
+        if returncode == 0 and self.word == "passed":
+            for stage, words in ("Ready", PLANNING_PASS), ("Complete", QUICK_PASS):
+                if f"; plan stage: {stage}." in output:
+                    return returncode, f"{output}\n{words}"
+        return returncode, output
 
 
 def unread_pictures(root: Path, base: str, groups: list[Group]) -> set[str]:
