@@ -840,6 +840,7 @@ def gates_change(
     ("before", "after", "expected"),
     [
         (ENTRIES, [*ENTRIES[:2], entry("c", word="y")], ["c"]),
+        (ENTRIES, [*ENTRIES[:2], {**ENTRIES[2], "name": "new"}], ["c"]),
         (ENTRIES, [entry("a", word="y"), *ENTRIES[1:]], ["a", "b"]),
         (ENTRIES, [*ENTRIES[:2], entry("c", "b")], ["c"]),
         (ENTRIES, [ENTRIES[0], entry("b"), ENTRIES[2]], ["b"]),
