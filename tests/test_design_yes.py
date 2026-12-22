@@ -5,12 +5,13 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from conftest import commit
+from conftest import commit, plan_document, plan_stage
 from test_design_change import (
     BUTTON,
     CARD,
     ENTRY,
     ENTRY_STEP,
+    FOLDER,
     FOLDER_STEP,
     LIBRARY,
     MOCKUP,
@@ -34,7 +35,6 @@ from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_s
 
 DAY = "2026-12-22"
 KIT = "app/kit/*"
-FOLDER = 'Decision: add "{0}" — asked "Add the folder {0} to the library?", the owner said "yes" 2026-12-22'
 NO_FOLDER_YES = "hard-eng.gates.json: ui_library adds {} with no yes."
 
 
@@ -43,7 +43,8 @@ def said(choice: str, question: str, answer: str = "yes", end: str = DAY) -> str
 
 
 ADD = 'add "PromoSpinner"'
-ASK = "Add PromoSpinner?"
+ASKS_BUTTON = "Add the new part Button?"
+ASK = "Add the new part PromoSpinner?"
 
 
 @pytest.mark.parametrize(
@@ -62,34 +63,53 @@ ASK = "Add PromoSpinner?"
         ("PromoSpinner", said(f"{ADD} later", ASK), False),
         ("PromoSpinner", said('add "Card" and "PromoSpinner"', "Add Card?"), False),
         ("PromoSpinner", said("add `PromoSpinner`", ASK), False),
-        ("PromoSpinner", said('add "promospinner"', "Add promospinner?"), False),
-        ("PromoSpinner", said(ADD, "Add promospinner?"), False),
-        ("PromoSpinner", said(ADD, "Add PromoSpinnerLarge?"), False),
-        ("PromoSpinner", said(ADD, "Add Promo.PromoSpinner?"), False),
+        ("PromoSpinner", said('add "promospinner"', ASK.lower()), False),
+        ("PromoSpinner", said(ADD, "Add the new part promospinner?"), False),
+        ("PromoSpinner", said(ADD, "Add the new part PromoSpinnerLarge?"), False),
+        ("PromoSpinner", said(ADD, "Remove PromoSpinner?"), False),
+        ("PromoSpinner", said(ADD, "Do not add the new part PromoSpinner?"), False),
+        ("PromoSpinner", said(ADD, "Add the new round part PromoSpinner?"), False),
+        ("PromoSpinner", said(ADD, "Add the new part PromoSpinner? "), False),
+        ("PromoSpinner", said(ADD, "add the new part PromoSpinner?"), False),
+        ("PromoSpinner", said(ADD, "Add the new part `PromoSpinner`?"), False),
+        ("PromoSpinner", said(ADD, "Add the new part PromoSpinner"), False),
+        ("PromoSpinner", said(ADD, "Add PromoSpinner?"), False),
+        (
+            "PromoSpinner",
+            said(ADD, "Add the folder PromoSpinner to the library?"),
+            False,
+        ),
         ("PromoSpinner", said(ADD, "Add the new part?"), False),
-        ("Confirmed", said('add "Confirmed"', "Add Button?", "confirmed"), False),
+        ("Confirmed", said('add "Confirmed"', ASKS_BUTTON, "confirmed"), False),
         ("PromoSpinner", said(ADD, ASK, "yes, but smaller"), False),
         ("PromoSpinner", said(ADD, ASK, "add PromoSpinner"), False),
         ("PromoSpinner", said(ADD, ASK, end=f"{DAY} for the header"), False),
         ("PromoSpinner", said(f'{ADD}, "Card"', ASK), False),
         ("PromoSpinner", said(ADD, ASK, end=f'{DAY} (session a"b"c)'), False),
-        ("PromoSpinner", said(f'{ADD}, "a — b"', f"{ASK} a — b?"), False),
         (
             "PromoSpinner",
-            said(ADD, f"Add PromoSpinner by {DAY}?", end="2026-99-99"),
+            said(f'{ADD}, "a — b"', "Add the new parts PromoSpinner and a — b?"),
+            False,
+        ),
+        (
+            "PromoSpinner",
+            said(ADD, ASK, end="2026-99-99"),
             False,
         ),
         ("PromoSpinner", said(ADD, ASK), True),
-        ("PromoSpinner", said(ADD, "May I add PromoSpinner, a round loader?"), True),
-        ("PromoSpinner", said(ADD, "Add `PromoSpinner`?", "Go ahead"), True),
+        ("PromoSpinner", said(ADD, ASK, "Go ahead"), True),
         ("PromoSpinner", said(ADD, ASK, end=f"{DAY} (session 0a1b-2c3d)"), True),
-        ("Confirmed", said('add "Confirmed"', "Add Confirmed?", "confirmed"), True),
+        (
+            "Confirmed",
+            said('add "Confirmed"', "Add the new part Confirmed?", "confirmed"),
+            True,
+        ),
     ],
 )
 def test_only_the_closed_form_is_a_yes(
     tmp_path: Path, name: str, line: str, agreed: bool
 ) -> None:
-    """Only `add` and quoted names, each equal letter for letter to the part and held by the question, with an answer that is an agreement."""
+    """Only `add` and quoted names, each equal letter for letter to the part, the printed question for those names, and an answer that is an agreement."""
     root = project(tmp_path)
     write(root, {SPINNER: part(name), "PLAN.md": plan(ENTRY, line)})
     expected: list[str] = (
@@ -108,6 +128,28 @@ def test_a_line_whose_question_leaves_out_a_name_gives_no_yes_at_all(
     assert len(findings(root)) == 2
 
 
+@pytest.mark.parametrize(
+    ("question", "agreed"),
+    [
+        ("Add the new parts PromoSpinner, PromoCard and PromoRing?", True),
+        ("Add the new parts PromoCard, PromoSpinner and PromoRing?", False),
+        ("Add the new parts PromoSpinner and PromoCard and PromoRing?", False),
+        ("Add the new parts PromoSpinner, PromoCard, and PromoRing?", False),
+        ("Add the new parts PromoSpinner and PromoCard?", False),
+    ],
+    ids=["printed-order", "other-order", "no-comma", "extra-comma", "two-of-three"],
+)
+def test_three_parts_need_the_question_in_the_order_of_the_line(
+    tmp_path: Path, question: str, agreed: bool
+) -> None:
+    root = project(tmp_path)
+    names = ("PromoSpinner", "PromoCard", "PromoRing")
+    line = said('add "PromoSpinner", "PromoCard", "PromoRing"', question)
+    files = {SPINNER: "".join(map(part, names)), "PLAN.md": plan(ENTRY, line)}
+    write(root, {**files})
+    assert len(findings(root)) == (0 if agreed else 3)
+
+
 def test_an_older_decision_with_no_quoted_question_gives_the_finding(
     tmp_path: Path,
 ) -> None:
@@ -122,9 +164,15 @@ def test_an_older_decision_with_no_quoted_question_gives_the_finding(
     [
         ([FOLDER.format(KIT)], "", True),
         ([said(f'add "{KIT}"', "Add the folder to the library?")], "", False),
-        ([said(f'add "{KIT}"', f"Add the folder src/{KIT}?")], "", False),
-        ([said(f'add "{KIT}"', f"Add the folder {KIT}*?")], "", False),
-        ([said('add "app/kit"', "Add the folder app/kit?")], "", False),
+        ([FOLDER.format(KIT).replace("folder app", "folder src/app")], "", False),
+        ([FOLDER.format(KIT).replace("* to", "** to")], "", False),
+        ([FOLDER.format("app/kit")], "", False),
+        ([said(f'add "{KIT}"', f"Add the new part {KIT}?")], "", False),
+        (
+            [said(f'add "{KIT}", "b/*"', f"Add the folder {KIT} to the library?")],
+            "",
+            False,
+        ),
         ([said(f'remove "{KIT}"', f"Remove the folder {KIT}?")], "", False),
         (
             [],
@@ -143,6 +191,8 @@ def test_an_older_decision_with_no_quoted_question_gives_the_finding(
         "question-with-a-longer-path",
         "question-with-a-wider-pattern",
         "folder-with-no-star",
+        "question-for-a-part",
+        "two-folders-in-one-line",
         "remove",
         "proposal-row-with-a-placeholder",
         "proposal-row",
@@ -184,6 +234,28 @@ def test_ship_accepts_the_folder_yes_in_a_plan_with_one_request(
     root = project(tmp_path / "app")
     write(root, {"hard-eng.gates.json": gates([*LIBRARY, KIT]), "PLAN.md": text})
     assert findings(root) == []
+
+
+def test_the_printed_folder_step_works_from_a_plan_with_no_visual_section(
+    tmp_path: Path,
+) -> None:
+    """The line alone breaks a plan whose section is N/A; the full section first, as the step says, passes the plan check of ship."""
+    import design_change
+
+    step = design_change.FOLDER_STEP
+    (form,) = forms(step)
+    line = filled(form, {"<entry>": KIT})
+    before = plan_document()
+    none = "N/A — fixture commands have no visual interface.\n"
+    assert none in before
+    assert "A ux_reference section that is `N/A` must first become" in step
+    with pytest.raises(ValueError, match="ux_reference"):
+        plan_stage(tmp_path, before.replace(none, f"{none}{line}\n"))
+    text = before.replace(none, f"{REAL_UX}\n{line}\n")
+    assert plan_stage(tmp_path, text) == "Complete"
+    root = project(tmp_path / "app")
+    write(root, {"hard-eng.gates.json": gates([*LIBRARY, KIT]), "PLAN.md": text})
+    assert block(root) == []
 
 
 SMUGGLED = f"Controls: None — no visual change; Spinner — new `{SPINNER}`"
@@ -229,7 +301,7 @@ def forms(step: str) -> list[str]:
 
 
 def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
-    """One part, two parts in one line, two files on the `Controls:` line, and one folder."""
+    """One part, two and three parts in one line, two files on the `Controls:` line, and one folder."""
     root = project(tmp_path)
     write(root, {SPINNER: part("PromoSpinner"), CARD: part("PromoCard")})
     one, two = forms(YES_STEP)
@@ -250,8 +322,17 @@ def test_each_printed_form_passes_when_it_is_filled_in(tmp_path: Path) -> None:
     single = [filled(one, {"<part>": name}) for name in ("PromoSpinner", "PromoCard")]
     write(root, {"PLAN.md": plan(f"Controls: {entries}", *single)})
     assert block(root) == []
-    pair = filled(two, {"<part A>": "PromoSpinner", "<part B>": "PromoCard"})
+    blanks = {"<part A>": "PromoSpinner", "<part B>": "PromoCard"}
+    pair = filled(two, blanks)
     write(root, {"PLAN.md": plan(f"Controls: {entries}", pair)})
+    assert block(root) == []
+    three = YES_STEP.rpartition("ask: `")[2].removesuffix("`")
+    line = said(
+        'add "PromoSpinner", "PromoCard", "PromoRing"',
+        filled(three, {**blanks, "<part C>": "PromoRing"}),
+    )
+    ring = {CARD: part("PromoCard") + part("PromoRing")}
+    write(root, {**ring, "PLAN.md": plan(f"Controls: {entries}", line)})
     assert block(root) == []
     (folder,) = forms(FOLDER_STEP)
     write(
