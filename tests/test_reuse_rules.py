@@ -646,8 +646,9 @@ def _review_case(case: str) -> tuple[str, list[str]]:
 
 
 def _compare(root: Path, text: str, *expected: str, name: str = WORKFLOW) -> None:
-    from reuse_rules import reuse_hits
     from whole_project import workflow_reuse_hits
+
+    from reuse_rules import reuse_hits
 
     filtered = workflow_reuse_hits({name: text})
     assert filtered == reuse_hits(name, text)
