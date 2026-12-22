@@ -410,6 +410,32 @@ fn a_lock_that_is_no_plain_file_links_every_package() -> Fine {
 }
 
 #[test]
+fn a_package_that_one_side_alone_has_keeps_its_links() -> Fine {
+    let ext = entry(&json!({"dependencies": {NAME: "^1.0.0"}}));
+    let lock = lock_of(&json!({"ext": ext}));
+    for (route, text) in [("installed", lock), ("root", lock_of(&json!({})))] {
+        for gone in ["base", "head"] {
+            let (base, head) = sides(&format!("reached-side-{route}-{gone}"))?;
+            let mut root = json!({"name": "r", "workspaces": ["packages/*"]});
+            if route == "root" {
+                root["dependencies"] = json!({NAME: "workspace:*"});
+            }
+            for side in [&base, &head] {
+                write(side, "package.json", &root.to_string())?;
+            }
+            write(&head, "bun.lock", &text)?;
+            let side = if gone == "base" { &base } else { &head };
+            std::fs::remove_file(side.join(SHARED).join("package.json"))?;
+            let result = pick(&base, &head, &[], &[format!("{SHARED}/index.js")]);
+            assert!(!result.is_all(), "{route} {gone}: {result:?}");
+            let found = result.packages();
+            assert!(found.contains(APP), "{route} {gone}: {found:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn installed_packages_with_no_lock_link_every_package() -> Fine {
     for (name, folders, lock, expected) in [
         ("installed", &["node_modules"][..], None, Every),
