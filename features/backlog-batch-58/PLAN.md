@@ -1,6 +1,6 @@
 # Backlog batch 58: a CI job that runs gates has more time than its gate (#1494, one part)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -52,7 +52,7 @@ Decision: `.github/hard-eng.yml` keeps its number. Setup replaces it with the pr
 
 Result: Passed
 Evidence: On `e4bdb1862`, `tests/test_shard_workflow.py`, `tests/test_apple_jobs.py`, `tests/test_ci_setup.py`, `tests/test_local_stack_setup.py` and `tests/test_gitlab_ci.py` gave 239 passed, exit 0.
-Execution: One builder. Order: the plan, the red tests, the fix with the generated workflow, the plan record. The coordinator runs the review.
+Execution: One builder. Order: the plan, the red tests, the fix with the generated workflow, the plan record. The coordinator ran the review.
 
 ## Risks + recovery
 
@@ -71,15 +71,17 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: On `dffb62127`: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. The commit order check printed `order: None`. The four changed test files with `CI=true`: 217 passed. Every test file that names `ci_seconds` or `timeout-minutes`, and seven that read the workflow or the gate limits: 2,103 passed in 45 files.
-Red proof: on `6a2d6c34d`, before the fix, the new test failed for all 9 budgets, with and without shards. For 600 s the line is `assert (10 * 60) >= (600 + 300)`.
+Evidence: On `5b4e52712`: static passed 5 gates, quick 7 and the rest shard 22, each with exit 0. The commit order check printed `order: None`. On `dffb62127`, which differs from it only in this plan: the four changed test files with `CI=true` gave 217 passed. Every test file that names `ci_seconds` or `timeout-minutes`, and seven that read the workflow or the gate limits, gave 2,103 passed in 45 files.
+Trial join: this branch at `5b4e52712` moved onto `714107f70` (batch 53) with no conflict. The committed workflow is equal to the generated one there. The four changed test files, `tests/test_shard_join.py` and `tests/test_shard_join_rules.py` with `CI=true`: 395 passed.
+Review: round 1, clean, reviewer `agy`, of another model family than the builder, head `5b4e52712`, base `e4bdb1862`, 0 must fix and 0 worth fixing.
+Red proof: on `6a2d6c34d`, before the fix, the new test failed for all 9 budgets, with and without shards. For 600 s the line is `assert (10 * 60) >= (600 + 300)`. A replay on `5b4e52712` gave 1 `RED` and `bad: 0`.
 Installed project: a project with the old limit of 10 minutes at 600 s ran through the update path, and its workflow did not change. A new project got 20.
-Hook work: in a fresh process, `gate_times`, `ci_setup`, `gitlab_ci` and `gate_runner` have the same number of imports, file opens, process starts and pattern compiles as the base: 13, 125, 50 and 90 compiles. The real hook entries were not timed here; the coordinator does that.
+Hook work, on `5b4e52712` against `e4bdb1862`: for stop, pre-push, session, guard and guard-sibling the tool prints "counts head <= base: yes; CPU difference inside the control band: yes". In a fresh process, `gate_times`, `ci_setup`, `gitlab_ci` and `gate_runner` have the same number of imports, file opens, process starts and pattern compiles as the base: 13, 125, 50 and 90 compiles.
 Not checked: the whole test suite on one machine, and the new limit in a real CI run.
 E2E: N/A — no user journey; the pull request run is the proof of the jobs.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: Escaped bug: two test jobs stopped at the job limit after their gate passed. The tests gate should have caught it, but its tests held the equal numbers as right → `tests/test_shard_workflow.py::test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts` holds the relation on both hosts.
+Retro: Escaped bug: two test jobs stopped at the job limit after their gate passed. The tests gate should have caught it, but its tests held the equal numbers as right → `tests/test_shard_workflow.py::test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts` holds the relation on both hosts. The commit order check refused the ticked Regression row, because it named no fixed file; static had passed → a step: run the commit order command after each plan commit.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run with the `checks` and `tests` jobs at the new limit.
