@@ -261,7 +261,14 @@ fn verify_changed(
     };
     let reason = note
         .as_deref()
-        .filter(|_| matches!(reuse.named, Some(Err(_))) || reuse.refused)
+        .filter(|_| {
+            reuse.refused
+                || match &reuse.named {
+                    Some(Ok(named)) => reuse.store.is_some() && named.fault().is_some(),
+                    Some(Err(_)) => true,
+                    None => false,
+                }
+        })
         .or(change.as_deref());
     work::store_reason(&dir, reason)?;
     let finished = [tested, covered];
