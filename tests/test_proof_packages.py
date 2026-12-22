@@ -316,6 +316,129 @@ def test_an_install_that_the_lock_does_not_name_keeps_no_result(
     assert [project.check(), project.check()] == [True, True]
 
 
+def _moved(path: str, target: str) -> Change:
+    """This folder of the install stands at another place, with a link to it."""
+
+    def change(case: Case) -> None:
+        reached = case.repo / target
+        reached.parent.mkdir(parents=True, exist_ok=True)
+        (case.repo / path).rename(reached)
+        (case.repo / path).symlink_to(reached)
+
+    return change
+
+
+def _entry_link(name: str, target: str) -> Change:
+    def change(case: Case) -> None:
+        write(case.repo.parent, "outside/six.py", "one\n")
+        (case.repo / SITE / name).symlink_to((case.repo / target).resolve())
+
+    return change
+
+
+def _hosted(linked: bool) -> Change:
+    """The hosted package of the lock in a real package cache, as a folder or as a link to one."""
+
+    def change(case: Case) -> None:
+        cache = case.repo.parent / "cache/hosted/pub.dev"
+        made = cache / ("kept" if linked else "path-1.0.0")
+        made.mkdir(parents=True)
+        if linked:
+            (cache / "path-1.0.0").symlink_to(made)
+        uri = (cache / "path-1.0.0").as_uri()
+        write(case.repo, RECORDS, dart_records(path=uri))
+
+    return change
+
+
+VENV = "app/.venv"
+INSTALLS: dict[str, tuple[str, Change, bool]] = {
+    **{
+        f"Python, {name} is a link to {side}": (
+            "python",
+            _moved(path, f"{place}/{Path(path).name}"),
+            False,
+        )
+        for name, path in (
+            ("the environment", VENV),
+            ("the folder of the version", str(Path(SITE).parent)),
+            ("the folder of packages", SITE),
+        )
+        for side, place in (("outside", "../other"), ("inside", "vendor"))
+    },
+    **{
+        f"Python, a named environment is a {name}": (
+            "python",
+            lambda case, step=step, place=place: (
+                step(case),
+                case.command.__setitem__(
+                    slice(None),
+                    [
+                        "sh",
+                        "-c",
+                        f"UV_PROJECT_ENVIRONMENT={place.format(case.repo)} uv run pytest",
+                    ],
+                ),
+            )[0],
+            kept,
+        )
+        for name, step, place, kept in (
+            ("folder", KINDS["registry, pinned"]["python"], ".venv", True),
+            ("link", _moved(VENV, "../other/.venv"), ".venv", False),
+            (
+                "link by its full path",
+                _moved(VENV, "../other/.venv"),
+                "{}/app/.venv",
+                False,
+            ),
+        )
+    },
+    "Python, a package is a link to outside": (
+        "python",
+        _entry_link("six", "../outside"),
+        False,
+    ),
+    "Python, a module is a link to outside": (
+        "python",
+        _entry_link("six.py", "../outside/six.py"),
+        False,
+    ),
+    "Python, a package is a link to a folder of the checkout": (
+        "python",
+        _entry_link("six", "shared"),
+        False,
+    ),
+    "Python, a package is a link in the environment": (
+        "python",
+        _entry_link("six", f"{SITE}/six-1.dist-info"),
+        True,
+    ),
+    "Dart, the records are a link to outside": (
+        "dart",
+        _moved("app/.dart_tool", "../other/.dart_tool"),
+        False,
+    ),
+    "Dart, the records are a link to inside": (
+        "dart",
+        _moved("app/.dart_tool", "shared/.dart_tool"),
+        False,
+    ),
+    "Dart, a hosted package is a folder": ("dart", _hosted(False), True),
+    "Dart, a hosted package is a link": ("dart", _hosted(True), False),
+}
+
+
+@pytest.mark.parametrize("name", INSTALLS)
+def test_a_linked_folder_of_installed_packages_keeps_no_result(
+    case: Callable[[str], Case], name: str
+) -> None:
+    language, change, kept = INSTALLS[name]
+    project = case(language)
+    _packages(project)
+    change(project)
+    assert [project.check(), project.check()] == [True, not kept]
+
+
 def _script(path: Path, text: str) -> None:
     write(path.parent, path.name, text)
     path.chmod(0o755)
