@@ -208,6 +208,13 @@ DISAGREE: dict[str, tuple[str, Change]] = {
             bun_lock(["dep@1.0.0", "", {}, f"sha512-{'A' * 86}==", "more"]),
         ),
     ),
+    "Bun entry of another source that ends as a version": (
+        "javascript",
+        _file(
+            LOCKS["javascript"],
+            bun_lock(["dep@github:x/dep#a@1.0.0", {}, "x", f"sha512-{'A' * 86}=="]),
+        ),
+    ),
     "Bun packages of no lock": (
         "javascript",
         lambda case: (case.repo / "node_modules/x").mkdir(parents=True),
@@ -235,6 +242,12 @@ DISAGREE: dict[str, tuple[str, Change]] = {
             ("of another source", "other", True, "../../shared"),
             ("not relative", "path", False, "../../shared"),
             ("installed from another folder", "path", True, "../"),
+            (
+                "by a way through a link",
+                "path",
+                True,
+                "../../linked/../repository/shared",
+            ),
         )
     },
 }
@@ -437,10 +450,18 @@ def test_another_flutter_sdk_runs_the_proof_again(sdk: Sdk, name: str) -> None:
     assert [sdk.case.check(), sdk.case.check()] == [True, False]
 
 
+def _encoded(sdk: Sdk) -> str:
+    return sdk.root.as_uri().replace(":", "%3A")
+
+
 SDK_UNNAMED: dict[str, SdkChange] = {
     "missing root": lambda sdk: shutil.rmtree(sdk.root),
     "root that the records do not name": lambda sdk: sdk.project(flutterRoot=None),
     "root that is no file address": lambda sdk: sdk.project(place=str(sdk.root)),
+    "root with an encoded colon": lambda sdk: sdk.project(flutterRoot=_encoded(sdk)),
+    "package with an encoded colon": lambda sdk: sdk.project(
+        place=_encoded(sdk), flutterRoot=sdk.root.as_uri()
+    ),
     "missing version file": lambda sdk: (sdk.root / VERSION_FILE).unlink(),
     "unreadable version file": lambda sdk: write(sdk.root, VERSION_FILE, "{"),
     "empty version": lambda sdk: sdk.version(frameworkVersion=""),

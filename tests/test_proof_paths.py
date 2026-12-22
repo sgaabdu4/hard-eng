@@ -92,6 +92,32 @@ def test_only_an_absolute_address_of_a_real_hosted_package_keeps_the_result(
     assert [project.check(), project.check()] == [True, not kept]
 
 
+TAIL = "cache/hosted/pub.dev/path-1.0.0"
+RAW = {
+    "an encoded space": (f"file:///my%20{TAIL}", True),
+    "an encoded colon": (f"file%3A///{TAIL}", False),
+    "an encoded colon in small letters": (f"file%3a///{TAIL}", False),
+    "an encoded letter": (f"%66ile:///{TAIL}", False),
+    "encoded slashes": (f"file%3A%2F%2F%2F{TAIL}", False),
+    "a part that goes up": (f"file:///x/../{TAIL}", False),
+    "an encoded part that goes up": (f"file:///x/%2e%2e/{TAIL}", False),
+    "a backslash": (f"file:///x\\{TAIL}", False),
+    "a query": (f"file:///x?/{TAIL}", False),
+    "a fragment": (f"file:///x#/{TAIL}", False),
+}
+
+
+@pytest.mark.parametrize("name", RAW)
+def test_the_address_of_a_hosted_package_is_judged_before_it_is_decoded(
+    case: Callable[[str], Case], name: str
+) -> None:
+    """Dart reads an encoded scheme as a relative address, and resolves the parts of the text before it follows a link."""
+    project = case("dart")
+    address, kept = RAW[name]
+    write(project.repo, RECORDS, dart_records(path=address))
+    assert [project.check(), project.check()] == [True, not kept]
+
+
 @pytest.mark.parametrize("linked", [False, True], ids=["real", "linked"])
 def test_a_relative_package_cache_of_the_real_dart_keeps_no_result(
     case: Callable[[str], Case], linked: bool
