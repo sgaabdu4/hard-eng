@@ -93,8 +93,8 @@ pub enum Cause {
     Jobs(Vec<String>),
 }
 
-/// A cause is proved by a path that touches the conflict, or as the only change between a tree that
-/// passed and the tree that failed. Only `OneOf` names what is possible and not proved.
+/// A cause is proved when each conflict path is touched by one possible cause alone, or as the only
+/// change between a tree that passed and the tree that failed. `OneOf` is possible and not proved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum With {
     Base,
@@ -220,7 +220,6 @@ struct Kept<'a> {
     index: usize,
     member: &'a Member,
     tree: &'a str,
-    changed: bool,
 }
 
 struct Round<'a> {
@@ -251,7 +250,6 @@ fn join_all<'a>(
                 index,
                 member,
                 tree,
-                changed: tree != onto,
             }),
             Some(Joined::Conflict { paths }) => {
                 let cause = Cause::Paths(paths.clone());
@@ -303,37 +301,34 @@ fn set_aside(
     cause: Cause,
 ) -> Result<Aside, Answer> {
     let member = &members[index];
-    let built_here = member.own_base == base.tree;
-    let on_this_base = tip(base, kept) == base.tree;
-    let possible: Vec<&Kept> = kept
-        .iter()
-        .filter(|one| one.changed && !on_this_base)
-        .collect();
-    let base_possible = !built_here && !passes_here(base, members, facts, member);
-    let (proved, base_proved) = match &cause {
+    let mut sources = net_changes(base, kept);
+    if !passes_here(base, members, facts, member) {
+        sources.extend(base_move(base, member, facts).map(|paths| Source {
+            member: None,
+            paths,
+        }));
+    }
+    let proved = match &cause {
         Cause::Paths(paths) => {
-            let touches = |changed: &[String]| {
-                changed
-                    .iter()
-                    .any(|one| paths.iter().any(|path| touch(one, path)))
-            };
-            let touching = possible.iter().filter(|one| touches(&one.member.paths));
-            let moved = base_move(base, member, facts);
-            (
-                names(touching),
-                base_possible && moved.is_some_and(|moved| touches(moved)),
-            )
+            let touching = |path: &String| sources.iter().filter(|one| one.touches(path)).count();
+            let counts: Vec<usize> = paths.iter().map(touching).collect();
+            if !counts.contains(&0) {
+                sources.retain(|one| paths.iter().any(|path| one.touches(path)));
+            }
+            counts.iter().all(|count| *count == 1)
         }
-        Cause::Jobs(_) if possible.len() + usize::from(base_possible) == 1 => {
-            (names(&possible), base_possible)
-        }
-        Cause::Jobs(_) => (Vec::new(), false),
+        Cause::Jobs(_) => sources.len() == 1,
     };
-    let with = match (proved.as_slice(), base_proved) {
-        ([], true) => Some(With::Base),
-        ([one], false) => Some(With::Member(one.clone())),
-        ([_, ..], base) => Proved::new(proved, base).map(With::Each),
-        ([], false) => Possible::new(names(&possible), base_possible).map(With::OneOf),
+    let names: Vec<String> = sources
+        .iter()
+        .filter_map(|one| one.member.map(Into::into))
+        .collect();
+    let with_base = sources.iter().any(|one| one.member.is_none());
+    let with = match (proved, names.as_slice(), with_base) {
+        (true, [], true) => Some(With::Base),
+        (true, [one], false) => Some(With::Member(one.clone())),
+        (true, _, _) => Proved::new(names, with_base).map(With::Each),
+        (false, _, _) => Possible::new(names, with_base).map(With::OneOf),
     };
     match with {
         Some(with) => Ok(Aside {
@@ -348,10 +343,34 @@ fn set_aside(
     }
 }
 
-fn names<'a>(kept: impl IntoIterator<Item = &'a &'a Kept<'a>>) -> Vec<String> {
-    kept.into_iter()
-        .map(|one| one.member.branch.name.clone())
-        .collect()
+struct Source<'a> {
+    member: Option<&'a str>,
+    paths: &'a [String],
+}
+
+impl Source<'_> {
+    fn touches(&self, path: &str) -> bool {
+        self.paths.iter().any(|one| touch(one, path))
+    }
+}
+
+/// A join that comes back to an earlier tree takes away each member that joined since that tree.
+fn net_changes<'a>(base: &Base, kept: &[Kept<'a>]) -> Vec<Source<'a>> {
+    let mut trees = vec![base.tree.as_str()];
+    let mut sources = Vec::new();
+    for one in kept {
+        if let Some(place) = trees.iter().position(|tree| *tree == one.tree) {
+            trees.truncate(place + 1);
+            sources.truncate(place);
+        } else {
+            trees.push(one.tree);
+            sources.push(Source {
+                member: Some(&one.member.branch.name),
+                paths: &one.member.paths,
+            });
+        }
+    }
+    sources
 }
 
 fn tip<'a>(base: &'a Base, kept: &[Kept<'a>]) -> &'a str {
