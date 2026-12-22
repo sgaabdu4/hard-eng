@@ -14,6 +14,7 @@ import pytest
 from conftest import commit, copy_product_docs, git, init
 from debt import Record
 from gate_config import DEBT_FILE, SOURCE_FILE
+from test_debt_fix_place import JOIN_PLACE, ON_BASE, ON_CHECKED
 from test_debt_hop import _existing_debt_env_update
 from test_debt_schedule import project
 
@@ -138,9 +139,9 @@ def update_branch(root: Path, base_holds: str) -> str:
 @pytest.mark.parametrize(
     ("base_holds", "place"),
     [
-        ("install", "the base branch"),
-        ("install and record", "the checked branch"),
-        ("nothing", "the checked branch"),
+        ("install", ON_BASE),
+        ("install and record", ON_CHECKED),
+        ("nothing", ON_CHECKED),
     ],
 )
 def test_each_finding_line_names_the_one_place_of_its_fix(
@@ -153,7 +154,7 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
     root = tmp_path / "project"
     base = update_branch(root, base_holds)
     if change == "join":
-        place = "the base branch, or on the default branch when only it holds them, in their own pull request; then join again"
+        place = JOIN_PLACE.removeprefix("fix the reported project files ")
     never = Counter({"rule HE-NO-SWITCH-OFF": 1, "rule HE-ENV-CONFIG": 2})
     found = OLD_RECORD
     if change == "join":
@@ -172,16 +173,16 @@ def test_each_finding_line_names_the_one_place_of_its_fix(
         debt_update.judge_update(root, base, ([], []), (set(), {}))
     head = "HE-DEBT-SHRINK-ONLY: "
     can_never = (
-        "that hard-eng.debt.json can never record; fix the reported project files on"
+        "that hard-eng.debt.json can never record; fix the reported project files"
     )
     expected = [
-        f"{head}the check ./tests changed in this release, and hard-eng.debt.json cannot record its failure; fix the reported project files on {place}",
+        f"{head}the check ./tests changed in this Hard Eng release, and hard-eng.debt.json cannot record its failure; fix the reported project files {place}",
         f"{head}./lint has 1 finding {can_never} {place}",
         f"{head}rule HE-ENV-CONFIG has 2 findings {can_never} {place}",
         f"{head}rule HE-NO-SWITCH-OFF has 1 finding {can_never} {place}",
     ]
     if change == "join":
         expected.append(
-            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; do not edit that file, fix the reported project files on {place}"
+            f"{head}hard-eng.debt.json lacks 1 finding that the merged tree still fails with; do not edit that file, fix the reported project files {place}"
         )
     assert str(refused.value).splitlines() == expected

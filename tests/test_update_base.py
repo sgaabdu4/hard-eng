@@ -18,6 +18,7 @@ from test_update_pr import (
     FakeGh,
     land,
     newer_release,
+    other_checkout,
     publish,
     push_a_fixed_update,
     squash_merge,
@@ -297,14 +298,16 @@ def test_landed_fetches_the_default_branch_only_when_the_base_differs(
     assert sum("fetch" in command for command in commands) == fetches
 
 
-@pytest.mark.parametrize("pushed", [False, True], ids=["local", "pushed"])
+@pytest.mark.parametrize(
+    "pushed", ["", "same", "ahead"], ids=["local", "same", "ahead"]
+)
 @pytest.mark.parametrize("newer", [False, True], ids=["no-newer", "newer"])
 def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works(
     feature: tuple[Path, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     newer: bool,
-    pushed: bool,
+    pushed: str,
 ) -> None:
     source, target, remote = feature
     use_fake_gh(monkeypatch)
@@ -322,12 +325,18 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
         second = newer_release(source, monkeypatch, "second update")
     else:
         monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
-    kept = git(target, "rev-parse", BRANCH)
+    kept = late = git(target, "rev-parse", BRANCH)
+    if pushed == "ahead":
+        other = other_checkout(target, remote)
+        git(other, "switch", "-q", BRANCH)
+        (other / "late.txt").write_text("late\n")
+        late = commit(other, "A fix that only origin holds")
+        git(other, "push", "-q", "--no-verify", "origin", BRANCH)
     capsys.readouterr()
     assert publish(target, monkeypatch) == 0
     push = (
-        " origin/hard-eng/update holds commits too, so push the renamed branch: `git push "
-        "origin <name>`."
+        " origin/hard-eng/update holds commits too. Keep them on origin: `git fetch "
+        "origin`, then `git push origin origin/hard-eng/update:refs/heads/<name>`."
     )
     left_over = (
         "Hard Eng update branch hard-eng/update holds commits that the base branch "
@@ -341,7 +350,7 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
     shown = update_result(target).partition(": ")[2].strip()
     assert shown == f"No update was prepared. {left_over}"
     steps = re.findall(r"`(git [^`]+)`", shown)
-    assert len(steps) == 1 + pushed
+    assert len(steps) == (3 if pushed else 1)
     for step in steps:
         words = step.replace("<name>", "kept").split()[1:]
         git(target, "-c", "core.hooksPath=/dev/null", *words)
@@ -350,6 +359,8 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
         assert ("No newer" in update_result(target)) is not newer
         assert "holds commits" not in update_result(target)
     assert git(target, "rev-parse", "kept") == kept
+    if pushed:
+        assert git(remote, "rev-parse", "kept") == late
     capsys.readouterr()
     assert publish(target, monkeypatch) == 0
     if newer:
@@ -420,15 +431,14 @@ NOTE = (
 )
 INSTALLED = (
     " If `{2}` is the correct base, first get the setting `{2}` onto main with a release "
-    "of this project, then run `git fetch origin` and `python3 .hooks/hard-eng.py "
-    "update`. From then on, an update is built on `{2}`."
+    "of this project, not of Hard Eng. Then run `git fetch origin` and `python3 "
+    ".hooks/hard-eng.py update`. From then on, an update is built on `{2}`."
 )
 NO_INSTALL = (
-    " An update cannot be built on `{2}`: origin/{2}, as this clone last fetched it, "
-    "holds no Hard Eng install."
+    " If `{2}` is the correct base, first merge `{1}` into `{2}` on origin, because origin/{2}, "
+    "as this clone last fetched it, holds no Hard Eng install. Then run `git fetch "
+    "origin` and `python3 .hooks/hard-eng.py update`, which prints the next step."
 )
-
-
 DEVELOP, UNSET = ("`develop`", "develop"), ("not set, which means `main`", "main")
 
 
@@ -487,8 +497,21 @@ def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
     tmp_path: Path, default: str | None, keeps: bool
 ) -> None:
     root = two_shipping_bases(tmp_path, default, "work" if default else "develop")
-    assert update_notices.base_note(root)
-    built = default or "main"
+    built, mine = default or "main", "work" if default else "develop"
+    assert "holds no Hard Eng install" in update_notices.base_note(root)
+    if not default:
+        git(
+            root,
+            "push",
+            "-q",
+            "--no-verify",
+            "origin",
+            f"origin/{built}:refs/heads/{mine}",
+        )
+        git(root, "fetch", "-q", "origin")
+        assert f"first get the setting `{mine}` onto main" in update_notices.base_note(
+            root
+        )
     if keeps:
         (root / "hard-eng.gates.json").write_text(gates_naming(built))
         assert update_notices.base_note(root)
@@ -496,7 +519,7 @@ def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
     else:
         git(root, "push", "-q", "--no-verify", "origin", "work:main")
         git(root, "fetch", "-q", "origin")
-        built = "work" if default else "develop"
+        built = mine
     assert update_notices.base_note(root) == ""
     assert update_runner.update_base(root) == built
 
@@ -515,6 +538,25 @@ def test_an_update_that_prints_into_its_log_does_not_read_the_two_bases(
     monkeypatch.setattr(update_runner.os, "fstat", Mock(return_value=log.stat()))
     assert update_runner.run_update(root) == 0
     assert "shipping.base" not in capsys.readouterr().out
+
+
+def test_update_pr_after_a_fix_on_the_base_builds_the_update_on_that_fix(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, remote = feature
+    use_fake_gh(monkeypatch)
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    assert publish(target, monkeypatch) == 0
+
+    def fix(landing: Path) -> None:
+        (landing / "fixed.txt").write_text("fixed\n")
+        commit(landing, "Fix the reported files")
+
+    land(target, fix)
+    assert publish(target, monkeypatch) == 0
+    base = git(remote, "rev-parse", "main")
+    assert git(remote, "rev-parse", f"{BRANCH}^") == base
 
 
 @pytest.mark.parametrize("published", [False, True], ids=["ready", "published"])

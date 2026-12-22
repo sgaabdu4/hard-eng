@@ -25,7 +25,9 @@ from test_join_debt import (
 __all__ = ["project"]
 
 BAD = "bad = 1\n"
-JOIN_PLACE = "fix the reported project files on the base branch, or on the default branch when only it holds them, in their own pull request; then join again"
+JOIN_PLACE = "fix the reported project files in a separate pull request into the base branch, or into the default branch when only that branch has the fault; then merge the default branch into the base branch again"
+ON_BASE = "in a separate pull request into the base branch; after it merges, run `python3 .hooks/hard-eng.py update-pr` again"
+ON_CHECKED = "on the branch that this check ran on, then commit and push them there"
 
 
 def lint(root: Path) -> tuple[set[str], dict[str, str]]:
@@ -106,9 +108,7 @@ def test_a_join_passes_after_the_fix_lands_where_its_line_says(
         give_develop_a_record(project)
     if held == "a foreign mark":
         give_develop_a_foreign_mark(project)
-        assert (
-            debt_update.fix_place(project, "origin/develop", False) == "the base branch"
-        )
+        assert debt_update.fix_place(project, "origin/develop", False) == ON_BASE
     add_finding(project, branch)
     join(project, "first")
     with pytest.raises(ValueError) as refused:
@@ -167,12 +167,12 @@ def test_an_update_takes_the_fix_where_its_line_says(
     todos(project, 5)
     commit(project, "Fix the reported files beside the update")
     if base_holds != "install":
-        assert place == "the checked branch"
+        assert place == ON_CHECKED
         assert debt.record(project, [], set(), {}) == 0
         commit(project, "The record after the fix")
         debt.require_shrink(project, base, full=True)
         return
-    assert place == "the base branch"
+    assert place == ON_BASE
     assert debt.record(project, [], set(), {}) == 1
     git(project, "switch", "-qc", "fix", "main")
     todos(project, 5)
