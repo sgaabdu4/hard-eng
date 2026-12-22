@@ -139,7 +139,7 @@ Handoff: Approval
 Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 authorizes local commits and checks for the plan stage. It orders a stop before the fix code: "I rule on the tables. Only then do you build." The coordinator owns review, push and delivery.
 Decision: "sharded" comes from the config, as in the policy check. If it came from a join in the workflow text, J3 breaks, and the passing row "shard merge step" of `tests/test_ci_blocking.py` must change too.
 
-Decision: the policy check calls a new function `policy_gap` in `.hooks/workflow_blocking.py`, which calls `ci_jobs.workflow_gap` and then judges the joins. So `.hooks/ci_jobs.py` gets one line. `ci_default.push_checks_gap` calls it too.
+Decision: the policy check calls a new function `policy_gap` in `.hooks/workflow_blocking.py`, which calls `ci_jobs.workflow_gap` and then judges the joins. `ci_default.push_checks_gap` calls it too. A workflow with an unsafe join still counts as the caller of a safe one.
 Decision: a workflow that `develop` refuses keeps its lines, and the join is judged only when nothing else is found (J2).
 
 The rulings of 22 Dec 2026 on the open points:
@@ -159,41 +159,41 @@ The rulings of 22 Dec 2026 on the open points:
 
 ### The refusal lines, word for word
 
-The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it and names the file in the same way. For a workflow that it refuses today, its first sentence stays. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits:
+The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it and names the file in the same way. For a workflow that it refuses today, its first sentence stays. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits, with a number when there is more than one. The Reader changed the first words of this plan; the edits are the same:
 
-`job join can end green without a successful `check --shard rest` of the same run: <edit>, then <edit>`
+`` job `join` can end green without a successful `check --shard rest` of the same run: (1) <edit>, (2) <edit> ``
 
 | Fault | Edit |
 |---|---|
-| no job has the `rest` check | add a job `rest` with the step `- run: python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest` |
-| the `rest` step has no fallback pair | remove the line `if: steps.impact.outputs.docs_only != 'true'` from job checks |
-| `needs` does not name the `rest` job | set `needs: [parts, checks]` in job join |
-| the same on GitLab, when `needs` holds a mapping | add `- checks` to `needs` of job join |
-| GitHub, the join has no `!cancelled()` | set `if: ${{ !cancelled() }}` in job join |
-| GitHub, no guard counts | add this first step to job join: `- {if: needs.checks.result != 'success', run: exit 1}` |
-| GitLab, the join runs after any result | set `when: on_success` in job join (in a rule: in the rule of job join) |
+| no job has the `rest` check | add a job `rest` with the runner, the tools and the `BASE_SHA` of your other check jobs, and with this step: `- run: python3 .hooks/hard-eng.py check --base "$BASE_SHA" --shard rest` |
+| the `rest` step has no fallback pair | remove the line `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks` |
+| `needs` does not name the `rest` job | set `needs: [parts, checks]` in job `join` |
+| the same on GitLab, when `needs` holds a mapping | add `- checks` to `needs` of job `join` |
+| GitHub, the join has no `!cancelled()` | set `if: ${{ !cancelled() }}` on job `join`, because a join that GitHub skips after a failed job `checks` counts as passed |
+| GitHub, no guard counts | add this as the first step of job `join`: `- {if: needs.checks.result != 'success', run: exit 1}` |
+| GitLab, the join runs after any result | set `when: on_success` in job `join` (in a rule: in each merge request rule of job `join`), so that it does not run when job `checks` fails |
 
 The guard is not the form with `test` in `run`, because `zizmor` with the persona of the gate reports template injection for it. It reports none for the printed step. 
-The edits come in the order of this table. The `needs` line keeps the jobs that the join names now and adds the numbered test jobs and the `rest` job. A new `rest` job also needs the runner, `BASE_SHA` and the tools of the other check jobs. The check passes without them, but the job does not run without them.
+The edits come in the order of this table. The `needs` line keeps the jobs that the join names now and adds the numbered test jobs and the `rest` job. The check does not look at the runner and the tools of a new `rest` job, so the edit names them.
 
 ## Acceptance + steps
 
-- [ ] Regression: each cell of table H has its result for both forges and both policies; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_cell_of_the_table_has_its_result`
-- [ ] Regression: each new refusal names the job and every edit, and the edits give a pass; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass`
-- [ ] Regression: each form of the issue, by its own small text, is refused with its line word for word; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
-- [ ] Regression: the policy check says the same line for a workflow of any name; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_policy_check_says_the_same_line_for_a_workflow_of_any_name`
-- [ ] Logic: a guard that passes before the fix too: no workflow that setup writes gets a new refusal → `tests/test_join_needs_rest.py::test_no_workflow_that_setup_writes_is_refused`
-- [ ] Logic: a guard that passes before the fix too: with no sharded gate the result of each cell equals `develop` → `tests/test_join_needs_rest.py::test_a_project_with_no_sharded_gate_keeps_each_result`
-- [ ] Logic: a guard that passes before the fix too: a workflow that was refused before keeps its first line → `tests/test_join_needs_rest.py::test_a_workflow_that_was_refused_before_keeps_its_first_line`
-- [ ] Regression: the row of R1 keeps its claim with a safe join, and its old join is a refused row; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/ci_default.py` → `tests/test_shipping_policy.py::test_a_workflow_that_does_not_run_the_whole_check_on_every_pull_request_is_refused`
-- [ ] Logic: no cell goes from refused to accepted → `tests/test_join_needs_rest.py::test_no_cell_goes_from_refused_to_accepted`
-- [ ] Regression: the join must name each job that runs the gates of `rest`, also a whole check and each language part; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_join_must_name_each_job_that_runs_the_rest_gates`
-- [ ] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
-- [ ] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
-- [ ] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
+- [x] Regression: each cell of table H has its result for both forges and both policies; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_cell_of_the_table_has_its_result`
+- [x] Regression: each new refusal names the job and every edit, and the edits give a pass; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass`
+- [x] Regression: each form of the issue, by its own small text, is refused with its line word for word; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py`, `.hooks/gitlab_ci.py`, `.hooks/whole_project.py` and `.hooks/comments.py` → `tests/test_join_needs_rest.py::test_each_form_of_the_issue_is_refused_with_its_line_word_for_word`
+- [x] Regression: the policy check says the same line for a workflow of any name; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_policy_check_says_the_same_line_for_a_workflow_of_any_name`
+- [x] Logic: a guard that passes before the fix too: no workflow that setup writes gets a new refusal → `tests/test_join_needs_rest.py::test_no_workflow_that_setup_writes_is_refused`
+- [x] Logic: a guard that passes before the fix too: with no sharded gate the result of each cell equals `develop` → `tests/test_join_needs_rest.py::test_a_project_with_no_sharded_gate_keeps_each_result`
+- [x] Logic: a guard that passes before the fix too: a workflow that was refused before keeps its first line → `tests/test_join_needs_rest.py::test_a_workflow_that_was_refused_before_keeps_its_first_line`
+- [x] Regression: the row of R1 keeps its claim with a safe join, and its old join is a refused row; the fix changes `.hooks/workflow_blocking.py`, `.hooks/ci_jobs.py` and `.hooks/ci_default.py` → `tests/test_shipping_policy.py::test_a_workflow_that_does_not_run_the_whole_check_on_every_pull_request_is_refused`
+- [x] Logic: no cell goes from refused to accepted → `tests/test_join_needs_rest.py::test_no_cell_goes_from_refused_to_accepted`
+- [x] Regression: the join must name each job that runs the gates of `rest`, also a whole check and each language part; the fix changes `.hooks/workflow_blocking.py` and `.hooks/gitlab_ci.py` → `tests/test_join_needs_rest.py::test_the_join_must_name_each_job_that_runs_the_rest_gates`
+- [x] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
+- [x] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
+- [x] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
 - [ ] No hook entry gets an import, a file open, a process start or a pattern compile, except in the refused case (J5) → N/A — a measure with `hook_work.py`; the result goes in Verification
-- [ ] one command prints accepted or refused with the first line, for `develop` and for the head, and reads only the workflow files and the config → N/A — a tool of the batch outside the repository; the coordinator runs it
-- [ ] the Reader and one agent run read the refusal text, and the blind judge folder is ready → N/A — a read by a model; the agent run ends "BLOCKED" while the second model family has no usage, and the result goes in Verification
+- [x] one command prints accepted or refused with the first line, for `develop` and for the head, and reads only the workflow files and the config → N/A — a tool of the batch outside the repository; the coordinator runs it
+- [x] the Reader and one agent run read the refusal text, and the blind judge folder is ready → N/A — a read by a model; the agent run ends "BLOCKED" while the second model family has no usage, and the result goes in Verification
 
 ## Baseline + execution
 
@@ -216,9 +216,9 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - A new stop in installed projects: a project with a workflow of its own can get a new refusal → the comparison on real projects before the last review round. The refusal prints the repair.
 - Existing tests: the policy check is called in `tests/test_ci_default.py`, `tests/test_gitlab_ci.py`, `tests/test_local_stack_setup.py`, `tests/test_shard_workflow.py` and `tests/test_shipping_policy.py`. The file check is called in `tests/test_e2e_recording.py`, `tests/test_gitlab_ci.py`, `tests/test_gitlab_ci_run_facts.py`, `tests/test_local_stack_setup.py`, `tests/test_mise_cache.py`, `tests/test_shard_workflow.py`, `tests/test_workflow_step_lines.py` and, through the project scan, `tests/test_ci_blocking.py`. One expected value changes (R1). Tests that run the whole check on a project with a sharded gate come on top; the build stage lists and runs them.
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
-- Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. This is the design; no code exists to measure yet.
+- Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The time of the hook entries is not measured here; the coordinator runs `hook_work.py`.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` gets 1 line (995), `.hooks/gitlab_ci.py` about 30 (993), `.hooks/workflow_blocking.py` about 200 (582), `.hooks/whole_project.py` 1 (946) and `.hooks/comments.py` 2 (985). These are estimates. If one of the first two grows past 995, the builder stops and reports the counts.
+- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 652, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
 
 ## ux_reference
 
@@ -227,7 +227,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The red run on `4f1898b46` with the new test file: 18 failed, 27 passed. That was before the rulings.
+Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files pass, 158 tests. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
+The count for each direction: 146 generated texts, none with a new refusal. Cells from refused to accepted: 0 for both forges and both checks. With no sharded gate each cell keeps its result.
+The printed edits: 282 refused GitHub cells give 84 different texts after the edits. `actionlint` and `zizmor` report nothing on a printed edit; what they report comes from the short test text around it. The own workflow of this repository, made unsafe and then repaired by the three edits, gives no report from either.
+The Reader read each form of the line two times. It asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
+The agent case `join-refusal-edits`: one Claude run gave the repaired job with the three edits and the right two answers. It ended "BLOCKED", because the judge family has no usage. The blind judge folder is ready.
 E2E: N/A — no user journey; the check reads a file.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product makes none.
