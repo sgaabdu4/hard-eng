@@ -5,13 +5,15 @@ import re
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from change_size import judged_plans, unedited_plans
 from decision_lines import AGREED, has_real_day, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
 from plan_controls import control_entries, new_part
+from plan_parent import may_ride_along
 from plan_texts import batch_git_texts
 from plans import _is_test as is_test_path
-from plans import _parse_sections, default_branch_point, is_plan_path
+from plans import _parse_sections, default_branch_point, plan_status
 from project_files import UNOWNED
 from ui_library import component_files, library_entry, parts_by_language
 
@@ -124,13 +126,22 @@ def added_parts(
     return [(name, part) for name, part in added if name not in skipped]
 
 
-def changed_plans(root: Path, names: set[str]) -> list[str]:
-    """The text of each plan among these changed files, with no fenced code block."""
-    return [
-        FENCED.sub("", (root / name).read_text(errors="replace"))
-        for name in sorted(names)
-        if is_plan_path(Path(name)) and (root / name).is_file()
-    ]
+def changed_plans(root: Path, point: str, names: set[str]) -> list[str]:
+    """The text of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
+    texts = {
+        name: path.read_text(errors="replace")
+        for path in judged_plans(root, point, names)[2]
+        if (name := path.relative_to(root).as_posix()) in names
+    }
+    riding = {
+        name
+        for name, text in texts.items()
+        if may_ride_along(root, root / name, plan_status(text) or "", {}, "Complete")
+    }
+    skipped = unedited_plans(root, point, set(texts))
+    if len(riding) < len(texts):
+        skipped |= riding
+    return [FENCED.sub("", texts[name]) for name in sorted(texts.keys() - skipped)]
 
 
 def asked_names(texts: list[str], question: Callable[[list[str]], str]) -> set[str]:
@@ -169,10 +180,7 @@ def with_step(found: list[str], step: str) -> list[str]:
     return [*found, step] if found else []
 
 
-def part_problems(
-    root: Path, names: set[str], added: list[tuple[str, str]]
-) -> list[str]:
-    plans = changed_plans(root, names)
+def part_problems(plans: list[str], added: list[tuple[str, str]]) -> list[str]:
     agreed, entered = asked_names(plans, part_question), new_entry_files(plans)
     unasked: list[str] = []
     unlisted: list[str] = []
@@ -184,10 +192,8 @@ def part_problems(
     return [*with_step(unasked, YES_STEP), *with_step(unlisted, ENTRY_STEP)]
 
 
-def folder_problems(root: Path, names: set[str], added: list[str]) -> list[str]:
-    agreed = (
-        asked_names(changed_plans(root, names), folder_question) if added else set()
-    )
+def folder_problems(plans: list[str], added: list[str]) -> list[str]:
+    agreed = asked_names(plans, folder_question)
     found = [
         f"{SETTINGS}: ui_library adds {entry} with no yes."
         for entry in added
@@ -207,6 +213,9 @@ def design_problems(
     before = base_library(root, point) if SETTINGS in names else library
     if not before:
         return []
-    added = added_parts(root, point, names, library, before)
-    found = folder_problems(root, names, [e for e in library if e not in before])
-    return [*found, *(part_problems(root, names, added) if added else [])]
+    parts = added_parts(root, point, names, library, before)
+    folders = [entry for entry in library if entry not in before]
+    if not parts and not folders:
+        return []
+    plans = changed_plans(root, point, names)
+    return [*folder_problems(plans, folders), *part_problems(plans, parts)]
