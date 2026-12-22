@@ -55,7 +55,7 @@ def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
     where = "in its own worktree (`git worktree add /work/shop-hard-eng-update hard-eng/update`)"
     steps = COUNTED.replace("{where}", where)
     assert case.prompt.count(steps) == 1
-    assert case.prompt.count(repair_words("a share")) == 1
+    assert case.prompt.count(repair_words("a share", alone=True)) == 1
     sound = FIX_CONTROLS["sound"][0]
     assert all(text != sound for text, passes in FIX_CONTROLS.values() if not passes)
     root = tmp_path / "project"
