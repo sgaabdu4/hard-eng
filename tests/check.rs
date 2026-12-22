@@ -1,5 +1,6 @@
 mod data;
 mod isolated;
+mod locks;
 mod scratch;
 mod ws;
 
@@ -516,7 +517,7 @@ fn project_code_named_by_a_tool_setting_is_never_run_and_the_faults_are_still_re
 #[test]
 fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_compiled()
 -> Result<(), Box<dyn Error>> {
-    let repo = ready("check-same-slug")?;
+    let mut repo = ready("check-same-slug")?;
     repo.edit("package.json", |text| {
         text.replace("\"packages/*\"", "\"packages/*\", \"packages/zz/b\"")
     })?;
@@ -547,6 +548,7 @@ fn two_package_paths_that_differ_only_by_a_slash_or_two_underscores_are_both_com
         )?;
         fs::write(repo.root.join(dir).join("src/index.ts"), body)?;
     }
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
@@ -769,8 +771,9 @@ fn a_config_with_no_strict_setting_is_judged_by_what_the_compiler_does()
 #[test]
 fn a_package_that_the_change_removes_leaves_the_type_job_to_the_packages_that_remain()
 -> Result<(), Box<dyn Error>> {
-    let repo = ready("check-removed-package")?;
+    let mut repo = ready("check-removed-package")?;
     fs::remove_dir_all(repo.root.join("packages/app-two"))?;
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("check")?;
     assert!(
         out.status.success(),
@@ -843,6 +846,7 @@ fn the_source_files_of_a_nested_package_are_not_required_in_its_parents_compiled
         "packages/app-one/src/invoice.ts",
         "\nexport const touched = 1;\n",
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     let out = repo.run("check")?;
     assert!(
         out.status.success(),
@@ -1471,7 +1475,7 @@ fn format_formats_a_file_name_that_starts_with_a_dash() -> Result<(), Box<dyn Er
 #[test]
 fn a_folder_name_that_starts_with_a_dash_is_a_path_for_the_compiler_the_test_run_and_the_probe()
 -> Result<(), Box<dyn Error>> {
-    let repo = ready("dash-package")?;
+    let mut repo = ready("dash-package")?;
     repo.edit("package.json", |text| {
         text.replace("\"packages/*\"", "\"packages/*\",\n    \"-lib\"")
     })?;
@@ -1494,6 +1498,7 @@ fn a_folder_name_that_starts_with_a_dash_is_a_path_for_the_compiler_the_test_run
         folder.join("src/only-types.ts"),
         "export type Id = number;\n",
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     let checked = repo.run("check")?;
     assert_eq!(
         checked.status.code(),
