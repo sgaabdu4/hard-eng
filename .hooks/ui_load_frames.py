@@ -258,7 +258,7 @@ def painted_picture(
 
 
 def proven_empty(step: Callable[..., str], held: Frame) -> list[str]:
-    """The busy regions of the held page that are in view (a mark changes the screen), not cut off (a mark in the last corner changes the whole page) and show nothing (hiding them changes no byte of the whole page), on a page that then stays the same for the seconds and the pictures of `WATCH`, so a skeleton that hides for a while shows; a page that moves gets no finding. A region that changes the screen when it hides needs no picture of the whole page."""
+    """The busy regions of the held page that a mark shows on the screen (so in view, on a page that does not move), that are not cut off (a mark in the last corner changes the whole page) and show nothing (hiding them changes no byte of the whole page). A region that changes the screen when it hides needs no picture of the whole page. No region gets a finding when the last pictures, for the seconds and the pictures of `WATCH`, see the page change."""
     if not held.get("holds") or not held["busy"]:
         return []
     empty: list[str] = []
