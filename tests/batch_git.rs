@@ -1,13 +1,15 @@
 mod commits;
 mod scratch;
+mod sealed;
 
-use commits::{Commits, File, child, git_starts, own_git, program_file};
+use commits::{Commits, File, child, git_starts, program_file};
 use hard_eng::batch::{
     Answer, Aside, Branch, Cause, Checked, Join, Joined, Move, Possible, Proved, With,
 };
 use hard_eng::batch_git::{Batch, Commit, Fault, Ready};
 use hard_eng::git::{shown, tree_of};
 use hard_eng::work::TempFolder;
+use sealed::own_git;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
