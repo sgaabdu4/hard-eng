@@ -117,7 +117,55 @@ fn reached(result: &Pick, target: &'static str) -> Option<Reach> {
     }
 }
 
+fn cut_parent(key: &str) -> Option<(&str, &str)> {
+    let mut end = key.len();
+    while let Some(at) = key.get(..end)?.rfind(['/', '>']) {
+        let (before, after) = (key.get(..at)?, key.get(at + 1..)?);
+        let last = before.rsplit(['/', '>']).next()?;
+        let is_scope = key.get(at..)?.starts_with('/') && last.starts_with('@');
+        let is_any = key.get(at..)?.starts_with('/') && last == "**";
+        let is_sign = after.starts_with(|letter: char| letter == '=' || letter.is_ascii_digit());
+        if !is_scope && !is_any && !is_sign {
+            return Some((before, after));
+        }
+        end = at;
+    }
+    None
+}
+
+fn twins(root: &Value) -> Vec<Value> {
+    let mut found = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        let entries = root.get(field).and_then(Value::as_object);
+        for (key, value) in entries.into_iter().flatten() {
+            let whole = key.as_str();
+            let (mut key, mut value) = (whole, value.clone());
+            while let Some((parent, name)) = cut_parent(key) {
+                value = json!({name: value});
+                let mut twin = root.clone();
+                if let Some(entries) = twin[field].as_object_mut() {
+                    entries.remove(whole);
+                    entries.insert(parent.to_owned(), value.clone());
+                }
+                found.push(twin);
+                key = parent;
+            }
+        }
+    }
+    found
+}
+
 fn judge(table: &str, rows: &[Row]) -> Fine {
+    let objects = rows.iter().flat_map(|one| {
+        twins(&one.root).into_iter().map(|root| Row {
+            name: format!("{} as {root}", one.name),
+            root,
+            app: one.app.clone(),
+            ..*one
+        })
+    });
+    let objects: Vec<Row> = objects.collect();
+    let rows: Vec<&Row> = rows.iter().chain(&objects).collect();
     let mut wrong = Vec::new();
     for (number, row) in rows.iter().enumerate() {
         let (base, head) = sides(&format!("routes-{table}-{number}"))?;
@@ -760,9 +808,15 @@ fn apart(base: &Path, head: &Path) -> Option<Reach> {
 }
 
 fn judge_apart(table: &str, rows: &[(String, Value, Value, Reach)]) -> Fine {
+    let objects = rows.iter().flat_map(|(name, root, app, reach)| {
+        let twin = move |root| (format!("{name} as {root}"), root, app.clone(), *reach);
+        twins(root).into_iter().map(twin)
+    });
+    let objects: Vec<_> = objects.collect();
+    let rows: Vec<_> = rows.iter().chain(&objects).collect();
     let (base, head) = sides(&format!("routes-{table}"))?;
     let mut wrong = Vec::new();
-    for (name, root, app, reach) in rows {
+    for (name, root, app, reach) in &rows {
         for side in [&base, &head] {
             put(side, root, app)?;
             let text = json!({"name": "v", "version": "1.0.0"}).to_string();
@@ -1215,6 +1269,85 @@ fn a_workspace_value_names_one_package_only_when_its_place_exists() -> Fine {
 }
 
 #[test]
+fn an_object_parent_gives_the_result_of_the_same_parent_in_the_key() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for (name, entries, reach) in [
+            ("object", json!({"plain@1.0.0": {"left": "1.0.0"}}), Every),
+            ("key", json!({"plain@1.0.0>left": "1.0.0"}), Every),
+            (
+                "range cut in two",
+                json!({"ext@": {"1.0.0": "1.0.0"}}),
+                Every,
+            ),
+            ("no range", json!({"plain": {"left": "1.0.0"}}), Free),
+            (
+                "dot below",
+                json!({"plain@1.0.0": {"left": {".": "1.0.0"}}}),
+                Every,
+            ),
+            (
+                "two objects",
+                json!({"plain@1.0.0": {"ext": {"left": "1.0.0"}}}),
+                Every,
+            ),
+        ] {
+            rows.push(Row {
+                target: PLAIN,
+                ..row(
+                    format!("{field} {name}"),
+                    json!({field: entries}),
+                    uses("1.0.0"),
+                    reach,
+                )
+            });
+        }
+    }
+    judge("object-parent", &rows)
+}
+
+#[test]
+fn a_catalog_value_of_an_override_needs_an_entry_of_its_own_name() -> Fine {
+    let mut rows = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for (key, catalog, reach) in [
+            ("p@1.0.0>ext", json!({"p": "1.0.0"}), Every),
+            ("p@1.0.0/ext", json!({"p": "1.0.0"}), Every),
+            ("@f/shared@1.0.0>ext", json!({NAME: "1.0.0"}), Every),
+            ("p@1.0.0>ext", json!({"p": "1.0.0", "ext": "1.0.0"}), Free),
+            ("p@1.0.0>ext", json!({"p": 1, "ext": "1.0.0"}), Every),
+            ("p@1.0.0>ext", json!({"ext": "1.0.0"}), Free),
+            ("p>ext", json!({"p": "1.0.0"}), Every),
+            ("ext", json!({"ext": "1.0.0"}), Free),
+            ("ext", json!({"ext": "1.0.0", "other": ALIAS}), Free),
+            ("p@1.0.0>ext", json!({"ext": "1.0.0", "other": 1}), Free),
+        ] {
+            let name = format!("{field} {key} {catalog}");
+            let root = json!({field: {key: "catalog:"}, "catalog": catalog});
+            rows.push((name, root, uses("1.0.0"), reach));
+            let root = json!({field: {key: "$left"}, "dependencies": {"left": "catalog:"}, "catalog": catalog});
+            rows.push((
+                format!("{field} {key} $ {catalog}"),
+                root,
+                uses("1.0.0"),
+                reach,
+            ));
+        }
+    }
+    judge_apart("own-catalog", &rows)
+}
+
+#[test]
+fn a_catalog_entry_of_a_parent_keeps_its_link() -> Fine {
+    let catalog = json!({"p": ALIAS, "ext": "1.0.0"});
+    let root = json!({"overrides": {"p@1.0.0>ext": "catalog:"}, "catalog": catalog});
+    judge(
+        "parent-catalog",
+        &[row("a link of a parent", root, uses("1.0.0"), Every)],
+    )
+}
+
+#[test]
 fn a_range_after_workspace_that_is_also_a_folder_names_the_package_in_it() -> Fine {
     let (base, head) = sides("routes-range-folder")?;
     let deep = "2.x";
@@ -1276,6 +1409,12 @@ fn a_key_that_is_an_alias_of_a_workspace_package_is_not_free() -> Fine {
         let name = format!("a second name beside {entries}");
         let root = json!({"overrides": entries, "dependencies": {"left": ALIAS}});
         rows.push((name, root, uses("1.0.0"), reach));
+    }
+    for field in ["overrides", "resolutions"] {
+        let app = json!({"dependencies": {NAME: "workspace:*"}});
+        let root = json!({field: {NAME: "workspace:*"}});
+        let name = format!("{field} the name of a package that a package uses");
+        rows.push((name, root, app, Free));
     }
     let root = json!({"overrides": {"left": "2.0.0"}, "dependencies": {"a": 1, "left": ALIAS}});
     rows.push(("unread root".to_owned(), root, uses("1.0.0"), Every));
