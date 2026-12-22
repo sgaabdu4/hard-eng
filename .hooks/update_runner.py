@@ -29,6 +29,7 @@ LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
 UPDATE_SUBJECT = "Update Hard Eng to "
+READY_THEN = " That was true then. If the base branch took another Hard Eng release since, run `python3 .hooks/hard-eng.py update` first."
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 NO_NEWER = "No newer CI-verified Hard Eng revision is available"
 UP_TO_DATE = "Hard Eng already matches the verified source."
@@ -967,9 +968,10 @@ def start_update(root: Path) -> str:
                 start_new_session=True,
             )
         status = "Hard Eng update started in the background"
+    last = last_result(root)
     return (
         f"{status} ({LOG_FILE}); installed gates apply; next start reports it; no setup meanwhile. "
-        f"Last: {last_result(root)}"
+        f"Last: {last}{READY_THEN if f' ready on {UPDATE_BRANCH} ' in last else ''}"
     )
 
 
