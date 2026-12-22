@@ -1,6 +1,10 @@
 """One failure of the vulnerabilities gate names every package that cannot pass and the fixed releases of the report."""
 
+import json
+import urllib.error
 from collections import Counter
+from collections.abc import Callable
+from email.message import Message
 from itertools import permutations
 from pathlib import Path
 from types import ModuleType
@@ -67,13 +71,15 @@ THREE_TEXT = (
 
 
 class Asked:
-    """A registry that holds a newer release only for the package `unproven`, and keeps each address it was asked."""
+    """A registry that holds a newer release only for the package `unproven`, does not answer for `unanswered`, and keeps each address it was asked."""
 
     def __init__(self) -> None:
         self.urls: list[str] = []
 
     def __call__(self, url: str) -> object:
         self.urls.append(url)
+        if url.endswith("/unanswered"):
+            raise urllib.error.URLError("timed out")
         newer = ["2.0.0"] if url.endswith("/unproven") else []
         return {"versions": dict.fromkeys(["1.0.0", *newer], "")}
 
@@ -169,11 +175,12 @@ RECORDS: dict[str, Item] = {
     "unproven": package("unproven", notice("unproven", "GHSA-3", OPEN)),
     "malformed": {"package": "malformed"},
     "malicious": package("malicious", notice("malicious", "MAL-4", OPEN)),
+    "unanswered": package("unanswered", notice("unanswered", "GHSA-5", OPEN)),
     "clean": {"package": {"name": "clean", "version": "1.0.0", "ecosystem": "npm"}},
 }
 REFUSED = {
-    0: {"fixable", "unfixed", "unproven", "malicious"},
-    1: {"fixable", "unproven", "malicious"},
+    0: {"fixable", "unfixed", "unproven", "malicious", "unanswered"},
+    1: {"fixable", "unproven", "malicious", "unanswered"},
 }
 ORDERS = [order for size in range(1, 5) for order in permutations(RECORDS, size)]
 
@@ -208,7 +215,8 @@ def test_each_order_of_records_names_every_package_that_cannot_pass(
             line for line in printed.splitlines() if "no fixed release" not in line
         ]
         named = {name for name in RECORDS if f"{name}@1.0.0: " in "\n".join(lines)}
-        if named != set(read) & REFUSED[code]:
+        silent = read[read.index("unanswered") :] if "unanswered" in read else ()
+        if named != set(read) & REFUSED[code] | set(silent) & {"unfixed"}:
             wrong.append(order)
     assert wrong == []
 
@@ -329,3 +337,107 @@ def test_only_a_package_with_no_fixed_event_asks_the_registry(
     assert registry.urls == []
     assert not scanned(report_of(tmp_path, *fixable, *unfixed), capsys)[0]
     assert len(registry.urls) == count
+
+
+NOT_ASKED = (
+    " (not proven unfixable: the registry was not asked for this package, "
+    "because it did not answer for an earlier one)"
+)
+
+
+def registry_of(
+    monkeypatch: pytest.MonkeyPatch, answer: Callable[[str], object]
+) -> list[str]:
+    """Each address that the gate asks this registry for."""
+    urls: list[str] = []
+
+    def fetch(url: str) -> object:
+        urls.append(url)
+        return answer(url)
+
+    monkeypatch.setattr(freshness, "fetch_json", fetch)
+    return urls
+
+
+def saying(body: object) -> Callable[[str], object]:
+    def answer(_url: str) -> object:
+        return body
+
+    return answer
+
+
+def raising(error: Exception) -> Callable[[str], object]:
+    def answer(_url: str) -> object:
+        raise error
+
+    return answer
+
+
+OPEN_THREE = [
+    package(name, notice(name, "GHSA-1", OPEN)) for name in ("alpha", "beta", "gamma")
+]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.URLError("no route to host"),
+        TimeoutError("timed out"),
+        ConnectionResetError("reset by peer"),
+    ],
+    ids=["network-error", "time-limit", "connection-reset"],
+)
+def test_a_registry_that_does_not_answer_is_asked_one_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+) -> None:
+    urls = registry_of(monkeypatch, raising(error))
+    path = report_of(tmp_path, *OPEN_THREE, RECORDS["fixable"])
+    assert scanned(path, capsys) == (
+        False,
+        (
+            f"{HEAD}4 cannot pass this gate: alpha@1.0.0, beta@1.0.0, gamma@1.0.0, fixable@1.0.0\n"
+            f"  alpha@1.0.0: GHSA-1 (not proven unfixable: the registry could not be read: {error})\n"
+            f"  beta@1.0.0: GHSA-1{NOT_ASKED}\n"
+            f"  gamma@1.0.0: GHSA-1{NOT_ASKED}\n"
+            "  fixable@1.0.0: GHSA-1; a fixed release exists; the report names 4.0.8\n"
+        ),
+    )
+    assert len(urls) == 1
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        saying({"versions": {"1.0.0": "", "2.0.0": ""}}),
+        saying({"error": "Not found"}),
+        raising(urllib.error.HTTPError("https://r", 404, "Not Found", Message(), None)),
+        raising(json.JSONDecodeError("bad", "{", 1)),
+    ],
+    ids=["newer-release", "unknown-body", "http-404", "bad-json"],
+)
+def test_a_registry_that_answers_is_asked_for_each_package(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: Callable[[str], object],
+) -> None:
+    urls = registry_of(monkeypatch, answer)
+    passed, printed = scanned(report_of(tmp_path, *OPEN_THREE), capsys)
+    assert not passed
+    assert NOT_ASKED not in printed
+    assert len(urls) == 3
+
+
+def test_another_registry_is_still_asked(
+    tmp_path: Path, registry: Asked, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = package_item(OPEN, "1.0.0", "PyPI", "other")
+    path = report_of(tmp_path, RECORDS["unanswered"], RECORDS["unfixed"], other)
+    assert not scanned(path, capsys)[0]
+    assert [url.split("/")[2] for url in registry.urls] == [
+        "registry.npmjs.org",
+        "pypi.org",
+    ]
