@@ -226,3 +226,11 @@ def test_which_lines_stand_in_a_code_block(
     root = spinner_branch(tmp_path, {}, {PARENT: now})
     found = findings(root)
     assert len(found) == int(hidden), found
+
+
+def test_a_landed_yes_after_a_code_block_counts_with_windows_line_ends(
+    tmp_path: Path,
+) -> None:
+    landed = with_context(document(YES), "```\ncode\n```").replace("\n", "\r\n")
+    root = spinner_branch(tmp_path, {PARENT: landed}, {STEP: step()})
+    assert findings(root) == []
