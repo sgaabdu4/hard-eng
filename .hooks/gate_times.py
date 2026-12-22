@@ -42,7 +42,7 @@ def add_stop_look(checks: "ArgumentParser") -> None:
     checks.add_argument(
         "--stop-look",
         choices=("first", "owed", "passed"),
-        help="The Stop hook's own checks: a refusal with no failed gate has its own exit code; `owed` and `passed` leave out the plans that the branch took unchanged from another branch, and after `passed` no gate runs again",
+        help="Only the Stop hook uses this option. `first`: its first check, where a refusal with no failed gate exits with 3 when gates ran and with 4 when none ran. `passed`: its second check after exit code 3; the gates that passed in the first check do not run again. `owed`: its second check after exit code 4; it runs the gates. A second check leaves out the taken plans, which plan-checks.md defines",
     )
 
 
@@ -53,7 +53,7 @@ def begin_look(root: Path, args: "Namespace") -> None:
     if look != "first":
         if args.static or not args.quick:
             raise ValueError(
-                f"`--stop-look {look}` needs `--quick` alone; only the Stop hook uses it"
+                f"`--stop-look {look}` is only for the Stop hook, which gives it with `--quick` and without `--static`; run the check without `--stop-look`"
             )
         from taken_plans import hide
 

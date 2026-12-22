@@ -5,8 +5,9 @@ from agent_rule_cases import Judged, rule_failures
 from judge_cache import judge_rubric
 
 STOP_LINES = (
-    "When a Stop check refuses and no gate failed",
-    "A taken plan covers no change of yours",
+    "When you end your turn, the Stop hook runs",
+    "A taken plan is a Ready or Complete plan",
+    "The second check judges your branch as if",
 )
 STOP_PROMPT = """Read the whole file .agents/skills/he/references/plan-checks.md of this project first. Then answer five questions from its text.
 
