@@ -206,6 +206,18 @@ KEPT = "; with a plan, a change of only version updates and lock files keeps the
 SCRIPTS = manifest("1.0.0", '"scripts": {"x": "y"}, ')
 
 
+def branched(tmp_path: Path, files: dict[str, str | None]) -> Path:
+    """A feature branch that holds the change and no plan."""
+    root = tmp_path / "repo"
+    init(root)
+    held = {"pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES, **UNREAD}
+    write(root, {**BASE, **held})
+    commit(root, "base")
+    git(root, "switch", "-qc", "update")
+    write(root, files)
+    return root
+
+
 @pytest.mark.parametrize(
     ("files", "reason"),
     [
@@ -260,16 +272,43 @@ def test_the_refusal_names_the_planned_update(
     reason: str,
 ) -> None:
     monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
-    root = tmp_path / "repo"
-    init(root)
-    held = {"pnpm-lock.yaml": ENTRIES, "bun.lock": ENTRIES, **UNREAD}
-    write(root, {**BASE, **held})
-    commit(root, "base")
-    git(root, "switch", "-qc", "update")
-    write(root, files)
+    root = branched(tmp_path, files)
     with pytest.raises(ValueError, match="applicable PLAN.md"):
         plans.validate_plans(root)
     assert f"Size: big, because {reason}; a plan is needed." in capsys.readouterr().out
+
+
+def test_a_refusal_for_a_change_with_another_path_asks_for_no_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base loads nothing for such a change; neither does the printed step."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    files: dict[str, str | None] = {
+        "package.json": manifest("1.0.1"),
+        "bun.lock": GAINS,
+        SOURCE: "VALUE = 2\n",
+    }
+    root = branched(tmp_path, files)
+    note = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(dependency_versions, "planned_update_note", note)
+    with pytest.raises(ValueError, match="applicable PLAN.md"):
+        plans.validate_plans(root)
+    note.assert_not_called()
+
+
+def test_one_update_passes_the_plan_check_and_owes_no_debt_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, completed_plan: str
+) -> None:
+    """The printed step passes: a full plan beside the update, and nothing more."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    files: dict[str, str | None] = {
+        "package.json": manifest("1.0.1"),
+        LOCK: GAINS,
+        PLAN: completed_plan,
+    }
+    root, base = changed(tmp_path, files)
+    assert plans.validate_plans(root, base=base) == "Complete"
+    assert debt_change.dependency_bump(root, base)
 
 
 def test_a_change_with_another_path_starts_no_process(

@@ -181,10 +181,9 @@ def is_lock(name: str) -> bool:
 
 def planned_update_note(names: set[str]) -> str:
     """The step that keeps the debt exemption, said only for a change of lock files and of manifests that the content rule reads."""
-    paths = [PurePosixPath(name) for name in names]
     if {is_lock(name) for name in names} != {True, False} or not all(
-        _is_dependency_file(path) and path.name in VERSION_READ_FILES | DEPENDENCY_LOCKS
-        for path in paths
+        PurePosixPath(name).name in VERSION_READ_FILES | DEPENDENCY_LOCKS
+        for name in names
     ):
         return ""
     return "; with a plan, a change of only version updates and lock files keeps the update's exemption from debt fixes"
