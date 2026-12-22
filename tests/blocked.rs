@@ -630,7 +630,7 @@ fn holds_as_names(text: &str) -> bool {
 fn a_problem_repeats_nothing_of_the_input() -> Outcome {
     let whole = value_of(&several_facts())?;
     let secrets = [
-        "sk-live-secret /home/example/client",
+        "sk-live-secret /srv/work/file",
         "Bearer_SECRET_KEY",
         "ghp_SECRET_https://example.invalid/repo",
         "planted-secret",
