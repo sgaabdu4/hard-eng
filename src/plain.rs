@@ -1,3 +1,5 @@
+use jsonc_parser::common::Ranged;
+use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, ast, parse_to_ast};
 use serde_json::{Map, Value};
 use std::path::{Component, Path};
 
@@ -20,11 +22,114 @@ pub(crate) fn one_line(text: &str) -> String {
 }
 
 pub(crate) fn object(text: &str) -> Result<Object, String> {
-    jsonc_parser::parse_to_serde_value(text.trim_start_matches('\u{feff}'), &Default::default())
-        .map_err(|why| why.to_string())
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let collect = CollectOptions {
+        comments: CommentCollectionStrategy::AsTokens,
+        tokens: true,
+    };
+    let form = ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    let parsed = parse_to_ast(text, &collect, &form).map_err(|why| why.to_string())?;
+    let mut end = 0;
+    let tokens = parsed.tokens.unwrap_or_default();
+    let ranges = tokens
+        .iter()
+        .map(|token| (token.range.start, token.range.end));
+    for (start, next) in ranges.chain([(text.len(), text.len())]) {
+        let gap = text.get(end..start).unwrap_or_default();
+        if !gap.bytes().all(|byte| b" \t\r\n".contains(&byte)) {
+            return Err("it has a space character that JSON does not allow".into());
+        }
+        end = next;
+    }
+    match parsed.value.map(|value| plain_value(text, &value)) {
+        Some(Ok(Value::Object(object))) => Ok(object),
+        Some(Err(why)) => Err(why),
+        _ => Err("it holds no object".into()),
+    }
 }
 
-pub(crate) fn wrong_path(_folder: &str, _value: &str) -> Option<&'static str> {
+fn plain_value(text: &str, value: &ast::Value<'_>) -> Result<Value, String> {
+    match value {
+        ast::Value::Object(object) => {
+            let mut found = Object::new();
+            for item in &object.properties {
+                let name = match &item.name {
+                    ast::ObjectPropName::String(name) => plain_part(text, name)?,
+                    ast::ObjectPropName::Word(name) => plain_part(text, name)?,
+                };
+                let name = name.as_str().ok_or("a name is not text")?.to_owned();
+                let inner = plain_value(text, &item.value)?;
+                if found.insert(name.clone(), inner).is_some() {
+                    return Err(format!("the name {name} stands two times in one object"));
+                }
+            }
+            Ok(Value::Object(found))
+        }
+        ast::Value::Array(array) => array
+            .elements
+            .iter()
+            .map(|item| plain_value(text, item))
+            .collect::<Result<_, _>>()
+            .map(Value::Array),
+        single => plain_part(text, single),
+    }
+}
+
+fn plain_part(text: &str, part: &impl Ranged) -> Result<Value, String> {
+    let range = part.range();
+    let part = text.get(range.start..range.end).unwrap_or_default();
+    serde_json::from_str(part).map_err(|why| format!("{part}: {why}"))
+}
+
+pub(crate) fn wrong_path(folder: &str, value: &str) -> Option<&'static str> {
+    if value.contains('\\') {
+        return Some("holds a backslash");
+    }
+    if value.contains("${") {
+        return Some("holds a template");
+    }
+    if value.starts_with('/') {
+        return Some("is absolute");
+    }
+    if value
+        .split('/')
+        .next()
+        .is_some_and(|first| first.contains(':'))
+    {
+        return Some("is a URL or names a drive");
+    }
+    if folder.split('/').any(is_git) {
+        return Some("starts in .git");
+    }
+    let mut depth = folder.split('/').filter(|part| !part.is_empty()).count();
+    let mut has_name = false;
+    for part in value.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if has_name => return Some("has .. after a name"),
+            ".." => match depth.checked_sub(1) {
+                Some(up) => depth = up,
+                None => return Some("leaves the project"),
+            },
+            name => {
+                has_name = true;
+                if is_git(name) || name.starts_with('.') && name.contains(['*', '?']) {
+                    return Some("can enter .git");
+                }
+            }
+        }
+    }
     None
 }
 
