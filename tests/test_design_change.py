@@ -499,7 +499,7 @@ def test_plans_are_read_only_for_a_new_part(
     kept = design_change.changed_plans
     reads: list[set[str]] = []
 
-    def counted(root: Path, point: str, names: set[str]) -> list[str]:
+    def counted(root: Path, point: str, names: set[str]) -> dict[str, str]:
         reads.append(names)
         return kept(root, point, names)
 

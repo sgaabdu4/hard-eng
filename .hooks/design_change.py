@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 
 from change_size import judged_plans, unedited_plans
@@ -10,10 +10,15 @@ from decision_lines import AGREED, has_real_day, owner_quotes, scan_decisions
 from gate_config import changed_files
 from generated_marks import generated_sources
 from plan_controls import control_entries, new_part
-from plan_parent import may_ride_along
+from plan_parent import may_ride_along, status_problem, step_parent
 from plan_texts import batch_git_texts
+from plans import (
+    NOT_APPLICABLE_WITH_REASON,
+    _parse_sections,
+    default_branch_point,
+    plan_status,
+)
 from plans import _is_test as is_test_path
-from plans import _parse_sections, default_branch_point, plan_status
 from project_files import UNOWNED
 from ui_library import component_files, library_entry, parts_by_language
 
@@ -135,11 +140,15 @@ def added_parts(
     return [(name, part) for name, part in added if name not in skipped]
 
 
-def changed_plans(root: Path, point: str, names: set[str]) -> list[str]:
-    """The text of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
+def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
+    """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship, with no fenced code block. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count. A plan fault that stops the plan check gives none here."""
+    try:
+        judged = judged_plans(root, point, names)[2]
+    except ValueError:
+        return {}
     texts = {
         name: path.read_text(errors="replace")
-        for path in judged_plans(root, point, names)[2]
+        for path in judged
         if (name := path.relative_to(root).as_posix()) in names
     }
     riding = {
@@ -150,7 +159,30 @@ def changed_plans(root: Path, point: str, names: set[str]) -> list[str]:
     skipped = unedited_plans(root, point, set(texts))
     if len(riding) < len(texts):
         skipped |= riding
-    return [FENCED.sub("", texts[name]) for name in sorted(texts.keys() - skipped)]
+    return {name: FENCED.sub("", texts[name]) for name in texts.keys() - skipped}
+
+
+def landed_parents(root: Path, point: str, steps: Iterable[str]) -> list[str]:
+    """The text at `point` of the parent plan of each of these plans: a yes that landed there was judged and proved, so it stays when the branch edits the parent. A parent that was no Ready or Complete plan, or whose section was `N/A`, gives none, and so does a faulty Parent line, which the plan check refuses."""
+    parents: set[str] = set()
+    for step in steps:
+        try:
+            if parent := step_parent(root, root / step):
+                parents.add(parent.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    found: list[str] = []
+    specs = [f"{point}:{name}" for name in sorted(parents)]
+    for spec, text in batch_git_texts(root, specs).items():
+        try:
+            status_problem(spec, plan_status(text) or "", "Complete")
+        except ValueError:
+            continue
+        sections, _ = _parse_sections(text, allow_placeholders=True)
+        section = sections.get("ux_reference", "").strip()
+        if not NOT_APPLICABLE_WITH_REASON.match(section):
+            found.append(text)
+    return found
 
 
 def asked_names(texts: list[str], question: Callable[[list[str]], str]) -> set[str]:
@@ -189,8 +221,9 @@ def with_step(found: list[str], step: str) -> list[str]:
     return [*found, step] if found else []
 
 
-def part_problems(plans: list[str], added: list[tuple[str, str]]) -> list[str]:
-    agreed, entered = asked_names(plans, part_question), new_entry_files(plans)
+def part_problems(
+    agreed: set[str], entered: set[str], added: list[tuple[str, str]]
+) -> list[str]:
     unasked: list[str] = []
     unlisted: list[str] = []
     for name, part in added:
@@ -201,8 +234,7 @@ def part_problems(plans: list[str], added: list[tuple[str, str]]) -> list[str]:
     return [*with_step(unasked, YES_STEP), *with_step(unlisted, ENTRY_STEP)]
 
 
-def folder_problems(plans: list[str], added: list[str]) -> list[str]:
-    agreed = asked_names(plans, folder_question)
+def folder_problems(agreed: set[str], added: list[str]) -> list[str]:
     found = [
         f"{SETTINGS}: ui_library adds {entry} with no yes."
         for entry in added
@@ -227,4 +259,14 @@ def design_problems(
     if not parts and not folders:
         return []
     plans = changed_plans(root, point, names)
-    return [*folder_problems(plans, folders), *part_problems(plans, parts)]
+    texts = list(plans.values())
+    folders_agreed = asked_names(texts, folder_question)
+    parts_agreed = asked_names(texts, part_question)
+    if set(folders) - folders_agreed or {name for _, name in parts} - parts_agreed:
+        landed = landed_parents(root, point, plans)
+        folders_agreed |= asked_names(landed, folder_question)
+        parts_agreed |= asked_names(landed, part_question)
+    return [
+        *folder_problems(folders_agreed, folders),
+        *part_problems(parts_agreed, new_entry_files(texts), parts),
+    ]
