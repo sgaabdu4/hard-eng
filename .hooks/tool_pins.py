@@ -288,7 +288,9 @@ def bump_pins(root: Path) -> tuple[list[str], list[str]]:
 
 def tool_pins_command(root: Path) -> int:
     """The daily check; an installed project owns its workflow files, so only Hard Eng itself reads action pins."""
-    from action_pins import action_pins
+    actions: list[Pin] = []
+    if not (root / SOURCE_FILE).exists():
+        from action_pins import action_pins
 
-    actions = [] if (root / SOURCE_FILE).exists() else action_pins(root)
+        actions = action_pins(root)
     return pin_check(fetch_json, datetime.now(UTC), TOOL_HOLDS, actions)
