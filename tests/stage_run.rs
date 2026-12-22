@@ -552,6 +552,49 @@ fn the_git_of_these_tests_does_not_read_the_home_settings_of_the_machine()
     Ok(())
 }
 
+#[test]
+fn a_commit_that_the_sealed_git_writes_with_no_identity_logs_the_sealed_identity()
+-> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("stage-run-sealed-identity")?;
+    assert!(
+        sealed::own_git(&dir)
+            .args(["init", "-q"])
+            .status()?
+            .success()
+    );
+    let mut child = sealed::own_git(&dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("no input")?
+        .write_all(b"commit refs/heads/one\ncommitter f <f@example.invalid> 1 +0000\ndata 0\n\n")?;
+    assert!(child.wait()?.success());
+    let log = std::fs::read_to_string(dir.join(".git/logs/refs/heads/one"))?;
+    assert!(
+        log.contains(" Sealed Tester <sealed@example.invalid> "),
+        "the reflog does not name the sealed identity"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_git_alias_of_the_sealed_git_sees_the_sealed_time_zone() -> Result<(), Box<dyn Error>> {
+    let dir = scratch::scratch("stage-run-sealed-zone")?;
+    let out = sealed::own_git(&dir)
+        .args(["-c", "alias.zone=!printf %s \"$TZ\"", "zone"])
+        .output()?;
+    assert!(
+        out.status.success() && out.stdout == b"UTC0",
+        "{}{}",
+        out.stdout.escape_ascii(),
+        out.stderr.escape_ascii()
+    );
+    Ok(())
+}
+
 fn commit(root: &Path, files: &[(&str, &str)], message: &str) -> Result<String, Box<dyn Error>> {
     for (path, text) in files {
         let file = root.join(path);
