@@ -1,6 +1,9 @@
 """HE-UI-SOURCE (#1718): one closed `Decision:` line records a person's yes for a new library part or library folder."""
 
+import hashlib
+import json
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -8,6 +11,7 @@ import plans
 import pytest
 from conftest import commit, git, plan_document, plan_stage
 from test_design_change import (
+    ASKED,
     BUTTON,
     CARD,
     ENTRY,
@@ -388,6 +392,184 @@ def test_an_old_yes_in_a_plan_that_no_person_edited_gives_nothing(
         (root / "features/linked").mkdir()
         (root / "features/linked/PLAN.md").symlink_to("../../notes/old.md")
     assert findings(root) == [NO_YES_YET[1]]
+
+
+PARENT, STEP = "features/billing/PLAN.md", "features/billing/spinner/PLAN.md"
+STEP_ROW = "tests/test_spinner.py::test_spinner"
+
+
+def document(
+    line: str = "",
+    status: str = "Ready",
+    *,
+    parent: str = "",
+    entry: str = ENTRY,
+    tick: str = " ",
+    section: str = REAL_UX,
+) -> str:
+    """A plan with every section, one row that names the test of the step, and this line in its `ux_reference` section."""
+    old = "Controls: None — the fixture changes only wording.\n"
+    named = f"Parent: {parent}\n" if parent else ""
+    return (
+        NO_SECTION.replace("Status: Complete\n", f"Status: {status}\n{named}")
+        .replace("[x] Observe the configured command exit", f"[{tick}] Show it")
+        .replace("N/A — fixture plan has no product test.", f"`{STEP_ROW}`")
+        .replace(
+            "N/A — fixture commands have no visual interface.",
+            f"{section.replace(old, entry + chr(10))}\n{line}",
+        )
+    )
+
+
+def step_branch(
+    tmp_path: Path, landed: str, plans_now: dict[str, str | None], grand: str = ""
+) -> Path:
+    """A branch that adds the spinner in a step plan; the text `landed` of the parent plan is on the base."""
+    held = {
+        ".gitignore": ".hard-eng/\n",
+        "design/spinner.png": "picture",
+        "tests/test_spinner.py": "def test_spinner():\n    pass\n",
+        PARENT: landed,
+        **({"PLAN.md": grand} if grand else {}),
+    }
+    root = project(tmp_path, dict(held))
+    write(root, {SPINNER: part("PromoSpinner"), **plans_now})
+    return root
+
+
+def step(line: str = "", status: str = "Complete", entry: str = ENTRY) -> str:
+    return document(line, status, parent=PARENT, entry=entry, tick="x")
+
+
+def test_a_yes_that_landed_in_the_parent_plan_counts_for_its_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The branch only ticks the row of the parent, so the plan check does not judge the parent; the step plan holds its own entry."""
+    from plan_progress import required_ticks_only
+
+    clear_ci(monkeypatch)
+    now: dict[str, str | None] = {PARENT: document(YES, tick="x"), STEP: step()}
+    root = step_branch(tmp_path, document(YES), now)
+    looks = root / ".git/hard-eng/look"
+    looks.mkdir(parents=True)
+    digest = hashlib.sha256(b"picture").hexdigest()
+    record = {"images": [{"sha256": digest, "read": True}]}
+    (looks / "mockup.json").write_text(json.dumps(record))
+    assert required_ticks_only(root, "main", {PARENT}) == {PARENT}
+    assert plans.validate_plans(root, "main", "Complete") == "Complete"
+    assert block(root) == []
+
+
+NO_SPINNER_YES = [NO_YES_YET[1]]
+NO_VISUAL = "N/A — no visual change."
+OTHER = "features/other/PLAN.md"
+
+
+@pytest.mark.parametrize(
+    ("landed", "now", "expected"),
+    [
+        (document(YES), {STEP: step()}, []),
+        (document(YES), {STEP: step(), PARENT: document()}, []),
+        (document(YES), {STEP: step(status="Draft")}, []),
+        (
+            document(YES),
+            {STEP: step(entry=f"Controls: Pay button — reuses `{BUTTON}`")},
+            [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."],
+        ),
+        (document(YES, "Draft"), {STEP: step()}, NO_SPINNER_YES),
+        (document(YES, section=NO_VISUAL), {STEP: step()}, NO_SPINNER_YES),
+        (document(f"```\n{YES}\n```"), {STEP: step()}, NO_SPINNER_YES),
+        (document(ASKED.format("PromoCard")), {STEP: step()}, NO_SPINNER_YES),
+        (
+            document(),
+            {STEP: step(), PARENT: document(YES, "Draft")},
+            NO_SPINNER_YES,
+        ),
+        (
+            document(YES),
+            {STEP: step(status="Draft"), OTHER: NO_SECTION},
+            NO_SPINNER_YES,
+        ),
+        (
+            document(YES),
+            {STEP: step().replace("Parent: ", f"Parent: {PARENT}\nParent: ")},
+            NO_SPINNER_YES,
+        ),
+        (
+            document(YES),
+            {STEP: step(), PARENT: document().replace("Status: Ready\n", "")},
+            NO_SPINNER_YES,
+        ),
+    ],
+    ids=[
+        "parent-not-touched",
+        "line-removed-by-the-branch",
+        "only-plan-is-a-draft-step",
+        "entry-only-in-the-parent",
+        "parent-was-a-draft",
+        "parent-section-is-not-applicable",
+        "line-in-a-code-block",
+        "line-names-another-part",
+        "line-added-to-a-parent-that-rides-along",
+        "step-rides-along",
+        "two-parent-lines",
+        "parent-lost-its-status",
+    ],
+)
+def test_which_line_of_a_parent_plan_is_a_yes(
+    tmp_path: Path, landed: str, now: dict[str, str | None], expected: list[str]
+) -> None:
+    """The parent is read as it was where the branch started, and gives only the yes."""
+    assert findings(step_branch(tmp_path, landed, now)) == expected
+
+
+def test_the_parent_of_the_parent_gives_no_yes(tmp_path: Path) -> None:
+    landed = document(parent="PLAN.md")
+    root = step_branch(tmp_path, landed, {STEP: step()}, grand=document(YES))
+    assert findings(root) == NO_SPINNER_YES
+
+
+def test_a_folder_yes_that_landed_in_the_parent_plan_counts(tmp_path: Path) -> None:
+    root = step_branch(tmp_path, document(FOLDER.format(KIT)), {STEP: step(YES)})
+    write(root, {"hard-eng.gates.json": gates([*LIBRARY, KIT])})
+    assert findings(root) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "line", "plan_reads", "parent_reads"),
+    [
+        ({SPINNER: None, BUTTON: part("Button", "<b />")}, "", 0, 0),
+        ({}, YES, 1, 0),
+        ({}, "", 1, 1),
+    ],
+    ids=["no-new-part", "yes-in-the-step", "no-yes-in-the-step"],
+)
+def test_the_parent_is_read_only_for_a_new_part_with_no_yes_in_the_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, str | None],
+    line: str,
+    plan_reads: int,
+    parent_reads: int,
+) -> None:
+    import design_change
+
+    root = step_branch(tmp_path, document(YES), {STEP: step(line)})
+    write(root, change)
+    calls: list[str] = []
+    for name in ("changed_plans", "landed_parents"):
+        kept = getattr(design_change, name)
+
+        def counted(
+            *given: object, name: str = name, kept: Callable[..., object] = kept
+        ) -> object:
+            calls.append(name)
+            return kept(*given)
+
+        monkeypatch.setattr(design_change, name, counted)
+    assert findings(root) == []
+    assert calls.count("changed_plans") == plan_reads
+    assert calls.count("landed_parents") == parent_reads
 
 
 def filled(form: str, blanks: dict[str, str]) -> str:
