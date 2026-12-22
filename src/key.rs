@@ -59,6 +59,7 @@ pub(crate) enum Repair {
     Relative,
     Extends,
     Circle,
+    GitFolder,
     Chain,
     Graph,
     Text,
@@ -89,6 +90,7 @@ impl Repair {
             Self::Relative => "Name the settings file by a relative path.",
             Self::Extends => "Set extends to a single path.",
             Self::Circle => "Remove the extends value that makes the circle.",
+            Self::GitFolder => "Move the settings file out of the .git folder.",
             Self::Chain => "Reduce the settings chain to at most 64 files.",
             Self::Graph => "Fix the workspace package names and dependencies.",
             Self::Text => "Save the settings file as UTF-8 text.",
@@ -445,8 +447,7 @@ fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>
             let relative = join(dir, name);
             if fs::symlink_metadata(root.join(&relative)).is_ok() {
                 if name == "tsconfig.json" || name == "jsconfig.json" {
-                    let chain = tsc::chain(root, &relative, ends_in_a_file)?;
-                    wanted.extend(chain.into_iter().map(|(file, _)| file));
+                    tsc::chain(root, &relative, ends_in_a_file)?;
                 }
                 wanted.insert(relative);
             }

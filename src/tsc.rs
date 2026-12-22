@@ -86,15 +86,23 @@ pub(crate) fn chain(
     root: &Path,
     file: &str,
     is_allowed: impl Fn(&Path, &str) -> bool,
-) -> Result<Vec<(String, Layer)>, Unnamed> {
-    let mut layers: Vec<(String, Layer)> = Vec::new();
+) -> Result<Vec<Layer>, Unnamed> {
+    let mut layers = Vec::new();
+    let mut seen = Vec::new();
     let mut next = Some(file.to_owned());
     while let Some(file) = next {
-        if layers.iter().any(|(seen, _)| *seen == file) {
+        if seen.contains(&file) {
             return Err(Repair::Circle.refuse(format!("circular extends at {file}")));
         }
         if layers.len() == CHAIN_LIMIT {
             return Err(Repair::Chain.refuse(format!("{file} extends too many files")));
+        }
+        if file
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case(".git"))
+        {
+            let why = format!("{file} lies in a .git folder, which the key does not read");
+            return Err(Repair::GitFolder.refuse(why));
         }
         if !is_allowed(root, &file) {
             let why = format!("{file} is not a regular project file");
@@ -115,7 +123,8 @@ pub(crate) fn chain(
                 )));
             }
         };
-        layers.push((file, config));
+        seen.push(file);
+        layers.push(config);
     }
     Ok(layers)
 }
@@ -125,7 +134,7 @@ pub fn settings(root: &Path, file: &str) -> Result<String, String> {
         .map_err(|why| format!("{}. {}", why.0, why.1.step()))?;
     let mut effective = serde_json::Map::new();
     let mut options = serde_json::Map::new();
-    for (_, mut layer) in layers.into_iter().rev() {
+    for mut layer in layers.into_iter().rev() {
         effective.remove("references");
         if let Some(flags) = layer.remove("compilerOptions") {
             options.extend(
