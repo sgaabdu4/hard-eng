@@ -1,4 +1,5 @@
 use crate::decision::Found;
+use crate::forms::is_object_id;
 use crate::git::{self, GitError};
 use crate::host::{Artifact, ArtifactRun, Host, Job, Run, RunPull, Step};
 use crate::jobs;
@@ -135,13 +136,6 @@ fn holds(holds: bool, fact: &'static str) -> Result<(), &'static str> {
     if holds { Ok(()) } else { Err(fact) }
 }
 
-fn commit_id(text: &str) -> bool {
-    matches!(text.len(), 40 | 64)
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn records_attempt(name: &str) -> Option<u32> {
     let (_, attempt) = name.strip_prefix("records-")?.rsplit_once('-')?;
     attempt.parse().ok()
@@ -153,7 +147,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
         job: job.map(|spec| spec.name.clone()),
         fact,
     };
-    if !commit_id(head) {
+    if !is_object_id(head) {
         return gathered.gaps.push(gap(None, COMMIT_ID));
     }
     let Ok(runs) = host.runs(ask.repo, head) else {
@@ -432,7 +426,7 @@ fn run_fault(
                 .starts_with(&format!("{}/", ask.repo.to_ascii_lowercase()));
             !text.is_empty()
                 && commit.len() == 40
-                && commit_id(commit)
+                && is_object_id(commit)
                 && commit == sha
                 && (!here || commit == run.head_sha)
         });
@@ -463,7 +457,7 @@ fn run_fault(
         "runs.workflow_runs[].pull_requests[].base.repo.id",
     )?;
     holds(
-        commit_id(&pull.base.sha),
+        is_object_id(&pull.base.sha),
         "runs.workflow_runs[].pull_requests[].base.sha",
     )
 }

@@ -1,3 +1,4 @@
+use crate::forms::is_object_id;
 use crate::host::is_repo_name;
 use crate::jobs::WORKFLOW;
 use crate::record::{Writer, decimal};
@@ -67,11 +68,7 @@ fn in_actions(
             )
         })?;
     let sha = required(get, "GITHUB_SHA")?;
-    if !matches!(sha.len(), 40 | 64)
-        || !sha
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if !is_object_id(&sha) {
         return Err(refuse(
             "GITHUB_SHA",
             &format!("{sha:?} is not a commit id of 40 or 64 lowercase hex digits"),
