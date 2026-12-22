@@ -193,12 +193,11 @@ def held_back(root: Path, tip: str, releases: Releases) -> bool:
 
 def older_alone(root: Path, tip: str, releases: Releases) -> str | None:
     """What `update` says of a held back branch that alone holds commits on an older release, with no second question about the order; None when the base, a checkout or another branch decides, which only a run of `update` tells."""
-    from update_pr import branch_commits, publishing_checkout
+    from update_pr import publishing_checkout
 
     if releases.base is None or publishing_checkout(root) != (None, None):
         return None
-    listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
-    if not held_alone(root, tip, kept_subjects(root, tip, listed)):
+    if not holds_alone(root, tip):
         return None
     return f"No update was prepared. {left_over_note(root, OLDER_RELEASE)}"
 
@@ -251,6 +250,14 @@ def kept_subjects(
         and (subject == REPAIR_SUBJECT or not generated(subject, files))
     ]
     return kept if kept and not landed(root, tip, UPDATE_REF) else []
+
+
+def holds_alone(root: Path, tip: str) -> bool:
+    """`held_alone` for the commits that the update branch of this clone has now."""
+    from update_pr import branch_commits
+
+    listed = branch_commits(root, tip, UPDATE_REF, "--cherry-mark")
+    return held_alone(root, tip, kept_subjects(root, tip, listed))
 
 
 def held_alone(root: Path, tip: str, kept: list[str]) -> bool:
