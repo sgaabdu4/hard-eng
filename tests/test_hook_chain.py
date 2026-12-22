@@ -366,6 +366,32 @@ def test_a_linked_hook_is_own_when_the_checkout_is_reached_through_a_linked_fold
     assert not hook_chain.is_own(reached, reached / ".hooks/hard-eng.py")
 
 
+def test_a_hook_file_has_one_identity_in_each_spelling_of_its_folder(
+    repository: Path, tmp_path: Path
+) -> None:
+    """The links above a hook are followed; the hook's own link is not, since a caller asks about that link."""
+    alias = tmp_path / "alias"
+    alias.symlink_to(repository.parent, target_is_directory=True)
+    reached = alias / repository.name
+    shims = husky_shims(repository)
+    git(repository, "config", "core.hooksPath", str(repository / ".husky/_"))
+    target, launcher = hook_chain.worktree_hook(reached)
+    assert target == reached / ".husky/post-checkout"
+    assert launcher == hook_launchers.HUSKY_WORKTREE_LAUNCHER
+    (repository / ".husky/post-merge").write_text(PROJECT_HOOK)
+    commit(repository, "A tracked project hook")
+    planned = hook_chain.chain_one_hook(reached, None, "post-merge")
+    assert planned.keys() == {".husky/post-merge", ".husky/post-merge.project"}
+
+    link = shims.with_name("linked")
+    link.symlink_to(shims)
+    spelled = {
+        hook_launchers.hook_identity(path)
+        for path in (link, f"{link}/", reached / ".husky/linked", f"{shims}/../linked")
+    }
+    assert spelled == {str(link.resolve().parent / "linked")}
+
+
 @pytest.mark.parametrize("option", ["--help", "-h"])
 def test_pre_push_help_prints_the_help(tmp_path: Path, option: str) -> None:
     root = tmp_path / "repo"
