@@ -354,24 +354,23 @@ def generated_commits(lines: list[str]) -> list[tuple[str, str, list[str]]]:
 def on_no_other_branch(
     root: Path, commits: list[tuple[str, str]]
 ) -> list[tuple[str, str]]:
-    """The commits that no current remote branch except the update branch holds; unreadable heads keep every commit."""
+    """The commits that no current remote branch except the update branch holds; unreadable heads keep every commit. Before it names one, it fetches the branches that this clone lacks."""
     heads = [
         line.split("\t")
         for line in git_lines(root, "ls-remote", "--heads", "origin") or []
     ]
-    others = [sha for sha, ref in heads if ref != f"refs/heads/{UPDATE_BRANCH}"]
-    listed = git_lines(
-        root,
-        "rev-list",
-        "--ignore-missing",
-        *(sha for sha, _ in commits),
-        "--not",
-        *others,
-    )
+    others = {ref: sha for sha, ref in heads if ref != f"refs/heads/{UPDATE_BRANCH}"}
+    span = [*(sha for sha, _ in commits), "--not", *others.values()]
+    listed = git_lines(root, "rev-list", "--ignore-missing", *span)
+    if listed and git_lines(root, "rev-list", *span) is None:
+        git_lines(root, "fetch", "--quiet", "--no-tags", "origin", *others)
+        listed = git_lines(root, "rev-list", "--ignore-missing", *span)
     return commits if listed is None else [c for c in commits if c[0] in listed]
 
 
 def refusal(commits: list[tuple[str, str]]) -> str:
+    from update_notices import KEEP_STEPS
+
     shown = "; ".join(f"{sha[:7]} {subject}" for sha, subject in commits[:3])
     count = (
         "1 commit that sits"
@@ -380,10 +379,9 @@ def refusal(commits: list[tuple[str, str]]) -> str:
     )
     return (
         f"origin/{UPDATE_BRANCH} holds {count} on no other branch: {shown}. The branch was not "
-        f"replaced, because commits that are not generated update commits sit on it. If "
-        f"another branch holds them, run `git fetch origin` first. If none does, push them to "
-        f"their own branch from the fetched tip, `git push origin origin/{UPDATE_BRANCH}:"
-        f"refs/heads/<name>`, then run `{UPDATE_COMMAND}` again."
+        f"replaced, because commits that are not generated update commits sit on it. Keep "
+        f"them on their own branch {KEEP_STEPS.format(name='<name>')} Then run "
+        f"`{UPDATE_COMMAND}` again."
     )
 
 

@@ -201,7 +201,7 @@ def test_update_pr_no_merge_from_a_detached_base_checkout_names_the_project_comm
     printed = capsys.readouterr().out
     shown = "; ".join(f"{line[:7]}{line[line.index(' ') :]}" for line in named)
     assert f"2 commits that sit on no other branch: {shown}." in printed
-    assert f"git push origin origin/{BRANCH}:refs/heads/<name>" in printed
+    assert f"`git branch <name> origin/{BRANCH}`" in printed
     assert remote_branch(remote) == pushed
     assert gh.calls == []
 
