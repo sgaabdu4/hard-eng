@@ -99,3 +99,8 @@
 - Ten of the 100 removals of the last repair of `src/blocked.rs` are caught by no test. None of them can change a result, because the form fault already gives the same word or, in a build, the typed list can always be read.
 - The review decision counts a finding with a line in a file of `RoundLines::unknown` as base, because no code gives it that list yet.
 - `git::merge_base` and `git::added_between` check only the form of an id, so an id of a tag or a tree passes; the caller checks that it names a commit, as `round_lines` does.
+- Among equal lines, the compare of the merge base with the newest read head picks which line is the first change: in 102,829 lines of 11 real pairs of read heads, 45 lines of the first change showed as base and 70 base lines showed as first change. No repair line was lost by this.
+- Which one of two equal lines next to each other is the repair is the choice of the compare; the count is right.
+- After a rebase between the first and the newest read head, a repair line among equal lines can show as base, and a line that a repair put back as on the base shows as base. In 5 real pairs with a rebase this happened in no line outside one file with a merge conflict, and in one line of that file. `RoundLines::rebased` tells the rebase.
+- A file that a repair put back completely as on the base has left the change, so a finding with a line in it counts as base.
+- `git::merge_base` reads exit 1 with no text as no merge base and does not look at the error text, because Git also writes a hint about the graft file there; a lost or damaged commit ends with another exit code.
