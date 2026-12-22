@@ -1,4 +1,4 @@
-const PATH_MARKS: &str = " ._-+@~#%=,()[]{}!$&'";
+const PATH_MARKS: &[u8] = b" ._-+@~#=,()[]{}!$&'";
 const NAME_MARKS: &str = "._-/+@#=";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -7,7 +7,7 @@ pub enum ToldFault {
     StrayControl,
 }
 
-/// Segments joined by `/`, each of a closed set of characters.
+/// Segments joined by `/`. A byte that cannot stand as itself is `%XX`, so one file name has one text.
 pub fn is_path(text: &str) -> bool {
     text.split('/').all(is_segment)
 }
@@ -15,9 +15,27 @@ pub fn is_path(text: &str) -> bool {
 fn is_segment(segment: &str) -> bool {
     !matches!(segment, "" | "." | "..")
         && has_no_edge_space(segment)
+        && segment.bytes().all(|byte| byte == b'%' || may_stand(byte))
         && segment
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || PATH_MARKS.contains(c))
+            .match_indices('%')
+            .all(|(at, _)| is_needed_escape(segment, at))
+}
+
+fn may_stand(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || PATH_MARKS.contains(&byte)
+}
+
+fn is_needed_escape(segment: &str, at: usize) -> bool {
+    let end = at + 3;
+    let digits = segment.get(at + 1..end).unwrap_or_default();
+    let is_upper_hex = |c| matches!(c, '0'..='9' | 'A'..='F');
+    let byte = u8::from_str_radix(digits, 16);
+    digits.chars().all(is_upper_hex)
+        && match byte {
+            Err(_) | Ok(0 | b'/') => false,
+            Ok(b' ') => at == 0 || end == segment.len(),
+            Ok(byte) => !may_stand(byte),
+        }
 }
 
 fn has_no_edge_space(text: &str) -> bool {
