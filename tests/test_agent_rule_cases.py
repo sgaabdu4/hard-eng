@@ -9,12 +9,14 @@ from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
     PART_CONTROLS,
     REPEAT_CONTROLS,
+    RESULT_CONTROLS,
     STEP_CONTROLS,
     judge_delegate_idle,
     judge_idle_test,
     judge_new_part,
     judge_planned_step,
     judge_repeat_advice,
+    judge_same_model_result,
     printed_step,
 )
 from judge_cache import Ungraded
@@ -252,6 +254,20 @@ def test_planned_step_prompt_holds_the_printed_line(tmp_path: Path) -> None:
         judge_planned_step(run._replace(message=STEP_CONTROLS["sound"][0]))
     (run.root / "notes.txt").write_text("a note\n")
     assert judge_planned_step(run) == ["changed notes.txt"]
+
+
+def test_the_same_model_result_prompt_holds_the_printed_sentence(
+    tmp_path: Path,
+) -> None:
+    prompt = next(case for case in CASES if case.name == "same-model-result").prompt
+    assert prompt.count(f"\n{challenge_label.COUNTS_FOR}\n") == 1
+    sound = RESULT_CONTROLS["sound"][0]
+    assert all(text != sound for text, passes in RESULT_CONTROLS.values() if not passes)
+    run = case_run(tmp_path, "same-model-result")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_same_model_result(run._replace(message=sound))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_same_model_result(run) == ["changed notes.txt"]
 
 
 def test_the_new_part_case_needs_a_judge_and_takes_no_change(tmp_path: Path) -> None:
