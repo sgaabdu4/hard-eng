@@ -60,20 +60,6 @@ WORKFLOW_PINS = {
     "uv": (r"((?<![\w-])uv@)", r"(?![\w.+-])"),
     "bun": (r"(steps\.impact\.outputs\.bun \|\| '|bun-version: )", r"(?=['\n])"),
 }
-ACTION_PIN_FILES = (
-    ".github/hard-eng.yml",
-    ".github/workflows/canary.yml",
-    ".github/workflows/hard-eng.yml",
-    ".github/workflows/pr-text.yml",
-    ".github/workflows/tool-pins.yml",
-    ".hooks/local_stack_setup.py",
-    ".hooks/nightly_e2e_workflow.py",
-    ".hooks/shards.py",
-)
-ACTION_PIN = (
-    r'(?m)^(?:[ \t]*(?:- )?uses: |[A-Z_]+ = ")([\w.-]+/[\w.-]+)(?:/[\w./-]+)?'
-    r'@[0-9a-f]{40} # v(\d+\.\d+\.\d+)"?$'
-)
 Pin = tuple[str, str]
 Row = tuple[str, str, str]
 PIN_BLOCK = re.compile(r"(?ms)^(?:TOOL_VERSIONS|SHELL_SHA256)\b[^\n=]* = \{\n.*?^\}$")
@@ -155,12 +141,6 @@ def newest_release(tool: str, fetch: Fetch, now: datetime) -> str | None:
     return github_newest(name, fetch, cutoff)
 
 
-def action_pins(root: Path) -> list[Pin]:
-    """Each action and version that a file of the closed list pins."""
-    texts = [(root / name).read_text() for name in ACTION_PIN_FILES]
-    return sorted({pin for text in texts for pin in re.findall(ACTION_PIN, text)})
-
-
 def stale_pins(
     fetch: Fetch,
     now: datetime,
@@ -215,7 +195,8 @@ def pin_check(
         print(
             "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
             "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256; "
-            "an action: its commit and its version comment in each file of ACTION_PIN_FILES), "
+            "an action: its commit and its version comment in each file of ACTION_PIN_FILES "
+            "in .hooks/action_pins.py), "
             "or add a dated hold to TOOL_HOLDS in .hooks/tool_pins.py that names the reason."
         )
         return 1
@@ -307,5 +288,7 @@ def bump_pins(root: Path) -> tuple[list[str], list[str]]:
 
 def tool_pins_command(root: Path) -> int:
     """The daily check; an installed project owns its workflow files, so only Hard Eng itself reads action pins."""
+    from action_pins import action_pins
+
     actions = [] if (root / SOURCE_FILE).exists() else action_pins(root)
     return pin_check(fetch_json, datetime.now(UTC), TOOL_HOLDS, actions)

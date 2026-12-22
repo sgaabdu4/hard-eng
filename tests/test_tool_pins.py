@@ -30,6 +30,8 @@ from tool_setup import (
     TOOL_VERSIONS,
 )
 
+from action_pins import ACTION_PIN_FILES, action_pins
+
 type Flags = dict[str, bool]
 type Releases = dict[str, tuple[float, Flags]]
 
@@ -351,7 +353,7 @@ def uses(name: str = "owner/tool", version: str = CURRENT) -> str:
 
 def pin_files(root: Path, workflow: str, module: str = "") -> Path:
     """Each file of the closed list, empty but for the first workflow and the first module."""
-    texts = dict.fromkeys(tool_pins.ACTION_PIN_FILES, "")
+    texts = dict.fromkeys(ACTION_PIN_FILES, "")
     texts[next(name for name in texts if name.endswith(".yml"))] = workflow
     texts[next(name for name in texts if name.endswith(".py"))] = module
     for name, text in texts.items():
@@ -461,7 +463,7 @@ def test_an_action_pin_gets_the_result_of_the_table(
     hold: str | None,
     expected: list[tuple[str, str, str]],
 ) -> None:
-    pins = tool_pins.action_pins(pin_files(tmp_path, workflow, module))
+    pins = action_pins(pin_files(tmp_path, workflow, module))
     holds = [action_hold(hold)] if hold else []
     fetch = action_replies(ages)
     assert tool_pins.stale_pins(fetch, NOW, holds, pins) == (expected, [])
@@ -471,11 +473,12 @@ def test_an_action_pin_gets_the_result_of_the_table(
 def test_an_action_pin_prints_the_words_of_a_tool_pin(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pins = tool_pins.action_pins(pin_files(tmp_path, uses()))
+    pins = action_pins(pin_files(tmp_path, uses()))
     advice = (
         "Move each pin in TOOL_VERSIONS in .hooks/tool_setup.py in a PR whose tests pass "
         "(the headless shell: SHELL_VERSION with each platform's SHELL_SHA256; "
-        "an action: its commit and its version comment in each file of ACTION_PIN_FILES), "
+        "an action: its commit and its version comment in each file of ACTION_PIN_FILES "
+        "in .hooks/action_pins.py), "
         "or add a dated hold to TOOL_HOLDS in .hooks/tool_pins.py that names the reason.\n"
     )
     count = (
@@ -505,18 +508,16 @@ def test_the_closed_list_names_each_file_that_holds_an_action_pin() -> None:
         for path in SOURCE.glob(pattern)
     }
     pinned = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
-    assert {name for name in text if pinned.search(text[name])} == set(
-        tool_pins.ACTION_PIN_FILES
-    )
+    assert {name for name in text if pinned.search(text[name])} == set(ACTION_PIN_FILES)
     named = {
         (match[1], match[2])
-        for name in tool_pins.ACTION_PIN_FILES
+        for name in ACTION_PIN_FILES
         for match in re.finditer(
             r"([\w.-]+/[\w.-]+)[\w./-]*@[0-9a-f]{40}(?: # v([\d.]+))?", text[name]
         )
     }
-    assert set(tool_pins.action_pins(SOURCE)) == named
-    for name in tool_pins.ACTION_PIN_FILES:
+    assert set(action_pins(SOURCE)) == named
+    for name in ACTION_PIN_FILES:
         for line in re.findall(r"(?m)^ *(?:- )?uses: .*$", text[name]):
             assert pinned.search(line) or re.search(r"uses: \{\w+\}$", line), line
 
@@ -529,7 +530,7 @@ def test_the_daily_job_checks_out_each_file_of_the_closed_list() -> None:
         for step in steps
         if "sparse-checkout" in step.get("with", {})
     )
-    for name in (*tool_pins.ACTION_PIN_FILES, tool_pins.PIN_TABLE):
+    for name in (*ACTION_PIN_FILES, tool_pins.PIN_TABLE):
         assert name.partition("/")[0] in folders
 
 
