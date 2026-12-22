@@ -1969,13 +1969,19 @@ fn a_lost_round_never_moves_a_decline_to_another_point() -> Result<(), Box<dyn E
 
 #[test]
 fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>> {
-    let good = serde_json::to_string(&recorded(&[read(&[must("a.rs", 3, "c")])])?)?;
+    let good = serde_json::to_string(&recorded(&[
+        read(&[must("a.rs", 3, "c")]),
+        decline(1, "why"),
+    ])?)?;
     let held = r#"{"number":1,"finding":{"point":null,"place":{"file":"a.rs","line":3},"other_places":[],"kind":"must_fix","claim":"c","trigger":"t","remedy":"r"}}"#;
     let entry = format!(r#"{{"type":"read","findings":[{held}]}}"#);
     let entry_list = format!(r#"["read",[{held}]]"#);
     let held_list = held
         .replace(r#"{"number":1,"finding":"#, "[1,")
         .replace(r#""remedy":"r"}}"#, r#""remedy":"r"}]"#);
+    let finding = held
+        .replace(r#"{"number":1,"finding":"#, "")
+        .replace("}}", "}");
     let claim_fault = text_fault("claim");
     for (row, from, to, fault) in [
         (
@@ -1988,6 +1994,18 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             "a numbered finding as a list",
             held,
             held_list.as_str(),
+            SHAPE_FAULT,
+        ),
+        (
+            "the finding of a number as a list",
+            finding.as_str(),
+            r#"[null,{"file":"a.rs","line":3},[],"must_fix","c","t","r"]"#,
+            SHAPE_FAULT,
+        ),
+        (
+            "a decline as a list",
+            r#"{"point":1,"reason":"why"}"#,
+            r#"[1,"why"]"#,
             SHAPE_FAULT,
         ),
         (
