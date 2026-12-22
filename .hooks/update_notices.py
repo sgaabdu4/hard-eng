@@ -15,6 +15,7 @@ from update_runner import (
     installed_revision,
     last_result,
     revision_at,
+    update_base,
     update_running,
 )
 
@@ -32,6 +33,83 @@ OTHER_CODE = (
     "of this project, which installs the hook as a file: `{setup}`. Then run "
     f"`{UPDATE_COMMAND}` again."
 )
+
+
+# The records of an update's base with a test that follows the new words; each other state, as a repair, prints the older words.
+FIX_STATES = ("no record", "a mark", "a share", "no share", "a waiting record")
+
+
+def fix_steps(root: Path, repair: bool | None = None) -> str:
+    """What to do about a failed check of the update branch."""
+    from debt_rules import base_fix, base_owes
+    from gate_config import BASE_FIRST
+
+    base = update_base(root)
+    tip = f"origin/{base}"
+    if repair is None:
+        release = revision_at(root, UPDATE_REF)
+        repair = release is not None and release == revision_at(root, tip)
+    held = "" if repair else base_owes(root, tip)[0]
+    if held not in FIX_STATES:
+        return older_fix_steps(root, base)
+    again = f"After it merges, run `{UPDATE_COMMAND}` again."
+    if held == "a mark":
+        return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
+    if held == "no record":
+        return first_record_steps(f"{base}, in a separate pull request", base, again)
+    where, unavailable = update_place(root)
+    return unavailable or counted_fix_steps(base, where, base_fix(root, tip))
+
+
+def counted_fix_steps(base: str, where: str, place: str) -> str:
+    from gate_config import DEBT_FILE
+
+    return (
+        f"Fix its checks on branch {UPDATE_BRANCH} only with clean non-schema `environments/*.json` fixes for "
+        f"HE-ENV-CONFIG and their plan, which stay uncounted in {DEBT_FILE}: commit them {where}, "
+        f"then run `{UPDATE_COMMAND}` from that worktree to push them. Fix other checks on {base} first, "
+        f"{place}. After it merges, run `{UPDATE_COMMAND}` again."
+    )
+
+
+def first_record_steps(place: str, base: str, again: str) -> str:
+    from gate_config import BASE_FIRST, DEBT_FILE
+
+    return (
+        f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
+        f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
+        f"be committed on {UPDATE_BRANCH}): fix other checks on {place}. {BASE_FIRST} {again}"
+    )
+
+
+def update_place(root: Path) -> tuple[str, str | None]:
+    """Where the update branch takes a commit, else why its worktree cannot."""
+    from update_pr import publishing_checkout
+
+    existing, unavailable = publishing_checkout(root)
+    if existing is not None:
+        return f"in {existing}", unavailable
+    return own_worktree(root), unavailable
+
+
+def own_worktree(root: Path) -> str:
+    folder = root.parent / f"{root.name}-hard-eng-update"
+    return f"in its own worktree (`git worktree add {folder} {UPDATE_BRANCH}`)"
+
+
+def older_fix_steps(root: Path, base: str) -> str:
+    from gate_config import DEBT_FILE
+    from update_pr import git_lines
+
+    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
+        return first_record_steps(base, base, f"Then run `{UPDATE_COMMAND}` again.")
+    where, unavailable = update_place(root)
+    return unavailable or (
+        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
+        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
+        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
+        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
+    )
 
 
 def other_code_note(root: Path, hook: Path | None) -> str:

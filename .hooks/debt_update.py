@@ -16,6 +16,7 @@ from debt import (
     growth,
     load_record,
 )
+from debt_rules import UPDATES, fix_place, join_commit, judged_state, settled
 from gate_config import (
     DEBT_FILE,
     SOURCE_FILE,
@@ -25,7 +26,9 @@ from gate_config import (
 )
 from project_files import git_file
 
-RECORD_AGAIN = f"run {ADOPT[:-1]} --update` on this branch and commit {DEBT_FILE}, then run `python3 .hooks/hard-eng.py update-pr` to push it"
+UPDATE_ADOPT = f"{ADOPT[:-1]} --update`"
+KEEPS_SCHEDULES = "an update keeps each schedule and starts one for the lines it adds"
+RECORD_AGAIN = f"run {UPDATE_ADOPT} on this branch and commit {DEBT_FILE}, then run `python3 .hooks/hard-eng.py update-pr` to push it"
 
 
 def updated_debt(root: Path, changes: dict[str, str]) -> None:
@@ -385,54 +388,37 @@ def _join_diff(
     return extra, missing
 
 
-def landed_on(root: Path) -> str:
-    """The shipping base, when CI judges a push to it, so the judged change is there already; else empty."""
-    from debt_change import _is_push_ci, committed_base
-    from ship_record import ci_target_branch
-
-    pushed = ci_target_branch() if _is_push_ci() else ""
-    return pushed if pushed == committed_base(root, "HEAD") else ""
-
-
-def base_fix(root: Path, base: str, branch: str = "the base branch") -> str:
-    """The place of a fix on the shipping base, and what its pull request owes there: a base with a record that its own pull requests count against asks each of them for its share and for `adopt`."""
-    from debt_change import own_record
-
-    place = f"in a separate pull request into {branch}"
-    record = own_record(root, base)
-    if record is None:
-        return place
-    allowed = Record({}, {}, record.counted()).allowed()
-    cut = 0 if record.pending else max(0, record.lines() - allowed)
-    share = f"fix {cut} of the findings that {DEBT_FILE} records, then " if cut else ""
-    return (
-        f"{place}. In that pull request, also {share}run {ADOPT} and commit its changes"
-    )
+# Each text has a closed list of the states with a test that follows its new words; each other state prints the older words.
+RECORDS = ("no record", "a share", "no share", "a waiting record")
+JOINED = ("no record", "a share", "a mark")
+REFUSED_STATES = tuple(f"{change}, {held}" for change in UPDATES for held in RECORDS)
+LACKS_STATES = (
+    *(f"{change}, {held}" for change in ("join", "open join") for held in JOINED),
+    "landed join, a share",
+)
+NEVER_STATES = (
+    *REFUSED_STATES,
+    *LACKS_STATES,
+    "direct join, no record",
+    "direct join, a share",
+)
+FIXED_STATES = ("join, a share",)
+AGAIN_STATES = ("update request, no record", "update request, a share")
 
 
-def join_commit(root: Path) -> str:
-    """The steps that put a change into the merge commit of a join: with a commit of its own, a join counts as an ordinary pull request."""
-    from debt_change import _merge_head
-
-    if _merge_head(root):
-        return "`git add` each changed file and run `git commit --no-edit`"
-    return "`git add` each changed file, run `git commit --amend --no-edit`, then `git push --force-with-lease origin HEAD`"
-
-
-def fix_place(root: Path, base: str, join: bool) -> str:
-    """The place that takes a fix, with each step until the debt rule passes there."""
-    from debt_change import committed_base, direct_join
-    from forge import release_branch
-    from ship_record import ci_target_branch
-
-    if branch := landed_on(root):
-        return base_fix(root, "HEAD", branch)
-    if not join:
-        return f"{base_fix(root, base)}. After it merges, run `python3 .hooks/hard-eng.py update-pr` again"
-    if direct_join(root, base):
-        target = ci_target_branch() or committed_base(root, base)
-        return f"on a new branch: run `git fetch origin`, `git switch -c <name> origin/{target}` and `git merge --no-ff --no-commit origin/{release_branch(root)}`. Fix the files there, run {ADOPT}, `git add` each changed file and run `git commit --no-edit`. Then open a pull request from that branch into {target} in place of this one"
-    return f"in the merge commit on the branch that this check ran on: after the fix, run {ADOPT}, {join_commit(root)}"
+def changed_record(
+    root: Path,
+    base: str,
+    fault: str,
+    hop: str | None = None,
+    on: str = " on this branch",
+) -> list[str]:
+    """The `fault` of a changed record, if any, and its step: only a pull request of the update branch goes out with `update-pr`."""
+    if not fault:
+        return []
+    state = "" if hop else judged_state(root, base, False)
+    step = RECORD_AGAIN if state in AGAIN_STATES else f"run {UPDATE_ADOPT}{on}"
+    return [f"HE-DEBT-SHRINK-ONLY: {fault}; {step}"]
 
 
 def _derive_for_judge(
@@ -441,25 +427,33 @@ def _derive_for_judge(
     run: tuple[list[Group], list[Group]],
     found: tuple[set[str], dict[str, str]],
     held: Record | None,
+    recorded: Record,
     with_rules: bool,
 ) -> tuple[Record, list[str]]:
-    """Derive a record for CI update/join rescanning with a single whole-project rule scan and all unrecordable problems."""
+    """Derive a record for CI update/join rescanning with a single whole-project rule scan and all unrecordable problems; `recorded` is what the base or the join holds now."""
     from debt import derived
 
     fresh, refused, left_out, rule_counts, notes = derived(
         root, base, run, found, held, None, with_rules
     )
     counts = Counter(left_out) + rule_counts
-    unrecorded = bool(refused or counts)
-    place = fix_place(root, base, held is None) if unrecorded else ""
+    state = place = ""
+    if refused or counts:
+        state = judged_state(root, base, held is None)
+        if _join_diff(recorded, fresh, run[1], not with_rules)[0]:
+            state = settled(state)
+        place = fix_place(root, base, state) if state in NEVER_STATES else ""
+    never = f"; fix the reported project files {place}"
     problems = (
         [
-            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this Hard Eng release, and {DEBT_FILE} cannot record its failure; fix the reported project files {place}"
+            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this Hard Eng release, and {DEBT_FILE} cannot record its failure{never}"
+            if state in REFUSED_STATES
+            else f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on this branch"
             for key in refused
         ]
         + notes
         + [
-            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files {place}"
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record{never if place else '; fix them on this branch'}"
             for key, count in sorted(counts.items())
             if count
         ]
@@ -498,16 +492,23 @@ def _judge_join_or_merged(
         and join_base(root, base, own_record(root, base)) is not None
     ):
         require_shrink(root, base)
-        fresh, problems = _derive_for_judge(root, base, run, found, None, not only)
+        fresh, problems = _derive_for_judge(
+            root, base, run, found, None, current, not only
+        )
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
+            state = judged_state(root, base, True)
+            state = settled(state) if extra else state
+            step = "fix them on this branch"
+            if state in LACKS_STATES:
+                step = f"do not edit that file, fix the reported project files {fix_place(root, base, state)}"
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files {fix_place(root, base, True)}"
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; {step}"
             )
         elif extra and not direct_join(root, base):
-            step = f"run {ADOPT}, {join_commit(root)}"
-            if branch := landed_on(root):
-                step = f"drop them {base_fix(root, 'HEAD', branch)}"
+            step = f"run {ADOPT}"
+            if (state := judged_state(root, base, True)) in FIXED_STATES:
+                step += f", {join_commit(state)}"
             problems.append(
                 f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} holds {extra} recorded line{'s' * (extra != 1)} already fixed on this branch; {step}"
             )
@@ -530,9 +531,8 @@ def _pending_judge_problems(
         start.rules,
         start.schedules,
     ):
-        return [
-            f"HE-DEBT-SHRINK-ONLY: a waiting {DEBT_FILE} keeps the base record as it is; {RECORD_AGAIN}"
-        ]
+        fault = f"a waiting {DEBT_FILE} keeps the base record as it is"
+        return changed_record(root, base, fault, on="")
     from project_files import is_ci_env
     from update_gates import changed_gate_keys
 
@@ -592,7 +592,9 @@ def judge_update(
             }
             held = Record(gates, start.rules, start.schedules)
         only = bool(languages.only)
-        fresh, problems = _derive_for_judge(root, base, run, found, held, not only)
+        fresh, problems = _derive_for_judge(
+            root, base, run, found, held, held, not only
+        )
         mine = gate_keys(language_groups(run[0], languages))
         from update_gates import changed_gate_keys
 
@@ -608,10 +610,9 @@ def judge_update(
         fresh.schedules = added_schedule(fresh, start)
         extra = (flat(current) - flat(fresh)).total()
         missing = (flat(fresh) - flat(current)).total()
+        fault = ""
         if extra or missing:
-            problems.append(
-                f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; {RECORD_AGAIN}"
-            )
+            fault = f"the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds"
         elif not cleared_record(
             actual,
             kind,
@@ -620,9 +621,8 @@ def judge_update(
         ) and not kept_and_started(
             current, fresh, start, None if kind == "env" else hop
         ):
-            problems.append(
-                f"HE-DEBT-SHRINK-ONLY: an update keeps each schedule (`schedules` in hard-eng.debt.json) and starts one for the findings it adds; {RECORD_AGAIN}"
-            )
+            fault = KEEPS_SCHEDULES
+        problems += changed_record(root, base, fault, hop)
         if kind == "env":
             problems += env_update_problems(root, base, current, before, not only)
     if problems:
