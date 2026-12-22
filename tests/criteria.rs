@@ -2103,3 +2103,137 @@ fn a_third_id_of_one_row_is_shared_with_another_row() {
     );
     assert_eq!(reading.rows[1].result, faulty(vec![shared()]));
 }
+
+const MARKER: &str = "Zqx7";
+
+fn marked(form: &str) -> String {
+    form.replace('M', MARKER)
+}
+
+fn shown(text: &str, moment: Moment) -> String {
+    let reading = criteria::judge(text, moment, &facts());
+    let rows = reading.rows();
+    format!("{reading:?} {:?} {rows:?}", reading.faults())
+}
+
+#[test]
+fn an_unknown_key_is_never_shown() {
+    let mut shape = file(vec![row("test", "good")]);
+    change(&mut shape.fields, MARKER, "unknown");
+    change(&mut shape.rows[0].outer, MARKER, "unknown");
+    change(&mut shape.rows[0].proof, MARKER, "unknown");
+    let shown = shown(&shape.text(), Moment::Verify);
+    assert!(!shown.contains(MARKER), "{shown}");
+}
+
+#[test]
+fn a_fault_in_one_header_text_takes_the_whole_header_away() {
+    for name in ["outcome", "scope", "undo"] {
+        let mut shape = file(vec![row("test", "good")]);
+        change(&mut shape.fields, name, "5");
+        let shown = shown(&shape.text(), Moment::Verify);
+        assert!(shown.contains("header: None"), "{name}: {shown}");
+    }
+}
+
+#[test]
+fn a_reading_shows_a_text_of_the_file_only_when_it_passed_a_closed_form() {
+    let forms = [
+        ("M", true, true),
+        ("-M", true, false),
+        ("M:", false, false),
+        (" M", false, false),
+        ("M\0", false, false),
+        ("M\u{200b}", false, false),
+        ("../M", false, false),
+    ];
+    let (mut cases, mut allowed) = (0, 0);
+    for (form, is_path, is_name) in forms {
+        let text = quoted(&marked(form));
+        let list = format!("[{text}]");
+        let object = format!("{{{text}: {text}}}");
+        let mut files = Vec::new();
+        for value in [&text, &list, &object] {
+            for name in ["schema_version", "outcome", "scope", "undo", "criteria"] {
+                let mut shape = file(vec![row("test", "good")]);
+                change(&mut shape.fields, name, value);
+                files.push((shape, false));
+            }
+            for name in ["id", "text", "proof"] {
+                let mut shape = file(vec![row("test", "good"), row("test", "bad")]);
+                change(&mut shape.rows[1].outer, name, value);
+                files.push((shape, false));
+            }
+            for kind in KINDS {
+                let names = proof_fields(kind).iter().map(|(name, _)| *name);
+                for name in names.chain(["kind"]) {
+                    let mut shape = file(vec![row(kind, "bad"), row("test", "good")]);
+                    change(&mut shape.rows[0].proof, name, value);
+                    let checked = match name {
+                        "file" => is_path && *value == text,
+                        "fixes" => is_path && *value == list,
+                        "rule" => is_name && *value == text,
+                        _ => false,
+                    };
+                    files.push((shape, checked));
+                }
+            }
+        }
+        let mut twins = file(vec![row("test", "same"), row("rule", "same")]);
+        for twin in &mut twins.rows {
+            change(&mut twin.outer, "id", &text);
+        }
+        files.push((twins, false));
+        for (shape, checked) in files {
+            for moment in MOMENTS {
+                let shown = shown(&shape.text(), moment);
+                assert_eq!(shown.contains(MARKER), checked, "{form:?} {shown}");
+                cases += 1;
+                allowed += usize::from(checked);
+            }
+        }
+    }
+    assert_eq!((cases, allowed), (1022, 22));
+}
+
+#[test]
+fn a_text_that_is_not_json_is_named_by_its_line_and_column() {
+    for (text, line, column) in [
+        (r#"{"Zqx7": Zqx7}"#, 1, 10),
+        ("{\n  \"outcome\": \"Zqx7\",\n}", 3, 1),
+        ("", 1, 0),
+    ] {
+        let reading = criteria::judge(text, Moment::Verify, &facts());
+        let expected = format!("NotJson {{ line: {line}, column: {column} }}");
+        let shown = format!("{:?}", reading.faults());
+        assert!(shown.contains(&expected), "{shown}");
+        assert!(!shown.contains(MARKER), "{shown}");
+    }
+}
+
+#[test]
+fn a_bad_fact_shows_a_text_only_when_it_passed_a_closed_form() {
+    let shown = |base: &[&str], head: &[&str], rules: &[&str]| {
+        let found = Facts::new(names(base), names(head), names(rules));
+        assert!(found.is_err(), "{base:?} {head:?} {rules:?}");
+        format!("{:?}", found.err())
+    };
+    for form in ["M:", " M", "M\0", "M\u{200b}", "../M"] {
+        let text = marked(form);
+        let tree = ["a.rs", text.as_str()];
+        for found in [
+            shown(&tree, &[], &[]),
+            shown(&[], &tree, &[]),
+            shown(&[], &[], &tree),
+        ] {
+            assert!(!found.contains(MARKER), "{found}");
+        }
+    }
+    let below = marked("M/a.rs");
+    for found in [
+        shown(&[MARKER, &below], &[], &[]),
+        shown(&[], &[MARKER, &below], &[]),
+    ] {
+        assert!(found.contains(MARKER), "{found}");
+    }
+}
