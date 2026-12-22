@@ -2,6 +2,7 @@ mod forced;
 mod impact;
 mod installed;
 pub(crate) use impact::{dart_uris, impact};
+use installed::Lock;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -137,10 +138,10 @@ pub fn pick_with(
     forced: Vec<Cause>,
 ) -> Pick {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
-    let installed = installed::dependencies(head);
+    let lock = installed::lock(head);
     let states = [
-        load(base, &real_root, Side::Base, installed.as_deref()),
-        load(head, &real_root, Side::Head, installed.as_deref()),
+        load(base, &real_root, Side::Base, lock.as_ref()),
+        load(head, &real_root, Side::Head, lock.as_ref()),
     ];
     let mut causes: BTreeSet<Cause> = states
         .iter()
@@ -244,7 +245,7 @@ fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
 
 pub fn packages(root: &Path) -> BTreeSet<String> {
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    load(root, &real_root, Side::Head, Some(&[]))
+    load(root, &real_root, Side::Head, Some(&Lock::default()))
         .packages
         .into_keys()
         .collect()
@@ -255,8 +256,8 @@ pub fn with_dependencies(
     dirs: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, Option<Cause>> {
     let real_root = root.canonicalize().map_err(|_| None)?;
-    let installed = installed::dependencies(root);
-    let state = load(root, &real_root, Side::Head, installed.as_deref());
+    let lock = installed::lock(root);
+    let state = load(root, &real_root, Side::Head, lock.as_ref());
     if let Some(cause) = state.problems.into_iter().next() {
         return Err(Some(cause));
     }
@@ -316,7 +317,7 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependency]>) -> State {
+fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State {
     let mut state = State {
         packages: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -344,11 +345,13 @@ fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependenc
         }
     }
 
+    let mut manifests: BTreeMap<String, Value> = BTreeMap::new();
     let mut dependencies: BTreeMap<String, Vec<Dependency>> = BTreeMap::new();
     let mut by_name: BTreeMap<String, String> = BTreeMap::new();
     for dir in dirs {
         let manifest_path = join(&dir, "package.json");
-        let (name, deps) = match manifest_dependencies(root, &dir) {
+        let held = read_json(root, &manifest_path);
+        let (name, deps) = match held.as_ref().and_then(stated) {
             Some((Some(name), deps)) => (name, deps),
             _ => {
                 state.problems.push(unreadable(side, &manifest_path));
@@ -362,6 +365,7 @@ fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependenc
             });
         }
         dependencies.insert(dir.clone(), deps);
+        manifests.extend(held.map(|held| (dir.clone(), held)));
         state.packages.insert(dir.clone(), Package { dir, name });
     }
 
@@ -374,7 +378,7 @@ fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependenc
         by_name: &by_name,
     };
     let mut forced = reader.forced();
-    forced.extend(reader.reached(installed));
+    forced.extend(reader.reached(lock.map(|lock| lock.stated.as_slice())));
     for (dir, deps) in &dependencies {
         let mut targets = forced.clone();
         for dependency in deps {
@@ -390,6 +394,14 @@ fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependenc
         }
         state.edges.insert(dir.clone(), targets);
     }
+    if side == Side::Head && state.problems.is_empty() {
+        let own = manifests.iter().map(|(dir, held)| (dir.as_str(), held));
+        let every: Vec<_> = [("", &manifest)].into_iter().chain(own).collect();
+        let path = lock.and_then(|lock| lock.differs(&every));
+        state
+            .problems
+            .extend(path.map(|path| Cause::OldLock { side, path }));
+    }
     state
 }
 
@@ -399,13 +411,16 @@ struct Dependency {
 }
 
 fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<Dependency>)> {
-    let manifest = read_json(root, &join(dir, "package.json"))?;
+    stated(&read_json(root, &join(dir, "package.json"))?)
+}
+
+fn stated(manifest: &Value) -> Option<(Option<String>, Vec<Dependency>)> {
     let mut deps = Vec::new();
     let name = manifest
         .get("name")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    collect_deps(&manifest, &mut deps).then_some((name, deps))
+    collect_deps(manifest, &mut deps).then_some((name, deps))
 }
 
 fn alias_in_spec(spec: &str) -> Option<&str> {
