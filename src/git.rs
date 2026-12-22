@@ -1387,6 +1387,11 @@ pub(crate) fn added_between_matching(
     Ok(found)
 }
 
+pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+    let entries = entries_between(root, from, to)?;
+    Ok(entries.into_iter().map(|(entry, _)| entry.path).collect())
+}
+
 fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
     if !is_object_id(from) || !is_object_id(to) {
         return Err(GitError(
