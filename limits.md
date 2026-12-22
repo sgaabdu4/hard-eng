@@ -53,3 +53,7 @@
 - A review file name with a character outside the closed path set is refused, and one such name among the changed files stops the whole decision, until a reader encodes the name; no code does that yet.
 - A claim, a trigger, a remedy or a reason with no ASCII letter or digit is refused, so a finding written only in another script cannot be recorded.
 - The review decision trusts the file states and the changed lines that its caller gives; a file wrongly marked as left is not counted as a repeated file, and its findings with a line count as base.
+- A row with a source that is not known and a fix path that never changed does not report `FixNeverChanged`. It shows in the next run, after the source is known.
+- The same holds behind a commit with another parent or more than one parent, and for an old test of a new row, which reports `TestNotNew` first.
+- A test whose name holds a character outside printable ASCII cannot be named in a regression row. Rename the test.
+- An old test whose body is rewritten in place, with an unchanged row, is still `Settled`.
