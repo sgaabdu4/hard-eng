@@ -24,7 +24,6 @@ Place = TypedDict("Place", {"line": int, "col": int})
 Span = TypedDict("Span", {"path": str, "start": Place, "end": Place})
 
 SCANS = 3
-STOPPED_AT_LIMIT = "Hard Eng: Semgrep was stopped at its limit"
 BREAK = r"\s*"
 NEEDED_BREAK = r"\s+"
 FRAME = r"(?:setImmediate|requestAnimationFrame|requestIdleCallback|queueMicrotask)"
@@ -437,6 +436,8 @@ def name_the_slow(
         cause = cause.__context__
     if cause is None or (report_path is None and not runs_semgrep(command)):
         return
+    from scan_findings import SEMGREP_STOPPED
+
     log.seek(0)
     output = log.read()
     files, rules = scan_costs(report_path)
@@ -444,7 +445,7 @@ def name_the_slow(
         lines = [f"slowest files of the complete scan before it: {slowest(files)}"]
         if rules:
             lines.append(f"slowest rules of that scan: {slowest(rules)}")
-        lines = [f"{STOPPED_AT_LIMIT}; {line}" for line in lines]
+        lines = [f"{SEMGREP_STOPPED}; {line}" for line in lines]
     else:
         told = next(
             (
@@ -456,7 +457,7 @@ def name_the_slow(
             ),
             " and no file count",
         )
-        lines = [f"{STOPPED_AT_LIMIT} and gave no times{told}"]
+        lines = [f"{SEMGREP_STOPPED} and gave no times{told}"]
     if output and not output.endswith("\n"):
         log.write("\n")
     log.write("".join(f"{line}\n" for line in lines))
