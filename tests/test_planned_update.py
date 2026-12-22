@@ -3,12 +3,16 @@
 from pathlib import Path
 from unittest.mock import Mock
 
+import debt
 import debt_change
 import dependency_versions
 import plans
 import pytest
 from change_size import dependency_bump_needs_no_plan
-from conftest import commit, init
+from conftest import commit, git, init
+from test_debt_schedule import adopted, project, schedules
+
+__all__ = ["project"]
 
 LOCK = "package-lock.json"
 ENTRIES = "app 1.0.0\nleft-pad 1.0.0\n  dep 1.0.0\nleaf 1.0.0\n"
@@ -81,6 +85,70 @@ def test_a_lock_that_gains_or_loses_entries_still_needs_a_plan(
     if not planned:
         with pytest.raises(ValueError, match="applicable PLAN.md"):
             plans.validate_plans(root, base=base)
+
+
+EXEMPT: dict[str, dict[str, str | None]] = {
+    "gains an entry": {**BUMPED, LOCK: GAINS},
+    "loses an entry": {**BUMPED, LOCK: LOSES},
+    "gains and loses": {**BUMPED, LOCK: BOTH},
+    "changed range form": {**BUMPED, LOCK: RANGE_FORM},
+    "lock of any content": {**BUMPED, LOCK: "{{{ not a lock\n"},
+    "uv": {"pyproject.toml": pyproject("1.0.1"), "uv.lock": GAINS, PLAN: "# Plan\n"},
+    "root note and debt file": {
+        **BUMPED,
+        LOCK: GAINS,
+        "README.md": "# Renamed\n",
+        "hard-eng.debt.json": "{}\n",
+    },
+    "added lock": {**BUMPED, "yarn.lock": ENTRIES},
+    "removed lock": {**BUMPED, LOCK: None},
+    "no plan": {"package.json": manifest("1.0.1"), LOCK: GAINS},
+    "lock by lines alone, no plan": {LOCK: ENTRIES.replace("1.0.0", "1.0.1")},
+}
+OWES: dict[str, dict[str, str | None]] = {
+    "lock alone beside a plan": {LOCK: GAINS, PLAN: "# Plan\n"},
+    "lock by lines alone beside a plan": {
+        LOCK: ENTRIES.replace("1.0.0", "1.0.1"),
+        PLAN: "# Plan\n",
+    },
+    "plan alone": {PLAN: "# Plan\n"},
+    "manifest with more than versions": {
+        **BUMPED,
+        "package.json": manifest("1.0.1", '"scripts": {"x": "y"}, '),
+        LOCK: GAINS,
+    },
+    "source file": {**BUMPED, LOCK: GAINS, SOURCE: "VALUE = 2\n"},
+    "rule file": {**BUMPED, LOCK: GAINS, "AGENTS.md": "# Other rules\n"},
+    "other document": {**BUMPED, LOCK: GAINS, "docs/guide.md": "# Guide\n"},
+    "lock under a protected folder": {**BUMPED, ".github/package-lock.json": GAINS},
+    "MCP file": {**BUMPED, LOCK: GAINS, ".mcp.json": mcp("1.0.1")},
+    "new manifest": {**BUMPED, "tools/package.json": manifest("1.0.0")},
+}
+
+
+@pytest.mark.parametrize("name", [*EXEMPT, *OWES])
+def test_the_debt_rule_takes_only_the_planned_update_form(
+    tmp_path: Path, name: str
+) -> None:
+    root, base = changed(tmp_path, {**EXEMPT, **OWES}[name])
+    assert debt_change.dependency_bump(root, base) is (name in EXEMPT)
+
+
+@pytest.mark.parametrize("lock", [GAINS, LOSES, BOTH], ids=["gains", "loses", "both"])
+def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None:
+    write(project, {"package.json": manifest("1.0.0"), LOCK: ENTRIES})
+    adopted(project)
+    main = commit(project, "Update Hard Eng")
+    git(project, "switch", "-qc", "bump")
+    write(project, {**BUMPED, LOCK: lock})
+    commit(project, "bump with its plan")
+    debt.require_shrink(project, main)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
+    write(project, {"module.py": "value = 1\n"})
+    commit(project, "other work beside the update")
+    with pytest.raises(ValueError, match="does not count this PR"):
+        debt.require_shrink(project, main)
 
 
 def test_a_change_with_another_path_starts_no_process(
