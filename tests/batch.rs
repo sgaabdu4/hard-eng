@@ -1496,7 +1496,7 @@ const PAIRS: [Pair; 3] = [Pair::Clear, Pair::Conflict, Pair::Fails];
 enum Own {
     ThisBase,
     OlderBase(Pair),
-    InTheBase,
+    AlreadyIn,
 }
 
 const OWN: [Own; 5] = [
@@ -1504,7 +1504,7 @@ const OWN: [Own; 5] = [
     Own::OlderBase(Pair::Clear),
     Own::OlderBase(Pair::Conflict),
     Own::OlderBase(Pair::Fails),
-    Own::InTheBase,
+    Own::AlreadyIn,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1550,7 +1550,7 @@ impl World {
                 made.tree = alone(place);
                 made.own_base = match world.own[place] {
                     Own::ThisBase => id("base"),
-                    Own::OlderBase(_) | Own::InTheBase => id(&format!("before-{place}")),
+                    Own::OlderBase(_) | Own::AlreadyIn => id(&format!("before-{place}")),
                 };
                 made.paths = world.changed_by(place);
                 made
@@ -1600,7 +1600,7 @@ impl World {
                 paths.pop();
             }
             for ((first, second), pair) in &self.pairs {
-                if *pair == Pair::Conflict && self.own[*first] == Own::InTheBase {
+                if *pair == Pair::Conflict && self.own[*first] == Own::AlreadyIn {
                     paths.push(self.first(&format!("shared-{first}-{second}")));
                 }
             }
@@ -1619,7 +1619,7 @@ impl World {
 
     fn causes(&self, place: usize, inside: u64, kind: Pair) -> Vec<Culprit> {
         let mut causes = Vec::new();
-        if self.own[place] == Own::InTheBase {
+        if self.own[place] == Own::AlreadyIn {
             return causes;
         }
         if self.own[place] == Own::OlderBase(kind) {
@@ -1629,7 +1629,7 @@ impl World {
             if self.pairs.get(&(first, place)) != Some(&kind) {
                 continue;
             }
-            if self.own[first] == Own::InTheBase {
+            if self.own[first] == Own::AlreadyIn {
                 if self.own[place] != Own::ThisBase {
                     causes.push(Culprit::Base);
                 }
@@ -1647,7 +1647,7 @@ impl World {
         let place = self.place(&join.member.name);
         let causes = self.causes(place, inside, Pair::Conflict);
         if causes.is_empty() {
-            return if self.own[place] == Own::InTheBase {
+            return if self.own[place] == Own::AlreadyIn {
                 Joined::Tree(join.onto.clone())
             } else {
                 Joined::Tree(self.tree(inside | 1 << place))
@@ -1659,7 +1659,7 @@ impl World {
         }
         for first in 0..place {
             let in_the_tree = inside & (1 << first) != 0
-                || (self.own[first] == Own::InTheBase && self.own[place] != Own::ThisBase);
+                || (self.own[first] == Own::AlreadyIn && self.own[place] != Own::ThisBase);
             if in_the_tree && self.pairs.get(&(first, place)) == Some(&Pair::Conflict) {
                 spots.push(format!("shared-{first}-{place}"));
             }
@@ -1707,7 +1707,7 @@ impl World {
                 continue;
             }
             kept.push(place);
-            if self.own[place] != Own::InTheBase {
+            if self.own[place] != Own::AlreadyIn {
                 inside |= 1 << place;
             }
         }
@@ -1723,7 +1723,7 @@ impl World {
         let before: Vec<usize> = kept
             .iter()
             .copied()
-            .filter(|other| *other < place && self.own[*other] != Own::InTheBase)
+            .filter(|other| *other < place && self.own[*other] != Own::AlreadyIn)
             .collect();
         let inside = before.iter().map(|other| 1 << other).sum();
         let causes = self.causes(place, inside, kind);
