@@ -184,7 +184,7 @@ Decision: the required checks of `develop` are `hard-eng` and `canary`; those of
 - [ ] The stored times are the mean of the three newest pull request runs that ran all tests, written by `shard-times` → N/A — data; `test_the_shards_that_ci_runs_split_evenly` judges the result
 - [ ] The pull request shows, for 12 and for 16 (and 14 if it is tried): the shard times, the wait of each job, the end of the slowest shard counted from the run start, and the percent of the slowest shard over the mean, with the reason → N/A — only a CI run can prove it
 - [ ] The test count and the verdict are equal on both sides → N/A — only a CI run can prove it
-- [ ] The checkout text of the join does not change, and the workflow text of an installed project does not change → `tests/test_shard_workflow.py::test_shards_split_the_ci_job_into_checks_tests_and_the_gate_job`
+- [ ] The checkout text of the join does not change, and the workflow text of an installed project does not change → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`, with no change to the generator
 - [ ] 16 stays only when the slowest shard ends at least 60 s earlier than with 12 on the same commit range, in two runs. If jobs wait and the gain is smaller, 14 runs by the same measure; if 14 also gains less than 60 s, 12 comes back → N/A — only a CI run can prove it
 - [ ] The three pull request runs that proved the last three `develop` commits are a second reference for 12 → N/A — a read of past runs, stated under Decisions
 - [ ] No required check name holds a shard number → N/A — a read of the branch protection, stated under Decisions
