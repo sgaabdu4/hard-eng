@@ -2500,8 +2500,8 @@ struct Broken {
 
 impl Broken {
     /// `start` is the merge base of `base` and `head`; `late` has one commit more on the way.
-    fn new(place: usize) -> Result<Broken, Box<dyn Error>> {
-        let dir = scratch(&format!("batch-git-fault-{place}"))?;
+    fn new(name: &str) -> Result<Broken, Box<dyn Error>> {
+        let dir = scratch(name)?;
         let root = dir.join("repo");
         let mut commits = Commits::new(&root, "sha1")?;
         let own = |a: &str, both: &str, d: &str, e: &str| {
@@ -2995,6 +2995,27 @@ fn places() -> Vec<Place> {
     ]
 }
 
+/// Reads the repository of a row in a new process, and gives what is wrong with its text.
+fn judge(name: &str, row: &Place) -> Result<Option<String>, Box<dyn Error>> {
+    let mut own = Broken::new(name)?;
+    (row.make)(&mut own)?;
+    let root = shown(&own.root);
+    let ids = format!("{} {}", own.base, own.head);
+    let wanted = sentence_and_next(row.fault).0 + ". ";
+    let mut set = vec![
+        ("PRINT_ROOT", root.as_str()),
+        ("PRINT_IDS", &ids),
+        ("PRINT_WANTED", &wanted),
+    ];
+    set.extend(own.set.iter().map(|(name, value)| (*name, value.as_str())));
+    let test = "each_place_that_gives_a_fault_prints_only_what_it_proved";
+    let found = again(test, &set).err();
+    for path in &own.locked {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    }
+    Ok(found.map(|error| format!("{}, {}: {error}", row.step, row.failure)))
+}
+
 #[test]
 fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
     if let (Some(root), Ok(ids)) = (std::env::var_os("PRINT_ROOT"), std::env::var("PRINT_IDS")) {
@@ -3009,23 +3030,7 @@ fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
     let mut wrong = vec![];
     let places = places();
     for (place, row) in places.iter().enumerate() {
-        let mut own = Broken::new(place)?;
-        (row.make)(&mut own)?;
-        let root = shown(&own.root);
-        let ids = format!("{} {}", own.base, own.head);
-        let wanted = sentence_and_next(row.fault).0 + ". ";
-        let mut set = vec![
-            ("PRINT_ROOT", root.as_str()),
-            ("PRINT_IDS", &ids),
-            ("PRINT_WANTED", &wanted),
-        ];
-        set.extend(own.set.iter().map(|(name, value)| (*name, value.as_str())));
-        let test = "each_place_that_gives_a_fault_prints_only_what_it_proved";
-        let found = again(test, &set).err();
-        wrong.extend(found.map(|error| format!("{}, {}: {error}", row.step, row.failure)));
-        for path in &own.locked {
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-        }
+        wrong.extend(judge(&format!("batch-git-fault-{place}"), row)?);
     }
     let mut next = Some(Fault::NoGit);
     while let Some(fault) = next {
@@ -3035,6 +3040,63 @@ fn each_place_that_gives_a_fault_prints_only_what_it_proved() -> Tested {
             .any(|row| std::mem::discriminant(&row.fault) == kind);
         assert!(found, "{fault:?} has no row");
         next = sentence_and_next(fault).1;
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+/// The rows whose answer comes from the settings that say which repository Git trusts.
+#[test]
+fn a_repository_that_no_settings_file_trusts_is_refused() -> Tested {
+    let trust = [
+        "trust only from a variable",
+        "a bare repository is not permitted",
+    ];
+    let own = format!("batch-git-trust-{}", std::process::id());
+    let mut wrong = vec![];
+    let places = places();
+    let rows = places.iter().filter(|row| trust.contains(&row.failure));
+    let rows: Vec<_> = rows.collect();
+    assert_eq!(rows.len(), trust.len());
+    for row in rows {
+        wrong.extend(judge(&own, row)?);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(fs::remove_dir_all(scratch(&own)?)?)
+}
+
+/// A machine whose own settings trust every repository, as those of a hosted runner do.
+#[test]
+fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
+    let dir = scratch("batch-git-machine")?;
+    let text = "[safe]\n\tdirectory = *\n\tbareRepository = all\n";
+    fs::create_dir(dir.join("git"))?;
+    for file in ["system", ".gitconfig", "git/config"] {
+        fs::write(dir.join(file), text)?;
+    }
+    let mut wrong = vec![];
+    for (row, name, value) in [
+        ("the system", "GIT_CONFIG_SYSTEM", dir.join("system")),
+        ("the person", "GIT_CONFIG_GLOBAL", dir.join("system")),
+        ("the home folder", "HOME", dir.clone()),
+        ("the folder for settings", "XDG_CONFIG_HOME", dir.clone()),
+    ] {
+        let mut child = std::process::Command::new(std::env::current_exe()?);
+        child.args([
+            "--exact",
+            "a_repository_that_no_settings_file_trusts_is_refused",
+        ]);
+        for own in [
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_GLOBAL",
+        ] {
+            child.env_remove(own);
+        }
+        let done = child.env(name, value).output()?;
+        if !String::from_utf8(done.stdout.clone())?.contains("1 passed") {
+            wrong.push(format!("{row}: {done:?}"));
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
