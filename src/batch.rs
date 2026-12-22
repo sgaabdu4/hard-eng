@@ -49,6 +49,7 @@ pub enum Checked {
 pub struct Facts {
     pub moves: BTreeMap<Move, Vec<String>>,
     pub joins: BTreeMap<Join, Joined>,
+    /// Each is a check of the whole tree. A check that also depends on the base is not stored here.
     pub checks: BTreeMap<String, Checked>,
 }
 
@@ -111,6 +112,7 @@ pub enum Answer {
     Refused(Vec<Refusal>),
     Join(Join),
     Check {
+        base: String,
         tree: String,
     },
     BaseFails {
@@ -120,6 +122,7 @@ pub enum Answer {
         aside: Vec<Aside>,
     },
     Review {
+        base: String,
         tree: String,
         kept: Vec<Branch>,
         aside: Vec<Aside>,
@@ -145,11 +148,13 @@ pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
         let jobs = match result(whole.tree, members, facts) {
             None => {
                 return Answer::Check {
+                    base: base.tree.clone(),
                     tree: whole.tree.into(),
                 };
             }
             Some(Checked::Passed) => {
                 return Answer::Review {
+                    base: base.tree.clone(),
                     tree: whole.tree.into(),
                     kept: kept.iter().map(|one| one.member.branch.clone()).collect(),
                     aside: aside.into_values().collect(),
@@ -231,7 +236,10 @@ fn first_bad(
     whole: &[String],
 ) -> Result<(usize, Aside), Answer> {
     let look = |tree: &str| {
-        result(tree, members, facts).ok_or_else(|| Answer::Check { tree: tree.into() })
+        result(tree, members, facts).ok_or_else(|| Answer::Check {
+            base: base.tree.clone(),
+            tree: tree.into(),
+        })
     };
     let (mut passing, mut failing, mut jobs) = (0, kept.len(), whole);
     while failing - passing > 1 {
