@@ -320,7 +320,11 @@ fn set_aside(
     }
     let proved = match &cause {
         Cause::Paths(paths) => {
-            let counts: Vec<usize> = paths.iter().map(|path| touching(&sources, path)).collect();
+            let clean = clean_joins(base, facts, kept, member);
+            let counts: Vec<usize> = paths
+                .iter()
+                .map(|path| touching(&sources, &clean, path))
+                .collect();
             if !counts.contains(&0) {
                 sources.retain(|one| paths.iter().any(|path| one.touches(path)));
             }
@@ -362,15 +366,43 @@ impl Source<'_> {
     fn touches(&self, path: &str) -> bool {
         self.paths.iter().any(|one| touch(one, path))
     }
+
+    fn stood_in(&self, changes: &[Source]) -> bool {
+        self.member.is_none() || changes.iter().any(|one| one.member == self.member)
+    }
 }
 
 /// A member alone on a way back that another crosses counts as none: the tree also stood without it.
-fn touching(sources: &[Source], path: &str) -> usize {
+/// Sources that all stood in one tree of a clean join count as none: a later change takes part.
+fn touching(sources: &[Source], clean: &[Vec<Source>], path: &str) -> usize {
     let found: Vec<&Source> = sources.iter().filter(|one| one.touches(path)).collect();
+    let all_stood = |changes: &Vec<Source>| found.iter().all(|one| one.stood_in(changes));
     match found.as_slice() {
         [one] if one.crossed => 0,
+        _ if clean.iter().any(all_stood) => 0,
         _ => found.len(),
     }
+}
+
+/// The changes in each earlier tree of the walk onto which the member joined with no conflict.
+fn clean_joins<'a>(
+    base: &'a Base,
+    facts: &Facts,
+    kept: &[Kept<'a>],
+    member: &Member,
+) -> Vec<Vec<Source<'a>>> {
+    let joined = |before: &&[Kept]| {
+        let join = Join {
+            onto: tip(base, before).into(),
+            member: member.branch.clone(),
+        };
+        matches!(facts.joins.get(&join), Some(Joined::Tree(_)))
+    };
+    (0..kept.len())
+        .map(|count| &kept[..count])
+        .filter(joined)
+        .map(|before| net_changes(base, before))
+        .collect()
 }
 
 /// A way back to an earlier tree takes away the members on it, but not when another way back crosses
