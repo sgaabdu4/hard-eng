@@ -1203,6 +1203,25 @@ fn a_part_that_cannot_be_read_hides_no_other_form_fault_and_makes_none() -> Outc
             vec![("value", "next"), ("value", "tree")],
         ),
         (
+            vec![("/done", json!([1, done("lint", 'a'), done("lint", 'a')]))],
+            vec![("value", "done")],
+        ),
+        (
+            vec![
+                ("/done", json!([1, done("lint", 'a')])),
+                ("/left/0/job", json!("lint")),
+            ],
+            vec![("value", "done")],
+        ),
+        (
+            vec![("/left/2", json!(1)), ("/left/0/job", json!("review"))],
+            vec![("value", "left")],
+        ),
+        (
+            vec![("/causes/2", json!(1)), ("/causes/0/job", json!("docs"))],
+            vec![("value", "causes")],
+        ),
+        (
             vec![("/tree", json!(digest('1'))), ("/settings", json!(1))],
             vec![("value", "base"), ("value", "settings")],
         ),
