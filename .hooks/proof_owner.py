@@ -819,11 +819,13 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
             facts[row.cand] = row, key, inputs
     proved: list[RegressionCandidate] = []
     problems = _ci_proofs(root, list(facts), tally, since, proved) if facts else []
-    for cand in proved if folder and not STOPPED.is_set() else ():
-        row, key, inputs = facts[cand]
-        same = _row_key(root, row, changed) == key
-        if inputs and same and _row_inputs(root, gates, cand, _packages) == inputs:
-            write_entry(folder / f"row-{key}.json", {"key": key, "inputs": inputs})
+    if folder is not None and not STOPPED.is_set():
+        for cand in proved:
+            row, key, inputs = facts[cand]
+            same = _row_key(root, row, changed) == key
+            if inputs and same and _row_inputs(root, gates, cand, _packages) == inputs:
+                entry = {"key": key, "inputs": inputs}
+                write_entry(folder / f"row-{key}.json", entry)
     tally.ran += kept
     tally.kept += kept
     tally.report(len(problems))
