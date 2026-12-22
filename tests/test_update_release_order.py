@@ -13,7 +13,7 @@ import update
 import update_pr
 import update_runner
 from conftest import commit, git
-from test_update_base import update_result
+from test_update_base import ships_to_main, update_result
 from test_update_pr import (
     BRANCH,
     fix_update_branch,
@@ -325,6 +325,7 @@ def test_the_printed_steps_for_an_older_release_keep_the_commits_and_build_again
 ) -> None:
     source, target, remote = feature
     use_fake_gh(monkeypatch)
+    ships_to_main(target)
     newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
     fixing = target.parent / "fixing"

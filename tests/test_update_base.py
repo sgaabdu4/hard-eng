@@ -290,17 +290,22 @@ def test_an_unreadable_default_branch_never_counts_as_landed(tmp_path: Path) -> 
     assert not update_checkout.landed_on_default(root, "main")
 
 
+def ships_to_main(target: Path) -> None:
+    """The pre-push hook of the project judges each push by this policy; without one it refuses them all."""
+    gates = target / "hard-eng.gates.json"
+    shipped = {**json.loads(gates.read_text()), "shipping": default_policy()}
+    gates.write_text(json.dumps(shipped))
+    commit(target, "Ship to main")
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
+
+
 def left_over_branch(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, pushed: str
 ) -> tuple[str, str]:
     """An update branch with a commit that the base changed later, in a project whose hook judges each push; its tip here and on origin."""
     source, target, remote = feature
     use_fake_gh(monkeypatch)
-    gates = target / "hard-eng.gates.json"
-    shipped = {**json.loads(gates.read_text()), "shipping": default_policy()}
-    gates.write_text(json.dumps(shipped))
-    commit(target, "Ship to main")
-    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    ships_to_main(target)
     push_a_fixed_update(source, target, monkeypatch)
     if not pushed:
         git(target, "push", "-q", "--no-verify", "origin", "--delete", BRANCH)
