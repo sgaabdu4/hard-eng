@@ -263,8 +263,12 @@ fn every_fault_of_the_given_commits_is_told_at_once_in_a_fixed_order() -> Tested
     }
     let absent = root.join("absent");
     let found = Batch::read(&absent, "", &[ready("a", id(main)), ready("b", "")]).err();
-    let wanted = vec![NoRepository, BadCommit(Base), BadCommit(Member(2))];
-    assert_eq!(found, Some(wanted));
+    let wanted = Some(vec![NoRepository, BadCommit(Base), BadCommit(Member(2))]);
+    assert_eq!(found, wanted);
+    fs::create_dir(&absent)?;
+    fs::write(absent.join(".git"), "gitdir: /absent/repository\n")?;
+    let found = Batch::read(&absent, "", &[ready("a", id(main)), ready("b", "")]).err();
+    assert_eq!(found, wanted, "the repository of the folder is not there");
     Ok(())
 }
 
@@ -337,6 +341,8 @@ fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() 
         &[between],
         &changed(&old, &[("a.ts", "three\n")]),
     );
+    let own = changed(&old, &[("dir/b.ts", "head\n")]);
+    let inside = commit(&mut commits, &[start], &own);
     let other = commit(&mut commits, &[], &files(&[("o.ts", "o\n")]));
     let ids = commits.ids()?;
     let id = |place: usize| ids[place].as_str();
@@ -368,6 +374,14 @@ fn every_lost_object_of_the_given_commits_is_told_at_once_with_the_base_first() 
             id(base),
             &whole[..1],
             vec![Unread(Base), Unread(Member(1))],
+        ),
+        (
+            "a folder that only a head changed",
+            vec![format!("{}:dir", ids[inside])],
+            None,
+            id(base),
+            &[id(a), id(inside)],
+            vec![Unread(Member(2))],
         ),
         (
             "a commit between the merge base and a head",
@@ -1056,7 +1070,7 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
     Ok(())
 }
 
-/// Answers each check with a failure when the tree has all files of `fails`, and gives the names that go out.
+/// Answers each check with a failure when the tree has all files of one group of `fails`, and gives the names that go out.
 fn out_of(mut batch: Batch, root: &Path, fails: &str) -> Result<String, Box<dyn Error>> {
     for _ in 0..12 {
         let answer = batch.answer()?;
@@ -1066,7 +1080,7 @@ fn out_of(mut batch: Batch, root: &Path, fails: &str) -> Result<String, Box<dyn 
         };
         let names = String::from_utf8(git(root, &["ls-tree", "--name-only", &tree])?)?;
         let has = |file: &str| names.lines().any(|one| one == file);
-        let result = if fails.split(' ').all(has) {
+        let result = if fails.split('|').any(|group| group.split(' ').all(has)) {
             Checked::Failed {
                 jobs: vec!["types".into()],
             }
@@ -1086,11 +1100,12 @@ struct Walk {
     members: Vec<(bool, Files)>,
     fails: &'static str,
     out: &'static str,
-    /// The last member joins exactly these trees.
+    /// The member at this place, from 1, joins exactly these trees.
+    seen: usize,
     onto: Vec<Files>,
 }
 
-fn walks() -> [Walk; 3] {
+fn walks() -> [Walk; 4] {
     let old = files(&[("shared", "old\n")]);
     let with = |list: &[(&str, &str)]| changed(&old, list);
     let (a, b, d, e) = (("shared", "a\n"), ("b", "b\n"), ("d", "d\n"), ("e", "e\n"));
@@ -1110,6 +1125,7 @@ fn walks() -> [Walk; 3] {
                 .to_vec(),
             fails: "b d",
             out: "m3 m5",
+            seen: 5,
             onto: vec![
                 old.clone(),
                 with(&[a]),
@@ -1128,6 +1144,7 @@ fn walks() -> [Walk; 3] {
                 .to_vec(),
             fails: ".gitattributes",
             out: "m2 m4",
+            seen: 4,
             onto: vec![old.clone(), with(&[a]), with(&[a, both, e]), with(&[a, e])],
         },
         Walk {
@@ -1137,7 +1154,24 @@ fn walks() -> [Walk; 3] {
             members: vec![(false, one.clone()), (true, two.clone()), (true, three)],
             fails: "no such file",
             out: "m3",
+            seen: 3,
             onto: vec![one, two],
+        },
+        Walk {
+            row: "a member after the one in conflict brought back the tree that it joins",
+            old: files(&[("shared", "a\nc\n"), both]),
+            base: old.clone(),
+            members: vec![
+                (false, with(&[a])),
+                (false, with(&[both])),
+                (false, with(&[("shared", "c\n")])),
+                (true, with(&[a])),
+                (false, with(&[e])),
+            ],
+            fails: ".gitattributes|e",
+            out: "m2 m3 m5",
+            seen: 3,
+            onto: vec![old.clone(), with(&[a]), with(&[a, both])],
         },
     ]
 }
@@ -1190,10 +1224,10 @@ fn each_join_is_made_one_time_and_only_onto_a_tree_of_the_present_walk() -> Test
         let row = walk.row;
         let different: std::collections::BTreeSet<_> = joins.iter().collect();
         assert_eq!(different.len(), joins.len(), "{row}: {joins:?}");
-        let last = tree_of(&root, &ids[base + count])?;
+        let seen = tree_of(&root, &ids[base + walk.seen])?;
         let mut found: Vec<&str> = joins
             .iter()
-            .filter_map(|join| join.strip_suffix(&last)?.trim_end().rsplit(' ').next())
+            .filter_map(|join| join.strip_suffix(&seen)?.trim_end().rsplit(' ').next())
             .collect();
         found.sort_unstable();
         let mut wanted: Vec<String> = onto
