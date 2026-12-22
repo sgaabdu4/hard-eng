@@ -487,10 +487,11 @@ fn is_object(text: &str) -> bool {
 }
 
 fn is_name(text: &str) -> bool {
-    text.bytes().any(|byte| byte.is_ascii_alphanumeric())
-        && !text
-            .replace("\r\n", "\n")
-            .contains(|letter: char| letter.is_control() && !matches!(letter, '\n' | '\t'))
+    text.len() <= 128
+        && text.starts_with(|letter: char| letter.is_ascii_alphanumeric())
+        && text
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || "._-/+@#=".contains(letter))
 }
 
 fn all_paths(list: &[String]) -> bool {
