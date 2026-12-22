@@ -4,6 +4,8 @@ mod scratch;
 use fake_host::{Reply, serve};
 use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use hard_eng::stage::{Class, identity};
+use hard_eng::stage_host::job_spec;
 use hard_eng::stage_run::{Event, Fault, Place, Push, event, known_jobs, report, run};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -648,12 +650,22 @@ fn reported(
     push: &Push,
     listed: Option<Vec<&'static str>>,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    reported_in(repo, world, push, listed, &repo.root.join("proj"))
+}
+
+fn reported_in(
+    repo: &Repo,
+    world: World,
+    push: &Push,
+    listed: Option<Vec<&'static str>>,
+    project: &Path,
+) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
     let limits = world.limits;
     let fake = serve_world(world)?;
     let host = Host::new(fake.address(), true, TOKEN.into()).limited(limits);
     let place = Place {
         top: &repo.root,
-        project: &repo.root.join("proj"),
+        project,
     };
     let lines = report(push, &place, &host, listed);
     assert!(
@@ -1136,6 +1148,118 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
         "jobs: 0".to_owned(),
     ]);
     assert_eq!(lines, want);
+    Ok(())
+}
+
+fn earlier_record(
+    repo: &Repo,
+    job: &str,
+    class: Class,
+    paths: &[&str],
+) -> Result<Record, Box<dyn Error>> {
+    let spec = job_spec(
+        &repo.root,
+        &repo.tree,
+        ".github/workflows/ci.yml",
+        "tools.lock.json",
+        job,
+        class,
+        Vec::new(),
+    )?;
+    Ok(Record {
+        kind: Kind::CheckJob { job: job.into() },
+        writer: Writer::CiRun {
+            workflow: ".github/workflows/ci.yml".into(),
+            run_id: "200".into(),
+            attempt: 1,
+        },
+        subject: Subject {
+            tree: repo.tree.clone(),
+            base: repo.before.clone(),
+            paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+        },
+        inputs: identity(&spec, &repo.tree, &repo.before),
+        result: Outcome::Success,
+        evidence: Evidence::ToolReport {
+            path: "report".into(),
+        },
+    })
+}
+
+fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.write_all(
+            earlier_record(repo, job, class, paths)?
+                .to_json()?
+                .as_bytes(),
+        )?;
+    }
+    let job = |name: &str| {
+        json!({
+            "name": name, "run_id": 200, "head_sha": head, "head_branch": "task",
+            "run_attempt": 1, "status": "completed", "conclusion": "success",
+            "steps": [{"name": "Run", "status": "completed", "conclusion": "success", "number": 1}]
+        })
+    };
+    let owner = json!({
+        "id": 200, "head_sha": head, "head_branch": "task",
+        "repository_id": 1, "head_repository_id": 1
+    });
+    Ok(World {
+        pulls: Some(json!([pull(7, head, true, BRANCH, &repo.before)])),
+        compare: Some(json!({
+            "status": "ahead",
+            "base_commit": {"sha": repo.before},
+            "merge_base_commit": {"sha": repo.before}
+        })),
+        runs: Some(json!({"total_count": 1, "workflow_runs": [{
+            "id": 200, "path": ".github/workflows/ci.yml", "head_sha": head,
+            "event": "pull_request", "run_attempt": 1, "status": "completed",
+            "conclusion": "success", "head_branch": "task",
+            "head_repository": {"id": 1, "full_name": REPO},
+            "repository": {"id": 1, "full_name": REPO},
+            "head_commit": {"id": head, "tree_id": repo.tree},
+            "pull_requests": []
+        }]})),
+        jobs: Some(json!({"total_count": 2, "jobs": [job("check"), job("verify")]})),
+        artifacts: Some(json!({"total_count": 2, "artifacts": [
+            {"id": 11, "name": "records-check-1", "expired": false, "workflow_run": owner},
+            {"id": 12, "name": "records-verify-1", "expired": false, "workflow_run": owner}
+        ]})),
+        blob: Some(writer.finish()?.into_inner()),
+        pause: Duration::ZERO,
+        limits: hard_eng::stage_run::limits(),
+    })
+}
+
+fn judged_lines(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| line.starts_with("job ") || line.starts_with("gap "))
+        .collect()
+}
+
+#[test]
+fn a_merged_request_of_the_pushed_commit_covers_its_jobs_when_the_run_lists_no_request()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-covered")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let covered = vec![
+        "job js-lint: covered by run 200 attempt 1".to_owned(),
+        "job js-test: covered by run 200 attempt 1".to_owned(),
+    ];
+    let world = covering_world(&repo, &repo.head, &["proj/a.txt"])?;
+    let (lines, _) = reported_in(
+        &repo,
+        world,
+        &push,
+        Some(vec!["js-lint", "js-test"]),
+        &repo.root,
+    )?;
+    assert_eq!(judged_lines(lines), covered, "the run lists no request");
     Ok(())
 }
 
