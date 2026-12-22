@@ -147,7 +147,7 @@ WORDS = re.compile(
     r"|`git switch --detach (?P<target>\w+)`"
     r"|(?:--name|entry named) (?P<page>\w+)-base\b"
     r"|(?P<back>`git switch -`|switch back to the branch)"
-    r"|(?P<again>[Cc]apture the pages again)"
+    r"|(?P<again>capture every page that you give to `look` again)"
 )
 
 
@@ -184,13 +184,15 @@ def steps_followed(
     assert run_look(root, "codex", images)["outcome"] == "findings"
     shown = capsys.readouterr().out
     steps = step_in(shown)
-    if not steps:
-        lines = shown.splitlines()
-        last = max(n for n, line in enumerate(lines) if SAME_PART in line)
-        assert lines[last + 1].startswith("Hard Eng: look: sent 0 of 6 pictures")
+    lines = shown.splitlines()
+    last = max(n for n, line in enumerate(lines) if SAME_PART in line)
+    assert lines[last + 1 : last + 1 + len(steps)] == steps
+    assert "Hard Eng: look: sent 0 of 6 pictures" in lines[last + 1 + len(steps)]
     for step in steps:
+        assert "no clean base capture: /a, /b. Use" in step
         follow(root, step, fields or {})
         assert run_look(root, "codex", images)["outcome"] == "clean"
+        assert step_in(capsys.readouterr().out) == []
     return len(steps)
 
 

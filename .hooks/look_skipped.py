@@ -100,24 +100,27 @@ def new_drift(
 def base_step(
     commits: tuple[Path, str, str], pages: Sequence[Mapping[str, object]]
 ) -> str:
-    """How to take the missing base capture of each page in one visit to the base, so that an old difference passes."""
+    """How to take all the missing base captures with one checkout, so that `look` passes an old difference. An empty text when this branch changes the capture tool and `update_commit` finds no commit for the capture, because no complete step is known in that case."""
+    from capture_fresh import update_commit
     from ui_proof import _stem
-    from ui_regress import _base_steps, _capture_step, base_capture_recovery
+    from ui_regress import _at_base, _at_update, _capture_step
 
+    update, stuck = update_commit(*commits)
+    if stuck:
+        return ""
     take = ", then, still at that commit, ".join(
         dict.fromkeys(
             _capture_step(page, f"{_stem(page)}-base", False) for page in pages
         )
     )
-    first = pages[0]
-    steps = base_capture_recovery(
-        *commits, _stem(first), first, take=take
-    ) or _base_steps(commits[1], _stem(first), first, take=take)
+    steps = _at_update(update, take) if update else _at_base(commits[1], take)
     routes = ", ".join(dict.fromkeys(str(page.get("route")) for page in pages))
     return (
-        "If this change did not make a difference above, or you are not sure, take a base capture of each page, "
-        f"each with its own session name: {routes}. `look` passes a difference that both base captures show. "
-        f"{steps}. After these steps, run `look` again on the same images."
+        "A difference above can be older than this branch. If it is, or if you are not sure, take the missing base captures with the steps below. "
+        f"These pages have no clean base capture: {routes}. Use a new session name for each capture. "
+        "`look` passes a difference that the two pages already had in their base captures. If they did not have it, this branch made it: fix the screens. "
+        f"Steps: {steps}. If `Commit your work` made a new commit, capture every page that you give to `look` again on the branch, with the same names as before. "
+        "In both cases, run `look` again on the pictures of the branch."
     )
 
 
@@ -183,8 +186,9 @@ def measured_fails(
         and not failing - old
         and (drift := present_drift(root, head, same, point)).lines
     ):
-        steps = [base_step((root, point, head), drift.bare)] if drift.bare else []
-        print("\n".join(f"Hard Eng: look: {line}" for line in (*drift.lines, *steps)))
+        step = base_step((root, point, head), drift.bare) if drift.bare else ""
+        shown = [*drift.lines, step] if step else drift.lines
+        print("\n".join(f"Hard Eng: look: {line}" for line in shown))
         return set(digests)
     return failing - old
 

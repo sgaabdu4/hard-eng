@@ -653,7 +653,6 @@ def base_capture_recovery(
     before: bool = False,
     finding: bool = False,
     taken: object = None,
-    take: str = "",
 ) -> str:
     from capture_fresh import NO_BASE_REVISION, update_commit
 
@@ -668,7 +667,6 @@ def base_capture_recovery(
         update=update,
         stuck=stuck,
         before=before,
-        take=take,
     )
     if update and finding:
         return f"{steps}. If this change introduced the finding, {FIX_SCREEN}"
@@ -750,11 +748,10 @@ def _base_steps(
     update: str = "",
     stuck: str = "",
     before: bool = False,
-    take: str = "",
 ) -> str:
-    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it; `take` replaces the capture command, as for several pages."""
+    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
     ring = " --ring '<selector>'" if before and head.get("ring_boxes") else ""
-    take = take or _capture_step(
+    take = _capture_step(
         head, stem if before else f"{stem}-base", positional or before, ring=ring
     )
     if ring:
@@ -763,11 +760,14 @@ def _base_steps(
         return _at_update(update, take)
     if stuck:
         return f"This branch changes the capture tool. {stuck}"
-    steps = (
+    return f"{_at_base(base, take)}. If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
+
+
+def _at_base(base: str, take: str) -> str:
+    return (
         f"Commit your work, check out the base with `git switch --detach {base[:12]}`, serve it with the same data and signed-in role, "
         f"{take}, then switch back to the branch and serve it again"
     )
-    return f"{steps}. If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first"
 
 
 def _update_anchor(

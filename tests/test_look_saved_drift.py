@@ -211,40 +211,8 @@ def test_a_saved_record_with_no_drift_asks_for_no_drift(
 
 def step_in(shown: str) -> list[str]:
     return [
-        line
-        for line in shown.splitlines()
-        if "take a base capture of each page" in line
+        line for line in shown.splitlines() if "take the missing base captures" in line
     ]
-
-
-def test_the_printed_step_lets_an_old_difference_pass(
-    tmp_path: Path,
-    project: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    root, images = redrawn(tmp_path, monkeypatch, NONE, OLD)
-    install_agent(tmp_path, "claude", len(images), good_answer(len(images)))
-    assert run_look(root, "codex", images)["outcome"] == "findings"
-    shown = capsys.readouterr().out
-    [step] = step_in(shown)
-    lines = shown.splitlines()
-    assert SAME_PART in lines[lines.index(step) - 1]
-    assert "each with its own session name: /a, /b. `look` passes" in step
-    [point] = re.findall(r"`git switch --detach (\w+)`", step)
-    takes = re.findall(
-        r"`python3 \.hooks/hard-eng\.py browser capture '<url>/(\w+)' "
-        r"--session <fresh-name> --name ([\w-]+)`",
-        step,
-    )
-    assert len(takes) == 2
-    for page, name in takes:
-        for width in WIDTHS:
-            taken = git(root, "rev-parse", point).strip()
-            capture(root, page, name, OLD[page], width, taken)
-    assert step.endswith("After these steps, run `look` again on the same images.")
-    assert run_look(root, "codex", images)["outcome"] == "clean"
-    assert step_in(capsys.readouterr().out) == []
 
 
 LACKING: dict[str, tuple[Pages, Pages, list[str]]] = {
@@ -278,7 +246,7 @@ def test_the_step_names_the_pages_with_no_clean_base_capture(
     assert [
         named[1]
         for step in steps
-        if (named := re.search(r"session name: (.+?)\. `look`", step))
+        if (named := re.search(r"no clean base capture: (.+?)\. Use", step))
     ] == pages
     assert len(steps) == len(pages)
 
