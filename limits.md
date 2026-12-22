@@ -109,3 +109,4 @@
 - On a push to the base branch, the stage step only prints. No real reply yet shows that a push run can read the record archive of the merged request. The skip stays off until one real push shows that read.
 - The stage job has `continue-on-error`, so it cannot make a push run red while it only prints. Slice 3c must remove that key when it gives the job a reader.
 - Not checked on the host: that a step time limit ends as a failed step which the job's `continue-on-error` takes, and that the upload step then runs. The GitHub documentation says that a job time limit cancels the job, and it does not say that `continue-on-error` covers a cancelled job. A cancelled run from outside is not covered.
+- The `next` column reads the first `Link` header only and looks for the text `rel="next"` in the whole header. Slice 3b, the first slice that acts on a next page, owns a strict reading.
