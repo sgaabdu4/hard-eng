@@ -225,10 +225,10 @@ class Branch:
         """This range without the commits that the base repository's shipping base holds: each came in through a PR whose own range was judged, and a rebase merge keeps their order. A filtered range marks its scope, so only a run with the same target and ref reuses its pass."""
         if not self.fresh:
             from project_files import KEPT
-            from ship_record import shipped_scope
+            from ship_record import shipped_scope, unshipped_commits
 
             scope = shipped_scope(self.root)
-            shas = _unshipped(self.root, self.point, scope[1]) if scope else None
+            shas = unshipped_commits(self.root, self.point, scope[1]) if scope else None
             kept = [c for c in self.commits if shas is None or c.sha in shas]
             same = len(kept) == len(self.commits)
             self.fresh.append(self if same else Branch(self.root, self.point, kept))
@@ -242,18 +242,6 @@ class Branch:
             if index is None
             else f"commit {self.commits[index].sha[:12]}"
         )
-
-
-def _unshipped(root: Path, point: str, shipped: str) -> frozenset[str] | None:
-    """The commits after `point` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
-    done = subprocess.run(
-        ["git", "rev-list", "HEAD", "--not", point, shipped, "--"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return frozenset(done.stdout.split()) if done.returncode == 0 else None
 
 
 def _rows(lines: list[str]) -> bool:
