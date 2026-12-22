@@ -576,11 +576,11 @@ def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
     assert "a fault in this project" not in printed
     assert (
         f"The push of {BRANCH} failed. The pre-push hook {hook} is a link to the Hard "
-        f"Eng code of {code}, which is release {old[:12]}. The pushed release is "
-        f"{new[:12]}. So a check that failed above did not judge the pushed release: do "
-        f"not fix that check yet. First delete the link: `rm {hook}`. Then run setup "
-        f"again, which installs the hook as a file: `{SETUP_COMMAND}`. Then run "
-        f"`{update_runner.UPDATE_COMMAND}` again."
+        f"Eng code in {code}. That code is release {old[:12]}, and this push is release "
+        f"{new[:12]}. So a failed check above is no result for the pushed release: do not "
+        f"fix it yet. First delete the link: `rm {hook}`. Then run setup again in the "
+        "root folder of this project, which installs the hook as a file: "
+        f"`{SETUP_COMMAND}`. Then run `{update_runner.UPDATE_COMMAND}` again."
     ) in printed
     entry.write_text(installed)
     [delete] = re.findall(r"`(rm [^`]+)`", printed)

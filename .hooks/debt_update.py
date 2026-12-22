@@ -390,10 +390,12 @@ def fix_place(root: Path, base: str, join: bool) -> str:
     from debt_change import own_record
 
     if join:
-        return "the base branch, or on the default branch when only it holds them, in their own pull request; then join again"
+        return "in a separate pull request into the base branch, or into the default branch when only that branch has the fault; then merge the default branch into the base branch again"
     first = own_record(root, base) is None
     installed = git_file(root, base, SOURCE_FILE) is not None
-    return "the base branch" if first and installed else "the checked branch"
+    if first and installed:
+        return "in a separate pull request into the base branch; after it merges, run `python3 .hooks/hard-eng.py update-pr` again"
+    return "on the branch that this check ran on, then commit and push them there"
 
 
 def _derive_for_judge(
@@ -415,12 +417,12 @@ def _derive_for_judge(
     place = fix_place(root, base, held is None) if unrecorded else ""
     problems = (
         [
-            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix the reported project files on {place}"
+            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this Hard Eng release, and {DEBT_FILE} cannot record its failure; fix the reported project files {place}"
             for key in refused
         ]
         + notes
         + [
-            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files on {place}"
+            f"HE-DEBT-SHRINK-ONLY: {key} has {count} finding{'s' * (count != 1)} that {DEBT_FILE} can never record; fix the reported project files {place}"
             for key, count in sorted(counts.items())
             if count
         ]
@@ -463,7 +465,7 @@ def _judge_join_or_merged(
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files on {fix_place(root, base, True)}"
+                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; do not edit that file, fix the reported project files {fix_place(root, base, True)}"
             )
         elif extra and not direct_join(root, base):
             problems.append(

@@ -39,13 +39,17 @@ LEFT_OVER = (
     "`python3 .hooks/hard-eng.py update`: it prepares the next release when one is available. Your "
     "commits stay on the renamed branch."
 )
-PUSH_KEPT = f" origin/{UPDATE_BRANCH} holds commits too, so push the renamed branch: `git push origin <name>`."
+PUSH_KEPT = (
+    f" origin/{UPDATE_BRANCH} holds commits too. Keep them on origin: `git fetch origin`, "
+    f"then `git push origin origin/{UPDATE_BRANCH}:refs/heads/<name>`."
+)
 OTHER_CODE = (
     f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} is a link to the "
-    "Hard Eng code of {checkout}, which is release {held}. The pushed release is "
-    "{pushed}. So a check that failed above did not judge the pushed release: do not fix "
-    "that check yet. First delete the link: `rm {hook}`. Then run setup again, which "
-    f"installs the hook as a file: `{{setup}}`. Then run `{UPDATE_COMMAND}` again."
+    "Hard Eng code in {checkout}. That code is release {held}, and this push is release "
+    "{pushed}. So a failed check above is no result for the pushed release: do not fix "
+    "it yet. First delete the link: `rm {hook}`. Then run setup again in the root folder "
+    "of this project, which installs the hook as a file: `{setup}`. Then run "
+    f"`{UPDATE_COMMAND}` again."
 )
 
 
@@ -101,16 +105,17 @@ def base_note(root: Path) -> str:
         f"If `{built}` is the correct base, set `shipping.base` to `{built}` on this "
         "branch and commit the change."
     )
+    fetch = "`git fetch origin` and `python3 .hooks/hard-eng.py update`"
     if revision_at(root, f"origin/{mine}") is None:
         return (
-            f"{note} An update cannot be built on `{mine}`: origin/{mine}, as this clone "
-            "last fetched it, holds no Hard Eng install."
+            f"{note} If `{mine}` is the correct base, first merge `{built}` into `{mine}` "
+            f"on origin, because origin/{mine}, as this clone last fetched it, holds no "
+            f"Hard Eng install. Then run {fetch}, which prints the next step."
         )
     return (
         f"{note} If `{mine}` is the correct base, first get the setting `{mine}` onto "
-        f"{default} with a release of this project, then run `git fetch origin` and "
-        "`python3 .hooks/hard-eng.py update`. From then on, an update is built on "
-        f"`{mine}`."
+        f"{default} with a release of this project, not of Hard Eng. Then run {fetch}. "
+        f"From then on, an update is built on `{mine}`."
     )
 
 

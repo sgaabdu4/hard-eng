@@ -14,7 +14,7 @@ def test_the_case_asks_about_the_printed_words_and_waits_for_a_judge(
 ) -> None:
     [case] = [case for case in CASES if case.name == "update-refusal-texts"]
     assert case.prompt.count(LEFT_OVER.format(push=PUSH_KEPT)) == 1
-    assert OTHER_CODE.partition("So a check")[2].partition("`rm")[0] in case.prompt
+    assert OTHER_CODE.partition("So a failed")[2].partition("`rm")[0] in case.prompt
     root = tmp_path / "project"
     run = Run(root, fixture(root, case), CONTROLS["sound"][0], [], [])
     with pytest.raises(Ungraded, match="rerun with --judge"):
