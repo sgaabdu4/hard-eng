@@ -76,7 +76,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Not run yet.
+Evidence: Before the fix, 20 new tests failed and 44 passed (`red.log`); after it `test_semgrep_rescan.py`, `test_gate_timeouts.py` and `test_hot_paths.py`, 182 passed (`green.log`), the changed test file with `CI=true`, 64 passed (`changed-ci.log`), and 14 other test files that reach the changed module, 316 passed (`callers.log`). With the counter of `hook_work.py` in fresh processes, the starting code and the fix compile the same number of times: `import semgrep_report` 120, `import hot_paths` 231, the command of a lint gate 507 (`hook-counts.log`). One added module pattern gives 123, 234 and 510, and the count test fails (`mutation.log`). With the real `semgrep` 1.187.0 and a private package store, 9 of 9 inputs agree (`real-scan4.log`): the file count of the status line for 1, 3 and 40 files and no count with `--quiet`, the file names and rule count of the times of four reports, and a scan of 1,500 files stopped at 12 s, which wrote no report and got the no-times line with 1,500 files. Of 6 `uvx` forms that started the real scanner, 5 are read as Semgrep; `uvx --quiet` is not, the stated limit (`real-forms.log`). The speed rules on the changed hook file: 0 findings.
 E2E: N/A — no user journey changes; the real scanner is the runtime proof.
 Real service: N/A — no deployed service; the runs of the real scanner are on this computer.
 AI calls: N/A — no model calls.
