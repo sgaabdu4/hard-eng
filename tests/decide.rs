@@ -137,6 +137,7 @@ struct World {
     pulls: Vec<Value>,
     runs: Vec<Value>,
     runs_later: Option<Vec<Value>>,
+    runs_link: Option<&'static str>,
     attempt: u32,
     jobs: Vec<Value>,
     artifacts: Vec<Value>,
@@ -185,6 +186,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         pulls: vec![pull(&case.head, &case.repo.base)],
         runs: vec![run_json(&case.head, 1, "completed")],
         runs_later: None,
+        runs_link: None,
         attempt: 1,
         jobs: Vec::new(),
         artifacts: Vec::new(),
@@ -256,7 +258,14 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
             (Some(next), true) => next,
             _ => &world.runs,
         };
-        return Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}));
+        return Reply {
+            links: world
+                .runs_link
+                .iter()
+                .map(|link| (*link).to_owned())
+                .collect(),
+            ..Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}))
+        };
     }
     if rest == jobs_path {
         return Reply::json(&json!({"total_count": world.jobs.len(), "jobs": world.jobs}));
@@ -678,6 +687,27 @@ fn a_missing_token_a_foreign_api_address_and_an_unknown_shape_are_refused_by_nam
     assert_eq!(answer.code, Some(1));
     assert!(answer.err.contains("/pulls/7"), "{}", answer.err);
     assert!(answer.err.contains("shape"), "{}", answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_runs_reply_with_an_unread_link_header_is_refused_with_its_own_words()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-link")?;
+    let mut world = standard(&case)?;
+    world.runs_link = Some("<https://example.invalid/2>; rel=\"next");
+    let fake = start(world)?;
+    let answer = ask(&case, &fake, &[])?;
+    assert_eq!(answer.code, Some(1), "{}{}", answer.out, answer.err);
+    assert!(
+        answer
+            .err
+            .contains("the Link header of the host cannot be read"),
+        "{}",
+        answer.err
+    );
+    assert!(!answer.err.contains("names a next page"), "{}", answer.err);
+    assert!(!answer.err.contains("reduce the items"), "{}", answer.err);
     Ok(())
 }
 

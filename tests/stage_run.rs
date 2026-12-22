@@ -1195,16 +1195,19 @@ fn a_cut_page_or_a_request_from_another_repository_names_no_candidate() -> Resul
         vec![format!("/repos/owner/name/commits/{pushed}/pulls")]
     );
 
-    for link in [
-        "<http://127.0.0.1:{port}/?page=2>; rel=\"next\"",
-        "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
+    for (link, cut) in [
+        ("<http://127.0.0.1:{port}/?page=2>; rel=\"next\"", "cut"),
+        (
+            "<http://127.0.0.1:{port}/?page=2>; rel=\"next",
+            "Link header not read",
+        ),
     ] {
         let mut world = whole_world(&repo)?;
         world.next = vec![("pulls", link)];
         let (lines, targets) = reported(&repo, world, &push, Some(Vec::new()))?;
         let mut want = start.clone();
         want.extend([
-            "requests of the pushed commit: 1, cut".to_owned(),
+            format!("requests of the pushed commit: 1, {cut}"),
             format!("request 7: head {head}, merged yes, base branch asked, base {before}, head repository 1, base repository 1"),
             "jobs: 0".to_owned(),
         ]);
@@ -2526,7 +2529,7 @@ fn a_host_that_is_not_on_loopback_sends_no_plain_http_call() -> Result<(), Box<d
     Ok(())
 }
 
-const LINK_ROWS: [(&str, &[&str], bool); 38] = [
+const LINK_ROWS: [(&str, &[&str], bool); 64] = [
     (
         "next in the first header",
         &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
@@ -2578,7 +2581,7 @@ const LINK_ROWS: [(&str, &[&str], bool); 38] = [
     (
         "an escaped quote in another parameter",
         &["<https://example.invalid/2>; title=\"a\\\"b\"; rel=\"next\""],
-        true,
+        false,
     ),
     (
         "text after the address that is not a parameter",
@@ -2600,7 +2603,7 @@ const LINK_ROWS: [(&str, &[&str], bool); 38] = [
         &[
             "<https://example.invalid/1>; anchor=\"/other\"; rel=\"next\", <https://example.invalid/2>; rel=\"next\"",
         ],
-        true,
+        false,
     ),
     (
         "a bare next before a second link",
@@ -2615,12 +2618,12 @@ const LINK_ROWS: [(&str, &[&str], bool); 38] = [
     (
         "spaces around the equals sign",
         &["<https://example.invalid/2>; rel = \"next\""],
-        true,
+        false,
     ),
     (
         "tabs around the equals sign",
         &["<https://example.invalid/2>; rel\t=\t\"next\""],
-        true,
+        false,
     ),
     (
         "a parameter with no value before rel",
@@ -2630,12 +2633,12 @@ const LINK_ROWS: [(&str, &[&str], bool); 38] = [
     (
         "a leading comma",
         &[", <https://example.invalid/2>; rel=\"next\""],
-        true,
+        false,
     ),
     (
         "two commas in a row",
         &["<https://example.invalid/1>; rel=\"prev\", , <https://example.invalid/2>; rel=\"next\""],
-        true,
+        false,
     ),
     (
         "a semicolon and a comma inside a quoted value before rel",
@@ -2724,6 +2727,133 @@ const LINK_ROWS: [(&str, &[&str], bool); 38] = [
         &["<https://example.invalid/2; rel=\"next\""],
         false,
     ),
+    (
+        "an address with no closing bracket before a last link",
+        &["<https://example.invalid/1; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
+        false,
+    ),
+    (
+        "an address with no closing bracket before a bare address",
+        &["<https://example.invalid/1; rel=\"next\", <https://example.invalid/9>"],
+        false,
+    ),
+    (
+        "an opening bracket inside the address",
+        &["<https://example.invalid/1 <https://example.invalid/9>; rel=\"last\""],
+        false,
+    ),
+    (
+        "a link joined to a bare value",
+        &["<https://example.invalid/1>; rel=next<https://example.invalid/9>; rel=\"last\""],
+        false,
+    ),
+    (
+        "an anchor after a next rel",
+        &["<https://example.invalid/1>; rel=\"next\"; anchor=\"#x\""],
+        false,
+    ),
+    (
+        "the documented form",
+        &[
+            "<https://example.invalid/r?page=1>; rel=\"prev\", <https://example.invalid/r?page=3>; rel=\"next\", <https://example.invalid/r?page=5>; rel=\"last\", <https://example.invalid/r?page=1>; rel=\"first\"",
+        ],
+        true,
+    ),
+    (
+        "only a last link",
+        &["<https://example.invalid/9>; rel=\"last\""],
+        false,
+    ),
+    (
+        "a slash in a bare value",
+        &["<https://example.invalid/2>; rel=next/x"],
+        false,
+    ),
+    (
+        "an anchor on a last link",
+        &["<https://example.invalid/9>; rel=\"last\"; anchor=\"#x\""],
+        false,
+    ),
+    ("an empty address", &["<>; rel=\"next\""], false),
+    (
+        "a tab inside a quoted value",
+        &["<https://example.invalid/2>; title=\"a\tb\"; rel=\"next\""],
+        false,
+    ),
+    ("an empty header value", &[""], false),
+    (
+        "a bare value with every mark that a token allows",
+        &["<https://example.invalid/2>; rel=!#$%&'*+-.^_`|~09AZaz"],
+        false,
+    ),
+    (
+        "a next link and a damaged second header",
+        &[
+            "<https://example.invalid/2>; rel=\"next\"",
+            "<https://example.invalid/3",
+        ],
+        false,
+    ),
+    (
+        "a parameter name with marks",
+        &["<https://example.invalid/2>; x-y.z=1; rel=\"next\""],
+        true,
+    ),
+    (
+        "an empty quoted rel",
+        &["<https://example.invalid/2>; rel=\"\""],
+        false,
+    ),
+    (
+        "an empty bare value",
+        &["<https://example.invalid/2>; title=; rel=\"next\""],
+        false,
+    ),
+    (
+        "an empty parameter name",
+        &["<https://example.invalid/2>; =x; rel=\"next\""],
+        false,
+    ),
+    (
+        "a space before a comma between links",
+        &["<https://example.invalid/1>; rel=\"prev\" , <https://example.invalid/2>; rel=\"next\""],
+        true,
+    ),
+    (
+        "a trailing semicolon",
+        &["<https://example.invalid/2>; rel=\"next\";"],
+        false,
+    ),
+    (
+        "a trailing comma",
+        &["<https://example.invalid/2>; rel=\"next\","],
+        false,
+    ),
+    (
+        "a space inside the address",
+        &["<https://example.invalid/a b>; rel=\"next\""],
+        false,
+    ),
+    (
+        "a quote inside a bare value",
+        &["<https://example.invalid/2>; rel=ne\"xt\""],
+        false,
+    ),
+    (
+        "a backslash inside a quoted rel",
+        &["<https://example.invalid/2>; rel=\"a\\b next\""],
+        false,
+    ),
+    (
+        "marks at both ends of the quoted range",
+        &["<https://example.invalid/2>; title=\" ~\"; rel=\"next\""],
+        true,
+    ),
+    (
+        "marks at both ends of the address range",
+        &["<https://example.invalid/!~>; rel=\"next\""],
+        true,
+    ),
 ];
 
 #[test]
@@ -2776,7 +2906,82 @@ fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), 
     Ok(())
 }
 
-const UNREAD_LINKS: [&str; 10] = [
+#[test]
+fn a_list_reply_tells_an_unread_link_header_apart_from_a_named_next_page()
+-> Result<(), Box<dyn Error>> {
+    let mut wrong = Vec::new();
+    for (link, said, unsaid) in [
+        (
+            "<https://example.invalid/2>; rel=\"next",
+            "the Link header of the host cannot be read",
+            ["names a next page", "reduce the items"],
+        ),
+        (
+            "<https://example.invalid/2>; rel=\"next\"",
+            "names a next page",
+            ["Link header", "cannot be read"],
+        ),
+    ] {
+        let fake = serve(move |seen, _| {
+            let body = if seen.target.contains("/jobs") {
+                json!({"total_count": 0, "jobs": []})
+            } else if seen.target.contains("/artifacts") {
+                json!({"total_count": 0, "artifacts": []})
+            } else {
+                json!({"total_count": 0, "workflow_runs": []})
+            };
+            Reply {
+                links: vec![link.to_owned()],
+                ..Reply::json(&body)
+            }
+        })?;
+        let host = Host::new(fake.address(), true, TOKEN.into());
+        for (list, error) in [
+            ("runs", host.runs(REPO, HEAD).err()),
+            ("jobs", host.jobs(REPO, 1, 1).err()),
+            ("artifacts", host.artifacts(REPO, 1).err()),
+        ] {
+            let text = error.map(|error| error.0).unwrap_or_default();
+            if !text.contains(said) || unsaid.iter().any(|word| text.contains(word)) {
+                wrong.push(format!("{list} with {link}: {text:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+const UNREAD_LINKS: [&str; 40] = [
+    "next only inside the address",
+    "next only inside another parameter",
+    "a second rel parameter of one link",
+    "an escaped quote in another parameter",
+    "an anchor before rel",
+    "an anchor after rel",
+    "an anchored link, then a next link with no anchor",
+    "spaces around the equals sign",
+    "tabs around the equals sign",
+    "a leading comma",
+    "two commas in a row",
+    "an anchor in other letter case",
+    "an anchor with no value",
+    "an address with no closing bracket before a last link",
+    "an address with no closing bracket before a bare address",
+    "an opening bracket inside the address",
+    "a link joined to a bare value",
+    "an anchor after a next rel",
+    "a slash in a bare value",
+    "an empty address",
+    "a tab inside a quoted value",
+    "an empty header value",
+    "a next link and a damaged second header",
+    "an empty bare value",
+    "an empty parameter name",
+    "a trailing semicolon",
+    "a trailing comma",
+    "a space inside the address",
+    "a quote inside a bare value",
+    "a backslash inside a quoted rel",
     "an address with no closing bracket",
     "text after the address that is not a parameter",
     "text before the address",
