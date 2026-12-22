@@ -91,7 +91,8 @@
 - In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
 - The joins of a batch need Git 2.45 or later. With an older Git the reader refuses the first join.
 - The joins of a batch use no setting or attribute file of the clone, the person or the machine. A merge driver that only the clone has does not run, so a file that needs it can be a conflict in the batch and none in the clone.
-- When a branch moved a file, Git names the conflict by the new name. If the other branch lists only the old name, the batch answer is `OneOf` for every possible cause.
+- When a branch moved a file, Git names the conflict by the new name. If the other branch lists only the old name, the batch answer is `OneOf` for every possible cause. The same is true for each path that Git names and no other member or base move lists, so the answer can also name a member that has no part in the conflict.
+- The reader of a batch tells every fault of the given commits at once, but a join that Git cannot make stops it at that join.
 - A member with more than one merge base with the base commit is refused. In a clone without the whole history, a member can be refused with "share no commit" although the full history has one.
 - Each join of a batch writes its new trees and files as loose objects into the store of the clone. Git removes them later when nothing names them.
 - For a member in conflict the reader also joins it onto each tree that a member joined so far, so the number of joins can grow with the square of the number of members.
