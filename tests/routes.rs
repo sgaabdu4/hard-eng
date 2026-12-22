@@ -612,19 +612,26 @@ fn each_place_and_key_of_a_root_field_gives_the_result_of_the_third_table() -> F
         rows.push(row(name, root, uses("1.0.0"), Every));
     }
     for field in ["overrides", "resolutions"] {
-        for key in [
-            "plain-two>plain",
-            "plain-two/plain",
-            "plain-two>plain@0.5.0",
-            "@plain/ext>plain",
+        for (key, value, reach) in [
+            ("plain-two>plain", "workspace:*", Every),
+            ("plain-two/plain", "workspace:*", Every),
+            ("plain-two>plain@0.5.0", "workspace:*", Every),
+            ("@plain/ext>plain", "workspace:*", Every),
+            ("plain", "1.0.0", Every),
+            ("ext>plain", "1.0.0", Every),
+            ("ext/plain", "1.0.0", Every),
+            ("plain@1.0.0", "1.0.0", Every),
+            ("plain-two>plain", "1.0.0", Every),
+            ("my-plain", "1.0.0", Free),
+            ("ext>my-plain", "1.0.0", Free),
         ] {
             rows.push(Row {
                 target: PLAIN,
                 ..row(
-                    format!("{field} {key}"),
-                    json!({field: {key: "workspace:*"}}),
+                    format!("{field} {key} {value}"),
+                    json!({field: {key: value}}),
                     uses("1.0.0"),
-                    Every,
+                    reach,
                 )
             });
         }
@@ -644,7 +651,8 @@ const CUSTOM: &str = "packages/custom_dir";
 const SCOPED: &str = "packages/@f/scoped";
 const AT: &str = "packages/a@b";
 
-const WORKSPACE_PATHS: [(&str, &str, &str, Reach); 45] = [
+const WORKSPACE_PATHS: [(&str, &str, &str, Reach); 46] = [
+    ("packages/@f", SCOPED, FAILS, Free),
     ("packages/shared", SHARED, LINKS, Free),
     ("./packages/shared", SHARED, LINKS, Free),
     ("packages/custom_dir", CUSTOM, LINKS, Free),
