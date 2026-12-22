@@ -57,10 +57,25 @@ def old_findings(
 
 
 class Drift(NamedTuple):
-    """The drift lines, and the pages of their pairs that have no clean base capture."""
+    """The drift lines, and the pages of their pairs that have no clean base capture; no page when such a pair holds one that is not a `plain_capture`."""
 
     lines: list[str]
     bare: list[Mapping[str, object]]
+
+
+def plain_capture(record: Mapping[str, object]) -> bool:
+    """Whether one `browser capture '<url>'` command took this page and the record names its whole address: no steps, start scripts, states file, own window height or measure by hand."""
+    from ui_position import replay_opening
+
+    opening = replay_opening(record)
+    return (
+        opening is not None
+        and opening[1]
+        and not record.get("route_redacted")
+        and not record.get("steps")
+        and not record.get("start_scripts")
+        and record.get("viewport_height") in (None, 900)
+    )
 
 
 def new_drift(
@@ -80,7 +95,7 @@ def new_drift(
         )
         for record in records
     }
-    bare: set[str] = set()
+    pairs: set[str] = set()
 
     def old(
         key: object, pair: Mapping[str, Slots], drifted: set[tuple[str, int]]
@@ -89,12 +104,15 @@ def new_drift(
             parts = measured_parts(bases[image] or {})
             before = slot_values([p for p in parts if p.get("key") == key])
             if any(before.get(slot) != now[slot] for slot in drifted):
-                bare.update(each for each in pair if bases[each] is None)
+                if any(bases[each] is None for each in pair):
+                    pairs.update(pair)
                 return False
         return True
 
     lines = drift_problem(records, old)
-    return Drift(lines, [r for r in records if str(r["image"]) in bare])
+    held = [record for record in records if str(record["image"]) in pairs]
+    plain = all(map(plain_capture, held))
+    return Drift(lines, [r for r in held if plain and bases[str(r["image"])] is None])
 
 
 def base_step(
