@@ -201,10 +201,12 @@ def _scope(root: Path) -> tuple[str, str] | None:
     return (target, tip) if tip else None
 
 
-def unshipped_commits(root: Path, point: str, shipped: str) -> frozenset[str] | None:
-    """The commits after `point` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
+def unshipped_commits(
+    root: Path, point: str, shipped: str, head: str = "HEAD"
+) -> frozenset[str] | None:
+    """The commits from `point` to `head` that the `shipped` commit lacks; None, so every commit is judged, when git cannot list them."""
     done = subprocess.run(
-        ["git", "rev-list", "HEAD", "--not", point, shipped, "--"],
+        ["git", "rev-list", head, "--not", point, shipped, "--"],
         cwd=root,
         capture_output=True,
         text=True,
