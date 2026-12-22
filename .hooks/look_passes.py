@@ -388,14 +388,13 @@ def covers(root: Path, head: str, point: str, record: Record, item: Record) -> b
     )
 
 
-def _own_read(source: Record, item: Record, head: str, file: str) -> bool:
-    """Whether a finished run at this head read the picture of this entry under this file name; only then a held entry stays a read of this head."""
+def _own_read(source: Record, item: Record, head: str) -> bool:
+    """Whether a finished run at this head read the picture of this entry; only then a held entry stays a read of this head."""
     return (
         source.get("head") == head
         and source.get("outcome") in VERDICTS
         and item.get("read") is True
         and not carried(item)
-        and item.get("file") == file
     )
 
 
@@ -407,7 +406,7 @@ def combined(
     root: Path | None = None,
     head: str = "",
 ) -> Record:
-    """One record for all images: each held place keeps its earlier entry, the others come from the new review. With no review, `base` gives the verdict. A held entry is marked as carried from the head of its record, but not when `_own_read` holds: then it stays a read of this head, under a frame name that no other entry has."""
+    """One record for all images: each held place keeps its earlier entry, the others come from the new review. With no review, `base` gives the verdict. A held entry is marked as carried from the head of its record, but not when `_own_read` holds: then it stays as that run wrote it, with its old file name after a rename, under a frame name that no other entry has."""
     record = dict(fresh if fresh is not None else base)
     index = _LegacyIndex()
     reviewed = _images(fresh) if fresh is not None else []
@@ -419,11 +418,11 @@ def combined(
         source, item = held[place] if place in held else ({}, next(rest))
         entry = {**item, "file": image.name}
         if place in held:
-            if item.get("file") != image.name:
-                entry.pop("was", None)
-            if _own_read(source, item, head, image.name):
-                entry["name"] = next(free)
+            if _own_read(source, item, head):
+                entry = {**item, "name": next(free)}
             else:
+                if item.get("file") != image.name:
+                    entry.pop("was", None)
                 entry["carried_from"] = source.get("head") or item.get("carried_from")
                 entry["carried_heads"] = _carried_heads(item, source, root, index)
         entries.append(entry)
