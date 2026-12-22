@@ -14,6 +14,8 @@ const STRICT_FLAGS: [&str; 9] = [
     "useUnknownInCatchVariables",
 ];
 
+const CHAIN_LIMIT: usize = 64;
+
 const WRITING_KEYS: [&str; 1] = ["generateTrace"];
 
 const SOURCE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
@@ -149,12 +151,20 @@ pub(crate) fn base_file(root: &Path, from: &str, base: &str) -> Result<String, S
     }
 }
 
+pub(crate) fn is_next(seen: &mut BTreeSet<String>, file: &str) -> Result<bool, String> {
+    let next = seen.insert(file.to_owned());
+    if seen.len() > CHAIN_LIMIT {
+        return Err(format!("{file} extends too many files"));
+    }
+    Ok(next)
+}
+
 pub fn settings(root: &Path, file: &str) -> Result<String, String> {
     let mut current = file.to_owned();
     let mut layers = Vec::new();
     let mut seen = BTreeSet::new();
     loop {
-        if !seen.insert(current.clone()) {
+        if !is_next(&mut seen, &current)? {
             return Err(format!("circular extends at {current}"));
         }
         let bytes = crate::git::read_project_file(root, &current)
