@@ -1894,6 +1894,38 @@ fn a_stalled_body_a_failure_before_a_status_and_a_signed_203_each_give_their_own
 }
 
 #[test]
+fn a_download_follows_each_redirect_status_and_only_to_a_safe_address() -> Result<(), Box<dyn Error>>
+{
+    for status in [301, 302, 303, 307, 308] {
+        let fake = serve(move |seen, port| {
+            if seen.target == ZIP {
+                Reply {
+                    status,
+                    ..Reply::redirect(format!("http://127.0.0.1:{port}/blob/9"))
+                }
+            } else {
+                Reply::bytes(b"PK".to_vec())
+            }
+        })?;
+        let host = Host::new(fake.address(), true, TOKEN.into());
+        assert_eq!(
+            host.download(REPO, 9).ok(),
+            Some(b"PK".to_vec()),
+            "{status}"
+        );
+    }
+    let fake = serve(|_, _| Reply::redirect("http://example.invalid/blob/9".to_owned()))?;
+    let dir = scratch::scratch("stage-run-unsafe-address")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into()).keeping(dir.clone());
+    assert!(host.download(REPO, 9).is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("index.tsv"))?,
+        format!("0001\t{ZIP}\t302\tnext no\t-\n")
+    );
+    Ok(())
+}
+
+#[test]
 fn a_host_that_keeps_nothing_writes_nothing() -> Result<(), Box<dyn Error>> {
     let fake = serve(|_, _| Reply::json(&json!({"total_count": 0, "workflow_runs": []})))?;
     let host = Host::new(fake.address(), true, "token".into());
