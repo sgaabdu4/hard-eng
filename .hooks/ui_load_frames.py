@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import cast
 
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
@@ -60,63 +61,39 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
 const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
-SEEN_JS
+BUSY_JS
 return JSON.stringify({ blank, parts, ran, holds, busy });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
-SEEN_JS = """const seen = (el) => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && el.checkVisibility(VISIBLE); };
-const inFirst = (el) => { const b = el.getBoundingClientRect(); return b.top + scrollY < innerHeight && b.bottom + scrollY > 0 && b.left < innerWidth && b.right > 0; };
-const readable = (el, s) => (!CLEAR.test(s.color) || s.backgroundClip.includes("text")) && [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
-const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
-const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
-const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
-const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
-const filled = new Set();
-const climb = (el) => { for (let n = el; n && !filled.has(n); n = n.parentElement) filled.add(n); };
-for (const el of document.querySelectorAll("body *")) {
-  if (!seen(el)) continue;
-  const s = getComputedStyle(el);
-  if (readable(el, s) || drawnBox(el, s) || isMedia(el)) climb(el);
-}
-const moving = new Set(document.getAnimations().filter((a) => a.playState === "running" && a.effect).map((a) => a.effect.target));
-const hasSize = (el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; };
-const hasText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nodeValue.trim());
-const setContent = (s) => !/^(none|normal)$/.test(s.content);
-const ringed = (s) => s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0 && !CLEAR.test(s.outlineColor);
-const draws = (s) => s.visibility !== "hidden" && (inked(s) || edged(s) || ringed(s) || s.borderImageSource !== "none" || s.backdropFilter !== "none");
-const UNKNOWN = [
-  (el) => el === document.body,
-  (el) => el.shadowRoot !== null,
-  (el, s) => s.display === "contents",
-  (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return setContent(s) && s.display !== "none" && s.visibility !== "hidden" && (s.content !== '""' || draws(s)); }),
-  (el, s) => draws(s) && el.checkVisibility(VISIBLE) && (hasSize(el) || s.display === "inline" || s.boxShadow !== "none"),
-  (el, s) => hasText(el) && el.checkVisibility(VISIBLE) && (seen(el) ? s.textShadow !== "none" || !CLEAR.test(s.webkitTextFillColor) || parseFloat(s.webkitTextStrokeWidth) > 0 : s.overflow === "visible" && s.clip === "auto" && !CLEAR.test(s.color)),
-  (el, s) => s.display === "list-item" && (s.listStyleType !== "none" || s.listStyleImage !== "none"),
-  (el, s) => setContent(s) || el.localName === "audio",
-  (el) => moving.has(el),
-];
-const rendered = (el) => { let n = el; while (n && getComputedStyle(n).display === "contents") n = n.parentElement; return !n || n.checkVisibility(); };
-const unknown = (region) => [region, ...region.querySelectorAll("*")].some((el) => { const s = getComputedStyle(el); return rendered(el) && UNKNOWN.some((paints) => paints(el, s)); });
-const busy = {}, busyCounts = {}, regions = (window.__heBusy = {});
-for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
+BUSY_JS = """const busy = [], busyCounts = {}, regions = (window.__heBusy = {});
+for (const el of document.querySelectorAll('[aria-busy="true"]')) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  const at = `${el.localName} ${count}`;
-  if (inFirst(el)) busy[at] = filled.has(el) || unknown(el);
-  regions[at] = el;
+  busy.push(`${el.localName} ${count}`);
+  regions[`${el.localName} ${count}`] = el;
 }"""
-HIDE_REGION = """(() => {
+PAINT_REGION = """(() => {
 const region = window.__heBusy[AT];
-window.__heStyle = region.style.cssText;
+window.__heStyle = region.getAttribute("style");
 region.style.setProperty("transition", "none", "important");
-region.style.setProperty("opacity", "0", "important");
+for (const [name, value] of Object.entries(PAINT)) region.style.setProperty(name, value, "important");
 return true;
 })()"""
-SHOW_REGION = """(() => {
-const region = window.__heBusy[AT];
-const box = region.getBoundingClientRect();
-const hidden = region.isConnected && getComputedStyle(region).opacity === "0" && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
-region.style.cssText = window.__heStyle;
-return hidden;
+RESTORE_REGION = """(() => {
+const region = window.__heBusy[AT], own = window.__heStyle;
+const kept = region.isConnected && Object.keys(PAINT).every((name) => region.style.getPropertyPriority(name) === "important");
+region.style.cssText = `${own || ""};transition:none!important`;
+getComputedStyle(region).opacity;
+region.style.cssText = own || "";
+if (region.getAttribute("style") !== own) {
+  if (own === null) region.removeAttribute("style");
+  else region.setAttribute("style", own);
+}
+return kept;
 })()"""
+MARK = {"background": "#f0f"}
+CORNER = {"background": "linear-gradient(#f0f, #f0f) 100% 100% / 2px 2px no-repeat"}
+HIDE = {"opacity": "0", "visibility": "hidden"}
+WHOLE_PAGE = "--full"
+WATCH = (3, 30)
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -151,9 +128,9 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and whether each busy region of the first screen shows anything."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and the name of each busy region."""
     return (
-        FRAME_SCRIPT.replace("SEEN_JS", SEEN_JS)
+        FRAME_SCRIPT.replace("BUSY_JS", BUSY_JS)
         .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
@@ -257,29 +234,62 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
     return found + moved + empty_busy(loading)
 
 
-def prove_empty(step: Callable[..., str], held: Frame) -> None:
-    """Keep a busy region as empty only when the picture of the held first screen stays the same, byte for byte, with that region hidden; the pictures show page data, so their folder goes at once, also after a failure."""
-    if not held.get("holds"):
-        return
-    busy = cast(dict[str, bool], held["busy"])
-    for at in [at for at, shows in busy.items() if not shows]:
-        with TemporaryDirectory() as folder:
-            shown, hidden = Path(folder) / "shown.png", Path(folder) / "hidden.png"
-            step("screenshot", str(shown))
-            step("eval", HIDE_REGION.replace("AT", json.dumps(at)))
-            step("screenshot", str(hidden))
-            was_hidden = json.loads(
-                step("eval", SHOW_REGION.replace("AT", json.dumps(at)))
-            )
-            busy[at] = not was_hidden or shown.read_bytes() != hidden.read_bytes()
+def picture(step: Callable[..., str], file: Path, *options: str) -> bytes:
+    """One picture of the held page; it shows page data, so its file goes at once."""
+    step("screenshot", *options, str(file))
+    data = file.read_bytes()
+    file.unlink()
+    return data
+
+
+def painted_picture(
+    step: Callable[..., str], file: Path, at: str, paint: dict[str, str], *options: str
+) -> bytes | None:
+    """The picture with one style forced on the region, which then gets its own style back; None when the region left the page or lost the forced style, so the picture proves nothing."""
+    region, forced = json.dumps(at), json.dumps(paint)
+    step("eval", PAINT_REGION.replace("[AT]", f"[{region}]").replace("PAINT", forced))
+    try:
+        data = picture(step, file, *options)
+    finally:
+        restore = RESTORE_REGION.replace("[AT]", f"[{region}]")
+        kept = json.loads(step("eval", restore.replace("PAINT", forced)))
+    return data if kept else None
+
+
+def proven_empty(step: Callable[..., str], held: Frame) -> list[str]:
+    """The busy regions of the held page that are in view (a mark changes the screen), not cut off (a mark in the last corner changes the whole page) and show nothing (hiding them changes no byte of the whole page), on a page that then stays the same for the seconds and the pictures of `WATCH`, so a skeleton that hides for a while shows; a page that moves gets no finding. A region that changes the screen when it hides needs no picture of the whole page."""
+    if not held.get("holds") or not held["busy"]:
+        return []
+    empty: list[str] = []
+    with TemporaryDirectory() as folder:
+        file = Path(folder) / "held.png"
+        screen, page = picture(step, file), None
+        for at in cast(list[str], held["busy"]):
+            if painted_picture(step, file, at, MARK) in (None, screen):
+                continue
+            if painted_picture(step, file, at, HIDE) != screen:
+                continue
+            page = page or picture(step, file, WHOLE_PAGE)
+            if painted_picture(step, file, at, CORNER, WHOLE_PAGE) in (None, page):
+                continue
+            if painted_picture(step, file, at, HIDE, WHOLE_PAGE) == page:
+                empty.append(at)
+        if not empty or picture(step, file) != screen:
+            return []
+        seconds, pictures = WATCH
+        end, taken = monotonic() + seconds, 0
+        while picture(step, file, WHOLE_PAGE) == page:
+            taken += 1
+            if taken >= pictures and monotonic() >= end:
+                return empty
+    return []
 
 
 def empty_busy(held: Frame) -> list[Finding]:
-    """Each busy region of the held page's first screen that paints nothing; a thing that the script cannot judge (`UNKNOWN`) counts as painted, and `prove_empty` checks the rest."""
-    if not held.get("holds"):
-        return []
-    busy = cast(dict[str, bool], held["busy"])
-    return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
+    return [
+        {"rule": "empty-busy", "at": at}
+        for at in cast(list[str], held.get("empty", []))
+    ]
 
 
 StatePage = tuple[bool, list[Finding]]
@@ -372,7 +382,7 @@ def held_page(
         )
     loading, found = page_frame(step), measure()
     text = json.loads(step("eval", PAGE_TEXT))
-    prove_empty(step, loading)
+    loading["empty"] = proven_empty(step, loading)
     return held[0], loading, found, text
 
 
