@@ -366,7 +366,9 @@ fn wrong_values(field: &str, sort: Sort) -> Vec<(&'static str, Fault)> {
             (r#"["src/lib.rs", ""]"#, item(1, Reason::Empty)),
         ],
         Sort::Places => vec![
-            ("5", fault(field, Reason::NotList)),
+            ("5", fault(field, Reason::NotTextOrList)),
+            ("{}", fault(field, Reason::NotTextOrList)),
+            ("null", fault(field, Reason::NotTextOrList)),
             ("[]", fault(field, Reason::Empty)),
             (r#""""#, fault(field, Reason::Empty)),
             (r#"["src/other.rs", ""]"#, item(1, Reason::Empty)),
@@ -408,7 +410,7 @@ fn each_form_fault_of_a_proof_field_is_named_for_each_kind() {
             }
         }
     }
-    assert_eq!(cases, 49);
+    assert_eq!(cases, 51);
 }
 
 #[test]
@@ -563,7 +565,18 @@ fn missing(field: &str, path: &str) -> Missing {
     Missing {
         field: field.into(),
         path: path.into(),
-        not_in: NotIn::Head,
+        not_in: if field.starts_with("proof.fixes") {
+            NotIn::EitherTree
+        } else {
+            NotIn::Head
+        },
+    }
+}
+
+fn absent(field: &str, path: &str) -> Reason {
+    match missing(field, path).not_in {
+        NotIn::Head => Reason::NotInHead(path.into()),
+        NotIn::EitherTree => Reason::NotInEitherTree(path.into()),
     }
 }
 
@@ -591,23 +604,28 @@ fn verdict_of(result: &RowResult) -> Verdict {
 fn one_run_names_a_bad_regression_row_an_absent_test_and_an_empty_undo() {
     let mut no_path = row("regression", "bug");
     change(&mut no_path.proof, "fixes", r#"["parse_total"]"#);
-    let mut absent = row("test", "absent");
-    change(&mut absent.proof, "file", r#""tests/none.rs""#);
-    let mut shape = file(vec![no_path, absent, row("journey", "good")]);
+    let mut no_file = row("test", "absent");
+    change(&mut no_file.proof, "file", r#""tests/none.rs""#);
+    let mut shape = file(vec![no_path, no_file, row("journey", "good")]);
     change(&mut shape.fields, "undo", r#""""#);
     let reading = read(&shape, Moment::Verify);
-    let absent_file = |path: &str| Reason::NotInHead(path.into());
     assert_eq!(reading.faults(), vec![fault("undo", Reason::Empty)]);
     assert_eq!(
         reading.rows(),
         vec![
             Judged {
                 id: Some("bug".into()),
-                result: faulty(vec![fault("proof.fixes[0]", absent_file("parse_total"))]),
+                result: faulty(vec![fault(
+                    "proof.fixes[0]",
+                    absent("proof.fixes[0]", "parse_total")
+                )]),
             },
             Judged {
                 id: Some("absent".into()),
-                result: faulty(vec![fault("proof.file", absent_file("tests/none.rs"))]),
+                result: faulty(vec![fault(
+                    "proof.file",
+                    absent("proof.file", "tests/none.rs")
+                )]),
             },
             ready("journey", "good"),
         ]
@@ -708,7 +726,7 @@ fn each_proof_kind_is_judged_by_the_trees_that_hold_its_file_at_each_moment() {
                 Proof::Rule { .. } => {}
             }
             let no_base = fault(field, Reason::NotInBase(path.to_string()));
-            let absent = fault(field, Reason::NotInHead(path.to_string()));
+            let absent = fault(field, absent(field, path));
             let expected = match expected {
                 "ready" => RowResult::Ready(wanted),
                 "waiting" => RowResult::Waiting(vec![missing(field, path)]),
@@ -792,7 +810,7 @@ fn a_folder_is_a_missing_file() {
         );
         assert_eq!(
             only_row(shape, Moment::Verify).0,
-            faulty(vec![fault(field, Reason::NotInHead(folder.into()))])
+            faulty(vec![fault(field, absent(field, folder))])
         );
     }
 }
@@ -901,7 +919,7 @@ impl Plant {
     fn alone(&self, id: &str, moment: Moment) -> RowResult {
         let field = self.field;
         match &self.reason {
-            Reason::NotInHead(path) if moment == Moment::Plan => {
+            Reason::NotInHead(path) | Reason::NotInEitherTree(path) if moment == Moment::Plan => {
                 RowResult::Waiting(vec![missing(field, path)])
             }
             Reason::SharedId(_) => faulty(vec![fault(field, Reason::SharedId(id.into()))]),
@@ -945,7 +963,7 @@ fn row_plants() -> Vec<Plant> {
         ("proof.fixes", "5", 13, Reason::NotList),
         ("proof.fixes", "[]", 13, Reason::Empty),
         ("proof.same_cause", "missing", 24, Reason::MissingField),
-        ("proof.same_cause", "5", 14, Reason::NotList),
+        ("proof.same_cause", "5", 14, Reason::NotTextOrList),
         ("proof.same_cause", "[]", 14, Reason::Empty),
         ("proof.status", "unknown", 19, Reason::UnknownField),
         ("proof.rule", "unknown", 19, Reason::UnknownField),
@@ -961,7 +979,6 @@ fn row_plants() -> Vec<Plant> {
         });
     }
     let not_plain = |path: &str| Reason::NotPlainPath(path.into());
-    let absent = |path: &str| Reason::NotInHead(path.into());
     for (kind, target, how, order, field, reason) in [
         (
             "pin",
@@ -1017,7 +1034,7 @@ fn row_plants() -> Vec<Plant> {
             r#""tests/none.rs""#,
             11,
             "proof.file",
-            absent("tests/none.rs"),
+            absent("proof.file", "tests/none.rs"),
         ),
         (
             "regression",
@@ -1025,7 +1042,7 @@ fn row_plants() -> Vec<Plant> {
             r#""tests""#,
             11,
             "proof.file",
-            absent("tests"),
+            absent("proof.file", "tests"),
         ),
         (
             "regression",
@@ -1041,7 +1058,7 @@ fn row_plants() -> Vec<Plant> {
             r#"["parse_total"]"#,
             13,
             "proof.fixes[0]",
-            absent("parse_total"),
+            absent("proof.fixes[0]", "parse_total"),
         ),
     ] {
         plants.push(Plant {
@@ -1334,7 +1351,10 @@ fn a_form_fault_hides_no_path_fault_of_the_same_row() {
         faulty(vec![
             fault("text", Reason::Empty),
             fault("proof.file", Reason::NotPlainPath("../escape.rs".into())),
-            fault("proof.fixes[0]", Reason::NotInHead("parse_total".into())),
+            fault(
+                "proof.fixes[0]",
+                Reason::NotInEitherTree("parse_total".into())
+            ),
         ])
     );
     let mut pin = row("pin", "pin");
@@ -1549,4 +1569,44 @@ fn a_file_of_one_tree_may_be_a_folder_of_the_other() {
     change(&mut shape.proof, "fixes", r#"["tool"]"#);
     let reading = judge(&file(vec![shape]).text(), Moment::Verify, &held);
     assert_eq!(reading.verdict(), Verdict::Ready, "{reading:?}");
+}
+
+#[test]
+fn the_first_valid_id_labels_a_row_that_repeats_its_id() {
+    for (ids, label) in [
+        (["first", "second"], "first"),
+        (["first", ""], "first"),
+        (["-", "second"], "second"),
+    ] {
+        let mut twice = row("test", ids[0]);
+        twice.outer.insert(1, ("id".into(), quoted(ids[1])));
+        let reading = read(&file(vec![twice]), Moment::Verify);
+        assert_eq!(reading.rows()[0].id.as_deref(), Some(label), "{ids:?}");
+    }
+    let mut number = row("test", "first");
+    number.outer.insert(1, ("id".into(), "5".into()));
+    let reading = read(&file(vec![number]), Moment::Verify);
+    assert_eq!(reading.rows()[0].id.as_deref(), Some("first"));
+}
+
+#[test]
+fn a_reading_gives_the_texts_of_the_file_that_passed_their_check() {
+    let shape = file(vec![row("test", "good")]);
+    let reading = read(&shape, Moment::Plan);
+    assert_eq!(reading.outcome(), Some("The outcome."));
+    assert_eq!(reading.scope(), Some("The scope."));
+    assert_eq!(reading.undo(), Some("Revert the change."));
+    let mut faulty = shape.clone();
+    change(&mut faulty.fields, "outcome", "5");
+    change(&mut faulty.fields, "scope", "missing");
+    faulty.fields.push(("undo".into(), quoted("Another undo.")));
+    let reading = read(&faulty, Moment::Plan);
+    assert_eq!(reading.outcome(), None);
+    assert_eq!(reading.scope(), None);
+    assert_eq!(reading.undo(), Some("Revert the change."));
+    let ended = judge("[]", Moment::Plan, &facts());
+    assert_eq!(
+        (ended.outcome(), ended.scope(), ended.undo()),
+        (None, None, None)
+    );
 }
