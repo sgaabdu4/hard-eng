@@ -278,8 +278,6 @@ SMUGGLED = f"Controls: None — no visual change; Spinner — new `{SPINNER}`"
     [
         [SMUGGLED],
         [f"{SMUGGLED} — {MOCKUP}"],
-        ["```", ENTRY, "```"],
-        ["~~~text", ENTRY, "~~~"],
         [f"Controls: Spinner — new `{SPINNER}`"],
         [f"Controls: Spinner — new `{SPINNER}` — a picture follows"],
         [f"Controls: Pay button — reuses `{BUTTON}`", ENTRY],
@@ -287,8 +285,6 @@ SMUGGLED = f"Controls: None — no visual change; Spinner — new `{SPINNER}`"
     ids=[
         "none-line",
         "none-line-with-mockup",
-        "code-fence",
-        "tilde-fence",
         "no-mockup",
         "words-in-place-of-a-mockup",
         "two-controls-lines",
@@ -299,6 +295,21 @@ def test_only_a_judged_entry_counts(tmp_path: Path, lines: list[str]) -> None:
     root = project(tmp_path)
     write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": plan(*lines, YES)})
     assert findings(root) == [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."]
+
+
+@pytest.mark.parametrize("marks", ["```", "~~~"], ids=["backticks", "tildes"])
+def test_an_entry_in_a_code_block_counts_where_the_plan_check_judges_it(
+    tmp_path: Path, marks: str
+) -> None:
+    """The plan check reads the `Controls:` line of the raw section, so it judges the mockup of this entry too."""
+    from plan_controls import control_entries
+    from plans import plan_sections
+
+    root = project(tmp_path)
+    text = document(YES, entry=f"{marks}\n{ENTRY}\n{marks}")
+    write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": text})
+    assert control_entries(plan_sections(text)["ux_reference"]) == [ENTRY[10:]]
+    assert findings(root) == []
 
 
 OWN, BESIDE = "features/billing/PLAN.md", "features/later/PLAN.md"
