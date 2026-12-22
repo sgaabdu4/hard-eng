@@ -550,6 +550,7 @@ pub enum Answer {
 pub enum Fault {
     NoApprovedProvider,
     ProviderName,
+    JobName,
     OtherJob,
     NoAttempt,
     ModelStopWithNoModel,
@@ -560,6 +561,7 @@ impl Fault {
         match self {
             Fault::NoApprovedProvider => "no-approved-provider",
             Fault::ProviderName => "bad-provider-name",
+            Fault::JobName => "bad-job-name",
             Fault::OtherJob => "attempts-of-two-jobs",
             Fault::NoAttempt => "no-attempt",
             Fault::ModelStopWithNoModel => "model-stop-with-no-model",
@@ -581,6 +583,9 @@ pub fn answer(uses: &Uses<'_>, attempts: &[Attempt]) -> Result<Answer, Fault> {
         Uses::Runner => &[],
     };
     let jobs: BTreeSet<&String> = attempts.iter().filter_map(stopped_job).collect();
+    if !jobs.iter().all(|name| is_name(name)) {
+        return Err(Fault::JobName);
+    }
     if jobs.len() > 1 {
         return Err(Fault::OtherJob);
     }
@@ -662,6 +667,7 @@ pub enum Refusal {
     Unreadable,
     Object,
     Settings,
+    Job,
     Provider,
 }
 
@@ -671,6 +677,7 @@ impl Refusal {
             Refusal::Unreadable => "unreadable-record",
             Refusal::Object => "bad-object-id",
             Refusal::Settings => "settings-not-approved",
+            Refusal::Job => "bad-job-name",
             Refusal::Provider => "provider-not-approved",
         }
     }
@@ -694,6 +701,9 @@ pub fn resume(record: &str, now: &Now<'_>) -> Handoff {
     }
     if !is_digest(settings) || settings != base_settings {
         return Handoff::Refused(Refusal::Settings);
+    }
+    if !known.jobs.iter().all(|name| is_name(name)) {
+        return Handoff::Refused(Refusal::Job);
     }
     let approved = known.approved;
     let is_approved = |name: &str| approved.iter().any(|listed| listed == name);
