@@ -1,3 +1,4 @@
+use crate::forms;
 use crate::tools::sha256_hex;
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, Error, MapAccess, Visitor};
@@ -141,14 +142,7 @@ impl Decline {
 }
 
 fn plain_path(file: &str) -> Result<(), Fault> {
-    let known = |c: char| c.is_ascii_alphanumeric() || " ._-+@~#%=,()[]{}!$&'".contains(c);
-    let plain = |part: &str| {
-        !matches!(part, "" | "." | "..")
-            && part.chars().all(known)
-            && !part.starts_with(' ')
-            && !part.ends_with(' ')
-    };
-    if file.split('/').all(plain) {
+    if forms::is_path(file) {
         Ok(())
     } else {
         Err(Fault::BadPath)
@@ -156,9 +150,7 @@ fn plain_path(file: &str) -> Result<(), Fault> {
 }
 
 fn told(field: &'static str, text: String) -> Result<String, Fault> {
-    let hidden = |c: char| c.is_control() && c != '\n' && c != '\t';
-    let shown = text.replace("\r\n", "\n");
-    if text.contains(|c: char| c.is_ascii_alphanumeric()) && !shown.contains(hidden) {
+    if forms::told_faults(&text).is_empty() {
         Ok(text)
     } else {
         Err(Fault::BadText(field))
