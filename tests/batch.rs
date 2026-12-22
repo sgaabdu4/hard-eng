@@ -1437,6 +1437,40 @@ fn a_conflict_with_no_possible_cause_left_is_refused_by_name() {
 }
 
 #[test]
+fn no_kept_member_is_named_when_the_joins_come_back_to_the_tree_of_this_base() {
+    let shared = conflict(&["shared.ts"]);
+    let rows = [
+        ("own.ts", "moved.ts", &shared, one_of(&[], true)),
+        ("own.ts", "shared.ts", &shared, With::Base),
+        ("shared.ts", "moved.ts", &shared, one_of(&[], true)),
+        ("shared.ts", "shared.ts", &shared, With::Base),
+        ("shared.ts", "moved.ts", &tree("+c"), With::Base),
+    ];
+    for (path, moved_path, joined, with) in rows {
+        let kept = [(member("a", &[path]), true), (member("b", &[path]), true)];
+        let last = member("c", &["shared.ts"]);
+        let mut made = facts(
+            &[
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("base")),
+                ("base", "c", joined.clone()),
+            ],
+            &[
+                ("base", Checked::Passed),
+                ("+a", Checked::Passed),
+                ("+c", failed(&["types"])),
+            ],
+        );
+        made.moves = moves(&[moved_path]);
+        assert_eq!(
+            named(&kept, &last, &made),
+            Some(with),
+            "{path} {moved_path} {joined:?}"
+        );
+    }
+}
+
+#[test]
 fn a_kept_member_whose_join_changed_nothing_is_not_named() {
     let same = (member("a", &["shared.ts"]), false);
     let other = (member("b", &["shared.ts"]), true);
