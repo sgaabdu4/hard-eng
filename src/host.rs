@@ -116,8 +116,11 @@ enum Answer {
     Reply {
         status: u16,
         body: Vec<u8>,
-        location: Option<String>,
         next: bool,
+    },
+    Unkept {
+        status: u16,
+        location: Option<String>,
     },
     Failed(&'static str),
 }
@@ -451,35 +454,32 @@ impl Host {
             Err(_) => return self.failed(shown, Failure::Unknown),
         };
         let status = response.status().as_u16();
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        };
-        let location = header("location");
-        let named_next = side == Side::Api
-            && response
+        let links: Vec<Option<bool>> = match side {
+            Side::Signed => Vec::new(),
+            Side::Api => response
                 .headers()
                 .get_all("link")
                 .iter()
-                .any(|value| value.to_str().is_ok_and(link_names_next));
+                .map(|value| value.to_str().ok().and_then(link_next))
+                .collect(),
+        };
+        let more = links.iter().any(|link| *link != Some(false));
         let next = match side {
             Side::Signed => "-",
-            Side::Api if named_next => "next yes",
+            Side::Api if links.contains(&Some(true)) => "next yes",
+            Side::Api if more => "next unread",
             Side::Api => "next no",
         };
         let kept =
             !(300..400).contains(&status) && (side == Side::Api || (200..300).contains(&status));
         if !kept {
             self.keep(shown, &status.to_string(), next, None);
-            return Answer::Reply {
-                status,
-                body: Vec::new(),
-                location,
-                next: named_next,
-            };
+            let location = response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            return Answer::Unkept { status, location };
         }
         match response.body_mut().with_config().limit(room).read_to_vec() {
             Ok(body) => {
@@ -488,8 +488,7 @@ impl Host {
                 Answer::Reply {
                     status,
                     body,
-                    location,
-                    next: named_next,
+                    next: more,
                 }
             }
             Err(ureq::Error::BodyExceedsLimit(_)) => self.failed(shown, Failure::OverCap),
@@ -531,7 +530,6 @@ impl Host {
                 status: 200,
                 body,
                 next,
-                ..
             } => serde_json::from_slice(&body)
                 .map(|value| (value, next))
                 .map_err(|error| {
@@ -539,9 +537,11 @@ impl Host {
                         "GET {path}: the answer is not in a shape the program knows: {error}"
                     ))
                 }),
-            Answer::Reply { status, .. } => Err(HostError(format!(
-                "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
-            ))),
+            Answer::Reply { status, .. } | Answer::Unkept { status, .. } => {
+                Err(HostError(format!(
+                    "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
+                )))
+            }
         }
     }
 
@@ -593,13 +593,12 @@ impl Host {
                     "GET {path}: no whole answer was read ({word})."
                 )));
             }
-            Answer::Reply {
+            Answer::Unkept {
                 status: 301 | 302 | 303 | 307 | 308,
                 location,
-                ..
             } => location
                 .ok_or_else(|| HostError(format!("GET {path}: the redirect has no location")))?,
-            Answer::Reply { status, .. } => {
+            Answer::Reply { status, .. } | Answer::Unkept { status, .. } => {
                 return Err(HostError(format!(
                     "GET {path}: the host answered {status}, and a redirect was expected"
                 )));
@@ -617,32 +616,33 @@ impl Host {
             Answer::Reply {
                 status: 200, body, ..
             } => Ok(body),
-            Answer::Reply { status, .. } => Err(HostError(format!(
-                "GET {path}: the download answered {status}"
-            ))),
+            Answer::Reply { status, .. } | Answer::Unkept { status, .. } => Err(HostError(
+                format!("GET {path}: the download answered {status}"),
+            )),
         }
     }
 }
 
 type Reader<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 
-fn link_names_next(value: &str) -> bool {
+fn link_next(value: &str) -> Option<bool> {
     let mut text = value.chars().peekable();
     loop {
         skip(&mut text, |c| c.is_ascii_whitespace() || c == ',');
-        if text.next() != Some('<') || !text.by_ref().any(|c| c == '>') {
-            return false;
+        match text.next() {
+            None => return Some(false),
+            Some('<') => {}
+            Some(_) => return None,
         }
-        match link_rel(&mut text) {
-            None => return false,
-            Some(rel)
-                if rel
-                    .split_ascii_whitespace()
-                    .any(|kind| kind.eq_ignore_ascii_case("next")) =>
-            {
-                return true;
-            }
-            Some(_) => {}
+        if !text.by_ref().any(|c| c == '>') {
+            return None;
+        }
+        let rel = link_rel(&mut text)?;
+        if rel
+            .split_ascii_whitespace()
+            .any(|kind| kind.eq_ignore_ascii_case("next"))
+        {
+            return Some(true);
         }
     }
 }
