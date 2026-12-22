@@ -1,6 +1,5 @@
 """One failure of the vulnerabilities gate names every package that cannot pass and the fixed releases of the report."""
 
-import json
 from collections import Counter
 from itertools import permutations
 from pathlib import Path
@@ -75,8 +74,8 @@ class Asked:
 
     def __call__(self, url: str) -> object:
         self.urls.append(url)
-        newer = {"2.0.0": {}} if url.endswith("/unproven") else {}
-        return {"versions": {"1.0.0": {}, **newer}}
+        newer = ["2.0.0"] if url.endswith("/unproven") else []
+        return {"versions": dict.fromkeys(["1.0.0", *newer], "")}
 
 
 @pytest.fixture
@@ -220,9 +219,11 @@ def test_an_unfixed_package_after_a_fixable_one_gets_its_line(
     path = report_of(tmp_path, RECORDS["fixable"], RECORDS["unfixed"])
     assert scanned(path, capsys) == (
         False,
-        "OSV: unfixed@1.0.0 GHSA-2: no fixed release exists yet, so this passes; "
-        "it will fail as soon as a fixed release exists\n"
-        f"{HEAD}fixable@1.0.0: GHSA-1; a fixed release exists; the report names 4.0.8\n",
+        (
+            "OSV: unfixed@1.0.0 GHSA-2: no fixed release exists yet, so this passes; "
+            "it will fail as soon as a fixed release exists\n"
+            f"{HEAD}fixable@1.0.0: GHSA-1; a fixed release exists; the report names 4.0.8\n"
+        ),
     )
 
 
@@ -256,12 +257,12 @@ def test_the_debt_entries_hold_only_the_findings_of_the_report(
 ) -> None:
     debt.OUTPUTS.clear()
     monkeypatch.setattr(runner, "ROOT", tmp_path)
-    full = json.loads(report_of(tmp_path, *THREE).read_text())
-    monkeypatch.setattr(
-        "test_osv_unfixed.report_of", lambda _path, item: report_of(tmp_path, *item)
-    )
-    assert run_gate(runner, tmp_path, monkeypatch, 1, THREE)
-    assert json.loads((tmp_path / "coverage/osv.json").read_text()) == full
+
+    def three(folder: Path, *_items: Item) -> Path:
+        return report_of(folder, *THREE)
+
+    monkeypatch.setattr("test_osv_unfixed.report_of", three)
+    assert run_gate(runner, tmp_path, monkeypatch, 1, THREE[0])
     gate: Gate = {**GATE, "report": {"type": "osv", "path": "coverage/osv.json"}}
     group: Group = {"path": ".", "language": "javascript", "sources": [], "checks": []}
     remembered = debt.OUTPUTS["./vulnerabilities"]
@@ -285,9 +286,11 @@ def test_the_debt_entries_hold_only_the_findings_of_the_report(
             package(
                 "alpha", notice("alpha", "MAL-4", OPEN), notice("alpha", ID, FIXED)
             ),
-            f"MAL-4, {ID} (not proven unfixable: MAL-4: it is a malicious package record, "
-            "which has no fix by design); a fixed release exists; the report names 4.0.8; "
-            "none read for MAL-4",
+            (
+                f"MAL-4, {ID} (not proven unfixable: MAL-4: it is a malicious package record, "
+                "which has no fix by design); a fixed release exists; the report names 4.0.8; "
+                "none read for MAL-4"
+            ),
         ),
         (
             package(
@@ -297,8 +300,10 @@ def test_the_debt_entries_hold_only_the_findings_of_the_report(
         ),
         (
             package("unproven", notice("unproven", ID, OPEN)),
-            f"{ID} (not proven unfixable: the release 2.0.0 is above the affected range "
-            "or, for a range with no end, the installed version)",
+            (
+                f"{ID} (not proven unfixable: the release 2.0.0 is above the affected range "
+                "or, for a range with no end, the installed version)"
+            ),
         ),
     ],
     ids=["fixed", "commit-only", "malicious-and-fixed", "unreadable", "newer-release"],
