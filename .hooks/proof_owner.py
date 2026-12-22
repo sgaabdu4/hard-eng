@@ -353,14 +353,14 @@ def _head_node(
 
 
 def _head_end(ended: Ended, *, quick: bool) -> tuple[str, str] | None:
-    """The end at the head that proves a wrong row, or nothing; the full check also refuses an error of the test itself, and only owes a result with no full name."""
+    """The end at the head that proves a wrong row, or nothing; the full check also refuses an error or a skip of the test itself, and only owes a result with no full name."""
     if ended.expected and (quick or ended.node is not None):
         return run_recap.HEAD_ENDS[run_recap.EXPECTED]
-    if ended.state != run_recap.ERROR or ended.node is None or quick:
+    if ended.node is None or quick:
         return None
     if ended.clash:
         return run_recap.clash_end(*ended.clash)
-    return run_recap.HEAD_ENDS[run_recap.ERROR]
+    return run_recap.HEAD_ENDS.get(ended.state)
 
 
 def _head_target(
