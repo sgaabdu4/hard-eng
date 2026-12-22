@@ -355,11 +355,15 @@ fn wrong_values(field: &str, sort: Sort) -> Vec<(&'static str, Fault)> {
             ("5", fault(field, Reason::NotText)),
             (r#""""#, fault(field, Reason::Empty)),
         ],
-        Sort::Path => vec![("5", fault(field, Reason::NotText))],
+        Sort::Path => vec![
+            ("5", fault(field, Reason::NotText)),
+            (r#""""#, fault(field, Reason::Empty)),
+        ],
         Sort::Paths => vec![
             (r#""src/lib.rs""#, fault(field, Reason::NotList)),
             ("[]", fault(field, Reason::Empty)),
             (r#"["src/lib.rs", 5]"#, item(1, Reason::NotText)),
+            (r#"["src/lib.rs", ""]"#, item(1, Reason::Empty)),
         ],
         Sort::Places => vec![
             ("5", fault(field, Reason::NotList)),
@@ -404,7 +408,7 @@ fn each_form_fault_of_a_proof_field_is_named_for_each_kind() {
             }
         }
     }
-    assert_eq!(cases, 44);
+    assert_eq!(cases, 49);
 }
 
 #[test]
@@ -534,8 +538,7 @@ fn the_search_that_found_no_other_place_is_a_same_cause() {
     assert_eq!(reading.rows()[0].result, RowResult::Ready(expected));
 }
 
-const BAD_PATHS: [&str; 10] = [
-    "",
+const BAD_PATHS: [&str; 9] = [
     "/src/lib.rs",
     "src//lib.rs",
     "src/",
@@ -664,7 +667,7 @@ fn each_proof_kind_is_judged_by_the_trees_that_hold_its_file_at_each_moment() {
             "pin",
             "file",
             Moment::Plan,
-            ["ready", "waiting", "no base", "no base"],
+            ["ready", "waiting", "no base", "no base, missing"],
         ),
         (
             "pin",
@@ -702,6 +705,10 @@ fn each_proof_kind_is_judged_by_the_trees_that_hold_its_file_at_each_moment() {
                 "waiting" => RowResult::Waiting(vec![missing(field, path)]),
                 "missing" => faulty(vec![absent]),
                 "no base" => faulty(vec![no_base]),
+                _ if moment == Moment::Plan => RowResult::Faulty {
+                    faults: vec![no_base],
+                    missing: vec![missing(field, path)],
+                },
                 _ => faulty(vec![no_base, absent]),
             };
             let verdict = verdict_of(&expected);
@@ -759,7 +766,7 @@ fn a_path_that_is_not_plain_is_a_fault_at_both_moments_in_each_path_field() {
             }
         }
     }
-    assert_eq!(cases, 100);
+    assert_eq!(cases, 90);
 }
 
 #[test]
@@ -921,6 +928,7 @@ fn row_plants() -> Vec<Plant> {
         ("proof.file", "missing", 21, Reason::MissingField),
         ("proof.file", "repeated", 11, Reason::RepeatedField),
         ("proof.file", "5", 11, Reason::NotText),
+        ("proof.file", r#""""#, 11, Reason::Empty),
         ("proof.test", "missing", 22, Reason::MissingField),
         ("proof.test", "repeated", 12, Reason::RepeatedField),
         ("proof.test", r#""""#, 12, Reason::Empty),
@@ -953,14 +961,6 @@ fn row_plants() -> Vec<Plant> {
             11,
             "proof.file",
             Reason::NotInBase("tests/head.rs".into()),
-        ),
-        (
-            "regression",
-            "proof.file",
-            r#""""#,
-            11,
-            "proof.file",
-            not_plain(""),
         ),
         (
             "regression",
@@ -1224,44 +1224,185 @@ fn two_faults_in_two_places_give_the_two_single_results_joined() {
     assert_eq!(cases, 2 * (86 + 15 * 43 * 2 + 43 * 43));
 }
 
+fn parts(result: &RowResult) -> (Vec<Fault>, Vec<Missing>) {
+    match result {
+        RowResult::Ready(_) => (vec![], vec![]),
+        RowResult::Waiting(missing) => (vec![], missing.clone()),
+        RowResult::Faulty { faults, missing } => (faults.clone(), missing.clone()),
+    }
+}
+
+fn one_row_with_both(first: &Judged, second: &Judged) -> Judged {
+    let (mut faults, mut missing) = parts(&first.result);
+    let (more_faults, more_missing) = parts(&second.result);
+    faults.extend(more_faults);
+    missing.extend(more_missing);
+    let result = if faults.is_empty() {
+        RowResult::Waiting(missing)
+    } else {
+        RowResult::Faulty { faults, missing }
+    };
+    Judged {
+        id: first.id.clone().and(second.id.clone()),
+        result,
+    }
+}
+
 #[test]
-fn two_faults_in_one_row_are_joined_and_a_form_fault_stops_only_its_path_checks() {
+fn two_faults_in_one_row_give_the_two_single_results_joined() {
     let plants = row_plants();
-    let mut cases = 0;
+    let (mut cases, mut form_and_path) = (0, 0);
     for moment in MOMENTS {
+        let singles: Vec<Reading> = plants
+            .iter()
+            .map(|plant| read(&planted_file(&[], &[plant], &[]), moment))
+            .collect();
         for (index, a) in plants.iter().enumerate() {
-            for b in plants.iter().skip(index + 1) {
+            for (other, b) in plants.iter().enumerate().skip(index + 1) {
                 if a.shares_a_place_with(b) {
                     continue;
                 }
-                let mut both = [a, b];
-                both.sort_by_key(|plant| plant.order);
-                let form = both.iter().any(|plant| plant.class == Class::Form);
-                let (mut faults, mut waits) = (Vec::new(), Vec::new());
-                for plant in both {
-                    if form && plant.class == Class::Path {
-                        continue;
-                    }
-                    match plant.alone("first", moment) {
-                        RowResult::Faulty { faults: found, .. } => faults.extend(found),
-                        RowResult::Waiting(found) => waits.extend(found),
-                        RowResult::Ready(_) => {}
-                    }
-                }
-                let expected = if faults.is_empty() {
-                    RowResult::Waiting(waits)
-                } else {
-                    faulty(faults)
-                };
+                let mut both = [(a.order, &singles[index]), (b.order, &singles[other])];
+                both.sort_by_key(|(order, _)| *order);
+                let [(_, before), (_, after)] = both;
+                let expected = one_row_with_both(&before.rows()[0], &after.rows()[0]);
                 let reading = read(&planted_file(&[], &[a, b], &[]), moment);
                 let at = format!("{} {} {} {}", a.target, a.how, b.target, b.how);
-                assert_eq!(reading.rows()[0].result, expected, "{at} {moment:?}");
+                assert_eq!(reading.rows()[0], expected, "{at} {moment:?}");
                 assert!(reading.rows().contains(&ready("test", "good")), "{at}");
                 cases += 1;
+                let classes = [a.class, b.class];
+                if classes.contains(&Class::Form) && classes.contains(&Class::Path) {
+                    form_and_path += 1;
+                }
             }
         }
     }
     assert_eq!(cases, 2 * 596);
+    assert_eq!(form_and_path, 2 * 201);
+}
+
+#[test]
+fn an_empty_path_and_an_empty_text_of_one_row_are_both_named() {
+    for (kind, name, how, field) in [
+        ("test", "file", r#""""#, "proof.file"),
+        ("regression", "fixes", r#"[""]"#, "proof.fixes[0]"),
+    ] {
+        let mut bad = row(kind, "bad");
+        change(&mut bad.outer, "text", r#""""#);
+        change(&mut bad.proof, name, how);
+        let expected = [fault("text", Reason::Empty), fault(field, Reason::Empty)];
+        assert_eq!(beside_a_good_row(bad), both_moments(&expected));
+    }
+}
+
+#[test]
+fn a_faulty_row_names_its_missing_paths_at_plan() {
+    let mut bad = row("regression", "same");
+    change(&mut bad.proof, "file", r#""tests/new.rs""#);
+    change(&mut bad.proof, "fixes", r#"["parse_total"]"#);
+    let shape = file(vec![bad, row("test", "same")]);
+    assert_eq!(
+        read(&shape, Moment::Plan).rows()[0].result,
+        RowResult::Faulty {
+            faults: vec![fault("id", Reason::SharedId("same".into()))],
+            missing: vec![
+                missing("proof.file", "tests/new.rs"),
+                missing("proof.fixes[0]", "parse_total"),
+            ],
+        }
+    );
+}
+
+#[test]
+fn a_form_fault_hides_no_path_fault_of_the_same_row() {
+    let mut bug = row("regression", "bug");
+    change(&mut bug.outer, "text", r#""""#);
+    change(&mut bug.proof, "file", r#""../escape.rs""#);
+    change(&mut bug.proof, "fixes", r#"["parse_total"]"#);
+    assert_eq!(
+        only_row(bug, Moment::Verify).0,
+        faulty(vec![
+            fault("text", Reason::Empty),
+            fault("proof.file", Reason::NotPlainPath("../escape.rs".into())),
+            fault("proof.fixes[0]", Reason::NotInHead("parse_total".into())),
+        ])
+    );
+    let mut pin = row("pin", "pin");
+    change(&mut pin.outer, "status", "unknown");
+    change(&mut pin.proof, "file", r#""tests/head.rs""#);
+    let expected = [
+        fault("proof.file", Reason::NotInBase("tests/head.rs".into())),
+        fault("status", Reason::UnknownField),
+    ];
+    assert_eq!(beside_a_good_row(pin), both_moments(&expected));
+    let mut items = row("regression", "items");
+    change(&mut items.proof, "fixes", r#"["../bad.rs", 5]"#);
+    let expected = [
+        fault("proof.fixes[0]", Reason::NotPlainPath("../bad.rs".into())),
+        fault("proof.fixes[1]", Reason::NotText),
+    ];
+    assert_eq!(beside_a_good_row(items), both_moments(&expected));
+}
+
+#[test]
+fn a_proof_with_no_one_kind_stops_the_checks_of_its_own_other_fields_only() {
+    let repeated = || fault("proof.kind", Reason::RepeatedField);
+    let unsupported = || fault("proof.kind", Reason::UnsupportedKind("command".into()));
+    let mut cases = 0;
+    for (kinds, expected) in [
+        (vec![], vec![fault("proof.kind", Reason::MissingField)]),
+        (vec!["5"], vec![fault("proof.kind", Reason::NotText)]),
+        (vec![r#""""#], vec![fault("proof.kind", Reason::Empty)]),
+        (vec![r#""command""#], vec![unsupported()]),
+        (vec![r#""regression""#, r#""pin""#], vec![repeated()]),
+        (vec![r#""pin""#, r#""regression""#], vec![repeated()]),
+        (
+            vec![r#""regression""#, r#""command""#],
+            vec![repeated(), unsupported()],
+        ),
+        (
+            vec![r#""command""#, r#""regression""#],
+            vec![unsupported(), repeated()],
+        ),
+    ] {
+        for (name, how) in [
+            ("file", r#""../a.rs""#),
+            ("file", r#""tests/none.rs""#),
+            ("fixes", "[]"),
+            ("test", "missing"),
+            ("status", "unknown"),
+        ] {
+            let mut bad = row("regression", "bad");
+            change(&mut bad.outer, "text", r#""""#);
+            change(&mut bad.proof, name, how);
+            change(&mut bad.proof, "kind", "missing");
+            for kind in &kinds {
+                bad.proof.push(("kind".into(), kind.to_string()));
+            }
+            let mut wanted = vec![fault("text", Reason::Empty)];
+            wanted.extend(expected.clone());
+            assert_eq!(
+                beside_a_good_row(bad),
+                both_moments(&wanted),
+                "{kinds:?} {name} {how}"
+            );
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 40);
+}
+
+#[test]
+fn a_repeated_proof_kind_with_one_value_stops_no_check() {
+    let mut bad = row("test", "bad");
+    change(&mut bad.proof, "kind", "repeated");
+    change(&mut bad.proof, "file", r#""../a.rs""#);
+    let expected = [
+        fault("proof.kind", Reason::RepeatedField),
+        fault("proof.file", Reason::NotPlainPath("../a.rs".into())),
+    ];
+    assert_eq!(beside_a_good_row(bad), both_moments(&expected));
 }
 
 #[test]
