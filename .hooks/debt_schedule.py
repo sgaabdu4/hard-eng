@@ -6,6 +6,14 @@ from debt import ADOPT, Record, added_schedule, growth, no_change
 from gate_config import DEBT_FILE
 
 
+def keeps_schedules(root: Path, base: str) -> bool:
+    """A dependency bump or pure default-branch join keeps each schedule and counts no PR."""
+    from debt_change import dependency_bump, join_source, join_target
+
+    target = join_target(root, base) or base
+    return dependency_bump(root, target) or join_source(root, target) is not None
+
+
 def recorded_schedules(
     root: Path,
     base: str | None,
@@ -25,8 +33,6 @@ def recorded_schedules(
             return added_schedule(new, before)
         added = sum(growth(new, before).values())
         return counted_schedules(head or new, before, True, added)[0]
-    from debt_change import keeps_schedules
-
     if (
         before is not None
         and base is not None
