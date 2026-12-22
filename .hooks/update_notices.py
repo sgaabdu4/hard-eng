@@ -40,6 +40,15 @@ LEFT_OVER = (
     f"`python3 .hooks/hard-eng.py update`: it replaces {UPDATE_BRANCH} with the newer "
     "update. The new branch is yours to merge or to delete."
 )
+OTHER_CODE = (
+    f"The push of {UPDATE_BRANCH} failed. The pre-push hook {{hook}} runs the Hard Eng "
+    "code of {checkout}, which is release {held}. The pushed release is {pushed}. So a "
+    "check that failed above did not judge the pushed release: do not fix that check "
+    "yet. First replace the hook: copy any other command out of it, delete it, then "
+    "write an executable file at the same path that runs `python3 "
+    '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
+    f"commands, and stops at the first failure. Then run `{UPDATE_COMMAND}` again."
+)
 
 
 def unfinished_note(root: Path, tip: str, subjects: list[str]) -> str:
@@ -59,16 +68,16 @@ def base_note(root: Path) -> str:
     mine, built = committed_base(root, "HEAD"), named or default
     if not (default and mine) or mine == built:
         return ""
-    held = f"`{named}`" if named else "not set"
+    held = f"`{named}`" if named else f"not set, which means `{default}`"
     return (
-        f"`shipping.base` in hard-eng.gates.json is {held} on origin/{default} and "
-        f"`{mine}` on this branch. An update follows origin/{default}: it is built on "
-        f"`{built}`, and its pull request goes into `{built}`. In both cases below you can "
-        f"publish an update that is ready. If `{built}` is correct, set `shipping.base` to "
-        f"`{built}` on this branch. If `{mine}` is correct, get the setting `{mine}` onto "
-        f"{default} with a release of this project. Then run `git fetch origin` and "
-        "`python3 .hooks/hard-eng.py update`: from then on, an update is built on "
-        f"`{mine}`."
+        f"`shipping.base` in hard-eng.gates.json is `{mine}` on this branch, but on "
+        f"origin/{default} it is {held}. An update follows origin/{default}: it is built "
+        f"on `{built}`, and its pull request goes into `{built}`. If an update is ready, "
+        f"publish it into `{built}` now; it does not wait for the steps below. If "
+        f"`{built}` is the correct base, set `shipping.base` to `{built}` on this branch. "
+        f"If `{mine}` is the correct base, first get the setting `{mine}` onto {default} "
+        "with a release of this project, then run `git fetch origin` and `python3 "
+        f".hooks/hard-eng.py update`. From then on, an update is built on `{mine}`."
     )
 
 
@@ -81,14 +90,8 @@ def other_code_note(root: Path, hook: Path | None) -> str:
     pushed = revision_at(root, UPDATE_REF)
     if code is None or not isinstance(held, str) or not pushed or held == pushed:
         return ""
-    return (
-        f"The push of {UPDATE_BRANCH} failed. The pre-push hook {hook} runs the Hard Eng "
-        f"code of {code[1]}, which is release {held[:12]}. The pushed release is "
-        f"{pushed[:12]}. So a check that failed above did not judge the pushed release: do "
-        "not fix that check yet. First replace the hook: copy any other command out of "
-        "it, delete it, then write an executable file at the same path that runs `python3 "
-        '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
-        f"commands. Then run `{UPDATE_COMMAND}` again."
+    return OTHER_CODE.format(
+        hook=hook, checkout=code[1], held=held[:12], pushed=pushed[:12]
     )
 
 
