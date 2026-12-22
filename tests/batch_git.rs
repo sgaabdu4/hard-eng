@@ -15,6 +15,8 @@ use std::path::Path;
 
 type Tested = Result<(), Box<dyn Error>>;
 type Files = BTreeMap<String, String>;
+/// A member, its paths in conflict, the members that wrote them, and whether the base wrote one.
+type Out = (usize, Vec<String>, Vec<usize>, bool);
 
 const PLAIN: &str = "100644";
 
@@ -288,9 +290,9 @@ fn a_store_with_a_lost_object_names_the_member_that_git_cannot_show_or_join() ->
         let batch = Batch::read(&root, &ids[base], &given);
         assert_eq!(batch.as_ref().err(), at_read.as_ref(), "{row}");
         if let Ok(mut batch) = batch {
-            assert_eq!(batch.next().err(), at_next, "{row}");
+            assert_eq!(batch.answer().err(), at_next, "{row}");
             fs::rename(&away, &stored)?;
-            assert!(batch.next().is_ok(), "{row}: the store is whole again");
+            assert!(batch.answer().is_ok(), "{row}: the store is whole again");
         } else {
             fs::rename(&away, &stored)?;
         }
@@ -352,8 +354,8 @@ fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_thi
     let trio = Trio::new("batch-git-conflict", 1)?;
     let given = trio.given();
     let mut batch = read(&trio.root, &trio.ids[0], &given)?;
-    assert_eq!(batch.next()?, check(&trio.base, &trio.without_b));
-    assert_eq!(batch.next()?, check(&trio.base, &trio.without_b), "again");
+    assert_eq!(batch.answer()?, check(&trio.base, &trio.without_b));
+    assert_eq!(batch.answer()?, check(&trio.base, &trio.without_b), "again");
     batch.checked(&trio.without_b, Checked::Passed);
     let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
     let wanted = review(
@@ -362,7 +364,7 @@ fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_thi
         &[given[0], given[2]],
         vec![found],
     );
-    assert_eq!(batch.next()?, wanted);
+    assert_eq!(batch.answer()?, wanted);
     Ok(())
 }
 
@@ -373,14 +375,14 @@ fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_th
     let given = trio.given();
     let all = tree_of(&trio.root, &trio.ids[5])?;
     let mut batch = read(&trio.root, &trio.ids[0], &given)?;
-    assert_eq!(batch.next()?, check(&trio.base, &all));
+    assert_eq!(batch.answer()?, check(&trio.base, &all));
     let failed = || Checked::Failed {
         jobs: vec!["types".into()],
     };
     batch.checked(&all, failed());
     let mut asked = vec![];
     let end = loop {
-        match batch.next()? {
+        match batch.answer()? {
             Answer::Check { base, tree } => {
                 assert_eq!(base, trio.base);
                 assert!(!asked.contains(&tree) && asked.len() < 5, "{asked:?}");
@@ -410,10 +412,10 @@ fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_th
 /// Adds the heads on one base and gives the first answer that is no join, with the checks of its trees passed.
 fn end_of(root: &Path, base: &str, given: &[Ready]) -> Result<(Answer, Batch), Box<dyn Error>> {
     let mut batch = read(root, base, given)?;
-    let mut answer = batch.next()?;
+    let mut answer = batch.answer()?;
     if let Answer::Check { tree, .. } = answer {
         batch.checked(&tree, Checked::Passed);
-        answer = batch.next()?;
+        answer = batch.answer()?;
     }
     Ok((answer, batch))
 }
@@ -686,7 +688,7 @@ fn a_batch_starts_one_join_for_each_member_and_leaves_no_folder_behind() -> Test
             .map(|(name, head)| ready(name, head))
             .collect();
         let mut batch = read(Path::new(&root), ids[0], &given)?;
-        assert!(matches!(batch.next()?, Answer::Check { .. }));
+        assert!(matches!(batch.answer()?, Answer::Check { .. }));
         return Ok(());
     }
     for count in [2, 5] {
@@ -778,8 +780,8 @@ impl Story {
         all
     }
 
-    /// The members that stay, and for each other one its paths in conflict with the member or the base that wrote them.
-    fn end(&self) -> (Vec<usize>, Vec<(usize, Vec<String>, Vec<usize>, bool)>) {
+    /// The members that stay, and the members that go out.
+    fn end(&self) -> (Vec<usize>, Vec<Out>) {
         let (mut kept, mut out) = (vec![], vec![]);
         for last in 0..3 {
             let clash = |first: &usize| {

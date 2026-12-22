@@ -135,7 +135,7 @@ impl Batch {
     }
 
     /// Makes each join that the decision asks for, and gives its first other answer.
-    pub fn next(&mut self) -> Result<Answer, Fault> {
+    pub fn answer(&mut self) -> Result<Answer, Fault> {
         loop {
             match batch::next(&self.base, &self.members, &self.facts) {
                 Answer::Join(asked) => self.join(asked)?,
