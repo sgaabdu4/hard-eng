@@ -1,6 +1,4 @@
-use super::{
-    BTreeSet, Disk, Path, PathBuf, Text, Unnamed, fs, settings, sha256_hex, write_settings,
-};
+use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, fs, linked_fault, regular_files, settings};
 use crate::work::{TempFolder, tool_command};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
@@ -70,11 +68,10 @@ impl Project {
         })
     }
 
-    fn read(&self) -> Result<String, Unnamed> {
-        let mut text = Text::default();
+    fn read(&self) -> Result<(), Unnamed> {
         let closure = BTreeSet::from(["start".to_owned()]);
-        settings(&self.root, ["start"].into_iter(), &closure, &mut text)?;
-        Ok(text.body)
+        settings(&self.root, ["start"].into_iter(), &closure)?;
+        linked_fault(&self.root, &closure, |_| false).map_or(Ok(()), Err)
     }
 
     fn digest(&self) -> Result<String, String> {
@@ -105,23 +102,21 @@ fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
             }
             let target = project.top.join("store").join(name);
             fs::set_permissions(&target, fs::Permissions::from_mode(0o640))?;
-            let line = |text: &str, mode: &str| {
-                let digest = sha256_hex(text.as_bytes());
-                format!("\"setting\" \"{path}\" \"{mode}\" \"{digest}\" \n")
-            };
             let read = || {
                 project
                     .read()
                     .map_err(|error| format!("{case}: {}", error.0))
             };
-            assert_eq!(read()?, line(body(name), "640"), "{case}");
+            read()?;
             let digest = project.digest()?;
             let edited = format!("{}\n", body(name));
             fs::write(&target, &edited)?;
-            assert_eq!(read()?, line(&edited, "640"), "{case}");
-            assert_ne!(project.digest()?, digest, "{case}");
+            read()?;
+            let edit = project.digest()?;
+            assert_ne!(edit, digest, "{case}");
             fs::set_permissions(&target, fs::Permissions::from_mode(0o600))?;
-            assert_eq!(read()?, line(&edited, "600"), "{case}");
+            read()?;
+            assert_ne!(project.digest()?, edit, "{case}: the mode");
 
             let digest = project.digest()?;
             let copy = project.top.join("copy");
@@ -136,7 +131,7 @@ fn a_linked_setting_is_read_only_when_it_ends_in_a_repository_file() -> Fine {
             };
             fs::remove_file(&link)?;
             symlink(to, link)?;
-            assert_eq!(read()?, line(&edited, "600"), "{case}");
+            read()?;
             assert_ne!(project.digest()?, with_copy, "{case}: the link text");
         }
     }
@@ -175,7 +170,7 @@ fn a_linked_compiler_setting_with_extends_is_refused() -> Fine {
 fn a_linked_file_that_holds_no_setting_is_refused() -> Fine {
     let project = Project::create("value.ts", "file link", "export {};\n")?;
     let wanted = BTreeSet::from(["start/value.ts".to_owned()]);
-    let cause = write_settings(&project.root, &wanted, &mut Text::default())
+    let cause = regular_files(&project.root, &wanted)
         .err()
         .ok_or("accepted")?;
     assert_eq!(

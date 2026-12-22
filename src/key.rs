@@ -55,6 +55,7 @@ pub(crate) enum Repair {
     Special,
     Changed,
     ProjectFile,
+    Path,
     Json,
     Relative,
     Extends,
@@ -86,6 +87,9 @@ impl Repair {
                 "Fix the input error and make the project files readable before retrying."
             }
             Self::ProjectFile => "Use a regular project file with no links in its path.",
+            Self::Path => {
+                "Name a path inside the project and outside .git, with / and with .. only at the start."
+            }
             Self::Json => "Fix the JSON in the settings file.",
             Self::Relative => "Name the settings file by a relative path.",
             Self::Extends => "Set extends to a single relative path.",
@@ -112,9 +116,15 @@ pub struct Named {
     pub files: usize,
     packages: BTreeSet<String>,
     changed: Option<String>,
+    fault: Option<Unnamed>,
 }
 
 impl Named {
+    pub(crate) fn fault(&self) -> Option<String> {
+        let cause = self.fault.as_ref()?;
+        Some(format!("{}. {}", cause.0, cause.1.step()))
+    }
+
     pub(crate) fn change(&self, hit: bool) -> Option<String> {
         if hit {
             return None;
@@ -161,6 +171,7 @@ impl Text {
             files: self.files,
             packages,
             changed: self.changed,
+            fault: None,
         }
     }
 
@@ -192,16 +203,25 @@ pub struct Snapshot {
     text: Text,
     packages: BTreeSet<String>,
     disk: Disk,
+    fault: Option<Unnamed>,
 }
 
 impl Snapshot {
+    pub fn fault(&self) -> Option<&Unnamed> {
+        self.fault.as_ref()
+    }
+
     pub fn finish(self, tree: &str) -> Named {
         self.finish_with_disk(tree).0
     }
 
     pub(crate) fn finish_with_disk(mut self, tree: &str) -> (Named, Disk) {
         self.text.line(&["tree", tree]);
-        (self.text.finish(self.packages), self.disk)
+        let named = Named {
+            fault: self.fault,
+            ..self.text.finish(self.packages)
+        };
+        (named, self.disk)
     }
 }
 
@@ -221,13 +241,23 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
         inputs.root,
         inputs.starts.iter().map(|start| start.folder),
         &closure,
-        &mut text,
     )
     .map_err(Unnamed::in_settings)?;
+    if let Some(cause) = folders_of(&closure)
+        .iter()
+        .find_map(|dir| disk.type_fault(&join(dir, "package.json")))
+    {
+        return Err(cause.clone());
+    }
+    let fault = disk
+        .fault()
+        .cloned()
+        .or_else(|| linked_fault(inputs.root, &closure, |file| disk.knows(file)));
     Ok(Snapshot {
         text,
         packages: closure,
         disk,
+        fault,
     })
 }
 
@@ -288,9 +318,9 @@ fn coverage_sources(
             dirs.insert(text_of(parent)?.to_owned());
         }
     }
-    let mut settings = config_paths(&loaded.root, &dirs)?;
+    let mut settings = config_paths(&loaded.root, &dirs);
     settings.extend(env_files(&loaded.root, "")?);
-    write_settings(&loaded.root, &settings, text)
+    regular_files(&loaded.root, &settings)
 }
 
 pub(crate) struct Check<'a> {
@@ -313,24 +343,31 @@ pub(crate) fn check(
     tool_header(&mut text, inputs.bun, flags, &[]);
     text.line(&["tree", inputs.tree]);
     text.line(&["base", inputs.base]);
-    let root = inputs.root;
     text.disk(inputs.disk);
-    check_settings(root, inputs.files, &mut text).map_err(Unnamed::in_settings)?;
+    check_settings(inputs, &mut text).map_err(Unnamed::in_settings)?;
     Ok(text.finish(BTreeSet::new()))
 }
 
-fn check_settings(root: &Path, files: &[String], text: &mut Text) -> Result<(), Unnamed> {
+fn check_settings(inputs: &Check<'_>, text: &mut Text) -> Result<(), Unnamed> {
+    let root = inputs.root;
     let mut dirs = BTreeSet::from([String::new()]);
-    for path in files {
+    for path in inputs.files {
         text.line(&["path", path]);
         for dir in Path::new(path).ancestors().skip(1) {
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    let mut wanted = config_paths(root, &dirs)?;
+    for dir in &dirs {
+        for name in SETTINGS {
+            if let Some(cause) = inputs.disk.type_fault(&join(dir, name)) {
+                return Err(cause.clone());
+            }
+        }
+    }
+    let mut wanted = config_paths(root, &dirs);
     wanted.extend(env_files(root, "")?);
-    wanted.extend(files.iter().cloned());
-    write_settings(root, &wanted, text)
+    wanted.extend(inputs.files.iter().cloned());
+    regular_files(root, &wanted)
 }
 
 fn kept_value(name: &str) -> String {
@@ -412,18 +449,13 @@ pub(crate) fn test_settings<'a>(
     dependencies(&loaded.root, packages)
         .and_then(|closure| {
             let mut text = Text::default();
-            settings(&loaded.root, starts, &closure, &mut text)?;
+            settings(&loaded.root, starts, &closure)?;
             coverage_sources(loaded, &closure, &mut text)
         })
         .map_err(Unnamed::in_settings)
 }
 
-fn settings<'a>(
-    root: &Path,
-    starts: impl Iterator<Item = &'a str>,
-    closure: &BTreeSet<String>,
-    text: &mut Text,
-) -> Result<(), Unnamed> {
+fn folders_of(closure: &BTreeSet<String>) -> BTreeSet<String> {
     let mut dirs: BTreeSet<String> = BTreeSet::from([String::new()]);
     for dir in closure {
         let mut walked = String::new();
@@ -432,28 +464,48 @@ fn settings<'a>(
             dirs.insert(walked.clone());
         }
     }
-    let mut wanted = config_paths(root, &dirs)?;
+    dirs
+}
+
+fn settings<'a>(
+    root: &Path,
+    starts: impl Iterator<Item = &'a str>,
+    closure: &BTreeSet<String>,
+) -> Result<(), Unnamed> {
+    let mut wanted = config_paths(root, &folders_of(closure));
     for folder in starts {
         wanted.extend(env_files(root, folder)?);
         wanted.extend(preloads(root, folder)?);
     }
-    write_settings(root, &wanted, text)
+    regular_files(root, &wanted)
 }
 
-fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
-    let mut wanted = BTreeSet::new();
-    for dir in dirs {
-        for name in SETTINGS {
-            let relative = join(dir, name);
-            if fs::symlink_metadata(root.join(&relative)).is_ok() {
-                if name == "tsconfig.json" || name == "jsconfig.json" {
-                    tsc::chain(root, &relative, ends_in_a_file)?;
-                }
-                wanted.insert(relative);
-            }
-        }
-    }
-    Ok(wanted)
+fn linked_fault(
+    root: &Path,
+    closure: &BTreeSet<String>,
+    is_known: impl Fn(&str) -> bool,
+) -> Option<Unnamed> {
+    let place = tsc::Place { root, prefix: "" };
+    folders_of(closure)
+        .iter()
+        .flat_map(|dir| ["tsconfig.json", "jsconfig.json"].map(|name| join(dir, name)))
+        .filter(|file| !is_known(file) && fs::symlink_metadata(root.join(file)).is_ok())
+        .find_map(|file| {
+            let mut read = |file: &str| {
+                let bytes = fs::read(root.join(file))
+                    .map_err(|error| unnamed(format!("{file} cannot be read: {error}")))?;
+                tsc::layer(file, bytes)
+            };
+            tsc::chain(&place, &file, ends_in_a_file, &mut read).err()
+        })
+        .map(Unnamed::in_settings)
+}
+
+fn config_paths(root: &Path, dirs: &BTreeSet<String>) -> BTreeSet<String> {
+    dirs.iter()
+        .flat_map(|dir| [BUNFIG, "package.json"].map(|name| join(dir, name)))
+        .filter(|file| fs::symlink_metadata(root.join(file)).is_ok())
+        .collect()
 }
 
 fn ends_in_a_file(root: &Path, relative: &str) -> bool {
@@ -463,9 +515,19 @@ fn ends_in_a_file(root: &Path, relative: &str) -> bool {
             && root.join(relative).canonicalize().is_ok_and(|target| {
                 target.is_file()
                     && git::repository(root).is_ok_and(|top| {
-                        target.starts_with(&top) && !target.starts_with(top.join(".git"))
+                        target
+                            .strip_prefix(&top)
+                            .is_ok_and(|target| crate::plain::is_inside(target))
                     })
             })
+}
+
+pub(crate) fn input(top: &Path, file: &Path) -> Option<String> {
+    let real = file.canonicalize().ok()?;
+    let relative = real.strip_prefix(top).ok()?;
+    (crate::plain::is_inside(relative) && real.is_file())
+        .then(|| relative.to_str().map(str::to_owned))
+        .flatten()
 }
 
 fn read_setting(root: &Path, relative: &str) -> Option<Vec<u8>> {
@@ -480,16 +542,11 @@ fn not_regular(path: &str) -> Unnamed {
     ))
 }
 
-fn write_settings(root: &Path, wanted: &BTreeSet<String>, text: &mut Text) -> Result<(), Unnamed> {
-    for relative in wanted {
-        if !ends_in_a_file(root, relative) {
-            return Err(not_regular(relative));
-        }
-        let (digest, mode) = digest_of(&root.join(relative))?;
-        text.line(&["setting", relative, &format!("{mode:o}"), &digest]);
-        text.files += 1;
+fn regular_files(root: &Path, wanted: &BTreeSet<String>) -> Result<(), Unnamed> {
+    match wanted.iter().find(|file| !ends_in_a_file(root, file)) {
+        Some(file) => Err(not_regular(file)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn env_files(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {

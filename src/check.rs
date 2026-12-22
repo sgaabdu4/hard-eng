@@ -413,16 +413,11 @@ impl Context<'_> {
         let mut files = BTreeSet::new();
         let top = git::repository(&self.root).ok()?;
         for file in compiled {
-            if file.starts_with("bundled:///libs/") {
+            if file.starts_with(LIBRARIES) {
                 files.insert(file.clone());
                 continue;
             }
-            let target = fs::canonicalize(file).ok()?;
-            let relative = target.strip_prefix(&top).ok()?;
-            if relative.starts_with(".git") || !target.is_file() {
-                return None;
-            }
-            files.insert(relative.to_str()?.to_owned());
+            files.insert(key::input(&top, Path::new(file))?);
         }
         if files.is_empty() {
             return None;
@@ -801,6 +796,9 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
 const TYPE_REPORT: &str = "js-types.txt";
 const TYPE_ARGS: &[&str] = &[CONFIG, "check", "--no-script", "--no-pretty", "--all", "-p"];
 const LIST: &str = "--listFiles";
+const LIBRARIES: &str = "bundled:///libs/";
+const OUTSIDE: &str =
+    "is outside the project or in .git, but the type job reads it. Move the file into the project.";
 const LIST_ONLY: &str = "--listFilesOnly";
 
 fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
@@ -948,6 +946,7 @@ fn types_job(
     lease: &Booking<'_>,
 ) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
+    let top = git::repository(&context.root)?;
     let packages: Vec<String> = context
         .pick
         .packages()
@@ -1038,6 +1037,11 @@ fn types_job(
                     cannot_list = true;
                 }
                 files = git::strict_text(&listing.stdout, "the compiler's file list")?.to_owned();
+            }
+            for read in files.lines().filter(|read| !read.starts_with(LIBRARIES)) {
+                if key::input(&top, Path::new(read)).is_none() {
+                    refusals.push(refusal(read.to_owned(), OUTSIDE.into()));
+                }
             }
             inputs.extend(files.lines().map(str::to_owned));
             listed.push_str(&files);

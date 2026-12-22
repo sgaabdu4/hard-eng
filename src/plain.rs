@@ -105,7 +105,7 @@ pub(crate) fn wrong_path(folder: &str, value: &str) -> Option<&'static str> {
     if value
         .split('/')
         .next()
-        .is_some_and(|first| first.contains(':'))
+        .is_some_and(|first| first.ends_with(':'))
     {
         return Some("is a URL or names a drive");
     }
@@ -225,6 +225,7 @@ mod tests {
             ("packages/a", "ES2023"),
             ("packages/a", ".github/a.ts"),
             ("packages/a", "a/b:c"),
+            ("packages/a", "local:x"),
         ] {
             assert_eq!(wrong_path(folder, value), None, "{folder:?} {value:?}");
         }
@@ -244,6 +245,7 @@ mod tests {
             ("packages/a", "a/${configDir}"),
             ("packages/a", "file:///a"),
             ("packages/a", "C:/a"),
+            ("packages/a", "file:../../../a"),
             ("packages/a", "https://example.invalid/a"),
             ("packages/a", "../../.git"),
             ("packages/a", "../../.git/a"),

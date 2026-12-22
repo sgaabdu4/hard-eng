@@ -1,4 +1,5 @@
 use crate::key::{Repair, Unnamed};
+use crate::plain::{self, Object};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ const STRICT_FLAGS: [&str; 9] = [
     "useUnknownInCatchVariables",
 ];
 
-type Layer = serde_json::Map<String, Value>;
+pub(crate) type Layer = (String, Object);
 
 const CHAIN_LIMIT: usize = 64;
 
@@ -75,40 +76,46 @@ fn base_file(root: &Path, from: &str, base: &str) -> Result<String, Unnamed> {
     Err(repair.refuse(format!("{refused}: {why}")))
 }
 
-fn layer(root: &Path, file: &str) -> Result<Layer, Unnamed> {
-    let bytes = std::fs::read(root.join(file))
-        .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
+pub(crate) fn layer(file: &str, bytes: Vec<u8>) -> Result<Object, Unnamed> {
     let text = String::from_utf8(bytes)
         .map_err(|_| Repair::Text.refuse(format!("{file} is not UTF-8 text")))?;
-    let text = text.trim_start_matches('\u{feff}');
-    jsonc_parser::parse_to_serde_value(text, &Default::default())
-        .map_err(|why| Repair::Json.refuse(format!("{file} is not a JSON object: {why}")))
+    plain::object(&text)
+        .map_err(|why| Repair::Json.refuse(format!("{file} is not a plain JSON object: {why}")))
+}
+
+pub(crate) struct Place<'a> {
+    pub root: &'a Path,
+    pub prefix: &'a str,
 }
 
 pub(crate) fn chain(
-    root: &Path,
+    place: &Place<'_>,
     file: &str,
     is_allowed: impl Fn(&Path, &str) -> bool,
+    read: &mut dyn FnMut(&str) -> Result<Object, Unnamed>,
 ) -> Result<Vec<Layer>, Unnamed> {
-    let mut layers = Vec::new();
-    let mut seen = Vec::new();
+    let root = place.root;
+    let mut layers: Vec<Layer> = Vec::new();
     let mut next = Some(file.to_owned());
     while let Some(file) = next {
-        if seen.contains(&file) {
+        if layers.iter().any(|(seen, _)| *seen == file) {
             return Err(Repair::Circle.refuse(format!("circular extends at {file}")));
         }
         if layers.len() == CHAIN_LIMIT {
             return Err(Repair::Chain.refuse(format!("{file} extends too many files")));
         }
-        if file.split('/').any(crate::plain::is_git) {
-            let why = format!("the key does not read {file}, because it is or lies in .git");
+        if !plain::is_inside(Path::new(&file)) {
+            let why = layers.last().map_or_else(
+                || format!("the key does not read {file}, because it is or lies in .git"),
+                |(from, _)| format!("{from} extends {file}, and the key does not read .git"),
+            );
             return Err(Repair::GitFolder.refuse(why));
         }
         if !is_allowed(root, &file) {
             let why = format!("{file} is not a regular project file");
             return Err(Repair::ProjectFile.refuse(why));
         }
-        let config = layer(root, &file)?;
+        let config = read(&file)?;
         next = match config.get("extends") {
             None => None,
             Some(_) if !crate::git::is_project_file(root, &file) => {
@@ -123,18 +130,132 @@ pub(crate) fn chain(
                 )));
             }
         };
-        seen.push(file);
-        layers.push(config);
+        layers.push((file, config));
     }
+    judge_paths(place.prefix, &layers, |name| {
+        !FREE_VALUES.iter().any(|(free, _)| *free == name)
+    })?;
     Ok(layers)
 }
 
+const FREE_VALUES: [(&str, &str); 15] = [
+    ("extends", "the chain reader judges it"),
+    (
+        "references",
+        "the type job judges each one, and bun test opens none",
+    ),
+    ("$schema", "only an editor reads it"),
+    ("display", "it is a title for a person"),
+    ("exclude", "it only takes files away"),
+    ("watchOptions", "no job watches files"),
+    ("typeAcquisition", "only an editor reads it"),
+    ("compilerOptions.outDir", "no job writes output"),
+    ("compilerOptions.outFile", "no job writes output"),
+    ("compilerOptions.declarationDir", "no job writes output"),
+    ("compilerOptions.tsBuildInfoFile", "no job is incremental"),
+    ("compilerOptions.rootDir", "it only shapes the output"),
+    ("compilerOptions.mapRoot", "it is text in the output"),
+    ("compilerOptions.sourceRoot", "it is text in the output"),
+    ("compilerOptions.plugins", "only an editor loads them"),
+];
+
+pub(crate) const INSTALLED_VALUES: [&str; 2] = ["compilerOptions.baseUrl", "compilerOptions.paths"];
+
+fn texts<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => found.push(text),
+        Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
+        Value::Object(items) => items.values().for_each(|item| texts(item, found)),
+        _ => {}
+    }
+}
+
+fn named_values(config: &Object) -> Vec<(String, &Value)> {
+    let mut found = Vec::new();
+    for (name, value) in config {
+        match (name.as_str(), value) {
+            ("compilerOptions", Value::Object(options)) => found.extend(
+                options
+                    .iter()
+                    .map(|(option, value)| (format!("{name}.{option}"), value)),
+            ),
+            _ => found.push((name.clone(), value)),
+        }
+    }
+    found
+}
+
+pub(crate) fn judge_paths(
+    prefix: &str,
+    layers: &[Layer],
+    is_judged: impl Fn(&str) -> bool,
+) -> Result<(), Unnamed> {
+    let folder_of = |file: &str| {
+        let own = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+        crate::covered::project_path(prefix, own).unwrap_or_default()
+    };
+    let judge = |file: &str, name: &str, folder: &str, value: &Value| {
+        let mut found = Vec::new();
+        texts(value, &mut found);
+        match found
+            .into_iter()
+            .find_map(|text| Some((text, plain::wrong_path(folder, text)?)))
+        {
+            None => Ok(()),
+            Some((text, why)) => {
+                Err(Repair::Path.refuse(format!("{file} sets {name} to {text}, which {why}")))
+            }
+        }
+    };
+    let mut bases = Vec::new();
+    let mut is_unset = false;
+    for (file, config) in layers {
+        let folder = folder_of(file);
+        for (name, value) in named_values(config) {
+            if name != "compilerOptions.paths" && is_judged(&name) {
+                judge(file, &name, &folder, value)?;
+            }
+        }
+        if let Some(value) = config.get("compilerOptions").and_then(|o| o.get("baseUrl")) {
+            let base = value
+                .as_str()
+                .and_then(|base| crate::covered::project_path(&folder, base));
+            is_unset |= base.is_none();
+            bases.extend(base);
+        }
+    }
+    for (file, config) in layers {
+        let Some(paths) = config.get("compilerOptions").and_then(|o| o.get("paths")) else {
+            continue;
+        };
+        let own = (bases.is_empty() || is_unset).then(|| folder_of(file));
+        for folder in bases.iter().chain(&own) {
+            judge(file, "compilerOptions.paths", folder, paths)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn settings(root: &Path, file: &str) -> Result<String, String> {
-    let layers = chain(root, file, crate::git::is_project_file)
+    let top = crate::git::repository(root).ok();
+    let prefix = top
+        .and_then(|top| Some(root.canonicalize().ok()?.strip_prefix(top).ok()?.to_owned()))
+        .and_then(|prefix| prefix.to_str().map(str::to_owned))
+        .unwrap_or_default();
+    let place = Place {
+        root,
+        prefix: &prefix,
+    };
+    let mut read = |file: &str| {
+        let bytes = std::fs::read(root.join(file))
+            .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
+        layer(file, bytes)
+    };
+    let layers = chain(&place, file, crate::git::is_project_file, &mut read)
         .map_err(|why| format!("{}. {}", why.0, why.1.step()))?;
     let mut effective = serde_json::Map::new();
     let mut options = serde_json::Map::new();
-    for mut layer in layers.into_iter().rev() {
+    for (_, mut layer) in layers.into_iter().rev() {
         effective.remove("references");
         if let Some(flags) = layer.remove("compilerOptions") {
             options.extend(
