@@ -326,45 +326,19 @@ pub fn lines(rows: &[Facts]) -> Vec<Line> {
 }
 
 pub fn choose(row: &Row) -> Choice {
-    let mut faults = Vec::new();
-    let mut answer = None;
     let head = row.commits.last().map_or(&row.base.holders, |c| &c.holders);
-    if head.contains(&row.test.file) {
-        let walk = walk(row, &row.test.file, row.commits.len());
-        match walk.stop {
-            Stop::AtBase(file) if is_unchanged(row, file) => answer = Some(Choice::Settled),
-            Stop::Start(_) if walk.replay.is_some() => answer = walk.replay,
-            stop => {
-                if let Stop::Sources(_, files) = &stop {
-                    faults.push(Fault::SourceNotKnown(
-                        files.iter().map(|file| file.0.clone()).collect(),
-                    ));
-                }
-                faults.extend(proved_by_every_reading(row, stop));
-            }
-        }
+    let walk = if head.contains(&row.test.file) {
+        walk(row, &row.test.file, row.commits.len())
     } else {
-        faults.push(Fault::TestNotInHead);
-    }
-    faults.extend(link_faults(row));
-    if row.fixes.is_empty() {
-        faults.push(Fault::NoFixPath);
-    }
-    if faults.is_empty() && answer == Some(Choice::Settled) {
-        return Choice::Settled;
-    }
-    let never: Vec<String> = row
-        .fixes
-        .iter()
-        .filter(|path| !row.commits.iter().any(|c| c.changes.contains(*path)))
-        .map(|path| path.0.clone())
-        .collect();
-    if !never.is_empty() {
-        faults.push(Fault::FixNeverChanged(never));
-    }
-    faults.sort();
-    match answer {
-        Some(answer) if faults.is_empty() => answer,
+        Walk {
+            stop: Stop::NotInHead,
+            replay: None,
+        }
+    };
+    let faults = proved_by_every_reading(row, &walk.stop);
+    match (walk.stop, walk.replay) {
+        (Stop::AtBase(_), _) if faults.is_empty() => Choice::Settled,
+        (Stop::Start(_), Some(replay)) if faults.is_empty() => replay,
         _ => Choice::Faulty(faults),
     }
 }
@@ -381,8 +355,10 @@ struct Walk<'a> {
 }
 
 enum Stop<'a> {
+    NotInHead,
     AtBase(&'a PlainPath),
     Start(usize),
+    NoParent(usize),
     Sources(usize, Vec<&'a PlainPath>),
     NotKnown,
 }
@@ -395,7 +371,7 @@ fn walk<'a>(row: &'a Row, file: &'a PlainPath, commits: usize) -> Walk<'a> {
         match step.commit.parents.as_slice() {
             [only] if only == step.parent => {}
             [] => {
-                stop = Some(Stop::Start(at));
+                stop = Some(Stop::NoParent(at));
                 break;
             }
             _ => {
@@ -432,32 +408,70 @@ fn walk<'a>(row: &'a Row, file: &'a PlainPath, commits: usize) -> Walk<'a> {
     }
 }
 
-fn proved_by_every_reading<'a>(row: &'a Row, stop: Stop<'a>) -> Option<Fault> {
-    let mut pending = vec![stop];
+fn proved_by_every_reading(row: &Row, stop: &Stop) -> Vec<Fault> {
+    let mut faults = link_faults(row);
+    if row.fixes.is_empty() {
+        faults.push(Fault::NoFixPath);
+    }
+    match stop {
+        Stop::NotInHead => {
+            faults.push(Fault::TestNotInHead);
+            faults.extend(fix_never_changed(row));
+        }
+        Stop::Start(_) => faults.extend(fix_never_changed(row)),
+        Stop::Sources(_, files) => {
+            let files = files.iter().map(|file| file.0.clone()).collect();
+            faults.push(Fault::SourceNotKnown(files));
+        }
+        Stop::AtBase(_) | Stop::NoParent(_) | Stop::NotKnown => {}
+    }
+    faults.extend(proved_by_every_begin(row, stop));
+    faults.sort();
+    faults
+}
+
+fn proved_by_every_begin(row: &Row, stop: &Stop) -> Option<Fault> {
+    let Stop::Sources(at, files) = stop else {
+        return proved_by_begin(row, stop);
+    };
+    let mut pending: Vec<(usize, &PlainPath)> = files.iter().map(|file| (*at, *file)).collect();
     let mut read = BTreeSet::new();
     let mut proved = None;
-    while let Some(stop) = pending.pop() {
-        let fault = match stop {
-            Stop::Sources(at, files) => {
-                for file in files {
-                    if read.insert((at, file)) {
-                        pending.push(walk(row, file, at).stop);
-                    }
-                }
-                continue;
-            }
-            Stop::AtBase(file) if is_unchanged(row, file) => None,
-            Stop::AtBase(_) => Some(Fault::TestNotNew),
-            Stop::Start(at) if is_fixed_after(row, at) => None,
-            Stop::Start(_) => Some(Fault::NoFixAfterStart),
-            Stop::NotKnown => None,
-        };
-        let fault = fault?;
+    while let Some((at, file)) = pending.pop() {
+        if !read.insert((at, file)) {
+            continue;
+        }
+        let stop = walk(row, file, at).stop;
+        if let Stop::Sources(at, files) = stop {
+            pending.extend(files.into_iter().map(|file| (at, file)));
+            continue;
+        }
+        let fault = proved_by_begin(row, &stop)?;
         if *proved.get_or_insert_with(|| fault.clone()) != fault {
             return None;
         }
     }
     proved
+}
+
+fn proved_by_begin(row: &Row, stop: &Stop) -> Option<Fault> {
+    match stop {
+        Stop::AtBase(file) => (!is_unchanged(row, file)).then_some(Fault::TestNotNew),
+        Stop::Start(at) | Stop::NoParent(at) => {
+            (!is_fixed_after(row, *at)).then_some(Fault::NoFixAfterStart)
+        }
+        Stop::NotInHead | Stop::NotKnown | Stop::Sources(..) => None,
+    }
+}
+
+fn fix_never_changed(row: &Row) -> Option<Fault> {
+    let never: Vec<String> = row
+        .fixes
+        .iter()
+        .filter(|path| !row.commits.iter().any(|c| c.changes.contains(*path)))
+        .map(|path| path.0.clone())
+        .collect();
+    (!never.is_empty()).then_some(Fault::FixNeverChanged(never))
 }
 
 fn is_fixed_after(row: &Row, start: usize) -> bool {
