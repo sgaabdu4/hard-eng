@@ -653,6 +653,7 @@ def base_capture_recovery(
     before: bool = False,
     finding: bool = False,
     taken: object = None,
+    take: str = "",
 ) -> str:
     from capture_fresh import NO_BASE_REVISION, update_commit
 
@@ -667,6 +668,7 @@ def base_capture_recovery(
         update=update,
         stuck=stuck,
         before=before,
+        take=take,
     )
     if update and finding:
         return f"{steps}. If this change introduced the finding, {FIX_SCREEN}"
@@ -748,10 +750,11 @@ def _base_steps(
     update: str = "",
     stuck: str = "",
     before: bool = False,
+    take: str = "",
 ) -> str:
-    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
+    """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it; `take` replaces the capture command, as for several pages."""
     ring = " --ring '<selector>'" if before and head.get("ring_boxes") else ""
-    take = _capture_step(
+    take = take or _capture_step(
         head, stem if before else f"{stem}-base", positional or before, ring=ring
     )
     if ring:

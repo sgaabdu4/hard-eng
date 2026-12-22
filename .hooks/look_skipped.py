@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 from look_pictures import RunEntry
 
@@ -56,54 +56,95 @@ def old_findings(
     return old, same, reasons
 
 
+class Drift(NamedTuple):
+    """The drift lines, and the pages of their pairs that have no clean base capture."""
+
+    lines: list[str]
+    bare: list[Mapping[str, object]]
+
+
 def new_drift(
     commits: tuple[Path, str, str],
     evidence: Path,
     records: Sequence[Mapping[str, object]],
-) -> list[str]:
-    """The drift lines of these records at the head without each old pair: in every slot where its two screens differ, each screen holds exactly the values of its base capture. `commits` are the root, the branch point and the head."""
+) -> Drift:
+    """The drift of these records at the head without each old pair: in every slot where its two screens differ, each screen holds exactly the values of its base capture. `commits` are the root, the branch point and the head."""
     from ui_drift import Slots, drift_problem, measured_parts, slot_values
     from ui_proof import _stem
     from ui_regress import _base_record, clean_records
 
     items = clean_records(evidence)
-    base_parts = {
-        str(record["image"]): measured_parts(
-            _base_record(commits, _stem(record), record, items, require_ancestor=True)
-            or {}
+    bases = {
+        str(record["image"]): _base_record(
+            commits, _stem(record), record, items, require_ancestor=True
         )
         for record in records
     }
+    bare: set[str] = set()
 
     def old(
         key: object, pair: Mapping[str, Slots], drifted: set[tuple[str, int]]
     ) -> bool:
         for image, now in pair.items():
-            before = slot_values([p for p in base_parts[image] if p.get("key") == key])
+            parts = measured_parts(bases[image] or {})
+            before = slot_values([p for p in parts if p.get("key") == key])
             if any(before.get(slot) != now[slot] for slot in drifted):
+                bare.update(each for each in pair if bases[each] is None)
                 return False
         return True
 
-    return drift_problem(records, old)
+    lines = drift_problem(records, old)
+    return Drift(lines, [r for r in records if str(r["image"]) in bare])
+
+
+def base_step(
+    commits: tuple[Path, str, str], pages: Sequence[Mapping[str, object]]
+) -> str:
+    """How to take the missing base capture of each page in one visit to the base, so that an old difference passes."""
+    from ui_proof import _stem
+    from ui_regress import _base_steps, _capture_step, base_capture_recovery
+
+    take = ", then, still at that commit, ".join(
+        dict.fromkeys(
+            _capture_step(page, f"{_stem(page)}-base", False) for page in pages
+        )
+    )
+    first = pages[0]
+    steps = base_capture_recovery(
+        *commits, _stem(first), first, take=take
+    ) or _base_steps(commits[1], _stem(first), first, take=take)
+    routes = ", ".join(dict.fromkeys(str(page.get("route")) for page in pages))
+    return (
+        "If this change did not make a difference above, or you are not sure, take a base capture of each page, "
+        f"each with its own session name: {routes}. `look` passes a difference that both base captures show. "
+        f"{steps}. After these steps, run `look` again on the same images."
+    )
 
 
 def drift_lines(
     root: Path, head: str, same: Collection[str] = (), point: str = ""
 ) -> list[str]:
+    """The lines of `present_drift`."""
+    return present_drift(root, head, same, point).lines
+
+
+def present_drift(
+    root: Path, head: str, same: Collection[str] = (), point: str = ""
+) -> Drift:
     """Each part that two captured pages of the head draw differently, found one time for each look run, before the review or after it. A page in `same`, with the bytes of a clean base capture, is left out: drift among pages the change did not draw is old, and a page that the change drew still counts against the others, except where both pages keep the values of their base captures at `point` (`new_drift`)."""
     from project_files import keep
     from ui_drift import current_records, drift_problem
 
-    def found() -> list[str]:
+    def found() -> Drift:
         records = [
             record
             for record in current_records(root, head, root)
             if str(record["sha256"]) not in same
         ]
         lines = drift_problem(records)
-        return (
-            new_drift((root, point, head), root, records) if lines and point else lines
-        )
+        if lines and point:
+            return new_drift((root, point, head), root, records)
+        return Drift(lines, [])
 
     return keep("run", ("drift", str(root), head, point, *sorted(same)), found)
 
@@ -116,7 +157,7 @@ def drift_fail(lines: Sequence[str]) -> str:
 def drift_moved(
     root: Path, head: str, rules: Sequence[object], same: Collection[str], point: str
 ) -> bool:
-    """Whether the stored rule lines hold a drift Fail that the drift lines of this run do not give; only such a stored Fail asks for the drift lines. A saved `clean` record stays when base captures change after it; the UI proof and `ship ready` compare the pages again on each run and refuse a drift that is no longer old."""
+    """Whether a stored drift Fail differs from the drift Fail of this run; the drift lines of this run are worked out only when a stored line is a drift Fail. A saved `clean` record holds none, so `look` uses it again also when base captures change after it was saved: the UI proof and `ship ready` compare the pages again on each run, and refuse a difference that the base captures do not show."""
     stored = [line for line in map(str, rules) if line.endswith(DRIFT_FIX)]
     if not stored:
         return False
@@ -137,8 +178,13 @@ def measured_fails(
 
     found = measure_found(root, head, digests)
     failing = {str(record["sha256"]) for _, record in found if record.get("findings")}
-    if found and not failing - old and (clash := drift_lines(root, head, same, point)):
-        print("\n".join(f"Hard Eng: look: {line}" for line in clash))
+    if (
+        found
+        and not failing - old
+        and (drift := present_drift(root, head, same, point)).lines
+    ):
+        steps = [base_step((root, point, head), drift.bare)] if drift.bare else []
+        print("\n".join(f"Hard Eng: look: {line}" for line in (*drift.lines, *steps)))
         return set(digests)
     return failing - old
 
