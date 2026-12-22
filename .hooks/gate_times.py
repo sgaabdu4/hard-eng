@@ -9,9 +9,12 @@ import threading
 import time
 import typing
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from functools import partial
+from io import StringIO
 from pathlib import Path
 
+import gate_config
 from gate_config import Gate, Group, JsonValue
 from project_files import KEPT, keep
 
@@ -32,6 +35,7 @@ MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
 STOP_LOOK: list[str] = []
 GATES_FAILED: list[bool | None] = []
+SCOPE_LINES: list[str] = []
 
 
 def add_stop_look(checks: "ArgumentParser") -> None:
@@ -59,6 +63,36 @@ def begin_look(root: Path, args: "Namespace") -> None:
     if "--stop-look" in sys.argv:
         at = sys.argv.index("--stop-look")
         del sys.argv[at : at + 2]
+
+
+def groups_in_look(
+    root: Path,
+    base: str | None,
+    *,
+    dependents: bool,
+    workflow_checked: bool,
+    all_groups: bool,
+) -> list[Group]:
+    """The groups that the change needs. In a later look the lines that name them wait for the first gate, because a look with no gate checks no package."""
+    load = partial(
+        gate_config.load_groups,
+        root,
+        base,
+        dependents=dependents,
+        workflow_checked=workflow_checked,
+        all_groups=all_groups,
+    )
+    if STOP_LOOK not in (["owed"], ["passed"]):
+        return load()
+    with redirect_stdout(StringIO()) as said:
+        groups = load()
+    SCOPE_LINES[:] = [said.getvalue()]
+    return groups
+
+
+def name_scope(groups: list[Group]) -> None:
+    if SCOPE_LINES and any(group["checks"] for group in groups):
+        print(SCOPE_LINES.pop(), end="")
 
 
 def owed(root: Path, base: str | None, groups: list[Group]) -> list[Group]:

@@ -580,6 +580,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_schedule import run_checks
     from process_group import emit_rerun
 
+    gate_times.name_scope(groups)
     lock = threading.Lock()
     FAILED_GATES.clear()
     config = gate_config.parse_config((ROOT / "hard-eng.gates.json").read_text())
@@ -693,7 +694,7 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            every = gate_config.load_groups(
+            every = gate_times.groups_in_look(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
