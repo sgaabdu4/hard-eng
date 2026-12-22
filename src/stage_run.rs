@@ -613,7 +613,7 @@ pub fn run(
                 .iter()
                 .map(|fault| format!("stage: refused, {} is not valid", fault.word()))
                 .collect(),
-            1,
+            0,
         ),
         Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], 0),
         Ok(Event::Push(push)) => pushed(&push, &flags, connect),
@@ -631,11 +631,11 @@ fn pushed(
     let Ok(top) = git::repository(project) else {
         return (
             vec!["stage: refused, the project is not in a repository".to_owned()],
-            1,
+            0,
         );
     };
     let Ok(host) = connect() else {
-        return (vec!["stage: refused, no host connection".to_owned()], 1);
+        return (vec!["stage: refused, no host connection".to_owned()], 0);
     };
     let host = match flags.keep {
         Some(dir) => host.keeping(PathBuf::from(dir)),
