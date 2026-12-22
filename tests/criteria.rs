@@ -1,6 +1,6 @@
 use hard_eng::criteria::{
-    BadFact, Facts, Fault, Judged, Missing, Moment, NamedTest, NotIn, Place, Proof, Reading,
-    Reason, Row, RowResult, SameCause, Verdict, judge,
+    self, BadFact, Facts, Fault, Field, Missing, Moment, NamedTest, NotIn, Place, Proof, Reason,
+    SameCause, Tree, Verdict,
 };
 use std::collections::BTreeSet;
 
@@ -32,6 +32,7 @@ fn change(fields: &mut Fields, name: &str, how: &str) {
     match (how, index) {
         ("missing", _) => fields.retain(|(held, _)| held != name),
         ("unknown", _) => fields.push((name.into(), "true".into())),
+        ("unknown first", _) => fields.insert(0, (name.into(), "true".into())),
         ("repeated", Some(index)) => fields.insert(index, fields[index].clone()),
         ("shared", _) | (_, None) => {}
         (value, Some(index)) => fields[index].1 = value.into(),
@@ -138,6 +139,64 @@ fn facts() -> Facts {
     )
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Row {
+    id: String,
+    text: String,
+    proof: Proof,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RowResult {
+    Ready(Row),
+    Waiting(Vec<Missing>),
+    Faulty {
+        faults: Vec<Fault>,
+        missing: Vec<Missing>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Judged {
+    id: Option<String>,
+    result: RowResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reading {
+    header: Option<[String; 3]>,
+    faults: Vec<Fault>,
+    rows: Vec<Judged>,
+    verdict: Verdict,
+}
+
+fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
+    let reading = criteria::judge(text, moment, facts);
+    let rows = reading.rows().iter().map(|row| Judged {
+        id: row.id().map(str::to_string),
+        result: match row.result() {
+            criteria::RowResult::Ready(row) => RowResult::Ready(Row {
+                id: row.id().into(),
+                text: row.text().into(),
+                proof: row.proof().clone(),
+            }),
+            criteria::RowResult::Waiting(missing) => RowResult::Waiting(missing.clone()),
+            criteria::RowResult::Faulty { faults, missing } => RowResult::Faulty {
+                faults: faults.clone(),
+                missing: missing.clone(),
+            },
+        },
+    });
+    Reading {
+        header: reading
+            .header()
+            .map(|header| [header.outcome(), header.scope(), header.undo()].map(str::to_string)),
+        faults: reading.faults().to_vec(),
+        rows: rows.collect(),
+        verdict: reading.verdict(),
+    }
+}
+
 fn read(shape: &FileShape, moment: Moment) -> Reading {
     judge(&shape.text(), moment, &facts())
 }
@@ -149,9 +208,45 @@ fn ready(kind: &str, id: &str) -> Judged {
     }
 }
 
-fn fault(field: &str, reason: Reason) -> Fault {
+const FIELD_NAMES: [&str; 14] = [
+    "schema_version",
+    "outcome",
+    "scope",
+    "undo",
+    "criteria",
+    "id",
+    "text",
+    "proof",
+    "proof.kind",
+    "proof.file",
+    "proof.test",
+    "proof.rule",
+    "proof.fixes",
+    "proof.same_cause",
+];
+
+fn field(text: &str) -> Field {
+    let (name, item) = match text.split_once('[') {
+        Some((name, item)) => (name, item.trim_end_matches(']').parse().ok()),
+        None => (text, None),
+    };
+    let name = FIELD_NAMES.into_iter().find(|held| *held == name);
+    Field {
+        name: name.unwrap_or_default(),
+        item,
+    }
+}
+
+fn unknown(object: &'static str, index: usize) -> Fault {
     Fault {
-        place: Place::Field(field.into()),
+        place: Place::Entry { object, index },
+        reason: Reason::UnknownField,
+    }
+}
+
+fn fault(at: &str, reason: Reason) -> Fault {
+    Fault {
+        place: Place::Field(field(at)),
         reason,
     }
 }
@@ -168,15 +263,15 @@ fn a_whole_file_gives_every_typed_row_and_is_ready() {
     let shape = file(KINDS.iter().map(|kind| row(kind, kind)).collect());
     for moment in MOMENTS {
         let reading = read(&shape, moment);
-        assert_eq!(reading.faults(), vec![]);
+        assert_eq!(reading.faults, vec![]);
         assert_eq!(
-            reading.rows(),
+            reading.rows,
             KINDS
                 .iter()
                 .map(|kind| ready(kind, kind))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(reading.verdict(), Verdict::Ready);
+        assert_eq!(reading.verdict, Verdict::Ready);
     }
 }
 
@@ -189,28 +284,28 @@ fn a_text_that_is_not_one_json_object_gives_that_fault_alone() {
         let reading = judge(text, Moment::Plan, &facts());
         assert!(
             matches!(
-                reading.faults(),
+                reading.faults.as_slice(),
                 [Fault { place: Place::File, reason: Reason::NotJson(cause) }]
                     if !cause.is_empty()
             ),
             "{text}: {reading:?}"
         );
-        assert_eq!(reading.rows(), vec![]);
-        assert_eq!(reading.verdict(), Verdict::Blocked);
+        assert_eq!(reading.rows, vec![]);
+        assert_eq!(reading.verdict, Verdict::Blocked);
     }
     let list = format!("[{whole}]");
     for text in [list.as_str(), "1", "null", r#""outcome""#] {
         let reading = judge(text, Moment::Plan, &facts());
         assert_eq!(
-            reading.faults(),
+            reading.faults,
             vec![Fault {
                 place: Place::File,
                 reason: Reason::NotObject
             }],
             "{text}"
         );
-        assert_eq!(reading.rows(), vec![]);
-        assert_eq!(reading.verdict(), Verdict::Blocked);
+        assert_eq!(reading.rows, vec![]);
+        assert_eq!(reading.verdict, Verdict::Blocked);
     }
 }
 
@@ -223,12 +318,12 @@ fn an_unknown_schema_version_gives_that_fault_alone() {
         for moment in MOMENTS {
             let reading = read(&shape, moment);
             assert_eq!(
-                reading.faults(),
+                reading.faults,
                 vec![fault("schema_version", Reason::UnknownVersion)],
                 "{version}"
             );
-            assert_eq!(reading.rows(), vec![]);
-            assert_eq!(reading.verdict(), Verdict::Blocked);
+            assert_eq!(reading.rows, vec![]);
+            assert_eq!(reading.verdict, Verdict::Blocked);
         }
     }
 }
@@ -248,9 +343,9 @@ fn each_fault_of_a_file_field_is_named_beside_a_good_row() {
             change(&mut shape.fields, name, how);
             for moment in MOMENTS {
                 let reading = read(&shape, moment);
-                assert_eq!(reading.faults(), vec![fault(name, reason.clone())], "{how}");
-                assert_eq!(reading.rows(), vec![ready("test", "good")]);
-                assert_eq!(reading.verdict(), Verdict::Blocked);
+                assert_eq!(reading.faults, vec![fault(name, reason.clone())], "{how}");
+                assert_eq!(reading.rows, vec![ready("test", "good")]);
+                assert_eq!(reading.verdict, Verdict::Blocked);
                 cases += 1;
             }
         }
@@ -265,12 +360,9 @@ fn an_unknown_file_field_is_named_beside_a_good_row() {
         .fields
         .insert(1, ("status".into(), r#""Ready""#.into()));
     let reading = read(&shape, Moment::Verify);
-    assert_eq!(
-        reading.faults(),
-        vec![fault("status", Reason::UnknownField)]
-    );
-    assert_eq!(reading.rows(), vec![ready("test", "good")]);
-    assert_eq!(reading.verdict(), Verdict::Blocked);
+    assert_eq!(reading.faults, vec![unknown("file", 1)]);
+    assert_eq!(reading.rows, vec![ready("test", "good")]);
+    assert_eq!(reading.verdict, Verdict::Blocked);
 }
 
 #[test]
@@ -285,9 +377,9 @@ fn a_criteria_field_with_no_row_to_read_is_a_fault() {
         change(&mut shape.fields, "criteria", value);
         for moment in MOMENTS {
             let reading = read(&shape, moment);
-            assert_eq!(reading.faults(), vec![fault("criteria", reason.clone())]);
-            assert_eq!(reading.rows(), vec![]);
-            assert_eq!(reading.verdict(), Verdict::Blocked);
+            assert_eq!(reading.faults, vec![fault("criteria", reason.clone())]);
+            assert_eq!(reading.rows, vec![]);
+            assert_eq!(reading.verdict, Verdict::Blocked);
         }
     }
 }
@@ -299,11 +391,11 @@ fn a_repeated_criteria_field_keeps_the_rows_of_both() {
     shape.fields.push(("criteria".into(), second));
     let reading = read(&shape, Moment::Plan);
     assert_eq!(
-        reading.faults(),
+        reading.faults,
         vec![fault("criteria", Reason::RepeatedField)]
     );
     assert_eq!(
-        reading.rows(),
+        reading.rows,
         vec![ready("test", "first"), ready("pin", "second")]
     );
 }
@@ -312,10 +404,10 @@ fn a_repeated_criteria_field_keeps_the_rows_of_both() {
 fn file_faults_come_in_the_order_of_the_file_and_missing_fields_last() {
     let text = r#"{"undo": "", "status": 1, "scope": 5, "criteria": [], "schema_version": 1}"#;
     assert_eq!(
-        judge(text, Moment::Plan, &facts()).faults(),
+        judge(text, Moment::Plan, &facts()).faults,
         vec![
             fault("undo", Reason::Empty),
-            fault("status", Reason::UnknownField),
+            unknown("file", 1),
             fault("scope", Reason::NotText),
             fault("criteria", Reason::Empty),
             fault("outcome", Reason::MissingField),
@@ -383,11 +475,11 @@ fn beside_a_good_row(bad: RowShape) -> Vec<RowResult> {
         .iter()
         .map(|&moment| {
             let reading = read(&file(vec![row("test", "good"), bad.clone()]), moment);
-            assert_eq!(reading.faults(), vec![]);
-            assert_eq!(reading.rows().len(), 2);
-            assert_eq!(reading.rows()[0], ready("test", "good"));
-            assert_eq!(reading.verdict(), Verdict::Blocked, "{reading:?}");
-            reading.rows()[1].result.clone()
+            assert_eq!(reading.faults, vec![]);
+            assert_eq!(reading.rows.len(), 2);
+            assert_eq!(reading.rows[0], ready("test", "good"));
+            assert_eq!(reading.verdict, Verdict::Blocked, "{reading:?}");
+            reading.rows[1].result.clone()
         })
         .collect()
 }
@@ -423,7 +515,7 @@ fn a_field_of_another_proof_kind_is_unknown() {
             }
             let mut bad = row(kind, "bad");
             change(&mut bad.proof, name, "unknown");
-            let expected = fault(&format!("proof.{name}"), Reason::UnknownField);
+            let expected = unknown("proof", 1 + proof_fields(kind).len());
             assert_eq!(beside_a_good_row(bad), both_moments(&[expected]), "{kind}");
             cases += 1;
         }
@@ -446,7 +538,6 @@ fn each_form_fault_of_a_row_field_is_named() {
         ("proof", "repeated", Reason::RepeatedField),
         ("proof", r#""a test""#, Reason::NotObject),
         ("proof", "[]", Reason::NotObject),
-        ("status", "unknown", Reason::UnknownField),
     ] {
         let mut bad = row("test", "bad");
         change(&mut bad.outer, name, how);
@@ -501,8 +592,8 @@ fn a_row_that_is_not_an_object_is_faulty_in_its_place() {
             reason: Reason::NotObject,
         }]),
     };
-    assert_eq!(reading.rows(), vec![no_object, ready("test", "good")]);
-    assert_eq!(reading.verdict(), Verdict::Blocked);
+    assert_eq!(reading.rows, vec![no_object, ready("test", "good")]);
+    assert_eq!(reading.verdict, Verdict::Blocked);
 }
 
 #[test]
@@ -520,9 +611,9 @@ fn every_form_fault_of_one_row_is_named_in_the_order_of_the_file() {
         fault("text", Reason::NotText),
         fault("proof.test", Reason::Empty),
         fault("proof.fixes", Reason::Empty),
-        fault("proof.status", Reason::UnknownField),
+        unknown("proof", 4),
         fault("proof.same_cause", Reason::MissingField),
-        fault("done", Reason::UnknownField),
+        unknown("row", 3),
     ];
     assert_eq!(beside_a_good_row(bad), both_moments(&expected));
 }
@@ -537,7 +628,7 @@ fn the_search_that_found_no_other_place_is_a_same_cause() {
         *same_cause = SameCause::Search("searched each caller, none found".into());
     }
     let reading = read(&file(vec![found_none]), Moment::Verify);
-    assert_eq!(reading.rows()[0].result, RowResult::Ready(expected));
+    assert_eq!(reading.rows[0].result, RowResult::Ready(expected));
 }
 
 const BAD_PATHS: [&str; 24] = [
@@ -567,11 +658,11 @@ const BAD_PATHS: [&str; 24] = [
     "..",
 ];
 
-fn missing(field: &str, path: &str) -> Missing {
+fn missing(at: &str, path: &str) -> Missing {
     Missing {
-        field: field.into(),
+        field: field(at),
         path: path.into(),
-        not_in: if field.starts_with("proof.fixes") {
+        not_in: if at.starts_with("proof.fixes") {
             NotIn::EitherTree
         } else {
             NotIn::Head
@@ -592,9 +683,9 @@ fn quoted(text: &str) -> String {
 
 fn only_row(row: RowShape, moment: Moment) -> (RowResult, Verdict) {
     let reading = read(&file(vec![row]), moment);
-    assert_eq!(reading.faults(), vec![]);
-    let verdict = reading.verdict();
-    let result = reading.rows().first().cloned().map(|row| row.result);
+    assert_eq!(reading.faults, vec![]);
+    let verdict = reading.verdict;
+    let result = reading.rows.first().cloned().map(|row| row.result);
     (result.unwrap_or(faulty(vec![])), verdict)
 }
 
@@ -615,9 +706,9 @@ fn one_run_names_a_bad_regression_row_an_absent_test_and_an_empty_undo() {
     let mut shape = file(vec![no_path, no_file, row("journey", "good")]);
     change(&mut shape.fields, "undo", r#""""#);
     let reading = read(&shape, Moment::Verify);
-    assert_eq!(reading.faults(), vec![fault("undo", Reason::Empty)]);
+    assert_eq!(reading.faults, vec![fault("undo", Reason::Empty)]);
     assert_eq!(
-        reading.rows(),
+        reading.rows,
         vec![
             Judged {
                 id: Some("bug".into()),
@@ -636,7 +727,7 @@ fn one_run_names_a_bad_regression_row_an_absent_test_and_an_empty_undo() {
             ready("journey", "good"),
         ]
     );
-    assert_eq!(reading.verdict(), Verdict::Blocked);
+    assert_eq!(reading.verdict, Verdict::Blocked);
 }
 
 #[test]
@@ -761,8 +852,8 @@ fn a_rule_proof_needs_a_rule_that_the_program_holds_and_no_file() {
     for moment in MOMENTS {
         let no_files = facts_of(&[], &[], &["HE-FILE-LENGTH"]);
         let known = judge(&file(vec![row("rule", "known")]).text(), moment, &no_files);
-        assert_eq!(known.rows(), vec![ready("rule", "known")]);
-        assert_eq!(known.verdict(), Verdict::Ready);
+        assert_eq!(known.rows, vec![ready("rule", "known")]);
+        assert_eq!(known.verdict, Verdict::Ready);
         for id in ["HE-NO-SUCH-RULE", "he-file-length", "HE-FILE-LENGTH "] {
             let mut unknown = row("rule", "unknown");
             change(&mut unknown.proof, "rule", &quoted(id));
@@ -790,7 +881,7 @@ fn a_path_that_is_not_plain_is_a_fault_at_both_moments_in_each_path_field() {
                 for moment in MOMENTS {
                     let reading = read(&file(vec![shape.clone()]), moment);
                     assert_eq!(
-                        reading.rows()[0].result,
+                        reading.rows[0].result,
                         faulty(vec![fault(field, Reason::NotPlainPath(path.into()))]),
                         "{kind} {path:?}"
                     );
@@ -857,7 +948,7 @@ fn an_id_that_two_rows_share_is_a_fault_of_each_of_them_only() {
     for moment in MOMENTS {
         let reading = read(&shape, moment);
         assert_eq!(
-            reading.rows(),
+            reading.rows,
             vec![
                 shared.clone(),
                 ready("pin", "own"),
@@ -866,7 +957,7 @@ fn an_id_that_two_rows_share_is_a_fault_of_each_of_them_only() {
                 shared.clone(),
             ]
         );
-        assert_eq!(reading.verdict(), Verdict::Blocked);
+        assert_eq!(reading.verdict, Verdict::Blocked);
     }
 }
 
@@ -876,7 +967,7 @@ fn an_id_that_one_row_repeats_is_not_shared_with_another_row() {
     change(&mut twice.outer, "id", "repeated");
     let reading = read(&file(vec![twice]), Moment::Plan);
     assert_eq!(
-        reading.rows()[0].result,
+        reading.rows[0].result,
         faulty(vec![fault("id", Reason::RepeatedField)])
     );
 }
@@ -902,8 +993,12 @@ impl Plant {
     fn place(&self) -> &'static str {
         if self.kind != "regression" || self.target == "proof.kind" {
             "proof"
-        } else {
+        } else if self.how != "unknown first" {
             self.target
+        } else if self.target.starts_with("proof.") {
+            "proof.entry"
+        } else {
+            "entry"
         }
     }
 
@@ -929,6 +1024,10 @@ impl Plant {
                 RowResult::Waiting(vec![missing(field, path)])
             }
             Reason::SharedId(_) => faulty(vec![fault(field, Reason::SharedId(id.into()))]),
+            Reason::UnknownField if field.starts_with("proof.") => {
+                faulty(vec![unknown("proof", 0)])
+            }
+            Reason::UnknownField => faulty(vec![unknown("row", 0)]),
             _ => faulty(vec![fault(field, self.reason.clone())]),
         }
     }
@@ -938,18 +1037,18 @@ fn row_plants() -> Vec<Plant> {
     let mut plants = Vec::new();
     for (target, how, order, reason) in [
         ("id", "missing", 100, Reason::MissingField),
-        ("id", "repeated", 0, Reason::RepeatedField),
-        ("id", r#""""#, 0, Reason::Empty),
-        ("id", "5", 0, Reason::NotText),
+        ("id", "repeated", 1, Reason::RepeatedField),
+        ("id", r#""""#, 1, Reason::Empty),
+        ("id", "5", 1, Reason::NotText),
         ("text", "missing", 101, Reason::MissingField),
-        ("text", "repeated", 1, Reason::RepeatedField),
-        ("text", r#""""#, 1, Reason::Empty),
-        ("text", "5", 1, Reason::NotText),
+        ("text", "repeated", 2, Reason::RepeatedField),
+        ("text", r#""""#, 2, Reason::Empty),
+        ("text", "5", 2, Reason::NotText),
         ("proof", "missing", 102, Reason::MissingField),
-        ("proof", "repeated", 2, Reason::RepeatedField),
-        ("proof", "5", 2, Reason::NotObject),
-        ("status", "unknown", 50, Reason::UnknownField),
-        ("done", "unknown", 50, Reason::UnknownField),
+        ("proof", "repeated", 3, Reason::RepeatedField),
+        ("proof", "5", 3, Reason::NotObject),
+        ("status", "unknown first", 0, Reason::UnknownField),
+        ("done", "unknown first", 0, Reason::UnknownField),
         ("proof.kind", "missing", 10, Reason::MissingField),
         ("proof.kind", "5", 10, Reason::NotText),
         (
@@ -971,8 +1070,8 @@ fn row_plants() -> Vec<Plant> {
         ("proof.same_cause", "missing", 24, Reason::MissingField),
         ("proof.same_cause", "5", 14, Reason::NotTextOrList),
         ("proof.same_cause", "[]", 14, Reason::Empty),
-        ("proof.status", "unknown", 19, Reason::UnknownField),
-        ("proof.rule", "unknown", 19, Reason::UnknownField),
+        ("proof.status", "unknown first", 10, Reason::UnknownField),
+        ("proof.rule", "unknown first", 10, Reason::UnknownField),
     ] {
         plants.push(Plant {
             class: Class::Form,
@@ -1123,20 +1222,20 @@ type FilePlant = (&'static str, &'static str, usize);
 
 const FILE_PLANTS: [FilePlant; 15] = [
     ("schema_version", "missing", 100),
-    ("schema_version", "repeated", 0),
+    ("schema_version", "repeated", 1),
     ("outcome", "missing", 101),
-    ("outcome", "repeated", 1),
-    ("outcome", r#""""#, 1),
-    ("outcome", "5", 1),
+    ("outcome", "repeated", 2),
+    ("outcome", r#""""#, 2),
+    ("outcome", "5", 2),
     ("scope", "missing", 102),
-    ("scope", "repeated", 2),
-    ("scope", r#""""#, 2),
-    ("scope", "5", 2),
+    ("scope", "repeated", 3),
+    ("scope", r#""""#, 3),
+    ("scope", "5", 3),
     ("undo", "missing", 103),
-    ("undo", "repeated", 3),
-    ("undo", r#""""#, 3),
-    ("undo", "5", 3),
-    ("status", "unknown", 50),
+    ("undo", "repeated", 4),
+    ("undo", r#""""#, 4),
+    ("undo", "5", 4),
+    ("status", "unknown first", 0),
 ];
 
 fn planted_file(file_plants: &[FilePlant], first: &[&Plant], last: &[&Plant]) -> FileShape {
@@ -1160,20 +1259,16 @@ fn each_planted_row_fault_alone_gives_its_own_result_and_leaves_the_others() {
         for plant in row_plants() {
             let reading = read(&planted_file(&[], &[&plant], &[]), moment);
             let at = format!("{} {} {moment:?}", plant.target, plant.how);
-            assert_eq!(reading.faults(), vec![], "{at}");
-            assert_eq!(
-                reading.rows()[0].result,
-                plant.alone("first", moment),
-                "{at}"
-            );
+            assert_eq!(reading.faults, vec![], "{at}");
+            assert_eq!(reading.rows[0].result, plant.alone("first", moment), "{at}");
             let shared = plant.how == "shared";
-            assert_eq!(reading.rows().len(), 3 + usize::from(shared), "{at}");
+            assert_eq!(reading.rows.len(), 3 + usize::from(shared), "{at}");
             if shared {
-                assert_eq!(reading.rows()[1].result, plant.alone("first", moment));
+                assert_eq!(reading.rows[1].result, plant.alone("first", moment));
             }
-            let rest = &reading.rows()[1 + usize::from(shared)..];
+            let rest = &reading.rows[1 + usize::from(shared)..];
             assert_eq!(rest, [ready("test", "good"), ready("regression", "last")]);
-            assert_eq!(reading.verdict(), verdict_of(&plant.alone("first", moment)));
+            assert_eq!(reading.verdict, verdict_of(&plant.alone("first", moment)));
         }
     }
 }
@@ -1205,13 +1300,13 @@ fn two_faults_in_two_places_give_the_two_single_results_joined() {
                 both.sort_by_key(|(order, _)| *order);
                 let faults: Vec<Fault> = both
                     .iter()
-                    .flat_map(|(_, single)| single.faults().to_vec())
+                    .flat_map(|(_, single)| single.faults.to_vec())
                     .collect();
                 let pair = read(&planted_file(&[*a, *b], &[], &[]), moment);
-                assert_eq!(pair.faults(), faults, "{a:?} {b:?}");
-                assert_eq!(pair.rows(), single_files[index].rows(), "{a:?} {b:?}");
-                assert_eq!(pair.rows()[1], good);
-                assert_eq!(pair.verdict(), Verdict::Blocked);
+                assert_eq!(pair.faults, faults, "{a:?} {b:?}");
+                assert_eq!(pair.rows, single_files[index].rows, "{a:?} {b:?}");
+                assert_eq!(pair.rows[1], good);
+                assert_eq!(pair.verdict, Verdict::Blocked);
                 cases += 1;
             }
             for (other, plant) in plants.iter().enumerate() {
@@ -1220,10 +1315,10 @@ fn two_faults_in_two_places_give_the_two_single_results_joined() {
                     (planted_file(&[*a], &[], &[plant]), &last[other]),
                 ] {
                     let pair = read(&shape, moment);
-                    assert_eq!(pair.faults(), single_files[index].faults(), "{a:?}");
-                    assert_eq!(pair.rows(), single.rows(), "{a:?} {}", plant.target);
-                    assert!(pair.rows().contains(&good));
-                    assert_eq!(pair.verdict(), Verdict::Blocked);
+                    assert_eq!(pair.faults, single_files[index].faults, "{a:?}");
+                    assert_eq!(pair.rows, single.rows, "{a:?} {}", plant.target);
+                    assert!(pair.rows.contains(&good));
+                    assert_eq!(pair.verdict, Verdict::Blocked);
                     cases += 1;
                 }
             }
@@ -1231,14 +1326,13 @@ fn two_faults_in_two_places_give_the_two_single_results_joined() {
         for (a, before) in plants.iter().zip(&first) {
             for (b, after) in plants.iter().zip(&last) {
                 let pair = read(&planted_file(&[], &[a], &[b]), moment);
-                let kept: Vec<&Judged> =
-                    before.rows().iter().take(before.rows().len() - 1).collect();
-                let added: Vec<&Judged> = after.rows().iter().skip(2).collect();
+                let kept: Vec<&Judged> = before.rows.iter().take(before.rows.len() - 1).collect();
+                let added: Vec<&Judged> = after.rows.iter().skip(2).collect();
                 let at = format!("{} {} {} {}", a.target, a.how, b.target, b.how);
-                assert_eq!(pair.faults(), vec![], "{at}");
-                let rows: Vec<&Judged> = pair.rows().iter().collect();
+                assert_eq!(pair.faults, vec![], "{at}");
+                let rows: Vec<&Judged> = pair.rows.iter().collect();
                 assert_eq!(rows, joined(&kept, &added), "{at}");
-                assert!(pair.rows().contains(&good));
+                assert!(pair.rows.contains(&good));
                 let waits = [a, b]
                     .iter()
                     .all(|plant| matches!(plant.alone("", moment), RowResult::Waiting(_)));
@@ -1247,7 +1341,7 @@ fn two_faults_in_two_places_give_the_two_single_results_joined() {
                 } else {
                     Verdict::Blocked
                 };
-                assert_eq!(pair.verdict(), verdict, "{at}");
+                assert_eq!(pair.verdict, verdict, "{at}");
                 cases += 1;
             }
         }
@@ -1297,11 +1391,11 @@ fn two_faults_in_one_row_give_the_two_single_results_joined() {
                 let mut both = [(a.order, &singles[index]), (b.order, &singles[other])];
                 both.sort_by_key(|(order, _)| *order);
                 let [(_, before), (_, after)] = both;
-                let expected = one_row_with_both(&before.rows()[0], &after.rows()[0]);
+                let expected = one_row_with_both(&before.rows[0], &after.rows[0]);
                 let reading = read(&planted_file(&[], &[a, b], &[]), moment);
                 let at = format!("{} {} {} {}", a.target, a.how, b.target, b.how);
-                assert_eq!(reading.rows()[0], expected, "{at} {moment:?}");
-                assert!(reading.rows().contains(&ready("test", "good")), "{at}");
+                assert_eq!(reading.rows[0], expected, "{at} {moment:?}");
+                assert!(reading.rows.contains(&ready("test", "good")), "{at}");
                 cases += 1;
                 let classes = [a.class, b.class];
                 if classes.contains(&Class::Form) && classes.contains(&Class::Path) {
@@ -1310,7 +1404,7 @@ fn two_faults_in_one_row_give_the_two_single_results_joined() {
             }
         }
     }
-    assert_eq!(cases, 2 * 596);
+    assert_eq!(cases, 2 * 594);
     assert_eq!(form_and_path, 2 * 201);
 }
 
@@ -1335,7 +1429,7 @@ fn a_faulty_row_names_its_missing_paths_at_plan() {
     change(&mut bad.proof, "fixes", r#"["parse_total"]"#);
     let shape = file(vec![bad, row("test", "same")]);
     assert_eq!(
-        read(&shape, Moment::Plan).rows()[0].result,
+        read(&shape, Moment::Plan).rows[0].result,
         RowResult::Faulty {
             faults: vec![fault("id", Reason::SharedId("same".into()))],
             missing: vec![
@@ -1368,7 +1462,7 @@ fn a_form_fault_hides_no_path_fault_of_the_same_row() {
     change(&mut pin.proof, "file", r#""tests/head.rs""#);
     let expected = [
         fault("proof.file", Reason::NotInBase("tests/head.rs".into())),
-        fault("status", Reason::UnknownField),
+        unknown("row", 3),
     ];
     assert_eq!(beside_a_good_row(pin), both_moments(&expected));
     let mut items = row("regression", "items");
@@ -1459,8 +1553,8 @@ fn the_verdict_follows_the_worst_row() {
         ),
     ] {
         let shape = file(rows.into_iter().cloned().collect());
-        assert_eq!(read(&shape, Moment::Plan).verdict(), at_plan);
-        assert_eq!(read(&shape, Moment::Verify).verdict(), at_verify);
+        assert_eq!(read(&shape, Moment::Plan).verdict, at_plan);
+        assert_eq!(read(&shape, Moment::Verify).verdict, at_verify);
     }
 }
 
@@ -1483,7 +1577,7 @@ fn faults_of_each_text_field(text: &str) -> Vec<(&'static str, Vec<Fault>)> {
     for name in ["outcome", "scope", "undo"] {
         let mut shape = file(vec![row("test", "good")]);
         change(&mut shape.fields, name, &quoted(text));
-        found.push((name, read(&shape, Moment::Verify).faults().to_vec()));
+        found.push((name, read(&shape, Moment::Verify).faults.to_vec()));
     }
     for (field, how) in [
         ("id", quoted(text)),
@@ -1562,43 +1656,55 @@ fn a_text_may_hold_each_character_that_is_no_control_character() {
     let mut shape = file(vec![row("test", "good")]);
     change(&mut shape.fields, "outcome", &quoted(&all));
     let reading = read(&shape, Moment::Verify);
-    assert_eq!(reading.outcome(), Some(all.as_str()));
+    assert_eq!(reading.header.map(|[outcome, _, _]| outcome), Some(all));
 }
 
 const PATH_CHARACTERS: &str = concat!(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "abcdefghijklmnopqrstuvwxyz",
     "0123456789",
-    " ._-+@~#%=,()[]{}!$&'",
+    " ._-+@~#%=,()[]{}!$&'/",
 );
+
+fn passed_of_every_character(
+    form: &str,
+    refused_at: [&str; 4],
+    door: fn(BTreeSet<String>) -> Result<Facts, Vec<BadFact>>,
+    refusal: fn(String) -> BadFact,
+) -> Vec<usize> {
+    let positions = [("", ""), ("", "b"), ("a", ""), ("a", "b")];
+    let mut passed = Vec::new();
+    for ((before, after), never) in positions.into_iter().zip(refused_at) {
+        let may_pass = |c: &char| form.contains(*c) && !never.contains(*c);
+        let (good, bad): (Vec<char>, Vec<char>) = ('\0'..=char::MAX).partition(may_pass);
+        assert_eq!(good.len() + bad.len(), 0x11_0000 - 0x800);
+        let texts = |list: &[char]| -> BTreeSet<String> {
+            list.iter().map(|c| format!("{before}{c}{after}")).collect()
+        };
+        let bad = texts(&bad);
+        let found = door(bad.clone()).err().unwrap_or_default();
+        assert!(
+            found.into_iter().eq(bad.into_iter().map(refusal)),
+            "{before:?} {after:?}: a character passed that may not"
+        );
+        assert!(door(texts(&good)).is_ok(), "{before:?} {after:?}");
+        passed.push(good.len());
+    }
+    passed
+}
 
 #[test]
 fn every_character_passes_or_is_refused_in_a_path_by_the_closed_set() {
-    let mut passed = Vec::new();
-    for (position, before, after, never) in [
-        ("only", "", "", " ./"),
-        ("start", "", "b", " /"),
-        ("end", "a", "", " /"),
-        ("middle", "a", "b", ""),
-    ] {
-        let may_pass = |c: char| (PATH_CHARACTERS.contains(c) || c == '/') && !never.contains(c);
-        let (good, bad): (Vec<char>, Vec<char>) = ('\0'..=char::MAX).partition(|c| may_pass(*c));
-        let tree = |list: &[char]| -> BTreeSet<String> {
-            list.iter().map(|c| format!("{before}{c}{after}")).collect()
-        };
-        let refused: Vec<BadFact> = tree(&bad).into_iter().map(BadFact::NotPlainPath).collect();
-        assert_eq!(good.len() + refused.len(), 0x11_0000 - 0x800);
-        let found = Facts::new(tree(&bad), BTreeSet::new(), BTreeSet::new());
-        assert!(
-            found == Err(refused),
-            "{position}: a character passed that may not"
-        );
-        let found = Facts::new(tree(&good), BTreeSet::new(), BTreeSet::new());
-        assert!(found.is_ok(), "{position}: {found:?}");
-        passed.push((position, good.len()));
-    }
-    let expected = [("only", 81), ("start", 82), ("end", 82), ("middle", 84)];
-    assert_eq!(passed, expected);
+    let passed = passed_of_every_character(
+        PATH_CHARACTERS,
+        [" ./", " /", " /", ""],
+        |paths| Facts::new(paths, BTreeSet::new(), BTreeSet::new()),
+        |path| BadFact::NotPlainPath {
+            tree: Tree::Base,
+            path,
+        },
+    );
+    assert_eq!(passed, [81, 82, 82, 84]);
 }
 
 #[test]
@@ -1621,33 +1727,47 @@ fn a_plain_path_may_hold_dots_inner_spaces_and_the_listed_marks() {
         change(&mut shape.proof, "fixes", &format!("[{}]", quoted(path)));
         for moment in MOMENTS {
             let reading = judge(&file(vec![shape.clone()]).text(), moment, &held);
-            assert_eq!(reading.verdict(), Verdict::Ready, "{path:?} {reading:?}");
+            assert_eq!(reading.verdict, Verdict::Ready, "{path:?} {reading:?}");
         }
+    }
+}
+
+fn not_plain(tree: Tree, path: &str) -> BadFact {
+    BadFact::NotPlainPath {
+        tree,
+        path: path.into(),
+    }
+}
+
+fn folder(tree: Tree, path: &str) -> BadFact {
+    BadFact::Folder {
+        tree,
+        path: path.into(),
     }
 }
 
 #[test]
 fn facts_refuse_each_path_that_is_not_plain_and_each_folder() {
     let none = BTreeSet::new;
-    let not_plain = |path: &str| BadFact::NotPlainPath(path.into());
     for path in BAD_PATHS.into_iter().chain([""]) {
-        let bad = Err(vec![not_plain(path)]);
+        let tree = names(&["src/lib.rs", path]);
         assert_eq!(
-            Facts::new(names(&["src/lib.rs", path]), none(), none()),
-            bad
-        );
-        assert_eq!(
-            Facts::new(none(), names(&["src/lib.rs", path]), none()),
-            bad
+            Facts::new(tree.clone(), tree, none()),
+            Err(vec![
+                not_plain(Tree::Base, path),
+                not_plain(Tree::Head, path)
+            ])
         );
     }
     let tree = names(&["src", "src/a", "src/a/lib.rs", "src/a.rs", "./b.rs"]);
-    let folder = |path: &str| BadFact::Folder(path.into());
-    let all = vec![not_plain("./b.rs"), folder("src"), folder("src/a")];
-    assert_eq!(Facts::new(tree.clone(), none(), none()), Err(all.clone()));
     assert_eq!(
         Facts::new(names(&["src/"]), tree, none()),
-        Err([vec![not_plain("src/")], all].concat())
+        Err(vec![
+            not_plain(Tree::Base, "src/"),
+            not_plain(Tree::Head, "./b.rs"),
+            folder(Tree::Head, "src"),
+            folder(Tree::Head, "src/a"),
+        ])
     );
 }
 
@@ -1658,7 +1778,7 @@ fn a_file_of_one_tree_may_be_a_folder_of_the_other() {
     change(&mut shape.proof, "file", r#""tool/main.rs""#);
     change(&mut shape.proof, "fixes", r#"["tool"]"#);
     let reading = judge(&file(vec![shape]).text(), Moment::Verify, &held);
-    assert_eq!(reading.verdict(), Verdict::Ready, "{reading:?}");
+    assert_eq!(reading.verdict, Verdict::Ready, "{reading:?}");
 }
 
 #[test]
@@ -1671,34 +1791,23 @@ fn the_first_valid_id_labels_a_row_that_repeats_its_id() {
         let mut twice = row("test", ids[0]);
         twice.outer.insert(1, ("id".into(), quoted(ids[1])));
         let reading = read(&file(vec![twice]), Moment::Verify);
-        assert_eq!(reading.rows()[0].id.as_deref(), Some(label), "{ids:?}");
+        assert_eq!(reading.rows[0].id.as_deref(), Some(label), "{ids:?}");
     }
     let mut number = row("test", "first");
     number.outer.insert(1, ("id".into(), "5".into()));
     let reading = read(&file(vec![number]), Moment::Verify);
-    assert_eq!(reading.rows()[0].id.as_deref(), Some("first"));
+    assert_eq!(reading.rows[0].id.as_deref(), Some("first"));
 }
 
 #[test]
-fn a_reading_gives_the_texts_of_the_file_that_passed_their_check() {
-    let shape = file(vec![row("test", "good")]);
-    let reading = read(&shape, Moment::Plan);
-    assert_eq!(reading.outcome(), Some("The outcome."));
-    assert_eq!(reading.scope(), Some("The scope."));
-    assert_eq!(reading.undo(), Some("Revert the change."));
-    let mut faulty = shape.clone();
-    change(&mut faulty.fields, "outcome", "5");
-    change(&mut faulty.fields, "scope", "missing");
-    faulty.fields.push(("undo".into(), quoted("Another undo.")));
-    let reading = read(&faulty, Moment::Plan);
-    assert_eq!(reading.outcome(), None);
-    assert_eq!(reading.scope(), None);
-    assert_eq!(reading.undo(), Some("Revert the change."));
-    let ended = judge("[]", Moment::Plan, &facts());
-    assert_eq!(
-        (ended.outcome(), ended.scope(), ended.undo()),
-        (None, None, None)
-    );
+fn a_reading_gives_the_header_of_a_file_with_no_header_fault() {
+    let texts = ["The outcome.", "The scope.", "Revert the change."].map(str::to_string);
+    let mut bad = row("test", "bad");
+    change(&mut bad.proof, "file", "5");
+    for shape in [file(vec![row("test", "good")]), file(vec![bad])] {
+        assert_eq!(read(&shape, Moment::Plan).header, Some(texts.clone()));
+    }
+    assert_eq!(judge("[]", Moment::Plan, &facts()).header, None);
 }
 
 #[test]
@@ -1711,7 +1820,7 @@ fn each_value_of_a_repeated_field_is_judged() {
             fault(name, Reason::RepeatedField),
             fault(name, Reason::NotText),
         ];
-        assert_eq!(read(&shape, Moment::Verify).faults(), expected);
+        assert_eq!(read(&shape, Moment::Verify).faults, expected);
         cases += 1;
     }
     for (kind, field, reason) in [
@@ -1746,7 +1855,7 @@ fn a_waiting_row_keeps_its_id() {
         id: Some("waits".into()),
         result: RowResult::Waiting(vec![missing("proof.file", "tests/new.rs")]),
     };
-    assert_eq!(reading.rows(), [expected]);
+    assert_eq!(reading.rows, [expected]);
 }
 
 #[test]
@@ -1757,11 +1866,11 @@ fn a_second_id_of_one_row_is_shared_with_another_row() {
     let shared = || fault("id", Reason::SharedId("second".into()));
     let reading = read(&shape, Moment::Verify);
     assert_eq!(
-        reading.rows()[0].result,
+        reading.rows[0].result,
         faulty(vec![fault("id", Reason::RepeatedField), shared()])
     );
-    assert_eq!(reading.rows()[1].result, faulty(vec![shared()]));
-    assert_eq!(reading.rows()[2], ready("pin", "own"));
+    assert_eq!(reading.rows[1].result, faulty(vec![shared()]));
+    assert_eq!(reading.rows[2], ready("pin", "own"));
 }
 
 #[test]
@@ -1770,21 +1879,23 @@ fn an_unknown_second_schema_version_ends_the_reading() {
     shape.fields.push(("schema_version".into(), "2".into()));
     let reading = read(&shape, Moment::Plan);
     let expected = [fault("schema_version", Reason::UnknownVersion)];
-    assert_eq!(reading.faults(), expected);
-    assert_eq!(reading.rows(), []);
+    assert_eq!(reading.faults, expected);
+    assert_eq!(reading.rows, []);
 }
 
 #[test]
-fn a_field_named_file_or_row_is_not_the_whole_file_or_row() {
-    let mut bad = row("test", "bad");
-    change(&mut bad.outer, "row", "unknown");
+fn an_unknown_key_is_named_by_its_object_and_its_index() {
+    let mut bad = row("rule", "bad");
+    change(&mut bad.outer, "row", "unknown first");
+    change(&mut bad.outer, "proof.rule", "unknown");
+    change(&mut bad.proof, "file", "unknown");
+    change(&mut bad.proof, "evil", "unknown");
     let mut shape = file(vec![bad]);
-    change(&mut shape.fields, "file", "unknown");
+    change(&mut shape.fields, "file", "unknown first");
+    change(&mut shape.fields, "id", "unknown");
     let reading = read(&shape, Moment::Verify);
-    let unknown = |name: &str| Fault {
-        place: Place::Field(name.into()),
-        reason: Reason::UnknownField,
-    };
-    assert_eq!(reading.faults(), [unknown("file")]);
-    assert_eq!(reading.rows()[0].result, faulty(vec![unknown("row")]));
+    assert_eq!(reading.faults, [unknown("file", 0), unknown("file", 6)]);
+    let expected = [("row", 0), ("proof", 2), ("proof", 3), ("row", 4)];
+    let expected = expected.map(|(object, index)| unknown(object, index));
+    assert_eq!(reading.rows[0].result, faulty(expected.to_vec()));
 }

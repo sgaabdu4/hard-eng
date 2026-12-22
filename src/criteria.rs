@@ -22,23 +22,35 @@ pub struct Facts {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BadFact {
-    NotPlainPath(String),
-    Folder(String),
+    NotPlainPath { tree: Tree, path: String },
+    Folder { tree: Tree, path: String },
+    NotRuleId(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tree {
+    Base,
+    Head,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
-    outcome: Option<String>,
-    scope: Option<String>,
-    undo: Option<String>,
+    header: Option<Header>,
     faults: Vec<Fault>,
     rows: Vec<Judged>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    outcome: String,
+    scope: String,
+    undo: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Judged {
-    pub id: Option<String>,
-    pub result: RowResult,
+    id: Option<String>,
+    result: RowResult,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,9 +65,9 @@ pub enum RowResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    pub id: String,
-    pub text: String,
-    pub proof: Proof,
+    id: String,
+    text: String,
+    proof: Proof,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +99,7 @@ pub enum SameCause {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Missing {
-    pub field: String,
+    pub field: Field,
     pub path: String,
     pub not_in: NotIn,
 }
@@ -108,7 +120,19 @@ pub struct Fault {
 pub enum Place {
     File,
     Row,
-    Field(String),
+    Field(Field),
+    /// The entry at `index` (from 0) of the object `file`, `row` or `proof` has a key that is not in the form.
+    Entry {
+        object: &'static str,
+        index: usize,
+    },
+}
+
+/// `name` is a word of the form, such as `proof.fixes`; `item` counts from 0 in a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    pub name: &'static str,
+    pub item: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +150,7 @@ pub enum Reason {
     NotTextOrList,
     UnsupportedKind(String),
     SharedId(String),
+    NotRuleId(String),
     UnknownRule(String),
     NotPlainPath(String),
     NotInBase(String),
@@ -155,19 +180,25 @@ fn holds_stray_control(text: &str) -> bool {
         .contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
-fn bad_paths(tree: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
-    let folders: BTreeSet<&str> = tree
+fn bad_paths(tree: Tree, paths: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
+    let folders: BTreeSet<&str> = paths
         .iter()
         .flat_map(|path| {
             path.match_indices('/')
                 .filter_map(|(end, _)| path.get(..end))
         })
         .collect();
-    tree.iter().filter_map(move |path| {
+    paths.iter().filter_map(move |path| {
         if !is_plain(path) {
-            Some(BadFact::NotPlainPath(path.clone()))
+            Some(BadFact::NotPlainPath {
+                tree,
+                path: path.clone(),
+            })
         } else if folders.contains(path.as_str()) {
-            Some(BadFact::Folder(path.clone()))
+            Some(BadFact::Folder {
+                tree,
+                path: path.clone(),
+            })
         } else {
             None
         }
@@ -180,7 +211,9 @@ impl Facts {
         head: BTreeSet<String>,
         rules: BTreeSet<String>,
     ) -> Result<Facts, Vec<BadFact>> {
-        let bad: Vec<BadFact> = [&base, &head].into_iter().flat_map(bad_paths).collect();
+        let bad: Vec<BadFact> = bad_paths(Tree::Base, &base)
+            .chain(bad_paths(Tree::Head, &head))
+            .collect();
         if bad.is_empty() {
             Ok(Facts { base, head, rules })
         } else {
@@ -189,17 +222,47 @@ impl Facts {
     }
 }
 
+impl Header {
+    pub fn outcome(&self) -> &str {
+        &self.outcome
+    }
+
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
+    pub fn undo(&self) -> &str {
+        &self.undo
+    }
+}
+
+impl Judged {
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    pub fn result(&self) -> &RowResult {
+        &self.result
+    }
+}
+
+impl Row {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn proof(&self) -> &Proof {
+        &self.proof
+    }
+}
+
 impl Reading {
-    pub fn outcome(&self) -> Option<&str> {
-        self.outcome.as_deref()
-    }
-
-    pub fn scope(&self) -> Option<&str> {
-        self.scope.as_deref()
-    }
-
-    pub fn undo(&self) -> Option<&str> {
-        self.undo.as_deref()
+    pub fn header(&self) -> Option<&Header> {
+        self.header.as_ref()
     }
 
     pub fn faults(&self) -> &[Fault] {
@@ -228,9 +291,7 @@ impl Reading {
 
     fn ended_by(place: Place, reason: Reason) -> Reading {
         Reading {
-            outcome: None,
-            scope: None,
-            undo: None,
+            header: None,
             faults: vec![Fault { place, reason }],
             rows: Vec::new(),
         }
@@ -328,9 +389,15 @@ impl Kind {
 
     fn fields(self) -> &'static [&'static str] {
         match self {
-            Kind::Test | Kind::Journey | Kind::Pin => &["kind", "file", "test"],
-            Kind::Regression => &["kind", "file", "test", "fixes", "same_cause"],
-            Kind::Rule => &["kind", "rule"],
+            Kind::Test | Kind::Journey | Kind::Pin => &["proof.kind", "proof.file", "proof.test"],
+            Kind::Regression => &[
+                "proof.kind",
+                "proof.file",
+                "proof.test",
+                "proof.fixes",
+                "proof.same_cause",
+            ],
+            Kind::Rule => &["proof.kind", "proof.rule"],
         }
     }
 }
@@ -358,31 +425,33 @@ impl<'a> Walk<'a> {
         self.faults.push(Fault { place, reason });
     }
 
-    fn fault(&mut self, field: &str, reason: Reason) {
-        self.fault_at(Place::Field(field.into()), reason);
+    fn fault(&mut self, field: Field, reason: Reason) {
+        self.fault_at(Place::Field(field), reason);
     }
 
     fn fields<'j>(
         &mut self,
+        object: &'static str,
         prefix: &str,
-        names: &[&str],
+        names: &[&'static str],
         entries: impl Iterator<Item = &'j (String, Json)>,
-        mut each: impl FnMut(&mut Self, &str, &str, &'j Json),
+        mut each: impl FnMut(&mut Self, Field, &'j Json),
     ) {
         let mut seen = BTreeSet::new();
-        for (name, value) in entries {
-            let field = format!("{prefix}{name}");
-            if !names.contains(&name.as_str()) {
-                self.fault(&field, Reason::UnknownField);
+        for (index, (key, value)) in entries.enumerate() {
+            let is_key = |name: &&&'static str| name.strip_prefix(prefix) == Some(key.as_str());
+            let Some(name) = names.iter().find(is_key) else {
+                self.fault_at(Place::Entry { object, index }, Reason::UnknownField);
                 continue;
+            };
+            let field = Field { name, item: None };
+            if !seen.insert(field.name) {
+                self.fault(field, Reason::RepeatedField);
             }
-            if !seen.insert(name.as_str()) {
-                self.fault(&field, Reason::RepeatedField);
-            }
-            each(self, name, &field, value);
+            each(self, field, value);
         }
         for name in names.iter().filter(|name| !seen.contains(*name)) {
-            self.fault(&format!("{prefix}{name}"), Reason::MissingField);
+            self.fault(Field { name, item: None }, Reason::MissingField);
         }
     }
 
@@ -394,7 +463,7 @@ impl<'a> Walk<'a> {
         None
     }
 
-    fn filled_text(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn filled_text(&mut self, field: Field, json: &Json) -> Option<String> {
         let Json::Text(text) = json else {
             self.fault(field, Reason::NotText);
             return None;
@@ -406,7 +475,7 @@ impl<'a> Walk<'a> {
         Some(text.clone())
     }
 
-    fn text(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn text(&mut self, field: Field, json: &Json) -> Option<String> {
         let text = self.filled_text(field, json)?;
         let has_word = text.contains(|c: char| c.is_ascii_alphanumeric());
         let has_stray = holds_stray_control(&text);
@@ -419,7 +488,7 @@ impl<'a> Walk<'a> {
         (has_word && !has_stray).then_some(text)
     }
 
-    fn list<'j>(&mut self, field: &str, json: &'j Json) -> &'j [Json] {
+    fn list<'j>(&mut self, field: Field, json: &'j Json) -> &'j [Json] {
         let Json::List(items) = json else {
             self.fault(field, Reason::NotList);
             return &[];
@@ -432,13 +501,20 @@ impl<'a> Walk<'a> {
 
     fn items(
         &mut self,
-        field: &str,
+        field: Field,
         json: &Json,
-        mut each: impl FnMut(&mut Self, &str, &Json) -> Option<String>,
+        mut each: impl FnMut(&mut Self, Field, &Json) -> Option<String>,
     ) -> Vec<String> {
         let mut texts = Vec::new();
         for (index, item) in self.list(field, json).iter().enumerate() {
-            texts.extend(each(self, &format!("{field}[{index}]"), item));
+            texts.extend(each(
+                self,
+                Field {
+                    item: Some(index),
+                    ..field
+                },
+                item,
+            ));
         }
         texts
     }
@@ -447,10 +523,11 @@ impl<'a> Walk<'a> {
         let (mut id, mut text, mut proof) = (None, None, None);
         if let Some(entries) = self.entries(Place::Row, json) {
             self.fields(
+                "row",
                 "",
                 &ROW_FIELDS,
                 entries.iter(),
-                |walk, name, field, value| match name {
+                |walk, field, value| match field.name {
                     "id" => {
                         let found = walk.id(field, value);
                         id = id.take().or(found);
@@ -479,7 +556,7 @@ impl<'a> Walk<'a> {
         Judged { id, result }
     }
 
-    fn id(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn id(&mut self, field: Field, json: &Json) -> Option<String> {
         let id = self.text(field, json)?;
         if self.shared.contains(id.as_str()) {
             self.fault(field, Reason::SharedId(id.clone()));
@@ -487,9 +564,8 @@ impl<'a> Walk<'a> {
         Some(id)
     }
 
-    fn proof(&mut self, field: &str, json: &Json) -> Option<Proof> {
-        let entries = self.entries(Place::Field(field.into()), json)?;
-        let prefix = format!("{field}.");
+    fn proof(&mut self, field: Field, json: &Json) -> Option<Proof> {
+        let entries = self.entries(Place::Field(field), json)?;
         let is_kind = |entry: &&(String, Json)| entry.0 == "kind";
         let mut kinds = entries
             .iter()
@@ -499,8 +575,9 @@ impl<'a> Walk<'a> {
         let kind = first.filter(|_| kinds.all(|other| other == first));
         let Some(kind) = kind else {
             self.fields(
-                &prefix,
-                &["kind"],
+                "proof",
+                "proof.",
+                &["proof.kind"],
                 entries.iter().filter(is_kind),
                 Self::kind,
             );
@@ -509,15 +586,16 @@ impl<'a> Walk<'a> {
         let (mut file, mut name, mut rule) = (None, None, None);
         let (mut fixes, mut same_cause) = (Vec::new(), None);
         self.fields(
-            &prefix,
+            "proof",
+            "proof.",
             kind.fields(),
             entries.iter(),
-            |walk, key, field, value| match key {
-                "kind" => walk.kind(key, field, value),
-                "file" => file = walk.test_file(field, value, kind),
-                "test" => name = walk.text(field, value),
-                "rule" => rule = walk.rule(field, value),
-                "fixes" => fixes = walk.items(field, value, Self::fix),
+            |walk, field, value| match field.name {
+                "proof.kind" => {}
+                "proof.file" => file = walk.test_file(field, value, kind),
+                "proof.test" => name = walk.text(field, value),
+                "proof.rule" => rule = walk.rule(field, value),
+                "proof.fixes" => fixes = walk.items(field, value, Self::fix),
                 _ => same_cause = walk.same_cause(field, value),
             },
         );
@@ -535,13 +613,13 @@ impl<'a> Walk<'a> {
         })
     }
 
-    fn kind(&mut self, _: &str, field: &str, json: &Json) {
+    fn kind(&mut self, field: Field, json: &Json) {
         if let Err(reason) = Kind::of(json) {
             self.fault(field, reason);
         }
     }
 
-    fn same_cause(&mut self, field: &str, json: &Json) -> Option<SameCause> {
+    fn same_cause(&mut self, field: Field, json: &Json) -> Option<SameCause> {
         match json {
             Json::Text(_) => self.text(field, json).map(SameCause::Search),
             Json::List(_) => Some(SameCause::Places(self.items(field, json, Self::text))),
@@ -552,7 +630,7 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn rule(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn rule(&mut self, field: Field, json: &Json) -> Option<String> {
         let rule = self.filled_text(field, json)?;
         if !self.facts.rules.contains(&rule) {
             self.fault(field, Reason::UnknownRule(rule.clone()));
@@ -560,7 +638,7 @@ impl<'a> Walk<'a> {
         Some(rule)
     }
 
-    fn path(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn path(&mut self, field: Field, json: &Json) -> Option<String> {
         let path = self.filled_text(field, json)?;
         if !is_plain(&path) {
             self.fault(field, Reason::NotPlainPath(path));
@@ -569,7 +647,7 @@ impl<'a> Walk<'a> {
         Some(path)
     }
 
-    fn test_file(&mut self, field: &str, json: &Json, kind: Kind) -> Option<String> {
+    fn test_file(&mut self, field: Field, json: &Json, kind: Kind) -> Option<String> {
         let path = self.path(field, json)?;
         if kind == Kind::Pin && !self.facts.base.contains(&path) {
             self.fault(field, Reason::NotInBase(path.clone()));
@@ -580,7 +658,7 @@ impl<'a> Walk<'a> {
         Some(path)
     }
 
-    fn fix(&mut self, field: &str, json: &Json) -> Option<String> {
+    fn fix(&mut self, field: Field, json: &Json) -> Option<String> {
         let path = self.path(field, json)?;
         if !self.facts.base.contains(&path) && !self.facts.head.contains(&path) {
             self.absent(field, &path, NotIn::EitherTree);
@@ -588,10 +666,10 @@ impl<'a> Walk<'a> {
         Some(path)
     }
 
-    fn absent(&mut self, field: &str, path: &str, not_in: NotIn) {
+    fn absent(&mut self, field: Field, path: &str, not_in: NotIn) {
         match (self.moment, not_in) {
             (Moment::Plan, _) => self.missing.push(Missing {
-                field: field.into(),
+                field,
                 path: path.into(),
                 not_in,
             }),
@@ -638,7 +716,10 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
         .any(|(name, value)| name == "schema_version" && !matches!(value, Json::Whole(1)))
     {
         return Reading::ended_by(
-            Place::Field("schema_version".into()),
+            Place::Field(Field {
+                name: "schema_version",
+                item: None,
+            }),
             Reason::UnknownVersion,
         );
     }
@@ -647,14 +728,15 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let mut rows: Vec<&Json> = Vec::new();
     let (mut outcome, mut scope, mut undo) = (None, None, None);
     walk.fields(
+        "file",
         "",
         &FILE_FIELDS,
         entries.iter(),
-        |walk, name, field, value| match name {
+        |walk, field, value| match field.name {
             "schema_version" => {}
             "criteria" => rows.extend(walk.list(field, value)),
             _ => {
-                let kept = match name {
+                let kept = match field.name {
                     "outcome" => &mut outcome,
                     "scope" => &mut scope,
                     _ => &mut undo,
@@ -665,10 +747,16 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
         },
     );
     let shared = shared_ids(&rows);
+    let header = match (outcome, scope, undo) {
+        (Some(outcome), Some(scope), Some(undo)) => Some(Header {
+            outcome,
+            scope,
+            undo,
+        }),
+        _ => None,
+    };
     Reading {
-        outcome,
-        scope,
-        undo,
+        header,
         faults: walk.faults,
         rows: rows
             .iter()
@@ -684,9 +772,7 @@ mod tests {
     #[test]
     fn a_reading_with_no_row_and_no_fault_is_blocked() {
         let reading = Reading {
-            outcome: None,
-            scope: None,
-            undo: None,
+            header: None,
             faults: Vec::new(),
             rows: Vec::new(),
         };
