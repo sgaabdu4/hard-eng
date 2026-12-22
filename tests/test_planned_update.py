@@ -182,7 +182,7 @@ def test_the_debt_rule_takes_only_the_planned_update_form(
     tmp_path: Path, name: str
 ) -> None:
     root, base = changed(tmp_path, {**EXEMPT, **OWES}[name], HELD_PLANS)
-    assert debt_change.dependency_bump(root, base) is (name in EXEMPT)
+    assert debt_change.dependency_bump(root, base, planned=True) is (name in EXEMPT)
 
 
 @pytest.mark.parametrize("lock", [GAINS, LOSES, BOTH], ids=["gains", "loses", "both"])
@@ -312,7 +312,7 @@ def test_one_update_passes_the_plan_check_and_owes_no_debt_cut(
     }
     root, base = changed(tmp_path, files)
     assert plans.validate_plans(root, base=base) == "Complete"
-    assert debt_change.dependency_bump(root, base)
+    assert debt_change.dependency_bump(root, base, planned=True)
 
 
 def test_a_change_with_another_path_starts_no_process(
@@ -323,7 +323,7 @@ def test_a_change_with_another_path_starts_no_process(
     read = Mock(side_effect=AssertionError)
     monkeypatch.setattr(dependency_versions, "versions_only", read)
     monkeypatch.setattr(dependency_versions, "update_versions_only", read)
-    assert not debt_change.dependency_bump(root, base)
+    assert not debt_change.dependency_bump(root, base, planned=True)
     read.assert_not_called()
 
 

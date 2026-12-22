@@ -610,7 +610,10 @@ def record_problems(
     if not grown and (
         not (full and schedule_problems(current, before, base=base))
         or no_change(root, base)
-        or (current.schedules == before.schedules and dependency_bump(root, base))
+        or (
+            current.schedules == before.schedules
+            and dependency_bump(root, base, planned=True)
+        )
     ):
         return []
     if not full and (joined := join_problems(root, base, current)) is not None:
@@ -866,13 +869,13 @@ def new_file_problems(
     )
 
 
-def dependency_bump(root: Path, base: str) -> bool:
-    """A dependency version or pin update, with or without its plan and lock changes, keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
+def dependency_bump(root: Path, base: str, *, planned: bool = False) -> bool:
+    """A change that moves only dependency versions or pins, alone or beside root documentation. `planned`, for the debt rule alone, also takes the plans and lock changes of the update."""
     from change_size import bump_with_notes
     from gate_config import changed_files
 
     names = changed_files(root, base)
-    return names is not None and bump_with_notes(root, base, names, planned=True)
+    return names is not None and bump_with_notes(root, base, names, planned=planned)
 
 
 def unchanged_growth(
