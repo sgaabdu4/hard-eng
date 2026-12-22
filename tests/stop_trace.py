@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import NamedTuple
 
 RECORDER = """
-import json, os, sys
+import itertools, json, os, stat, subprocess, sys, threading
 
 out, busy = os.environ.get("STOP_TRACE"), []
+numbers, now = itertools.count(1), threading.local()
+begin, talk = subprocess.Popen.__init__, subprocess.Popen.communicate
 
 
 def functions():
@@ -45,12 +47,39 @@ def hear(event, details):
         record("folder", str(details[0]))
     elif event == "subprocess.Popen":
         command = details[1] if isinstance(details[1], (list, tuple)) else [details[1]]
-        record("start", [os.fsdecode(each) for each in command] + [str(details[2] or os.getcwd())])
+        place = [str(details[2] or os.getcwd()), getattr(now, "asked", None)]
+        record("start", [os.fsdecode(each) for each in command] + place)
     elif event == "import" and details[0] == "taken_plans":
         record("import", details[0])
 
 
+def begun(self, args, bufsize=-1, executable=None, stdin=None, *rest, **named):
+    '''The start row holds the number of its input row, or 0 for a process that gets no input of its own.'''
+    self.asked = now.asked = 0 if stdin in (None, subprocess.DEVNULL) else next(numbers)
+    if self.asked and stdin != subprocess.PIPE and (text := file_text(stdin)) is not None:
+        record("input", [self.asked, text])
+    try:
+        begin(self, args, bufsize, executable, stdin, *rest, **named)
+    finally:
+        now.asked = None
+
+
+def file_text(stdin):
+    file = stdin if isinstance(stdin, int) else stdin.fileno()
+    state = os.fstat(file)
+    if not stat.S_ISREG(state.st_mode):
+        return None
+    return os.fsdecode(os.pread(file, state.st_size, os.lseek(file, 0, os.SEEK_CUR)))
+
+
+def talked(self, input=None, timeout=None):
+    if input is not None:
+        record("input", [self.asked, input if isinstance(input, str) else os.fsdecode(input)])
+    return talk(self, input, timeout)
+
+
 if out and any(each.endswith(".hooks/hard-eng.py") for each in sys.orig_argv):
+    subprocess.Popen.__init__, subprocess.Popen.communicate = begun, talked
     sys.addaudithook(hear)
 """
 
@@ -64,10 +93,12 @@ class Event(NamedTuple):
     folder: str
     hidden: list[str]
     functions: list[str]
+    given: str | None = None
+    """What a process got on its standard input; None when the trace could not read it."""
 
     @property
     def git(self) -> bool:
-        return self.command[:1] == ["git"]
+        return bool(self.command) and Path(self.command[0]).name == "git"
 
 
 class Traced(NamedTuple):
@@ -106,22 +137,27 @@ def traced_stop(root: Path, session: str, folder: Path) -> Traced:
     )
     names: dict[int, str] = {}
     events = []
-    for line in out.read_text().splitlines():
-        words, number, kind, detail, hidden, functions = json.loads(line)
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    given = {(row[1], row[3][0]): row[3][1] for row in rows if row[2] == "input"}
+    for words, number, kind, detail, hidden, functions in rows:
+        if kind == "input":
+            continue
         if number not in names:
             checks = sum(name != "hook" for name in names.values())
             order = ("first check", "second check", "third check")
             names[number] = "hook" if "stop" in words else order[checks]
         started = kind == "start"
+        asked = detail[-1] if started else 0
         events.append(
             Event(
                 names[number],
                 kind,
-                " ".join(detail[:-1]) if started else detail,
-                detail[:-1] if started else [],
-                detail[-1] if started else "",
+                " ".join(detail[:-2]) if started else detail,
+                detail[:-2] if started else [],
+                detail[-2] if started else "",
                 hidden,
                 functions,
+                "" if asked == 0 else given.get((number, asked)),
             )
         )
     shown = json.loads(turn.stdout)

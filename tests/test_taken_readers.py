@@ -1,5 +1,6 @@
 """In the second look of a Stop no Hard Eng code reads a taken plan: a trace of file opens, folder scans and Git listings, with no list of allowed readers."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from test_taken_plans import (
     started,
 )
 
+LEAVES_OUT = ":(exclude,top,literal)"
 MARKER = "Only this taken plan holds this line."
 SPEAKS = "\n".join([MARKER, *LINES.values(), *SPOKEN.values()])
 HIDDEN = {
@@ -38,8 +40,9 @@ JAVASCRIPT = {
 
 
 def readers(root: Path, turn: Traced) -> set[str]:
-    """Each Hard Eng function that opened a hidden plan, scanned its folder, or got its name or its text from Git while it was hidden."""
+    """Each Hard Eng function that opened a hidden plan, scanned its folder, or gave its name to Git or got its name, its blob or its text from Git while it was hidden; also each one whose input to Git the trace cannot read."""
     found = set()
+    blobs = git(root, "hash-object", "--", *HIDDEN).split()
     for event in turn.events:
         if not event.hidden:
             continue
@@ -50,16 +53,19 @@ def readers(root: Path, turn: Traced) -> set[str]:
             names = {root / name for name in HIDDEN}
             if path in names | {name.parent for name in names}:
                 found.add(f"{near}: {event.kind} {path.relative_to(root)}")
-        elif event.git and "--batch" not in event.detail:
+        elif event.git and event.given is None:
+            found.add(f"{near}: {event.detail}: input that the trace cannot read")
+        elif event.git:
             again = subprocess.run(
                 event.command,
                 cwd=event.folder,
-                stdin=subprocess.DEVNULL,
+                input=os.fsencode(event.given or ""),
                 capture_output=True,
                 check=False,
             )
-            shown = again.stdout.decode(errors="replace")
-            if any(word in shown for word in (MARKER, *HIDDEN)):
+            asked = [each for each in event.command if not each.startswith(LEAVES_OUT)]
+            shown = "\n".join([*asked, event.given or "", os.fsdecode(again.stdout)])
+            if any(word in shown for word in (MARKER, *HIDDEN, *blobs)):
                 found.add(f"{near}: {event.detail}")
     return found
 
