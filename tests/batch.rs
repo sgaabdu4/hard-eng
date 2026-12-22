@@ -1381,112 +1381,183 @@ const PAIRS: [Pair; 3] = [Pair::Clear, Pair::Conflict, Pair::Fails];
 enum Own {
     ThisBase,
     OlderBase(Pair),
+    InTheBase,
 }
 
-const OWN: [Own; 4] = [
+const OWN: [Own; 5] = [
     Own::ThisBase,
     Own::OlderBase(Pair::Clear),
     Own::OlderBase(Pair::Conflict),
     Own::OlderBase(Pair::Fails),
+    Own::InTheBase,
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    OneFile,
+    FolderFirst,
+    FolderLast,
+    AllChangeIt,
+}
+
+const SHAPES: [Shape; 4] = [
+    Shape::OneFile,
+    Shape::FolderFirst,
+    Shape::FolderLast,
+    Shape::AllChangeIt,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Culprit {
+    Base,
+    Member(usize),
+}
 
 #[derive(Debug)]
 struct World {
     members: Vec<Member>,
     own: Vec<Own>,
     pairs: BTreeMap<(usize, usize), Pair>,
+    shape: Shape,
 }
 
 impl World {
-    fn new(own: Vec<Own>, pairs: BTreeMap<(usize, usize), Pair>) -> World {
-        let members = (0..own.len())
+    fn new(own: Vec<Own>, pairs: BTreeMap<(usize, usize), Pair>, shape: Shape) -> World {
+        let mut world = World {
+            members: Vec::new(),
+            own,
+            pairs,
+            shape,
+        };
+        world.members = (0..world.own.len())
             .map(|place| {
-                let mut paths = vec![format!("own-{place}"), format!("base-{place}")];
-                for ((first, second), pair) in &pairs {
-                    if *pair == Pair::Conflict && (*first == place || *second == place) {
-                        paths.push(format!("shared-{first}-{second}"));
-                    }
-                }
                 let mut made = member(&place.to_string(), &[]);
                 made.tree = alone(place);
-                made.own_base = id(&match own[place] {
-                    Own::ThisBase => "base".into(),
-                    Own::OlderBase(_) => format!("base-before-{place}"),
-                });
-                made.paths = paths;
+                made.own_base = match world.own[place] {
+                    Own::ThisBase => id("base"),
+                    Own::OlderBase(_) | Own::InTheBase => id(&format!("before-{place}")),
+                };
+                made.paths = world.changed_by(place);
                 made
             })
             .collect();
-        World {
-            members,
-            own,
-            pairs,
+        world
+    }
+
+    fn changed_by(&self, place: usize) -> Vec<String> {
+        let mut paths = vec![format!("own-{place}"), self.last(&format!("base-{place}"))];
+        for ((first, second), pair) in &self.pairs {
+            let spot = format!("shared-{first}-{second}");
+            if *pair != Pair::Conflict {
+                continue;
+            }
+            if *second == place {
+                paths.push(self.last(&spot));
+            } else if *first == place || self.shape == Shape::AllChangeIt {
+                paths.push(self.first(&spot));
+            }
+        }
+        paths
+    }
+
+    fn first(&self, spot: &str) -> String {
+        match self.shape {
+            Shape::FolderFirst => format!("{spot}/x.ts"),
+            Shape::OneFile | Shape::FolderLast | Shape::AllChangeIt => spot.into(),
+        }
+    }
+
+    fn last(&self, spot: &str) -> String {
+        match self.shape {
+            Shape::FolderLast => format!("{spot}/x.ts"),
+            Shape::OneFile | Shape::FolderFirst | Shape::AllChangeIt => spot.into(),
         }
     }
 
     fn moves(&self) -> BTreeMap<Move, Vec<String>> {
         let mut moves = BTreeMap::new();
         for (place, own) in self.own.iter().enumerate() {
-            if let Own::OlderBase(pair) = own {
-                let mut paths = vec!["moved".to_owned()];
-                if *pair == Pair::Conflict {
-                    paths.push(format!("base-{place}"));
-                }
-                moves.insert(moved(&format!("base-before-{place}"), "base"), paths);
+            if *own == Own::ThisBase {
+                continue;
             }
+            let mut paths = vec!["moved".to_owned(), self.first(&format!("base-{place}"))];
+            if *own != Own::OlderBase(Pair::Conflict) {
+                paths.pop();
+            }
+            for ((first, second), pair) in &self.pairs {
+                if *pair == Pair::Conflict && self.own[*first] == Own::InTheBase {
+                    paths.push(self.first(&format!("shared-{first}-{second}")));
+                }
+            }
+            moves.insert(moved(&format!("before-{place}"), "base"), paths);
         }
         moves
     }
 
-    fn tree(&self, inside: &[usize]) -> String {
-        match inside {
-            [only] if self.own[*only] == Own::ThisBase => alone(*only),
-            _ => grown(inside.iter().map(|place| 1 << place).sum()),
+    fn tree(&self, inside: u64) -> String {
+        let only = (0..self.own.len()).find(|place| inside == 1 << place);
+        match only {
+            Some(place) if self.own[place] == Own::ThisBase => alone(place),
+            _ => grown(inside),
         }
     }
 
-    fn inside(&self, tree: &str) -> Vec<usize> {
-        (0..self.members.len())
-            .filter(|place| mask(tree) & (1 << place) != 0)
-            .collect()
-    }
-
-    fn partners(&self, place: usize, inside: &[usize], kind: Pair) -> Vec<usize> {
-        inside
-            .iter()
-            .copied()
-            .filter(|other| self.pairs.get(&(*other, place)) == Some(&kind))
-            .collect()
-    }
-
-    fn marks(&self, place: usize, inside: &[usize], kind: Pair, word: &str) -> Vec<String> {
-        let base = (self.own[place] == Own::OlderBase(kind)).then(|| format!("base-{place}"));
-        let shared = self.partners(place, inside, kind);
-        base.into_iter()
-            .chain(shared.iter().map(|other| format!("{word}-{other}-{place}")))
-            .collect()
+    fn causes(&self, place: usize, inside: u64, kind: Pair) -> Vec<Culprit> {
+        let mut causes = Vec::new();
+        if self.own[place] == Own::InTheBase {
+            return causes;
+        }
+        if self.own[place] == Own::OlderBase(kind) {
+            causes.push(Culprit::Base);
+        }
+        for first in 0..place {
+            if self.pairs.get(&(first, place)) != Some(&kind) {
+                continue;
+            }
+            if self.own[first] == Own::InTheBase {
+                if self.own[place] != Own::ThisBase {
+                    causes.push(Culprit::Base);
+                }
+            } else if inside & (1 << first) != 0 {
+                causes.push(Culprit::Member(first));
+            }
+        }
+        causes.sort();
+        causes.dedup();
+        causes
     }
 
     fn join(&self, join: &Join) -> Joined {
-        let mut inside = self.inside(&join.onto);
-        let place = self
-            .members
-            .iter()
-            .position(|member| member.branch == join.member)
-            .unwrap_or_default();
-        let paths = self.marks(place, &inside, Pair::Conflict, "shared");
-        if !paths.is_empty() {
-            return Joined::Conflict { paths };
+        let inside = mask(&join.onto);
+        let place = self.place(&join.member.name);
+        let causes = self.causes(place, inside, Pair::Conflict);
+        if causes.is_empty() {
+            return if self.own[place] == Own::InTheBase {
+                Joined::Tree(join.onto.clone())
+            } else {
+                Joined::Tree(self.tree(inside | 1 << place))
+            };
         }
-        inside.push(place);
-        Joined::Tree(self.tree(&inside))
+        let mut spots = Vec::new();
+        if self.own[place] == Own::OlderBase(Pair::Conflict) {
+            spots.push(format!("base-{place}"));
+        }
+        for first in 0..place {
+            let in_the_tree = inside & (1 << first) != 0
+                || (self.own[first] == Own::InTheBase && self.own[place] != Own::ThisBase);
+            if in_the_tree && self.pairs.get(&(first, place)) == Some(&Pair::Conflict) {
+                spots.push(format!("shared-{first}-{place}"));
+            }
+        }
+        Joined::Conflict { paths: spots }
     }
 
     fn check(&self, tree: &str) -> Checked {
-        let inside = self.inside(tree);
-        let jobs: Vec<String> = inside
-            .iter()
-            .flat_map(|place| self.marks(*place, &inside, Pair::Fails, "job"))
+        let inside = mask(tree);
+        let jobs: Vec<String> = (0..self.own.len())
+            .filter(|place| inside & (1 << place) != 0)
+            .flat_map(|place| self.causes(place, inside, Pair::Fails))
+            .map(|cause| format!("job-{cause:?}"))
             .collect();
         if jobs.is_empty() {
             Checked::Passed
@@ -1511,60 +1582,24 @@ impl World {
         )
     }
 
-    fn end(&self) -> Answer {
-        let mut kept: Vec<usize> = Vec::new();
-        let mut aside = Vec::new();
-        for (place, member) in self.members.iter().enumerate() {
-            let paths = self.marks(place, &kept, Pair::Conflict, "shared");
-            let jobs = self.marks(place, &kept, Pair::Fails, "job");
-            let (cause, with) = if !paths.is_empty() {
-                let partners = self.partners(place, &kept, Pair::Conflict);
-                let with = match (partners.as_slice(), self.own[place]) {
-                    ([], _) => With::Base,
-                    ([one], Own::ThisBase | Own::OlderBase(Pair::Clear | Pair::Fails)) => {
-                        With::Member(one.to_string())
-                    }
-                    (_, own) => With::Each {
-                        members: partners.iter().map(usize::to_string).collect(),
-                        base: own == Own::OlderBase(Pair::Conflict),
-                    },
-                };
-                (Cause::Paths(paths), with)
-            } else if !jobs.is_empty() {
-                let with = match (kept.as_slice(), self.own[place]) {
-                    ([], _) => With::Base,
-                    ([one], Own::ThisBase) => With::Member(one.to_string()),
-                    (_, own) => With::OneOf {
-                        members: kept.iter().map(usize::to_string).collect(),
-                        base: own != Own::ThisBase,
-                    },
-                };
-                (Cause::Jobs(jobs), with)
-            } else {
-                kept.push(place);
-                continue;
-            };
-            aside.push(Aside {
-                member: member.branch.clone(),
-                cause,
-                with,
-            });
-        }
-        if kept.is_empty() {
-            return Answer::Nothing { aside };
-        }
-        Answer::Review {
-            base: id("base"),
-            tree: self.tree(&kept),
-            kept: kept
+    fn end(&self) -> (Option<String>, Vec<usize>) {
+        let (mut inside, mut kept) = (0, Vec::new());
+        for place in 0..self.own.len() {
+            let against = [Pair::Conflict, Pair::Fails]
                 .iter()
-                .map(|place| self.members[*place].branch.clone())
-                .collect(),
-            aside,
+                .any(|kind| !self.causes(place, inside, *kind).is_empty());
+            if against {
+                continue;
+            }
+            kept.push(place);
+            if self.own[place] != Own::InTheBase {
+                inside |= 1 << place;
+            }
         }
+        ((!kept.is_empty()).then(|| self.tree(inside)), kept)
     }
 
-    fn proves(&self, kept: &[Branch], aside: &Aside) -> bool {
+    fn proves(&self, kept: &[usize], aside: &Aside) -> bool {
         let place = self.place(&aside.member.name);
         let kind = match aside.cause {
             Cause::Paths(_) => Pair::Conflict,
@@ -1572,28 +1607,40 @@ impl World {
         };
         let before: Vec<usize> = kept
             .iter()
-            .map(|branch| self.place(&branch.name))
-            .filter(|other| *other < place)
+            .copied()
+            .filter(|other| *other < place && self.own[*other] != Own::InTheBase)
             .collect();
-        let causes = self.partners(place, &before, kind);
-        let base_is_a_cause = self.own[place] == Own::OlderBase(kind);
-        match &aside.with {
-            With::Base => base_is_a_cause && causes.is_empty(),
-            With::Member(name) => !base_is_a_cause && causes == [self.place(name)],
-            With::Each { members, base } | With::OneOf { members, base } => {
-                (*base || !base_is_a_cause)
-                    && causes
-                        .iter()
-                        .all(|cause| members.contains(&cause.to_string()))
-            }
-        }
+        let inside = before.iter().map(|other| 1 << other).sum();
+        let causes = self.causes(place, inside, kind);
+        let named: Vec<Culprit> = match &aside.with {
+            With::Base => return causes == [Culprit::Base],
+            With::Member(name) => return causes == [Culprit::Member(self.place(name))],
+            With::Each { members, base } | With::OneOf { members, base } => members
+                .iter()
+                .map(|name| Culprit::Member(self.place(name)))
+                .chain(base.then_some(Culprit::Base))
+                .collect(),
+        };
+        let known = |culprit: &Culprit| match culprit {
+            Culprit::Base => self.own[place] != Own::ThisBase,
+            Culprit::Member(other) => before.contains(other),
+        };
+        let word_fits = matches!(
+            (&aside.with, kind),
+            (With::Each { .. }, Pair::Conflict) | (With::OneOf { .. }, Pair::Fails)
+        );
+        word_fits
+            && named.len() > 1
+            && !causes.is_empty()
+            && named.iter().all(known)
+            && causes.iter().all(|cause| named.contains(cause))
     }
 
     fn place(&self, name: &str) -> usize {
         self.members
             .iter()
             .position(|member| member.branch.name == name)
-            .unwrap_or(usize::MAX)
+            .unwrap_or(63)
     }
 }
 
@@ -1610,65 +1657,92 @@ fn every<T: Copy>(choices: &[T], count: usize) -> Vec<Vec<T>> {
     })
 }
 
-fn worlds() -> Vec<World> {
+fn four_owns() -> Vec<Vec<Own>> {
+    let [here, clear, conflicts, fails, inside] = OWN;
+    vec![
+        vec![here; 4],
+        vec![clear; 4],
+        vec![here, clear, conflicts, fails],
+        vec![clear, conflicts, fails, here],
+        vec![conflicts, fails, here, clear],
+        vec![fails, here, clear, conflicts],
+        vec![inside, here, conflicts, fails],
+        vec![clear, inside, fails, conflicts],
+    ]
+}
+
+fn worlds_of(count: usize) -> Vec<World> {
+    let places: Vec<(usize, usize)> = (0..count)
+        .flat_map(|second| (0..second).map(move |first| (first, second)))
+        .collect();
+    let owns = if count == 4 {
+        four_owns()
+    } else {
+        every(&OWN, count)
+    };
     let mut worlds = Vec::new();
-    for count in 1..=4 {
-        let places: Vec<(usize, usize)> = (0..count)
-            .flat_map(|second| (0..second).map(move |first| (first, second)))
-            .collect();
-        let owns = if count == 4 {
-            vec![
-                vec![Own::ThisBase; count],
-                vec![Own::OlderBase(Pair::Clear); count],
-            ]
-        } else {
-            every(&OWN, count)
-        };
-        for relation in every(&PAIRS, places.len()) {
-            let pairs: BTreeMap<_, _> = places.iter().copied().zip(relation).collect();
-            for own in &owns {
-                worlds.push(World::new(own.clone(), pairs.clone()));
+    for relation in every(&PAIRS, places.len()) {
+        let pairs: BTreeMap<_, _> = places.iter().copied().zip(relation).collect();
+        for own in &owns {
+            let shapes = if count == 4 {
+                vec![SHAPES[(worlds.len() / owns.len() + worlds.len()) % 4]]
+            } else {
+                SHAPES.to_vec()
+            };
+            for shape in shapes {
+                worlds.push(World::new(own.clone(), pairs.clone(), shape));
             }
         }
     }
     worlds
 }
 
+fn judge(world: &World, base_known: bool) -> Vec<Answer> {
+    let answers = world.play(base_known);
+    for (index, answer) in answers.iter().enumerate() {
+        assert!(
+            !answers[..index].contains(answer),
+            "{answer:?} twice in {world:?}"
+        );
+    }
+    let (tree, places) = world.end();
+    let (ended, kept, aside): (Option<&String>, &[Branch], &[Aside]) = match answers.last() {
+        Some(Answer::Review {
+            tree, kept, aside, ..
+        }) => (Some(tree), kept, aside),
+        Some(Answer::Nothing { aside }) => (None, &[], aside),
+        _ => (None, &[], &[]),
+    };
+    let kept: Vec<usize> = kept
+        .iter()
+        .map(|branch| world.place(&branch.name))
+        .collect();
+    assert_eq!((ended, &kept), (tree.as_ref(), &places), "{world:?}");
+    assert_eq!(kept.len() + aside.len(), world.members.len(), "{world:?}");
+    if let Some(tree) = tree {
+        assert_eq!(world.check(&tree), Checked::Passed);
+    }
+    for one in aside {
+        assert!(world.proves(&kept, one), "{one:?} in {world:?}");
+    }
+    answers
+}
+
 #[test]
-fn every_world_ends_with_the_members_that_go_together_and_asks_no_step_twice() {
-    let worlds = worlds();
-    assert_eq!(worlds.len(), 3238);
-    for world in &worlds {
-        for base_known in [false, true] {
-            let answers = world.play(base_known);
-            for (index, answer) in answers.iter().enumerate() {
-                assert!(
-                    !answers[..index].contains(answer),
-                    "{answer:?} twice in {world:?}"
-                );
-            }
-            let expected = world.end();
-            assert_eq!(answers.last(), Some(&expected), "{world:?}");
-            if let Answer::Review { tree, .. } = &expected {
-                assert_eq!(world.check(tree), Checked::Passed);
-            }
-        }
+fn every_world_of_up_to_three_members_ends_right_and_names_the_true_causes() {
+    let worlds: Vec<World> = (1..=3).flat_map(worlds_of).collect();
+    assert_eq!(worlds.len(), 13_820);
+    for (index, world) in worlds.iter().enumerate() {
+        judge(world, index / 4 % 2 == 0);
     }
 }
 
 #[test]
-fn in_every_world_the_named_set_holds_each_true_cause_and_a_single_name_is_the_only_cause() {
-    for world in &worlds() {
-        let answers = world.play(false);
-        let (kept, aside): (&[Branch], &[Aside]) = match answers.last() {
-            Some(Answer::Review { kept, aside, .. }) => (kept, aside),
-            Some(Answer::Nothing { aside }) => (&[], aside),
-            _ => (&[], &[]),
-        };
-        assert_eq!(kept.len() + aside.len(), world.members.len(), "{world:?}");
-        for one in aside {
-            assert!(world.proves(kept, one), "{one:?} in {world:?}");
-        }
+fn worlds_of_four_members_with_mixed_bases_end_right_and_name_the_true_causes() {
+    let worlds = worlds_of(4);
+    assert_eq!(worlds.len(), 5_832);
+    for (index, world) in worlds.iter().enumerate() {
+        judge(world, index / 8 % 2 == 0);
     }
 }
 
@@ -1677,10 +1751,8 @@ fn checks_asked(count: usize, bad: Option<usize>, base_known: bool) -> usize {
     if let Some(bad) = bad {
         own[bad] = Own::OlderBase(Pair::Fails);
     }
-    let world = World::new(own, BTreeMap::new());
-    let answers = world.play(base_known);
-    assert_eq!(answers.last(), Some(&world.end()));
-    answers
+    let world = World::new(own, BTreeMap::new(), Shape::OneFile);
+    judge(&world, base_known)
         .iter()
         .filter(|answer| matches!(answer, Answer::Check { .. }))
         .count()
