@@ -39,7 +39,7 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
     """What to do about a failed check of the update branch."""
     from debt import base_record
     from debt_change import own_record
-    from gate_config import BASE_FIRST
+    from gate_config import BASE_FIRST, DEBT_FILE
 
     base = update_base(root)
     tip = f"origin/{base}"
@@ -47,10 +47,18 @@ def fix_steps(root: Path, repair: bool | None = None) -> str:
         release = revision_at(root, f"origin/{UPDATE_BRANCH}")
         repair = release is not None and release == revision_at(root, tip)
     if repair:
-        return older_fix_steps(root, base)
+        from forge import detect_forge
+
+        request = "merge request" if detect_forge(root) == "gitlab" else "pull request"
+        return repair_fix_steps(base, request, repair_counts(root, tip))
     again = f"After it merges, run `{UPDATE_COMMAND}` again."
     if base_record(root, tip) is None:
-        return first_record_steps(f"{base}, in a separate pull request", base, again)
+        return (
+            f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
+            f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
+            f"be committed on {UPDATE_BRANCH}): fix other checks on {base}, in a separate pull "
+            f"request. {BASE_FIRST} {again}"
+        )
     if own_record(root, tip) is None:
         return f"Fix its checks on {base}, in a separate pull request. {BASE_FIRST} {again}"
     where, unavailable = update_place(root)
@@ -72,16 +80,6 @@ def counted_fix_steps(base: str, where: str) -> str:
     )
 
 
-def first_record_steps(place: str, base: str, again: str) -> str:
-    from gate_config import BASE_FIRST, DEBT_FILE
-
-    return (
-        f"{base} holds no {DEBT_FILE} yet, so the first record refuses most fixes beside "
-        f"the update (only `environments/*.json` fixes for HE-ENV-CONFIG and their plan may "
-        f"be committed on {UPDATE_BRANCH}): fix other checks on {place}. {BASE_FIRST} {again}"
-    )
-
-
 def update_place(root: Path) -> tuple[str, str | None]:
     """Where the update branch takes a commit, else why its worktree cannot."""
     from update_pr import publishing_checkout
@@ -97,18 +95,31 @@ def own_worktree(root: Path) -> str:
     return f"in its own worktree (`git worktree add {folder} {UPDATE_BRANCH}`)"
 
 
-def older_fix_steps(root: Path, base: str) -> str:
-    from gate_config import DEBT_FILE
-    from update_pr import git_lines
+def repair_counts(root: Path, tip: str) -> bool:
+    """The record of the base counts a fix there; a record that cannot be read counts as one."""
+    from debt_change import own_record
 
-    if git_lines(root, "cat-file", "-e", f"origin/{base}:{DEBT_FILE}") is None:
-        return first_record_steps(base, base, f"Then run `{UPDATE_COMMAND}` again.")
-    where, unavailable = update_place(root)
-    return unavailable or (
-        f"Fix its checks on branch {UPDATE_BRANCH} {where}, commit there, then run `{UPDATE_COMMAND}` "
-        f"from that worktree to push the fix. Clean non-schema `environments/*.json` fixes for HE-ENV-CONFIG "
-        f"and their plan keep existing {DEBT_FILE} schedules uncounted; fix other checks on {base} first "
-        f"(or they count against {DEBT_FILE}). The next update can reuse a clean linked checkout."
+    try:
+        return own_record(root, tip) is not None
+    except ValueError:
+        return True
+
+
+def repair_fix_steps(base: str, request: str, counted: bool) -> str:
+    """A repair brings no other release, so the debt rule judges it with any fix beside it as ordinary work; the fix goes on the base, and setup builds the repair there again."""
+    from debt import ADOPT
+    from hook_chain import SETUP_COMMAND
+
+    adopt = (
+        f" In that {request}, also run {ADOPT} and commit what it changes. If "
+        f"HE-DEBT-SHRINK-ONLY still refuses that {request}, do the step that the refusal names."
+    )
+    return (
+        f"Fix the failing checks of this repair on {base}, in a {request} of its own, not on branch "
+        f"{UPDATE_BRANCH}.{adopt if counted else ''} After that {request} merges, run setup again in the root "
+        f"folder of this project: `{SETUP_COMMAND}`. If it prints that an update is ready, run "
+        f"`{UPDATE_COMMAND}` again. If it prints no ready update and no error, no repair is needed: "
+        f"close the {request} of {UPDATE_BRANCH} when one is open."
     )
 
 
