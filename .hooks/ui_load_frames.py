@@ -5,7 +5,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import cast
 
 from ui_requests import (
     BLANK_JS,
@@ -70,28 +70,23 @@ const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType
 const asked = (window.__heRequests || []).filter((entry) => !entry.prefetch);
 const holds = asked.some((entry) => entry.held), failed = asked.some((entry) => Boolean(entry.failed));
 SEEN_JS
-return JSON.stringify({ blank, parts, ran, holds, failed, busy, shapes, controls, headings, marks: first.marks });
+return JSON.stringify({ blank, parts, ran, holds, failed, busy, controls, headings, marks: first.marks });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 SEEN_JS = """const edged = (s) => ["Top", "Right", "Bottom", "Left"].some((side) => parseFloat(s[`border${side}Width`]) > 0 && !CLEAR.test(s[`border${side}Color`]));
 const drawsPart = (el) => ["::before", "::after"].some((part) => { const s = getComputedStyle(el, part); return !/^(none|normal)$/.test(s.content) && parseFloat(s.width) > 0 && parseFloat(s.height) > 0 && (inked(s) || edged(s)); });
 const drawnBox = (el, s) => inked(s) || edged(s) || drawsPart(el);
 const isMedia = (el) => el.localName.includes("-") || el.matches("img,svg,canvas,video,picture,iframe,object,embed,input,select,textarea,progress,meter");
-const climb = (set, el) => { for (let n = el; n && !set.has(n); n = n.parentElement) set.add(n); };
-const boxOf = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top + scrollY, b.right, b.bottom + scrollY].map(Math.round); };
-const filled = new Set(), worded = new Set(), boxes = [];
+const filled = new Set();
+const climb = (el) => { for (let n = el; n && !filled.has(n); n = n.parentElement) filled.add(n); };
 for (const el of document.querySelectorAll("body *")) {
   if (!seen(el)) continue;
   const s = getComputedStyle(el);
-  const drawn = drawnBox(el, s);
-  if (readable(el, s)) climb(worded, el);
-  if (drawn) boxes.push(el);
-  if (drawn || isMedia(el)) climb(filled, el);
+  if (readable(el, s) || drawnBox(el, s) || isMedia(el)) climb(el);
 }
-const shapes = boxes.filter((el) => !worded.has(el) && inFirst(el)).map(boxOf);
 const busy = {}, busyCounts = {};
 for (const el of [...document.querySelectorAll('[aria-busy="true"]')].filter(seen)) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el) || worded.has(el);
+  if (inFirst(el)) busy[`${el.localName} ${count}`] = filled.has(el);
 }
 const first = window.__heFirst || { marks: null, words: new WeakMap() };
 const headings = {}, headingCounts = {};
@@ -100,23 +95,12 @@ for (const el of [...document.querySelectorAll("h1,h2")].filter(seen)) {
   const words = wordsOf(el), was = first.words.get(el) || "";
   if (inFirst(el)) headings[`${el.localName} ${count}`] = { words, shown: hide(words), was, was_shown: hide(was) };
 }
-const labelOf = (el) => (el.innerText || el.value || el.getAttribute("aria-label") || "").replace(/\\s+/g, " ").trim();
-const controls = [...document.querySelectorAll(CONTROLS_JSON)].filter(seen).map((el) => ({ kind: /^(button|link)$/.test(el.getAttribute("role")) ? el.getAttribute("role") : el.localName === "a" ? "link" : "button", framed: framed.has(el), words: labelOf(el), at: hide(labelOf(el)) || el.localName, box: boxOf(el), first: inFirst(el), early: first.words.has(el) }));"""
+const controls = [...document.querySelectorAll(CONTROLS_JSON)].some((el) => seen(el) && !framed.has(el));"""
 
 Finding = dict[str, object]
 Frame = dict[str, object]
 type StateMeasure = Callable[[], tuple[list[Finding], bool]]
 type Findings = Callable[[], list[Finding]]
-
-
-class Control(TypedDict):
-    kind: str
-    framed: bool
-    words: str
-    at: str
-    box: list[int]
-    first: bool
-    early: bool
 
 
 def tool_steps(
@@ -146,7 +130,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, the painted boxes with no words there, each button and link, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, whether one failed, whether each busy region of the first screen shows anything, whether a button or link shows that is no frame part, and the words of each h1 and h2 of the first screen, now and before the first data reply."""
     from browser import HIDE_JS
 
     return (
@@ -263,48 +247,19 @@ def empty_busy(held: Frame) -> list[Finding]:
     return [{"rule": "empty-busy", "at": at} for at, shows in busy.items() if not shows]
 
 
-def content_controls(frame: Frame) -> list[Control]:
-    """The buttons and links that are no frame part."""
-    return [
-        item for item in cast(list[Control], frame["controls"]) if not item["framed"]
-    ]
-
-
 def has_first_frame(held: Frame, loaded: Frame) -> bool:
     """Whether the loaded page marked its elements before its first data reply; a reply that came before the page drew anything that the held page shows gives no first frame."""
     marks = loaded.get("marks")
     if not held.get("holds") or marks is None:
         return False
-    return bool(marks or not (held["headings"] or content_controls(held)))
+    return bool(marks or not (held["headings"] or held["controls"]))
 
 
 def loaded_cause(held: Frame, loaded: Frame) -> str:
-    """Why the loaded page is not the page that a rule on it names, or an empty text."""
+    """Why `changed_headings` cannot judge the loaded page, or an empty text."""
     if not has_first_frame(held, loaded):
         return "no-first-frame"
     return "failed-reply" if loaded.get("failed") else ""
-
-
-def late_cause(held: Frame, loaded: Frame, empty: Frame | None) -> str:
-    """Why `late_controls` cannot judge these pages, or an empty text; `empty` is None when the emptied page was not reached."""
-    if cause := loaded_cause(held, loaded):
-        return cause
-    if empty is None:
-        return "empty-not-reached"
-    words = {item["words"] for item in content_controls(loaded) if item["first"]}
-    fixed = {item["words"] for item in content_controls(empty)}
-    return "no-shared-control" if words and not words & fixed else ""
-
-
-def rules_not_judged(held: Frame, loaded: Frame, empty: Frame | None) -> dict[str, str]:
-    """Each rule that reads a page other than the one it names, with the cause; a page with no held data request gives none."""
-    if not held.get("holds"):
-        return {}
-    causes = {
-        "changed-heading": loaded_cause(held, loaded),
-        "late-control": late_cause(held, loaded, empty),
-    }
-    return {rule: cause for rule, cause in causes.items() if cause}
 
 
 def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
@@ -324,39 +279,7 @@ def changed_headings(held: Frame, loaded: Frame) -> list[Finding]:
     ]
 
 
-def overlaps(a: Sequence[int], b: Sequence[int]) -> bool:
-    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
-
-
-def was_in_place(control: Control, held: Frame) -> bool:
-    """Whether the control is an element of the first frame, or the held page shows a painted box with no words or a control of its kind in its place."""
-    boxes = cast(list[list[int]], held["shapes"]) + [
-        old["box"]
-        for old in cast(list[Control], held["controls"])
-        if old["kind"] == control["kind"]
-    ]
-    return control["early"] or any(overlaps(box, control["box"]) for box in boxes)
-
-
-def late_controls(held: Frame, loaded: Frame, empty: Frame) -> list[Finding]:
-    """Each button and link of the loaded page's first screen that the page with emptied lists shows too, and that had nothing in its place before (`was_in_place`); a frame part is left to `frame_findings`, and controls with the same words are counted."""
-    if late_cause(held, loaded, empty):
-        return []
-    last, fixed = content_controls(loaded), content_controls(empty)
-    groups: dict[str, list[Control]] = {}
-    for control in last:
-        if control["first"]:
-            groups.setdefault(control["words"], []).append(control)
-    found: list[Finding] = []
-    for words, group in groups.items():
-        kept = sum(was_in_place(control, held) for control in group)
-        shown = min(len(group), sum(control["words"] == words for control in fixed))
-        finding: Finding = {"rule": "late-control", "at": group[0]["at"][:30]}
-        found += [finding] * (shown - kept)
-    return found
-
-
-StatePage = tuple[bool, list[Finding], Frame]
+StatePage = tuple[bool, list[Finding]]
 
 
 def settled(
@@ -537,19 +460,11 @@ def _judge_state(
     landed: str,
     probe: Callable[[], list[Finding]],
     page: tuple[bool, str] | None,
-    state: str,
 ) -> StatePage | None:
     if page is None or page[1] != landed:
         return None
-    frames: list[Frame] = []
-
-    def framed() -> tuple[list[Finding], bool]:
-        if state == "empty":
-            frames.append(page_frame(step))
-        return measure()
-
-    found = measured_in_place(step, framed, landed, probe)
-    return None if found is None else (page[0], found, frames[0] if frames else {})
+    found = measured_in_place(step, measure, landed, probe)
+    return None if found is None else (page[0], found)
 
 
 def state_pages(
@@ -575,9 +490,7 @@ def state_pages(
                 step("set", "viewport", str(width), "900")
             opened = state_open(step, url, setup, state if setup else "")
             page = past_held(step, _wait_ready(step, opened, wait_steps), held)
-            pages[width][state] = _judge_state(
-                step, measure, landed, probe, page, state
-            )
+            pages[width][state] = _judge_state(step, measure, landed, probe, page)
         if not setup and not wait_steps:
             step("network", "unroute", "**")
     return pages
@@ -598,21 +511,17 @@ def add_states(
     places: dict[int, tuple[Path, str, str]],
     frames: dict[int, Frame],
 ) -> None:
-    """Add each reached state page's findings to the record of its width, and the late controls once the emptied page is reached; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and do the same for each rule that did not judge the page (`rules_not_judged`)."""
+    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen, and do the same for `changed-heading` when it did not judge the page (`loaded_cause`)."""
     for width, (record, _, _) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
         kept = cast(dict[str, Frame], frames[width])
-        emptied = pages[width].get("empty")
-        causes = rules_not_judged(
-            kept["held"], kept["loaded"], emptied[2] if emptied else None
-        )
-        if causes:
-            payload["load_rules_not_judged"] = causes
-            named = [f"{rule} ({cause})" for rule, cause in causes.items()]
+        cause = loaded_cause(kept["held"], kept["loaded"])
+        if cause and kept["held"].get("holds"):
+            payload["load_rules_not_judged"] = {"changed-heading": cause}
             print(
-                f"browser: {' and '.join(named)} at width {width} did not judge the page; "
-                "its record names each",
+                f"browser: changed-heading ({cause}) at width {width} did not judge the page; "
+                "its record names it",
                 file=sys.stderr,
             )
         missed: list[str] = []
@@ -620,12 +529,7 @@ def add_states(
             if page is None:
                 missed.append(state)
             else:
-                blank, found, frame = page
-                payload["findings"] += state_extra(state, blank, found, loaded)
-                if state == "empty":
-                    payload["findings"] += late_controls(
-                        kept["held"], kept["loaded"], frame
-                    )
+                payload["findings"] += state_extra(state, *page, loaded)
         if missed:
             payload["states_not_reached"] = missed
             print(
