@@ -1,12 +1,20 @@
 """The clean reads of each look image: every run that sends an image to the reviewer and finds no counted Fail on it adds one commit id to the `passes` of its entry. Ship ready needs one read that counts at the current content of each image, and `look` holds an image back only when it has one."""
 
 import json
+import os
 from itertools import count
 from pathlib import Path
 from typing import cast
 
 from look_answer import VERDICT_OUTCOMES, part_item
-from look_pictures import Pictures, Read, RunEntry, carried, same_picture
+from look_pictures import (
+    Pictures,
+    Read,
+    RunEntry,
+    carried,
+    renamed_entry,
+    same_picture,
+)
 from look_records import (
     _carried_heads,
     _LegacyIndex,
@@ -190,6 +198,14 @@ def _images(record: Record) -> list[Record]:
     return cast(list[Record], record.get("images", []))
 
 
+def _run_of(record: Record) -> list[RunEntry]:
+    """The entries of a record as the pictures of a run."""
+    return [
+        RunEntry(str(i.get("file")), str(i.get("sha256")), str(i.get("inputs")))
+        for i in _images(record)
+    ]
+
+
 def _earlier(
     run: list[RunEntry], place: int, records: list[Record], head: str
 ) -> list[str]:
@@ -329,10 +345,7 @@ def with_passes(root: Path, record: dict[str, object], head: str, held: Held) ->
     records = _verdicts(root, head)
     failing = _failing(record)
     images = _images(record)
-    run = [
-        RunEntry(str(item.get("file")), str(item["sha256"]), str(item.get("inputs")))
-        for item in images
-    ]
+    run = _run_of(record)
     for place, item in enumerate(images):
         if place in held:
             kept = entry_passes(*held[place])
@@ -479,7 +492,7 @@ def _sources(held: Held) -> list[Record]:
 def kept_verdict(
     root: Path, head: str, run: list[RunEntry], old: set[str]
 ) -> dict[str, object] | None:
-    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`)."""
+    """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`). A findings record stays also when equal pictures took each other's captures, since a rerun cannot pick another result."""
     from look import record_path
 
     path = record_path(root, head, [entry.digest for entry in run])
@@ -497,10 +510,62 @@ def kept_verdict(
     ):
         return None
     saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
-    same = saved == sorted((entry.digest, entry.key) for entry in run) and all(
-        speaking(run, place, [record], head) for place in range(len(run))
+    same = saved == sorted((entry.digest, entry.key) for entry in run) and (
+        record["outcome"] == "findings"
+        or all(speaking(run, place, [record], head) for place in range(len(run)))
     )
     return record if same else None
+
+
+def same_names(record: Record, run: list[RunEntry]) -> bool:
+    """The one answer to whether the stored file names of a record are the picture names of this run; only then a run may leave the record as it is."""
+    return sorted(e.file for e in _run_of(record)) == sorted(e.file for e in run)
+
+
+def _stored_places(record: Record, run: list[RunEntry]) -> list[int]:
+    """For each picture of the run, the place of its entry in a record of the same bytes and keys: the entry with its own name, else one whose name no picture of the run has."""
+    stored = _run_of(record)
+    left = list(range(len(stored)))
+    found: dict[int, int] = {}
+    for skip in (0, 1):
+        for place, entry in enumerate(run):
+            same = (n for n in left if stored[n][skip:] == entry[skip:])
+            if place not in found and (n := next(same, None)) is not None:
+                found[place] = n
+                left.remove(n)
+    return [found[place] for place in range(len(run))]
+
+
+def with_run_names(
+    root: Path, head: str, kept: Record | None, run: list[RunEntry]
+) -> Record | None:
+    """The kept verdict of this head, saved with the pictures of this run when their names are not the stored ones (see `same_names`), before anything can end the run: a later head finds the capture record of each picture by its stored name. The verdict, the reads and the time of the file stay, and no reviewer is asked."""
+    if not kept or same_names(kept, run):
+        return kept
+    from look import record_path
+
+    places = _stored_places(kept, run)
+    images = [_images(kept)[n] for n in places]
+    record: Record = {
+        **kept,
+        "images": [
+            item if item.get("file") == entry.file else renamed_entry(item, entry.file)
+            for item, entry in zip(images, run, strict=True)
+        ],
+    }
+    if places != sorted(places):
+        _with_uncounted(record, {n: (kept, item) for n, item in enumerate(images)})
+        record["disputes"] = [
+            {**each, "places": sorted(places.index(n - 1) + 1 for n in stated)}
+            if (stated := cast(list[int], each.get("places", [])))
+            else each
+            for each in cast(list[Record], kept.get("disputes", []))
+        ]
+    path = record_path(root, head, [entry.digest for entry in run])
+    times = path.stat()
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+    return record
 
 
 def held_from(
