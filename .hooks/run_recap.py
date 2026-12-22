@@ -171,9 +171,10 @@ def head_refusal(test: str, end: tuple[str, str]) -> str:
 def many_classes(path: str, names: list[str]) -> tuple[str, str]:
     """The end of a row whose name more than one class of the test file defines."""
     shown = ", ".join(f"`{name}`" for name in names)
+    leaf = names[0].rpartition("::")[2]
     return (
         f"is defined by more than one class ({shown})",
-        f"write the class in the row, as in `{path}::{names[0]}`",
+        f"write the class in the row: `{path}::<Class>::{leaf}`",
     )
 
 
