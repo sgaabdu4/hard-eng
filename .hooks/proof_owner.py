@@ -57,7 +57,6 @@ from proof_packages import (
     _program,
     blob_id,
     changed_now,
-    derived,
     head_moved,
     held_rows,
     in_tests,
@@ -179,7 +178,7 @@ def _dart_program(root: Path, check: Check, test: TestName, sdk: str) -> list[ob
     moved = folders != os.get_exec_path() and any(here in f for f in folders)
     _need(not moved)
     _need(not sdk or _starts_sdk(Path(program), Path(sdk).resolve()))
-    return _program(derived("program", root, *check, lambda: program))
+    return _program(program)
 
 
 def _starts_sdk(program: Path, root: Path) -> bool:
@@ -700,7 +699,7 @@ def _keep_rows(
         same = row_key(root, row, noted.changed) == key and all(
             blob_id(root / name, noted.point) == blob for name, blob in present.items()
         )
-        now = row_inputs(root, gates, row, _packages, _dart_program)
+        now = row_inputs(root, gates, row, _packages)
         if same and made and now and now[0] == made[0]:
             record = {"key": key, **_record(root, now, present), **owed}
             write_entry(folder / f"row-{key}.json", record)
@@ -714,9 +713,12 @@ def _unproved(
     row: FixedRow,
     tally: run_recap.Tally,
 ) -> tuple[Judged | None, bool]:
-    """The row when no record proves or owes it, and whether only the run at its head is missing."""
+    """The row when no record proves or owes it, and whether only the run at its head is missing; a Dart row is owed and starts nothing."""
+    if run_recap._test_language(row.path) == "dart":
+        tally.owe(run_recap.NO_DART, RegressionCandidate(*row[:5]))
+        return None, False
     key = row_key(root, row, noted.changed)
-    made = row_inputs(root, gates, row, _held_packages, _dart_program)
+    made = row_inputs(root, gates, row, _held_packages)
     present = {name: blob_id(root / name, noted.point) for name in row.files}
     judged = Judged(row, key, made, present)
     path = folder / f"row-{key}.json" if folder else None

@@ -45,6 +45,7 @@ from project_files import (
 from project_setup import project_scripts
 from run_recap import (
     JS_SUFFIXES,
+    NO_DART,
     Tally,
     _all_test_groups,
     _is_test_input,
@@ -438,8 +439,7 @@ def row_packages(
     """The packages that the record of a proved row names; a language with no reader of its packages names none."""
     if group.get("language") == "python":
         return _python_packages(root, (root / group["path"]).resolve())
-    known = group.get("language") in {"javascript", "dart"}
-    return read(root, group, gate) if known else []
+    return read(root, group, gate) if group.get("language") == "javascript" else []
 
 
 def _held_packages(root: Path, group: Group, gate: Gate) -> list[object]:
@@ -496,13 +496,9 @@ def _bun_home(root: Path, group: Group, gate: Gate) -> Path:
     return home / derived("bun folder", root, group, gate, read)
 
 
-def _recorded_program(
-    root: Path, check: Check, _test: TestName, _sdk: str
-) -> list[object]:
-    def missing() -> str:
-        raise Unnamed
-
-    return _program(derived("program", root, *check, missing))
+def _no_program(*_args: object) -> list[object]:
+    """A quick run proves no Dart row, so its record holds no Dart program."""
+    raise Unnamed
 
 
 def _dart_files(root: Path) -> Iterator[Path]:
@@ -548,7 +544,7 @@ def proof_inputs(
     root: Path,
     checks: Sequence[tuple[Check, TestName]],
     packages: PackageReader,
-    program: ProgramReader,
+    program: ProgramReader = _no_program,
 ) -> list[object]:
     installed = [packages(root, *check) for check, _ in checks]
     return [
@@ -660,16 +656,13 @@ def row_inputs(
     gates: list[Check],
     row: FixedRow,
     read: PackageReader,
-    program: ProgramReader,
 ) -> ProvedRow | None:
     """A digest of what a proof takes from outside the branch, with what its modules read from the gate for the next check; None when a part of it has no name."""
     test = (row.path, row.leaf, row.node)
     checks = [(owner, test) for owner in row_owners(gates, row.path)]
     try:
         with keeping(DERIVED):
-            found = digest(
-                proof_inputs(root, checks, partial(row_packages, read), program)
-            )
+            found = digest(proof_inputs(root, checks, partial(row_packages, read)))
             held = [[[k, *key], v] for (k, _, *key), v in KEPT[DERIVED].items() if key]
             elsewhere = any(
                 k[0] == "bun folder" and v for k, v in KEPT[DERIVED].items()
@@ -695,8 +688,8 @@ def _from_record(
         KEPT[DERIVED][FROM_RECORD] = True
         for (kind, *key), value in held:
             KEPT[DERIVED][(kind, str(root), *key)] = value
-        read = partial(_packages, sdk=_held_sdk, install=_held_install)
-        return row_inputs(root, gates, row, read, _recorded_program)
+        read = partial(_packages, install=_held_install)
+        return row_inputs(root, gates, row, read)
 
 
 class Noted(NamedTuple):
@@ -764,7 +757,9 @@ def narrow_run(shard: str | None) -> bool:
 def _row_held(
     root: Path, folder: Path, gates: list[Check], row: FixedRow, noted: Noted
 ) -> str | None:
-    """Nothing when a record still proves the row, the reason when it still owes it, else None."""
+    """Nothing when a record still proves the row, the reason when it still owes it, else None; each Dart row is owed."""
+    if _test_language(row.path) == "dart":
+        return NO_DART
     key = row_key(root, row, noted.changed)
     entry = read_entry(folder / f"row-{key}.json", key)
     if entry is None or (made := _from_record(root, gates, row, entry)) is None:

@@ -14,6 +14,7 @@ SWIFT_LOCK = (
     "a Swift test before such a fix"
 )
 PASSES = "a check in which it passes proves it"
+NO_DART = "Hard Eng proves a Dart row in the full check, not at the fix"
 NO_RUN = "(no run): Hard Eng cannot build a run of this one test"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
