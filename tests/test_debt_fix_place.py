@@ -316,7 +316,7 @@ def test_no_debt_line_prints_for_a_base_with_a_mark_of_another_branch(
     assert debt_update.judge_update(project, "origin/main", ([], []), (set(), {})) == 0
 
 
-STARTS = "an update keeps each schedule and starts one for the lines it adds"
+STARTS = "an update keeps each schedule (`schedules` in hard-eng.debt.json) and starts one for the findings it adds"
 DIFFERS = "the update's hard-eng.debt.json holds 1 line a fresh scan does not find and lacks 0 it finds"
 WAITS = "a waiting hard-eng.debt.json keeps the base record as it is"
 RECORD_AGAIN = "run `python3 .hooks/hard-eng.py adopt --update` on this branch and commit hard-eng.debt.json, then run `python3 .hooks/hard-eng.py update-pr` to push it"

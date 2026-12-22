@@ -11,9 +11,10 @@ import debt
 import pytest
 import update_pr
 import update_runner
+from agent_update_cases import FIX_STEPS
 from conftest import commit, git, remove_application
 from gate_config import BASE_FIRST
-from test_debt_fix_place import ADOPT, ALSO, AMEND, BAD, GOOD, IN_BASE
+from test_debt_fix_place import AMEND, BAD, GOOD, IN_BASE
 from test_debt_hop import rule_blocks, todos
 from test_update_base import ships_to_develop
 from test_update_pr import BRANCH, FakeGh
@@ -76,15 +77,7 @@ def test_the_printed_fix_on_the_base_lets_the_next_update_publish(
     _, target, remote = built
     if held != "no record":
         give_the_base(target, held)
-    own = f"`git worktree add {target.parent / 'target-hard-eng-update'} {BRANCH}`"
-    counted = (
-        f"Fix its checks on branch {BRANCH} only with clean non-schema "
-        "`environments/*.json` fixes for HE-ENV-CONFIG and their plan, which leave the "
-        "hard-eng.debt.json schedules uncounted: commit them in its own worktree "
-        f"({own}), then run `{update_runner.UPDATE_COMMAND}` from that worktree to push "
-        f"them. Fix other checks on main first, {ALSO}fix 3 of the findings that "
-        f"hard-eng.debt.json records, then {ADOPT} and commit its changes. {AGAIN}"
-    )
+    counted = FIX_STEPS.format(worktree=target.parent / "target-hard-eng-update")
     steps = {"no record": NO_RECORD, "a mark": MARKED, "a record": counted}[held]
     monkeypatch.setenv(PUSH_CODE, "1")
     capsys.readouterr()
