@@ -91,3 +91,9 @@
 - The second refusal while the batch sets a member aside is never reached. With no other possible cause the member stands on this base's own tree, and the first check of the facts has refused that failure. No test covers the line.
 - Four batch checks read each element of a list, but no test puts the wrong or equal element in the middle: a path, a job name, a name in an answer, and a joined tree that equals a member's tree. The next batch slice adds these rows first.
 - The batch walk tests do not have a chain of three ways back that cross, or a way back inside a way that another crosses. The next batch slice adds both.
+- A blocked record with only a runner cause does not check that the working provider is approved. The reader checks approval before it runs a model job.
+- For a blocked record that asks for a provider, an empty approved list and a badly formed working provider give only the name fault. The provider fault shows on the next call.
+- While `causes` or `left` of a blocked record, or the type or kind of a cause, or the flag of a left job cannot be read, only the form of `next` is checked. A difference from the causes shows on the next call.
+- While a provider name in the causes of a blocked record has a bad form, the order of the causes is not checked. While the approved list or the job list of now has a bad name, no name is looked up in that list.
+- `src/blocked.rs` has its own copies of the forms of an object ID, a digest and a name (`is_object`, `is_digest`, `is_name`). Its name form takes fewer texts than the owner in `src/forms.rs`. The second forms slice moves them.
+- Ten of the 100 removals of the last repair of `src/blocked.rs` are caught by no test. None of them can change a result, because the form fault already gives the same word or, in a build, the typed list can always be read.
