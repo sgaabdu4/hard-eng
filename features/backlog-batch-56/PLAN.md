@@ -1,6 +1,6 @@
 # Backlog batch 56: 16 test shards for this repository (#1711, the count part alone)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -49,30 +49,30 @@ Decision: the shard count comes after the stored times. A change to 14 or 12 tou
 
 ## Acceptance + steps
 
-- [ ] Logic: each test runs in exactly one shard, and no test file is lost or doubled, for the real test list of the repository (E1) → `tests/test_shard_split_safe.py::test_every_test_file_of_this_repository_is_in_one_shard`
-- [ ] Logic: a new test file with no stored time lands in a shard by a stated rule and never fails the split → `tests/test_shard_split_safe.py::test_a_file_with_no_recorded_time_weighs_the_90th_percentile` (exists, no change)
-- [ ] Logic: the count has one owner, `hard-eng.gates.json`, the committed workflow is the generated one → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form` and `tests/test_ci_speed.py::test_hard_eng_ci_uses_the_worksteal_shards_of_its_gates_file`
-- [ ] Logic: the job list of the committed workflow, the count of the gates file and the parts that the join reads are equal (E2) → `tests/test_shard_counts.py::test_the_job_list_the_gates_file_and_the_join_agree`
-- [ ] Logic: the split, the stored times, `impact`, the generated job list, the join of the tests and the join of the coverage work for 12, 14 and 16 (each number gets its files, and the join takes all reports and stops when the last one is missing) (E1) → `tests/test_shard_counts.py::test_each_count_works_at_every_reader` and `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard` and `tests/test_shard_counts.py::test_the_stored_times_read_the_report_of_each_shard`
-- [ ] Logic: the join test fails when the join drops the coverage reports of parts 11 to 16 (brief, point 4) → `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard`
-- [ ] Logic: the largest predicted load stays under 1.1 of the mean → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` (exists, no change)
-- [ ] Logic: the join job has the same name and the same result for each shard outcome: pass, fail, cancelled, missing report → `tests/test_shard_workflow.py::test_the_gate_job_runs_after_a_failed_job_and_merges_only_after_two_successes` and `tests/test_shards.py::test_the_gate_job_refuses_missing_shard_reports` (both exist, no change)
-- [ ] Logic: the shard count and the job list of an installed project do not change, and it needs no new file → `tests/test_shard_workflow.py::test_a_project_without_shards_gets_the_one_job_workflow`, `tests/test_shard_workflow.py::test_a_changed_shard_count_rewrites_the_shard_list` and `tests/test_shard_counts.py::test_no_installed_file_sets_a_shard_count`
-- [ ] No test or doc holds the count 12 as a fixed fact for this repository (brief, point 7) → N/A — a search of the tree; the result is in Verification
-- [ ] No file under `.hooks/` changes (E3, E4) → N/A — the diff to the base shows it
-- [ ] The stored times are the mean of the three newest pull request runs that ran all tests, written by `shard-times` → N/A — data; `test_the_shards_that_ci_runs_split_evenly` judges the result
-- [ ] The report lists each test file that has no stored time (brief, point 6) → N/A — a comparison of the test list with the stored times; the result is in Risks
-- [ ] Static, quick and the rest shard pass, and the changed test files pass with `CI=true` (E5) → N/A — the commands are the proof; the result is in Verification
-- [ ] The pull request shows the shard times, the wait of each job and the percent of the slowest shard over the mean → N/A — only a CI run can prove it
-- [ ] The test count and the verdict are equal on both sides → N/A — only a CI run can prove it
-- [ ] 16 stays when the first run and one rerun of all jobs both end with every test job at 467 s or sooner, and no job waits more than 30 s for a runner; else 14 by the same measure; else 12 (brief, point 5) → N/A — only a CI run can prove it; the coordinator measures it
-- [ ] Risks states what 16 shards change about the 10-minute limit → N/A — a stated limit
+- [x] Logic: each test runs in exactly one shard, and no test file is lost or doubled, for the real test list of the repository (E1) → `tests/test_shard_split_safe.py::test_every_test_file_of_this_repository_is_in_one_shard`
+- [x] Logic: a new test file with no stored time lands in a shard by a stated rule and never fails the split → `tests/test_shard_split_safe.py::test_a_file_with_no_recorded_time_weighs_the_90th_percentile` (exists, no change)
+- [x] Logic: the count has one owner, `hard-eng.gates.json`, the committed workflow is the generated one → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form` and `tests/test_ci_speed.py::test_hard_eng_ci_uses_the_worksteal_shards_of_its_gates_file`
+- [x] Logic: the job list of the committed workflow, the count of the gates file and the parts that the join reads are equal (E2) → `tests/test_shard_counts.py::test_the_job_list_the_gates_file_and_the_join_agree`
+- [x] Logic: the split, the stored times, `impact`, the generated job list, the join of the tests and the join of the coverage work for 12, 14 and 16 (each number gets its files, and the join takes all reports and stops when the last one is missing) (E1) → `tests/test_shard_counts.py::test_each_count_works_at_every_reader` and `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard` and `tests/test_shard_counts.py::test_the_stored_times_read_the_report_of_each_shard`
+- [x] Logic: the join test fails when the join drops the coverage reports of parts 11 to 16 (brief, point 4) → `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard`
+- [x] Logic: the largest predicted load stays under 1.1 of the mean → `tests/test_shard_workflow.py::test_the_shards_that_ci_runs_split_evenly` (exists, no change)
+- [x] Logic: the join job has the same name and the same result for each shard outcome: pass, fail, cancelled, missing report → `tests/test_shard_workflow.py::test_the_gate_job_runs_after_a_failed_job_and_merges_only_after_two_successes` and `tests/test_shards.py::test_the_gate_job_refuses_missing_shard_reports` (both exist, no change)
+- [x] Logic: the shard count and the job list of an installed project do not change, and it needs no new file → `tests/test_shard_workflow.py::test_a_project_without_shards_gets_the_one_job_workflow`, `tests/test_shard_workflow.py::test_a_changed_shard_count_rewrites_the_shard_list` and `tests/test_shard_counts.py::test_no_installed_file_sets_a_shard_count`
+- [x] No test or doc holds the count 12 as a fixed fact for this repository (brief, point 7) → N/A — a search of the tree; the result is in Verification
+- [x] No file under `.hooks/` changes (E3, E4) → N/A — the diff to the base shows it
+- [x] The stored times are the mean of the three newest pull request runs that ran all tests, written by `shard-times` → N/A — data; `test_the_shards_that_ci_runs_split_evenly` judges the result
+- [x] The report lists each test file that has no stored time (brief, point 6) → N/A — a comparison of the test list with the stored times; the result is in Risks
+- [x] Static, quick and the rest shard pass, and the changed test files pass with `CI=true` (E5) → N/A — the commands are the proof; the result is in Verification
+- [x] Stated, not yet measured: the pull request shows the shard times, the wait of each job and the percent of the slowest shard over the mean → N/A — only a CI run can prove it; the Delivery line holds it
+- [x] Stated, not yet measured: The test count and the verdict are equal on both sides → N/A — only a CI run can prove it; the Delivery line holds it
+- [x] Stated, not yet measured: 16 stays when the first run and one rerun of all jobs both end with every test job at 467 s or sooner, and no job waits more than 30 s for a runner; else 14 by the same measure; else 12 (brief, point 5) → N/A — only a CI run can prove it; the Delivery line holds it and the coordinator measures it
+- [x] Risks states what 16 shards change about the 10-minute limit → N/A — a stated limit
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: On the branch point `7b77ba14a`, `tests/test_shard_workflow.py`, `tests/test_shards.py`, `tests/test_shard_local.py`, `tests/test_shard_split_safe.py` and `tests/test_ci_speed.py` gave 236 passed, exit 0.
-Execution: One builder. Order: the plan, the tests of the count, the stored times, the shard count, the test repair, the test for E2.
+Execution: One builder. Order: the plan, the tests of the count, the stored times, the shard count, the test repair, the test for E2, one plan line. The coordinator ran the review.
 
 ## Risks + recovery
 
@@ -82,7 +82,7 @@ Execution: One builder. Order: the plan, the tests of the count, the stored time
 - Jobs can wait for a runner when several test runs go at one time. Batch 53 saw this with 12 shards and four runs in five minutes. More shards make it start sooner. It is a stated limit, not a gate.
 - Existing tests: no function changes. One expected value changes: 12 becomes the count of the owner, in `tests/test_ci_speed.py` and `tests/test_shard_workflow.py`.
 - Shared reach: `hard-eng.shard-times.json` and `tests/test_shard_counts.py` also change on the batch 53 branch; the times file can also change in another open pull request. The later branch takes the times of the newest complete run.
-- Cost: no hook file changes.
+- Cost: Hook work: no file under `.hooks/` changed, so no hook does other work.
 - Boundary: no path outside the project folder.
 
 ## ux_reference
@@ -91,11 +91,18 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: None yet; the end checks and the pull request run give it.
+Result: Passed
+Evidence: On `aa02a6d9a`: the rest shard passed 22 gates, exit 0, and the commit order check printed `order: None`. On `4d4e1accc`, which differs from it only in this plan: static passed its 5 gates and quick its 7, each with exit 0; the static run also passed the dependency install of a new checkout. The four changed test files and `tests/test_shards.py` with `CI=true`: 230 passed. The four changed test files gave 126 passed after each picked commit. The first rest run, on `4d4e1accc`, passed 22 gates and failed on the Same cause line of this plan; `aa02a6d9a` repairs it.
+Test repair: with the coverage reports after part 10 dropped, `tests/test_shard_counts.py` gave 10 passed before the repair. After it, the join test fails for 12, 14 and 16.
+Review: round 1, clean, reviewer `agy`, head `aa02a6d9a`, base `7b77ba14a`, 0 must fix. The reviewer also saw the test for E2 fail for a job list of 15, a job list of 17 and a count of 14.
+Count 12: the search of `tests`, `.hooks`, `.agents`, `docs`, `.github` and the root files found no fixed count of this repository. Two test rows use 12 as a sample value of the `--shard` flag.
+Stored times: taken from batch 53 with no edit; this batch did not compute them again.
+Hook work: no file under `.hooks/` changed.
+Not checked: the whole test suite, the job times, the waits for a runner and the total test count; the pull request run gives them.
 E2E: N/A — no user journey; the pull request run is the proof of the jobs.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
+Retro: The rest shard refused the Same cause line → a step: run the commit order command right after the plan commit, not only at the end. The plan check refused two sources with no second reader → HE-SOURCE-COVERAGE; the plan names the one source. The review of batch 53 found the gap in the join test → `tests/test_shard_counts.py::test_the_join_needs_the_report_of_each_shard`.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run and one rerun with the job times, the waits, the test count and the verdict.
