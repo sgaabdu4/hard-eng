@@ -191,12 +191,18 @@ fn run_checks(
     let mut compiled = BTreeSet::new();
     let mut reason = None;
 
+    if let Ok(disk) = context.disk()
+        && let Err(cause) = key::settings_fault(&context.root, &context.pick, disk)
+    {
+        reason = store.as_ref().map(|_| cause.store_note());
+        refusal.get_or_insert(cause);
+    }
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
             Err(cause) => {
                 if store.is_some() {
-                    reason.get_or_insert_with(|| format!("result store: not used ({})", cause.0));
+                    reason.get_or_insert_with(|| cause.store_note());
                 }
                 refusal.get_or_insert(cause);
                 None

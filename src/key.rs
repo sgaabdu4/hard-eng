@@ -38,6 +38,10 @@ impl Unnamed {
     fn in_settings(self) -> Self {
         Self(self.0, self.1, Part::Settings)
     }
+
+    pub(crate) fn store_note(&self) -> String {
+        format!("result store: not used ({}. {})", self.0, self.1.step())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,9 +123,8 @@ pub struct Named {
 }
 
 impl Named {
-    pub(crate) fn fault(&self) -> Option<String> {
-        let cause = self.fault.as_ref()?;
-        Some(format!("{}. {}", cause.0, cause.1.step()))
+    pub(crate) fn fault(&self) -> Option<&Unnamed> {
+        self.fault.as_ref()
     }
 
     pub(crate) fn change(&self, hit: bool) -> Option<String> {
@@ -355,22 +358,7 @@ fn check_settings(inputs: &Check<'_>, text: &mut Text) -> Result<(), Unnamed> {
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    if inputs.disk.fault().is_some() {
-        let picked = inputs
-            .pick
-            .packages()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let closure = graph::with_dependencies(root, &picked);
-        let packages = Packages {
-            picked: &picked,
-            closure: closure.as_ref().unwrap_or(&picked),
-        };
-        if let Some(cause) = inputs.disk.type_fault(&packages) {
-            return Err(cause.clone());
-        }
-    }
+    settings_fault(root, inputs.pick, inputs.disk)?;
     let mut wanted = config_paths(root, &dirs);
     wanted.extend(env_files(root, "")?);
     wanted.extend(inputs.files.iter().cloned());
@@ -443,9 +431,59 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
 }
 
 fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
-    graph::with_dependencies(root, packages).ok_or_else(|| {
-        Repair::Graph.refuse("the package graph cannot name the packages that the tests depend on")
-    })
+    graph::with_dependencies(root, packages).map_err(|cause| graph_fault(cause.as_ref()))
+}
+
+fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
+    let (why, repair) = match cause {
+        Some(graph::Cause::UnreadableManifest { path, .. }) => (
+            format!(": {path} cannot be read as strict JSON, or a field in it has the wrong form"),
+            Repair::Json,
+        ),
+        Some(graph::Cause::UnknownWorkspaceDependency {
+            package,
+            dependency,
+            ..
+        }) => (
+            format!(
+                ": the dependency {dependency} of {package} is a path or a workspace value that names no workspace package"
+            ),
+            Repair::Graph,
+        ),
+        Some(graph::Cause::DuplicateName { name, .. }) => (
+            format!(": two packages have the name {name}"),
+            Repair::Graph,
+        ),
+        _ => (String::new(), Repair::Graph),
+    };
+    repair.refuse(format!(
+        "the package graph cannot name the packages that the tests depend on{why}"
+    ))
+}
+
+pub(crate) fn settings_fault(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
+    let is_head = |cause: &&graph::Cause| {
+        matches!(
+            cause,
+            graph::Cause::UnreadableManifest { side, .. }
+            | graph::Cause::UnknownWorkspaceDependency { side, .. }
+            | graph::Cause::DuplicateName { side, .. } if *side == graph::Side::Head
+        )
+    };
+    if let Some(cause) = pick.causes().iter().find(is_head) {
+        return Err(graph_fault(Some(cause)).in_settings());
+    }
+    if disk.fault().is_none() {
+        return Ok(());
+    }
+    let picked = pick.packages().into_iter().map(str::to_owned).collect();
+    let closure = dependencies(root, &picked).map_err(Unnamed::in_settings)?;
+    let packages = Packages {
+        picked: &picked,
+        closure: &closure,
+    };
+    disk.type_fault(&packages)
+        .map_or(Ok(()), |cause| Err(cause.clone()))
 }
 
 pub(crate) fn test_settings<'a>(

@@ -177,6 +177,9 @@ fn verify_changed(
     };
     let in_ci = origin::in_ci(&writer, ci);
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
+    let settings = reuse.disk.as_ref().map_or(Ok(()), |disk| {
+        key::settings_fault(&loaded.root, &loaded.pick, disk)
+    });
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
@@ -259,16 +262,21 @@ fn verify_changed(
         (Some(_), Some(Ok(named))) => named.change(reuse.hit),
         _ => None,
     };
-    let reason = note
+    let refused = settings
+        .as_ref()
+        .err()
+        .filter(|_| reuse.store.is_some())
+        .map(key::Unnamed::store_note);
+    let reason = refused
         .as_deref()
-        .filter(|_| {
+        .or(note.as_deref().filter(|_| {
             reuse.refused
                 || match &reuse.named {
                     Some(Ok(named)) => reuse.store.is_some() && named.fault().is_some(),
                     Some(Err(_)) => true,
                     None => false,
                 }
-        })
+        }))
         .or(change.as_deref());
     work::store_reason(&dir, reason)?;
     let finished = [tested, covered];
@@ -288,6 +296,7 @@ fn verify_changed(
         Ok(disk) => {
             crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
                 .err()
+                .or(settings.err())
                 .or(coverage_refusal)
         }
         Err(cause) => Some(cause.clone()),
@@ -551,10 +560,10 @@ impl Reuse {
         };
         let named = match named {
             Ok(named) => named,
-            Err(cause) => return Some(format!("result store: not used ({})", cause.0)),
+            Err(cause) => return Some(cause.store_note()),
         };
         if let Some(fault) = named.fault() {
-            return Some(format!("result store: not used ({fault})"));
+            return Some(fault.store_note());
         }
         let finish = |message: String| {
             if let Some(job) = coverage
