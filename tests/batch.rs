@@ -734,13 +734,14 @@ fn only_a_tree_equal_to_a_tree_that_passed_alone_needs_no_new_check() {
 #[test]
 fn a_batch_with_every_member_set_aside_has_nothing_to_review() {
     let members = [member("a", &["a.ts"]), member("b", &["b.ts"])];
-    let world = facts(
+    let mut world = facts(
         &[
             ("base", "a", conflict(&["a.ts"])),
             ("base", "b", conflict(&["b.ts"])),
         ],
         &[],
     );
+    world.moves = moves(&["a.ts", "b.ts"]);
     assert_eq!(
         play_table(&members, &world),
         vec![
@@ -796,7 +797,12 @@ fn a_join_conflict_names_each_kept_member_before_it_and_the_base_that_change_a_c
     let shared = ["shared.ts"];
     let own = ["own.ts"];
     let rows = [
-        ("no member changes it", [own, own, own], own, With::Base),
+        (
+            "nothing known changes it",
+            [own, own, own],
+            own,
+            one_of(&["a", "b"], true),
+        ),
         (
             "one kept member changes it",
             [own, shared, own],
@@ -812,7 +818,7 @@ fn a_join_conflict_names_each_kept_member_before_it_and_the_base_that_change_a_c
         (
             "only a later member changes it",
             [own, own, shared],
-            own,
+            shared,
             With::Base,
         ),
         (
@@ -872,7 +878,7 @@ fn a_member_that_is_set_aside_is_not_named_as_the_conflict_of_a_later_one() {
         member("b", &["first.ts", "second.ts"]),
         member("c", &["second.ts"]),
     ];
-    let made = facts(
+    let mut made = facts(
         &[
             ("base", "a", tree("+a")),
             ("+a", "b", conflict(&["first.ts"])),
@@ -880,6 +886,7 @@ fn a_member_that_is_set_aside_is_not_named_as_the_conflict_of_a_later_one() {
         ],
         &[("+a", Checked::Passed)],
     );
+    made.moves = moves(&["second.ts"]);
     assert_eq!(
         next(&base(), &members, &made),
         review(
@@ -1129,6 +1136,235 @@ fn the_named_member_always_turns_a_passing_tree_into_a_failing_tree() {
             _ => false,
         };
         assert!(named, "{pattern:04b}: {answers:#?}");
+    }
+}
+
+enum Last {
+    Conflicts(&'static [&'static str]),
+    Fails,
+}
+
+fn after(kept: &[(Member, bool)], last: &Member, moved_paths: &[&str], ends: &Last) -> Facts {
+    let mut made = Facts {
+        moves: moves(moved_paths),
+        ..Facts::default()
+    };
+    let mut onto = base().tree;
+    let mut label = String::new();
+    made.checks.insert(onto.clone(), Checked::Passed);
+    for (member, changes) in kept {
+        let join = Join {
+            onto: onto.clone(),
+            member: member.branch.clone(),
+        };
+        if *changes {
+            label = format!("{label}+{}", member.branch.name);
+            onto = if onto == member.own_base {
+                member.tree.clone()
+            } else {
+                id(&label)
+            };
+        }
+        made.joins.insert(join, Joined::Tree(onto.clone()));
+        made.checks.insert(onto.clone(), Checked::Passed);
+    }
+    let join = Join {
+        onto,
+        member: last.branch.clone(),
+    };
+    match ends {
+        Last::Conflicts(paths) => {
+            made.joins.insert(join, conflict(paths));
+        }
+        Last::Fails => {
+            let whole = format!("{label}+{}", last.branch.name);
+            made.joins.insert(join, tree(&whole));
+            made.checks.insert(id(&whole), failed(&["types"]));
+        }
+    }
+    made
+}
+
+fn named(kept: &[(Member, bool)], last: &Member, facts: &Facts) -> Option<With> {
+    let mut members: Vec<Member> = kept.iter().map(|(member, _)| member.clone()).collect();
+    members.push(last.clone());
+    match next(&base(), &members, facts) {
+        Answer::Review { aside, .. } | Answer::Nothing { aside } => match aside.as_slice() {
+            [one] if one.member == last.branch => Some(one.with.clone()),
+            _ => None,
+        },
+        Answer::Refused(_) | Answer::Join(_) | Answer::Check { .. } | Answer::BaseFails { .. } => {
+            None
+        }
+    }
+}
+
+fn here(name: &str, paths: &[&str]) -> Member {
+    on_this_base(member(name, paths))
+}
+
+#[test]
+fn a_folder_and_a_path_in_it_touch_in_a_member_in_the_base_and_in_a_conflict() {
+    let rows: [(&str, &str, bool); 8] = [
+        ("dir/x.ts", "dir", true),
+        ("dir", "dir/x.ts", true),
+        ("dir/deep/x.ts", "dir", true),
+        ("dir", "dir", true),
+        ("dir2/x.ts", "dir", false),
+        ("dir", "dir.ts", false),
+        ("x/dir", "dir", false),
+        ("dir/x.ts", "dir/y.ts", false),
+    ];
+    for (changed, conflicted, touch) in rows {
+        let paths: &'static [&'static str] = match conflicted {
+            "dir" => &["dir"],
+            "dir/x.ts" => &["dir/x.ts"],
+            "dir.ts" => &["dir.ts"],
+            _ => &["dir/y.ts"],
+        };
+        let ends = Last::Conflicts(paths);
+        let kept = [
+            (here("a", &[changed]), true),
+            (here("b", &["other.ts"]), true),
+        ];
+        let last = here("c", &[conflicted]);
+        let by_member = if touch {
+            With::Member("a".into())
+        } else {
+            one_of(&["a", "b"], false)
+        };
+        assert_eq!(
+            named(&kept, &last, &after(&kept, &last, &["moved.ts"], &ends)),
+            Some(by_member),
+            "member {changed} {conflicted}"
+        );
+        let kept = [(member("a", &["other.ts"]), true)];
+        let last = member("c", &[conflicted]);
+        let by_base = if touch {
+            With::Base
+        } else {
+            one_of(&["a"], true)
+        };
+        assert_eq!(
+            named(&kept, &last, &after(&kept, &last, &[changed], &ends)),
+            Some(by_base),
+            "base {changed} {conflicted}"
+        );
+    }
+}
+
+#[test]
+fn a_conflict_in_a_file_and_in_a_folder_names_the_cause_of_each() {
+    let ends = Last::Conflicts(&["shared.ts", "dir"]);
+    let kept = [(member("a", &["shared.ts"]), true)];
+    let last = member("b", &["shared.ts", "dir"]);
+    assert_eq!(
+        named(&kept, &last, &after(&kept, &last, &["dir/x.ts"], &ends)),
+        Some(each(&["a"], true))
+    );
+    let kept = [
+        (here("a", &["shared.ts"]), true),
+        (here("b", &["dir/x.ts"]), true),
+    ];
+    let last = here("c", &["shared.ts", "dir"]);
+    assert_eq!(
+        named(&kept, &last, &after(&kept, &last, &["moved.ts"], &ends)),
+        Some(each(&["a", "b"], false))
+    );
+}
+
+#[test]
+fn a_member_against_the_base_that_it_passed_on_is_refused_by_name() {
+    let conflicts = Last::Conflicts(&["a.ts"]);
+    let nothing_new = (member("a", &["a.ts"]), false);
+    let rows = [
+        (vec![], &conflicts),
+        (vec![], &Last::Fails),
+        (vec![nothing_new.clone()], &conflicts),
+        (vec![nothing_new], &Last::Fails),
+    ];
+    for (kept, ends) in rows {
+        let last = here("b", &["a.ts"]);
+        let made = after(&kept, &last, &["a.ts"], ends);
+        let mut members: Vec<Member> = kept.iter().map(|(member, _)| member.clone()).collect();
+        members.push(last);
+        assert_eq!(
+            next(&base(), &members, &made),
+            Answer::Refused(vec![at(members.len(), "b", Fault::AgainstOwnBase)])
+        );
+    }
+}
+
+#[test]
+fn a_conflict_that_no_known_change_touches_names_everything_that_can_be_the_cause() {
+    let ends = Last::Conflicts(&["shared.ts"]);
+    let rows = [
+        (vec!["a"], true, one_of(&["a"], false)),
+        (vec!["a", "b"], true, one_of(&["a", "b"], false)),
+        (vec!["a"], false, one_of(&["a"], true)),
+        (vec![], false, one_of(&[], true)),
+    ];
+    for (names, on_this, with) in rows {
+        let kept: Vec<(Member, bool)> = names
+            .iter()
+            .map(|name| (here(name, &["own.ts"]), true))
+            .collect();
+        let last = if on_this {
+            here("c", &["shared.ts"])
+        } else {
+            member("c", &["shared.ts"])
+        };
+        let made = after(&kept, &last, &["moved.ts"], &ends);
+        assert_eq!(
+            named(&kept, &last, &made),
+            Some(with),
+            "{names:?} {on_this}"
+        );
+    }
+}
+
+#[test]
+fn a_kept_member_whose_join_changed_nothing_is_not_named() {
+    let same = (member("a", &["shared.ts"]), false);
+    let other = (member("b", &["shared.ts"]), true);
+    let last = member("c", &["shared.ts"]);
+    let conflicts = Last::Conflicts(&["shared.ts"]);
+    let rows = [
+        (vec![same.clone()], &Last::Fails, With::Base),
+        (vec![same.clone()], &conflicts, With::Base),
+        (
+            vec![same.clone(), other.clone()],
+            &Last::Fails,
+            one_of(&["b"], true),
+        ),
+        (vec![other, same], &conflicts, each(&["b"], true)),
+    ];
+    for (kept, ends, with) in rows {
+        let made = after(&kept, &last, &["shared.ts"], ends);
+        assert_eq!(named(&kept, &last, &made), Some(with), "{kept:?}");
+    }
+}
+
+#[test]
+fn a_member_that_is_known_to_pass_on_this_base_alone_clears_the_base() {
+    let kept = [(member("a", &["shared.ts"]), true)];
+    let last = member("b", &["shared.ts"]);
+    let conflicts = Last::Conflicts(&["shared.ts"]);
+    let pair = With::Member("a".into());
+    let rows = [
+        (&Last::Fails, Some(Checked::Passed), pair.clone()),
+        (&Last::Fails, None, one_of(&["a"], true)),
+        (&Last::Fails, Some(failed(&["types"])), one_of(&["a"], true)),
+        (&conflicts, Some(Checked::Passed), pair),
+        (&conflicts, None, each(&["a"], true)),
+    ];
+    for (ends, alone_here, with) in rows {
+        let mut made = after(&kept, &last, &["shared.ts"], ends);
+        made.joins.insert(onto("base", "b"), tree("b-here"));
+        if let Some(result) = alone_here {
+            made.checks.insert(id("b-here"), result);
+        }
+        assert_eq!(named(&kept, &last, &made), Some(with), "{made:#?}");
     }
 }
 
