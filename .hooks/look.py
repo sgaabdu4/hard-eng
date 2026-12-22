@@ -29,7 +29,7 @@ from look_ends import (
     earlier_ends,
     rename_links,
 )
-from look_pictures import design_deltas, keys_under, stamped
+from look_pictures import RunEntry, design_deltas, keys_under, stamped
 from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
@@ -754,7 +754,7 @@ def look_command(root: Path, argv: list[str]) -> int:
         stale_problem,
         with_owner_lines,
     )
-    from look_skipped import measured_fails, old_findings, with_skipped
+    from look_skipped import old_findings, refused_places, with_skipped
 
     started = time.monotonic()
     args = _parse_look_args(argv)
@@ -770,37 +770,32 @@ def look_command(root: Path, argv: list[str]) -> int:
         raise ValueError(f"look: {stale}")
     lacking, names = lacks_record(root, digests), [image.name for image in images]
     keyed = keys_under(root, scope, digests, lacking, decisions, names, head)
-    keys = keyed(design_digest)
+    run = [
+        RunEntry(*entry)
+        for entry in zip(names, digests, keyed(design_digest), strict=True)
+    ]
     point = branch_point(root, head)
     start = base_point(root, head, point, rel_plan)
     old, same, reasons = old_findings(root, head, start, images, digests)
-    kept = kept_verdict(root, head, digests, keys, old)
+    kept = kept_verdict(root, head, run, old)
     links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
     deltas, wanted = design_deltas(
-        root, head, point, images, digests, keys, keyed, design_digest, args.all, links
+        root, head, point, run, keyed, design_digest, args.all, links
     )
-    base, covered = held_from(root, head, point, kept, wanted)
-    if kept and (
-        kept["outcome"] != "clean" or (covered >= set(digests) and not args.all)
-    ):
+    base, held = held_from(root, head, point, kept, wanted, args.all)
+    if kept and (kept["outcome"] != "clean" or len(held) == len(run)):
         return rerun_refusal(root, head, digests, kept)
-    covered = set() if args.all else covered
-    announce_carry(base, head, tree, covered)
+    announce_carry(held, head, tree)
+    open_places = [place for place in range(len(run)) if place not in held]
     if (
-        (rest := [d for d in digests if d not in covered | set(deltas)])
+        (rest := [digests[n] for n in open_places if digests[n] not in deltas])
         and not args.all
         and (notice := changed_input(root, head, rest, design_digest, scope))
     ):
         print(notice.format(count=len(rest)))
-    skipped = measured_fails(
-        root, head, [d for d in digests if d not in covered], old, same
-    )
-    sent = [
-        i
-        for i, d in zip(images, digests, strict=True)
-        if d not in covered and d not in skipped
-    ]
-    print(sent_line(len(sent), digests, covered))
+    skipped = refused_places(root, head, run, open_places, old, same)
+    sent = [images[place] for place in open_places if place not in skipped]
+    print(sent_line(len(sent), len(run), len(held)))
     rules = plan_rules(root, Path(args.plan), head) if args.plan else None
     fresh = (
         review(
@@ -811,7 +806,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             design=design,
             design_digest=design_digest,
             head=head,
-            held=sum(digest in covered for digest in digests),
+            held=len(held),
             unmeasured=lacking,
             decisions=decisions,
             point=point,
@@ -825,14 +820,14 @@ def look_command(root: Path, argv: list[str]) -> int:
     timed = reviewer_ran(fresh)
     with keeping("records"):
         fresh = with_skipped(
-            fresh, images, digests, keys, skipped, judged_names(lacking), reasons
+            fresh, run, open_places, skipped, judged_names(lacking), reasons
         )
-        record = combined(images, digests, base, covered, fresh, root)
-        stamped(record, keys, design_digest)
+        record = combined(images, held, base, fresh, root, head)
+        stamped(record, [entry.key for entry in run], design_digest)
         record.update(head=head, tree=tree)
         with_plan(record, rel_plan, plan_digest, decisions)
         with_owner_lines(record, root, head, digests, rules, (old, same))
-        with_passes(root, record, head, {d for d in digests if d not in covered}, base)
+        with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
     path = record_path(root, head, hashes)
     if not kept or record["outcome"] in VERDICT_OUTCOMES:

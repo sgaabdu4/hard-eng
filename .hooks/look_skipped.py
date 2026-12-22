@@ -4,6 +4,8 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import cast
 
+from look_pictures import RunEntry
+
 NOT_READ = "not read: an image has measure findings at the head; fix them, capture again and run look"
 
 
@@ -85,34 +87,45 @@ def measured_fails(
     return failing - old
 
 
+def refused_places(
+    root: Path,
+    head: str,
+    run: list[RunEntry],
+    places: list[int],
+    old: set[str],
+    same: set[str],
+) -> set[int]:
+    """The places among these whose picture code fails (see `measured_fails`). An entry with a capture record of its own is judged by that record, not by the findings of an equal picture."""
+    from ui_proof import measure_found
+
+    fails = measured_fails(root, head, [run[n].digest for n in places], old, same)
+    found: dict[tuple[str, str], bool] = {}
+    for _, record in measure_found(root, head, sorted(fails)):
+        own = str(record["image"]), str(record["sha256"])
+        found[own] = found.get(own, False) or bool(record.get("findings"))
+    flagged = {digest for (_, digest), faulty in found.items() if faulty} - old
+    return {
+        n
+        for n in places
+        if run[n].digest in fails
+        and (run[n].digest not in flagged or found.get(run[n][:2], True))
+    }
+
+
 def with_skipped(
     fresh: dict[str, object] | None,
-    images: list[Path],
-    digests: list[str],
-    keys: list[str],
-    skipped: set[str],
+    run: list[RunEntry],
+    places: list[int],
+    skipped: set[int],
     judged: list[str],
     reasons: Mapping[str, str],
 ) -> dict[str, object] | None:
-    """The review record with an unread entry, in image order, for each skipped image; with no review, a code record whose judged rules were not read."""
+    """The review record with an unread entry, in image order, for each skipped place; `places` are those that no earlier read holds back. With no review, a code record whose judged rules were not read."""
     if not skipped:
         return fresh
-    entries = {
-        digest: {
-            "name": "",
-            "file": image.name,
-            "sha256": digest,
-            "read": False,
-            "read_at": "",
-            "inputs": key,
-            "skipped": "measure findings",
-        }
-        for image, digest, key in zip(images, digests, keys, strict=True)
-        if digest in skipped
-    }
-    for digest, entry in entries.items():
-        said = f"Hard Eng: look: {entry['file']} has measure findings, so the reviewer did not get it"
-        reason = reasons.get(digest, "")
+    for n in sorted(skipped):
+        said = f"Hard Eng: look: {run[n].file} has measure findings, so the reviewer did not get it"
+        reason = reasons.get(run[n].digest, "")
         print(
             f"{said}: {reason[:1].upper()}{reason[1:].rstrip('.')}."
             if reason
@@ -125,12 +138,19 @@ def with_skipped(
         "outcome": "findings",
         "rules": [f"{name}: N/A — {NOT_READ}" for name in judged],
     }
-    listed = cast(list[dict[str, object]], record["images"])
-    sent = {str(item["sha256"]) for item in listed}
-    reviewed = iter(listed)
+    reviewed = iter(cast(list[dict[str, object]], record["images"]))
     record["images"] = [
-        entries[digest] if digest in entries else next(reviewed)
-        for digest in digests
-        if digest in entries or digest in sent
+        {
+            "name": "",
+            "file": run[n].file,
+            "sha256": run[n].digest,
+            "read": False,
+            "read_at": "",
+            "inputs": run[n].key,
+            "skipped": "measure findings",
+        }
+        if n in skipped
+        else next(reviewed)
+        for n in places
     ]
     return record

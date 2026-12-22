@@ -98,10 +98,18 @@ def test_fix_rename_change(tmp_path: Path, project: Path, renamed: bool) -> None
     assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
 
 
+def held_first(
+    record: dict[str, object],
+) -> dict[int, tuple[dict[str, object], dict[str, object]]]:
+    """The first picture of a run, held back by the first entry of this record."""
+    return {0: (record, listed(record, "images")[0])}
+
+
 def test_a_carried_rename_link_only_belongs_to_its_original_file() -> None:
-    entry = {"file": "s.png", "was": "r.png", "sha256": "X"}
+    entry: dict[str, object] = {"file": "s.png", "was": "r.png", "sha256": "X"}
     base: dict[str, object] = {"head": "before", "images": [entry]}
-    record = combined([Path("t.png"), Path("s.png")], ["X", "X"], base, {"X"}, None)
+    held = {0: (base, entry), 1: (base, entry)}
+    record = combined([Path("t.png"), Path("s.png")], held, base, None)
     moved, kept = listed(record, "images")
     assert moved["file"] == "t.png" and moved["carried_from"] == "before"
     assert "was" not in moved

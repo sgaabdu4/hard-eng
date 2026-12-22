@@ -22,7 +22,7 @@ from test_look_decision_placement import capture_record
 from test_look_dispute import dispute, record_file, stored
 from test_look_ends import CHOICE, NEW, PLAN
 from test_look_facts import values
-from test_look_findings_cover import answer, sent_files, sha
+from test_look_findings_cover import answer, sent_files
 from test_look_full_read import head_of, passes_of, unsent_log
 from test_look_rename import capture, move
 
@@ -93,7 +93,7 @@ def sent(
     fresh = [
         str(item["file"])
         for item in listed(record, "images")
-        if "carried_from" not in item
+        if "carried_from" not in item and item["name"] in sent_files(log)
     ]
     assert len(sent_files(log)) == len(fresh)
     return fresh, record
@@ -291,7 +291,9 @@ def test_pictures_with_clean_reads_in_separate_records_start_no_read_together(
     assert (files, record["outcome"]) == ([], "clean")
     entries = listed(record, "images")
     assert [item["file"] for item in entries] == [image.name for image in images]
-    assert [item["carried_from"] for item in entries] == heads
+    own = head_of(project)
+    earlier = [head if head != own else None for head in heads]
+    assert [item.get("carried_from") for item in entries] == earlier
     assert passes_of(record) == [[head] for head in heads]
 
 
@@ -360,9 +362,9 @@ def test_joined_records_keep_the_evidence_of_each_entry(
     assert files == []
     assert passes_of(record) == [[[first], [second]][place] for place in order]
     (kept,) = listed(record, "disputes")
-    assert (kept["carried_from"], kept["images"], kept["decisions"]) == (
+    assert (kept["carried_from"], kept["places"], kept["decisions"]) == (
         first,
-        [sha(images[0])],
+        [order.index(0) + 1],
         [f"{PLAN}:{line} {CHOICE}"],
     )
     (moved,) = listed(record, "not_counted")
