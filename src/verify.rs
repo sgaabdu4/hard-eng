@@ -244,13 +244,6 @@ fn verify_changed(
         && !coverage_hit
         && !covered.skipped
         && matches!(covered.outcome, Outcome::Pass);
-    let note = reuse.finish(
-        loaded,
-        ran.as_ref(),
-        &tested.outcome,
-        save_coverage.then_some(&covered),
-        &required,
-    );
     let stamp = Stamp {
         writer: &writer,
         dir: &dir,
@@ -258,13 +251,29 @@ fn verify_changed(
         base: &loaded.base,
         changes: &loaded.changes,
     };
+    let refusal = match &reuse.disk {
+        Ok(disk) => {
+            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
+                .err()
+                .or(settings.err())
+                .or(coverage_refusal)
+        }
+        Err(cause) => Some(cause.clone()),
+    };
+    let note = reuse.finish(
+        loaded,
+        ran.as_ref(),
+        &tested.outcome,
+        save_coverage.then_some(&covered),
+        &required,
+        refusal.as_ref(),
+    );
     let change = match (&reuse.store, &reuse.named) {
         (Some(_), Some(Ok(named))) => named.change(reuse.hit),
         _ => None,
     };
-    let refused = settings
+    let refused = refusal
         .as_ref()
-        .err()
         .filter(|_| reuse.store.is_some())
         .map(key::Unnamed::store_note);
     let reason = refused
@@ -292,15 +301,6 @@ fn verify_changed(
         };
         ledger.ran(job, record);
     }
-    let refusal = match &reuse.disk {
-        Ok(disk) => {
-            crate::check::prior(ledger, loaded, &stamp, disk, &options.tools.bun, &lintable)
-                .err()
-                .or(settings.err())
-                .or(coverage_refusal)
-        }
-        Err(cause) => Some(cause.clone()),
-    };
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -550,6 +550,7 @@ impl Reuse {
         outcome: &Outcome,
         coverage: Option<&Job>,
         required: &BTreeSet<String>,
+        refusal: Option<&Unnamed>,
     ) -> Option<String> {
         let named = self.named.as_ref()?;
         if self.ci {
@@ -558,6 +559,9 @@ impl Reuse {
         let Some(store) = &self.store else {
             return Some("result store: off".to_owned());
         };
+        if let Some(cause) = refusal {
+            return Some(cause.store_note());
+        }
         let named = match named {
             Ok(named) => named,
             Err(cause) => return Some(cause.store_note()),

@@ -189,21 +189,16 @@ fn run_checks(
     let mut format_findings = false;
     let mut finished = Vec::new();
     let mut compiled = BTreeSet::new();
-    let mut reason = None;
 
     if let Ok(disk) = context.disk()
         && let Err(cause) = key::settings_fault(&context.root, &context.pick, disk)
     {
-        reason = store.as_ref().map(|_| cause.store_note());
         refusal.get_or_insert(cause);
     }
     for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
             Err(cause) => {
-                if store.is_some() {
-                    reason.get_or_insert_with(|| cause.store_note());
-                }
                 refusal.get_or_insert(cause);
                 None
             }
@@ -284,6 +279,8 @@ fn run_checks(
             });
         }
     }
+    let refusal = context.disk().as_ref().err().or(refusal.as_ref());
+    let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
     for (mut job, hit, entry) in finished {
         if job.name == jobs::SWITCH_OFFS
             && let Ok(disk) = context.disk()
@@ -297,7 +294,7 @@ fn run_checks(
             };
             work::write_record_with(&context.stamp(), &job, evidence)?
         } else {
-            if let (Some(store), Some(_)) = (&store, &entry)
+            if let (Some(store), Some(_), None) = (&store, &entry, refusal)
                 && !job.skipped
                 && job.outcome == Outcome::Pass
                 && let Some(bytes) = context.saved_report(&job, &compiled)
@@ -316,7 +313,6 @@ fn run_checks(
             reason.get_or_insert(change);
         }
     }
-    let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
