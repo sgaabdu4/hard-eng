@@ -3200,35 +3200,54 @@ fn a_repository_that_no_settings_file_trusts_is_refused() -> Tested {
     Ok(fs::remove_dir_all(scratch(&own)?)?)
 }
 
-/// A machine whose own settings trust every repository, as those of a hosted runner do.
+/// A machine whose own places are hostile, one in each row. A git on PATH stands for the places that
+/// are a part of Git: its system settings and its template folder.
 #[test]
 fn the_trust_rows_do_not_read_the_settings_of_the_machine() -> Tested {
-    if !sealed("the_trust_rows_do_not_read_the_settings_of_the_machine")? {
+    let test = "the_trust_rows_do_not_read_the_settings_of_the_machine";
+    if !sealed(test)? {
         return Ok(());
     }
     let dir = scratch("batch-git-machine")?;
-    let text = "[safe]\n\tdirectory = *\n\tbareRepository = all\n";
+    // Git makes no new repository with this name of a branch.
+    let text = "[safe]\n\tdirectory = *\n\tbareRepository = all\n[init]\n\tdefaultBranch = a..b\n";
     fs::create_dir(dir.join("git"))?;
-    for file in ["system", ".gitconfig", "git/config"] {
+    for file in ["settings", ".gitconfig", "git/config"] {
         fs::write(dir.join(file), text)?;
     }
+    fs::create_dir(dir.join("template"))?;
+    fs::write(dir.join("template/config"), "[core\n")?;
+    let path = std::env::var("PATH")?;
+    let with_git = |place: &str, line: &str| -> Result<String, Box<dyn Error>> {
+        let found = std::process::Command::new("sh")
+            .args(["-c", "command -v git"])
+            .output()?;
+        let real = String::from_utf8(found.stdout)?;
+        let bin = dir.join(place);
+        fs::create_dir(&bin)?;
+        let script = format!("#!/bin/sh\n{line}\nexec '{}' \"$@\"\n", real.trim());
+        program_file(&bin.join("git"), &script)?;
+        Ok(format!("{}:{path}", shown(&bin)))
+    };
+    let settings = shown(&dir.join("settings"));
+    let system = with_git("system", &format!("export GIT_CONFIG_SYSTEM='{settings}'"))?;
+    let template = shown(&dir.join("template"));
+    let template = with_git(
+        "with-template",
+        &format!("export GIT_TEMPLATE_DIR=\"${{GIT_TEMPLATE_DIR-{template}}}\""),
+    )?;
     let mut wrong = vec![];
     for (row, name, value) in [
-        ("the system", "GIT_CONFIG_SYSTEM", dir.join("system")),
-        ("the person", "GIT_CONFIG_GLOBAL", dir.join("system")),
-        ("the home folder", "HOME", dir.clone()),
-        ("the folder for settings", "XDG_CONFIG_HOME", dir.clone()),
+        ("the system settings", "PATH", system),
+        ("the template folder", "PATH", template),
+        ("the settings of the person", "GIT_CONFIG_GLOBAL", settings),
+        ("the home folder", "HOME", shown(&dir)),
+        ("the folder for settings", "XDG_CONFIG_HOME", shown(&dir)),
     ] {
-        let mut child = child("a_repository_that_no_settings_file_trusts_is_refused")?;
-        for own in [
-            "SEALED_TEST",
-            "GIT_CONFIG_NOSYSTEM",
-            "GIT_CONFIG_SYSTEM",
-            "GIT_CONFIG_GLOBAL",
-        ] {
-            child.env_remove(own);
-        }
-        let done = child.env(name, value).output()?;
+        let done = child("a_repository_that_no_settings_file_trusts_is_refused")?
+            .env_remove("SEALED_TEST")
+            .env(name, value)
+            .output()?;
         if !String::from_utf8(done.stdout.clone())?.contains("1 passed") {
             wrong.push(format!("{row}: {done:?}"));
         }
