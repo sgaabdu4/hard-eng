@@ -10,7 +10,23 @@
 
 - If the input digest cannot be computed, jobs that need it stay owed until the reported cause is fixed, for example by moving the records folder outside the project.
 
-- The key cannot yet read a linked `.env*` file or a `tsconfig` that extends a package or a file without an explicit `.json` extension, so the jobs stay owed while those settings are in use.
+- The key reads a linked `package.json`, `tsconfig.json`, `jsconfig.json`, `bunfig.toml` or `.env*` file when the link ends in a regular file of the repository. It refuses a linked `tsconfig.json` or `jsconfig.json` that has an `extends`. Use a regular file there to settle the jobs.
+
+- The key and the type job follow `extends` with the same code. Both accept only one relative path to a regular project file outside `.git`. When a folder or link has the same name as the settings file, write `.json`. A project that takes its compiler settings from a package must name the file by a relative path, also into `node_modules`. With a package path the type job fails and the jobs stay owed. An installed settings file that itself extends a package is refused too, and the printed step then applies to that installed file. A later version may ask the compiler for the effective settings in place of a model.
+
+- The key also reads a root `tsconfig.json` or `jsconfig.json` that no package extends. If its `extends` is refused, the jobs stay owed although the type job passes. Fix or remove that `extends` to settle the jobs.
+
+- When a settings file holds one key two times, the reader keeps the last value. The pinned `bun test` reads the first `extends` and the first `paths`, and `bun check` joins two `compilerOptions`. So the type check can pass for code that the project's own settings do not check strictly, and a stored test result can be used after a file outside the key changed. The settings files counted in real projects hold no duplicate key. The same on the base before this slice.
+
+- The key and the type job do not read a settings file in a subfolder of a package, but `bun test` uses it for the files in that folder and below it. `bun test` also reads the `paths` in the settings file of an installed package. So a stored test result can be used after a file outside the key changed. The same on the base before this slice.
+
+- A file in `.git` or outside the repository is not an input of the key, also when `include`, `files`, `paths`, `typeRoots`, `types`, `rootDirs` or an `import` reaches it. A stored result can be used after such a file is added or changed, and a local record settles `verify` after such a file changed. In the real projects counted, no path value of a settings file leaves its project or enters `.git`. The same on the base before this slice.
+
+- In the test project with one changed package, one settled repeat `check` builds the key 8 times. It reads the settings file of that package 16 times and each further file that only its settings chain names 8 times. `verify` builds the key 5 times and reads these files 10 and 5 times. On the base before this slice the reads of the package settings file are the same, and each further file is read 16 and 10 times.
+
+- Five small faults in the refusal texts of a settings file stay open: a value with a line break splits the printed line of the type job, a base that is the project root gives a doubled space, the step for `.git` does not fit a worktree, two places judge `.GIT` in a different way, and "a single path" does not say that the path must be relative. The first is the same on the base before this slice. The other four come from texts of this slice. The next slice repairs all five first.
+
+- In the test of the `extends` key, the row with two `extends` keys expects a pass. It states today's result for `bun check` only. The reader gives the same result on the base before this slice.
 
 - If a run stops after both the test and coverage jobs fail, the end line counts coverage as failed where a normal run reports `needs-job js-test`.
 
