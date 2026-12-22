@@ -701,6 +701,7 @@ def _run_one_target(
         assert item.on_missing is not None
         broken = error.ended.state == run_recap.ERROR and not item.quick
         why = run_recap.WHY[run_recap.NOT_RUN] if broken else str(error)
+        why = run_recap.MARKED if error.ended.expected else why
         item.on_missing(f"on the pre-fix tree: {why}")
         return None
 
