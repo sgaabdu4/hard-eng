@@ -585,6 +585,11 @@ fn judged(
         return lines;
     };
     lines.push(format!("jobs: {}", names.len()));
+    let checked: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| jobs::host_job(name) == Some(jobs::CHECK_HOST))
+        .collect();
     let mut specs = Vec::new();
     for name in names {
         let spec = class_of(name).and_then(|class| {
@@ -638,18 +643,9 @@ fn judged(
     let asked = std::cell::OnceCell::new();
     let keys = || asked.get_or_init(|| owner(place.project, before)).clone();
     lines.extend(
-        specs
+        checked
             .iter()
-            .filter(|spec| jobs::host_job(&spec.name) == Some(jobs::CHECK_HOST))
-            .map(|spec| {
-                key_line(
-                    &spec.name,
-                    gathered.priors.get(&spec.name),
-                    &keys,
-                    tree,
-                    before,
-                )
-            }),
+            .map(|name| key_line(name, gathered.priors.get(*name), &keys, tree, before)),
     );
     lines.extend(gathered.gaps.iter().map(|gap| {
         format!(
