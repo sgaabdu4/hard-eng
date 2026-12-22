@@ -377,13 +377,15 @@ fn walk(
             .file_name()
             .into_string()
             .map_err(|_| Repair::Name.refuse(format!("a name in {dir} is not UTF-8")))?;
-        if name == ".git" {
-            if dir.is_empty() {
-                continue;
-            }
-            return Err(Repair::Nested.refuse(format!("{dir} is a submodule or nested repository")));
+        if dir.is_empty() && name == ".git" {
+            continue;
         }
         let path = join(dir, &name);
+        if crate::plain::is_git(&name) {
+            return Err(
+                Repair::Nested.refuse(format!("{path} makes a submodule or nested repository"))
+            );
+        }
         let kind = entry.file_type().map_err(error)?;
         let value = if kind.is_dir() {
             if workers > 1 {

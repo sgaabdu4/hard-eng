@@ -88,9 +88,9 @@ impl Repair {
             Self::ProjectFile => "Use a regular project file with no links in its path.",
             Self::Json => "Fix the JSON in the settings file.",
             Self::Relative => "Name the settings file by a relative path.",
-            Self::Extends => "Set extends to a single path.",
+            Self::Extends => "Set extends to a single relative path.",
             Self::Circle => "Remove the extends value that makes the circle.",
-            Self::GitFolder => "Move the settings file out of the .git folder.",
+            Self::GitFolder => "Name a settings file outside .git.",
             Self::Chain => "Reduce the settings chain to at most 64 files.",
             Self::Graph => "Fix the workspace package names and dependencies.",
             Self::Text => "Save the settings file as UTF-8 text.",
@@ -102,7 +102,7 @@ impl Repair {
     }
 
     pub(crate) fn refuse(self, why: impl Into<String>) -> Unnamed {
-        Unnamed(why.into(), self, Part::Digest)
+        Unnamed(crate::plain::one_line(&why.into()), self, Part::Digest)
     }
 }
 

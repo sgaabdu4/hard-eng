@@ -186,6 +186,5 @@ pub(crate) fn refused(
         Part::Settings => "Settings",
     };
     let repair = cause.1.step();
-    let cause = cause.0.replace(['\r', '\n'], " ");
-    format!("{line}. {part} refused ({cause}). {repair}")
+    format!("{line}. {part} refused ({}). {repair}", cause.0)
 }
