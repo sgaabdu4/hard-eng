@@ -397,17 +397,19 @@ def complete_log(log: TextIO) -> bool:
 
 
 def runs_semgrep(command: list[str]) -> bool:
-    if command[:1] != ["uvx"]:
-        return False
-    from sandbox_uv_cache import uvx_request
+    if command[:1] == ["uvx"]:
+        from sandbox_uv_cache import uvx_request
 
-    tool, _ = uvx_request(command)
-    if tool is None and "--from" in command[:-1]:
-        tool = command[command.index("--from") + 1]
-    if tool is None or not tool.startswith("semgrep"):
-        return False
-    after = tool.removeprefix("semgrep")[:1]
-    return not (after.isalnum() or after in ("_", "-"))
+        tool = uvx_request(command)[0] or ""
+    else:
+        from command_words import tool_name
+
+        tool = tool_name(command[0])
+    for program in ("semgrep", "pysemgrep"):
+        after = tool.removeprefix(program)
+        if after != tool and not (after[:1].isalnum() or after[:1] in ("_", "-")):
+            return True
+    return False
 
 
 def slowest(seconds: dict[str, float]) -> str:
