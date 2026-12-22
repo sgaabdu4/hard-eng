@@ -1373,9 +1373,9 @@ const ZIP: &str = "/repos/owner/name/actions/artifacts/9/zip";
 fn outcome_reply(outcome: Ending, port: u16) -> Reply {
     match outcome {
         Ending::Next => Reply {
-            link: Some(format!(
+            links: vec![format!(
                 "<http://127.0.0.1:{port}/?page=2>; rel=\"next\", <http://127.0.0.1:{port}/?page=9>; rel=\"last\""
-            )),
+            )],
             ..Reply::bytes(SERVED.to_vec())
         },
         Ending::Last | Ending::Closed => Reply::bytes(SERVED.to_vec()),
@@ -1931,6 +1931,91 @@ fn a_download_follows_each_redirect_status_and_only_to_a_safe_address() -> Resul
         std::fs::read_to_string(dir.join("index.tsv"))?,
         format!("0001\t{ZIP}\t302\tnext no\t-\n")
     );
+    Ok(())
+}
+
+const LINK_ROWS: [(&str, &[&str], bool); 9] = [
+    (
+        "next in the first header",
+        &["<https://example.invalid/2>; rel=\"next\", <https://example.invalid/9>; rel=\"last\""],
+        true,
+    ),
+    (
+        "next only in the second header",
+        &[
+            "<https://example.invalid/9>; rel=\"last\"",
+            "<https://example.invalid/2>; rel=\"next\"",
+        ],
+        true,
+    ),
+    (
+        "next only inside the address",
+        &["<https://example.invalid/?rel=\"next\">; rel=\"prev\""],
+        false,
+    ),
+    (
+        "next only inside another parameter",
+        &["<https://example.invalid/2>; title=\"rel=\\\"next\\\"\"; rel=\"last\""],
+        false,
+    ),
+    (
+        "next among several relation types",
+        &["<https://example.invalid/2>; rel=\"prev next\""],
+        true,
+    ),
+    (
+        "next as a bare word in other letter case",
+        &["<https://example.invalid/2>; REL=Next"],
+        true,
+    ),
+    (
+        "a comma inside the address",
+        &["<https://example.invalid/a,b>; rel=\"next\""],
+        true,
+    ),
+    (
+        "a second rel parameter of one link",
+        &["<https://example.invalid/2>; rel=\"prev\"; rel=\"next\""],
+        false,
+    ),
+    (
+        "a longer relation type",
+        &["<https://example.invalid/2>; rel=\"nextpage\""],
+        false,
+    ),
+];
+
+#[test]
+fn the_next_column_reads_the_rel_parameter_of_every_link_header() -> Result<(), Box<dyn Error>> {
+    let fake = serve(|seen, _| {
+        let row = seen
+            .target
+            .strip_prefix("/repos/owner/name/actions/runs/")
+            .and_then(|rest| rest.split('/').next())
+            .and_then(|run| run.parse::<usize>().ok())
+            .and_then(|run| LINK_ROWS.get(run));
+        Reply {
+            links: row.map_or_else(Vec::new, |(_, links, _)| {
+                links.iter().map(|link| (*link).to_owned()).collect()
+            }),
+            ..Reply::json(&json!({"total_count": 0, "artifacts": []}))
+        }
+    })?;
+    let dir = scratch::scratch("stage-run-link-rows")?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into()).keeping(dir.clone());
+    for run in 0..LINK_ROWS.len() {
+        host.artifacts(REPO, u64::try_from(run)?)?;
+    }
+    let index = std::fs::read_to_string(dir.join("index.tsv"))?;
+    let lines: Vec<&str> = index.lines().collect();
+    assert_eq!(lines.len(), LINK_ROWS.len(), "{index}");
+    let wrong: Vec<&str> = LINK_ROWS
+        .iter()
+        .zip(&lines)
+        .filter(|((_, _, next), line)| line.contains("\tnext yes\t") != *next)
+        .map(|((name, _, _), _)| *name)
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
     Ok(())
 }
 
