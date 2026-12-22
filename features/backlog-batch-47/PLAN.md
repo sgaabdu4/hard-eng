@@ -9,8 +9,8 @@ Journeys: N/A — no screen changes; a developer runs the printed update command
 
 ## Sources + coverage
 
-Sources: Issue #1320 and its comment, read in full; the coordinator's brief for batch 47, read in full; the coordinator's later point on end 2 about plan files, read in full
-Reviewer: A second reader read only the issue, the brief and the draft plan. It found that the exemption words of end 4, the both case of end 1, the base answer for other paths, two claims of end 5, the reason to change `dependency_versions.py`, a row for a changed range form and the tests of the builder readings were missing. All are added. It found no rule that no source states. It ran before the coordinator's later point, which adds the two rows on plan files.
+Sources: Issue #1320 and its comment, read in full; the coordinator's brief for batch 47, read in full; the coordinator's later point on end 2 about plan files, read in full; the coordinator's rulings on the report, read in full
+Reviewer: A second reader read only the issue, the brief and the draft plan. It found that the exemption words of end 4, the both case of end 1, the base answer for other paths, two claims of end 5, the reason to change `dependency_versions.py`, a row for a changed range form and the tests of the builder readings were missing. All are added. It found no rule that no source states. It ran before the coordinator's later messages, which add the rows on plan files and on the printed sentence.
 Deliverables: None
 
 - #1320, the printed step cannot pass: In scope — a dependency update with a plan, whose lock gains or loses entries, owes no old debt fix
@@ -26,6 +26,8 @@ Deliverables: None
 - Brief, end 2, something moved: In scope — At least one manifest, pin file or pointer must have changed
 - Coordinator, end 2, plan files: In scope — Plan files means only the plan files of this change: the files that the plan check itself takes as the plans of the change
 - Coordinator, end 2, other plan names: In scope — A changed file that only has a plan file's name, or a plan of other work that the change edits, gives the base answer
+- Coordinator ruling, the printed sentence: In scope — two sentences of at most 20 words each
+- Coordinator ruling, the reading checks: In scope — Run the Writing Great Skills Reader on the two sentences, and one Claude and one Codex judge case that reads them from the code
 - Brief, end 3: In scope — A lock file is never judged by a model of its content in this batch
 - Brief, end 4: In scope — The printed refusal names a step that can pass
 - Brief, end 5, reads: In scope — No added process start and no added file read for a change that holds another path
@@ -61,6 +63,8 @@ Four builder readings, each with a test row:
 - [ ] Logic: For every set of changed files, `dependency_bump_needs_no_plan` gives the same answer as on `origin/develop`; A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed; the existing tables stay unchanged, with new rows for a lock that gains an entry, loses one, and both → `tests/test_planned_update.py::test_a_lock_that_gains_or_loses_entries_still_needs_a_plan`
 - [ ] Logic: The debt rule has one new passing form, stated by what MAY be in the change; At least one manifest, pin file or pointer must have changed; Any other path gives the base answer; an MCP file gets the base answer, an added or removed lock has any content, and no plan file is asked for → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
 - [ ] Logic: Plan files means only the plan files of this change: the files that the plan check itself takes as the plans of the change; A changed file that only has a plan file's name, or a plan of other work that the change edits, gives the base answer → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
+- [ ] Logic: The printed refusal is two sentences of at most 20 words each; the first keeps the words of `develop`, and the second says what a plan gives → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update`
+- [ ] Logic: Run the Writing Great Skills Reader on the two sentences, and one Claude and one Codex judge case that reads them from the code → `tests/test_agent_rule_cases.py::test_planned_step_prompt_holds_the_printed_line`
 - [ ] Logic: A lock file is never judged by a model of its content in this batch; a lock with a changed range form keeps the exemption too → `tests/test_planned_update.py::test_the_debt_rule_takes_only_the_planned_update_form`
 - [ ] Logic: The printed refusal names a step that can pass: with a plan the pull request keeps the dependency update exemption from debt fixes → `tests/test_planned_update.py::test_the_refusal_names_the_planned_update` and `tests/test_planned_update.py::test_one_update_passes_the_plan_check_and_owes_no_debt_cut`
 - [ ] Logic: No added process start and no added file read for a change that holds another path, path first, content after → `tests/test_planned_update.py::test_a_change_with_another_path_starts_no_process` and `tests/test_planned_update.py::test_a_refusal_for_a_change_with_another_path_asks_for_no_note`
@@ -78,7 +82,7 @@ Execution: One builder. One slice: the debt form, then the printed sentence. A s
 - A lock change with entries that come or go still needs a plan and its review; only the debt duty is removed.
 - A pull request of this form with a wrong lock is caught by the plan's review and by the checks, not by this rule.
 - The added sentence prints only where lock files sit beside manifests that the content rule reads, and nothing else changed.
-- A manifest edit that changes only white space counts as changed, by the words of end 2.
+- A manifest edit that changes only white space counts as changed, by the words of end 2. The form allows no source file, so no code can land through it.
 - A plan that an earlier merged pull request started is not a plan of this change, so that update owes the debt cut.
 - A plan beside a manifest that changes more than versions now costs one content read in the debt check.
 - `go.mod`, `deno.json`, `composer.json`, `Gemfile`, `Podfile` and `Package.swift` updates get no new exemption, because the content rule does not read them.
@@ -92,7 +96,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: `tests/test_planned_update.py` and every test file that reads `change_size.py` or `debt_change.py` passed; static, quick and rest passed. No existing expected value changed. HOOK WORK: coordinator fills
+Evidence: `tests/test_planned_update.py` and every test file that reads `change_size.py` or `debt_change.py` passed; static, quick and rest passed. No existing expected value changed. A Reader and one Claude and one Codex judge case read the printed sentence, and both cases passed. HOOK WORK: coordinator fills
 E2E: N/A — no user journey changes; the tests run the plan check and the debt check on a real git project.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — no model calls.
