@@ -1,0 +1,112 @@
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// One file of a commit: its mode, its name and its bytes. The bytes of a submodule (`160000`) are a commit id.
+pub type File<'a> = (&'a str, &'a [u8], &'a [u8]);
+
+/// Commits from whole file lists, written by one Git start.
+pub struct Commits {
+    root: PathBuf,
+    stream: Vec<u8>,
+    count: usize,
+}
+
+impl Commits {
+    pub fn new(root: &Path, object_format: &str) -> Result<Commits, Box<dyn Error>> {
+        fs::create_dir_all(root)?;
+        let made = hard_eng::work::tool_command(Path::new("git"), root)
+            .args(["init", "-q", "--object-format", object_format])
+            .status()?;
+        assert!(made.success());
+        Ok(Commits {
+            root: root.to_owned(),
+            stream: vec![],
+            count: 0,
+        })
+    }
+
+    /// Gives the place of the commit in the list that `ids` returns; the parents are such places.
+    pub fn add(&mut self, parents: &[usize], files: &[File]) -> usize {
+        let mark = self.count + 1;
+        let head = format!(
+            "commit refs/heads/c{mark}\nmark :{mark}\ncommitter f <f@example.invalid> {mark} +0000\ndata 0\n"
+        );
+        self.stream.extend(head.bytes());
+        for (index, parent) in parents.iter().enumerate() {
+            let word = if index == 0 { "from" } else { "merge" };
+            self.stream
+                .extend(format!("{word} :{}\n", parent + 1).bytes());
+        }
+        self.stream.extend(b"deleteall\n");
+        for (mode, path, bytes) in files {
+            let name: String = path.iter().map(|byte| format!("\\{byte:03o}")).collect();
+            if *mode == "160000" {
+                self.stream.extend(format!("M {mode} ").bytes());
+                self.stream.extend(*bytes);
+                self.stream.extend(format!(" \"{name}\"\n").bytes());
+            } else {
+                let size = bytes.len();
+                self.stream
+                    .extend(format!("M {mode} inline \"{name}\"\ndata {size}\n").bytes());
+                self.stream.extend(*bytes);
+                self.stream.push(b'\n');
+            }
+        }
+        self.count = mark;
+        mark - 1
+    }
+
+    pub fn ids(self) -> Result<Vec<String>, Box<dyn Error>> {
+        let marks = self.root.join(".git/marks");
+        let mut child = hard_eng::work::tool_command(Path::new("git"), &self.root)
+            .args(["fast-import", "--quiet", "--export-marks=.git/marks"])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().ok_or("no input")?;
+        input.write_all(&self.stream)?;
+        drop(input);
+        assert!(child.wait()?.success());
+        let mut ids = vec![String::new(); self.count];
+        for line in fs::read_to_string(marks)?.lines() {
+            let (mark, id) = line.split_once(' ').ok_or("a mark has no id")?;
+            let place: usize = mark.trim_start_matches(':').parse()?;
+            ids[place - 1] = id.to_owned();
+        }
+        Ok(ids)
+    }
+}
+
+/// Runs one test of this file again in a child process and gives the Git commands that it started.
+pub fn git_starts(
+    test: &str,
+    dir: &Path,
+    set: &[(&str, &str)],
+) -> Result<Vec<String>, Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let log = dir.join("starts");
+    let wrapper = dir.join("git");
+    let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+            hard_eng::git::shown(&log),
+            String::from_utf8(git.stdout)?.trim()
+        ),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{}", hard_eng::git::shown(dir), std::env::var("PATH")?);
+    let child = Command::new(std::env::current_exe()?)
+        .args(["--exact", test])
+        .env("PATH", path)
+        .envs(set.iter().copied())
+        .output()?;
+    assert!(child.status.success(), "{child:?}");
+    Ok(fs::read_to_string(log)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
