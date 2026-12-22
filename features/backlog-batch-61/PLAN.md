@@ -136,7 +136,7 @@ Changed cells: GitHub 138 with `ci` and 282 with `local`; GitLab 108 with each p
 
 Blockers: None
 Handoff: Approval
-Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 authorizes local commits and checks for the plan stage. It orders a stop before the fix code: "I rule on the tables. Only then do you build." The coordinator owns review, push and delivery.
+Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 authorizes local commits and checks. It ordered a stop before the fix code: "I rule on the tables. Only then do you build." The rulings of 22 Dec 2026 on R1 to R12 then ordered the build. The coordinator owns review, push and delivery.
 Decision: "sharded" comes from the config, as in the policy check. If it came from a join in the workflow text, J3 breaks, and the passing row "shard merge step" of `tests/test_ci_blocking.py` must change too.
 
 Decision: the policy check calls a new function `policy_gap` in `.hooks/workflow_blocking.py`, which calls `ci_jobs.workflow_gap` and then judges the joins. `ci_default.push_checks_gap` calls it too. A workflow with an unsafe join still counts as the caller of a safe one.
@@ -218,7 +218,7 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
 - Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The time of the hook entries is not measured here; the coordinator runs `hook_work.py`.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 652, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
+- Size: `.hooks/ci_jobs.py` 993 lines, `.hooks/gitlab_ci.py` 990, `.hooks/workflow_blocking.py` 653, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
 
 ## ux_reference
 
@@ -227,10 +227,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files pass, 158 tests. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
+Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files pass, 158 tests. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They run again after the rebase onto the new `develop`; the hand-in gives that result. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
 The count for each direction: 146 generated texts, none with a new refusal. Cells from refused to accepted: 0 for both forges and both checks. With no sharded gate each cell keeps its result.
 The printed edits: 282 refused GitHub cells give 84 different texts after the edits. `actionlint` and `zizmor` report nothing on a printed edit; what they report comes from the short test text around it. The own workflow of this repository, made unsafe and then repaired by the three edits, gives no report from either.
-The Reader read each form of the line two times. It asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
+The Reader read each form of the line two times, in two wordings. After its second report only the reason for the join condition changed, and nobody read that last form again but the agent case. It asked for quotes around the job names, numbers, the name of the step to change, the parts of a new `rest` job and the reason for the join condition; each is in the text now. Not changed: "replace or combine" for `if`, because `develop` refuses each other condition first; "keep the options" of `needs`, because a list with options gets the `add` edit.
 The agent case `join-refusal-edits`: one Claude run gave the repaired job with the three edits and the right two answers. It ended "BLOCKED", because the judge family has no usage. The blind judge folder is ready.
 E2E: N/A — no user journey; the check reads a file.
 Real service: N/A — no outside service is called by the change.
