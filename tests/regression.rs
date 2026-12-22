@@ -7,6 +7,8 @@ const NAME: &str = "keeps_the_total";
 const FIX: &str = "src/total.rs";
 const FIRST: &str = "tests/first.rs";
 const SECOND: &str = "tests/second.rs";
+const OTHER: &str = "tests/other.rs";
+const EARLY: &str = "src/early.rs";
 
 fn set(paths: &[&str]) -> BTreeSet<String> {
     paths.iter().map(|path| (*path).into()).collect()
@@ -201,6 +203,129 @@ fn every_reason_that_can_be_known_is_in_one_result() {
     );
 }
 
+const JOINED: &str = "tests/joined.rs";
+
+#[test]
+fn a_join_of_two_base_tests_is_not_new_from_every_source() {
+    let row = row(
+        JOINED,
+        &[FIRST, SECOND],
+        &[(&[FIRST, SECOND, JOINED], &[JOINED]), (&[FIX], &[JOINED])],
+    );
+    assert_eq!(
+        choose(&row),
+        Choice::Faulty(vec![
+            Fault::TestNotNew,
+            Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn a_join_of_two_tests_of_one_commit_has_no_fix_after_the_start_from_every_source() {
+    let made: (&[&str], &[&str]) = (&[FIRST, SECOND, FIX], &[FIRST, SECOND]);
+    let joined: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[JOINED]);
+    let sources = Fault::SourceNotKnown(texts(&[FIRST, SECOND]));
+    assert_eq!(
+        choose(&row(JOINED, &[], &[made, joined])),
+        Choice::Faulty(vec![Fault::NoFixAfterStart, sources.clone()])
+    );
+    let fixed_between = [made, (&[FIX], &[FIRST, SECOND]), joined];
+    let fixed_in_the_join = [made, (&[FIRST, SECOND, JOINED, FIX], &[JOINED])];
+    let fixed_after = [made, joined, (&[FIX], &[JOINED])];
+    for commits in [
+        fixed_between.as_slice(),
+        fixed_in_the_join.as_slice(),
+        fixed_after.as_slice(),
+    ] {
+        assert_eq!(
+            choose(&row(JOINED, &[], commits)),
+            Choice::Faulty(vec![sources.clone()])
+        );
+    }
+}
+
+#[test]
+fn a_fault_that_only_one_source_proves_is_not_reported() {
+    let sources = Choice::Faulty(vec![Fault::SourceNotKnown(texts(&[FIRST, SECOND]))]);
+    let join: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[JOINED]);
+    let one_at_base = row(
+        JOINED,
+        &[FIRST],
+        &[(&[SECOND, FIX], &[FIRST, SECOND]), join],
+    );
+    let two_starts = row(
+        JOINED,
+        &[],
+        &[
+            (&[FIRST, FIX], &[FIRST]),
+            (&[SECOND], &[FIRST, SECOND]),
+            join,
+        ],
+    );
+    let made_again = row(
+        JOINED,
+        &[FIRST, SECOND],
+        &[
+            (&[FIRST, FIX], &[SECOND]),
+            (&[FIRST], &[FIRST, SECOND]),
+            join,
+        ],
+    );
+    let mut other_parent_below = row(
+        JOINED,
+        &[FIRST, SECOND],
+        &[(&[FIX], &[FIRST, SECOND]), join],
+    );
+    assert_eq!(choose(&one_at_base), sources);
+    assert_eq!(choose(&two_starts), sources);
+    assert_eq!(choose(&made_again), sources);
+    other_parent_below.commits[0].parents = texts(&["elsewhere"]);
+    assert_eq!(
+        choose(&other_parent_below),
+        Choice::Faulty(vec![
+            Fault::OtherParent(vec![id(1)]),
+            Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn a_test_starts_at_a_commit_with_no_parent() {
+    let mut alone = row(FIRST, &[], &[(&[FIRST, FIX], &[FIRST])]);
+    alone.commits[0].parents.clear();
+    assert_eq!(
+        choose(&alone),
+        Choice::Faulty(vec![
+            Fault::NoFixAfterStart,
+            Fault::NotOneParent(vec![id(1)]),
+        ])
+    );
+    let mut fixed = row(FIRST, &[], &[(&[FIRST, FIX], &[FIRST]), (&[FIX], &[FIRST])]);
+    fixed.commits[0].parents.clear();
+    assert_eq!(
+        choose(&fixed),
+        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
+    );
+}
+
+#[test]
+fn another_parent_or_a_second_parent_proves_nothing_more() {
+    let commits: &[(&[&str], &[&str])] = &[(&[FIRST, FIX], &[FIRST])];
+    let mut merged = row(FIRST, &[], commits);
+    merged.commits[0].parents.push("side".into());
+    assert_eq!(
+        choose(&merged),
+        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
+    );
+    let mut elsewhere = row(FIRST, &[], commits);
+    elsewhere.commits[0].parents = texts(&["side"]);
+    assert_eq!(
+        choose(&elsewhere),
+        Choice::Faulty(vec![Fault::OtherParent(vec![id(1)])])
+    );
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Act {
     Nothing,
@@ -211,9 +336,11 @@ enum Act {
     Remove,
     AddOther,
     Join,
+    MoveAndFix,
+    AddTwo,
 }
 
-const ACTS: [Act; 8] = [
+const ACTS: [Act; 10] = [
     Act::Nothing,
     Act::Add,
     Act::Fix,
@@ -222,175 +349,265 @@ const ACTS: [Act; 8] = [
     Act::Remove,
     Act::AddOther,
     Act::Join,
+    Act::MoveAndFix,
+    Act::AddTwo,
 ];
 
-#[derive(Debug, Clone, Copy)]
-enum Plant {
-    None,
-    NoFixPath,
-    TwoParents(usize),
-    NoParent(usize),
-    OtherParent(usize),
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Link {
+    SecondParent,
+    NoParent,
+    OtherParent,
+    TwoOtherParents,
 }
 
-/// What the builder of a history did to the one test that the row names.
+const LINKS: [Link; 4] = [
+    Link::SecondParent,
+    Link::NoParent,
+    Link::OtherParent,
+    Link::TwoOtherParents,
+];
+
+#[derive(Debug, Clone, Default)]
+struct Plant {
+    no_fix_path: bool,
+    links: Vec<(usize, Link)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Old {
+    NoRow,
+    SameRow,
+}
+
+/// What the builder of a history did to one test.
 #[derive(Clone)]
 struct Life {
     made: usize,
-    joined: Option<(usize, Vec<String>)>,
+    joined_from: Vec<Life>,
     file_at: BTreeMap<usize, String>,
 }
 
 struct Story {
     row: Row,
     life: Option<Life>,
-    fixed: Vec<usize>,
+    fixed: Vec<(usize, &'static str)>,
+}
+
+enum Fate<'a> {
+    AtBase,
+    Made(usize),
+    Joined(&'a [Life]),
+    NotKnown,
+}
+
+fn born(at: usize, file: &str) -> Life {
+    Life {
+        made: at,
+        joined_from: Vec::new(),
+        file_at: BTreeMap::from([(at, file.into())]),
+    }
 }
 
 /// `None` when an act has nothing to act on, so the history cannot exist.
-fn story(acts: &[Act], held: bool, at_base: bool) -> Option<Story> {
-    let mut life = held.then(|| Life {
-        made: 0,
-        joined: None,
-        file_at: BTreeMap::from([(0, FIRST.into())]),
-    });
+fn story(acts: &[Act], held: &[&str], paths: &[&'static str]) -> Option<Story> {
+    let mut life = held.contains(&FIRST).then(|| born(0, FIRST));
+    let mut others = Vec::new();
+    if held.contains(&OTHER) {
+        others.push(born(0, OTHER));
+    }
     let mut file = FIRST.to_string();
-    let mut others: Vec<String> = Vec::new();
+    let mut told = row(FIRST, held, &[]);
+    told.fixes = set(paths);
+    let mut before = told.base.holders.clone();
     let mut fixed = Vec::new();
-    let mut commits = Vec::new();
     for (at, act) in (1..).zip(acts) {
-        let mut changes = BTreeSet::new();
         match act {
-            Act::Nothing => {
-                changes.insert("README.md".to_string());
-            }
-            Act::Fix => {}
-            Act::Add | Act::AddAndFix => {
+            Act::Nothing | Act::Fix => {}
+            Act::Add | Act::AddAndFix | Act::AddTwo => {
                 if life.is_some() {
                     return None;
                 }
                 file = FIRST.into();
-                life = Some(Life {
-                    made: at,
-                    joined: None,
-                    file_at: BTreeMap::new(),
-                });
+                life = Some(born(at, FIRST));
             }
-            Act::Move => {
+            Act::Move | Act::MoveAndFix => {
                 life.as_ref()?;
-                changes.insert(file.clone());
                 file = if file == FIRST { SECOND } else { FIRST }.into();
             }
             Act::Remove => {
                 life.take()?;
-                changes.insert(file.clone());
             }
-            Act::AddOther => {
-                others.push(format!("tests/other-{at}.rs"));
-                changes.extend(others.last().cloned());
-            }
+            Act::AddOther => {}
             Act::Join => {
-                let life = life.as_mut()?;
+                let mut sources = vec![life.take()?];
                 if others.is_empty() {
                     return None;
                 }
-                let mut sources = vec![file];
                 sources.append(&mut others);
-                sources.sort();
-                changes.extend(sources.iter().cloned());
                 file = format!("tests/joined-{at}.rs");
-                life.joined = Some((at, sources));
+                life = Some(Life {
+                    joined_from: sources,
+                    ..born(at, &file)
+                });
             }
         }
-        if matches!(act, Act::Fix | Act::AddAndFix) {
-            fixed.push(at);
-            changes.insert(FIX.into());
+        if matches!(act, Act::AddOther | Act::AddTwo) {
+            others.push(born(at, &format!("tests/other-{at}.rs")));
         }
-        let mut holders: BTreeSet<String> = others.iter().cloned().collect();
+        let mut changes = set(&["README.md"]);
+        if matches!(act, Act::Fix | Act::AddAndFix | Act::MoveAndFix) {
+            let path = paths[at % paths.len()];
+            fixed.push((at, path));
+            changes = set(&[path]);
+        }
+        let mut holders = BTreeSet::new();
+        for other in &mut others {
+            let file = other.file_at[&(at - 1).max(other.made)].clone();
+            holders.insert(file.clone());
+            other.file_at.insert(at, file);
+        }
         if let Some(life) = &mut life {
             life.file_at.insert(at, file.clone());
             holders.insert(file.clone());
-            if !matches!(act, Act::Nothing | Act::Fix | Act::AddOther) {
-                changes.insert(file.clone());
-            }
         }
-        commits.push(Commit {
+        changes.extend(before.symmetric_difference(&holders).cloned());
+        before = holders.clone();
+        told.commits.push(Commit {
             id: id(at),
             parents: vec![id(at - 1)],
             changes,
             holders,
         });
     }
-    let mut row = row(&file, if held { &[FIRST] } else { &[] }, &[]);
-    row.base_row = if at_base { base_row(FIRST) } else { None };
-    row.commits = commits;
-    Some(Story { row, life, fixed })
+    told.test.file = file;
+    Some(Story {
+        row: told,
+        life,
+        fixed,
+    })
 }
 
-fn plant(row: &mut Row, plant: Plant) {
-    match plant {
-        Plant::None => {}
-        Plant::NoFixPath => {
-            row.fixes.clear();
-            if let Some(row) = &mut row.base_row {
-                row.fixes.clear();
-            }
-        }
-        Plant::TwoParents(at) => row.commits[at - 1].parents.push("side".into()),
-        Plant::NoParent(at) => row.commits[at - 1].parents.clear(),
-        Plant::OtherParent(at) => row.commits[at - 1].parents = vec!["side".into()],
+fn planted(row: &Row, plant: &Plant, old: Old) -> Row {
+    let mut row = row.clone();
+    if plant.no_fix_path {
+        row.fixes.clear();
+    }
+    for (at, link) in &plant.links {
+        row.commits[at - 1].parents = match link {
+            Link::SecondParent => vec![id(at - 1), "side".into()],
+            Link::NoParent => Vec::new(),
+            Link::OtherParent => texts(&["side"]),
+            Link::TwoOtherParents => texts(&["side", "elsewhere"]),
+        };
+    }
+    row.base_row = match old {
+        Old::NoRow => None,
+        Old::SameRow => Some(BaseRow {
+            test: Test {
+                file: FIRST.into(),
+                name: NAME.into(),
+            },
+            fixes: row.fixes.clone(),
+        }),
+    };
+    row
+}
+
+/// A test that is in a commit with no parent was made there; any other bad link hides its past.
+fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
+    let bad = plant
+        .links
+        .iter()
+        .filter(|(at, _)| *at <= newest)
+        .max_by_key(|(at, _)| *at);
+    match bad {
+        Some((at, Link::NoParent)) if *at >= life.made => Fate::Made(*at),
+        Some((at, _)) if *at >= life.made => Fate::NotKnown,
+        _ if !life.joined_from.is_empty() => Fate::Joined(&life.joined_from),
+        _ if life.made == 0 => Fate::AtBase,
+        _ => Fate::Made(life.made),
     }
 }
 
-fn expected(story: &Story, plant: Plant) -> Choice {
-    let fixed: &[usize] = match plant {
-        Plant::NoFixPath => &[],
-        _ => &story.fixed,
-    };
-    let broken = match plant {
-        Plant::TwoParents(at) | Plant::NoParent(at) | Plant::OtherParent(at) => at,
-        Plant::None | Plant::NoFixPath => 0,
-    };
+fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
+    let fixed: &[(usize, &str)] = if plant.no_fix_path { &[] } else { &story.fixed };
+    let fix_after = |made: usize| fixed.iter().map(|(at, _)| *at).find(|at| *at > made);
     let mut faults = Vec::new();
-    if fixed.is_empty() && !matches!(plant, Plant::NoFixPath) {
-        faults.push(Fault::FixNeverChanged(texts(&[FIX])));
-    }
     let mut answer = None;
-    match &story.life {
+    let last = story.row.commits.len();
+    match story
+        .life
+        .as_ref()
+        .map(|life| (life, fate(life, plant, last)))
+    {
         None => faults.push(Fault::TestNotInHead),
-        Some(life) => {
-            let event = life.joined.as_ref().map_or(life.made, |(at, _)| *at);
-            let reached = broken == 0 || broken < event;
-            match &life.joined {
-                _ if !reached => {}
-                Some((_, sources)) => faults.push(Fault::SourceNotKnown(sources.clone())),
-                None if life.made == 0 && story.row.base_row.is_some() => {
-                    answer = Some(Choice::Settled);
-                }
-                None if life.made == 0 => faults.push(Fault::TestNotNew),
-                None => match fixed.iter().find(|at| **at > life.made) {
-                    Some(at) => answer = Some(replay(at - 1, &life.file_at[&(at - 1)])),
-                    None => faults.push(Fault::NoFixAfterStart),
-                },
+        Some((_, Fate::NotKnown)) => {}
+        Some((_, Fate::AtBase)) if old == Old::SameRow => answer = Some(Choice::Settled),
+        Some((_, Fate::AtBase)) => faults.push(Fault::TestNotNew),
+        Some((life, Fate::Made(made))) => match fix_after(made) {
+            Some(at) => answer = Some(replay(at - 1, &life.file_at[&(at - 1)])),
+            None => faults.push(Fault::NoFixAfterStart),
+        },
+        Some((life, Fate::Joined(sources))) => {
+            let parent = life.made - 1;
+            let mut files: Vec<String> = sources
+                .iter()
+                .map(|source| source.file_at[&parent].clone())
+                .collect();
+            files.sort();
+            let base = &story.row.base.holders;
+            let fates: Vec<Fate> = sources.iter().map(|s| fate(s, plant, parent)).collect();
+            if files.iter().all(|file| base.contains(file))
+                && fates.iter().all(|fate| matches!(fate, Fate::AtBase))
+            {
+                faults.push(Fault::TestNotNew);
             }
+            if let [Fate::Made(made), rest @ ..] = fates.as_slice()
+                && rest
+                    .iter()
+                    .all(|fate| matches!(fate, Fate::Made(at) if at == made))
+                && !files.iter().any(|file| base.contains(file))
+                && fix_after(*made).is_none()
+            {
+                faults.push(Fault::NoFixAfterStart);
+            }
+            faults.push(Fault::SourceNotKnown(files));
         }
     }
-    match plant {
-        Plant::None => {}
-        Plant::NoFixPath => faults.push(Fault::NoFixPath),
-        Plant::TwoParents(at) | Plant::NoParent(at) => {
-            faults.push(Fault::NotOneParent(vec![id(at)]));
-        }
-        Plant::OtherParent(at) => faults.push(Fault::OtherParent(vec![id(at)])),
+    if plant.no_fix_path {
+        faults.push(Fault::NoFixPath);
     }
-    let blocks = |fault: &Fault| !matches!(fault, Fault::FixNeverChanged(_));
+    let linked = |other: bool| -> Vec<String> {
+        (1..=last)
+            .filter(|at| {
+                plant
+                    .links
+                    .iter()
+                    .any(|(bad, link)| bad == at && (*link == Link::OtherParent) == other)
+            })
+            .map(id)
+            .collect()
+    };
+    let (not_one, other) = (linked(false), linked(true));
+    if !not_one.is_empty() {
+        faults.push(Fault::NotOneParent(not_one));
+    }
+    if !other.is_empty() {
+        faults.push(Fault::OtherParent(other));
+    }
+    if faults.is_empty() && answer == Some(Choice::Settled) {
+        return Choice::Settled;
+    }
+    let mut never = story.row.fixes.clone();
+    never.retain(|path| !plant.no_fix_path && !fixed.iter().any(|(_, fix)| fix == path));
+    if !never.is_empty() {
+        faults.push(Fault::FixNeverChanged(never.into_iter().collect()));
+    }
+    faults.sort();
     match answer {
-        Some(Choice::Settled) if !faults.iter().any(blocks) => Choice::Settled,
         Some(answer) if faults.is_empty() => answer,
-        _ => {
-            faults.sort();
-            Choice::Faulty(faults)
-        }
+        _ => Choice::Faulty(faults),
     }
 }
 
@@ -407,16 +624,28 @@ fn histories(longest: usize) -> Vec<Vec<Act>> {
     all
 }
 
+/// One planted fault up to three commits, and each pair of bad links up to two commits.
 fn plants(commits: usize) -> Vec<Plant> {
-    let mut plants = vec![Plant::None];
-    if commits <= 3 {
-        plants.push(Plant::NoFixPath);
-        for at in 1..=commits {
-            plants.extend([
-                Plant::TwoParents(at),
-                Plant::NoParent(at),
-                Plant::OtherParent(at),
-            ]);
+    let mut plants = vec![Plant::default()];
+    if commits > 3 {
+        return plants;
+    }
+    plants.push(Plant {
+        no_fix_path: true,
+        links: Vec::new(),
+    });
+    for at in 1..=commits {
+        plants.extend(LINKS.map(|link| Plant {
+            no_fix_path: false,
+            links: vec![(at, link)],
+        }));
+    }
+    if commits == 2 {
+        for first in LINKS {
+            plants.extend(LINKS.map(|second| Plant {
+                no_fix_path: false,
+                links: vec![(1, first), (2, second)],
+            }));
         }
     }
     plants
@@ -447,29 +676,25 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
     for acts in histories(4) {
-        for (held, at_base) in [(false, false), (false, true), (true, false), (true, true)] {
-            let Some(mut told) = story(&acts, held, at_base) else {
-                continue;
-            };
-            let parents: Vec<_> = told.row.commits.iter().map(|c| c.parents.clone()).collect();
-            for planted in plants(acts.len()) {
-                let (fixes, before) = (told.row.fixes.clone(), told.row.base_row.clone());
-                plant(&mut told.row, planted);
-                let want = expected(&told, planted);
-                let got = choose(&told.row);
-                size += 1;
-                for word in words(&want) {
-                    *counts.entry(word).or_default() += 1;
-                }
-                if got != want {
-                    wrong.push(format!(
-                        "{acts:?} held={held} at_base={at_base} {planted:?}: got {got:?}, want {want:?}"
-                    ));
-                }
-                told.row.fixes = fixes;
-                told.row.base_row = before;
-                for (commit, parents) in told.row.commits.iter_mut().zip(&parents) {
-                    commit.parents = parents.clone();
+        for held in [&[][..], &[FIRST], &[OTHER], &[FIRST, OTHER]] {
+            for paths in [&[FIX][..], &[EARLY, FIX]] {
+                let Some(told) = story(&acts, held, paths) else {
+                    continue;
+                };
+                for plant in plants(acts.len()) {
+                    for old in [Old::NoRow, Old::SameRow] {
+                        let want = expected(&told, &plant, old);
+                        let got = choose(&planted(&told.row, &plant, old));
+                        size += 1;
+                        for word in words(&want) {
+                            *counts.entry(word).or_default() += 1;
+                        }
+                        if got != want {
+                            wrong.push(format!(
+                                "{acts:?} held={held:?} {paths:?} {plant:?} {old:?}: got {got:?}, want {want:?}"
+                            ));
+                        }
+                    }
                 }
             }
         }
