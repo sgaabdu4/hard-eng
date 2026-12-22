@@ -1303,6 +1303,22 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Gap(None, "pulls[].head.sha"),
         },
         FactRow {
+            fact: "the requests of the pushed commit fill a whole page",
+            edit: |w, _| {
+                let first = w.pulls[0].clone();
+                let mut page = vec![first.clone()];
+                for number in 1..100_u64 {
+                    let mut other = first.clone();
+                    other["number"] = json!(number + 3);
+                    other["head"]["sha"] = json!(format!("{number:040x}"));
+                    page.push(other);
+                }
+                w.pulls = Value::Array(page);
+                Ok(())
+            },
+            then: Then::Gap(None, PULLS_UNREAD),
+        },
+        FactRow {
             fact: "the request targets the release branch",
             edit: |w, _| {
                 w.pulls[0]["base"]["ref"] = json!(RELEASE_BRANCH);
@@ -1606,7 +1622,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.len(), 18);
     assert_eq!(
         covered,
         vec![
