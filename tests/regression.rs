@@ -557,7 +557,7 @@ fn only_a_start_on_the_branch_owes_a_change_of_the_fix_path() {
     let made: (&[&str], &[&str]) = (&[FIRST], &[FIRST]);
     assert_eq!(
         choose(&row(FIRST, &[], &[made])),
-        Choice::Faulty(vec![never, Fault::NoFixAfterStart])
+        Choice::Faulty(vec![never.clone(), Fault::NoFixAfterStart])
     );
     assert_eq!(
         choose(&row(FIRST, &[FIRST], &[made])),
@@ -568,6 +568,7 @@ fn only_a_start_on_the_branch_owes_a_change_of_the_fix_path() {
     assert_eq!(
         choose(&cut_off),
         Choice::Faulty(vec![
+            never,
             Fault::NoFixAfterStart,
             Fault::NotOneParent(vec![id(1)]),
         ])
@@ -1274,7 +1275,6 @@ struct Story {
 enum Fate<'a> {
     AtBase,
     Made(usize),
-    CutOff(usize),
     Joined(&'a [Life]),
     NotKnown,
 }
@@ -1406,7 +1406,7 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
         .filter(|(at, _)| *at <= newest)
         .max_by_key(|(at, _)| *at);
     match bad {
-        Some((at, Link::NoParent)) if *at >= life.made => Fate::CutOff(*at),
+        Some((at, Link::NoParent)) if *at >= life.made => Fate::Made(*at),
         Some((at, _)) if *at >= life.made => Fate::NotKnown,
         _ if !life.joined_from.is_empty() => Fate::Joined(&life.joined_from),
         _ if life.made == 0 => Fate::AtBase,
@@ -1438,9 +1438,6 @@ fn expected(story: &Story, plant: &Plant, old: Old, row: &Facts) -> Choice {
         Some((_, Fate::AtBase)) if old == Old::SameRow => answer = Some(Choice::Settled),
         Some((_, Fate::AtBase)) => {
             faults.insert(Fault::TestNotNew);
-        }
-        Some((_, Fate::CutOff(at))) => {
-            faults.extend(fix_after(at).is_none().then_some(Fault::NoFixAfterStart));
         }
         Some((_, Fate::Made(made))) if fix_after(made).is_none() => {
             faults.insert(Fault::NoFixAfterStart);
@@ -1579,7 +1576,6 @@ fn words(choice: &Choice) -> Vec<&'static str> {
 enum Origin {
     Base,
     Commit(usize),
-    NoParent(usize),
     Hidden,
 }
 
@@ -1630,7 +1626,7 @@ fn readings(row: &Facts) -> Vec<Reading<'_>> {
             }
         } else {
             let origin = if commit.parents.is_empty() {
-                Origin::NoParent(at)
+                Origin::Commit(at)
             } else {
                 Origin::Hidden
             };
@@ -1711,7 +1707,7 @@ fn proved_by(row: &Facts, reading: &Reading) -> BTreeSet<Fault> {
                 faults.insert(Fault::TestNotNew);
             }
         }
-        Origin::Commit(at) | Origin::NoParent(at) => {
+        Origin::Commit(at) => {
             if fix_after(row, at).is_none() {
                 faults.insert(Fault::NoFixAfterStart);
             }
