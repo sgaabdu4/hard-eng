@@ -1591,6 +1591,16 @@ fn faults_of_each_text_field(text: &str) -> Vec<(&'static str, Vec<Fault>)> {
 fn check_each_text_field(text: &str, reasons: &[Reason]) -> usize {
     let found = faults_of_each_text_field(text);
     for (field, faults) in &found {
+        let named = match *field {
+            "proof.test" => Some((Reason::NotTestName, ["a", "Z", "0", "-9-"].as_slice())),
+            _ => None,
+        };
+        let reasons = match named {
+            Some(_) if text.is_empty() => vec![Reason::Empty],
+            Some((_, good)) if good.contains(&text) => vec![],
+            Some((reason, _)) => vec![reason],
+            None => reasons.to_vec(),
+        };
         let expected: Vec<Fault> = reasons
             .iter()
             .map(|why| fault(field, why.clone()))
@@ -2205,4 +2215,93 @@ fn a_text_that_equals_the_id_of_another_row_is_not_shared() {
     change(&mut told.outer, "text", &quoted("first"));
     let shape = file(vec![row("test", "first"), told, row("rule", "first claim")]);
     assert_eq!(read(&shape, Moment::Verify).verdict, Verdict::Ready);
+}
+
+fn check_name_field(name: &str, bad: &[&str], good: &[&str], reason: &Reason) {
+    for kind in KINDS.iter().filter(|kind| name == "id" || **kind != "rule") {
+        let set = |text: &str| {
+            let mut shape = row(kind, "row");
+            match name.strip_prefix("proof.") {
+                Some(name) => change(&mut shape.proof, name, &quoted(text)),
+                None => change(&mut shape.outer, name, &quoted(text)),
+            }
+            shape
+        };
+        for text in bad {
+            let refused = both_moments(&[fault(name, reason.clone())]);
+            assert_eq!(beside_a_good_row(set(text)), refused, "{kind} {text:?}");
+        }
+        for text in good {
+            let (result, verdict) = only_row(set(text), Moment::Verify);
+            assert_eq!(verdict, Verdict::Ready, "{kind} {text:?} {result:?}");
+        }
+    }
+}
+
+/// Each character that passes in a field, alone, at the start, at the end and in the middle.
+fn passed_in_a_field(at: &str, reason: &Reason, row_of: fn(&str) -> String) -> [String; 4] {
+    let every: Vec<char> = ('\0'..=char::MAX).collect();
+    let place = Place::Field(field(at));
+    let passed_in = |before: &str, after: &str| {
+        let mut passed = String::new();
+        for chunk in every.chunks(4096) {
+            let rows = chunk
+                .iter()
+                .map(|c| row_of(&quoted(&format!("{before}{c}{after}"))));
+            let text = format!(r#"{{"criteria":[{}]}}"#, rows.collect::<Vec<_>>().join(","));
+            let reading = criteria::judge(&text, Moment::Verify, &facts());
+            assert_eq!(reading.rows().len(), chunk.len());
+            for (c, result) in chunk.iter().zip(reading.rows()) {
+                let criteria::RowResult::Faulty { faults, .. } = result else {
+                    unreachable!("the row has no text")
+                };
+                let mut here = faults.iter().filter(|fault| fault.place == place);
+                match (here.next(), here.next()) {
+                    (None, _) => passed.push(*c),
+                    (Some(only), None) => assert_eq!(only.reason, *reason, "{c:?}"),
+                    more => unreachable!("{c:?} {more:?}"),
+                }
+            }
+        }
+        passed
+    };
+    std::thread::scope(|scope| {
+        [["", ""], ["", "b"], ["a", ""], ["a", "b"]]
+            .map(|[before, after]| scope.spawn(move || passed_in(before, after)))
+            .map(|run| run.join().unwrap_or_default())
+    })
+}
+
+#[test]
+fn a_test_name_outside_its_form_is_refused_in_a_row() {
+    let longest = "a".repeat(512);
+    let too_long = "a".repeat(513);
+    let bad = [
+        "\tb",
+        "\u{e9} holds",
+        "a\u{200b}",
+        "a\nb",
+        " a",
+        "a ",
+        "...",
+        too_long.as_str(),
+    ];
+    let good = ["a", "a > b: \"c\"?", "-9-", longest.as_str()];
+    check_name_field("proof.test", &bad, &good, &Reason::NotTestName);
+}
+
+#[test]
+fn every_character_passes_or_is_refused_in_a_test_name_by_printable_ascii() {
+    let words: String = PATH_CHARACTERS
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let row_of = |text: &str| format!(r#"{{"proof":{{"kind":"test","test":{text}}}}}"#);
+    let passed = passed_in_a_field("proof.test", &Reason::NotTestName, row_of);
+    let sorted = |text: String| text.chars().collect::<BTreeSet<_>>();
+    let [alone, first, last, middle] = passed.map(sorted);
+    assert_eq!(alone, sorted(words));
+    assert_eq!(first, ('!'..='~').collect());
+    assert_eq!(last, first);
+    assert_eq!(middle, (' '..='~').collect());
 }
