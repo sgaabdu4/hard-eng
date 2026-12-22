@@ -248,17 +248,10 @@ class Ticked:
 
 
 def _differing(branch: Branch, files: frozenset[str]) -> frozenset[str]:
+    span = f"{branch.point}...HEAD"
+    specs = [f":(literal){name}" for name in sorted(files)]
     done = subprocess.run(
-        [
-            "git",
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            f"{branch.point}...HEAD",
-            "--",
-            *(f":(literal){name}" for name in sorted(files)),
-        ],
+        ["git", "diff", "--name-only", "--no-renames", "-z", span, "--", *specs],
         cwd=branch.root,
         capture_output=True,
         text=True,
