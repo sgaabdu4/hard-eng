@@ -8,7 +8,7 @@ import shipping
 import ui_proof
 from conftest import commit, git
 from test_local_ui_proof import clear_ci, flutter_app_root
-from test_look_rename_cases import held_first
+from test_look_rename_cases import carry_chain_repo, held_first
 from test_shipping import FakeGitHub, Fixture
 from test_ui_quality import (
     GUIDELINE_TEST,
@@ -348,35 +348,6 @@ def test_flutter_web_classification_reads_judged_commit_and_fails_closed(
     assert ui_proof.is_native(["Resources/example.svg"], sparse)
 
 
-def _carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
-    import json
-
-    from conftest import init
-
-    repo = tmp_path / "carry-chain"
-    init(repo)
-    (repo / "app/web/icons").mkdir(parents=True)
-    (repo / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
-    )
-    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
-    commit(repo, "web head")
-    old_web = git(repo, "rev-parse", "HEAD").strip()
-
-    (repo / "hard-eng.gates.json").write_text(
-        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
-    )
-    commit(repo, "middle native head")
-    middle = git(repo, "rev-parse", "HEAD").strip()
-
-    (repo / "notes.txt").write_text("docs\n")
-    commit(repo, "latest native head")
-    head = git(repo, "rev-parse", "HEAD").strip()
-    look_dir = repo / ".git/hard-eng/look"
-    look_dir.mkdir(parents=True)
-    return repo, old_web, middle, head, look_dir
-
-
 def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     tmp_path: Path,
 ) -> None:
@@ -385,7 +356,7 @@ def test_backing_record_is_web_follows_multi_hop_carry_only_for_attached_images(
     import look_passes
     import native_ui
 
-    repo, old_web, middle, head, look_dir = _carry_chain_repo(tmp_path)
+    repo, old_web, middle, head, look_dir = carry_chain_repo(tmp_path)
     shot1, shot2 = tmp_path / "shot1.png", tmp_path / "shot2.png"
     base_old: dict[str, object] = {
         "head": old_web,
@@ -458,7 +429,7 @@ def test_backing_record_is_web_resolves_legacy_carried_from_chains(
     import look_passes
     import native_ui
 
-    repo, old_web, middle, _, look_dir = _carry_chain_repo(tmp_path)
+    repo, old_web, middle, _, look_dir = carry_chain_repo(tmp_path)
     shot1 = tmp_path / "shot1.png"
     visible = ["app/web/icons/brand.svg"]
 

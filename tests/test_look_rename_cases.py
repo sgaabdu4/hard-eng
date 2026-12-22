@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from conftest import git
+from conftest import commit, git, init
 from look import record_path
 from look_answer import fail_parts
 from look_passes import combined
@@ -96,6 +96,32 @@ def test_fix_rename_change(tmp_path: Path, project: Path, renamed: bool) -> None
     record = run_look(project, "codex", [image])
     assert (record["outcome"], rechecks(log)) == ("clean", [])
     assert listed(record, "not_counted")[0]["reason"] == "new in a closing read"
+
+
+def carry_chain_repo(tmp_path: Path) -> tuple[Path, str, str, str, Path]:
+    """A repository with a web head, a native head and a later head, and its folder of look records."""
+    repo = tmp_path / "carry-chain"
+    init(repo)
+    (repo / "app/web/icons").mkdir(parents=True)
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": "app", "language": "dart", "checks": []}]})
+    )
+    (repo / "app/web/icons/brand.svg").write_text("<svg></svg>\n")
+    commit(repo, "web head")
+    old_web = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": [{"path": ".", "language": "dart", "checks": []}]})
+    )
+    commit(repo, "middle native head")
+    middle = git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "notes.txt").write_text("docs\n")
+    commit(repo, "latest native head")
+    head = git(repo, "rev-parse", "HEAD").strip()
+    look_dir = repo / ".git/hard-eng/look"
+    look_dir.mkdir(parents=True)
+    return repo, old_web, middle, head, look_dir
 
 
 def held_first(
