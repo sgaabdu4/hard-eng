@@ -1890,10 +1890,19 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_po
             "continue-on-error": true,
             "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
             "steps": [
-                {"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": false}},
-                {"name": "Install the pinned toolchain", "run": "rustup toolchain install"},
+                {
+                    "uses": CHECKOUT,
+                    "timeout-minutes": 1,
+                    "with": {"fetch-depth": 0, "persist-credentials": false}
+                },
+                {
+                    "name": "Install the pinned toolchain",
+                    "timeout-minutes": 2,
+                    "run": "rustup toolchain install"
+                },
                 {
                     "name": "Print the stage list",
+                    "timeout-minutes": 5,
                     "env": {
                         "BEFORE": "${{ github.event.before }}",
                         "GITHUB_TOKEN": "${{ github.token }}"
@@ -1903,6 +1912,7 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_po
                 {
                     "uses": UPLOAD,
                     "if": "${{ !cancelled() }}",
+                    "timeout-minutes": 1,
                     "with": {
                         "name": "stage-replies-${{ github.run_attempt }}",
                         "path": "${{ runner.temp }}/stage-replies/",
@@ -1912,6 +1922,28 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_po
                 }
             ]
         })
+    );
+    Ok(())
+}
+
+#[test]
+fn each_stage_step_has_its_own_time_limit_and_the_step_limits_sum_strictly_under_the_job_limit()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let job = &file["jobs"]["stage"];
+    let limits: Vec<Option<u64>> = job["steps"]
+        .as_array()
+        .ok_or("no stage steps")?
+        .iter()
+        .map(|step| step["timeout-minutes"].as_u64())
+        .collect();
+    assert_eq!(limits, vec![Some(1), Some(2), Some(5), Some(1)]);
+    let sum: u64 = limits.iter().flatten().sum();
+    let job_limit = job["timeout-minutes"].as_u64().ok_or("no job limit")?;
+    assert_eq!(job_limit, 10);
+    assert!(
+        sum < job_limit,
+        "the step limits sum to {sum}, which is not strictly under the job limit {job_limit}"
     );
     Ok(())
 }
