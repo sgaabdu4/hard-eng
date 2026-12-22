@@ -1,0 +1,129 @@
+# Backlog batch 48: action pins move and the daily pin check reads them (#1708)
+
+Status: Ready
+
+## Outcome + scope
+
+Three pins of Hard Eng move to their newest release, and the daily `tool-pins` check reports each action pin of Hard Eng itself that trails its newest release, with the age rule and the dated holds of the tools. Non-goals: a finding for the workflow files of an installed project, a move of an action pin by the bump job, a cache or a job order change in a workflow, a commit in a skill repository, the rebuild branch.
+Journeys: N/A — no person uses a screen or a message here; a daily job reads pins and prints lines.
+
+## Sources + coverage
+
+Sources: issue #1708 (`issue-1708.md`), read in full; the coordinator's builder brief of 22 Dec 2026 for this batch (`builder-brief.md`), read in full
+Reviewer: One second reader read only the two sources and a copy of this plan. It gave three lists. Lacking: the proof by importers, the rule for existing expectations, a closed table for the join, the list of places where a pin moved, the yes or no answers and the issue words of the report, and three smaller rules. Wrong or loose: the row of the Windows installer workflow quoted words that put nothing off and conflicted with the row of the pin moves, and the rows for the release reader, the closed list, the same words and the join did not match their acceptance lines. No source: the width of the join rule, the bump job, the skill repositories, one pin for many lines, the failed lookup and the action with no releases. Each one is repaired below.
+Deliverables: None
+
+- #1708, suggestion 1, "Move the three pins.": In scope — the three pins are at their new version in each place that holds them
+- #1708, suggestion 2, "Let the daily check read each action pin of Hard Eng's own workflow files, of `.hooks/shards.py` and of the shipped workflow templates, with the same age rule and the same dated holds as the tools.": In scope — an action pin gets the result of the closed table
+- #1708, suggestion 3, "after a comparison on installed projects: a freshness finding for the action pins of a project's own workflow files.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "a finding for the workflow files of an installed project (it needs a comparison on installed projects first)"
+- #1708, "Also seen: the scheduled `tool-pins` run failed on 2026-12-21 and 2026-12-22, because `mise` is pinned one release behind": In scope — the three pins are at their new version in each place that holds them
+- #1708, "Reported from an audit of project runs, not reproduced here: workflow files of installed projects hold action pins that are more than one major version behind.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "a finding for the workflow files of an installed project (it needs a comparison on installed projects first)"
+- Brief, part 1, `actions/upload-artifact` v7.0.2, `actions/download-artifact` v8.0.2 and `mise` 2026.12.14, "If a hash or a second place belongs to the pin, move each one.": In scope — the three pins are at their new version in each place that holds them
+- Brief, part 1, "by the repository's own command for a pin move if one exists": In scope — the `mise` pin moves through `move_pins`
+- Brief, part 1, "Each generated copy must stay equal to its source by the repository's own sync test.": In scope — each generated copy stays equal to its source
+- Brief, part 1, "Find every other place with `command grep -rn` for the old commit and the old version, also under `.agents/` and in the templates.": In scope — a search finds no old pin in a file that this repository tracks
+- Brief, part 1, the Windows installer workflow of the Flutter skill, found by that search: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "If a rule of this brief cannot be done as written, stop that part and report it." The file belongs to another repository, a submodule here. A move needs a commit and a push there, and its own tests hold the old pins. The report names it at the top and asks for a ruling
+- Brief, part 2, "One closed list of the files that hold action pins of Hard Eng itself: its workflow files, `.github/hard-eng.yml`, the workflow text that `.hooks/shards.py` writes, and the shipped workflow templates.": In scope — one closed list names each file of Hard Eng that holds an action pin
+- Brief, part 2, "Read `WORKFLOW_PINS` in `.hooks/tool_pins.py` first: if it is the owner of this list already, extend it; do not make a second owner.": In scope — `WORKFLOW_PINS` holds no file, so the list is its own name beside it
+- Brief, part 2, "A pin behind it is a finding of the daily check, with the same words and the same dated hold table as a tool.": In scope — the finding and the hold line have the words of a tool, from the same hold table
+- Brief, part 2, "The newest release comes through the reader that the check uses for a GitHub tool today (`github_newest` and its `fetch`). No new way to call the host. No new dependency.": In scope — `github_newest` and its `fetch` give the newest release of an action
+- Brief, part 2, "The check also fails when the comment version and the commit do not belong together, only if the reader already has both facts with no added call. If it needs an added call for each pin, leave this out and say so.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "If it needs an added call for each pin, leave this out and say so." The release list names a tag and no commit of that tag, so it needs an added call; the report says so
+- Brief, part 2, the eight rows of the table test; ends, "Take the expected values of a test table from the rule, never from the code's own output.": In scope — an action pin gets the result of the closed table
+- Brief, part 2, "Cost: this runs only in the daily job and in `tool-pins` by hand. No hook, no check of a project and no session start may run it. Prove that with the importers of the changed functions.": In scope — only the `tool-pins` command in Hard Eng itself reads action pins
+- Brief, part 2, "a cache or a job order change in any workflow, the rebuild branch": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 21 Dec 2026, brief: "Not in this batch"
+- Brief, notes, "No network call in a test.": In scope — an action pin gets the result of the closed table
+- Brief, notes, "every place where a pin moved, and the output of the daily check command on your head with the real host if the machine lets you run it"; report, the yes or no answers and the words for the issue: In scope — the final report holds each place where a pin moved
+- Brief, ends, "When a fix decides between results, write the few facts that decide it and give every combination one stated result, with "all else exactly as on the base".": In scope — a split workflow with an earlier artifact pin joins back into one job
+- Brief, ends, "No check becomes weaker.": In scope — the old results of the tool pins stay
+- Brief, ends, "No hook becomes slower.": In scope — a hook that loads `tool_pins.py` compiles no added pattern
+- Brief, ends, "Every line that a fix prints has a test of its words.": In scope — the finding, the hold line, the failed lookup line, the advice line and the count line have tested words
+- Brief, ends, "An existing test expectation never changes to fit new code.": In scope — no existing test expectation changes
+- Brief, ends, "A new blocking rule (a finding that can stop work in an installed project) needs a comparison on real projects before it lands.": In scope — only the `tool-pins` command in Hard Eng itself reads action pins
+- Brief, ends, "No project, client or person name and no local path in a test, the plan, a commit message or a fixture."; "Remove dead old code only in the functions you touch": In scope — the diff stays at the owners
+- Brief, ends, "The smallest change at the owner of the fault. No new check, no new option, no new dependency."; "no file passes 1,000 lines": In scope — the diff stays at the owners
+
+## Repository context
+
+Owners: `.hooks/tool_pins.py` (274 lines; the pin check and the bump), `.hooks/tool_setup.py` (997 lines; the pin table; one value changes), `.hooks/shards.py` (943 lines; the workflow text of the shards), `.hooks/deliver.py` (335 lines; the command), `.github/workflows/tool-pins.yml` (the daily job)
+Same cause: The pin of an action in `one_job` of `.hooks/shards.py` is part of an exact text comparison, so each move of the artifact pins stops the join of an older split workflow. Searched: each use of `UPLOAD`, `DOWNLOAD`, `CACHE_ACTION`, `CHECKOUT_ACTION` and `uses:` in `.hooks/`. The other readers match any commit or use the pin only in text that they write. No earlier fix of this cause.
+Single source: The files that hold action pins → `ACTION_PIN_FILES` in `.hooks/tool_pins.py`. `WORKFLOW_PINS` is not that owner: it maps three tools to the form of their version in a workflow line. `move_pins` finds workflow files by folder for those tools and stays as it is. The age rule, the holds and the release reader stay at their owners. Searched `.hooks/`, `.github/`, `.agents/` and `tests/` for each old commit and version.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's builder brief of 22 Dec 2026 authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
+Decision: the closed table for one pin of a listed file. A pin is a whole line of the form `uses: owner/name[/path]@<40 hex> # vX.Y.Z` or `NAME = "owner/name[/path]@<40 hex> # vX.Y.Z"`; all other text is not a pin. The first row that fits gives the result.
+
+| The line is a pin | The release list can be read | A newer stable release is old enough | A hold names that release | Result |
+| --- | --- | --- | --- | --- |
+| no | any | any | any | not read |
+| yes | no | any | any | a failed lookup line, exit 1 |
+| yes | yes | no | any | no line |
+| yes | yes | yes | yes | the hold line |
+| yes | yes | yes | no | a finding, exit 1 |
+
+The results for a failed lookup, a release that is too young, a hold and an action with no releases are those of a tool today, because the same code gives them.
+
+Decision: the closed table for the join of a split workflow when the project has no shards. A pin here is `@<40 hex> # vX.Y.Z` of `actions/upload-artifact` or `actions/download-artifact`.
+
+| The text is the generated split form | The only differences are artifact pins | Result |
+| --- | --- | --- |
+| yes | no difference | one job, as on the base |
+| no | yes | one job |
+| no | no | no change and the note, as on the base |
+
+The rule takes each pin of those two actions, not a list of old pins, because each later move would bring the fault back ("fix root causes", AGENTS.md). The joined workflow has no shard steps, so no pin of the project is lost there.
+
+Decision: one action at one version is one pin, also when several lines or paths hold it; one action at two versions is two pins. A version that has two different commits is one pin, because the commit is not compared (see the left-out row above).
+Decision: `ACTION_PIN_FILES` holds `.github/hard-eng.yml`, the four workflow files with a pin (`canary.yml`, `hard-eng.yml`, `pr-text.yml`, `tool-pins.yml`) and the three modules that write workflow text with a pin (`.hooks/shards.py`, `.hooks/local_stack_setup.py`, `.hooks/nightly_e2e_workflow.py`). `release-source.yml` holds no pin.
+Decision: the bump job does not move an action pin, because a move needs the commit of the new tag, which the release list does not hold. It works as on the base ("all else exactly as on the base").
+
+## Acceptance + steps
+
+- [ ] Regression: a split workflow with an earlier artifact pin joins back into one job when the project removes its shards, as it does on the base before a pin move; every other difference still stops the join (brief, ends, "all else exactly as on the base"; the second closed table; the fix changes `.hooks/shards.py`) → `tests/test_shard_workflow.py::test_removing_shards_joins_a_split_workflow_with_an_earlier_artifact_pin` + `tests/test_shard_workflow.py::test_removing_shards_leaves_a_workflow_that_is_not_the_generated_form`
+- [ ] Logic: an action pin gets the result of the closed table: current; one patch behind; one major behind; a release younger than the age rule; a held pin; a pin with a path; a pin text inside a Python pattern or a test string; two pins of one action at two versions; an unreadable release list. The replies are saved, so no network call is made (#1708, suggestion 2; brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
+- [ ] Logic: `github_newest` and its `fetch` give the newest release of an action, so there is no new way to call the host (brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
+- [ ] Logic: the finding and the hold line have the words of a tool, from the same hold table (brief, part 2) → `tests/test_tool_pins.py::test_an_action_pin_prints_the_words_of_a_tool_pin`
+- [ ] Logic: the finding, the hold line, the failed lookup line, the advice line and the count line have tested words (brief, part 2 and ends) → `tests/test_tool_pins.py::test_an_action_pin_prints_the_words_of_a_tool_pin`
+- [ ] Logic: one closed list names each file of Hard Eng that holds an action pin, and each `uses:` line of those files is read; `WORKFLOW_PINS` holds no file, so the list is its own name beside it (brief, part 2; the decision on `ACTION_PIN_FILES`) → `tests/test_tool_pins.py::test_the_closed_list_names_each_file_that_holds_an_action_pin`
+- [ ] Logic: the daily job checks out each file of the closed list (brief, part 2, "the daily pin check reads the action pins of Hard Eng") → `tests/test_tool_pins.py::test_the_daily_job_checks_out_each_file_of_the_closed_list`
+- [ ] Logic: only the `tool-pins` command in Hard Eng itself reads action pins; the same command in an installed project and the bump job read none (brief, part 2, cost); the importers are `deliver.py` for the command, `dependency_bump.py` for the bump and `dependency_versions.py` for `masked_pins` → `tests/test_tool_pins.py::test_only_the_command_in_hard_eng_reads_action_pins`
+- [ ] Logic: a hook that loads `tool_pins.py` compiles no added pattern (brief, ends, "No hook becomes slower.") → N/A — read from the diff: the new pattern is text until `action_pins` runs; the coordinator times the hooks
+- [ ] Logic: the old results of the tool pins stay (brief, ends, "No check becomes weaker.") → `tests/test_tool_pins.py::test_a_trailing_pin_fails_unless_held` + `tests/test_tool_pins.py::test_a_held_pin_moves_nothing_and_a_failed_lookup_is_named`
+- [ ] Logic: the `mise` pin moves through `move_pins` (brief, part 1) → N/A — a command that runs once; the commit names it
+- [ ] Logic: a search finds no old pin in a file that this repository tracks, except plans of earlier batches (brief, part 1) → N/A — a search, not a test; the report holds the result
+- [ ] Logic: the three pins are at their new version in each place that holds them in this repository (#1708, suggestion 1; brief, part 1) → `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version` + `tests/test_shard_workflow.py::test_the_workflow_keeps_the_fallow_report_only_when_a_check_fails`
+- [ ] Logic: each generated copy stays equal to its source (brief, part 1) → `tests/test_shard_workflow.py::test_own_workflow_is_the_generated_shard_form`
+- [ ] Logic: the daily check command runs on the head with the real host (brief, notes) → N/A — a read of outside release lists, not a test; the report holds the output
+- [ ] Logic: no existing test expectation changes; the pin text in `tests/test_local_stack.py` is an input (brief, ends) → N/A — read from the diff of `tests/`
+- [ ] Logic: the final report holds each place where a pin moved, the output of the daily check, the yes or no answers and the words for the issue (brief, notes and report) → N/A — read from the report
+- [ ] Logic: the diff stays at the owners: no new module, option or dependency, no dead code left in the changed functions, no private name or path, and no file passes 1,000 lines (brief, ends) → N/A — read from the diff and `wc -l`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On the branch point `8ce5a27e0`, the five test files that call the changed functions (`tests/test_tool_pins.py`, `tests/test_shard_workflow.py`, `tests/test_local_stack.py`, `tests/test_dependency_bump.py`, `tests/test_dependency_versions.py`) gave 249 passed, exit 0 (`base-tests.log`). The daily check command ended with exit 1: `mise` trails, and the host refused the release lists for calls without a token (`tool-pins-base.log`).
+Execution: One builder. The plan, the second reader, then for each part a test commit that is red and a fix commit. The pin moves come last, so the join repair is there before the artifact pins move. Then static, quick, the commit order, the rest shard once and the `CI=true` run. The coordinator runs the hook timing, the review, push and delivery.
+
+## Risks + recovery
+
+- An action that publishes tags and no releases gives no finding, the same as a tool. The five actions that Hard Eng pins publish releases.
+- The daily job reads five more release lists from the host. It has a token, so the limit for calls without a token does not apply. A failed read is a line that names the action.
+- A workflow that an older release wrote keeps its older artifact pins. Suggestion 3 of the issue owns that.
+
+## ux_reference
+
+N/A — no screen changes; Hard Eng has no app UI.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey; a daily job reads pins and prints lines.
+Real service: N/A — no outside service is changed; the daily check only reads public release lists, as on the base.
+AI calls: N/A — no model call.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
