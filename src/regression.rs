@@ -101,8 +101,8 @@ pub fn choose(row: &Row) -> Choice {
     if head.contains(&row.test.file) {
         let walk = walk(row, &row.test.file, row.commits.len());
         match walk.stop {
-            Stop::AtBase if row.base_row.is_some() => answer = Some(Choice::Settled),
-            Stop::AtBase => faults.push(Fault::TestNotNew),
+            Stop::AtBase(file) if is_unchanged(row, file) => answer = Some(Choice::Settled),
+            Stop::AtBase(_) => faults.push(Fault::TestNotNew),
             Stop::Start(_) if walk.replay.is_none() => faults.push(Fault::NoFixAfterStart),
             Stop::Start(_) => answer = walk.replay,
             Stop::Sources(at, files) => {
@@ -137,13 +137,19 @@ pub fn choose(row: &Row) -> Choice {
     }
 }
 
+fn is_unchanged(row: &Row, file: &String) -> bool {
+    row.base_row.as_ref().is_some_and(|old| {
+        old.test.name == row.test.name && old.fixes == row.fixes && old.test.file == *file
+    })
+}
+
 struct Walk<'a> {
     stop: Stop<'a>,
     replay: Option<Choice>,
 }
 
 enum Stop<'a> {
-    AtBase,
+    AtBase(&'a String),
     Start(usize),
     Sources(usize, Vec<&'a String>),
     NotKnown,
@@ -152,16 +158,16 @@ enum Stop<'a> {
 fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
     let mut file = file;
     let mut replay = None;
-    let mut stop = Stop::AtBase;
+    let mut stop = None;
     for (at, step) in steps(row).enumerate().take(commits).rev() {
         match step.commit.parents.as_slice() {
             [only] if only == step.parent => {}
             [] => {
-                stop = Stop::Start(at);
+                stop = Some(Stop::Start(at));
                 break;
             }
             _ => {
-                stop = Stop::NotKnown;
+                stop = Some(Stop::NotKnown);
                 break;
             }
         }
@@ -169,12 +175,12 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
             let ended: Vec<&String> = step.before.difference(&step.commit.holders).collect();
             match ended.as_slice() {
                 [] => {
-                    stop = Stop::Start(at);
+                    stop = Some(Stop::Start(at));
                     break;
                 }
                 [old] => file = old,
                 _ => {
-                    stop = Stop::Sources(at, ended);
+                    stop = Some(Stop::Sources(at, ended));
                     break;
                 }
             }
@@ -186,7 +192,10 @@ fn walk<'a>(row: &'a Row, file: &'a String, commits: usize) -> Walk<'a> {
             });
         }
     }
-    Walk { stop, replay }
+    Walk {
+        stop: stop.unwrap_or(Stop::AtBase(file)),
+        replay,
+    }
 }
 
 fn proved_by_every_source(row: &Row, joined: usize, files: &[&String]) -> Option<Fault> {
@@ -197,7 +206,7 @@ fn proved_by_every_source(row: &Row, joined: usize, files: &[&String]) -> Option
     let mut stops = files.iter().map(|file| walk(row, file, joined).stop);
     if at_base == files.len() {
         return stops
-            .all(|stop| matches!(stop, Stop::AtBase))
+            .all(|stop| matches!(stop, Stop::AtBase(_)))
             .then_some(Fault::TestNotNew);
     }
     let Some(Stop::Start(start)) = stops.next() else {
