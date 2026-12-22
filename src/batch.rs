@@ -301,8 +301,8 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
     found.extend(refuse(
         &Subject::Base,
         [
-            (base.commit.is_empty(), Fault::BadCommit),
-            (base.tree.is_empty(), Fault::BadTree),
+            (!is_object(&base.commit), Fault::BadCommit),
+            (!is_object(&base.tree), Fault::BadTree),
         ],
     ));
     for (index, member) in members.iter().enumerate() {
@@ -312,10 +312,13 @@ fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
         found.extend(refuse(
             &Subject::Move(moved.clone()),
             [
-                (moved.from.is_empty() || moved.to.is_empty(), Fault::BadTree),
+                (
+                    !is_object(&moved.from) || !is_object(&moved.to),
+                    Fault::BadTree,
+                ),
                 (paths.is_empty(), Fault::NoMovedPath),
                 (moved.from == moved.to, Fault::NoMove),
-                (has_empty(paths), Fault::BadPath),
+                (!all_paths(paths), Fault::BadPath),
             ],
         ));
     }
@@ -350,23 +353,26 @@ fn member_faults(
     let names = members.iter().filter(|other| other.branch.name == *name);
     let heads = members.iter().filter(|other| other.branch.head == *head);
     let failed = matches!(facts.checks.get(&member.tree), Some(Checked::Failed { .. }));
-    let no_own_base = member.own_base.is_empty();
-    let stands_elsewhere = !no_own_base && !base.tree.is_empty() && member.own_base != base.tree;
+    let own_base_is_tree = is_object(&member.own_base);
+    let built_elsewhere = own_base_is_tree && is_object(&base.tree) && member.own_base != base.tree;
     refuse(
         &Subject::Member {
             place,
             branch: member.branch.clone(),
         },
         [
-            (name.is_empty(), Fault::BadName),
-            (head.is_empty(), Fault::BadCommit),
-            (member.tree.is_empty() || no_own_base, Fault::BadTree),
-            (has_empty(&member.paths), Fault::BadPath),
+            (!is_name(name), Fault::BadName),
+            (!is_object(head), Fault::BadCommit),
+            (
+                !is_object(&member.tree) || !own_base_is_tree,
+                Fault::BadTree,
+            ),
+            (!all_paths(&member.paths), Fault::BadPath),
             (names.count() > 1, Fault::SameName),
             (heads.count() > 1, Fault::SameHead),
             (!member.passed_alone || failed, Fault::NotPassedAlone),
             (
-                stands_elsewhere && base_move(base, member, facts).is_none(),
+                built_elsewhere && base_move(base, member, facts).is_none(),
                 Fault::NoBaseMove,
             ),
         ],
@@ -374,37 +380,51 @@ fn member_faults(
 }
 
 fn join_faults(join: &Join, joined: &Joined) -> Vec<Refusal> {
-    let (no_tree, no_path, empty_path) = match joined {
-        Joined::Tree(tree) => (tree.is_empty(), false, false),
-        Joined::Conflict { paths } => (false, paths.is_empty(), has_empty(paths)),
+    let (bad_tree, no_path, bad_path) = match joined {
+        Joined::Tree(tree) => (!is_object(tree), false, false),
+        Joined::Conflict { paths } => (false, paths.is_empty(), !all_paths(paths)),
     };
     refuse(
         &Subject::Join(join.clone()),
         [
-            (join.member.name.is_empty(), Fault::BadName),
-            (join.member.head.is_empty(), Fault::BadCommit),
-            (join.onto.is_empty() || no_tree, Fault::BadTree),
+            (!is_name(&join.member.name), Fault::BadName),
+            (!is_object(&join.member.head), Fault::BadCommit),
+            (!is_object(&join.onto) || bad_tree, Fault::BadTree),
             (no_path, Fault::NoConflictPath),
-            (empty_path, Fault::BadPath),
+            (bad_path, Fault::BadPath),
         ],
     )
 }
 
 fn check_faults(tree: &str, checked: &Checked) -> Vec<Refusal> {
-    let (no_job, empty_job) = match checked {
+    let (no_job, bad_job) = match checked {
         Checked::Passed => (false, false),
-        Checked::Failed { jobs } => (jobs.is_empty(), has_empty(jobs)),
+        Checked::Failed { jobs } => (jobs.is_empty(), !jobs.iter().all(|job| is_name(job))),
     };
     refuse(
         &Subject::Check { tree: tree.into() },
         [
-            (tree.is_empty(), Fault::BadTree),
+            (!is_object(tree), Fault::BadTree),
             (no_job, Fault::NoFailedJob),
-            (empty_job, Fault::BadName),
+            (bad_job, Fault::BadName),
         ],
     )
 }
 
-fn has_empty(list: &[String]) -> bool {
-    list.iter().any(String::is_empty)
+fn is_object(text: &str) -> bool {
+    matches!(text.len(), 40 | 64)
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_name(text: &str) -> bool {
+    text.bytes().any(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn all_paths(list: &[String]) -> bool {
+    list.iter().all(|path| {
+        !path.contains(|letter: char| matches!(letter, '\\' | ':') || letter.is_control())
+            && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    })
 }
