@@ -4,7 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub causes: Vec<Cause>,
     pub tree: String,
@@ -303,11 +303,21 @@ fn require(holds: bool, problem: Problem) -> Result<(), Problem> {
     if holds { Ok(()) } else { Err(problem) }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Blocked {
-    #[serde(flatten)]
     facts: Facts,
     next: Vec<Next>,
+}
+
+#[derive(Serialize)]
+struct Written<'a> {
+    causes: &'a [Cause],
+    tree: &'a str,
+    base: &'a str,
+    settings: &'a str,
+    done: &'a [Done],
+    left: &'a [Left],
+    next: &'a [Next],
 }
 
 /// A record that was read. Its names may be older than the lists, so it cannot be written again.
@@ -422,7 +432,23 @@ impl Blocked {
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
+        let Facts {
+            causes,
+            tree,
+            base,
+            settings,
+            done,
+            left,
+        } = &self.facts;
+        serde_json::to_string(&Written {
+            causes,
+            tree,
+            base,
+            settings,
+            done,
+            left,
+            next: &self.next,
+        })
     }
 
     pub fn facts(&self) -> &Facts {
