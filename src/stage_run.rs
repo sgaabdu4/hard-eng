@@ -1,6 +1,6 @@
 use crate::forms::{is_name, is_object_id};
 use crate::git;
-use crate::host::{CommitPull, Host, Limits, Next, Run, RunRef, whole};
+use crate::host::{CommitPull, Host, HostError, Limits, Run, RunRef};
 use crate::jobs;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Stage, Verdict, plan};
@@ -319,9 +319,14 @@ fn count(bytes: &[u8]) -> Result<(usize, usize), String> {
     Ok((archive.files, records))
 }
 
+fn unread(asked: &str, error: &HostError) -> String {
+    format!("{asked}: not read, {}", error.0)
+}
+
 fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
-    let Ok(list) = host.artifacts(repo, run.id) else {
-        return lines.push(format!("archives of run {}: not read", run.id));
+    let list = match host.artifacts(repo, run.id) {
+        Ok(list) => list,
+        Err(error) => return lines.push(unread(&format!("archives of run {}", run.id), &error)),
     };
     lines.push(format!("archives of run {}: {}", run.id, list.len()));
     for artifact in &list {
@@ -401,24 +406,15 @@ fn same_repository(pull: &CommitPull) -> bool {
 
 fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<String> {
     let base_branch = push.base_branch();
-    let Ok((pulls, next)) = host.commit_pulls(push.repo(), push.after()) else {
-        lines.push("requests of the pushed commit: not read".to_owned());
-        return None;
-    };
-    let cut = !whole(None, pulls.len(), next);
-    lines.push(format!(
-        "requests of the pushed commit: {}{}",
-        pulls.len(),
-        match (next, cut) {
-            (Next::Unread, _) => ", Link header not read",
-            (_, true) => ", cut",
-            (_, false) => "",
+    let pulls = match host.commit_pulls(push.repo(), push.after()) {
+        Ok(pulls) => pulls,
+        Err(error) => {
+            lines.push(unread("requests of the pushed commit", &error));
+            return None;
         }
-    ));
+    };
+    lines.push(format!("requests of the pushed commit: {}", pulls.len()));
     lines.extend(pulls.iter().map(|pull| request_line(pull, base_branch)));
-    if cut {
-        return None;
-    }
     let fitting: Vec<&CommitPull> = pulls
         .iter()
         .filter(|pull| {
@@ -455,8 +451,9 @@ fn probe(
             Err(_) => "compare of before and the request head: not read".to_owned(),
         });
     }
-    let Ok(runs) = host.runs(repo, head) else {
-        return lines.push("runs of the request head: not read".to_owned());
+    let runs = match host.runs(repo, head) {
+        Ok(runs) => runs,
+        Err(error) => return lines.push(unread("runs of the request head", &error)),
     };
     let ours: Vec<&Run> = runs
         .iter()
@@ -468,7 +465,7 @@ fn probe(
         let asked = format!("jobs of run {} attempt {}", newest.id, newest.run_attempt);
         lines.push(match host.jobs(repo, newest.id, newest.run_attempt) {
             Ok(found) => format!("{asked}: {}", found.len()),
-            Err(_) => format!("{asked}: not read"),
+            Err(error) => unread(&asked, &error),
         });
         archives(host, repo, newest, lines);
     }

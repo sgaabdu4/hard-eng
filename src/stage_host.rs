@@ -1,7 +1,7 @@
 use crate::decision::Found;
 use crate::forms::is_object_id;
 use crate::git::{self, GitError};
-use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step, whole};
+use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step};
 use crate::jobs;
 use crate::record::{Kind, Outcome, Record, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
@@ -141,12 +141,7 @@ fn pulls_of<'a>(
     pulls: &'a OnceCell<Option<Vec<CommitPull>>>,
 ) -> Option<&'a [CommitPull]> {
     pulls
-        .get_or_init(|| {
-            host.commit_pulls(ask.repo, ask.pushed)
-                .ok()
-                .filter(|(pulls, next)| whole(None, pulls.len(), *next))
-                .map(|(pulls, _)| pulls)
-        })
+        .get_or_init(|| host.commit_pulls(ask.repo, ask.pushed).ok())
         .as_deref()
 }
 

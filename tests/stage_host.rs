@@ -2571,8 +2571,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
             "jobs",
             "artifacts",
             "compare",
-            "download",
-            "whole"
+            "download"
         ],
         "a new host call needs its reply type among the roots of the field table"
     );

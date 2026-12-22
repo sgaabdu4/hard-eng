@@ -558,14 +558,10 @@ impl Host {
         self.json(&format!("/repos/{repo}/pulls/{number}"))
     }
 
-    pub fn commit_pulls(
-        &self,
-        repo: &str,
-        commit: &str,
-    ) -> Result<(Vec<CommitPull>, Next), HostError> {
-        self.page(&format!(
-            "/repos/{repo}/commits/{commit}/pulls?per_page={PAGE}"
-        ))
+    pub fn commit_pulls(&self, repo: &str, commit: &str) -> Result<Vec<CommitPull>, HostError> {
+        let path = format!("/repos/{repo}/commits/{commit}/pulls?per_page={PAGE}");
+        let (pulls, next): (Vec<CommitPull>, Next) = self.page(&path)?;
+        listed(&path, None, pulls, next)
     }
 
     pub fn runs(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
@@ -573,20 +569,20 @@ impl Host {
             "/repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page={PAGE}"
         );
         let (runs, next): (Runs, Next) = self.page(&path)?;
-        listed(&path, runs.total_count, runs.workflow_runs, next)
+        listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
 
     pub fn jobs(&self, repo: &str, run: u64, attempt: u32) -> Result<Vec<Job>, HostError> {
         let path =
             format!("/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page={PAGE}");
         let (jobs, next): (Jobs, Next) = self.page(&path)?;
-        listed(&path, jobs.total_count, jobs.jobs, next)
+        listed(&path, Some(jobs.total_count), jobs.jobs, next)
     }
 
     pub fn artifacts(&self, repo: &str, run: u64) -> Result<Vec<Artifact>, HostError> {
         let path = format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page={PAGE}");
         let (found, next): (Artifacts, Next) = self.page(&path)?;
-        listed(&path, found.total_count, found.artifacts, next)
+        listed(&path, Some(found.total_count), found.artifacts, next)
     }
 
     pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compared, HostError> {
@@ -729,26 +725,39 @@ fn safe_redirect(location: &str, loopback: bool) -> bool {
     location.starts_with("https://") || (loopback && location.starts_with(LOOPBACK))
 }
 
-pub fn whole(total: Option<u64>, count: usize, next: Next) -> bool {
+fn whole(total: Option<u64>, count: usize, next: Next) -> bool {
     let count = count as u64;
     next == Next::No && total.map_or(count < PAGE, |total| total == count)
 }
 
-fn listed<T>(path: &str, total: u64, items: Vec<T>, next: Next) -> Result<Vec<T>, HostError> {
+fn listed<T>(
+    path: &str,
+    total: Option<u64>,
+    items: Vec<T>,
+    next: Next,
+) -> Result<Vec<T>, HostError> {
     if next == Next::Unread {
         return Err(HostError(format!(
             "GET {path}: the Link header of the host cannot be read, so it is not known if a next page exists, and the answer is not read in full."
         )));
     }
-    if !whole(Some(total), items.len(), next) {
+    if !whole(total, items.len(), next) {
+        let gave = match total {
+            Some(total) => format!("lists {total} items, gave {}", items.len()),
+            None => format!("gave {} items", items.len()),
+        };
+        let more = match (next, total) {
+            (Next::Yes, _) => " and names a next page",
+            (_, None) => ", a full page",
+            (_, Some(_)) => "",
+        };
+        let reduce = if total.is_some() {
+            "reduce the items of the run, or "
+        } else {
+            ""
+        };
         return Err(HostError(format!(
-            "GET {path}: the host lists {total} items, gave {}{}, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page.",
-            items.len(),
-            if next == Next::Yes {
-                " and names a next page"
-            } else {
-                ""
-            }
+            "GET {path}: the host {gave}{more}, so the answer is not read in full. Next step: {reduce}ask for a program that reads more than one page."
         )));
     }
     Ok(items)
