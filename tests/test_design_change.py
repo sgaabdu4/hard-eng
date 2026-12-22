@@ -12,6 +12,7 @@ import pytest
 from comments import RuleFindings, validate_suppressions
 from conftest import commit, git, init
 from debt_rules import rule_lines
+from test_planned_update import write
 from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_setup
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -75,16 +76,6 @@ def plan(*lines: str, rows: str = "") -> str:
         f"# Plan\n\nStatus: Ready\n\n## Sources + coverage\n\n{rows}\n\n"
         "## ux_reference\n\nResult: Passed\n" + "\n".join(lines) + "\n"
     )
-
-
-def write(root: Path, files: dict[str, str | None]) -> None:
-    for name, text in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if text is None:
-            path.unlink()
-        else:
-            path.write_text(text)
 
 
 def project(

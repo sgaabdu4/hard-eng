@@ -28,8 +28,8 @@ from test_design_change import (
     part,
     plan,
     project,
-    write,
 )
+from test_planned_update import write
 from test_ui_quality import REAL_UX, full_ship, ready, serve_attachments, ship_setup
 
 DAY = "2026-12-22"
