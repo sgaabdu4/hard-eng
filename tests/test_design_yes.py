@@ -4,6 +4,7 @@ import re
 from functools import partial
 from pathlib import Path
 
+import plans
 import pytest
 from conftest import commit, plan_document, plan_stage
 from test_design_change import (
@@ -292,6 +293,99 @@ def test_only_a_judged_entry_counts(tmp_path: Path, lines: list[str]) -> None:
     root = project(tmp_path)
     write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": plan(*lines, YES)})
     assert findings(root) == [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."]
+
+
+OWN, BESIDE = "features/billing/PLAN.md", "features/later/PLAN.md"
+NO_SECTION = plan_document().replace(
+    "## Verification\n", "## Verification\nDelivery target: PR\n"
+)
+WHOLE = [f"Controls: Spinner — new `{SPINNER}` — {MOCKUP}", YES, FOLDER.format(KIT)]
+
+
+def draft(*lines: str) -> str:
+    return plan(*lines).replace("Status: Ready", "Status: Draft")
+
+
+def with_both(tmp_path: Path, plans: dict[str, str | None]) -> list[str]:
+    """The findings for a new part and a new folder, with these plans on the branch."""
+    root = project(tmp_path)
+    settings = gates([*LIBRARY, KIT])
+    write(root, {SPINNER: part("PromoSpinner"), "hard-eng.gates.json": settings})
+    write(root, plans)
+    return findings(root)
+
+
+NO_YES_YET = [
+    NO_FOLDER_YES.format(KIT),
+    f"{SPINNER}: the new part PromoSpinner {NO_YES}.",
+]
+
+
+@pytest.mark.parametrize(
+    ("own", "beside", "expected"),
+    [
+        (NO_SECTION, draft(*WHOLE), NO_YES_YET),
+        (plan(WHOLE[0]), draft(*WHOLE[1:]), NO_YES_YET),
+        (
+            plan(*WHOLE[1:]),
+            draft(WHOLE[0]),
+            [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."],
+        ),
+        (plan(*WHOLE), draft(), []),
+        (plan(*WHOLE).replace("Ready", "Complete"), draft(), []),
+        (draft(*WHOLE), None, []),
+        (draft(*WHOLE), draft(), []),
+    ],
+    ids=[
+        "all-in-the-draft-beside",
+        "yes-in-the-draft-beside",
+        "entry-in-the-draft-beside",
+        "all-in-the-ready-plan",
+        "all-in-the-complete-plan",
+        "only-plan-is-a-draft",
+        "each-plan-is-a-draft",
+    ],
+)
+def test_a_draft_beside_the_plan_of_the_branch_gives_nothing(
+    tmp_path: Path, own: str, beside: str | None, expected: list[str]
+) -> None:
+    """The plan check judges no section of a Draft that rides along; a branch with only Drafts cannot ship, so its plan counts already."""
+    plans: dict[str, str | None] = {OWN: own}
+    if beside is not None:
+        plans[BESIDE] = beside
+    assert with_both(tmp_path, plans) == expected
+
+
+def test_the_plan_check_passes_a_draft_with_a_false_mockup_beside_a_complete_plan(
+    tmp_path: Path,
+) -> None:
+    """The reason for the row above: these lines pass each plan check, so only this rule can refuse them."""
+    lines = "\n".join(["N/A — no visible change.", *WHOLE])
+    none = "N/A — fixture commands have no visual interface."
+    beside = NO_SECTION.replace("Status: Complete", "Status: Draft")
+    root = project(tmp_path)
+    write(root, {OWN: NO_SECTION, BESIDE: beside.replace(none, lines)})
+    assert not (root / "design").exists()
+    assert plans.validate_plans(root, "main", "Complete") == "Complete"
+
+
+@pytest.mark.parametrize("change", ["move", "new-line-breaks", "link"])
+def test_an_old_yes_in_a_plan_that_no_person_edited_gives_nothing(
+    tmp_path: Path, change: str
+) -> None:
+    """A moved plan, a plan with the same words and a plan file that is a link are not plans that the plan check judges for this branch."""
+    old = plan(*WHOLE).replace("Ready", "Complete")
+    held: dict[str, str | None] = {BESIDE: old, "notes/old.md": old}
+    root = project(tmp_path, held)
+    write(root, {SPINNER: part("PromoSpinner"), OWN: NO_SECTION})
+    if change == "move":
+        write(root, {BESIDE: None, "features/moved/PLAN.md": old})
+    elif change == "new-line-breaks":
+        write(root, {BESIDE: old.replace("# Plan\n", "# Plan\n\n")})
+    else:
+        (root / "features/linked").mkdir()
+        (root / "features/linked/PLAN.md").symlink_to("../../notes/old.md")
+    assert findings(root) == [NO_YES_YET[1]]
 
 
 def filled(form: str, blanks: dict[str, str]) -> str:
