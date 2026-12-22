@@ -644,6 +644,7 @@ fn a_fact_against_a_members_own_pass_is_refused_for_every_member_and_never_hides
     first_bad.paths.push(String::new());
     let [first, mut no_pass] = good();
     no_pass.passed_alone = false;
+    let no_pass_and_failed = [first.clone(), no_pass.clone()];
     let against = |place| (Some(place), Fault::AgainstOwnBase);
     let rows = [
         (
@@ -685,13 +686,19 @@ fn a_fact_against_a_members_own_pass_is_refused_for_every_member_and_never_hides
         (
             "its own tree",
             good(),
-            own_tree,
+            own_tree.clone(),
             vec![(Some(2), Fault::FailedAlone)],
         ),
         (
             "no pass to speak against",
             [first, no_pass],
             with(&[("base", "b", clash)]),
+            vec![(Some(2), Fault::NotPassedAlone)],
+        ),
+        (
+            "no pass and a failed check of its own tree",
+            no_pass_and_failed,
+            own_tree,
             vec![(Some(2), Fault::NotPassedAlone)],
         ),
         (
@@ -715,7 +722,7 @@ fn a_fact_against_a_members_own_pass_is_refused_for_every_member_and_never_hides
 #[test]
 fn each_bad_field_has_its_own_fault_and_no_fault_comes_from_a_bad_field() {
     type Change = fn(&mut Vec<Member>, &mut Facts);
-    let rows: [(&str, Change, &[Found]); 9] = [
+    let rows: [(&str, Change, &[Found]); 10] = [
         (
             "both trees of a member",
             |members, _| {
@@ -779,6 +786,16 @@ fn each_bad_field_has_its_own_fault_and_no_fault_comes_from_a_bad_field() {
                 facts.joins.insert(join, conflict(&["x"]));
             },
             &[(Some(2), Fault::BadName), (None, Fault::BadName)],
+        ),
+        (
+            "a bad head with a conflict of that text onto its own base",
+            |members, facts| {
+                members[1].branch.head.clear();
+                let mut join = headless_join();
+                join.onto = id("old-base");
+                facts.joins.insert(join, conflict(&["x"]));
+            },
+            &[(Some(2), Fault::BadCommit), (None, Fault::BadCommit)],
         ),
         (
             "a bad joined tree with a failed check of that text",
@@ -1318,6 +1335,45 @@ fn a_failed_member_names_the_base_unless_it_passed_alone_on_this_base() {
 }
 
 #[test]
+fn a_way_back_to_a_passing_tree_keeps_a_member_that_fails_before_it() {
+    let members = [
+        member("a", &["a.ts"]),
+        member("b", &["b.ts"]),
+        member("c", &["b.ts"]),
+    ];
+    let joins = [
+        ("base", "a", tree("+a")),
+        ("+a", "b", tree("+a+b")),
+        ("+a+b", "c", tree("+a")),
+    ];
+    let checks = [("+a", Checked::Passed), ("+a+b", failed(&["types"]))];
+    assert_eq!(
+        next(&base(), &members, &facts(&joins, &checks)),
+        review("+a", &["a", "b", "c"], vec![])
+    );
+}
+
+#[test]
+fn a_member_that_takes_back_the_repair_of_a_failing_base_is_set_aside() {
+    let members = [here("a", &["a.ts"]), member("b", &["a.ts"])];
+    let made = facts(
+        &[
+            ("base", "a", tree("alone-a")),
+            ("alone-a", "b", tree("base")),
+        ],
+        &[("base", failed(&["types"]))],
+    );
+    assert_eq!(
+        next(&base(), &members, &made),
+        review(
+            "alone-a",
+            &["a"],
+            vec![aside_by_jobs("b", &["types"], one_of(&["a"], true))]
+        )
+    );
+}
+
+#[test]
 fn a_failure_at_the_first_join_asks_for_the_base_and_a_failing_base_blames_no_member() {
     let members = [member("a", &["a.ts"])];
     let made = |checks: &[(&str, Checked)]| facts(&[("base", "a", tree("+a"))], checks);
@@ -1816,6 +1872,17 @@ fn a_conflict_path_that_no_source_touches_keeps_every_possible_cause() {
             one_of(&["a"], true),
         ),
         (
+            "the first path is the one that nothing touches",
+            vec![here("a", &["p2"]), here("b", &["other.ts"]), here("c", &[])],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
             "the base touches one of two paths",
             vec![member("a", &["other.ts"]), member("b", &[])],
             vec![
@@ -1900,6 +1967,25 @@ fn members_whose_joins_come_back_to_an_earlier_tree_are_no_source() {
             back_to_a(tree("bad")),
             &["moved.ts"],
             With::Member("a".into()),
+        ),
+        (
+            "back to an earlier tree and again to the tree that it left",
+            vec![
+                here("a", &["a.ts"]),
+                here("b", &["b.ts"]),
+                here("c", &["b.ts"]),
+                here("d", &["b.ts"]),
+                here("e", &[]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "c", tree("+a")),
+                ("+a", "d", tree("+a+b")),
+                ("+a+b", "e", tree("bad")),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "d"], false),
         ),
         (
             "back to an earlier tree, then a conflict",
@@ -2512,27 +2598,40 @@ impl World {
     }
 
     fn story(&self) -> (Vec<usize>, u64, Vec<(usize, u64, Pair)>) {
-        let (mut kept, mut inside, mut aside) = (Vec::new(), 0, Vec::new());
-        for place in 0..self.own.len() {
-            let against = |kind| !self.against(place, inside, kind).is_empty();
-            if against(Pair::Conflict) {
-                aside.push((place, inside, Pair::Conflict));
-            } else if against(Pair::Fails) && !self.extra.base_fails {
-                aside.push((place, inside, Pair::Fails));
-            } else {
-                kept.push(place);
-                inside = self.after(inside, place);
+        let mut gone = BTreeMap::new();
+        loop {
+            let (mut kept, mut inside, mut aside) = (Vec::new(), 0, Vec::new());
+            let mut first_failure = None;
+            for place in 0..self.own.len() {
+                if let Some(before) = gone.get(&place) {
+                    aside.push((place, *before, Pair::Fails));
+                } else if !self.against(place, inside, Pair::Conflict).is_empty() {
+                    aside.push((place, inside, Pair::Conflict));
+                } else {
+                    if !self.against(place, inside, Pair::Fails).is_empty() {
+                        first_failure = first_failure.or(Some((place, inside)));
+                    }
+                    kept.push(place);
+                    inside = self.after(inside, place);
+                }
             }
+            let ends = self.extra.base_fails || self.check(&self.tree(inside)) == Checked::Passed;
+            match first_failure {
+                Some((place, before)) if !ends => gone.insert(place, before),
+                _ => return (kept, inside, aside),
+            };
         }
-        (kept, inside, aside)
     }
 
-    fn hides_a_failure(&self) -> bool {
-        self.story().2.iter().any(|(place, _, kind)| {
-            *kind == Pair::Fails
-                && (self.own[place + 1..].contains(&Own::BackToBase)
-                    || self.own.get(place + 1) == Some(&Own::BackByOne))
-        })
+    fn keeps_a_hidden_failure(&self) -> bool {
+        let (kept, _, _) = self.story();
+        let mut inside = 0;
+        !self.extra.base_fails
+            && kept.into_iter().any(|place| {
+                let fails = !self.against(place, inside, Pair::Fails).is_empty();
+                inside = self.after(inside, place);
+                fails
+            })
     }
 
     fn end(&self, facts: &Facts) -> Answer {
@@ -2740,23 +2839,8 @@ fn judge(world: &World, known: Known) -> Vec<Answer> {
             "{answer:?} twice in {world:?}"
         );
     }
-    if !world.hides_a_failure() {
-        assert_eq!(
-            answers.last(),
-            Some(&world.end(&facts)),
-            "{known:?} {world:?}"
-        );
-    } else {
-        assert!(
-            matches!(
-                answers.last(),
-                Some(Answer::Review { tree, kept, aside, .. })
-                    if world.check(tree) == Checked::Passed
-                        && kept.len() + aside.len() == world.members.len()
-            ),
-            "{answers:?} {known:?} {world:?}"
-        );
-    }
+    let end = world.end(&facts);
+    assert_eq!(answers.last(), Some(&end), "{known:?} {world:?}");
     answers
 }
 
@@ -2776,7 +2860,7 @@ fn counts(worlds: &[World]) -> [usize; 5] {
     let of = |is: fn(&&World) -> bool| worlds.iter().filter(is).count();
     [
         worlds.len(),
-        of(|world| world.hides_a_failure()),
+        of(|world| world.keeps_a_hidden_failure()),
         of(|world| world.extra.base_fails),
         of(|world| world.extra.one_own_base),
         of(|world| world.extra.long_ids),
@@ -2786,14 +2870,14 @@ fn counts(worlds: &[World]) -> [usize; 5] {
 #[test]
 fn every_world_of_up_to_three_members_ends_with_the_whole_answer_of_its_story() {
     let worlds: Vec<World> = (1..=3).flat_map(worlds_of).collect();
-    assert_eq!(counts(&worlds), [19_493, 255, 1_482, 9_746, 6_499]);
+    assert_eq!(counts(&worlds), [19_493, 235, 1_482, 9_746, 6_499]);
     judge_all(&worlds);
 }
 
 #[test]
 fn worlds_of_four_members_with_mixed_bases_end_with_the_whole_answer_of_their_story() {
     let worlds = worlds_of(4);
-    assert_eq!(counts(&worlds), [10_806, 47, 972, 5_403, 3_602]);
+    assert_eq!(counts(&worlds), [10_806, 35, 972, 5_403, 3_602]);
     judge_all(&worlds);
 }
 
