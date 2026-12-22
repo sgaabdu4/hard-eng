@@ -623,6 +623,69 @@ def test_a_stopped_rescan_ranks_each_file_by_the_sum_of_its_passes(
     assert f"{STOPPED}; slowest rules of that scan: rule (0.9 s)\n" in printed
 
 
+def broken_times_report(broken: str) -> JsonObject:
+    """A finished scan with one pass for each file, a time-out on a.py and one broken field of the times."""
+    targets = [
+        {"path": name, "num_bytes": 10, "run_time": spent, "match_times": [spent / 2]}
+        for name, spent in [("a.py", 1.2), ("b.py", 0.5)]
+    ]
+    document = json.loads(json.dumps(report(BOTH, [timeout("a.py")])))
+    time = document["time"]
+    time["targets"] = targets
+    values = {
+        "null-match-time": [None],
+        "text-match-time": ["0.6"],
+        "match-times-no-list": 0.6,
+    }
+    if broken == "no-rules-key":
+        del time["rules"]
+    elif broken == "null-rules":
+        time["rules"] = None
+    else:
+        targets[0]["match_times"] = values[broken]
+    return document
+
+
+OUT_OF_TIME = "Semgrep ran out of time on a.py (1.2 s in the first scan)."
+AS_BEFORE = {
+    "no-rules-key": "Semgrep report is incomplete or malformed; use --time",
+    "null-rules": "Semgrep requires scanned files and executed rules (--time)",
+    "null-match-time": OUT_OF_TIME,
+    "text-match-time": OUT_OF_TIME,
+    "match-times-no-list": OUT_OF_TIME,
+}
+
+
+@pytest.mark.parametrize("broken", AS_BEFORE)
+def test_a_finished_scan_with_a_broken_time_field_fails_as_before(
+    runner: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    broken: str,
+) -> None:
+    script = [Scan(broken_times_report(broken)), LEFT_A, LEFT_A]
+    failed, _ = gate_run(runner, monkeypatch, script)
+    assert failed
+    assert f"FAIL security: {AS_BEFORE[broken]}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("broken", AS_BEFORE)
+def test_a_stopped_scan_with_a_broken_report_says_it_gave_no_times(
+    tmp_path: Path, broken: str
+) -> None:
+    from semgrep_report import name_the_slow
+
+    path = tmp_path / "semgrep.json"
+    path.write_text(json.dumps(broken_times_report(broken)))
+    with (tmp_path / "log").open("w+") as log:
+        log.write(STATUS)
+        name_the_slow(subprocess.TimeoutExpired(["uvx"], 60), SCAN, path, log)
+        log.seek(0)
+        assert log.read() == (
+            f"{STATUS}{STOPPED} and gave no times; it was scanning 1500 files\n"
+        )
+
+
 def untimed_report() -> JsonObject:
     return report(BOTH, [timeout("a.py")])
 
