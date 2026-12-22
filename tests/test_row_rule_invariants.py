@@ -265,7 +265,31 @@ CI_CELLS = [
     ),
     "own_base-1-1-faulted",
     "no_gates-1-1-faulted",
+    "gl_task-1-1-faulted",
+    "gh_push_name-1-1-faulted",
+    "gh_push_ref-1-1-faulted",
+    "gh_push_tag-1-1-faulted",
+    "gh_push_other-1-1-faulted",
+    "gl_push-1-1-faulted",
 ]
+GITHUB_PUSH = {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "push"}
+GITHUB_PUSH |= {"GITHUB_REPOSITORY": "o/n"}
+OTHER_RUNS = {
+    "gl_task": {
+        "GITLAB_CI": "true",
+        "CI_MERGE_REQUEST_IID": "7",
+        "CI_MERGE_REQUEST_TARGET_BRANCH_NAME": "develop",
+        "CI_MERGE_REQUEST_PROJECT_PATH": "o/n",
+    },
+    "gh_push_name": GITHUB_PUSH
+    | {"GITHUB_REF": "refs/heads/develop", "GITHUB_REF_NAME": "develop"},
+    "gh_push_ref": GITHUB_PUSH | {"GITHUB_REF": "refs/heads/develop"},
+    "gh_push_tag": GITHUB_PUSH
+    | {"GITHUB_REF": "refs/tags/develop", "GITHUB_REF_NAME": "develop"},
+    "gh_push_other": GITHUB_PUSH
+    | {"GITHUB_REF": "refs/heads/feature", "GITHUB_REF_NAME": "feature"},
+    "gl_push": {"GITLAB_CI": "true", "CI_COMMIT_BRANCH": "develop"},
+}
 
 
 def _ci_case(root: Path, monkeypatch: pytest.MonkeyPatch, cell: str) -> str:
@@ -291,6 +315,11 @@ def _ci_case(root: Path, monkeypatch: pytest.MonkeyPatch, cell: str) -> str:
             commit(root, "an unshipped plan")
         write(root, files)
         commit(root, "unshipped tests")
+    if kind in OTHER_RUNS:
+        git(root, "remote", "add", "origin", "https://github.com/o/n.git")
+        for name, value in OTHER_RUNS[kind].items():
+            monkeypatch.setenv(name, value)
+        return start
     _ci_request(root, monkeypatch, "main" if kind == "release" else "develop")
     return start
 
@@ -320,12 +349,18 @@ CI_BASE_STARTS = {
     "release-3-2-faulted": 52,
     "own_base-1-1-faulted": 8,
     "no_gates-1-1-faulted": 8,
+    "gl_task-1-1-faulted": 8,
+    "gh_push_name-1-1-faulted": 8,
+    "gh_push_ref-1-1-faulted": 8,
+    "gh_push_tag-1-1-faulted": 8,
+    "gh_push_other-1-1-faulted": 8,
+    "gl_push-1-1-faulted": 8,
 }
 
 
 def _ci_wanted(cell: str) -> tuple[int, int, bool]:
     kind, rows, tests, state = cell.split("-")
-    if kind != "task" or state == "normal":
+    if kind not in ("task", "gl_task") or state == "normal":
         return 0, 0, True
     return 1, (int(rows) * int(tests) if state == "faulted" else 0), True
 
