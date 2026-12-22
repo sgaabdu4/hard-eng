@@ -870,7 +870,7 @@ def current_commits(root: Path, tip: str) -> list[tuple[str, str, list[str]]] | 
         and HEX_REVISION.fullmatch(current)
         and holds(root, tip, UPDATE_REF)
         and waiting == (latest_verified(current) or current)
-        and (waiting != current or update_branch_tip(root) != tip)
+        and (waiting != current or not landed(root, tip, UPDATE_REF))
     )
     commits = branch_commits(root, tip, UPDATE_REF) if ready else None
     if commits is not None and all(generated(s, f) for _, s, f in commits):
