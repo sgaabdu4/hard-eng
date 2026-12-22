@@ -19,6 +19,8 @@ from project_files import UPDATE_BRANCH, UPDATE_REF, update_branch_tip
 if TYPE_CHECKING:
     from argparse import Namespace
 
+    from update_checkout import Releases
+
 RESULT_FILE = ".hard-eng/update-result.txt"
 LOG_FILE = ".hard-eng/update.log"
 TIDY_LOG = "hard-eng-tidy.log"
@@ -115,12 +117,6 @@ def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
 def revision_at(root: Path, ref: str) -> str | None:
     with source_reader(root) as read:
         return read(ref)
-
-
-def held_releases(root: Path, tip: str) -> tuple[str | None, str | None]:
-    """The releases of the base at `tip` and of the update branch, from one Git process."""
-    with source_reader(root) as read:
-        return read(tip), read(UPDATE_REF)
 
 
 def shipping_base(root: Path) -> str:
@@ -743,6 +739,7 @@ def existing_update(
     unavailable: ValueError | None = None,
     default: str = "",
     same: bool = False,
+    releases: "Releases | None" = None,
 ) -> str | None:
     """Why the update branch is kept as it is; None when the newest release may replace it. The default branch is asked only when the shipping base lacks the commits, so only before a refusal."""
     from update_checkout import (
@@ -783,7 +780,7 @@ def existing_update(
         from update_checkout import unfinished_note
 
         subjects = [subject for _, subject, _ in commits]
-        return unfinished_note(root, tip, subjects, same)
+        return unfinished_note(root, tip, subjects, same, releases)
     if worktree is not None:
         refuse_running_checkout(root, worktree, primary)
     return None
@@ -803,22 +800,23 @@ def build_update(
     from update import update
     from update_checkout import (
         built_commit,
+        held_releases,
         land_prepared_update,
         read_update_checkout,
         refuse_changed_checkout,
     )
 
     tip = fetch_base(root, base)
-    same = False
+    same, releases = False, None
     if update_blocker(root) is None:
-        held, release = held_releases(root, tip)
-        if held is None:
+        releases = held_releases(root, tip)
+        if releases.base is None:
             return NOT_PUBLISHED
-        same = held == release
+        same = releases.base == releases.branch
     expected = update_branch_tip(root)
     worktree, primary, unavailable = read_update_checkout(root)
     if outcome := existing_update(
-        root, tip, worktree, primary, unavailable, default, same
+        root, tip, worktree, primary, unavailable, default, same, releases
     ):
         return outcome
     with candidate_worktree(root, tip, claim=True) as candidate:
