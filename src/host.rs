@@ -634,11 +634,12 @@ fn link_names_next(value: &str) -> bool {
 
 fn link_rel(text: &mut Reader) -> Option<String> {
     let mut rel = None;
+    let mut anchored = false;
     loop {
         skip(text, |c| c.is_ascii_whitespace());
         match text.next() {
             Some(';') => {}
-            Some(',') | None => return Some(rel.unwrap_or_default()),
+            Some(',') | None => return Some(rel.filter(|_| !anchored).unwrap_or_default()),
             Some(_) => return None,
         }
         skip(text, |c| c.is_ascii_whitespace());
@@ -650,6 +651,7 @@ fn link_rel(text: &mut Reader) -> Option<String> {
         } else {
             String::new()
         };
+        anchored |= name.eq_ignore_ascii_case("anchor");
         if rel.is_none() && name.eq_ignore_ascii_case("rel") {
             rel = Some(value);
         }
