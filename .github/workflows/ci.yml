@@ -23,10 +23,6 @@ jobs:
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
     outputs:
       replay: ${{ steps.cases.outputs.replay }}
     steps:
@@ -60,14 +56,30 @@ jobs:
           path: ${{ runner.temp }}/rule-changes/
           if-no-files-found: error
           retention-days: 1
+
+  stage:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
       - name: Print the stage list
-        if: ${{ !cancelled() && github.event_name == 'push' }}
         env:
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: cargo run --locked --quiet -- stage --root tests/fixtures/ts-workspace --base "$BEFORE" --base-branch rebuild/from-scratch --keep "$RUNNER_TEMP/stage-replies"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() && github.event_name == 'push' }}
+        if: ${{ !cancelled() }}
         with:
           name: stage-replies-${{ github.run_attempt }}
           path: ${{ runner.temp }}/stage-replies/

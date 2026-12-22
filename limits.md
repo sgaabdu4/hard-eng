@@ -107,3 +107,4 @@
 - A file that a repair put back completely as on the base has left the change, so a finding with a line in it counts as base.
 - `git::merge_base` reads exit 1 with no text as no merge base and does not look at the error text, because Git also writes a hint about the graft file there; a lost or damaged commit ends with another exit code.
 - On a push to the base branch, the stage step only prints. No real reply yet shows that a push run can read the record archive of the merged request. The skip stays off until one real push shows that read.
+- The stage job has `continue-on-error`, so it cannot make a push run red while it only prints. Slice 3c must remove that key when it gives the job a reader.
