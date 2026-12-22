@@ -128,7 +128,9 @@ def reviewer(monkeypatch: pytest.MonkeyPatch) -> Reviewer:
 class Scene:
     """A branch with pictures of one byte pattern, and the record of their one clean read."""
 
-    def __init__(self, project: Path, reviewer: Reviewer, pattern: str, same: bool):
+    def __init__(
+        self, project: Path, reviewer: Reviewer, pattern: str, same: bool
+    ) -> None:
         self.project, self.reviewer = project, reviewer
         (project / ".gitignore").write_text(".hard-eng/\n")
         branch_off(project)
@@ -306,13 +308,13 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_at_a_later_head(
     assert wrong == []
 
 
-def at_one_head(at: Scene) -> Record:
-    """The clean read at a head where the cited lines moved and the answers are used again before it."""
+def at_one_head(at: Scene) -> tuple[Record, Path, list[object]]:
+    """The clean read at a head where the cited lines moved and the answers are used again before it, with its file and an empty list of wrong rows."""
     at.change()
     at.capture()
     first = at.run(at.images)
     at.reviewer.repeat = {image.read_bytes() for image in at.images}
-    return first
+    return first, at.path(at.images), []
 
 
 def changes(count: int) -> Iterator[int | None]:
@@ -325,9 +327,7 @@ def test_a_rerun_at_the_same_head_keeps_no_carried_entry_of_that_head(
     scene: Callable[[str, bool], Scene], pattern: str, same: bool
 ) -> None:
     at = scene(pattern, same)
-    first = at_one_head(at)
-    path = at.path(at.images)
-    wrong: list[object] = []
+    first, path, wrong = at_one_head(at)
     for states, changed in zip(cases(len(pattern)), changes(len(pattern))):
         path.write_text(json.dumps(at.stated(first, states)))
         at.capture(changed)
@@ -354,9 +354,7 @@ def test_each_entry_of_a_run_is_decided_by_its_own_read_beside_a_new_picture(
     scene: Callable[[str, bool], Scene], pattern: str, same: bool
 ) -> None:
     at = scene(pattern, same)
-    first = at_one_head(at)
-    path = at.path(at.images)
-    wrong: list[object] = []
+    first, path, wrong = at_one_head(at)
     new = at.images[0].with_name("new.png")
     new.write_bytes(PNG + b"new")
     at.pixels[new] = 6
