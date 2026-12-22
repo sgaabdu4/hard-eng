@@ -10,7 +10,6 @@ import look_records
 import pytest
 import ui_measure
 from conftest import commit, git
-from look_pictures import RunEntry
 from plans import usability_rules
 from test_look import (
     PNG,
@@ -72,6 +71,8 @@ def findings_over_three(tmp_path: Path, project: Path) -> tuple[list[Path], str]
 def covering(
     project: Path, images: list[Path]
 ) -> tuple[dict[str, object], set[str]] | None:
+    from look_pictures import RunEntry
+
     digests = [sha(image) for image in images]
     keys = look_records.image_keys(
         project,
