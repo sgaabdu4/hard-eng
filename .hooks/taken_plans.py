@@ -232,8 +232,10 @@ def unread_pictures(root: Path, base: str, groups: list[Group]) -> set[str]:
 
 def owed_gates(root: Path, base: str | None, groups: list[Group]) -> list[Group]:
     """The gates of `groups` that the first check of this Stop did not select. Only a picture beside a hidden plan selects more than it did, so one more selection without such pictures gives the gates that ran."""
+    if base is None:
+        return []
     every = config_groups(parse_config(kept_text(root / "hard-eng.gates.json")))
-    pictures = unread_pictures(root, base, every) if base else set()
+    pictures = unread_pictures(root, base, every)
     if not pictures:
         return []
     names = (changed_files(root, base) or set()) - pictures
