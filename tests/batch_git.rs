@@ -2598,7 +2598,10 @@ impl Broken {
         fs::create_dir(&bin)?;
         let file = bin.join("git");
         let real = String::from_utf8(found.stdout)?;
-        program_file(&file, &script.replace("GIT", real.trim()))?;
+        program_file(
+            &file,
+            &script.replace("'GIT'", &format!("'{}'", real.trim())),
+        )?;
         let path = format!("{}:{}", shown(&bin), std::env::var("PATH")?);
         self.set.push(("PATH", path));
         Ok(())
