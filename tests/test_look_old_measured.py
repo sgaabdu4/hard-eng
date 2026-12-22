@@ -785,7 +785,7 @@ def test_equal_bytes_with_distinct_keys_preserve_the_verdict_and_reread_changes(
         assert "this head already has a findings verdict" in output
         assert result == initial
     else:
-        assert "sent 2 of 2 pictures to the reviewer" in output
+        assert "sent 1 of 2 pictures to the reviewer; held back 1" in output
         after = listed(result, "images")
         assert after[0]["inputs"] != before[0]["inputs"]
         assert after[1]["inputs"] == before[1]["inputs"]
