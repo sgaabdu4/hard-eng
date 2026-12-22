@@ -854,7 +854,7 @@ fn a_rule_proof_needs_a_rule_that_the_program_holds_and_no_file() {
         let known = judge(&file(vec![row("rule", "known")]).text(), moment, &no_files);
         assert_eq!(known.rows, vec![ready("rule", "known")]);
         assert_eq!(known.verdict, Verdict::Ready);
-        for id in ["HE-NO-SUCH-RULE", "he-file-length", "HE-FILE-LENGTH "] {
+        for id in ["HE-NO-SUCH-RULE", "he-file-length", "HE-FILE-LENGTH-2"] {
             let mut unknown = row("rule", "unknown");
             change(&mut unknown.proof, "rule", &quoted(id));
             let expected = vec![fault("proof.rule", Reason::UnknownRule(id.into()))];
@@ -1898,4 +1898,118 @@ fn an_unknown_key_is_named_by_its_object_and_its_index() {
     let expected = [("row", 0), ("proof", 2), ("proof", 3), ("row", 4)];
     let expected = expected.map(|(object, index)| unknown(object, index));
     assert_eq!(reading.rows[0].result, faulty(expected.to_vec()));
+}
+
+const NAME_CHARACTERS: &str = concat!(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+    "0123456789",
+    "._-/+@#=",
+);
+
+fn with_rules(rules: BTreeSet<String>) -> Result<Facts, Vec<BadFact>> {
+    Facts::new(BTreeSet::new(), BTreeSet::new(), rules)
+}
+
+#[test]
+fn every_character_passes_or_is_refused_in_a_rule_id_by_the_closed_set() {
+    let marks = "._-/+@#=";
+    let passed = passed_of_every_character(
+        NAME_CHARACTERS,
+        [marks, marks, "", ""],
+        with_rules,
+        BadFact::NotRuleId,
+    );
+    assert_eq!(passed, [62, 62, 70, 70]);
+}
+
+#[test]
+fn a_rule_id_outside_the_name_form_is_refused_at_both_doors() {
+    let longest = "a".repeat(128);
+    let too_long = "a".repeat(129);
+    for id in [
+        "   ",
+        "\0",
+        "rule\0id",
+        "rule\n",
+        "HE-FILE-LENGTH ",
+        " a",
+        "-a",
+        "a b",
+        "a:b",
+        "\u{e9}",
+        "a\u{200b}",
+        too_long.as_str(),
+    ] {
+        let refused = Err(vec![BadFact::NotRuleId(id.into())]);
+        assert_eq!(with_rules(names(&["HE-FILE-LENGTH", id])), refused);
+        let mut bad = row("rule", "bad");
+        change(&mut bad.proof, "rule", &quoted(id));
+        let expected = fault("proof.rule", Reason::NotRuleId(id.into()));
+        assert_eq!(beside_a_good_row(bad), both_moments(&[expected]), "{id:?}");
+    }
+    assert_eq!(
+        with_rules(names(&[""])),
+        Err(vec![BadFact::NotRuleId(String::new())])
+    );
+    for id in [
+        "a",
+        "0",
+        "HE-FILE-LENGTH",
+        "ai-sdk-retries",
+        "a/b@c#d=e+f_g.h",
+        longest.as_str(),
+    ] {
+        let mut good = row("rule", "good");
+        change(&mut good.proof, "rule", &quoted(id));
+        let reading = judge(
+            &file(vec![good]).text(),
+            Moment::Verify,
+            &facts_of(&[], &[], &[id]),
+        );
+        assert_eq!(reading.verdict, Verdict::Ready, "{id:?}");
+    }
+}
+
+#[test]
+fn facts_name_each_bad_part_by_its_own_place_in_one_list() {
+    let tree = || names(&["../x", "src", "src/a.rs"]);
+    assert_eq!(
+        Facts::new(tree(), tree(), names(&["\n", "a", "b c"])),
+        Err(vec![
+            not_plain(Tree::Base, "../x"),
+            folder(Tree::Base, "src"),
+            not_plain(Tree::Head, "../x"),
+            folder(Tree::Head, "src"),
+            BadFact::NotRuleId("\n".into()),
+            BadFact::NotRuleId("b c".into()),
+        ])
+    );
+}
+
+#[test]
+fn a_path_that_is_not_plain_makes_no_other_path_a_folder() {
+    for (plain, odd) in [
+        ("src", "src/.."),
+        ("src", "src/."),
+        ("src", "src/"),
+        ("src", "src/a:b"),
+        ("a/b", "a/b//c"),
+    ] {
+        let found = Facts::new(names(&[plain, odd]), BTreeSet::new(), BTreeSet::new());
+        assert_eq!(found, Err(vec![not_plain(Tree::Base, odd)]));
+    }
+}
+
+#[test]
+fn a_file_with_a_fault_of_its_own_gives_no_header() {
+    for plant in FILE_PLANTS {
+        let reading = read(&planted_file(&[plant], &[], &[]), Moment::Verify);
+        assert_eq!(reading.header, None, "{plant:?}");
+    }
+    for how in ["missing", "[]", "5", "repeated"] {
+        let mut shape = file(vec![row("test", "good")]);
+        change(&mut shape.fields, "criteria", how);
+        assert_eq!(read(&shape, Moment::Verify).header, None, "{how}");
+    }
 }
