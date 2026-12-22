@@ -18,7 +18,7 @@ HEAD_FAILS = (
     "the test fails at the head, so it cannot prove the fix; make it pass at the "
     "head first"
 )
-NO_RUN = "(no run): its command has no form for this one test"
+NO_RUN = "(no run): Hard Eng cannot build a run of this one test"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
 PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
     "passed",
@@ -29,7 +29,7 @@ PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
 )
 WHY = {
     ERROR: "the runner reports an error for this test or its file",
-    SKIPPED: "the runner skipped this test; a check in which it runs proves it",
+    SKIPPED: "the runner reports this test as skipped; a check in which it runs and passes proves it",
     NOT_RUN: "its result does not name this test",
 }
 Candidate = tuple[str, str, str, frozenset[str], str]
