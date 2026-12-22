@@ -88,18 +88,28 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
     };
     let unread = |place: usize| move |_: GitError| vec![Fault::Unread(head(place))];
     let last = earlier.len();
-    let unknown = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
     let mut changed: BTreeMap<String, Changed> = BTreeMap::new();
     for (path, change) in git::added_between(root, newest_base, newest).map_err(unread(last))? {
         let branch = match change {
             Between::Added(lines) => numbers(&lines),
-            Between::Deleted | Between::Unknown => BTreeSet::new(),
+            Between::Deleted => BTreeSet::new(),
+            Between::Unknown => {
+                unknown.insert(path.clone());
+                BTreeSet::new()
+            }
         };
         let repair = BTreeSet::new();
         changed.insert(path, Changed { branch, repair });
     }
     if let Some(first) = earlier.first() {
-        for (path, change) in git::added_between(root, first, newest).map_err(unread(last))? {
+        let has_lines = |path: &str| {
+            changed
+                .get(path)
+                .is_some_and(|file| !file.branch.is_empty())
+        };
+        let since_first = git::added_between_matching(root, first, newest, has_lines);
+        for (path, change) in since_first.map_err(unread(last))? {
             let Some(file) = changed.get_mut(&path) else {
                 continue;
             };
@@ -108,6 +118,9 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
                     .intersection(&file.branch)
                     .copied()
                     .collect();
+            } else {
+                *file = Changed::default();
+                unknown.insert(path);
             }
         }
     }
