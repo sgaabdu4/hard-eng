@@ -3,10 +3,12 @@
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
 from functools import partial
+from importlib.metadata import distribution
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +16,7 @@ import gate_cache
 import project_files
 import pytest
 import regression_red
+import test_regression_red
 from conftest import commit, git
 from gate_config import Gate, Group, listed_names
 from plan_order import RegressionCandidate, order_problem
@@ -47,6 +50,7 @@ LOCKS = {
     "dart": "app/pubspec.lock",
 }
 PATCHED = '{"patchedDependencies": {"zod@1.0.0": "fixes/zod.patch"}}'
+PYTEST = ("python", "-m", "pytest")
 SITE = "app/.venv/lib/python3.13/site-packages"
 RECORDS = "app/.dart_tool/package_config.json"
 
@@ -110,6 +114,22 @@ def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 Check = Callable[[], tuple[bool, list[str]]]
 
 
+def _own_environment(repo: Path) -> None:
+    """A real `.venv` folder with the pytest of this run, as uv makes it."""
+    home = repo / ".venv"
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    for name in ("pytest", "pluggy", "iniconfig", "packaging", "pygments"):
+        package = distribution(name)
+        for file in package.files or ():
+            if ".." not in file.parts and file.suffix != ".pyc":
+                place = home / "lib" / version / "site-packages" / file
+                place.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(package.locate_file(file)), place)
+    write(repo, ".venv/pyvenv.cfg", (Path(sys.prefix) / "pyvenv.cfg").read_text())
+    (home / "bin").mkdir()
+    (home / "bin/python").symlink_to(Path(sys.executable).resolve())
+
+
 @pytest.fixture
 def real_check(
     repository: Path,
@@ -117,12 +137,15 @@ def real_check(
     capsys: pytest.CaptureFixture[str],
 ) -> Callable[..., Check]:
     def make(path: str, body: str = RED) -> Check:
-        write(repository, ".gitignore", "__pycache__/\n")
+        write(repository, ".gitignore", "__pycache__/\n.venv/\n")
+        _own_environment(repository)
         write(repository, "src/other.py", "A = 1\n")
         write(repository, "uv.lock", uv_lock())
-        write(repository, "pyproject.toml", '[project]\nname = "app"\n')
+        write(repository, "pyproject.toml", '[project]\nname = "app"\nversion = "1"\n')
+        groups = [_python_group(cmd=["uv", "run", "--no-sync", *PYTEST])]
+        monkeypatch.setattr(test_regression_red, "_python_group", lambda: groups[0])
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
         base, _ = _setup_calc_fix(repository, body, FIXED)
-        groups = [_python_group()]
         if path == "local":
             _write_py_report(repository, "tests/test_calc.py", ["test_tax"])
 
@@ -207,6 +230,7 @@ class Case:
         self.node = "test_tax"
         self.files = {self.source}
         monkeypatch.setenv("PROOF_FLAG", "1")
+        monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
         for name in ("bun", "dart", "flutter"):
             self.tool(name, "1")
         monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
@@ -390,7 +414,7 @@ def test_a_changed_package_folder_runs_the_proof_again(
     project = case("python")
     write(project.repo, "uv.lock", uv_lock())
     write(project.repo, "pyproject.toml", "\n")
-    project.patch.setenv("UV_PROJECT_ENVIRONMENT", str(project.repo / "app/.venv"))
+    shutil.copytree(project.repo / "app/.venv", project.repo / ".venv")
     assert [project.check(), project.check()] == [True, False]
     project.folder = "."
     assert [project.check(), project.check()] == [True, False]
