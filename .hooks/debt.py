@@ -12,7 +12,7 @@ from typing import cast
 
 from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
-from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY
+from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY, SEMGREP_STOPPED
 
 JUDGED = "judged.txt"
 WORD_CHARACTER = re.compile(r"\w")
@@ -202,7 +202,13 @@ def real_lines(root: Path, group: Group, gate: Gate, output: str) -> list[str]:
         from debt_update import biome_lines
 
         cleaned = biome_lines(root, group, gate, cleaned)
-    return [line for line in cleaned if line and not RUNNER_LINES.match(line)]
+    return [
+        line
+        for line in cleaned
+        if line
+        and not line.startswith(SEMGREP_STOPPED)
+        and not RUNNER_LINES.match(line)
+    ]
 
 
 def may_run_biome(command: list[str]) -> bool:

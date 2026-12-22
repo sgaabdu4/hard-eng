@@ -14,6 +14,8 @@ SEMGREP_FELL_BACK = "semgrep-core rule validation failed"
 # Semgrep prints each of these titles on a line of its own, in a box, in every scan that is not quiet; quiet mode hides the line above.
 SEMGREP_TITLES = ("Scan Status", "Scan Summary")
 SEMGREP_NO_SUMMARY = "Semgrep printed no scan summary"
+# Hard Eng starts each line about a stopped scan with this; such a line is no finding.
+SEMGREP_STOPPED = "Hard Eng: Semgrep was stopped at its limit"
 
 
 def one_line(text: object) -> str:
