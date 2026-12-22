@@ -1579,6 +1579,11 @@ fn a_true_pair_keeps_its_proved_cause_and_costs_one_join_more_or_two_from_an_old
         let wanted = aside("last", ids[3], &["shared"], With::Member("first".into()));
         assert_eq!(asides(&answer), [wanted]);
         assert_eq!(batch.answer()?, answer, "again");
+        assert_eq!(
+            batch.facts().joins.len(),
+            5,
+            "the decision sees no join of a pair"
+        );
         return Ok(());
     }
     for (older, more) in [(false, 1), (true, 2)] {
