@@ -617,7 +617,8 @@ def mark_part(
     shard: str | None, proven: bool, base: str | None = None, judged: bool = False
 ) -> None:
     if shard:
-        from shards import mark_rules, mark_shard
+        from debt import mark_rules
+        from shards import mark_shard
 
         mark_shard(ROOT, shard, proven)
         if judged and shard == "rest":
@@ -625,7 +626,7 @@ def mark_part(
 
 
 def judged_by_rest(base: str | None) -> bool:
-    from shards import rules_judged
+    from debt import rules_judged
 
     return rules_judged(ROOT, base)
 
