@@ -240,7 +240,9 @@ def test_moves_renames_and_removals(
     write(root, change)
     found = findings(root)
     assert len(found) == len(new), found
-    assert all(f"the new part {name} " in line for name, line in zip(new, found))
+    assert all(
+        f"the new part {name} " in line for name, line in zip(new, found, strict=True)
+    )
 
 
 def test_the_same_name_in_another_language_is_new(tmp_path: Path) -> None:
@@ -257,8 +259,10 @@ def test_the_same_name_in_another_language_is_new(tmp_path: Path) -> None:
         ("lib/ui/promo.dart", "class PromoSpinner extends StatelessWidget {}\n"),
         (
             "ios/UI/Promo.swift",
-            "import SwiftUI\n\nstruct PromoSpinner: View {\n"
-            '    var body: some View { Text("x") }\n}\n',
+            (
+                "import SwiftUI\n\nstruct PromoSpinner: View {\n"
+                '    var body: some View { Text("x") }\n}\n'
+            ),
         ),
         (
             "android/ui/Promo.kt",
