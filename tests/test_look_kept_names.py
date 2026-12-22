@@ -265,6 +265,42 @@ def test_a_run_with_the_stored_names_leaves_the_record_as_it_is(scene: Make) -> 
     assert at.path(at.images).read_bytes() == before
 
 
+def test_equal_pictures_that_swap_captures_ask_no_second_verdict_of_a_findings_head(
+    scene: Make,
+) -> None:
+    """The result is that of develop at `aa1445486`."""
+    at = scene("aa", False)
+    at.capture()
+    at.reviewer.repeat = {PNG + b"a"}
+    before = at.run(at.images)
+    one, two = at.images
+    at.pixels = {one: at.pixels[two], two: at.pixels[one]}
+    at.capture()
+    at.reviewer.repeat = set()
+    at.reviewer.frames = {}
+    assert (at.run(at.images), at.reviewer.frames) == (before, {})
+
+
+@pytest.mark.parametrize(
+    ("pattern", "same"), [("ab", True), ("aa", True), ("aa", False)]
+)
+def test_a_renamed_picture_beside_a_new_one_is_carried_from_its_own_head(
+    scene: Make, pattern: str, same: bool
+) -> None:
+    """Closed end (b) of the plan: no finished run at this head read the picture under its new name."""
+    at = scene(pattern, same)
+    at.capture()
+    at.run(at.images)
+    images = move(at, (1,))
+    at.run(images)
+    new = images[0].with_name("new.png")
+    new.write_bytes(PNG + b"new")
+    at.pixels[new] = 6
+    at.capture()
+    found = entries(at.run([*images, new]))
+    assert [item.get("carried_from") for item in found] == [None, at.head, None]
+
+
 def test_a_rename_in_another_order_keeps_the_dispute_and_the_item_of_each_picture(
     scene: Make,
 ) -> None:
