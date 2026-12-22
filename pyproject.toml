@@ -42,5 +42,5 @@ search-path = [".hooks", "tests", ".agents/skills/trello-coordinator/scripts", "
 extend_exclude = ['^\.agents/skill-sources/']
 
 [tool.ruff.lint.isort]
-known-first-party = ["candidate", "proof_owner", "reuse_rules"]
+known-first-party = ["candidate", "debt_schedule", "proof_owner", "reuse_rules"]
 known-third-party = ["coverage"]
