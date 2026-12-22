@@ -2002,7 +2002,7 @@ fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
 }
 
 #[test]
-fn check_jobs_decline_extensionless_inheritance() -> Fine {
+fn check_jobs_follow_extensionless_inheritance() -> Fine {
     let repo = ready("store-check-implicit")?;
     repo.append(".gitignore", "\n/local\n")?;
     write(
@@ -2012,12 +2012,14 @@ fn check_jobs_decline_extensionless_inheritance() -> Fine {
     )?;
     write(&repo.root, "local.json", "{}")?;
     change(&repo)?;
-    for content in ["{}", "{ }", "{ }"] {
-        write(&repo.root, "local", content)?;
+    for (file, content) in [("local", "{}"), ("local", "{ }"), ("local.json", "{ }")] {
+        write(&repo.root, file, content)?;
         check_store(&repo, false)?;
-        assert!(entries(&repo).is_empty());
+        check_store(&repo, true)?;
     }
-    Ok(())
+    fs::remove_file(repo.root.join("local"))?;
+    check_store(&repo, false)?;
+    check_store(&repo, true)
 }
 
 #[test]
