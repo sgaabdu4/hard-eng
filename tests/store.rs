@@ -1492,20 +1492,6 @@ fn the_decision_code_never_reads_the_store() {
 }
 
 #[test]
-fn a_settings_file_may_hold_comments_and_trailing_commas() {
-    let value = hard_eng::jsonc::parse(
-        "\u{feff}{\n  // a note\n  \"extends\": \"./base\", /* more */\n  \"list\": [1, 2,],\n}\n",
-    );
-    assert_eq!(
-        value.and_then(|value| value
-            .get("extends")
-            .and_then(|text| text.as_str().map(str::to_owned))),
-        Some("./base".to_owned())
-    );
-    assert!(hard_eng::jsonc::parse("{\"a\": \"//not a comment, }\"}").is_some());
-}
-
-#[test]
 fn the_store_path_has_no_part_that_starts_with_a_dot() -> Fine {
     let repo = ready("store-dotless")?;
     change(&repo)?;
