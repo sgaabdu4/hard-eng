@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 use zip::CompressionMethod::{Deflated, Stored};
 
@@ -201,8 +202,12 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         return Err(Unread::Entries);
     }
     let mut unpacked: u64 = 0;
+    let mut names = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive.by_index_data(index).map_err(|_| Unread::Unpacked)?;
+        if !names.insert(entry.name().map_err(|_| Unread::Unopenable)?.into_owned()) {
+            return Err(Unread::Doubled);
+        }
         if !matches!(entry.compression(), Stored | Deflated) {
             return Err(Unread::Unopenable);
         }
