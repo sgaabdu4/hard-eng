@@ -2046,7 +2046,7 @@ fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
         (
             "the owner refuses every job of the project",
             record.clone(),
-            Ok(keys_of(&tree, &[], Some("nothing is installed"))),
+            Ok(keys_of(&"d".repeat(40), &[], Some("nothing is installed"))),
             "key js-lint: not computed, nothing is installed",
         ),
         (
@@ -2202,7 +2202,9 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
     };
     let mut world = covering_world(&repo, &head, &[])?;
     world.blob = Some(archived(&records)?);
+    let asked = Cell::new(0);
     let owner = |project: &Path, before: &str| {
+        asked.set(asked.get() + 1);
         hard_eng::check::keys(project, before, &bun.clone().into()).map_err(|error| error.0)
     };
     let jobs = ["js-format", "js-lint", "js-types", "switch-offs-added"];
@@ -2219,6 +2221,76 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         .map(|job| format!("key {job}: key equal: yes"))
         .collect();
     assert_eq!(key_lines(&lines), want, "{lines:#?}");
+    assert_eq!(asked.get(), 1);
+    Ok(())
+}
+
+fn fixture_repo(name: &str) -> Result<(PathBuf, PathBuf, String), Box<dyn Error>> {
+    let top = scratch::scratch(name)?;
+    let project = top.join("ws");
+    copy_tree(Path::new(FIXTURE), &project)?;
+    git(&top, &["init", "-q", "-b", BRANCH])?;
+    git(&top, &["add", "ws"])?;
+    let before = commit(&top, &[("tools.lock.json", "{}\n")], "before")?;
+    Ok((top, project, before))
+}
+
+#[test]
+fn the_owner_refuses_an_unchanged_tree_a_project_with_nothing_installed_and_an_analyzer_project()
+-> Result<(), Box<dyn Error>> {
+    let bun: hard_eng::work::Tool = PathBuf::from("/absent/bun").into();
+    let (_, project, before) = fixture_repo("stage-run-key-unchanged")?;
+    let unchanged = hard_eng::check::keys(&project, &before, &bun)?;
+    let (top, bare, bare_before) = fixture_repo("stage-run-key-bare")?;
+    for folder in ["", "packages/app-one/", "packages/consumer/"] {
+        std::fs::remove_dir_all(bare.join(format!("{folder}node_modules")))?;
+    }
+    let text = bare.join("packages/shared/src/text.ts");
+    let source = std::fs::read_to_string(&text)? + "\nexport const stageKey = 1;\n";
+    commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
+    let bare = hard_eng::check::keys(&bare, &bare_before, &bun)?;
+    let app = scratch::scratch("stage-run-key-app")?;
+    git(&app, &["init", "-q", "-b", BRANCH])?;
+    let app_before = commit(&app, &[("pubspec.yaml", "name: app\n")], "before")?;
+    let app = hard_eng::check::keys(&app, &app_before, &bun)?;
+    let got: Vec<(Option<String>, bool)> = [unchanged, bare, app]
+        .into_iter()
+        .map(|keys| (keys.refused, keys.jobs.is_empty()))
+        .collect();
+    let want = [
+        "no file changed, so check writes no record",
+        "nothing is installed",
+        "the analyzer checks this project, so check keys none of these jobs",
+    ]
+    .map(|cause| (Some(cause.to_owned()), true));
+    assert_eq!(got, want);
+    Ok(())
+}
+
+#[test]
+fn a_check_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-key-unread")?;
+    git(&repo.root, &["rm", "-q", "--", "tools.lock.json"])?;
+    git(&repo.root, &["commit", "-q", "-m", "drop"])?;
+    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
+    let pushed = git(
+        &repo.root,
+        &["commit-tree", &tree, "-p", &repo.before, "-m", "pushed"],
+    )?;
+    let (lines, _) = reported_in(
+        &repo,
+        whole_world(&repo)?,
+        &push_of(&repo, &pushed, Some(&repo.before))?,
+        Some(vec!["js-lint", "js-test"]),
+        &repo.root,
+    )?;
+    assert!(
+        lines.contains(&"job js-lint: run inputs-not-read".to_owned())
+            && key_lines(&lines)
+                == ["key js-lint: no record, the job of a request run is not read"]
+            && keys_in_place(&lines),
+        "{lines:#?}"
+    );
     Ok(())
 }
 
