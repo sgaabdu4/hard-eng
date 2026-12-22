@@ -11,6 +11,7 @@ import ci_jobs
 import pytest
 import shards
 from ci_setup import adapt_ci
+from comments import security_switch_offs
 from conftest import SOURCE, WORKFLOW_TEMPLATE, git
 from gate_config import GateConfig
 from gitlab_ci import configure_gitlab_ci
@@ -24,17 +25,18 @@ from join_forms import (
     GITLAB_CELLS,
     GITLAB_CONDITION,
     GITLAB_WAIT,
-    PLAIN_GITHUB,
-    PLAIN_GITLAB,
+    SAFE_GITHUB,
+    SAFE_GITLAB,
     Cell,
     gates,
     github_text,
     gitlab_text,
+    step,
 )
 from shipping import ShippingError
 from whole_project import switch_offs
 
-ACCEPTED, REFUSED, OPEN = "accepted", "refused", "open"
+ACCEPTED, REFUSED = "accepted", "refused"
 ANY: frozenset[str] = frozenset()
 
 
@@ -51,36 +53,17 @@ def one_of(*names: str) -> frozenset[str]:
 
 
 FAILS_THE_JOIN = one_of("generated-block", "one-line", "shell-test")
-NO_REST = one_of("unpaired", "absent")
+WHOLE_REST = one_of("covers", "paired")
 GITHUB_TABLE = [
-    Row(ANY, ANY, ANY, one_of("skippable", "may-fail"), REFUSED),
-    Row(ANY, one_of("always", "failure", "skips"), ANY, ANY, REFUSED),
-    Row(one_of("direct"), ANY, ANY, NO_REST, REFUSED),
-    Row(ANY, ANY, FAILS_THE_JOIN, NO_REST, OPEN),
-    Row(ANY, ANY, ANY, NO_REST, REFUSED),
-    Row(ANY, ANY, FAILS_THE_JOIN, ANY, ACCEPTED),
-    Row(ANY, one_of("any-result"), ANY, ANY, REFUSED),
-    Row(one_of("none"), ANY, ANY, ANY, REFUSED),
-    Row(one_of("through-any-result"), ANY, ANY, ANY, OPEN),
-    Row(ANY, ANY, ANY, ANY, ACCEPTED),
+    Row(one_of("direct"), one_of("any-result"), FAILS_THE_JOIN, WHOLE_REST, ACCEPTED),
+    Row(ANY, ANY, ANY, ANY, REFUSED),
 ]
+NAMED = one_of("direct", "mapping", "optional")
+ONLY_ON_SUCCESS = one_of("none", "on-success", "rule-on-success")
 AFTER_A_FAILURE = one_of("always", "rule-always")
-NO_WAIT = one_of("none", "empty", "same-stage", "through-any-result")
 GITLAB_TABLE = [
-    Row(
-        ANY,
-        ANY,
-        ANY,
-        one_of("absent", "may-fail", "filtered", "shell-condition"),
-        REFUSED,
-    ),
-    Row(ANY, one_of("failure", "manual", "rule-never"), ANY, ANY, REFUSED),
-    Row(ANY, AFTER_A_FAILURE, one_of("own-file"), ANY, OPEN),
-    Row(NO_WAIT, ANY, one_of("own-file"), ANY, OPEN),
-    Row(ANY, AFTER_A_FAILURE, ANY, ANY, REFUSED),
-    Row(NO_WAIT, ANY, ANY, ANY, REFUSED),
-    Row(one_of("optional"), ANY, ANY, ANY, OPEN),
-    Row(ANY, ANY, ANY, ANY, ACCEPTED),
+    Row(NAMED, ONLY_ON_SUCCESS, ANY, WHOLE_REST, ACCEPTED),
+    Row(ANY, ANY, ANY, ANY, REFUSED),
 ]
 
 
@@ -92,16 +75,6 @@ def result_of(table: list[Row], cell: Cell) -> str:
             not allowed or fact in allowed
             for allowed, fact in zip(row[:4], cell, strict=True)
         )
-    )
-
-
-def expected_result(table: list[Row], cell: Cell, entry: str) -> str:
-    """The policy check refused a workflow with no whole rest job before this rule, so nothing is open there."""
-    result = result_of(table, cell)
-    return (
-        REFUSED
-        if result == OPEN and entry == POLICY and cell.rest in NO_REST
-        else result
     )
 
 
@@ -152,19 +125,14 @@ def test_each_cell_of_the_table_has_its_result(
     wrong = [
         cell
         for cell in cells
-        if (expected := expected_result(table, cell, entry)) != OPEN
-        and (
-            REFUSED
-            if refusals(tmp_path, name, text_of(name, cell), entry)
-            else ACCEPTED
-        )
-        != expected
+        if bool(refusals(tmp_path, name, text_of(name, cell), entry))
+        != (result_of(table, cell) == REFUSED)
     ]
     assert wrong == []
 
 
 def refused_with_no_shards(name: str, cell: Cell, entry: str) -> bool:
-    """The rule before this one: with no sharded gate nothing asks what the join waits for."""
+    """What the check at the base of this rule refuses, from runs of it: with no sharded gate nothing asks what the join waits for."""
     if name == GITLAB:
         return cell.rest != "covers" or cell.condition in {
             "failure",
@@ -184,7 +152,7 @@ def refused_with_no_shards(name: str, cell: Cell, entry: str) -> bool:
 def test_a_project_with_no_sharded_gate_keeps_each_result(
     tmp_path: Path, name: str, cells: list[Cell], table: list[Row], entry: str
 ) -> None:
-    assert {result_of(table, cell) for cell in cells} == {ACCEPTED, REFUSED, OPEN}
+    assert {result_of(table, cell) for cell in cells} == {ACCEPTED, REFUSED}
     assert [
         cell
         for cell in cells
@@ -193,13 +161,38 @@ def test_a_project_with_no_sharded_gate_keeps_each_result(
     ] == []
 
 
+def refused_before(name: str, cell: Cell, entry: str) -> bool:
+    """The same for a sharded project, where the policy check also reads the condition of the join."""
+    return refused_with_no_shards(name, cell, entry) or (
+        name == GITHUB and cell.condition in {"always", "failure", "skips"}
+    )
+
+
+@FORGES
+def test_no_cell_goes_from_refused_to_accepted(
+    tmp_path: Path, name: str, cells: list[Cell], table: list[Row]
+) -> None:
+    counts = [
+        [
+            sum(refused_before(name, cell, entry) for cell in cells),
+            sum(
+                refused_before(name, cell, entry)
+                and not refusals(tmp_path, name, text_of(name, cell), entry)
+                for cell in cells
+            ),
+        ]
+        for entry in (FILE, POLICY)
+    ]
+    assert counts == ([[5, 0], [149, 0]] if name == GITHUB else [[13, 0], [13, 0]])
+
+
 @pytest.mark.parametrize(
     ("name", "cell", "entry", "first"),
     [
         *(
             (
                 GITHUB,
-                PLAIN_GITHUB._replace(wait="none", rest=rest),
+                SAFE_GITHUB._replace(wait="none", rest=rest),
                 POLICY,
                 "no workflow in .github/workflows runs it on every pull_request",
             )
@@ -207,25 +200,25 @@ def test_a_project_with_no_sharded_gate_keeps_each_result(
         ),
         (
             GITHUB,
-            PLAIN_GITHUB._replace(wait="none", condition="always"),
+            SAFE_GITHUB._replace(wait="none", condition="always"),
             FILE,
             "the job runs only when 'always()'",
         ),
         (
             GITHUB,
-            PLAIN_GITHUB._replace(wait="none", rest="may-fail"),
+            SAFE_GITHUB._replace(wait="none", rest="may-fail"),
             FILE,
             "the job sets continue-on-error",
         ),
         (
             GITLAB,
-            PLAIN_GITLAB._replace(wait="none", rest="may-fail"),
+            SAFE_GITLAB._replace(wait="none", rest="may-fail"),
             FILE,
             "job checks sets allow_failure",
         ),
         (
             GITLAB,
-            PLAIN_GITLAB._replace(wait="none", condition="manual"),
+            SAFE_GITLAB._replace(wait="none", condition="manual"),
             FILE,
             "job join sets when: manual",
         ),
@@ -240,7 +233,8 @@ def test_a_workflow_that_was_refused_before_keeps_its_first_line(
 CAN_PASS = (
     "job join can end green without a successful `check --shard rest` of the same run: "
 )
-ANY_RESULT = "    if: ${{ !cancelled() }}\n    steps:\n"
+ANY_RESULT = "if: ${{ !cancelled() }}"
+STEPS = "    steps:\n"
 DOCS_CONDITION = "if: steps.impact.outputs.docs_only != 'true'"
 Edit = tuple[str, str, str]
 
@@ -267,8 +261,8 @@ def guard_edit(rest: str) -> Edit:
     line = f"- {{if: needs.{rest}.result != 'success', run: exit 1}}"
     return (
         f"add this first step to job join: `{line}`",
-        ANY_RESULT,
-        f"{ANY_RESULT}      {line}\n",
+        STEPS,
+        f"{STEPS}      {line}\n",
     )
 
 
@@ -293,18 +287,19 @@ def github_edits(cell: Cell) -> list[Edit]:
                 f"jobs:\n  rest:\n    runs-on: x\n    steps:\n      {step}\n",
             )
         )
-    any_result = cell.condition == "any-result"
-    guarded = rest == "checks" and cell.guard in FAILS_THE_JOIN
-    waits = cell.wait == "direct" or (cell.wait == "through-plain" and not any_result)
-    if rest == "rest" or not waits:
+    if rest == "rest" or cell.wait != "direct":
         edits.append(needs_edit(GITHUB, cell, rest))
-    if any_result and not guarded:
+    if cell.condition == "none":
+        edits.append(
+            (f"set `{ANY_RESULT}` in job join", STEPS, f"    {ANY_RESULT}\n{STEPS}")
+        )
+    if rest == "rest" or cell.guard not in FAILS_THE_JOIN:
         edits.append(guard_edit(rest))
     return edits
 
 
 def gitlab_edits(cell: Cell) -> list[Edit]:
-    edits = [needs_edit(GITLAB, cell, "checks")] if cell.wait in NO_WAIT else []
+    edits = [] if cell.wait in NAMED else [needs_edit(GITLAB, cell, "checks")]
     if cell.condition in AFTER_A_FAILURE:
         place = (
             "the rule of job join" if cell.condition == "rule-always" else "job join"
@@ -329,8 +324,7 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
     changed = [
         cell
         for cell in cells
-        if result_of(table, cell) == REFUSED
-        and not refused_with_no_shards(name, cell, FILE)
+        if result_of(table, cell) == REFUSED and not refused_before(name, cell, FILE)
     ]
     assert changed
     for cell in changed:
@@ -349,40 +343,46 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
 
 
 GUARD_LINE = "- {if: needs.checks.result != 'success', run: exit 1}"
+SET_CONDITION = "set `if: ${{ !cancelled() }}` in job join"
+ADD_GUARD = f"add this first step to job join: `{GUARD_LINE}`"
+SET_NEEDS = "set `needs: [parts, checks]` in job join"
 FORMS = {
-    "github-no-wait": (
+    "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), SET_NEEDS),
+    "github-no-guard": (GITHUB, SAFE_GITHUB._replace(guard="absent"), ADD_GUARD),
+    "github-no-wait-no-guard": (
         GITHUB,
-        PLAIN_GITHUB._replace(wait="none"),
-        "set `needs: [parts, checks]` in job join",
+        SAFE_GITHUB._replace(wait="none", guard="absent"),
+        f"{SET_NEEDS}, then {ADD_GUARD}",
     ),
-    "github-any-result": (
+    "github-skipped-join": (
         GITHUB,
-        PLAIN_GITHUB._replace(condition="any-result"),
-        f"add this first step to job join: `{GUARD_LINE}`",
+        SAFE_GITHUB._replace(condition="none", guard="absent"),
+        f"{SET_CONDITION}, then {ADD_GUARD}",
     ),
-    "github-no-wait-any-result": (
+    "github-through-another-job": (
         GITHUB,
-        PLAIN_GITHUB._replace(wait="none", condition="any-result"),
-        f"set `needs: [parts, checks]` in job join, then add this first step to job join: `{GUARD_LINE}`",
+        SAFE_GITHUB._replace(wait="through-any-result"),
+        "set `needs: [parts, middle, checks]` in job join",
     ),
     "github-no-rest": (
         GITHUB,
-        PLAIN_GITHUB._replace(rest="absent"),
-        f"add a job `rest` with the step `- run: {CHECK} --shard rest`, then set `needs: [parts, checks, rest]` in job join",
+        SAFE_GITHUB._replace(condition="none", rest="absent"),
+        f"add a job `rest` with the step `- run: {CHECK} --shard rest`, then set `needs: [parts, checks, rest]` in job join, then {SET_CONDITION}, then {ADD_GUARD.replace('checks', 'rest')}",
     ),
     "github-rest-with-no-fallback": (
         GITHUB,
-        PLAIN_GITHUB._replace(rest="unpaired"),
+        SAFE_GITHUB._replace(rest="unpaired"),
         "remove the line `if: steps.impact.outputs.docs_only != 'true'` from job checks",
     ),
-    "gitlab-no-wait": (
+    "gitlab-no-wait": (GITLAB, SAFE_GITLAB._replace(wait="none"), SET_NEEDS),
+    "gitlab-only-by-stage": (
         GITLAB,
-        PLAIN_GITLAB._replace(wait="none"),
-        "set `needs: [parts, checks]` in job join",
+        SAFE_GITLAB._replace(wait="later-stage"),
+        SET_NEEDS,
     ),
     "gitlab-when-always": (
         GITLAB,
-        PLAIN_GITLAB._replace(condition="always"),
+        SAFE_GITLAB._replace(condition="always"),
         "set `when: on_success` in job join",
     ),
 }
@@ -408,6 +408,119 @@ def test_the_policy_check_says_the_same_line_for_a_workflow_of_any_name(
     line = f"on every pull request: {file}:1 {CAN_PASS}{edits}. Branch protection"
     said = refusals(tmp_path, name, text_of(name, cell), POLICY)
     assert [text for text in said if line in text], said
+
+
+def split_by_language(text: str) -> str:
+    """The rest job as two jobs, one for each part of the languages."""
+    whole = step(f"{CHECK} --shard rest")
+    assert whole in text
+    first, second = (
+        step(f"{CHECK} --{flag}-language swift --shard rest")
+        for flag in ("skip", "only")
+    )
+    return text.replace(whole, first).replace(
+        "  parts:\n", f"  apple:\n    runs-on: x\n    steps:\n{second}  parts:\n", 1
+    )
+
+
+WHOLE = f"  whole:\n    runs-on: x\n    steps:\n{step(CHECK)}"
+GITLAB_WHOLE = f"whole:\n  stage: verify\n  script:\n    - {CHECK}\njoin:\n"
+APPLE_GUARD = GUARD_LINE.replace("checks", "apple")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "edits"),
+    [
+        (GITHUB, split_by_language(github_text(SAFE_GITHUB)), None),
+        (
+            GITHUB,
+            split_by_language(github_text(SAFE_GITHUB)).replace(
+                "needs: [parts, checks]", "needs: [parts, checks, apple]"
+            ),
+            f"add this first step to job join: `{APPLE_GUARD}`",
+        ),
+        (
+            GITHUB,
+            github_text(SAFE_GITHUB._replace(wait="none", rest="absent")).replace(
+                "  join:\n", f"{WHOLE}  join:\n"
+            ),
+            "set `needs: [parts, whole]` in job join, then add this first step to job join: `"
+            + GUARD_LINE.replace("checks", "whole")
+            + "`",
+        ),
+        (
+            GITHUB,
+            github_text(SAFE_GITHUB).replace("  join:\n", f"{WHOLE}  join:\n"),
+            "",
+        ),
+        (
+            GITLAB,
+            gitlab_text(SAFE_GITLAB._replace(wait="none", rest="absent")).replace(
+                "join:\n", GITLAB_WHOLE
+            ),
+            "set `needs: [parts, whole]` in job join",
+        ),
+        (
+            GITLAB,
+            gitlab_text(SAFE_GITLAB._replace(wait="none")).replace(
+                "  needs: [parts]\n",
+                "  needs:\n    - job: parts\n      artifacts: true\n",
+            ),
+            "add `- checks` to `needs` of job join",
+        ),
+        (
+            GITLAB,
+            gitlab_text(SAFE_GITLAB._replace(wait="none")).replace(
+                "  needs: [parts]\n",
+                "  needs:\n    - parts\n    - job: checks\n      pipeline: $OTHER\n",
+            ),
+            "add `- checks` to `needs` of job join",
+        ),
+    ],
+    ids=[
+        "a-language-part-not-named",
+        "a-language-part-not-guarded",
+        "a-whole-check-not-named",
+        "a-whole-check-beside-a-named-rest-job",
+        "gitlab-a-whole-check-not-named",
+        "gitlab-needs-with-a-mapping",
+        "gitlab-the-job-of-another-pipeline",
+    ],
+)
+def test_the_join_must_name_each_job_that_runs_the_rest_gates(
+    tmp_path: Path, name: str, text: str, edits: str | None
+) -> None:
+    if edits is None:
+        edits = f"set `needs: [parts, checks, apple]` in job join, then add this first step to job join: `{APPLE_GUARD}`"
+    line = f"{name}:1 {CAN_PASS}{edits}"
+    assert refusals(tmp_path, name, text, FILE) == ([line] if edits else [])
+
+
+def test_one_safe_workflow_is_enough_for_the_policy_check(tmp_path: Path) -> None:
+    unsafe = github_text(SAFE_GITHUB._replace(guard="absent"))
+    assert refusals(tmp_path, GITHUB, unsafe, POLICY)
+    for name in ("a.yml", "z.yml"):
+        path = tmp_path / ".github/workflows" / name
+        path.write_text(github_text(SAFE_GITHUB))
+        assert refusals(tmp_path, GITHUB, unsafe, POLICY) == []
+        path.unlink()
+
+
+def test_the_scan_of_a_change_reads_the_config_for_an_unsafe_join(
+    tmp_path: Path,
+) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    path = tmp_path / GITHUB
+    path.parent.mkdir(parents=True)
+    path.write_text(github_text(SAFE_GITHUB._replace(guard="absent")))
+    added = {GITHUB: [(1, "on:")]}
+    assert security_switch_offs(tmp_path, added) == []
+    (tmp_path / GATES).write_text(gates("local", "github", sharded=False))
+    assert security_switch_offs(tmp_path, added) == []
+    (tmp_path / GATES).write_text(gates("local", "github"))
+    assert security_switch_offs(tmp_path, added) == [
+        f"{GITHUB}:1 {CAN_PASS}{ADD_GUARD}"
+    ]
 
 
 def sweep_config(count: int | None, forge: str, *, swift: bool) -> GateConfig:
