@@ -24,7 +24,6 @@ from update_runner import (
     fetch_base,
     installed_revision,
     landed,
-    last_result,
     lock_file,
     locked_update,
     revision_at,
@@ -217,7 +216,9 @@ def generated_update(commits: list[tuple[str, str, list[str]]]) -> bool:
 
 
 def merged_update(root: Path, tip: str) -> bool:
-    """The update branch holds nothing the base lacks, so it is left over from a merged update."""
+    """The update branch holds nothing the base lacks, so it is left over from a merged update; what the default branch alone holds is not in the base of the PR."""
+    from update_checkout import holds_changes
+
     branch = f"refs/heads/{UPDATE_BRANCH}"
     ahead = git_lines(
         root,
@@ -227,7 +228,7 @@ def merged_update(root: Path, tip: str) -> bool:
         "--cherry-pick",
         f"{tip}...{branch}",
     )
-    return ahead == ["0"] or landed(root, tip, branch)
+    return ahead == ["0"] or holds_changes(root, tip, branch)
 
 
 def tip_refusal(root: Path, base: str) -> tuple[str | None, str | None, bool]:
@@ -786,11 +787,12 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
     environment = snapshot_environment(root)
     with candidate_worktree(root, UPDATE_REF, hooks=False) as tree:
         prepare_checkout(root, tree, environment)
-        own = pre_push_hook(tree)
-        hook = own or pre_push_hook(root)
-        caller = [] if own or not hook else ["-c", f"core.hooksPath={hook.parent}"]
+        own, mine = pre_push_hook(tree), pre_push_hook(root)
+        caller = [] if own or not mine else ["-c", f"core.hooksPath={mine.parent}"]
         passed, stopped = pushed_from(tree, expected, environment, caller)
-        return passed, stopped, "" if passed else other_code_note(root, hook)
+        # A hook in the temporary tree is the pushed one and is gone after the push.
+        ran = mine if own in {None, mine} else None
+        return passed, stopped, "" if passed else other_code_note(root, ran)
 
 
 def pre_push_hook(checkout: Path) -> Path | None:
@@ -886,9 +888,9 @@ def publish(root: Path, merge: bool = True) -> int:
         and (holds(root, tip, UPDATE_REF) or _has_open_update(root, base))
     )
     if revision is None or (revision == current and not repair):
-        print(
-            f"Nothing to publish: Hard Eng is current on {base}. Last update result: {last_result(root)}"
-        )
+        from update_notices import nothing_note
+
+        print(nothing_note(root, base, tip, None if revision is None else subjects))
         return 0
     if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
