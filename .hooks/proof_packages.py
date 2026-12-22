@@ -4,23 +4,17 @@ import json
 import os
 import re
 import shutil
-import tomllib
 from collections.abc import Callable, Collection, Iterator
 from functools import partial
 from pathlib import Path
 from typing import TypedDict, cast
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
-from gate_cache import digest, environment_identity, file_entry
+from gate_cache import file_entry
 from gate_config import Gate, Group
 from gate_schedule import CI_LEAVES
 from generated_marks import held_listing, listing_pairs
 from project_files import git_folder, keep, read_project_file
-from regression_commands import (
-    _python_shell_context,
-    _rel_to,
-    test_env,
-)
 from regression_js_dart import bun_parts
 from regression_red import JS_SUFFIXES
 from tool_setup import managed_command
@@ -29,24 +23,16 @@ from untrusted_input import jsonc_config
 BUN_LOCKS = ("bun.lock", "bun.lockb")
 
 
-SYSTEM_PACKAGES = re.compile(r"(?m)^include-system-site-packages\s*=\s*true")
-
-
 PINNED = re.compile(r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?")
 
 
 BUN_HASH = re.compile(r"sha\d+-[A-Za-z0-9+/]+=*")
 
 
-UV_RUN = re.compile(
-    r"uv run(?: --(?:no-sync|frozen|locked|offline|quiet|all-groups|all-extras"
-    r"|(?:group|extra)[ =][\w.-]+))*(?: python -m)? pytest"
-)
-UV_ELSEWHERE = ("UV_PROJECT", "UV_WORKING_DIR", "UV_ISOLATED", "UV_NO_PROJECT")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-HEX_HASH = re.compile(r"(?:sha256:)?[0-9a-f]{64}")
+HEX_HASH = re.compile(r"[0-9a-f]{64}")
 
 
 BUN_LOCK_KEYS = frozenset(
@@ -55,13 +41,10 @@ BUN_LOCK_KEYS = frozenset(
 )
 
 
-PYTHON_CODE = frozenset({".py", ".pyi", ".so", ".pyd"})
-
-
 BUN_CODE = JS_SUFFIXES | {".wasm", ".node"}
 
 
-type PackageReader = Callable[[Path, Group, Gate, str], list[object]]
+type PackageReader = Callable[[Path, Group, Gate], list[object]]
 
 
 type SdkReader = Callable[[Path], list[str]]
@@ -97,7 +80,7 @@ class Covered:
 
     def __init__(self, root: Path) -> None:
         _need(root.is_absolute())
-        self.given, self.top = Path(os.path.normpath(root)), root.resolve()
+        self.top = root.resolve()
         self.names = {name for _, name in listing_pairs(held_listing(root) or "")}
         self.packages: set[Path] = set()
         self.modules: set[Path] = set()
@@ -118,8 +101,6 @@ class Covered:
     def real(self, path: Path) -> Path:
         """This folder of the checkout, when its path is absolute and no part of it is a link."""
         place = Path(os.path.normpath(path))
-        if place.is_relative_to(self.given):
-            place = self.top / place.relative_to(self.given)
         _need(place.is_relative_to(self.top) and place.is_dir())
         _need(path.resolve() == place)
         return place
@@ -144,78 +125,6 @@ class Covered:
             _need(all(self.lists(Path(here, name).resolve()) for name in wanted))
             self.packages.update((Path(here), *(Path(here, name) for name in wanted)))
         return folder
-
-
-def _uv_paths(covered: Covered, home: Path) -> set[Path]:
-    """The path packages of a `uv.lock` in which each other entry is a pinned registry entry."""
-    base = covered.above(home, "uv.lock")
-    paths: set[Path] = set()
-    for entry in tomllib.loads((base / "uv.lock").read_text())["package"]:
-        [(kind, place)] = entry["source"].items()
-        if kind in {"editable", "virtual"}:
-            paths.add(covered.folder(base, place, "pyproject.toml", PYTHON_CODE))
-            continue
-        files = [*entry.get("wheels", []), *filter(None, [entry.get("sdist")])]
-        _need(kind == "registry" and entry["version"] and files)
-        _need(all(HEX_HASH.fullmatch(file["hash"]) for file in files))
-    return paths
-
-
-def _python_links(site: Path) -> Iterator[Path]:
-    """Each folder that an installed package links to; an `import` line counts only in a file that an installed package records."""
-    recorded = {
-        line.split(",", 1)[0]
-        for record in site.glob("*.dist-info/RECORD")
-        for line in record.read_text().splitlines()
-    }
-    for pth in site.glob("*.pth"):
-        for line in filter(None, map(str.strip, pth.read_text().splitlines())):
-            if line.startswith(("import ", "import\t")):
-                _need(pth.name in recorded)
-            elif not line.startswith("#"):
-                yield (site / line).resolve()
-    for info in site.glob("*.dist-info/direct_url.json"):
-        data = json.loads(info.read_text())
-        _need(data["dir_info"]["editable"] is True)
-        place = Path(unquote(urlparse(data["url"]).path))
-        _need(place.is_absolute())
-        yield place.resolve()
-
-
-def _default_environment(covered: Covered, home: Path, path: str, gate: Gate) -> Path:
-    """The real `.venv` folder of the package, when neither the command nor a variable names another one."""
-    shell = _python_shell_context(
-        gate["command"], home, path, test_env(), repo_root=covered.given, gate=gate
-    )
-    if shell is None:
-        raise Unnamed
-    own, _, folder, words, at, _, ran_more = shell
-    _need(UV_RUN.fullmatch(" ".join(words[: at + 1])))
-    _need(folder == home and not ran_more)
-    for env in (test_env(), own):
-        _need(not any(map(env.get, UV_ELSEWHERE)))
-        named = home / (env.get("UV_PROJECT_ENVIRONMENT") or ".venv")
-        _need(named in (home / ".venv", home.resolve() / ".venv"))
-    return covered.real(home / ".venv")
-
-
-def _python_packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
-    covered, home = Covered(root), root / group["path"]
-    venv = _default_environment(covered, home, _rel_to(path, group["path"]), gate)
-    config = (venv / "pyvenv.cfg").read_text()
-    python = _program(str(venv / "bin/python"))
-    _need(not SYSTEM_PACKAGES.search(config))
-    inside = (*_uv_paths(covered, home), venv)
-    sites = [covered.real(s) for s in sorted(venv.glob("lib/python*/site-packages"))]
-    for link in (link for site in sites for link in _python_links(site)):
-        _need(any(map(link.is_relative_to, inside)))
-    folders = (covered.real(venv / "bin"), *sites)
-    linked = [e.resolve() for f in folders for e in f.iterdir() if e.is_symlink()]
-    interpreter = (venv / "bin/python").resolve()
-    _need(all(e == interpreter or e.is_relative_to(venv) for e in linked))
-    known = [environment_identity(site, digest(config, python)) for site in sites]
-    _need(known and None not in known)
-    return [*known]
 
 
 def _bun_lock(covered: Covered, base: Path) -> set[Path]:
@@ -436,23 +345,18 @@ def _packages(
     root: Path,
     group: Group,
     gate: Gate,
-    path: str,
     sdk: SdkReader = _flutter_sdk,
     install: BunReader = _bun_install,
 ) -> list[object]:
     """What the test run takes from the installed tools and packages; `Unnamed` when a part of it is not of a known form."""
-    language = group.get("language")
-    if language == "python":
-        return _python_packages(root, group, gate, path)
-    if language == "javascript":
+    if group.get("language") == "javascript":
         return _bun_packages(root, group, gate, install)
-    _need(language == "dart")
+    _need(group.get("language") == "dart")
     return _dart_packages(root, group, gate, sdk)
 
 
-def _held_packages(root: Path, group: Group, gate: Gate, path: str) -> list[object]:
+def _held_packages(root: Path, group: Group, gate: Gate) -> list[object]:
     """The packages as this check first read them, for every key but the one that proves that a run changed nothing."""
-    test = path if group.get("language") == "python" else ""
-    key = ("packages", str(root), group["path"], json.dumps(gate), test)
-    read = partial(_packages, root, group, gate, path, _held_sdk, _held_install)
+    key = ("packages", str(root), group["path"], json.dumps(gate))
+    read = partial(_packages, root, group, gate, _held_sdk, _held_install)
     return keep("references", key, read)

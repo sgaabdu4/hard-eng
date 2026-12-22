@@ -231,7 +231,7 @@ def _environment(root: Path, group: Group, gate: Gate) -> list[tuple[str, str]]:
 def _inputs(
     root: Path, checks: Sequence[tuple[Check, TestName]], packages: PackageReader
 ) -> list[object]:
-    installed = [packages(root, *check, test[0]) for check, test in checks]
+    installed = [packages(root, *check) for check, _ in checks]
     return [
         verdict_code(),
         platform.system(),
