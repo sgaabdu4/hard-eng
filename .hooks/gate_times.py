@@ -278,6 +278,13 @@ def gate_budget(root: Path) -> float:
     return policy["ci_seconds" if os.environ.get("CI") else "pre_push_seconds"]
 
 
+def job_minutes(ci_seconds: float) -> int:
+    """The limit of a CI job that runs gates: a gate may use all of `ci_seconds`, and the job also sets up, proves regressions and uploads."""
+    import math
+
+    return math.ceil(max(ci_seconds * 2, ci_seconds + 300) / 60)
+
+
 def lock_limit(root: Path) -> float:
     """How long an update recording waits for a held check lock: the gate budget for each configured gate, as a stopped holder never frees it. The count comes from the config alone, so package folders are checked only under the lock."""
     from gate_config import config_groups, parse_config

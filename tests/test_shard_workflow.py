@@ -10,9 +10,10 @@ from types import ModuleType
 import gate_config
 import pytest
 import yaml
-from ci_setup import configure_ci
+from ci_setup import configure_ci, workflow_budget
 from conftest import SOURCE, WORKFLOW_TEMPLATE, configure
 from gate_config import Gate, GateConfig, Group, affected_groups
+from gitlab_ci import render_gitlab_ci
 from shards import split_test_shards, without_record
 from test_shards import serve
 
@@ -122,10 +123,31 @@ def test_shard_jobs_inherit_the_budget_timeout_and_the_gate_job_keeps_five(
 ) -> None:
     jobs = yaml.safe_load(generated(tmp_path, SOURCE, suite_config(2, 1200)))["jobs"]
     assert {name: job["timeout-minutes"] for name, job in jobs.items()} == {
-        "checks": 20,
-        "tests": 20,
+        "checks": 40,
+        "tests": 40,
         "hard-eng": 5,
     }
+
+
+@pytest.mark.parametrize("seconds", [60, 180, 299, 300, 301, 600, 601, 1200, 2700])
+@pytest.mark.parametrize("count", [None, 3])
+def test_a_job_that_runs_gates_has_five_minutes_more_than_its_gate_on_both_hosts(
+    tmp_path: Path, count: int | None, seconds: int
+) -> None:
+    config = suite_config(count, seconds)
+    github = yaml.safe_load(generated(tmp_path, SOURCE, config))["jobs"]
+    gitlab = yaml.safe_load(
+        render_gitlab_ci(tmp_path / "project", config, "main", seconds)
+    )
+    jobs = (
+        {"checks": "hard-eng-checks", "tests": "hard-eng-tests"}
+        if count
+        else {"hard-eng": "hard-eng"}
+    )
+    for github_job, gitlab_job in jobs.items():
+        minutes = github[github_job]["timeout-minutes"]
+        assert minutes * 60 >= seconds + 300
+        assert gitlab[gitlab_job]["timeout"] == f"{minutes}m"
 
 
 def installed(tmp_path: Path, text: str) -> Path:
@@ -307,7 +329,9 @@ OWN_GATES = SOURCE / "hard-eng.gates.json"
 
 def test_own_workflow_is_the_generated_shard_form() -> None:
     config = json.loads(OWN_GATES.read_text())
-    expected = split_test_shards(config, WORKFLOW_TEMPLATE.read_text())
+    expected = split_test_shards(
+        config, workflow_budget(SOURCE, WORKFLOW_TEMPLATE.read_text())
+    )
     assert (SOURCE / OLD_PATH).read_text() == expected
     assert list(yaml.safe_load(expected)["jobs"]) == ["checks", "tests", "hard-eng"]
 

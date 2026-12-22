@@ -1,7 +1,6 @@
 """Adapt existing CI and generate only explicitly configured new workflows."""
 
 import json
-import math
 import os
 import re
 import sys
@@ -183,15 +182,15 @@ def migrate_workflow_triggers(root: Path, source: Path, content: str) -> str:
 
 
 def workflow_budget(root: Path, content: str) -> str:
+    from gate_times import job_minutes
     from shipping import load_policy
 
     policy = load_policy(root, required=False)
     if policy is None:
         return content
     jobs = "linux|apple" if "\n  apple:\n" in content else "hard-eng"
-    return JOB_TIMEOUTS[jobs].sub(
-        lambda match: match[1] + str(math.ceil(policy["ci_seconds"] / 60)), content
-    )
+    minutes = str(job_minutes(policy["ci_seconds"]))
+    return JOB_TIMEOUTS[jobs].sub(lambda match: match[1] + minutes, content)
 
 
 def migrate_workflow_pins(content: str) -> str:

@@ -1,6 +1,5 @@
 """GitLab CI workflow generation, blocking validation, and CI runtime checks."""
 
-import math
 import os
 import re
 import shlex
@@ -116,10 +115,6 @@ PR_TEXT_COMMAND = (
 )
 
 
-def _budget_minutes(ci_seconds: float) -> int:
-    return max(5, math.ceil(ci_seconds * 2 / 60))
-
-
 def _runner_block(config: GateConfig) -> str:
     from ci_jobs import has_swift
 
@@ -167,9 +162,10 @@ def render_gitlab_ci(
 ) -> str:
     """Render a blocking .gitlab-ci.yml matching Hard Eng's policy and shards."""
     from ci_setup import workflow_extra_tools, workflow_tools
+    from gate_times import job_minutes
     from shards import shard_count
 
-    timeout = _budget_minutes(ci_seconds)
+    timeout = job_minutes(ci_seconds)
     default_tools = " ".join(workflow_tools(root, config))
     extra_tools = " ".join(workflow_extra_tools(root, config))
     shards = shard_count(config)

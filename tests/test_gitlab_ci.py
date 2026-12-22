@@ -183,7 +183,7 @@ def test_gitlab_ci_generation_shards_and_custom_preservation(tmp_path: Path) -> 
     assert ".github/workflows/pr-text.yml" not in files
     rendered = str(files[".gitlab-ci.yml"])
     parsed = yaml.safe_load(rendered)
-    assert parsed["hard-eng"]["timeout"] == "6m"
+    assert parsed["hard-eng"]["timeout"] == "8m"
     assert parsed["hard-eng"]["interruptible"] is True
     assert "pr-text" in parsed
     assert workflow_blocking.workflow_hits(".gitlab-ci.yml", rendered) == []

@@ -410,12 +410,17 @@ def shard_groups(groups: list[Group], shard: str) -> list[Group]:
     return pick(groups, keep)
 
 
+def leave_mark(root: Path, part: str, name: str, text: str) -> None:
+    """Write one file in the folder that the job of this part sends to the join."""
+    folder = root / KEPT / part
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text)
+
+
 def mark_shard(root: Path, part: str, proven: bool) -> None:
     """Leave one file in the folder of a numbered shard, so that its upload is never empty."""
     if part.isdecimal():
-        folder = root / KEPT / part
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / (PROVEN if proven else RAN)).write_text("ok\n")
+        leave_mark(root, part, PROVEN if proven else RAN, "ok\n")
 
 
 def proven_shard(root: Path) -> bool:
@@ -805,10 +810,21 @@ def step_end(text: str, start: int) -> int:
     return found.start() if found else len(text)
 
 
+def proof_step(upload: str = UPLOAD) -> str:
+    """The step of the checks job that sends the proof of the judged rules."""
+    step = UPLOAD_STEP.replace("${{ matrix.shard }}", "rest")
+    return step.replace(UPLOAD, upload)
+
+
 def split_job(
-    content: str, numbers: str, upload: str = UPLOAD, download: str = DOWNLOAD
+    content: str,
+    numbers: str,
+    upload: str = UPLOAD,
+    download: str = DOWNLOAD,
+    *,
+    proof: bool = True,
 ) -> str | None:
-    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the two steps written here; None when it is not the generated one-job form."""
+    """The one-job workflow as checks, one tests job per shard and the gate job, with these artifact pins in the steps written here; without `proof`, the form of an older release, whose checks job sends no proof; None when it is not the generated one-job form."""
     names = JOB_NAME.findall(content.partition("\njobs:\n")[2])
     start, checkout = content.find(HEADER), CHECKOUT.search(content)
     if (
@@ -822,6 +838,9 @@ def split_job(
     rest = content[start + len(HEADER) :].rstrip("\n") + "\n"
     checks = CHECK_LINE.sub(lambda match: match[1] + " --shard rest", rest)
     checks = IMPACT_LINE.sub(lambda match: match[1] + " --shard rest", checks)
+    if proof:
+        ran, report, after = checks.partition(FALLOW_STEP)
+        checks = ran + proof_step(upload) + report + after
     from ci_mise_cache import strip_shard_seed
 
     tests = strip_shard_seed(
@@ -859,7 +878,8 @@ def add_fallow_report(template: str, content: str) -> str:
     if names != ["checks", "tests", "hard-eng"]:
         return content
     checks, _, rest = content.partition("\n  tests:\n")
-    if not checks.rstrip("\n").endswith("--shard rest"):
+    ran = (checks.rstrip("\n") + "\n").removesuffix(proof_step())
+    if not ran.rstrip("\n").endswith("--shard rest"):
         return content
     upload = "      - name: Keep the shard reports\n"
     return (
@@ -886,7 +906,9 @@ def _migrate_split_impact(content: str) -> str:
 
 def one_job(content: str) -> str:
     """The one-job workflow back from the generated split form; any other workflow is unchanged."""
-    normalized = _migrate_split_impact(content)
+    from action_pins import other_artifact_pins, without_step
+
+    normalized = without_step(_migrate_split_impact(content), proof_step(), UPLOAD)
     shards = SHARD_LIST.search(normalized)
     head, found, rest = normalized.partition(CHECKS_HEADER)
     if shards is None or not found:
@@ -894,12 +916,10 @@ def one_job(content: str) -> str:
     body = rest.partition("\n  tests:\n")[0].replace(" --shard rest", "")
     restored = head + HEADER + body
     numbers = normalized[shards.end(1) : shards.end() - 1]
-    split = split_job(restored, numbers)
+    split = split_job(restored, numbers, proof=False)
     if split and split != normalized:
-        from action_pins import other_artifact_pins
-
         pins = other_artifact_pins(split, normalized)
-        split = split_job(restored, numbers, **pins)
+        split = split_job(restored, numbers, **pins, proof=False)
     return restored if split == normalized else content
 
 

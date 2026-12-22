@@ -27,7 +27,7 @@ jobs:
   checks:
     name: hard-eng-checks
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       EXTRA_SDK_TOOLS: ""
       MISE_FETCH_REMOTE_VERSIONS_CACHE: 0s
@@ -139,6 +139,14 @@ jobs:
           retention-days: 3
           overwrite: true
           if-no-files-found: ignore
+      - name: Keep the shard reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hard-eng-shard-rest
+          path: coverage/shards
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
       - name: Keep the Fallow report of a failed check
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -155,7 +163,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       SHARD: ${{ matrix.shard }}
       EXTRA_SDK_TOOLS: ""
