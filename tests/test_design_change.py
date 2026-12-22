@@ -488,9 +488,9 @@ def test_plans_are_read_only_for_a_new_part(
     kept = design_change.changed_plans
     reads: list[set[str]] = []
 
-    def counted(root: Path, names: set[str]) -> list[str]:
+    def counted(root: Path, point: str, names: set[str]) -> list[str]:
         reads.append(names)
-        return kept(root, names)
+        return kept(root, point, names)
 
     monkeypatch.setattr(design_change, "changed_plans", counted)
     root = project(tmp_path)
