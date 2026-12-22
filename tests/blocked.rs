@@ -1144,11 +1144,7 @@ fn the_next_actions_follow_from_the_causes_and_the_left_work() -> Outcome {
                     if causes.is_empty() {
                         continue;
                     }
-                    let work = vec![
-                        left("docs", !free),
-                        left("review", true),
-                        left("test", true),
-                    ];
+                    let waiting = [left("review", true), left("test", true)];
                     let model_kinds = [first, second];
                     let signs = model_kinds.contains(&Some(Kind::SignIn));
                     let waits = [Kind::Quota, Kind::Connection, Kind::TimeOut, Kind::Silence]
@@ -1167,14 +1163,18 @@ fn the_next_actions_follow_from_the_causes_and_the_left_work() -> Outcome {
                     if waits {
                         wanted.push(WAIT_OR_CHOOSE);
                     }
-                    let record = build(&facts(causes, work))?;
-                    assert_eq!(record.next(), wanted, "{record:?}");
-                    count += 1;
+                    for place in 0..=waiting.len() {
+                        let mut work = waiting.to_vec();
+                        work.insert(place, left("docs", !free));
+                        let record = build(&facts(causes.clone(), work))?;
+                        assert_eq!(record.next(), wanted, "{record:?}");
+                        count += 1;
+                    }
                 }
             }
         }
     }
-    assert_eq!(count, 142);
+    assert_eq!(count, 426);
     Ok(())
 }
 
