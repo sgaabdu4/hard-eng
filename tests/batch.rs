@@ -473,7 +473,7 @@ fn only_an_object_name_is_a_commit_or_a_tree() {
 }
 
 #[test]
-fn a_name_holds_a_letter_or_a_digit() {
+fn a_name_holds_a_letter_or_a_digit_and_no_control_character() {
     type Put = fn(&mut Vec<Member>, &mut Facts, &str);
     let places: [(&str, Put); 3] = [
         ("member", |members, _, text| {
@@ -495,6 +495,14 @@ fn a_name_holds_a_letter_or_a_digit() {
             ("--", true),
             ("/", true),
             ("é", true),
+            ("a\0", true),
+            ("a\u{1b}b", true),
+            ("a\u{85}b", true),
+            ("a\r", true),
+            ("a\rb", true),
+            ("a\r\r\nb", true),
+            ("a\r\nb", false),
+            ("a\tb\nc", false),
             ("-7-", false),
             ("task/Q", false),
         ] {
@@ -543,8 +551,25 @@ fn only_a_plain_path_is_a_path() {
         "a\nb.ts",
         "a\u{7f}",
         "a\u{85}",
+        " a.ts",
+        "a.ts ",
+        "a /b.ts",
+        "a/ b.ts",
+        "a/ /b.ts",
+        "é/ü.ts",
+        "a\u{200b}.ts",
+        "a\"b.ts",
+        "a*.ts",
     ];
-    let good = ["a.ts", "a b/c.ts", ".github/x.yml", "a..b", "...", "é/ü.ts"];
+    let good = [
+        "a.ts",
+        "a b/c.ts",
+        ".github/x.yml",
+        "a..b",
+        "...",
+        "%C3%A9/x.ts",
+        "app/(shop)/[id]/{x}/@y/_z-1+2~3#4=5,6!7$8&9'.ts",
+    ];
     for (place, put) in places {
         for (path, refused) in bad
             .map(|path| (path, true))
@@ -561,6 +586,35 @@ fn only_a_plain_path_is_a_path() {
             assert_eq!(bad_path, refused, "{place} {path:?}: {got:?}");
         }
     }
+}
+
+#[test]
+fn a_path_holds_only_characters_of_the_closed_set_at_every_place() {
+    const MARKS: &str = "._-+@~#%=,()[]{}!$&'";
+    let member = here("a", &["a.ts"]);
+    let ask = Answer::Join(onto("base", "a"));
+    let refused = Answer::Refused(vec![at(1, "a", Fault::BadPath)]);
+    std::thread::scope(|scope| {
+        for (before, after) in [("", ""), ("", "a"), ("a", ""), ("a", "a")] {
+            let (mut member, ask, refused) = ([member.clone()], &ask, &refused);
+            scope.spawn(move || {
+                for letter in '\0'..=char::MAX {
+                    let passes = match letter {
+                        'a'..='z' | 'A'..='Z' | '0'..='9' => true,
+                        ' ' | '/' => (before, after) == ("a", "a"),
+                        '.' => (before, after) != ("", ""),
+                        _ => MARKS.contains(letter),
+                    };
+                    member[0].paths = vec![format!("{before}{letter}{after}")];
+                    assert_eq!(
+                        &next(&base(), &member, &Facts::default()),
+                        if passes { ask } else { refused },
+                        "{before:?} {letter:?} {after:?}"
+                    );
+                }
+            });
+        }
+    });
 }
 
 #[test]
