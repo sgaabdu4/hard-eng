@@ -1373,17 +1373,78 @@ fn a_repository_that_git_refuses_has_one_fault_of_its_own() -> Tested {
 }
 
 #[test]
-fn with_no_folder_for_git_the_base_is_not_read() -> Tested {
-    if std::env::var_os("NO_FOLDER").is_some() {
-        let trio = Trio::new("batch-git-no-folder", 1)?;
-        let found = Batch::read(&trio.root, &trio.ids[0], &trio.given()).err();
-        assert_eq!(found, Some(vec![Fault::Unread(Commit::Base)]));
+fn a_cut_history_a_folder_that_cannot_be_made_and_a_missing_git_each_print_their_own_cause()
+-> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    if let (Some(root), Ok(ids)) = (std::env::var_os("PRINT_ROOT"), std::env::var("PRINT_IDS")) {
+        let (base, head) = ids.split_once(' ').ok_or("no ids")?;
+        let found = Batch::read(Path::new(&root), base, &[ready("a", head)]).err();
+        assert_eq!(
+            faults(&found.ok_or("no fault")?),
+            std::env::var("PRINT_WANTED")?
+        );
         return Ok(());
     }
-    let file = scratch("batch-git-no-folder-file")?.join("file");
+    let dir = scratch("batch-git-printed")?;
+    let root = dir.join("repo");
+    let mut commits = Commits::new(&root, "sha1")?;
+    let before = commit(&mut commits, &[], &files(&[("a", "before\n")]));
+    let start = commit(&mut commits, &[before], &files(&[("a", "start\n")]));
+    let base = commit(&mut commits, &[start], &files(&[("a", "base\n")]));
+    let head = commit(
+        &mut commits,
+        &[start],
+        &files(&[("a", "start\n"), ("b", "b\n")]),
+    );
+    let ids = commits.ids()?;
+    let file = dir.join("file");
     fs::write(&file, "")?;
-    let set = [("NO_FOLDER", "1"), ("TMPDIR", &shown(&file))];
-    again("with_no_folder_for_git_the_base_is_not_read", &set)
+    let own_git = root.join("git");
+    fs::write(&own_git, "#!/bin/sh\n")?;
+    fs::set_permissions(&own_git, fs::Permissions::from_mode(0o755))?;
+    let (folder, rest) = ids[before].split_at_checked(2).ok_or("short id")?;
+    let first = root.join(".git/objects").join(folder).join(rest);
+    let no_git = "the program cannot start git here; put a git from outside this folder first on PATH and run again. ";
+    let mut wrong = vec![];
+    for (cut, name, value, wanted) in [
+        (
+            true,
+            "ROW",
+            "cut".to_owned(),
+            "git cannot read every commit and tree for the head of member 1; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again. ",
+        ),
+        (
+            false,
+            "TMPDIR",
+            shown(&file),
+            "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again. ",
+        ),
+        (false, "PATH", shown(&dir.join("absent")), no_git),
+        (false, "PATH", shown(&root), no_git),
+    ] {
+        if cut {
+            fs::write(root.join(".git/shallow"), format!("{}\n", ids[start]))?;
+            fs::rename(&first, dir.join("away"))?;
+        }
+        let set = [
+            ("PRINT_ROOT", shown(&root)),
+            ("PRINT_IDS", format!("{} {}", ids[base], ids[head])),
+            ("PRINT_WANTED", wanted.to_owned()),
+            (name, value),
+        ];
+        let set: Vec<(&str, &str)> = set
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let test = "a_cut_history_a_folder_that_cannot_be_made_and_a_missing_git_each_print_their_own_cause";
+        wrong.extend(again(test, &set).err().map(|error| error.to_string()));
+        if cut {
+            fs::remove_file(root.join(".git/shallow"))?;
+            fs::rename(dir.join("away"), &first)?;
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
 }
 
 #[test]
@@ -1629,7 +1690,7 @@ fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
             Some(Fault::Unread(member)),
         ),
         Fault::Unread(_) => (
-            "git cannot show the change of the head of member 2",
+            "git cannot read every commit and tree for the head of member 2; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again",
             Some(Fault::NotJoined(member)),
         ),
         Fault::NotJoined(_) => (
