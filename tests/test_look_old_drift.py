@@ -1,5 +1,6 @@
 """A difference between two changed pages fails nothing when both pages hold the values of their base captures."""
 
+import hashlib
 import json
 import sys
 from collections.abc import Sequence
@@ -251,6 +252,55 @@ def test_the_line_names_the_first_pair_that_is_not_old(
         f"radius 12 against 22 (limit 1 px) at 390 px; {ADVICE}"
     ) in problem.splitlines()
     assert "a-390.png and b-390.png" not in problem
+
+
+BASES: dict[str, Pages] = {
+    "no base capture": {},
+    "one base capture": {"a": OLD["a"]},
+}
+
+
+@pytest.mark.parametrize("base", BASES.values(), ids=BASES)
+def test_a_pair_with_a_missing_base_capture_prints_only_the_known_text(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    base: Pages,
+) -> None:
+    root, images = redrawn(tmp_path, monkeypatch, base, OLD)
+    point = git(root, "rev-parse", "origin/main").strip()[:12]
+    head = git(root, "rev-parse", "HEAD").strip()
+    page = "b" if base else "a"
+    drift = [
+        f"a-{width}.png and b-{width}.png {SAME_PART} (Name `li` and Name `li`) with "
+        f"radius 22 against 12 (limit 1 px) at {width} px; {ADVICE}"
+        for width in sorted(WIDTHS, key=str)
+    ]
+    step = (
+        f"the changed screen /{page} has no capture of /{page} at 390 px taken at the base {point}, so nothing shows whether the change makes it worse. "
+        f"Commit your work, check out the base with `git switch --detach {point}`, serve it with the same data and signed-in role, run `python3 .hooks/hard-eng.py browser capture '<url>/{page}' --session <fresh-name> --name {page}-base`, with `--state <file>` when the page needs a sign-in, then switch back to the branch and serve it again. "
+        "If the base's Hard Eng is older than the branch's, rebase the branch on the base branch first. "
+        f"If a click step's control does not exist at the base, take the head state with `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>`, then run it at the base with an entry named {page}-base, so the head records stay: the capture records the missing control, and this check then counts each finding of that state as new. "
+        "A base with an older Hard Eng records nothing, so first update Hard Eng on the base branch, then rebase this branch on it, then take the base capture."
+    )
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
+    assert problem.splitlines() == [*drift, step]
+    capsys.readouterr()
+    assert run_look(root, "codex", images)["outcome"] == "findings"
+    hashes = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
+    assert capsys.readouterr().out.splitlines() == [
+        *(f"Hard Eng: look: {line}" for line in drift),
+        "Hard Eng: look: sent 0 of 6 pictures to the reviewer; held back 0; 6 not sent because of measured findings",
+        *(
+            f"Hard Eng: look: {image.name} has measure findings, so the reviewer did not get it; "
+            "fix them, capture again and run look for its clean read."
+            for image in images
+        ),
+        f"Look review by code at {head}: findings",
+        f"Record: {look.record_path(root, head, hashes)}",
+        look.FINDINGS_NOTE,
+    ]
 
 
 def test_a_drift_with_no_branch_point_stays(
