@@ -1,12 +1,16 @@
 """A quick run proves each committed fix of a `Regression:` row, once for each state (#1634)."""
 
 import json
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import agent_hooks
 import change_size
+import gate_cache
+import plan_tests
 import process_group
 import project_files
 import pytest
@@ -14,9 +18,11 @@ from conftest import add_origin, commit, default_policy, git, secrets_gates
 from gate_config import JsonObject
 from test_plan_order import PLAN, write
 from test_plans import install_native_hooks
-from test_proof_kept import PY_FIXED, PY_RED
+from test_proof_kept import KEPT, PY_FIXED, PY_RED, _bun_fix
 from test_regression_owed import FAILED, PROVED, _configure
 from test_regression_red import _fix_plan, _python_group, _stub_finish_check
+
+import proof_owner
 
 TAX = "tests/test_calc.py::test_tax"
 ROW = f"- [ ] Regression: total skips tax; `src/calc.py` → `{TAX}`"
@@ -87,6 +93,11 @@ def test_the_first_quick_run_after_the_fix_shows_a_test_that_cannot_start_before
 
 
 Quick = Callable[..., tuple[bool, list[str]]]
+BUN_RED = (
+    'import { expect, test } from "bun:test";\n'
+    'import { total } from "../src/calc";\n'
+    'test("tax", () => { expect(total(2)).toBe(4); });\n'
+)
 PASSES = "def test_tax() -> None:\n    assert 2 > 1\n"
 NARROW: dict[str, dict[str, object]] = {
     "static": {"static": True},
@@ -104,6 +115,7 @@ def _base(repo: Path) -> None:
     write(repo, "src/calc.py", "def total(x: int) -> int:\n    return x\n")
     write(repo, ".hooks/hard-eng.py", "")
     commit(repo, "base")
+    git(repo, "branch", "-f", "main")
     git(repo, "checkout", "-qb", "task")
     write(repo, PLAN, _fix_plan(ROW))
     commit(repo, "plan")
@@ -247,3 +259,313 @@ def test_a_test_that_is_not_committed_is_not_judged(
     assert quick("Ready") == (False, [])
     write(repository, "tests/test_calc.py", PASSES)
     assert quick("Ready") == (False, [])
+
+
+@pytest.fixture
+def starts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the proofs of a quick run start: a search, a tree before a fix, a test, or another process."""
+    seen: list[str] = []
+    on: list[bool] = []
+    real_popen: Callable[..., object] = subprocess.Popen
+    real_proofs, real_order = proof_owner._quick_proofs, proof_owner.order_problem
+
+    def popen(args: object, *rest: object, **keywords: object) -> object:
+        words = [str(word) for word in cast(list[object], args)]
+        if on:
+            test = "pytest" in words or ("test" in words and "bun" in words[0])
+            tree = words[1:2] == ["-c"] and words[3:5] == ["worktree", "add"]
+            seen.append("test" if test else "tree" if tree else "process")
+        return real_popen(args, *rest, **keywords)
+
+    def proofs(root: Path, stage: str, since: float | None) -> list[str]:
+        on.append(True)
+        try:
+            return real_proofs(root, stage, since)
+        finally:
+            on.clear()
+
+    def order(root: Path, point: str | None) -> None:
+        seen.append("search")
+        real_order(root, point)
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(proof_owner, "_quick_proofs", proofs)
+    monkeypatch.setattr(proof_owner, "order_problem", order)
+    return seen
+
+
+def _ran(starts: list[str]) -> list[str]:
+    """The searches, trees and tests since the last call."""
+    found = [start for start in starts if start != "process"]
+    starts.clear()
+    return found
+
+
+PROOF = ["test", "tree", "test"]
+
+
+@pytest.mark.parametrize("language", ["python", "javascript"])
+def test_a_repeat_quick_run_starts_no_process(
+    repository: Path, quick: Quick, starts: list[str], language: str
+) -> None:
+    if language == "python":
+        _fixed(repository)
+    else:
+        git(repository, "checkout", "-qb", "task")
+        write(repository, ".hooks/hard-eng.py", "")
+        base, _ = _bun_fix(repository, BUN_RED)
+        git(repository, "branch", "-f", "main", base)
+    assert quick("Ready") == (False, [PROVED])
+    assert _ran(starts) == ["search", *PROOF]
+    for _ in range(2):
+        assert quick("Ready") == (False, [KEPT])
+        assert starts == []
+
+
+def test_an_edit_on_the_same_commit_starts_no_search(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _fixed(repository)
+    quick("Ready")
+    _ran(starts)
+    write(repository, "tests/test_calc.py", PY_RED + "\n\nVALUE = 1\n")
+    assert quick("Ready") == (False, [PROVED])
+    assert _ran(starts) == PROOF
+
+
+def _edit(name: str, text: str, message: str = "") -> Callable[[Path], None]:
+    def change(repo: Path) -> None:
+        write(repo, name, text)
+        if message:
+            commit(repo, message)
+
+    return change
+
+
+def _rebase(repo: Path, name: str, text: str, *options: str) -> None:
+    git(repo, "checkout", "-q", "main")
+    write(repo, name, text)
+    commit(repo, "other work")
+    git(repo, "checkout", "-q", "task")
+    git(repo, "rebase", "-q", *options, "main")
+
+
+def _fold(repo: Path, name: str, text: str, message: str) -> None:
+    write(repo, name, text)
+    commit(repo, f"fixup! {message}")
+
+
+def _autosquash(repo: Path) -> None:
+    point = git(repo, "merge-base", "HEAD", "main")
+    git(
+        repo,
+        *("-c", "sequence.editor=true", "rebase", "-q", "-i", "--autosquash", point),
+    )
+
+
+def _one_commit(repo: Path) -> None:
+    git(repo, "reset", "-q", "--soft", "HEAD~2")
+    git(repo, "commit", "-qm", "test and fix")
+
+
+MORE = PY_FIXED + "\n\ndef other() -> int:\n    return 1\n"
+CONTENT: dict[str, tuple[Callable[[Path], None], Callable[[Path], None], bool]] = {
+    "plan commit": (
+        lambda _: None,
+        _edit(PLAN, _fix_plan(ROW).replace("skips tax", "skips the tax"), "plan 2"),
+        True,
+    ),
+    "moved base": (
+        lambda _: None,
+        lambda repo: _rebase(repo, "src/far.py", "FAR = 1\n"),
+        True,
+    ),
+    "fixup in the fix": (
+        lambda repo: _fold(repo, "src/calc.py", MORE, "fix"),
+        _autosquash,
+        True,
+    ),
+    "fixup in the test": (
+        lambda repo: _fold(repo, "tests/test_calc.py", PY_RED + "\n", "test"),
+        _autosquash,
+        True,
+    ),
+    "open change then its commit": (
+        _edit("src/other.py", "OTHER = 1\n"),
+        _edit("src/other.py", "OTHER = 1\n", "other"),
+        True,
+    ),
+    "the test": (lambda _: None, _edit("tests/test_calc.py", PY_RED + "\n"), False),
+    "a test helper": (lambda _: None, _edit("tests/helper.py", "ONE = 1\n"), False),
+    "code before the fix, from the base": (
+        lambda _: None,
+        lambda repo: _rebase(
+            repo,
+            "src/calc.py",
+            "def total(x: int) -> int:\n    return x + 0\n",
+            *("-X", "theirs"),
+        ),
+        False,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CONTENT))
+def test_a_row_is_found_by_its_content(
+    repository: Path, quick: Quick, starts: list[str], case: str
+) -> None:
+    before, after, found = CONTENT[case]
+    _fixed(repository)
+    before(repository)
+    assert quick("Ready") == (False, [PROVED])
+    _ran(starts)
+    after(repository)
+    assert quick("Ready") == (False, [KEPT if found else PROVED])
+    assert ("test" in _ran(starts)) is not found
+
+
+def test_a_test_joined_with_its_fix_is_an_order_fault(
+    repository: Path, quick: Quick
+) -> None:
+    _fixed(repository)
+    assert quick("Ready") == (False, [PROVED])
+    _one_commit(repository)
+    failed, lines = quick("Ready")
+    assert failed
+    assert "regression first" in lines[0]
+
+
+def test_an_open_fix_is_proved_one_time(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _base(repository)
+    write(repository, "tests/test_calc.py", PY_RED)
+    commit(repository, "test")
+    ran: list[str] = []
+    for number in range(3):
+        write(repository, "src/calc.py", f"{PY_FIXED}\n\nEDIT = {number}\n")
+        assert quick("Ready") == (False, [KEPT if number else PROVED])
+        ran += _ran(starts)
+    assert ran == ["search", *PROOF]
+    commit(repository, "fix")
+    assert quick("Ready") == (False, [KEPT])
+    assert _ran(starts) == ["search"]
+
+
+def test_an_open_fix_waits_for_its_test_at_the_head(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _base(repository)
+    write(repository, "tests/test_calc.py", PY_RED)
+    commit(repository, "test")
+    write(repository, "src/calc.py", "def total(x: int) -> int:\n    return x * 300\n")
+    failed, lines = quick("Ready")
+    assert not failed
+    assert "the test fails at the head" in lines[0]
+    assert quick()[0]
+    write(repository, "src/calc.py", PY_FIXED)
+    _ran(starts)
+    assert quick("Ready") == (False, [PROVED])
+    assert _ran(starts) == PROOF
+
+
+def test_an_open_fix_of_a_test_that_passes_before_it_fails(
+    repository: Path, quick: Quick
+) -> None:
+    _base(repository)
+    write(repository, "tests/test_calc.py", PASSES)
+    before = commit(repository, "test")
+    write(repository, "src/calc.py", PY_FIXED)
+    failed, lines = quick("Ready")
+    assert failed
+    assert f"passes on the code before the fix at `{before[:12]}`" in lines[0]
+
+
+def test_a_ticked_row_waits_for_the_commit_of_its_open_fix(
+    repository: Path, quick: Quick
+) -> None:
+    _base(repository)
+    write(repository, "tests/test_calc.py", PY_RED)
+    commit(repository, "test")
+    write(repository, "src/calc.py", PY_FIXED)
+    write(repository, PLAN, _fix_plan(ROW.replace("[ ]", "[x]")))
+    assert quick("Ready") == (False, [PROVED])
+
+
+def _package(repo: Path, version: str) -> None:
+    site = repo / ".venv/lib/python3.12/site-packages"
+    (site / f"tool-{version}.dist-info").mkdir(parents=True)
+
+
+INPUTS: dict[str, Callable[[Path, pytest.MonkeyPatch], None]] = {
+    "settings file": lambda repo, _: write(repo, "pytest.ini", "[pytest]\n"),
+    "package": lambda repo, _: _package(repo, "2"),
+    "variable": lambda _, patch: patch.setenv("PYTEST_ADDOPTS", "-q"),
+    "environment folder": lambda repo, patch: patch.setenv(
+        "VIRTUAL_ENV", str(repo / "other")
+    ),
+    "hook code": lambda _, patch: patch.setitem(
+        gate_cache.VERDICTS, gate_cache.HOOKS, "other"
+    ),
+}
+
+
+@pytest.mark.parametrize("change", sorted(INPUTS))
+def test_each_changed_input_judges_the_row_again(
+    repository: Path,
+    quick: Quick,
+    starts: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    _fixed(repository)
+    _package(repository, "1")
+    assert quick("Ready") == (False, [PROVED])
+    assert quick("Ready") == (False, [KEPT])
+    _ran(starts)
+    INPUTS[change](repository, monkeypatch)
+    assert quick("Ready") == (False, [PROVED])
+    assert _ran(starts)[-3:] == PROOF
+
+
+def test_a_wrong_row_is_judged_again_in_each_quick_run(
+    repository: Path, quick: Quick, starts: list[str]
+) -> None:
+    _fixed(repository, PASSES)
+    first = quick("Ready")
+    assert first[0]
+    _ran(starts)
+    assert quick("Ready") == first
+    assert _ran(starts) == PROOF
+
+
+@pytest.mark.parametrize("plan", ["no row", "no fix"])
+def test_a_quick_run_with_no_row_does_no_added_work(
+    repository: Path, quick: Quick, monkeypatch: pytest.MonkeyPatch, plan: str
+) -> None:
+    """The note reads the plan text that the plan checks read next, and nothing loads the proofs."""
+    _base(repository)
+    if plan == "no row":
+        write(repository, PLAN, _fix_plan("- [ ] Logic: a rule → N/A — no test"))
+        monkeypatch.setitem(sys.modules, "proof_owner", None)
+    counts: list[tuple[int, int]] = []
+    real = plan_tests.note_regression_rows
+    seen: list[str] = []
+    active = [True]
+
+    def watch(event: str, _: tuple[object, ...]) -> None:
+        if active and event in {"open", "subprocess.Popen"}:
+            seen.append(event)
+
+    sys.addaudithook(watch)
+    try:
+        for note in (lambda *_: None, real, lambda *_: None, real):
+            monkeypatch.setattr(plan_tests, "note_regression_rows", note)
+            seen.clear()
+            assert quick("Ready") == (False, [])
+            counts.append((seen.count("open"), seen.count("subprocess.Popen")))
+    finally:
+        active.clear()
+    assert counts[2][1] == counts[3][1]
+    if plan == "no row":
+        assert counts[2] == counts[3]
