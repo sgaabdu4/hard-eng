@@ -1498,6 +1498,7 @@ pub(crate) enum TreeJoin {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NotOpened {
+    NoGit,
     NoRepository,
     Refused,
     NoFolder,
@@ -1517,14 +1518,13 @@ impl ObjectGit {
         if !root.is_dir() {
             return Err(NotOpened::NoRepository);
         }
-        let refused = |_: GitError| NotOpened::Refused;
-        let program = trusted_git(root).map_err(refused)?;
+        let program = trusted_git(root).map_err(|_| NotOpened::NoGit)?;
         let questions = [
             "--show-object-format",
             "--path-format=absolute",
             "--git-common-dir",
         ];
-        let output = asked(&program, root, &questions).map_err(refused)?;
+        let output = asked(&program, root, &questions).map_err(|_| NotOpened::NoGit)?;
         if !output.status.success() {
             let none = output.stderr.starts_with(b"fatal: not a git repository");
             return Err(if none {
@@ -1533,7 +1533,7 @@ impl ObjectGit {
                 NotOpened::Refused
             });
         }
-        let text = utf8(&output.stdout).map_err(refused)?;
+        let text = utf8(&output.stdout).map_err(|_| NotOpened::Refused)?;
         let (format, common) = text
             .strip_suffix('\n')
             .and_then(|text| text.split_once('\n'))

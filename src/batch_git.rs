@@ -22,6 +22,8 @@ pub enum Commit {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
+    NoGit,
+    NoFolder,
     NoRepository,
     Refused,
     BadCommit(Commit),
@@ -44,6 +46,12 @@ impl fmt::Display for Commit {
 impl fmt::Display for Fault {
     fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Fault::NoGit => out.write_str(
+                "the program cannot start git here; put a git from outside this folder first on PATH and run again",
+            ),
+            Fault::NoFolder => out.write_str(
+                "the program cannot make its temporary folder; make sure that the folder for temporary files has space and can be written, and run again",
+            ),
             Fault::NoRepository => out.write_str("git cannot read a repository in this folder"),
             Fault::Refused => out.write_str(
                 "git refuses the repository in this folder; `git status` there shows the reason",
@@ -62,7 +70,10 @@ impl fmt::Display for Fault {
                 out,
                 "{commit} and the base commit have more than one merge base"
             ),
-            Fault::Unread(commit) => write!(out, "git cannot show the change of {commit}"),
+            Fault::Unread(commit) => write!(
+                out,
+                "git cannot read every commit and tree for {commit}; the clone may not hold the whole history or may have lost an object, so fetch the whole history and run again"
+            ),
             Fault::NotJoined(commit) => write!(
                 out,
                 "git cannot join {commit}; this needs Git 2.45 or later and every object of the commit"
@@ -88,7 +99,8 @@ impl Batch {
             let first = match why {
                 NotOpened::NoRepository => Fault::NoRepository,
                 NotOpened::Refused => Fault::Refused,
-                NotOpened::NoFolder => Fault::Unread(Commit::Base),
+                NotOpened::NoFolder => Fault::NoFolder,
+                NotOpened::NoGit => Fault::NoGit,
             };
             let heads = ready.iter().enumerate();
             let given = heads.map(|(place, one)| (member(place), one.head));
