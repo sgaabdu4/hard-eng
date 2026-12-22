@@ -1,6 +1,12 @@
-use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+mod archives;
+
+use archives::{Entry, at_limit, broken, counted, padded, patched, written};
+use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Unread, Writer, read_archive};
 use serde_json::{Value, json};
 use std::error::Error;
+use std::io::{Cursor, Write};
+use zip::CompressionMethod::{Deflated, Stored};
+use zip::write::SimpleFileOptions;
 
 fn sample() -> Record {
     Record {
@@ -224,5 +230,324 @@ fn a_ci_writer_with_an_empty_workflow_an_empty_run_id_or_attempt_zero_is_refused
             "{field} accepted or not named"
         );
     }
+    Ok(())
+}
+
+const NOT_ZIP: &str = "not a zip archive";
+const NOT_PLAIN: &str = "a zip archive that is not in the plain form";
+const UNOPENABLE: &str = "an entry that cannot be opened";
+const LARGE: &str = "an entry over 8 MiB";
+const BROKEN: &str = "an entry that does not read to its end";
+const NOT_TEXT: &str = "an entry that is not text";
+const MAX_RECORD: usize = 8 * 1024 * 1024;
+const FIRST: &[u8] = b"{\"first\":1}";
+const SECOND: &[u8] = b"{\"second\":2}";
+
+type Form = (&'static str, Vec<u8>, Result<usize, &'static str>);
+
+fn files_of(bytes: &[u8]) -> Result<usize, &'static str> {
+    read_archive(bytes)
+        .map(|archive| archive.files)
+        .map_err(Unread::word)
+}
+
+fn number(bytes: &[u8], at: usize, width: usize) -> Result<usize, Box<dyn Error>> {
+    let field = bytes
+        .get(at..at + width)
+        .ok_or("the archive is too short")?;
+    Ok(field
+        .iter()
+        .rev()
+        .fold(0, |value, byte| value << 8 | usize::from(*byte)))
+}
+
+fn set(bytes: &mut [u8], at: usize, value: &[u8]) -> Result<(), Box<dyn Error>> {
+    bytes
+        .get_mut(at..at + value.len())
+        .ok_or("the archive is too short")?
+        .copy_from_slice(value);
+    Ok(())
+}
+
+fn end_of(bytes: &[u8]) -> Result<usize, Box<dyn Error>> {
+    Ok(bytes
+        .len()
+        .checked_sub(22)
+        .ok_or("the archive is too short")?)
+}
+
+fn list_of(bytes: &[u8]) -> Result<(usize, usize), Box<dyn Error>> {
+    let end = end_of(bytes)?;
+    Ok((number(bytes, end + 16, 4)?, number(bytes, end + 12, 4)?))
+}
+
+fn joined(parts: &[&[u8]]) -> Vec<u8> {
+    parts.concat()
+}
+
+fn streamed(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new_stream(Vec::new());
+    for (name, body, method) in entries {
+        writer.start_file(
+            *name,
+            SimpleFileOptions::default().compression_method(*method),
+        )?;
+        writer.write_all(body)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+fn commented(entries: &[Entry]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body, method) in entries {
+        writer.start_file(
+            *name,
+            SimpleFileOptions::default().compression_method(*method),
+        )?;
+        writer.write_all(body)?;
+    }
+    writer.set_comment("x")?;
+    Ok(writer.finish()?.into_inner())
+}
+
+fn linked(mut bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (start, _) = list_of(&bytes)?;
+    set(&mut bytes, start + 5, &[3])?;
+    set(&mut bytes, start + 38, &(0o120_777_u32 << 16).to_le_bytes())?;
+    Ok(bytes)
+}
+
+fn trailing_list(good: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let end = end_of(good)?;
+    let (start, size) = list_of(good)?;
+    let list = good.get(start..start + size).ok_or("no list")?;
+    let mut record = good.get(end..).ok_or("no end record")?.to_vec();
+    set(&mut record, 0, b"Q")?;
+    set(&mut record, 16, &u32::try_from(good.len())?.to_le_bytes())?;
+    Ok(joined(&[good, list, &record]))
+}
+
+fn zip64(good: &[u8], marked: bool) -> Result<Vec<u8>, Box<dyn Error>> {
+    let end = end_of(good)?;
+    let (start, size) = list_of(good)?;
+    let mut bytes = good.get(..end).ok_or("no list")?.to_vec();
+    let record_at = u64::try_from(bytes.len())?;
+    bytes.extend_from_slice(b"PK\x06\x06");
+    bytes.extend_from_slice(&44_u64.to_le_bytes());
+    bytes.extend_from_slice(&[45, 0, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&u64::try_from(size)?.to_le_bytes());
+    bytes.extend_from_slice(&u64::try_from(start)?.to_le_bytes());
+    bytes.extend_from_slice(b"PK\x06\x07\0\0\0\0");
+    bytes.extend_from_slice(&record_at.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    let mut record = good.get(end..).ok_or("no end record")?.to_vec();
+    set(&mut record, 8, &[1, 0, 1, 0])?;
+    if marked {
+        set(&mut record, 8, &[0xFF; 12])?;
+    }
+    bytes.extend_from_slice(&record);
+    Ok(bytes)
+}
+
+fn list_tail(good: &[u8], tail: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let end = end_of(good)?;
+    let (_, size) = list_of(good)?;
+    let mut record = good.get(end..).ok_or("no end record")?.to_vec();
+    set(
+        &mut record,
+        12,
+        &u32::try_from(size + tail.len())?.to_le_bytes(),
+    )?;
+    Ok(joined(&[good.get(..end).ok_or("no list")?, tail, &record]))
+}
+
+fn long_comment(good: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let (start, _) = list_of(good)?;
+    let mut bytes = good.to_vec();
+    set(&mut bytes, start + 32, &[4, 0])?;
+    Ok(bytes)
+}
+
+fn local_damaged(mut bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
+    set(&mut bytes, 0, b"Q")?;
+    Ok(bytes)
+}
+
+fn method_12(bytes: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
+    patched(bytes, 8, 10, |field| field & 0xFFFF_0000 | 12)
+}
+
+fn forms() -> Result<Vec<Form>, Box<dyn Error>> {
+    let pair: Vec<Entry> = vec![("t/a.json", FIRST, Stored), ("t/b.json", SECOND, Stored)];
+    let two = written(&pair)?;
+    let with = |extra: Entry| -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut entries = pair.clone();
+        entries.push(extra);
+        written(&entries)
+    };
+    let noted = || -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut entries: Vec<Entry> = vec![("t/notes.txt", b"notes", Stored)];
+        entries.extend(pair.iter().copied());
+        written(&entries)
+    };
+    let names: Vec<String> = (0..65_535).map(|index| format!("{index}")).collect();
+    let many: Vec<Entry> = names
+        .iter()
+        .map(|name| (name.as_str(), &b""[..], Stored))
+        .collect();
+    let pads: Vec<String> = (0..511).map(|index| format!("pad/{index}.txt")).collect();
+    let mut over: Vec<Entry> = vec![("t/a.json", FIRST, Stored)];
+    over.extend(pads.iter().map(|pad| (pad.as_str(), &b""[..], Stored)));
+    over.push(("pad/last.txt", b"", Stored));
+    let large = padded(FIRST, MAX_RECORD + 1, b"");
+    let max = u32::try_from(MAX_RECORD)?;
+    Ok(vec![
+        ("a plain archive with no entries", written(&[])?, Ok(0)),
+        (
+            "a streamed archive with data descriptors",
+            streamed(&[
+                ("t/a.json", FIRST, Deflated),
+                ("t/b.json", SECOND, Deflated),
+            ])?,
+            Ok(2),
+        ),
+        ("not a zip archive", b"not a zip".to_vec(), Err(NOT_ZIP)),
+        (
+            "an archive with a comment",
+            commented(&pair)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "bytes after the end record",
+            joined(&[&two, b"tail"]),
+            Err(NOT_PLAIN),
+        ),
+        (
+            "bytes before the archive",
+            joined(&[b"head", &two]),
+            Err(NOT_PLAIN),
+        ),
+        ("two joined archives", joined(&[&two, &two]), Err(NOT_PLAIN)),
+        (
+            "a copy of the list and an end record with no signature after the end record",
+            trailing_list(&two)?,
+            Err(NOT_PLAIN),
+        ),
+        ("65535 entries", written(&many)?, Err(NOT_PLAIN)),
+        (
+            "a zip64 end record with count 1",
+            zip64(&two, false)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "a zip64 end record and an end record with every field marked",
+            zip64(&two, true)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "513 entries behind a count of 512",
+            counted(written(&over)?, 512)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "two entries behind a count of 0",
+            counted(two.clone(), 0)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "an entry over 8 MiB behind a count that leaves it out",
+            counted(with(("t/c.json", &large, Stored))?, 2)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "an entry that is not text behind a count that leaves it out",
+            counted(with(("t/c.json", b"\xff", Stored))?, 2)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "other bytes inside the list after the last header",
+            list_tail(&two, b"junk")?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "a last header whose comment runs into the end record",
+            long_comment(&written(&[("t/a.json", FIRST, Stored)])?)?,
+            Err(NOT_PLAIN),
+        ),
+        (
+            "an encrypted entry that is not JSON",
+            patched(noted()?, 6, 8, |flags| flags | 1)?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "a JSON entry with packing method 12",
+            method_12(two.clone())?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "an entry that is not JSON with packing method 12",
+            method_12(noted()?)?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "a JSON entry with a damaged local header",
+            local_damaged(two.clone())?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "an entry that is not JSON with a damaged local header",
+            local_damaged(noted()?)?,
+            Err(UNOPENABLE),
+        ),
+        (
+            "a JSON link entry with a wrong check sum",
+            linked(patched(two.clone(), 14, 16, |sum| sum ^ 1)?)?,
+            Err(BROKEN),
+        ),
+        (
+            "a JSON link entry that states more than 8 MiB",
+            linked(patched(two.clone(), 22, 24, |_| max + 1)?)?,
+            Err(LARGE),
+        ),
+        (
+            "a JSON link entry that is not text",
+            linked(written(&[
+                ("t/a.json", b"\xff", Stored),
+                ("t/b.json", SECOND, Stored),
+            ])?)?,
+            Err(NOT_TEXT),
+        ),
+        (
+            "a JSON link entry that reads whole is not a file",
+            linked(two.clone())?,
+            Ok(1),
+        ),
+    ])
+}
+
+#[test]
+fn the_archive_reader_reads_only_the_plain_form_and_names_each_refusal()
+-> Result<(), Box<dyn Error>> {
+    let good: Vec<(String, Vec<u8>)> = vec![
+        ("t/a.json".to_owned(), FIRST.to_vec()),
+        ("t/b.json".to_owned(), SECOND.to_vec()),
+    ];
+    let streamed = streamed(&[("t/a.json", FIRST, Deflated)])?;
+    assert_eq!(number(&streamed, 6, 2)? & 8, 8);
+    let mut rows = forms()?;
+    rows.push(("a record of 8 MiB", at_limit(&good)?, Ok(2)));
+    for (fact, bytes, word) in broken(&good, b"{\"failed\":1}")? {
+        rows.push((fact, bytes, Err(word)));
+    }
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(fact, bytes, want)| {
+            let got = files_of(bytes);
+            (got != *want).then(|| format!("{fact}: got {got:?}, want {want:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
