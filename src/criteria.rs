@@ -4,6 +4,8 @@ use std::fmt;
 
 const FILE_FIELDS: [&str; 5] = ["schema_version", "outcome", "scope", "undo", "criteria"];
 const ROW_FIELDS: [&str; 3] = ["id", "text", "proof"];
+const NAME_MARKS: &str = "._-/+@#=";
+const NAME_LENGTH: usize = 128;
 const PATH_MARKS: &str = " ._-+@~#%=,()[]{}!$&'";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,29 +182,34 @@ fn holds_stray_control(text: &str) -> bool {
         .contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
+fn is_name(text: &str) -> bool {
+    let may_pass = |c: char| c.is_ascii_alphanumeric() || NAME_MARKS.contains(c);
+    text.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && text.chars().all(may_pass)
+        && text.len() <= NAME_LENGTH
+}
+
 fn bad_paths(tree: Tree, paths: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
-    let folders: BTreeSet<&str> = paths
+    let (plain, odd): (Vec<&String>, Vec<&String>) = paths.iter().partition(|path| is_plain(path));
+    let folders: BTreeSet<&str> = plain
         .iter()
         .flat_map(|path| {
             path.match_indices('/')
                 .filter_map(|(end, _)| path.get(..end))
         })
         .collect();
-    paths.iter().filter_map(move |path| {
-        if !is_plain(path) {
-            Some(BadFact::NotPlainPath {
-                tree,
-                path: path.clone(),
-            })
-        } else if folders.contains(path.as_str()) {
-            Some(BadFact::Folder {
-                tree,
-                path: path.clone(),
-            })
-        } else {
-            None
-        }
-    })
+    let odd = odd.into_iter().map(move |path| BadFact::NotPlainPath {
+        tree,
+        path: path.clone(),
+    });
+    let folder = plain
+        .into_iter()
+        .filter(move |path| folders.contains(path.as_str()))
+        .map(move |path| BadFact::Folder {
+            tree,
+            path: path.clone(),
+        });
+    odd.chain(folder)
 }
 
 impl Facts {
@@ -211,8 +218,10 @@ impl Facts {
         head: BTreeSet<String>,
         rules: BTreeSet<String>,
     ) -> Result<Facts, Vec<BadFact>> {
+        let bad_rules = rules.iter().filter(|rule| !is_name(rule));
         let bad: Vec<BadFact> = bad_paths(Tree::Base, &base)
             .chain(bad_paths(Tree::Head, &head))
+            .chain(bad_rules.map(|rule| BadFact::NotRuleId(rule.clone())))
             .collect();
         if bad.is_empty() {
             Ok(Facts { base, head, rules })
@@ -632,6 +641,10 @@ impl<'a> Walk<'a> {
 
     fn rule(&mut self, field: Field, json: &Json) -> Option<String> {
         let rule = self.filled_text(field, json)?;
+        if !is_name(&rule) {
+            self.fault(field, Reason::NotRuleId(rule));
+            return None;
+        }
         if !self.facts.rules.contains(&rule) {
             self.fault(field, Reason::UnknownRule(rule.clone()));
         }
@@ -735,20 +748,14 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
         |walk, field, value| match field.name {
             "schema_version" => {}
             "criteria" => rows.extend(walk.list(field, value)),
-            _ => {
-                let kept = match field.name {
-                    "outcome" => &mut outcome,
-                    "scope" => &mut scope,
-                    _ => &mut undo,
-                };
-                let found = walk.text(field, value);
-                *kept = kept.take().or(found);
-            }
+            "outcome" => outcome = walk.text(field, value),
+            "scope" => scope = walk.text(field, value),
+            _ => undo = walk.text(field, value),
         },
     );
     let shared = shared_ids(&rows);
     let header = match (outcome, scope, undo) {
-        (Some(outcome), Some(scope), Some(undo)) => Some(Header {
+        (Some(outcome), Some(scope), Some(undo)) if walk.faults.is_empty() => Some(Header {
             outcome,
             scope,
             undo,
