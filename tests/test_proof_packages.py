@@ -6,9 +6,12 @@ import subprocess
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import cast
 
+import project_files
 import pytest
 from conftest import commit
+from gate_config import Gate, Group, listed_names
 from test_plan_order import write
 from test_proof_kept import (
     LOCKS,
@@ -309,6 +312,149 @@ def test_an_install_that_the_lock_does_not_name_keeps_no_result(
     _packages(project)
     change(project)
     assert [project.check(), project.check()] == [True, True]
+
+
+VERSION_FILE = "bin/cache/flutter.version.json"
+OLD, NEW = "a" * 40, "b" * 40
+
+
+class Sdk:
+    """A Flutter SDK outside the checkout, and a project whose lock and records name its packages."""
+
+    def __init__(self, case: Case) -> None:
+        self.case, self.root = case, case.repo.parent / "flutter"
+        self.facts: dict[str, object] = {}
+        self.at(OLD)
+        self.version(frameworkVersion="3.50.2", frameworkRevision=OLD)
+        self.project()
+
+    def at(self, head: str) -> None:
+        write(self.root, ".git/HEAD", f"{head}\n")
+
+    def version(self, **facts: object) -> None:
+        self.facts |= facts
+        write(self.root, VERSION_FILE, json.dumps(self.facts))
+
+    def project(
+        self,
+        description: object = "flutter",
+        folder: str = "packages/dep",
+        **record: object,
+    ) -> None:
+        engine = f"{self.root.as_uri()}/bin/cache/pkg/sky_engine"
+        uris = {"dep": f"{self.root.as_uri()}/{folder}", "sky_engine": engine}
+        records = json.loads(dart_records(**uris))
+        records |= {"flutterRoot": self.root.as_uri(), **record}
+        entry = dart_entry("sdk", description)
+        write(self.case.repo, LOCKS["dart"], dart_lock(dep=entry, sky_engine=entry))
+        write(self.case.repo, RECORDS, json.dumps(records))
+
+
+SdkChange = Callable[[Sdk], object]
+
+
+def _branch(sdk: Sdk) -> None:
+    sdk.at("ref: refs/heads/stable")
+    write(sdk.root, ".git/refs/heads/stable", f"{OLD}\n")
+
+
+def _packed(sdk: Sdk) -> None:
+    sdk.at("ref: refs/heads/stable")
+    write(
+        sdk.root, ".git/packed-refs", f"{NEW} refs/heads/x\n{OLD} refs/heads/stable\n"
+    )
+
+
+def _work_tree(sdk: Sdk) -> None:
+    (sdk.root / ".git").rename(sdk.root.parent / "sdk-git")
+    write(sdk.root, ".git", "gitdir: ../sdk-git\n")
+
+
+def _upgrade(sdk: Sdk) -> None:
+    sdk.at(NEW)
+    sdk.version(frameworkRevision=NEW)
+
+
+@pytest.fixture
+def sdk(case: Callable[[str], Case]) -> Sdk:
+    return Sdk(case("dart"))
+
+
+SDK_KEPT: dict[str, SdkChange] = {
+    "at a commit": lambda _sdk: None,
+    "on a branch": _branch,
+    "on a packed branch": _packed,
+    "in a work tree": _work_tree,
+}
+
+
+@pytest.mark.parametrize("name", SDK_KEPT)
+def test_a_flutter_sdk_package_keeps_the_result(sdk: Sdk, name: str) -> None:
+    SDK_KEPT[name](sdk)
+    assert [sdk.case.check(), sdk.case.check()] == [True, False]
+
+
+SDK_CHANGED: dict[str, SdkChange] = {
+    "version": lambda sdk: sdk.version(frameworkVersion="3.50.3"),
+    "revision": _upgrade,
+}
+
+
+@pytest.mark.parametrize("name", SDK_CHANGED)
+def test_another_flutter_sdk_runs_the_proof_again(sdk: Sdk, name: str) -> None:
+    assert [sdk.case.check(), sdk.case.check()] == [True, False]
+    SDK_CHANGED[name](sdk)
+    assert [sdk.case.check(), sdk.case.check()] == [True, False]
+
+
+SDK_UNNAMED: dict[str, SdkChange] = {
+    "missing root": lambda sdk: shutil.rmtree(sdk.root),
+    "root that the records do not name": lambda sdk: sdk.project(flutterRoot=None),
+    "root that is no file address": lambda sdk: sdk.project(flutterRoot=str(sdk.root)),
+    "missing version file": lambda sdk: (sdk.root / VERSION_FILE).unlink(),
+    "unreadable version file": lambda sdk: write(sdk.root, VERSION_FILE, "{"),
+    "empty version": lambda sdk: sdk.version(frameworkVersion=""),
+    "missing version": lambda sdk: sdk.version(frameworkVersion=None),
+    "empty revision": lambda sdk: (sdk.version(frameworkRevision=""), sdk.at("")),
+    "missing revision": lambda sdk: sdk.version(frameworkRevision=None),
+    "checkout that moved": lambda sdk: sdk.at(NEW),
+    "no Git folder": lambda sdk: shutil.rmtree(sdk.root / ".git"),
+    "branch with no commit": lambda sdk: sdk.at("ref: refs/heads/gone"),
+    "unknown SDK name": lambda sdk: sdk.project("fuchsia"),
+    "unknown description": lambda sdk: sdk.project({"sdk": "flutter"}),
+    "package in another folder": lambda sdk: sdk.project(folder="dev/dep"),
+}
+
+
+@pytest.mark.parametrize("name", SDK_UNNAMED)
+def test_an_unnamed_flutter_sdk_keeps_no_result(sdk: Sdk, name: str) -> None:
+    write(sdk.root, ".git/packed-refs", f"{OLD} refs/heads/stable\n")
+    SDK_UNNAMED[name](sdk)
+    assert [sdk.case.check(), sdk.case.check()] == [True, True]
+
+
+def test_a_check_reads_the_flutter_sdk_once(
+    sdk: Sdk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import proof_owner
+
+    root, read, reads = sdk.case.repo, Path.read_text, list[str]()
+    listed_names(root)
+
+    def reading(path: Path, *args: str, **keywords: str) -> str:
+        if path.is_relative_to(sdk.root):
+            reads.append(path.relative_to(sdk.root).as_posix())
+        return read(path, *args, **keywords)
+
+    monkeypatch.setattr(Path, "read_text", reading)
+    with project_files.keeping("references"):
+        for name in ("unit", "slow"):
+            gate = cast(
+                Gate, {"name": name, "role": "tests", "command": ["dart", "test"]}
+            )
+            group = {"path": "app", "language": "dart", "checks": [gate]}
+            proof_owner._held_packages(root, cast(Group, group), gate, "")
+    assert reads == [VERSION_FILE, ".git/HEAD"]
 
 
 @pytest.mark.parametrize("language", TOOLS)
