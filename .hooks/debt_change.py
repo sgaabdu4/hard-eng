@@ -867,12 +867,12 @@ def new_file_problems(
 
 
 def dependency_bump(root: Path, base: str) -> bool:
-    """A change that moves only dependency versions or pins, alone or beside root documentation, keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
+    """A dependency version or pin update, with or without its plan and lock changes, keeps each schedule and owes no tenth, as a sole Hard Eng update does."""
     from change_size import bump_with_notes
     from gate_config import changed_files
 
     names = changed_files(root, base)
-    return names is not None and bump_with_notes(root, base, names)
+    return names is not None and bump_with_notes(root, base, names, planned=True)
 
 
 def unchanged_growth(

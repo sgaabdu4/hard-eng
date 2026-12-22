@@ -361,18 +361,24 @@ def _bump_note(name: str) -> bool:
     )
 
 
-def bump_with_notes(root: Path, base: str, changed: set[str]) -> bool:
-    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content."""
-    bumped = set()
+def bump_with_notes(
+    root: Path, base: str, changed: set[str], *, planned: bool = False
+) -> bool:
+    """The change moves only dependency versions or pins, beside root notes and the debt file: judged by path first, stopping at the first other path, then by content. `planned` also takes plan files, for the debt rule."""
+    bumped, plans = set(), False
     for name in changed:
         if _bump_candidate(name):
             bumped.add(name)
+        elif planned and is_plan_path(Path(name)):
+            plans = True
         elif name != DEBT_FILE and not _bump_note(name):
             return False
     if not bumped:
         return False
-    from dependency_versions import versions_only
+    from dependency_versions import update_versions_only, versions_only
 
+    if planned:
+        return update_versions_only(root, base, bumped, plans)
     return versions_only(root, base, bumped)
 
 
