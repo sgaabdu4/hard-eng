@@ -1,6 +1,6 @@
 use hard_eng::regression::{
-    self, BaseFacts, BaseRowFacts, Choice, CommitFacts, Facts, Fault, Line, Row, Run, Runs, Side,
-    State, TestFacts, lines, prove,
+    self, BaseFacts, BaseRowFacts, Choice, CommitFacts, CommitId, Facts, Fault, Line, Place,
+    PlainPath, Refused, Row, RowId, Run, Runs, Side, State, TestFacts, TestName, Why, lines, prove,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -559,46 +559,259 @@ fn another_parent_or_a_second_parent_proves_nothing_more() {
     );
 }
 
-type RowChange = fn(&mut Facts);
+const LONG_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn put(facts: &mut Facts, place: Place, text: &str) {
+    let text = text.to_string();
+    let mut unused = (BTreeSet::new(), String::new(), String::new());
+    let old = facts
+        .base_row
+        .as_mut()
+        .map_or((&mut unused.0, &mut unused.1, &mut unused.2), |old| {
+            (&mut old.fixes, &mut old.test.file, &mut old.test.name)
+        });
+    match place {
+        Place::RowId => facts.id = text,
+        Place::TestFile => facts.test.file = text,
+        Place::TestName => facts.test.name = text,
+        Place::Fix => {
+            facts.fixes.insert(text);
+        }
+        Place::BaseRowFile => *old.1 = text,
+        Place::BaseRowName => *old.2 = text,
+        Place::BaseRowFix => {
+            old.0.insert(text);
+        }
+        Place::BaseId => facts.base.id = text,
+        Place::BaseHolder => {
+            facts.base.holders.insert(text);
+        }
+        Place::CommitId(at) => facts.commits[at].id = text,
+        Place::Parent(at) => facts.commits[at].parents.push(text),
+        Place::Change(at) => {
+            facts.commits[at].changes.insert(text);
+        }
+        Place::Holder(at) => {
+            facts.commits[at].holders.insert(text);
+        }
+    }
+}
+
+fn places(commits: usize) -> Vec<Place> {
+    let mut places = vec![
+        Place::RowId,
+        Place::TestFile,
+        Place::TestName,
+        Place::Fix,
+        Place::BaseRowFile,
+        Place::BaseRowName,
+        Place::BaseRowFix,
+        Place::BaseId,
+        Place::BaseHolder,
+    ];
+    for at in 0..commits {
+        places.extend([
+            Place::CommitId(at),
+            Place::Parent(at),
+            Place::Change(at),
+            Place::Holder(at),
+        ]);
+    }
+    places
+}
+
+fn ill_formed(place: Place) -> Vec<String> {
+    match place {
+        Place::RowId | Place::TestName => texts(&["", "\n", "a\tb", "a\0", "a\u{7f}", "\u{85}a"]),
+        Place::BaseRowName => ill_formed(Place::TestName),
+        Place::BaseId | Place::CommitId(_) | Place::Parent(_) => {
+            let mut ids: Vec<String> = [0, 1, 39, 41, 63, 65]
+                .map(|length| "a".repeat(length))
+                .into();
+            for bad in ["A", "g", " ", "\n", "é", "/"] {
+                ids.push(format!("{}{bad}", "a".repeat(39)));
+                ids.push(format!("{bad}{}", "a".repeat(63)));
+            }
+            ids
+        }
+        _ => texts(&[
+            "", ".", "..", "/", "/a", "a/", "a//b", "./a", "a/.", "../a", "a/../b", " ", " a",
+            "a ", "a /b", "a/ b", "a\\b", "a:b", "a\"b", "a*b", "a\nb", "a\0b", "é", "a/é",
+        ]),
+    }
+}
+
+/// Old and faulty: its base row differs, and no commit changes its second fix path.
+fn faulty_facts() -> Facts {
+    let mut facts = row(
+        FIRST,
+        &[FIRST],
+        &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST]), (&[FIX], &[FIRST])],
+    );
+    facts.fixes.insert(EARLY.into());
+    facts.base_row = base_row(FIRST);
+    facts
+}
+
+fn refusal(place: Place, text: &str, why: Why) -> Refused {
+    Refused {
+        place,
+        text: text.into(),
+        why,
+    }
+}
 
 #[test]
-fn an_empty_name_of_a_fact_is_refused() {
-    let good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
-    let changes: [(&str, RowChange); 5] = [
-        ("row", |row| row.id.clear()),
-        ("test name", |row| row.test.name.clear()),
-        ("test file", |row| {
-            row.test.file.clear();
-            for commit in &mut row.commits {
-                commit.holders = set(&[""]);
+fn an_ill_formed_text_of_any_field_builds_no_row() {
+    let mut good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    good.base_row = base_row(FIRST);
+    good.commits.push(CommitFacts {
+        id: LONG_ID.into(),
+        parents: vec![id(2)],
+        changes: set(&["docs/a b (1).md"]),
+        holders: set(&[FIRST]),
+    });
+    assert_eq!(choose(&good), replay(1, FIRST, FIRST));
+    let mut size = 0;
+    for facts in [good, faulty_facts()] {
+        for place in places(facts.commits.len()) {
+            for text in ill_formed(place) {
+                let mut facts = facts.clone();
+                put(&mut facts, place, &text);
+                size += 1;
+                assert_eq!(
+                    Row::new(&facts),
+                    Err(vec![refusal(place, &text, Why::Form)]),
+                    "{place:?} {text:?}"
+                );
             }
-        }),
-        ("base", |row| {
-            row.base.id.clear();
-            row.commits[0].parents = texts(&[""]);
-        }),
-        ("commit", |row| {
-            row.commits[0].id.clear();
-            row.commits[1].parents = texts(&[""]);
-        }),
-    ];
-    for (fact, change) in changes {
-        let mut row = good.clone();
-        change(&mut row);
+        }
+    }
+    println!("door: {size} rows");
+}
+
+#[test]
+fn every_refused_field_is_in_one_fault() {
+    let mut facts = faulty_facts();
+    let mut want = Vec::new();
+    for place in places(facts.commits.len()) {
+        put(&mut facts, place, "\n");
+        want.push(refusal(place, "\n", Why::Form));
+    }
+    assert_eq!(choose(&facts), Choice::Faulty(vec![Fault::Refused(want)]));
+}
+
+#[test]
+fn two_commits_or_the_base_with_one_id_are_refused() {
+    let good = row(
+        FIRST,
+        &[],
+        &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST]), (&[FIX], &[FIRST])],
+    );
+    for (from, to) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+        let mut facts = good.clone();
+        facts.commits[to - 1].id = id(from);
         assert_eq!(
-            choose(&row),
-            Choice::Faulty(vec![Fault::EmptyFact]),
-            "{fact}"
+            Row::new(&facts),
+            Err(vec![refusal(
+                Place::CommitId(to - 1),
+                &id(from),
+                Why::SameId
+            )])
         );
     }
-    let mut settled = row(FIRST, &[FIRST], &[]);
-    settled.base_row = base_row(FIRST);
-    settled.id.clear();
-    let never = Fault::FixNeverChanged(texts(&[FIX]));
+    let mut facts = good;
+    for commit in &mut facts.commits {
+        commit.id = id(0);
+    }
     assert_eq!(
-        choose(&settled),
-        Choice::Faulty(vec![never, Fault::EmptyFact])
+        Row::new(&facts),
+        Err((0..3)
+            .map(|at| refusal(Place::CommitId(at), &id(0), Why::SameId))
+            .collect())
     );
+}
+
+#[test]
+fn a_refused_row_has_its_line_beside_a_good_row() {
+    let good = row(FIRST, &[], &[(&[FIRST], &[FIRST]), (&[FIX], &[FIRST])]);
+    let mut bad = good.clone();
+    bad.id = "\n".into();
+    let refused = refusal(Place::RowId, "\n", Why::Form);
+    let good_line = line(&good.id, replay(1, FIRST, FIRST));
+    assert_eq!(
+        lines(&[good.clone(), bad, good]),
+        vec![
+            good_line.clone(),
+            line("\n", Choice::Faulty(vec![Fault::Refused(vec![refused])])),
+            good_line,
+        ]
+    );
+}
+
+#[test]
+fn a_path_takes_only_the_listed_characters() {
+    let mut wrong = Vec::new();
+    let mut taken = 0;
+    let mut path = String::new();
+    for c in '\0'..=char::MAX {
+        let listed = matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9')
+            || [
+                ' ', '.', '_', '-', '+', '@', '~', '#', '%', '=', ',', '(', ')', '[', ']', '{',
+                '}', '!', '$', '&', '\'',
+            ]
+            .contains(&c);
+        taken += usize::from(listed);
+        let edge = listed && c != ' ';
+        for (before, after, want) in [
+            ("", "", edge && c != '.'),
+            ("", "b", edge),
+            ("b", "", edge),
+            ("b", "b", listed || c == '/'),
+        ] {
+            path.clear();
+            path.push_str(before);
+            path.push(c);
+            path.push_str(after);
+            if PlainPath::new(&path).is_some() != want {
+                wrong.push(path.clone());
+            }
+        }
+    }
+    assert_eq!(taken, 26 + 26 + 10 + 21);
+    assert!(
+        wrong.is_empty(),
+        "{} wrong, first {:?}",
+        wrong.len(),
+        wrong[0]
+    );
+}
+
+#[test]
+fn each_checked_text_takes_its_own_form() {
+    for path in ["a", ".a", "a.", "...", "a b/c", "a/..b", "[id]/(x)/{y}.ts"] {
+        assert!(PlainPath::new(path).is_some(), "{path:?}");
+    }
+    for name in ["a", " ", "keeps the total › é", "a/b::c"] {
+        assert!(TestName::new(name).is_some(), "{name:?}");
+        assert!(RowId::new(name).is_some(), "{name:?}");
+    }
+    for id in [SIDE, LONG_ID] {
+        assert!(CommitId::new(id).is_some(), "{id:?}");
+    }
+    for (place, new) in [
+        (
+            Place::TestName,
+            (|text| TestName::new(text).is_some()) as fn(&str) -> bool,
+        ),
+        (Place::RowId, |text| RowId::new(text).is_some()),
+        (Place::BaseId, |text| CommitId::new(text).is_some()),
+        (Place::Fix, |text| PlainPath::new(text).is_some()),
+    ] {
+        for text in ill_formed(place) {
+            assert!(!new(&text), "{place:?} {text:?}");
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
