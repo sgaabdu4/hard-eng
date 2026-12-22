@@ -231,6 +231,8 @@ def test_a_workflow_that_was_refused_before_keeps_its_first_line(
 
 
 CAN_PASS = "job `join` can end green without a successful `check --shard rest` of the same run: "
+RUNS_LATE = "job `join` can end green without a successful `check --shard rest` of the same pipeline"
+EACH_CHANGE = ", so make each of these changes: "
 NOT_NAMED = "job `join` does not name job `checks` of the same pipeline in `needs`, so Hard Eng cannot prove that job `join` ends green only after a successful `check --shard rest` in job `checks`: "
 ANY_RESULT = "if: ${{ !cancelled() }}"
 SET_CONDITION = f"set `{ANY_RESULT}` on job `join`, because a join that GitHub skips after a failed job `checks` counts as passed"
@@ -343,8 +345,9 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
     for cell in changed:
         text = text_of(name, cell)
         edits = gitlab_edits(cell) if name == GITLAB else github_edits(cell)
-        proved = name == GITHUB or cell.condition in AFTER_A_FAILURE
-        first = CAN_PASS if proved else NOT_NAMED
+        first = CAN_PASS if name == GITHUB else NOT_NAMED
+        if name == GITLAB and cell.condition in AFTER_A_FAILURE:
+            first = RUNS_LATE + (EACH_CHANGE if len(edits) > 1 else ": ")
         line = first + numbered(*(words for words, _, _ in edits))
         if not any(hit.endswith(line) for hit in refusals(tmp_path, name, text, FILE)):
             unnamed.append(cell)
@@ -425,13 +428,13 @@ FORMS = {
     "gitlab-only-by-stage-when-always": (
         GITLAB,
         SAFE_GITLAB._replace(wait="later-stage", condition="always"),
-        CAN_PASS,
+        RUNS_LATE + EACH_CHANGE,
         numbered(SET_NEEDS, ONLY_AFTER_SUCCESS),
     ),
     "gitlab-when-always": (
         GITLAB,
         SAFE_GITLAB._replace(condition="always"),
-        CAN_PASS,
+        f"{RUNS_LATE}: ",
         ONLY_AFTER_SUCCESS,
     ),
 }
