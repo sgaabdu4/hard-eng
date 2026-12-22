@@ -1628,6 +1628,143 @@ fn the_step_limits_are_120_seconds_10_calls_and_64_mib() {
     );
 }
 
+struct Signed {
+    index: String,
+    stop: Option<Stop>,
+    took: Duration,
+    dir: PathBuf,
+}
+
+fn signed_then_api(
+    name: &str,
+    blob: fn() -> Reply,
+    api: Option<Vec<u8>>,
+) -> Result<Signed, Box<dyn Error>> {
+    let fake = serve(move |seen, port| {
+        if seen.target == ZIP {
+            Reply::redirect(format!("http://127.0.0.1:{port}/blob/9"))
+        } else if seen.target.starts_with("/blob/") {
+            blob()
+        } else {
+            api.clone().map_or_else(Reply::missing, Reply::bytes)
+        }
+    })?;
+    let dir = scratch::scratch(&format!("stage-run-signed-{name}"))?.join("keep");
+    let host = Host::new(fake.address(), true, TOKEN.into())
+        .limited(Limits::new(Duration::from_secs(60), 10, 64))
+        .keeping(dir.clone());
+    let start = std::time::Instant::now();
+    let _ = host.download(REPO, 9);
+    let took = start.elapsed();
+    let _ = host.artifacts(REPO, 5);
+    Ok(Signed {
+        index: std::fs::read_to_string(dir.join("index.tsv"))?,
+        stop: host.stopped(),
+        took,
+        dir,
+    })
+}
+
+#[test]
+fn a_signed_reply_outside_2xx_is_not_read_and_costs_no_bytes() -> Result<(), Box<dyn Error>> {
+    let redirect = format!("0001\t{ZIP}\t302\tnext no\t-\n");
+    let api = "/repos/owner/name/actions/runs/5/artifacts?per_page=100";
+    let mut wrong = Vec::new();
+    let mut row = |case: &str, holds: bool, seen: &Signed| {
+        if !holds {
+            wrong.push(format!(
+                "{case}: index {:?}, stop {:?}, took {:?}",
+                seen.index, seen.stop, seen.took
+            ));
+        }
+    };
+
+    let refused = signed_then_api(
+        "403-large",
+        || Reply {
+            status: 403,
+            ..Reply::bytes(vec![b'e'; 100])
+        },
+        Some(vec![b'a'; 64]),
+    )?;
+    row(
+        "1. a signed 403 of 100 bytes under a 64-byte limit",
+        refused.index
+            == format!(
+                "{redirect}0002\tsigned:{ZIP}\t403\t-\t-\n0003\t{api}\t200\tnext no\t0003.body\n"
+            )
+            && refused.stop.is_none()
+            && std::fs::read(refused.dir.join("0003.body")).ok() == Some(vec![b'a'; 64]),
+        &refused,
+    );
+
+    let cut = signed_then_api(
+        "403-cut",
+        || Reply {
+            status: 403,
+            short: true,
+            ..Reply::bytes(vec![b'e'; 10])
+        },
+        None,
+    )?;
+    row(
+        "2. a signed 403 with a cut body",
+        cut.index
+            .starts_with(&format!("{redirect}0002\tsigned:{ZIP}\t403\t-\t-\n")),
+        &cut,
+    );
+
+    let stalled = signed_then_api(
+        "500-stall",
+        || Reply {
+            status: 500,
+            stall: Duration::from_secs(2),
+            ..Reply::bytes(vec![b'e'; 10])
+        },
+        None,
+    )?;
+    row(
+        "3. a signed 500 whose body stalls",
+        stalled
+            .index
+            .starts_with(&format!("{redirect}0002\tsigned:{ZIP}\t500\t-\t-\n"))
+            && stalled.took < Duration::from_secs(1),
+        &stalled,
+    );
+
+    let small = signed_then_api(
+        "403-small",
+        || Reply {
+            status: 403,
+            ..Reply::bytes(vec![b'e'; 50])
+        },
+        Some(vec![b'a'; 20]),
+    )?;
+    row(
+        "4. a signed 403 of 50 bytes, then an API reply of 20 bytes",
+        small.index
+            == format!(
+                "{redirect}0002\tsigned:{ZIP}\t403\t-\t-\n0003\t{api}\t200\tnext no\t0003.body\n"
+            )
+            && std::fs::read(small.dir.join("0003.body")).ok() == Some(vec![b'a'; 20]),
+        &small,
+    );
+
+    let large = signed_then_api(
+        "200-large",
+        || Reply::bytes(vec![b'z'; 100]),
+        Some(vec![b'a'; 20]),
+    )?;
+    row(
+        "5. a signed 200 over the byte limit",
+        large.index == format!("{redirect}0002\tsigned:{ZIP}\tover-cap\t-\t-\n")
+            && large.stop == Some(Stop::Bytes),
+        &large,
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn a_host_that_keeps_nothing_writes_nothing() -> Result<(), Box<dyn Error>> {
     let fake = serve(|_, _| Reply::json(&json!({"total_count": 0, "workflow_runs": []})))?;
