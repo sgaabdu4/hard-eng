@@ -37,10 +37,12 @@ from regression_js_dart import (
     bun_parts,
 )
 from regression_reports import (
-    UNNAMED,
+    NoResult,
     UnnamedTest,
     copied_files,
+    ended_run,
     judge_junit,
+    judge_named,
     judge_outcome,
     judge_xcode_summary,
     resolve_head_node,
@@ -72,6 +74,7 @@ class Target:
     gate: Gate
     fix_sha: str = ""
     on_missing: Callable[[str], None] | None = None
+    quick: bool = False
 
 
 type Kept = Callable[[str, list[Target], Callable[[], list[str]]], list[str]]
@@ -635,10 +638,6 @@ def xcode_summary(
     )
 
 
-class NoResult(Exception):
-    """The proof run produced no report on this machine."""
-
-
 def run_proof(
     cmd: list[str],
     cwd: Path,
@@ -658,7 +657,7 @@ def run_proof(
             errors="replace",
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        if report is None or report.exists():
+        if report is None:
             raise
         if isinstance(error, subprocess.TimeoutExpired):
             output = error.stdout or b""
@@ -666,7 +665,7 @@ def run_proof(
                 output = output.decode(errors="replace")
             last = output.strip().rpartition("\n")[2] or "no output"
             raise NoResult(f"(timeout, no exit code): {last}") from error
-        raise NoResult(f"(no exit code): {error}") from error
+        raise NoResult(f"(no exit code): {error}", started=False) from error
     if report is not None:
         result = (
             any("type" in event for event in dart_event_lines(ran.stdout or ""))
@@ -675,7 +674,7 @@ def run_proof(
         )
         if not result:
             last = (ran.stdout or "").strip().rpartition("\n")[2] or "no output"
-            raise NoResult(f"(exit {ran.returncode}): {last}")
+            raise NoResult(f"(exit {ran.returncode}): {last}", ran)
     return ran
 
 
@@ -694,10 +693,47 @@ def _run_one_target(
         assert item.on_missing is not None
         item.on_missing(f"gave no result on the pre-fix tree {error}")
         return None
-    except UnnamedTest:
+    except UnnamedTest as error:
         assert item.on_missing is not None
-        item.on_missing(f"on the pre-fix tree: {UNNAMED}")
+        why = str(error) if item.quick else run_recap.WHY[run_recap.NOT_RUN]
+        item.on_missing(f"on the pre-fix tree: {why}")
         return None
+
+
+def _no_command(item: Target) -> str:
+    if item.quick:
+        raise NoResult(run_recap.NO_RUN, started=False)
+    return (
+        f"`{item.path}::{item.name}` could not build a pre-fix red test command "
+        f"at `{item.pre_fix[:12]}`"
+    )
+
+
+def _replay_named(
+    tree: Path,
+    item: Target,
+    built: tuple[list[str], dict[str, str], Path],
+    timeout: float,
+    report: Path,
+    copies: tuple[Sequence[str], Sequence[str]],
+) -> str | None:
+    """Judge the named test by the report of its own run."""
+    cmd, env, cwd = built
+    ended, ran = ended_run(
+        (tree, item.group, {**item.gate, "command": cmd}, item.node),
+        report,
+        item.path,
+        cwd,
+        partial(run_proof, cmd, cwd, env, timeout, report, item.group.get("language")),
+        quick=item.quick,
+    )
+    return judge_named(
+        ended,
+        (ran.returncode, ran.stdout or ""),
+        (item.path, item.name, item.pre_fix),
+        copies[1],
+        quick=item.quick,
+    )
 
 
 def _replay(
@@ -717,10 +753,7 @@ def _replay(
         root, tree, item.group, item.gate, item.path, item.name, item.node, exact=exact
     )
     if built is None:
-        return (
-            f"`{item.path}::{item.name}` could not build a pre-fix red test command "
-            f"at `{item.pre_fix[:12]}`"
-        )
+        return _no_command(item)
     cmd, env, work_cwd = built
     is_xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
     bundle = tree.resolve().parent / XCODE_RESULT_BUNDLE
@@ -734,10 +767,10 @@ def _replay(
         cmd.extend(["--xunit-output", str(report)])
     if not is_xcode and (item.on_missing or lang in {"python", "javascript"}):
         report.unlink(missing_ok=True)
+    if item.on_missing:
+        return _replay_named(tree, item, (cmd, env, work_cwd), timeout, report, copies)
     try:
-        ran = run_proof(
-            cmd, work_cwd, env, timeout, report if item.on_missing else None, lang
-        )
+        ran = run_proof(cmd, work_cwd, env, timeout, None, lang)
     except (subprocess.TimeoutExpired, OSError) as error:
         launch = lang == "dart" and isinstance(error, OSError)
         verb = "could not start" if launch else "did not run and fail"
@@ -746,16 +779,14 @@ def _replay(
             f"pre-fix tree at `{item.pre_fix[:12]}`: {error}"
             f"{copied_files(copies[0]) if launch else ''}"
         )
-    check: Gate = {**item.gate, "command": cmd}
-    selected = (tree, item.group, check, item.node) if item.on_missing else None
     if is_xcode:
         if not bundle.exists():
             return judge_xcode_summary("", item.path, item.name, item.pre_fix)
         summary = xcode_summary(bundle, work_cwd, env, timeout)
         return judge_xcode_summary(
-            summary.stdout or "", item.path, item.name, item.pre_fix, selected
+            summary.stdout or "", item.path, item.name, item.pre_fix
         )
-    if lang in {"python", "javascript"} or (lang == "swift" and item.on_missing):
+    if lang in {"python", "javascript"}:
         return judge_junit(
             junit_path,
             ran.returncode,
@@ -765,8 +796,6 @@ def _replay(
             item.pre_fix,
             lang=lang,
             exact=exact,
-            selected=selected,
-            cwd=work_cwd,
         )
     return judge_outcome(
         lang,
@@ -776,7 +805,6 @@ def _replay(
         item.name,
         item.pre_fix,
         copies[1],
-        selected,
     )
 
 
@@ -824,6 +852,14 @@ def _start_after_build(
     return _run_one_target(root, tree, item, timeout, copies)
 
 
+def _no_tree(item: Target, what: str, cause: str) -> str | None:
+    """The refusal of a proof whose tree before the fix is not ready; a quick run owes it."""
+    if item.quick and item.on_missing is not None:
+        item.on_missing(f"{what}: {cause}")
+        return None
+    return f"`{item.path}::{item.name}` {what} at `{item.pre_fix[:12]}`: {cause}"
+
+
 def _run_group(
     root: Path, pre_fix: str, items: list[Target], timeout: float
 ) -> list[str]:
@@ -844,12 +880,10 @@ def _run_group(
         if added.returncode != 0:
             detail = (added.stderr or added.stdout).strip()[:200]
             for item in items:
-                problem = (
-                    f"`{item.path}::{item.name}` could not prepare the pre-fix tree "
-                    f"at `{pre_fix[:12]}`: {detail}"
-                )
-                print(f"FAIL {problem}", flush=True)
-                problems.append(problem)
+                problem = _no_tree(item, "could not prepare the pre-fix tree", detail)
+                if problem:
+                    print(f"FAIL {problem}", flush=True)
+                    problems.append(problem)
             return problems
         try:
             if (tree / ".gitmodules").is_file():
@@ -875,9 +909,8 @@ def _run_group(
                         deferred[dep_key],
                     )
                 if (cause := prepared[dep_key]) is not None:
-                    problem = (
-                        f"`{item.path}::{item.name}` could not start on the "
-                        f"pre-fix tree at `{pre_fix[:12]}`: {cause}"
+                    problem = _no_tree(
+                        item, "could not start on the pre-fix tree", cause
                     )
                 else:
                     problem = _start_after_build(

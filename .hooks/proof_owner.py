@@ -3,9 +3,9 @@
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -75,6 +75,7 @@ from proof_packages import (
 from regression_commands import (
     PY_JUNIT_FILE,
     build_run,
+    supported_runner,
 )
 from regression_js_dart import BUN_JUNIT_FILE
 from regression_red import (
@@ -83,20 +84,18 @@ from regression_red import (
     Target,
     _git,
     _parent_commit,
+    ended_run,
     overlay_paths,
     regression_candidates,
     regression_red_problems,
     run_proof,
     run_targets,
     swift_lock,
-    xcode_summary,
 )
 from regression_reports import (
-    UNNAMED,
     UnnamedTest,
     py_source_selector,
     report_names_file,
-    resolve_head_node,
 )
 from regression_swift import XCODE_RESULT_BUNDLE
 
@@ -314,19 +313,21 @@ def _head_node(
     cand: RegressionCandidate,
     scratch: Path,
     timeout: float,
+    quick: bool = False,
 ) -> str | None:
+    """The full name of the test when it passed at the head, and None when it failed; each other result raises."""
     lang = group.get("language")
     node = cand.node
     if lang == "python":
         selector = py_source_selector(root / cand.path, node)
         if selector is None:
-            return None
+            raise NoResult(run_recap.NO_RUN, started=False)
         node = selector
     built = build_run(
         root, root, group, gate, cand.path, cand.leaf, node, scratch=scratch
     )
     if built is None:
-        return None
+        raise NoResult(run_recap.NO_RUN, started=False)
     cmd, env, cwd = built
     report = scratch / (BUN_JUNIT_FILE if lang == "javascript" else PY_JUNIT_FILE)
     xcode = lang == "swift" and "xcodebuild" in " ".join(cmd)
@@ -334,24 +335,23 @@ def _head_node(
         raise NeedsXcode
     if lang == "swift" and not xcode:
         cmd.extend(["--xunit-output", str(report)])
-    ran = run_proof(
-        cmd, cwd, env, timeout, scratch / XCODE_RESULT_BUNDLE if xcode else report, lang
+    report = scratch / XCODE_RESULT_BUNDLE if xcode else report
+    ended, _ = ended_run(
+        (root, group, {**gate, "command": cmd}, node),
+        report,
+        cand.path,
+        cwd,
+        partial(run_proof, cmd, cwd, env, timeout, report, lang),
+        quick=quick,
     )
-    check: Gate = {
-        **gate,
-        "command": cmd,
-        "report": {**gate.get("report", {}), "tests": str(report)},
-    }
-    if lang == "dart":
-        report.write_text(ran.stdout)
-    if xcode:
-        summary = xcode_summary(scratch / XCODE_RESULT_BUNDLE, cwd, env, timeout)
-        if summary.returncode:
-            raise UnnamedTest
-        check["report"]["type"] = "xcode-tests"
-        report.write_text(summary.stdout)
-    resolved = resolve_head_node(root, group, check, cand.path, node, cwd=cwd)
-    return None if ran.returncode else resolved
+    if ended.state == run_recap.PASSED:
+        return ended.node
+    # The full check refuses an error of the test itself and owes a file that does not load.
+    if ended.state == run_recap.FAILED or (
+        ended.state == run_recap.ERROR and ended.node and not quick
+    ):
+        return None
+    raise UnnamedTest(ended)
 
 
 def _head_target(
@@ -369,10 +369,12 @@ def _head_target(
     try:
         with tempfile.TemporaryDirectory(prefix="hard-eng-head-") as directory:
             scratch = Path(directory)
-            run = partial(_head_node, root, group, gate, cand, scratch, timeout)
+            run = partial(
+                _head_node, root, group, gate, cand, scratch, timeout, tally.quick
+            )
             node = heads.node(owner, cand, run)
-    except (subprocess.TimeoutExpired, OSError):
-        node = None
+    except OSError as error:
+        raise NoResult(f"(no exit code): {error}", started=False) from error
     if node is None and tally.building:
         tally.owe(run_recap.HEAD_FAILS, cand)
         return None
@@ -386,7 +388,8 @@ def _head_target(
         return _refused(tally, cand, run_recap.no_parent(cand.fix_sha))
 
     def missing(detail: str) -> None:
-        tally.owe(f"its tests gate {gate_key(group, gate, None)} {detail}", cand)
+        reason = f"its tests gate {gate_key(group, gate, None)} {detail}"
+        tally.owe(reason, cand, run_recap.NOT_RUN)
         tally.ran -= 1
 
     return Target(
@@ -398,8 +401,8 @@ def _head_target(
         group,
         gate,
         cand.fix_sha,
-        # A quick run judges the code before the fix as the full check in CI does.
-        None if tally.quick else missing,
+        missing,
+        tally.quick,
     )
 
 
@@ -455,15 +458,25 @@ def _ci_target(
         return None
     if INSTALLS.get(install_key(group)) is False:
         return _refused(tally, cand, run_recap.blocked("install", group, gate))
+    if not supported_runner(root / group["path"], group, gate):
+        tally.owe(run_recap.blocked("runner", group, gate), cand)
+        return None
     key = gate_key(group, gate, None)
     try:
         return _head_target(root, owners[0], cand, timeout, tally, heads)
     except NeedsXcode:
         tally.owe(f"its tests gate {key} needs Xcode on macOS", cand)
-    except UnnamedTest:
-        tally.owe(f"its tests gate {key} at the head: {UNNAMED}", cand)
+    except UnnamedTest as error:
+        state = error.ended.state
+        if state == run_recap.ERROR and not tally.quick:
+            state = run_recap.NOT_RUN
+        tally.owe(
+            f"its tests gate {key} at the head: {run_recap.WHY[state]}", cand, state
+        )
     except NoResult as error:
-        tally.owe(f"its tests gate {key} gave no result at the head {error}", cand)
+        state = run_recap.NOT_RUN if error.started else ""
+        reason = f"its tests gate {key} gave no result at the head {error}"
+        tally.owe(reason, cand, state)
     return None
 
 
@@ -502,7 +515,11 @@ def _ci_proofs(
         starts = tuple(f"`{cand.path}::{cand.leaf}`" for cand in judged)
         if all(problem.startswith(starts) for problem in failed):
             text = "\n".join(failed)
-            proved += [c for c in judged if f"`{c.path}::{c.leaf}`" not in text]
+            proved += [
+                c
+                for c in judged
+                if f"`{c.path}::{c.leaf}`" not in text and c not in tally.unproved
+            ]
     return problems + failed
 
 
@@ -646,24 +663,33 @@ def _record(root: Path, made: ProvedRow, heads: object) -> dict[str, object]:
     return {"inputs": inputs, "heads": heads, "place": place(root), DERIVED: held}
 
 
-def _keep_proofs(
-    root: Path, folder: Path, gates: list[Check], noted: Noted, passed: list[Judged]
+def _keep_rows(
+    root: Path,
+    folder: Path,
+    gates: list[Check],
+    noted: Noted,
+    ended: list[tuple[Judged, dict[str, object]]],
 ) -> None:
-    """Record each proved row whose content and inputs are still those that its proof ran on."""
-    for row, key, made, present in passed:
+    """Record each proved row, and each owed row whose test gave no result, when its content and inputs are still those of the run."""
+    for (row, key, made, present), owed in ended:
         same = row_key(root, row, noted.changed) == key and all(
             blob_id(root / name, noted.point) == blob for name, blob in present.items()
         )
         now = row_inputs(root, gates, row, _packages, _dart_program)
         if same and made and now and now[0] == made[0]:
-            record = {"key": key, **_record(root, now, present)}
+            record = {"key": key, **_record(root, now, present), **owed}
             write_entry(folder / f"row-{key}.json", record)
 
 
 def _unproved(
-    root: Path, folder: Path | None, gates: list[Check], noted: Noted, row: FixedRow
+    root: Path,
+    folder: Path | None,
+    gates: list[Check],
+    noted: Noted,
+    row: FixedRow,
+    tally: run_recap.Tally,
 ) -> tuple[Judged | None, bool]:
-    """The row when its record does not prove it, and whether only the run at its head is missing."""
+    """The row when no record proves or owes it, and whether only the run at its head is missing."""
     key = row_key(root, row, noted.changed)
     made = row_inputs(root, gates, row, _held_packages, _dart_program)
     present = {name: blob_id(root / name, noted.point) for name in row.files}
@@ -672,12 +698,47 @@ def _unproved(
     entry = read_entry(path, key) if path else None
     if not (path and entry and made) or entry["inputs"] != made[0]:
         return judged, False
+    reason = entry.get("owed")
+    held = entry.get("checkout")
+    if reason and (present != entry["heads"] or held and held != _checkout(root)):
+        return judged, False
     if head_moved(row, present, entry["heads"]):
         return judged, True
-    fresh = {"key": key, **_record(root, made, entry["heads"])}
+    if reason:
+        tally.owe(str(reason), RegressionCandidate(*row[:5]))
+    fresh = {**entry, **_record(root, made, entry["heads"])}
     if any(entry.get(name) != fresh[name] for name in ("place", DERIVED)):
         write_entry(path, fresh)
     return None, False
+
+
+def _checkout_since(root: Path, start: int) -> str | None:
+    """The digest of the checkout, or None when a listed file changed after `start`."""
+    made, held = _checkout(root), held_listing(root)
+    for _, name in listing_pairs(held or ""):
+        path = root / name
+        if name and os.path.lexists(path) and path.lstat().st_ctime_ns >= start:
+            return None
+    return made
+
+
+def _owed_rows(
+    root: Path,
+    facts: dict[RegressionCandidate, Judged],
+    tally: run_recap.Tally,
+    start: int,
+) -> list[tuple[Judged, dict[str, object]]]:
+    """Each row whose test gave no result, with its reason; a skip stays for the inputs of the row, each other result only for the same checkout."""
+    found: list[tuple[Judged, dict[str, object]]] = []
+    states = {state for _, state in tally.unproved.values()} - {run_recap.SKIPPED}
+    same = _checkout_since(root, start) if states else None
+    for cand, judged in facts.items():
+        reason, state = tally.unproved.get(cand, ("", ""))
+        if state == run_recap.SKIPPED:
+            found.append((judged, {"owed": reason, "checkout": None}))
+        elif state and same:
+            found.append((judged, {"owed": reason, "checkout": same}))
+    return found
 
 
 def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
@@ -697,17 +758,20 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
     moved: set[RegressionCandidate] = set()
     changed = [row for row in found if changed_now(root, row, noted.changed)]
     for row in changed:
-        judged, head_only = _unproved(root, folder, gates, noted, row)
+        judged, head_only = _unproved(root, folder, gates, noted, row, tally)
         if judged:
             facts[cand := RegressionCandidate(*row[:5])] = judged
             moved |= {cand} if head_only else set()
+    kept = len(changed) - len(facts) - sum(map(len, tally.owed.values()))
     proved: list[RegressionCandidate] = []
-    problems = (
-        _ci_proofs(root, list(facts), tally, since, proved, moved) if facts else []
-    )
-    if folder is not None and not STOPPED.is_set():
-        _keep_proofs(root, folder, gates, noted, [facts[cand] for cand in proved])
-    kept = len(changed) - len(facts)
+    problems: list[str] = []
+    if facts:
+        start = time.time_ns()
+        problems = _ci_proofs(root, list(facts), tally, since, proved, moved)
+        if folder is not None and not STOPPED.is_set():
+            owed = _owed_rows(root, facts, tally, start)
+            ended = [(facts[cand], {}) for cand in proved]
+            _keep_rows(root, folder, gates, noted, [*ended, *owed])
     tally.ran += kept
     tally.kept += kept
     tally.report(len(problems))

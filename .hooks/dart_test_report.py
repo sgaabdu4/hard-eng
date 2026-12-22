@@ -2,14 +2,17 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
 from gate_config import JsonObject
+from run_recap import ERROR, FAILED, NOT_RUN, PASSED, SKIPPED
 
 WHITESPACE_RUN = re.compile(r"\s+")
 FLUTTER_FAILURE = "Test failed. See exception logs above"
 PRINT_LIMIT = 600
+FILE_CASES = ("loading ", "(setUpAll)")
 
 
 def _line_events(line: str) -> list[JsonObject] | None:
@@ -146,3 +149,59 @@ def failure_detail(error: str | None, printed: str, place: str) -> str:
         text = WHITESPACE_RUN.sub(" ", printed).strip()
         return ": " + f"{text[:PRINT_LIMIT]} ({place})".strip()
     return ": " + WHITESPACE_RUN.sub(" ", error).strip()[:300]
+
+
+def dart_json_verdict(output: str) -> str | None:
+    """Return `'fail'`, `'pass'`, or `None` from Dart `--reporter=json` output."""
+    loader_ids: set[int] = set()
+    passed = failed = 0
+    for event in dart_event_lines(output):
+        kind = event.get("type")
+        if kind == "testStart" and isinstance(t := event.get("test"), dict):
+            if (
+                isinstance(tid := t.get("id"), int)
+                and t.get("line") is None
+                and t.get("root_line") is None
+                and not t.get("groupIDs")
+                and str(t.get("name") or "").startswith("loading ")
+            ):
+                loader_ids.add(tid)
+        elif kind == "testDone":
+            tid = event.get("testID")
+            if (
+                event.get("hidden")
+                or event.get("skipped")
+                or (isinstance(tid, int) and tid in loader_ids)
+            ):
+                continue
+            result = event.get("result")
+            passed += int(result == "success")
+            failed += int(result in {"failure", "error"})
+    return "fail" if failed > 0 else ("pass" if passed > 0 else None)
+
+
+def dart_test_state(output: str, exact: str, in_file: Callable[[str], bool]) -> str:
+    """The result of one named test in the events of a finished run."""
+    suites: dict[object, str] = {}
+    tests: dict[object, tuple[str, str]] = {}
+    seen: set[str] = set()
+    events = dart_event_lines(output)
+    for event in events:
+        kind = event.get("type")
+        if kind == "suite" and isinstance(suite := event.get("suite"), dict):
+            suites[suite.get("id")] = str(suite.get("path") or "")
+        elif kind == "testStart" and isinstance(test := event.get("test"), dict):
+            place = suites.get(test.get("suiteID"), "")
+            tests[test.get("id")] = (place, str(test.get("name") or ""))
+        elif kind == "testDone" and event.get("hidden") is False:
+            place, name = tests.get(event.get("testID"), ("", ""))
+            passed = event.get("result") == "success"
+            if name == exact and in_file(place):
+                skipped = event.get("skipped") is not False
+                seen.add(SKIPPED if skipped else PASSED if passed else FAILED)
+            elif name.startswith(FILE_CASES) and not passed:
+                seen.add(ERROR)
+    if not events or events[-1].get("type") != "done":
+        return NOT_RUN
+    order = (FAILED, SKIPPED, PASSED, ERROR)
+    return next((state for state in order if state in seen), NOT_RUN)

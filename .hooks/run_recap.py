@@ -18,7 +18,20 @@ HEAD_FAILS = (
     "the test fails at the head, so it cannot prove the fix; make it pass at the "
     "head first"
 )
+NO_RUN = "(no run): its command has no form for this one test"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
+PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
+    "passed",
+    "failed",
+    "error",
+    "skipped",
+    "not run",
+)
+WHY = {
+    ERROR: "the runner reports an error for this test or its file",
+    SKIPPED: "the runner skipped this test; a check in which it runs proves it",
+    NOT_RUN: "its result does not name this test",
+}
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
 BLOCK = "Hard Eng: every failure of this run"
@@ -76,10 +89,14 @@ class Tally:
     kept: int = 0
     quick: bool = False
     building: bool = False
+    unproved: dict[Candidate, tuple[str, str]] = field(default_factory=dict)
 
-    def owe(self, reason: str, cand: Candidate) -> None:
+    def owe(self, reason: str, cand: Candidate, state: str = "") -> None:
+        """Name a proof that this check does not give; `state` is the result of the test run that gave none."""
         path, _, node, _, fix = cand
         self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{node}"
+        if state:
+            self.unproved[cand] = (reason, state)
 
     def other_job(
         self, root: Path, owner: tuple[Group, Gate], cand: Candidate, shard: str | None
@@ -122,6 +139,21 @@ class Tally:
                 f"{failed} failed, {owed} owed.",
                 flush=True,
             )
+
+
+def passes_before(path: str, name: str, pre_fix: str) -> str:
+    return (
+        f"`{path}::{name}` passes on the code before the fix at "
+        f"`{pre_fix[:12]}`; it does not reproduce the bug."
+    )
+
+
+def not_red(path: str, name: str, pre_fix: str, code: int, output: str) -> str:
+    tail = " ".join(output.strip().splitlines()[-3:])[:200]
+    return (
+        f"`{path}::{name}` did not run and fail on the pre-fix tree at "
+        f"`{pre_fix[:12]}` (exit {code}): {tail}"
+    )
 
 
 def no_gate() -> str:
