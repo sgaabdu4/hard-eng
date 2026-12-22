@@ -24,7 +24,7 @@
 
 - A catalog value that a dependency uses is judged like a value in that dependency, but its path starts at the project root. A `catalog:` value with no entry gives no link and no refusal, because the package tool decides that case.
 
-- A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields that ends in no workspace package gives no link and no refusal.
+- A change in a workspace package that an `overrides` or `resolutions` entry names, by its key or by its value, picks every workspace package. A path in these two fields gives a link when it lies in a workspace package or in a folder above one. Any other path there gives no link and no refusal.
 
 - A package can import a dependency that only the `package.json` of the project root states. The package graph gives no link for such a dependency, also when it is a workspace package.
 
