@@ -139,13 +139,17 @@ def test_an_update_built_in_a_self_based_feature_checkout_is_built_on_the_base_t
     assert record["pending"] == "main"
 
 
-def ships_to_develop(target: Path) -> None:
-    """The project's default branch is main, and its work ships to develop."""
-    gates = target / "hard-eng.gates.json"
+def ship_checkout_to_develop(checkout: Path) -> None:
+    gates = checkout / "hard-eng.gates.json"
     shipped = json.loads(gates.read_text())
     shipped["shipping"] = {**default_policy(), "base": "develop"}
     gates.write_text(json.dumps(shipped))
-    commit(target, "Ship to develop")
+    commit(checkout, "Ship to develop")
+
+
+def ships_to_develop(target: Path) -> None:
+    """The project's default branch is main, and its work ships to develop."""
+    ship_checkout_to_develop(target)
     git(target, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:develop")
     git(target, "fetch", "-q", "origin")
     set_origin_head(target)
@@ -301,10 +305,12 @@ def test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_wo
     assert "Nothing to publish" in capsys.readouterr().out
     assert update_runner.apply_update(target) == 0
     assert update_result(target).partition(": ")[2].strip() == (
-        "Hard Eng update branch hard-eng/update holds commits that the base branch "
-        "lacks, beside an update that the base branch already holds; keep it on its own "
-        "branch with `git branch <name> hard-eng/update`, then run `python3 "
-        ".hooks/hard-eng.py update`, before a newer update is prepared."
+        "No update was prepared. Hard Eng update branch hard-eng/update holds commits "
+        "that the base branch lacks, on top of a release that the base branch already "
+        "holds. First save those commits on a new branch: `git branch <name> "
+        "hard-eng/update`. Then run `python3 .hooks/hard-eng.py update`: it replaces "
+        "hard-eng/update with the newer update. The new branch is yours to merge or to "
+        "delete."
     )
     git(target, "branch", "kept", BRANCH)
     assert update_runner.apply_update(target) == 0
@@ -364,18 +370,14 @@ def two_shipping_bases(tmp_path: Path, default: str | None, current: str) -> Pat
     return root
 
 
-BOTH = (
-    "The shipping base differs: `shipping.base` is `develop` on origin/main and "
-    "`{0}` on this branch. The update is built on `develop`. To build it on `{0}`, "
-    "bring that value to main by a release, then run `git fetch origin` and `python3 "
-    ".hooks/hard-eng.py update`. To keep `develop`, set `shipping.base` to `develop` "
-    "in hard-eng.gates.json on this branch."
-)
-ONLY_HERE = (
-    "This branch names the shipping base `develop`, and origin/main names none. The "
-    "update is built on `main`. To build it on `develop`, main must take the setting "
-    "first, by a release; then run `git fetch origin` and `python3 .hooks/hard-eng.py "
-    "update`."
+NOTE = (
+    "`shipping.base` in hard-eng.gates.json is {0} on origin/main and `{2}` on this "
+    "branch. An update follows origin/main: it is built on `{1}`, and its pull request "
+    "goes into `{1}`. In both cases below you can publish an update that is ready. If "
+    "`{1}` is correct, set `shipping.base` to `{1}` on this branch. If `{2}` is correct, "
+    "get the setting `{2}` onto main with a release of this project. Then run `git fetch "
+    "origin` and `python3 .hooks/hard-eng.py update`: from then on, an update is built "
+    "on `{2}`."
 )
 
 
@@ -383,9 +385,9 @@ ONLY_HERE = (
 @pytest.mark.parametrize(
     ("default", "current", "printed"),
     [
-        ("develop", "work", BOTH.format("work")),
-        ("develop", "main", BOTH.format("main")),
-        (None, "develop", ONLY_HERE),
+        ("develop", "work", NOTE.format("`develop`", "develop", "work")),
+        ("develop", "main", NOTE.format("`develop`", "develop", "main")),
+        (None, "develop", NOTE.format("not set", "main", "develop")),
         ("develop", "develop", ""),
         ("develop", "", ""),
         (None, "main", ""),
@@ -433,6 +435,33 @@ def test_the_printed_step_builds_the_update_on_the_base_that_the_branch_names(
     assert update_runner.update_base(root) == ("work" if default else "develop")
 
 
+@pytest.mark.parametrize("published", [False, True], ids=["ready", "published"])
+def test_an_update_after_the_printed_step_is_built_on_the_base_of_the_branch(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, published: bool
+) -> None:
+    source, target, remote = feature
+    git(target, "push", "-q", "--no-verify", "origin", "HEAD:main", "HEAD:develop")
+    git(target, "fetch", "-q", "origin")
+    set_origin_head(target)
+    (target / "notes.txt").write_text("notes\n")
+    ship_checkout_to_develop(target)
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "main")
+    assert "it is built on `main`" in update_notices.base_note(target)
+    if published:
+        git(target, "push", "-q", "--no-verify", "origin", f"{BRANCH}:main")
+        git(target, "fetch", "-q", "origin")
+    landing = target.parent / "landing"
+    git(target, "worktree", "add", "-q", "--detach", str(landing), "origin/main")
+    ship_checkout_to_develop(landing)
+    git(landing, "push", "-q", "--no-verify", "origin", "HEAD:main")
+    git(target, "fetch", "origin")
+    assert update_runner.apply_update(target) == 0
+    assert git(target, "rev-parse", f"{BRANCH}^") == git(remote, "rev-parse", "develop")
+    assert update_notices.base_note(target) == ""
+
+
 @pytest.mark.parametrize("repair", [False, True], ids=["update", "setup rerun"])
 def test_the_no_newer_release_line_names_the_branch_that_it_compared(
     feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, repair: bool
@@ -442,6 +471,6 @@ def test_the_no_newer_release_line_names_the_branch_that_it_compared(
     monkeypatch.setattr(update, "latest_verified", Mock(return_value=None))
     outcome = update_runner.locked_update(target, repair=repair)
     assert (
-        "No newer CI-verified Hard Eng revision is available. It compared the release "
-        "on origin/develop."
+        "No newer CI-verified Hard Eng revision is available. The installed release was "
+        "read from origin/develop."
     ) in outcome

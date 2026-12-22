@@ -557,14 +557,15 @@ def test_a_refusal_by_a_hook_with_older_code_does_not_blame_the_project(
     assert OLD_REFUSAL in printed
     assert "a fault in this project" not in printed
     assert (
-        f"The push of {BRANCH} failed; the lines above give the reason. The pre-push "
-        f"hook {hook} runs the Hard Eng code of {target}, release {old[:12]}, and not "
-        f"the pushed release {new[:12]}, so a failing check above is the answer of that "
-        "code and not of the pushed release. Delete that hook. Write an executable file "
-        'in its place that runs `python3 "$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push`, '
-        f"then run `{update_runner.UPDATE_COMMAND}` again."
+        f"The push of {BRANCH} failed. The pre-push hook {hook} runs the Hard Eng code "
+        f"of {target}, which is release {old[:12]}. The pushed release is {new[:12]}. So "
+        "a check that failed above did not judge the pushed release: do not fix that "
+        "check yet. First replace the hook: copy any other command out of it, delete it, "
+        "then write an executable file at the same path that runs `python3 "
+        '"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py" pre-push` and those other '
+        f"commands. Then run `{update_runner.UPDATE_COMMAND}` again."
     ) in printed
-    [command] = re.findall(r"in its place that runs `([^`]+)`", printed)
+    [command] = re.findall(r"at the same path that runs `([^`]+)`", printed)
     hook.unlink()
     hook.write_text(f"#!/bin/sh\n{command}\n")
     hook.chmod(0o755)

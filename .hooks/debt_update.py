@@ -409,7 +409,7 @@ def _derive_for_judge(
     counts = Counter(left_out) + rule_counts
     problems = (
         [
-            f"HE-DEBT-SHRINK-ONLY: {key} changed in this release and fails in a way {DEBT_FILE} cannot record; fix it on {fix_place(root, base)}"
+            f"HE-DEBT-SHRINK-ONLY: the check {key} changed in this release, and {DEBT_FILE} cannot record its failure; fix it on {fix_place(root, base)}"
             for key in refused
         ]
         + notes
@@ -457,7 +457,7 @@ def _judge_join_or_merged(
         extra, missing = _join_diff(current, fresh, run[1], only)
         if missing:
             problems.append(
-                f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} lacks {missing} finding{'s' * (missing != 1)} that the merged tree still fails with; fix them on {fix_place(root, base)}"
+                f"HE-DEBT-SHRINK-ONLY: the merged tree fails with {missing} finding{'s' * (missing != 1)} that {DEBT_FILE} does not hold; do not add them to that file, fix them on {fix_place(root, base)}"
             )
         elif extra and not direct_join(root, base):
             problems.append(
