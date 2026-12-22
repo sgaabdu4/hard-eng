@@ -41,7 +41,7 @@ ASSIGNED: dict[tuple[str, str, str], tuple[Path, dict[str, str]]] = {}
 PROVEN = "proven.txt"
 FALLOW_STEP = "      - name: Keep the Fallow report"
 RAN = "ran.txt"
-JUDGED = "rest/judged.txt"
+JUDGED = "judged.txt"
 FULL_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 MINIMUM_DECIMALS_FROM = (7, 17, 1)
@@ -418,12 +418,17 @@ def shard_groups(groups: list[Group], shard: str) -> list[Group]:
     return pick(groups, keep)
 
 
+def leave_mark(root: Path, part: str, name: str, text: str) -> None:
+    """Write one file in the folder that the job of this part sends to the join."""
+    folder = root / KEPT / part
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text)
+
+
 def mark_shard(root: Path, part: str, proven: bool) -> None:
     """Leave one file in the folder of a numbered shard, so that its upload is never empty."""
     if part.isdecimal():
-        folder = root / KEPT / part
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / (PROVEN if proven else RAN)).write_text("ok\n")
+        leave_mark(root, part, PROVEN if proven else RAN, "ok\n")
 
 
 def rules_proof(root: Path, base: str | None) -> str | None:
@@ -439,15 +444,13 @@ def rules_proof(root: Path, base: str | None) -> str | None:
 def mark_rules(root: Path, base: str | None) -> None:
     """Leave the proof that the rest job judged the rules of this commit and passed."""
     if proof := rules_proof(root, base):
-        path = root / KEPT / JUDGED
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(proof)
+        leave_mark(root, "rest", JUDGED, proof)
 
 
 def rules_judged(root: Path, base: str | None) -> bool:
     """Whether the downloaded files hold the proof of the rest job for this commit and base."""
     try:
-        kept = (root / KEPT / JUDGED).read_text()
+        kept = (root / KEPT / "rest" / JUDGED).read_text()
     except (OSError, UnicodeDecodeError):
         return False
     return kept == rules_proof(root, base)
