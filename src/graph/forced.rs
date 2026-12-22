@@ -71,7 +71,66 @@ impl Reader<'_> {
             .collect();
         match found.filter(|_| is_read && is_own_read) {
             Some(links) => links.into_iter().flatten().collect(),
-            None => self.dependencies.keys().cloned().collect(),
+            None => self.every(),
+        }
+    }
+
+    fn every(&self) -> BTreeSet<String> {
+        self.dependencies.keys().cloned().collect()
+    }
+
+    pub fn reached(&self, installed: Option<&[Dependency]>) -> BTreeSet<String> {
+        let mut own = Vec::new();
+        let is_read = collect_deps(self.manifest, &mut own);
+        let Some(installed) = installed.filter(|_| is_read) else {
+            return self.every();
+        };
+        let mut found = BTreeSet::new();
+        for one in installed {
+            let names = [Some(one.name.as_str()), alias_in_spec(&one.spec)];
+            let dirs = names.into_iter().flatten();
+            found.extend(dirs.filter_map(|name| self.by_name.get(name)).cloned());
+        }
+        for one in &own {
+            let Some(links) = self.root_links(one) else {
+                return self.every();
+            };
+            found.extend(links);
+        }
+        found
+    }
+
+    fn root_links(&self, one: &Dependency) -> Option<Vec<String>> {
+        let mut found = self.links("", one).0;
+        let is_own = |name: &str| name == one.name;
+        let values = catalog_values(self.manifest, &one.spec, is_own)
+            .unwrap_or_else(|| vec![one.spec.as_str()]);
+        for value in values {
+            let text = value.trim();
+            let path = path_in_spec(text);
+            let mut near = self.places(text);
+            near.extend(
+                path.and_then(|rest| map_path(self.real_root, self.real_root, "", rest))
+                    .filter(|dir| self.dependencies.contains_key(dir)),
+            );
+            let is_known = match path {
+                Some(rest) => self.is_outside(rest),
+                None => !found.is_empty() || !text.starts_with("workspace:"),
+            };
+            if near.is_empty() && !is_known {
+                return None;
+            }
+            found.extend(near);
+        }
+        Some(found)
+    }
+
+    fn is_outside(&self, rest: &str) -> bool {
+        let place = self.real_root.join(rest);
+        match place.canonicalize() {
+            Ok(real) => !real.starts_with(self.real_root) && !self.real_root.starts_with(&real),
+            Err(_) if Path::new(rest).is_absolute() => !place.starts_with(self.real_root),
+            Err(_) => rest.starts_with("~/") || impact::local(Path::new(""), rest).is_none(),
         }
     }
 

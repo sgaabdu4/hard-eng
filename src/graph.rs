@@ -1,5 +1,6 @@
 mod forced;
 mod impact;
+mod installed;
 pub(crate) use impact::{dart_uris, impact};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,9 +133,10 @@ pub fn pick_with(
     forced: Vec<Cause>,
 ) -> Pick {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
+    let installed = installed::dependencies(head);
     let states = [
-        load(base, &real_root, Side::Base),
-        load(head, &real_root, Side::Head),
+        load(base, &real_root, Side::Base, installed.as_deref()),
+        load(head, &real_root, Side::Head, installed.as_deref()),
     ];
     let mut causes: BTreeSet<Cause> = states
         .iter()
@@ -238,7 +240,7 @@ fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
 
 pub fn packages(root: &Path) -> BTreeSet<String> {
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    load(root, &real_root, Side::Head)
+    load(root, &real_root, Side::Head, Some(&[]))
         .packages
         .into_keys()
         .collect()
@@ -249,7 +251,8 @@ pub fn with_dependencies(
     dirs: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, Option<Cause>> {
     let real_root = root.canonicalize().map_err(|_| None)?;
-    let state = load(root, &real_root, Side::Head);
+    let installed = installed::dependencies(root);
+    let state = load(root, &real_root, Side::Head, installed.as_deref());
     if let Some(cause) = state.problems.into_iter().next() {
         return Err(Some(cause));
     }
@@ -309,7 +312,7 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-fn load(root: &Path, real_root: &Path, side: Side) -> State {
+fn load(root: &Path, real_root: &Path, side: Side, installed: Option<&[Dependency]>) -> State {
     let mut state = State {
         packages: BTreeMap::new(),
         edges: BTreeMap::new(),
@@ -366,7 +369,8 @@ fn load(root: &Path, real_root: &Path, side: Side) -> State {
         dependencies: &dependencies,
         by_name: &by_name,
     };
-    let forced = reader.forced();
+    let mut forced = reader.forced();
+    forced.extend(reader.reached(installed));
     for (dir, deps) in &dependencies {
         let mut targets = forced.clone();
         for dependency in deps {
