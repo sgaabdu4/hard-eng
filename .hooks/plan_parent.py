@@ -2,11 +2,11 @@
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path, PurePosixPath
 from typing import override
 
-from project_files import keep
+from project_files import LEFT_OUT, keep
 
 GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
@@ -29,6 +29,11 @@ def parent_name(path: Path, text: str | None = None) -> str | None:
     if found and not found[0]:
         raise ValueError("'Parent:' needs the parent plan's path")
     return found[0] if found else None
+
+
+def names_seen(listed: Iterable[str]) -> list[str]:
+    """The names of a listing that takes no exclude path, such as `git ls-tree`, without the hidden ones."""
+    return [name for name in listed if name not in LEFT_OUT]
 
 
 def judged_plans(root: Path, head: str = "HEAD") -> list[Path]:

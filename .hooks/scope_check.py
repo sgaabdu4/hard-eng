@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from project_files import GIT_LISTING, SOURCE_FILE
+from project_files import left_out as hidden_paths
 
 SOURCE_FOLDERS = frozenset(
     {
@@ -63,8 +64,9 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 def tracked(directory: Path, suffixes: tuple[str, ...]) -> list[str]:
     """Tracked and new files below a folder, relative to it, with one of the suffixes."""
+    listing = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     listed = subprocess.run(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        [*GIT_LISTING, *listing, *hidden_paths()],
         cwd=directory,
         capture_output=True,
         text=True,

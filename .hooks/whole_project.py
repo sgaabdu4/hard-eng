@@ -42,6 +42,7 @@ from project_files import (
     is_link,
     is_plugin_mcp_path,
     keeping,
+    left_out,
     name_path,
     official_copy,
     project_names,
@@ -138,10 +139,9 @@ NEEDS_NO_LINK_FOLDERS = (
 
 
 def listed_names(root: Path) -> list[str]:
+    listing = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     listed = subprocess.check_output(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        text=True,
+        [*GIT_LISTING, *listing, *left_out()], cwd=root, text=True
     )
     return sorted({name for name in listed.split("\0") if name})
 

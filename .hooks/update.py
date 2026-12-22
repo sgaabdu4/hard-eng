@@ -23,7 +23,7 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
-from project_files import keep, tell_once
+from project_files import keep, left_out, tell_once
 from project_files import replace_file as atomic_replace_file
 from release_history import (
     COMMIT_ID,
@@ -818,13 +818,12 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
     if (found := recorded_revisions(root, base)) is None:
         return None
     revision, previous = found
+    listing = ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"]
     try:
         names = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"],
-                cwd=root,
-                text=True,
-            ).split("\0")
+            subprocess.check_output([*listing, *left_out()], cwd=root, text=True).split(
+                "\0"
+            )
         ) - {""}
         subjects = commit_subjects(root, base)
     except subprocess.CalledProcessError:

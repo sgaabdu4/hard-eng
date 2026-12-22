@@ -925,7 +925,7 @@ def changed_gate_keys(
     current_table: dict[str, tuple[str, Gate]] | None = None,
 ) -> set[str]:
     """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update. Given `written`, the names the release wrote in a change that also holds the project's own work, only those names count."""
-    from project_files import git_file
+    from project_files import git_file, left_out
 
     entries = written is None or "hard-eng.gates.json" in written
     tools = written is None or PIN_FILE in written
@@ -944,11 +944,8 @@ def changed_gate_keys(
     }
     files = written
     if files is None:
-        files = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", base, "--"], cwd=root, text=True
-            ).splitlines()
-        )
+        listing = ["git", "diff", "--name-only", base, "--", *left_out()]
+        files = set(subprocess.check_output(listing, cwd=root, text=True).splitlines())
     return {
         key
         for key, (package, gate) in new.items()

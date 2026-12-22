@@ -5,7 +5,7 @@ import subprocess
 from collections.abc import Callable
 from pathlib import Path
 
-from project_files import keep
+from project_files import keep, left_out
 from turn_text import HANDS, OFFERS
 
 MODIFIER = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?"
@@ -438,13 +438,14 @@ def own_since(root: Path, base: str, start: str) -> list[str]:
     from plans import default_branch_point
 
     point = default_branch_point(root)
-    listing = ["log", "--format=", "--name-only", base]
+    listing = ["log", "--format=", "--name-only", "--full-history", base]
     known = ["--not", start, *([point] if point else [])]
+    asked = [*listing, *known, *left_out()]
     return keep(
         "listings",
-        ("own_since", str(root), *listing, *known),
+        ("own_since", str(root), *asked),
         lambda: subprocess.check_output(
-            ["git", *listing, *known], cwd=root, text=True
+            ["git", *asked], cwd=root, text=True
         ).splitlines(),
     )
 
