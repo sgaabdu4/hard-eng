@@ -386,12 +386,12 @@ const PATHS: [(&str, &str, bool); 44] = [
 ];
 
 fn text_fault(field: &str) -> String {
-    format!("the {field} needs an ASCII letter or digit, and no control character")
+    format!(
+        "the {field} needs an ASCII letter or digit, and no control character but a tab or a line end"
+    )
 }
 
-fn path_fault(path: &str) -> String {
-    format!("the file name {path:?} is not a plain path")
-}
+const PATH_FAULT: &str = "a file name is not a plain ASCII path from the repository root";
 
 /// Each row: the name, the reply, and the fault that the rule names, or none for a good value.
 fn value_rows() -> Vec<(String, String, Option<String>)> {
@@ -414,7 +414,7 @@ fn value_rows() -> Vec<(String, String, Option<String>)> {
             rows.push((
                 format!("{old}: {name}"),
                 reply_text(&FINDING.replace(&from, &to)),
-                (!good).then(|| path_fault(value)),
+                (!good).then(|| PATH_FAULT.to_string()),
             ));
         }
     }
@@ -641,6 +641,63 @@ fn no_file_of_the_first_round_has_repair_lines_or_left_the_change() {
         );
         assert_eq!(step(&[read(&[]), read(&[])]), clean, "{row}, second round");
     }
+}
+
+/// The next fault in the list; a new fault does not compile here before it has its own row.
+fn sentence_and_next(fault: &Fault) -> (&'static str, Option<Fault>) {
+    let point = number(4_071);
+    match fault {
+        Fault::BadText(_) => (
+            "the claim needs an ASCII letter or digit, and no control character but a tab or a line end",
+            Some(Fault::BadPath("./given.rs".into())),
+        ),
+        Fault::BadPath(_) => (PATH_FAULT, Some(Fault::NoRound)),
+        Fault::NoRound => ("no review round is recorded", Some(Fault::CarriedAfterOpen)),
+        Fault::CarriedAfterOpen => (
+            "a carried result follows a round with an open must-fix point",
+            Some(Fault::LaterStateInFirstRound),
+        ),
+        Fault::LaterStateInFirstRound => (
+            "the first round has repair lines or a file that left the change",
+            Some(Fault::UnknownPoint(point)),
+        ),
+        Fault::UnknownPoint(_) => (
+            "a finding names a point that does not exist",
+            Some(Fault::DeclinedPoint(point)),
+        ),
+        Fault::DeclinedPoint(_) => (
+            "the named point is already declined",
+            Some(Fault::ClosedPoint(point)),
+        ),
+        Fault::ClosedPoint(_) => (
+            "the named point is already closed",
+            Some(Fault::PointNamedTwice(point)),
+        ),
+        Fault::PointNamedTwice(_) => (
+            "two findings of one reply name the same point",
+            Some(Fault::DeclineOfUnknownPoint(point)),
+        ),
+        Fault::DeclineOfUnknownPoint(_) => (
+            "a decline names a point that does not exist",
+            Some(Fault::HistoryDamaged),
+        ),
+        Fault::HistoryDamaged => (DAMAGED, None),
+    }
+}
+
+#[test]
+fn each_fault_prints_one_plain_sentence_that_repeats_no_input() {
+    let mut next = Some(Fault::BadText("claim"));
+    let mut rows = 0;
+    while let Some(fault) = next {
+        let (sentence, after) = sentence_and_next(&fault);
+        let printed = fault.to_string();
+        assert_eq!(printed, sentence, "{fault:?}");
+        assert!(!printed.contains("given.rs") && !printed.contains("4071"));
+        next = after;
+        rows += 1;
+    }
+    assert_eq!(rows, 11);
 }
 
 #[test]
@@ -1685,7 +1742,7 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             "a bad path",
             r#""file":"a.rs""#,
             r#""file":"./a.rs""#,
-            "not a plain path",
+            PATH_FAULT,
         ),
         (
             "an unknown entry",
