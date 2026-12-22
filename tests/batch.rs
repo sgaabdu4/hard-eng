@@ -435,7 +435,8 @@ fn play(
                 let made = join(&asked);
                 facts.joins.insert(asked, made);
             }
-            Answer::Check { tree } => {
+            Answer::Check { base: on, tree } => {
+                assert_eq!(on, base().tree);
                 let result = check(&tree);
                 facts.checks.insert(tree, result);
             }
@@ -465,11 +466,15 @@ fn ask_join(tree: &str, name: &str) -> Answer {
 }
 
 fn ask_check(tree: &str) -> Answer {
-    Answer::Check { tree: id(tree) }
+    Answer::Check {
+        base: id("base"),
+        tree: id(tree),
+    }
 }
 
 fn review(tree: &str, kept: &[&str], aside: Vec<Aside>) -> Answer {
     Answer::Review {
+        base: id("base"),
         tree: id(tree),
         kept: kept.iter().map(|name| branch(name)).collect(),
         aside,
@@ -1144,6 +1149,7 @@ impl World {
             return Answer::Nothing { aside };
         }
         Answer::Review {
+            base: id("base"),
             tree: self.tree(&kept),
             kept: kept
                 .iter()
