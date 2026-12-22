@@ -1,6 +1,6 @@
 use hard_eng::criteria::{
-    Facts, Fault, Judged, Missing, Moment, NamedTest, NotIn, Place, Proof, Reading, Reason, Row,
-    RowResult, SameCause, Verdict, judge,
+    BadFact, Facts, Fault, Judged, Missing, Moment, NamedTest, NotIn, Place, Proof, Reading,
+    Reason, Row, RowResult, SameCause, Verdict, judge,
 };
 use std::collections::BTreeSet;
 
@@ -538,7 +538,16 @@ fn the_search_that_found_no_other_place_is_a_same_cause() {
     assert_eq!(reading.rows()[0].result, RowResult::Ready(expected));
 }
 
-const BAD_PATHS: [&str; 9] = [
+const BAD_PATHS: [&str; 18] = [
+    "C:/src/lib.rs",
+    "src/a:b.rs",
+    "src/a\0b.rs",
+    "src/a\nb.rs",
+    "src/a\u{7f}.rs",
+    "src/a\u{85}.rs",
+    "src/.",
+    ".",
+    "/",
     "/src/lib.rs",
     "src//lib.rs",
     "src/",
@@ -559,7 +568,7 @@ fn missing(field: &str, path: &str) -> Missing {
 }
 
 fn quoted(text: &str) -> String {
-    format!("{text:?}")
+    serde_json::Value::from(text).to_string()
 }
 
 fn only_row(row: RowShape, moment: Moment) -> (RowResult, Verdict) {
@@ -749,7 +758,7 @@ fn a_path_that_is_not_plain_is_a_fault_at_both_moments_in_each_path_field() {
         for path in BAD_PATHS {
             let mut shapes = vec![(row(kind, "bad"), "file", quoted(path), "proof.file")];
             if kind == "regression" {
-                let list = format!(r#"["src/lib.rs", {path:?}]"#);
+                let list = format!(r#"["src/lib.rs", {}]"#, quoted(path));
                 shapes.push((row(kind, "bad"), "fixes", list, "proof.fixes[1]"));
             }
             for (mut shape, name, value, field) in shapes {
@@ -759,14 +768,14 @@ fn a_path_that_is_not_plain_is_a_fault_at_both_moments_in_each_path_field() {
                     assert_eq!(
                         reading.rows()[0].result,
                         faulty(vec![fault(field, Reason::NotPlainPath(path.into()))]),
-                        "{kind} {path}"
+                        "{kind} {path:?}"
                     );
                     cases += 1;
                 }
             }
         }
     }
-    assert_eq!(cases, 90);
+    assert_eq!(cases, 180);
 }
 
 #[test]
@@ -1427,4 +1436,117 @@ fn the_verdict_follows_the_worst_row() {
         assert_eq!(read(&shape, Moment::Plan).verdict(), at_plan);
         assert_eq!(read(&shape, Moment::Verify).verdict(), at_verify);
     }
+}
+
+const NO_WORD: [&str; 10] = [
+    "",
+    " ",
+    "\t\n",
+    "...",
+    "-",
+    "\u{2014}",
+    "\u{e9}",
+    "\u{65e5}\u{672c}",
+    "\u{200b}",
+    "\u{ff11}",
+];
+const WORDS: [&str; 6] = ["a", "Z", "0", " a ", "\u{e9}1", "-9-"];
+
+#[test]
+fn a_text_needs_an_ascii_letter_or_digit_in_each_text_field() {
+    let mut cases = 0;
+    for (text, reason) in NO_WORD
+        .iter()
+        .map(|text| (text, Some(Reason::Empty)))
+        .chain(WORDS.iter().map(|text| (text, None)))
+    {
+        for name in ["outcome", "scope", "undo"] {
+            let mut shape = file(vec![row("test", "good")]);
+            change(&mut shape.fields, name, &quoted(text));
+            let expected: Vec<Fault> = reason.iter().map(|why| fault(name, why.clone())).collect();
+            assert_eq!(
+                read(&shape, Moment::Verify).faults(),
+                expected,
+                "{name} {text:?}"
+            );
+            cases += 1;
+        }
+        for (field, how) in [
+            ("id", quoted(text)),
+            ("text", quoted(text)),
+            ("proof.test", quoted(text)),
+            ("proof.same_cause", quoted(text)),
+            ("proof.same_cause[0]", format!("[{}]", quoted(text))),
+        ] {
+            let mut shape = row("regression", "row");
+            match field.trim_end_matches("[0]").strip_prefix("proof.") {
+                Some(name) => change(&mut shape.proof, name, &how),
+                None => change(&mut shape.outer, field, &how),
+            }
+            let expected: Vec<Fault> = reason.iter().map(|why| fault(field, why.clone())).collect();
+            let (result, _) = only_row(shape, Moment::Verify);
+            assert_eq!(parts(&result).0, expected, "{field} {text:?}");
+            assert_eq!(matches!(result, RowResult::Ready(_)), reason.is_none());
+            cases += 1;
+        }
+    }
+    assert_eq!(cases, 16 * 8);
+}
+
+#[test]
+fn a_plain_path_may_hold_dots_spaces_and_letters_of_any_language() {
+    for path in [
+        ".github/workflows/ci.yml",
+        "src/.hidden",
+        "src/a..b.rs",
+        "...",
+        "tests/my test.rs",
+        "tests/\u{e9}t\u{e9}.rs",
+        "a",
+        "-",
+    ] {
+        let held = facts_of(&[path], &[path], &[]);
+        let mut shape = row("regression", "row");
+        change(&mut shape.proof, "file", &quoted(path));
+        change(&mut shape.proof, "fixes", &format!("[{}]", quoted(path)));
+        for moment in MOMENTS {
+            let reading = judge(&file(vec![shape.clone()]).text(), moment, &held);
+            assert_eq!(reading.verdict(), Verdict::Ready, "{path:?} {reading:?}");
+        }
+    }
+}
+
+#[test]
+fn facts_refuse_each_path_that_is_not_plain_and_each_folder() {
+    let none = BTreeSet::new;
+    let not_plain = |path: &str| BadFact::NotPlainPath(path.into());
+    for path in BAD_PATHS.into_iter().chain([""]) {
+        let bad = Err(vec![not_plain(path)]);
+        assert_eq!(
+            Facts::new(names(&["src/lib.rs", path]), none(), none()),
+            bad
+        );
+        assert_eq!(
+            Facts::new(none(), names(&["src/lib.rs", path]), none()),
+            bad
+        );
+    }
+    let tree = names(&["src", "src/a", "src/a/lib.rs", "src/a.rs", "./b.rs"]);
+    let folder = |path: &str| BadFact::Folder(path.into());
+    let all = vec![not_plain("./b.rs"), folder("src"), folder("src/a")];
+    assert_eq!(Facts::new(tree.clone(), none(), none()), Err(all.clone()));
+    assert_eq!(
+        Facts::new(names(&["src/"]), tree, none()),
+        Err([vec![not_plain("src/")], all].concat())
+    );
+}
+
+#[test]
+fn a_file_of_one_tree_may_be_a_folder_of_the_other() {
+    let held = facts_of(&["tool"], &["tool/main.rs"], &[]);
+    let mut shape = row("regression", "row");
+    change(&mut shape.proof, "file", r#""tool/main.rs""#);
+    change(&mut shape.proof, "fixes", r#"["tool"]"#);
+    let reading = judge(&file(vec![shape]).text(), Moment::Verify, &held);
+    assert_eq!(reading.verdict(), Verdict::Ready, "{reading:?}");
 }
