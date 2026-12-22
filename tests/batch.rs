@@ -2461,6 +2461,154 @@ fn a_join_onto_a_tree_without_every_change_of_a_conflict_path_keeps_the_names() 
 }
 
 #[test]
+fn a_recorded_conflict_that_does_not_agree_with_a_proof_leaves_no_proof() {
+    let shared = conflict(&["shared.ts"]);
+    names_in_each_story(vec![
+        (
+            "both members stood in a tree where only the first path was in conflict",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["p2"]),
+                here("d", &[".gitattributes"]),
+                here("c", &["p1", "p2"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "d", tree("+a+b+d")),
+                ("+a+b", "c", conflict(&["p1"])),
+                ("+a+b+d", "c", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "d"], false),
+        ),
+        (
+            "the path was in conflict before the only member that lists it",
+            vec![
+                here("a", &["other.ts"]),
+                here("b", &[".gitattributes"]),
+                here("e", &["shared.ts"]),
+                here("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "e", tree("+a+b+e")),
+                ("+a", "c", tree("+a+c")),
+                ("+a+b", "c", shared.clone()),
+                ("+a+b+e", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b", "e"], false),
+        ),
+        (
+            "the path was in conflict on this base and the base does not list it",
+            vec![member("a", &["shared.ts"]), member("b", &["shared.ts"])],
+            vec![
+                ("base", "a", tree("+a")),
+                ("base", "b", shared.clone()),
+                ("+a", "b", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a"], true),
+        ),
+        (
+            "the second path was in conflict before the only member that lists it",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["p2"]),
+                here("c", &["p1", "p2"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", conflict(&["p1", "p2"])),
+                ("+a+b", "c", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+        (
+            "a conflict in the folder is not a conflict in the path",
+            vec![
+                here("a", &["dir/x.ts"]),
+                here("b", &[".gitattributes"]),
+                here("c", &["dir/x.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a", "c", conflict(&["dir"])),
+                ("+a+b", "c", conflict(&["dir/x.ts"])),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "b"], false),
+        ),
+    ]);
+}
+
+#[test]
+fn a_recorded_conflict_that_agrees_with_the_names_keeps_them() {
+    let shared = conflict(&["shared.ts"]);
+    names_in_each_story(vec![
+        (
+            "one of two members that list the path stood in the tree",
+            vec![
+                here("a", &["shared.ts"]),
+                here("b", &["other.ts"]),
+                here("d", &["shared.ts"]),
+                here("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "d", tree("+a+b+d")),
+                ("+a", "c", shared.clone()),
+                ("+a+b+d", "c", shared.clone()),
+            ],
+            &["moved.ts"],
+            one_of(&["a", "d"], false),
+        ),
+        (
+            "the base lists the path too and it was in conflict on this base",
+            vec![
+                member("a", &["shared.ts"]),
+                member("b", &["other.ts"]),
+                member("c", &["shared.ts"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("base", "c", shared.clone()),
+                ("+a+b", "c", shared),
+            ],
+            &["shared.ts"],
+            one_of(&["a"], true),
+        ),
+        (
+            "each path was in conflict from the member that lists it",
+            vec![
+                here("a", &["p1"]),
+                here("b", &["p2"]),
+                here("d", &["other.ts"]),
+                here("c", &["p1", "p2"]),
+            ],
+            vec![
+                ("base", "a", tree("+a")),
+                ("+a", "b", tree("+a+b")),
+                ("+a+b", "d", tree("+a+b+d")),
+                ("base", "c", tree("+c")),
+                ("+a", "c", conflict(&["p1"])),
+                ("+a+b", "c", conflict(&["p1", "p2"])),
+                ("+a+b+d", "c", conflict(&["p1", "p2"])),
+            ],
+            &["moved.ts"],
+            each(&["a", "b"], false),
+        ),
+    ]);
+}
+
+#[test]
 fn a_member_that_joins_this_base_as_its_own_tree_passes_here_without_a_check() {
     let kept = [(member("a", &["a.ts"]), true)];
     let last = member("b", &["b.ts"]);
@@ -3402,11 +3550,11 @@ const WALKS: [Walk; 9] = [
 
 const RESULTS: [Option<bool>; 3] = [None, Some(false), Some(true)];
 
-/// One change starts both conflict paths, and a change before it can be the only one that lists them.
+/// Each conflict path has one change that starts it and one change that lists it.
 fn planted(
     trees: &[&str],
     lists: &[Option<usize>],
-    clean: &[(&str, Option<bool>)],
+    earlier: &[(&str, Vec<&str>, Option<bool>)],
     last_here: bool,
 ) -> (Vec<(Member, bool)>, Member, Facts) {
     let listed = |by: Option<usize>| -> Vec<&str> {
@@ -3434,7 +3582,11 @@ fn planted(
         made.joins
             .insert(onto(step[0], letters[place]), tree(step[1]));
     }
-    for (at, passes) in clean {
+    for (at, paths, passes) in earlier {
+        if !paths.is_empty() {
+            made.joins.insert(onto(at, "last"), conflict(paths));
+            continue;
+        }
         let joined = format!("{at}+last");
         made.joins.insert(onto(at, "last"), tree(&joined));
         let result = |passes| {
@@ -3465,12 +3617,16 @@ fn a_walk_with_each_clean_join_known_names_the_change_that_starts_the_conflict()
                 for results in every(&RESULTS, clean.len()) {
                     let clean: Vec<_> = clean.iter().copied().zip(results).collect();
                     let against = clean.contains(&("base", Some(false))) || lists.contains(&None);
+                    let earlier: Vec<_> = clean
+                        .iter()
+                        .map(|(at, passes)| (*at, Vec::new(), *passes))
+                        .collect();
                     for last_here in [false, true] {
                         if last_here && against {
                             continue;
                         }
                         worlds += 1;
-                        let (kept, last, made) = planted(trees, &lists, &clean, last_here);
+                        let (kept, last, made) = planted(trees, &lists, &earlier, last_here);
                         let cause = &kept[*starter].0.branch.name;
                         let got = named(&kept, &last, &made);
                         let holds = got.as_ref().is_some_and(|with| {
@@ -3486,6 +3642,57 @@ fn a_walk_with_each_clean_join_known_names_the_change_that_starts_the_conflict()
         }
     }
     assert_eq!(worlds, 6_780);
+    let first = &wrong[..wrong.len().min(5)];
+    assert!(wrong.is_empty(), "{} worlds: {first:#?}", wrong.len());
+}
+
+#[test]
+fn a_walk_with_each_earlier_join_known_names_the_change_that_starts_each_path() {
+    let (mut worlds, mut wrong) = (0, Vec::new());
+    for (trees, starts) in WALKS {
+        let members = trees.len() - 1;
+        let mut listers = vec![None];
+        listers.extend((0..members).map(Some));
+        for start in every(starts, 2) {
+            for (lists, passes) in every(&listers, 2)
+                .into_iter()
+                .flat_map(|lists| RESULTS.map(|passes| (lists.clone(), passes)))
+            {
+                let earlier: Vec<_> = trees[..members]
+                    .iter()
+                    .map(|at| {
+                        let paths = ["p1", "p2"].into_iter().zip(&start);
+                        let paths = paths.filter(|(_, (_, change))| at.contains(change));
+                        (*at, paths.map(|(path, _)| path).collect(), passes)
+                    })
+                    .collect();
+                for last_here in [false, true] {
+                    if last_here && (passes == Some(false) || lists.contains(&None)) {
+                        continue;
+                    }
+                    worlds += 1;
+                    let (kept, last, made) = planted(trees, &lists, &earlier, last_here);
+                    let mut starters = vec![start[0].0, start[1].0];
+                    starters.sort_unstable();
+                    starters.dedup();
+                    let starters: Vec<&String> = starters
+                        .iter()
+                        .map(|place| &kept[*place].0.branch.name)
+                        .collect();
+                    let got = named(&kept, &last, &made);
+                    let holds = got.as_ref().is_some_and(|with| {
+                        let (proved, names, base) = causes(with);
+                        starters.iter().all(|one| names.contains(one))
+                            && (!proved || names.len() == starters.len() && !base)
+                    });
+                    if !holds {
+                        wrong.push(format!("{trees:?} {start:?} {lists:?} {passes:?}: {got:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(worlds, 3_158);
     let first = &wrong[..wrong.len().min(5)];
     assert!(wrong.is_empty(), "{} worlds: {first:#?}", wrong.len());
 }
