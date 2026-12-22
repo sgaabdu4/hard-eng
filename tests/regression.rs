@@ -1115,8 +1115,8 @@ fn a_path_takes_only_the_listed_characters() {
         |text| PlainPath::new(text).is_some(),
         |c| {
             let marks = [
-                ' ', '.', '_', '-', '+', '@', '~', '#', '%', '=', ',', '(', ')', '[', ']', '{',
-                '}', '!', '$', '&', '\'',
+                ' ', '.', '_', '-', '+', '@', '~', '#', '=', ',', '(', ')', '[', ']', '{', '}',
+                '!', '$', '&', '\'',
             ];
             let listed = is_letter_or_digit(c) || marks.contains(&c);
             let edge = listed && c != ' ';
