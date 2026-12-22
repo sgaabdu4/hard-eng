@@ -1303,6 +1303,16 @@ fn fact_rows() -> Vec<FactRow> {
             then: Then::Gap(None, "pulls[].head.sha"),
         },
         FactRow {
+            fact: "the request names no base commit",
+            edit: |w, _| {
+                if let Some(base) = w.pulls[0]["base"].as_object_mut() {
+                    base.remove("sha");
+                }
+                Ok(())
+            },
+            then: Then::Gap(None, PULLS_UNREAD),
+        },
+        FactRow {
             fact: "the requests of the pushed commit fill a whole page",
             edit: |w, _| {
                 let first = w.pulls[0].clone();
@@ -1622,7 +1632,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             wrong.push(format!("{}: calls {stray:?}", row.fact));
         }
     }
-    assert_eq!(rows.len(), 18);
+    assert_eq!(rows.len(), 19);
     assert_eq!(
         covered,
         vec![
@@ -1775,7 +1785,7 @@ const RUN_REQUESTS: &str = "the stage step prints how many requests the run list
 const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 16] = [
     (
         "pulls[].base.sha",
-        "the base of a push is the commit before it, so the reader does not read the base that the request names",
+        "the base of a push is the commit before it, so the reader does not use the base that the request names; the host still needs the field to read the reply, as the fact row of a request with no base commit shows",
     ),
     (
         "pulls[].number",

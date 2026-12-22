@@ -1548,6 +1548,22 @@ fn a_merged_request_of_the_pushed_commit_is_judged_against_before_and_the_run_tr
         &covered,
     );
 
+    let (lines, _) = reported_in(
+        &repo,
+        covering_world(&repo, &repo.head, &paths)?,
+        &push_of(&repo, &repo.forced, Some(&repo.before))?,
+        Some(vec!["js-lint", "js-test"]),
+        &repo.root,
+    )?;
+    check(
+        "a forced push whose first parent below is not before",
+        judged_lines(lines),
+        &[
+            "job js-lint: run base-not-in-source".to_owned(),
+            "job js-test: run base-not-in-source".to_owned(),
+        ],
+    );
+
     let absent = "9".repeat(40);
     check(
         "the request head commit is not in the local store",
