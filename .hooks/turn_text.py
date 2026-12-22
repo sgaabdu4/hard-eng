@@ -1,5 +1,6 @@
 """The end of a turn: a last message that asks the person to click, merge or reply, asks more than one question, offers a step it can do or offers a skip the person did not name hands work back to the person; so does a plan line that this session adds with a user skip that quotes none of the person's words. The rules load only when a word that they need is there."""
 
+import json
 import os
 from functools import partial
 from pathlib import Path
@@ -130,3 +131,46 @@ def small_pass(output: str) -> str:
     if NO_GATES in output:
         return "Hard Eng: no quick check applies to this change; the full check runs the tests and the other gates."
     return QUICK_PASS
+
+
+def completion_notice(agent: str | None, output: str) -> JsonObject:
+    """Surface only the runner's explicit plan-stage handoff where supported."""
+    if agent not in {"claude", "codex"}:
+        return {}
+    lines = output.splitlines()
+    if lines and lines[-1].startswith("Hard Eng: ") and " checks passed" in lines[-1]:
+        return {"systemMessage": lines[-1]}
+    return {}
+
+
+def passed_notice(
+    building: bool, notice: str, agent: str | None, output: str
+) -> JsonObject:
+    if building:
+        return {
+            "systemMessage": "Hard Eng: build in progress; checks pass at Ready. "
+            "Finish needs Complete + `check --plan-stage Complete`."
+        }
+    return {"systemMessage": notice} if notice else completion_notice(agent, output)
+
+
+def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
+    """Accepted ADRs matching these files and not yet shown this session; records them as shown."""
+    from plans import matched_decisions
+
+    if state is None or not state.exists():
+        return ""
+    saved = json.loads(state.read_text())
+    shown = saved.get("decisions", [])
+    pending = {
+        name: text
+        for name, text in matched_decisions(root, names).items()
+        if name not in shown
+    }
+    if not pending:
+        return ""
+    state.write_text(json.dumps({**saved, "decisions": [*shown, *pending]}))
+    return (
+        "\nAccepted decisions below apply to changed files; confirm each, fix if not.\n\n"
+        + "\n\n".join(pending.values())
+    )

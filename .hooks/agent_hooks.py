@@ -581,16 +581,6 @@ def session_context(root: Path, payload: JsonObject) -> str:
     return "\n".join(messages)
 
 
-def completion_notice(agent: str | None, output: str) -> JsonObject:
-    """Surface only the runner's explicit plan-stage handoff where supported."""
-    if agent not in {"claude", "codex"}:
-        return {}
-    lines = output.splitlines()
-    if lines and lines[-1].startswith("Hard Eng: ") and " checks passed" in lines[-1]:
-        return {"systemMessage": lines[-1]}
-    return {}
-
-
 def integrated_services(root: Path, files: list[Path] | None = None) -> list[str]:
     import supabase_setup as sb
     from forge import detect_forge
@@ -627,39 +617,6 @@ def integrated_services(root: Path, files: list[Path] | None = None) -> list[str
             if sb.uses_supabase(source, path.suffix, sb.deno_aliases_for(path, scopes)):
                 found.add("Supabase")
     return sorted(found)
-
-
-def passed_notice(
-    building: bool, notice: str, agent: str | None, output: str
-) -> JsonObject:
-    if building:
-        return {
-            "systemMessage": "Hard Eng: build in progress; checks pass at Ready. "
-            "Finish needs Complete + `check --plan-stage Complete`."
-        }
-    return {"systemMessage": notice} if notice else completion_notice(agent, output)
-
-
-def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
-    """Accepted ADRs matching these files and not yet shown this session; records them as shown."""
-    from plans import matched_decisions
-
-    if state is None or not state.exists():
-        return ""
-    saved = json.loads(state.read_text())
-    shown = saved.get("decisions", [])
-    pending = {
-        name: text
-        for name, text in matched_decisions(root, names).items()
-        if name not in shown
-    }
-    if not pending:
-        return ""
-    state.write_text(json.dumps({**saved, "decisions": [*shown, *pending]}))
-    return (
-        "\nAccepted decisions below apply to changed files; confirm each, fix if not.\n\n"
-        + "\n\n".join(pending.values())
-    )
 
 
 def check_words(base: str, building: bool) -> list[str]:
@@ -906,7 +863,7 @@ def checked_changes(
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
     from plans import SMALL_SIZE, build_in_progress
     from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
-    from turn_text import last_message, small_pass
+    from turn_text import last_message, passed_notice, show_decisions, small_pass
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
