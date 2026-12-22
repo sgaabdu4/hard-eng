@@ -1239,6 +1239,105 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
     })
 }
 
+const RECORDS_PATHS: [&str; 1] = ["proj/a.txt"];
+
+fn padded_archive(repo: &Repo, pads: usize, filler: u64) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_level(Some(1));
+    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.write_all(
+            earlier_record(repo, job, class, &RECORDS_PATHS)?
+                .to_json()?
+                .as_bytes(),
+        )?;
+    }
+    for index in 0..pads {
+        writer.start_file(format!("pad/{index}.txt"), options)?;
+    }
+    if filler > 0 {
+        writer.start_file("filler.bin", options)?;
+        std::io::copy(
+            &mut std::io::Read::take(std::io::repeat(0), filler),
+            &mut writer,
+        )?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+#[test]
+fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-caps")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let mut records = 0;
+    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+        records += earlier_record(&repo, job, class, &RECORDS_PATHS)?
+            .to_json()?
+            .len() as u64;
+    }
+    let cap = 64 * 1024 * 1024;
+    let rows = [
+        (
+            "512 entries",
+            padded_archive(&repo, 510, 0)?,
+            "read, 512 files, 2 records",
+            true,
+        ),
+        (
+            "513 entries",
+            padded_archive(&repo, 511, 0)?,
+            "not read, more than 512 entries",
+            false,
+        ),
+        (
+            "64 MiB unpacked",
+            padded_archive(&repo, 0, cap - records)?,
+            "read, 3 files, 2 records",
+            true,
+        ),
+        (
+            "one byte over 64 MiB unpacked",
+            padded_archive(&repo, 0, cap - records + 1)?,
+            "not read, more than 64 MiB unpacked",
+            false,
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, blob, state, covers) in rows {
+        let mut world = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
+        world.blob = Some(blob);
+        let (lines, _) = reported_in(
+            &repo,
+            world,
+            &push,
+            Some(vec!["js-lint", "js-test"]),
+            &repo.root,
+        )?;
+        let got: Vec<String> = lines
+            .into_iter()
+            .filter(|line| {
+                line.starts_with("archive ") || line.starts_with("job ") || line.starts_with("gap ")
+            })
+            .collect();
+        let verdict = if covers {
+            "covered by run 200 attempt 1"
+        } else {
+            "run record-unreadable"
+        };
+        let want = vec![
+            format!("archive check attempt 1: {state}"),
+            format!("archive verify attempt 1: {state}"),
+            format!("job js-lint: {verdict}"),
+            format!("job js-test: {verdict}"),
+        ];
+        if got != want {
+            wrong.push(format!("{case}: got {got:#?}, want {want:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 fn judged_lines(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
