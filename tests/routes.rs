@@ -592,6 +592,145 @@ fn each_place_and_key_of_a_root_field_gives_the_result_of_the_third_table() -> F
     judge("places", &rows)
 }
 
+const LINKS: &str = "links the package";
+const INSIDE: &str = "links a folder in the package";
+const ABOVE: &str = "links a folder above the package";
+const OTHER: &str = "links a folder with no package";
+const FAILS: &str = "the install fails";
+const TOP: &str = "custom_top";
+const CUSTOM: &str = "packages/custom_dir";
+const SCOPED: &str = "packages/@f/scoped";
+const AT: &str = "packages/a@b";
+
+const WORKSPACE_PATHS: [(&str, &str, &str, Reach); 45] = [
+    ("packages/shared", SHARED, LINKS, Every),
+    ("./packages/shared", SHARED, LINKS, Every),
+    ("packages/custom_dir", CUSTOM, LINKS, Every),
+    ("custom_top", TOP, LINKS, Every),
+    ("./custom_top", TOP, LINKS, Every),
+    ("packages/@f/scoped", SCOPED, LINKS, Every),
+    ("./packages/@f/scoped", SCOPED, LINKS, Every),
+    ("packages/a@b", AT, LINKS, Every),
+    ("packages/shared/", SHARED, LINKS, Every),
+    ("custom_top/", TOP, LINKS, Every),
+    ("packages//shared", SHARED, LINKS, Every),
+    ("packages\\shared", SHARED, LINKS, Every),
+    ("custom_top\\", TOP, LINKS, Every),
+    ("packages/../packages/shared", SHARED, LINKS, Every),
+    ("x/../packages/shared", SHARED, LINKS, Every),
+    ("ROOT/packages/shared", SHARED, LINKS, Every),
+    ("//ROOT/packages/shared", SHARED, LINKS, Every),
+    ("packages/shared/vendor/v", SHARED, INSIDE, Every),
+    ("packages", SHARED, ABOVE, Every),
+    ("packages/", SHARED, ABOVE, Every),
+    ("", SHARED, ABOVE, Every),
+    (".", SHARED, ABOVE, Every),
+    ("packages/shared ", SHARED, FAILS, Every),
+    ("vendor/v", SHARED, OTHER, Free),
+    ("none", SHARED, FAILS, Free),
+    ("packages/none", SHARED, FAILS, Free),
+    ("packages/shared-two", SHARED, FAILS, Free),
+    ("../shared", SHARED, FAILS, Free),
+    ("~/x", SHARED, FAILS, Free),
+    ("shared", SHARED, FAILS, Free),
+    ("top", TOP, FAILS, Free),
+    ("custom", CUSTOM, FAILS, Free),
+    (" packages/shared", SHARED, FAILS, Free),
+    ("/", SHARED, FAILS, Free),
+    ("*", SHARED, FAILS, Free),
+    ("^", SHARED, FAILS, Free),
+    ("~", SHARED, FAILS, Free),
+    ("1.0.0", SHARED, FAILS, Free),
+    ("^1.0.0", SHARED, FAILS, Free),
+    (">=1.0.0", SHARED, FAILS, Free),
+    ("1.x", SHARED, FAILS, Free),
+    ("1.0.0 - 2.0.0", SHARED, FAILS, Free),
+    ("^1 || ^2", SHARED, FAILS, Free),
+    ("latest", SHARED, FAILS, Free),
+    ("packages/shared@*", SHARED, FAILS, Free),
+];
+
+fn workspace_values(field: &str, path: &str) -> Vec<(&'static str, Value)> {
+    let value = format!("workspace:{path}");
+    vec![
+        ("value", json!({field: {"alias": value}})),
+        (
+            "space before",
+            json!({field: {"alias": format!(" {value}")}}),
+        ),
+        ("file:", json!({field: {"alias": format!("file:{path}")}})),
+        ("link:", json!({field: {"alias": format!("link:{path}")}})),
+        ("parent /", json!({field: {"app/alias": value}})),
+        ("parent >", json!({field: {"app>alias": value}})),
+        ("object with a dot", json!({field: {"alias": {".": value}}})),
+        (
+            "object of a parent",
+            json!({field: {"app": {"alias": value}}}),
+        ),
+        (
+            "$ to the root",
+            json!({field: {"alias": "$left"}, "dependencies": {"left": value}}),
+        ),
+        (
+            "catalog:",
+            json!({field: {"alias": "catalog:"}, "catalog": {"alias": value}}),
+        ),
+        (
+            "catalog:x",
+            json!({field: {"alias": "catalog:x"}, "catalogs": {"x": {"alias": value}}}),
+        ),
+    ]
+}
+
+#[test]
+fn a_workspace_path_of_an_override_gives_the_result_of_the_same_file_path() -> Fine {
+    let (base, head) = sides("routes-workspace-path")?;
+    let more = [
+        (TOP, "top"),
+        (CUSTOM, "custom"),
+        (SCOPED, "@f/scoped"),
+        (AT, "at"),
+    ];
+    let every: BTreeSet<&str> = [APP, SHARED, PLAIN, LONE]
+        .into_iter()
+        .chain(more.map(|(dir, _)| dir))
+        .collect();
+    let mut wrong = Vec::new();
+    for field in ["overrides", "resolutions"] {
+        for (path, target, bun, reach) in WORKSPACE_PATHS {
+            for (form, fields) in workspace_values(field, path) {
+                let spaces = json!({"workspaces": ["packages/*", "packages/@f/*", TOP]});
+                for side in [&base, &head] {
+                    put(side, &merged(fields.clone(), &spaces), &uses("1.0.0"))?;
+                    for (dir, name) in more {
+                        let text = json!({"name": name, "version": "1.0.0"}).to_string();
+                        write(side, &format!("{dir}/package.json"), &text)?;
+                    }
+                }
+                let result = change(&base, &head, target);
+                let expected = if reach == Every {
+                    every.clone()
+                } else {
+                    BTreeSet::from([target])
+                };
+                if result.is_all() || result.packages() != expected {
+                    wrong.push(format!(
+                        "{field} {form} {path:?}: expected {reach:?} (Bun: {bun}), found {:?}",
+                        result.packages()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} rows:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
 #[test]
 fn a_route_that_the_head_removes_still_picks_its_users() -> Fine {
     for (name, root, app, reach) in [
