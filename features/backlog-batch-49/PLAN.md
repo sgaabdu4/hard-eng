@@ -1,0 +1,153 @@
+# Batch 49, a new library part and a new library folder need a person's yes (#1718, slice 1)
+
+Status: Ready
+
+## Outcome + scope
+
+The full check refuses a library part that a branch adds with no yes from a person. It refuses a new `ui_library` entry with no recorded yes. No template rule, no register, no parts page, no new edit hook, no debt entry.
+Journeys: N/A — a local check reads source files and plans. No screen or message flow.
+
+## Sources + coverage
+
+Sources: #1718 (issue-1718.md) read in full; batch 49 builder brief read in full; coordinator rulings on the stage 1 report (22 Dec 2026) read in full; coordinator answer on ruling 5 (22 Dec 2026) read in full
+Reviewer: The second reader listed 12 items with no row (the finding text, its name, the call place, the compare rule, the mockup case, no switch, each model, issue part 1, the page body words, the request sentence and the untouched files), 11 rows with a wrong scope, status or decider, and one line that went further than its source. Added the rows, narrowed the words to rulings 7, 15 and 16, moved the removed part in scope, marked the count as open to a new ruling and cut the extra claim.
+Deliverables: None
+
+- Issue, reproduction, "the part with no yes": In scope — The reproduction above fails for the part with no yes. It passes after `PromoSpinner` is removed.
+- Issue, reproduction, "the page with no template", and `PageFrame` is used: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: slice 1b, after a count on real apps
+- Issue part 4, "Each route root renders exactly one library part of the layer `template`, directly or through its layout.", and brief R4: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: slice 1b, after a count on real apps. "R4 of the brief is void for this branch."
+- Issue, no quoted yes: In scope — A part added with a `new` entry but no quoted yes fails, also in Autonomous mode.
+- Issue, refactor: In scope — A refactor that changes no pixel needs no new approval. Ruling 7 bounds it: a new name needs a yes.
+- Issue, folder bypass and brief R5: In scope — A screen folder added to `ui_library` with no yes fails.
+- Issue, fixtures: In scope — Each case has a web fixture.
+- Issue, fixtures and brief, part rule in other languages: In scope — the Dart, Swift and Kotlin fixture for the part rule
+- Issue, time: In scope — The quick check and the full check take no more time than their normal variation.
+- Issue, installed apps and brief R9: In scope — Read-only runs on copies of installed apps show no false findings before release.
+- Brief R1, one reader of parts: In scope — The parts "at the merge base" and "at the head" come from this one reader on the two trees
+- Brief R2, one owner of the yes: In scope — a real date, quoted owner words, the part's name in the choice
+- Brief R3 and R9, reach of the part rule: In scope — a branch that adds no part gives no finding of the part rule
+- Brief R3, no debt: In scope — this slice writes no debt entry and needs no `adopt` step
+- Brief R6, no work without a change: In scope — A branch with no library change: no finding, no Git call, no import of the new module.
+- Brief R6, hooks, and ruling 16: In scope — No hook entry may load the new code, except the full check that pre-push starts
+- Brief R6 and rulings 1 and 2, place: In scope — It is a blocking finding in `check` and so in the required CI check
+- Brief R2 and issue part 2, words with no yes: In scope — use existing parts and list the wish
+- Issue, each finding: In scope — Each finding names the file, the rule and the existing part to use.
+- Ruling, finding name: In scope — `HE-UI-SOURCE`
+- Brief R1, compare rule: In scope — Compare by part name within a language, not by file
+- Brief R1, reads: In scope — Read only the library files that the branch changes
+- Brief table, part added: In scope — fails with a `new` entry and a mockup but no `Decision:` line
+- Issue, no switch: In scope — A project cannot switch the rule off with a setting or an ignore comment
+- Issue, each model: In scope — The same project gives the same findings with Claude, Codex and Antigravity
+- Brief R7, files held by another branch: In scope — `.hooks/ui_faults.py`, `.hooks/browser.py`, `.hooks/ui_load_frames.py` or `.hooks/ui_requests.py`
+- Brief R7, one new module: In scope — New code goes in ONE new module
+- Brief R8, texts: In scope — plain words, at most 20 words a sentence, one action
+- Brief table, two parts: In scope — Two parts added and one yes: one finding, for the part with no yes.
+- Brief table, moves: In scope — A part moved to another file, same name: no finding. A part renamed: one finding. A part removed: no finding.
+- Brief table, stories: In scope — A story file or a preview adds a name: no part
+- Ruling 1, debt: In scope — A finding of this rule never enters a debt record and never passes while a record is pending.
+- Ruling 2, plans read late: In scope — The part rule reads the changed plans only when the branch adds a part.
+- Ruling 3, form of the yes: In scope — only the asked form
+- Ruling 3, present callers: In scope — `answered_names` and every present caller keep their verdicts
+- Ruling 4, one entry for a file: In scope — One `new` entry covers its file; each part needs its own name in a `Decision:` line.
+- Ruling 5, names that count: In scope — the name filter of `part_findings` alone, and no second way to decide what a part is
+- Ruling 5, names that never count: In scope — a type, an interface, an enum, a hook, `MAX_ROWS`, a lower-case constant, and any of these in a `.ts` file
+- Ruling 5, answer of 22 Dec 2026, decided by the count: In scope — a context, a capitalised constant and a capitalised object in a `.tsx` file are decided by the count
+- Ruling 5, `export { Button }` and `export default Button`, which `library_parts` does not read: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "a stated limit and a plan row; I file the issue after the count on real apps."
+- Ruling 6, both lists: In scope — the base and the head lists together
+- Ruling 6, first setting: In scope — A base with no `ui_library` setting: nothing is judged.
+- Ruling 6, first adoption: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: a later slice
+- Ruling 7, a part extracted with no visible change: In scope — A part extracted with no visible change is a new name, so it needs a yes, with the normal section
+- Ruling 15, folder rule: In scope — a new folder, a wider pattern, a renamed folder. A removed entry needs none.
+- Ruling 16, merge base: In scope — the branch point that `edit_refusals` already reads
+- Ruling, the forged yes: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "The forged yes is a stated limit of this slice." In CI an agent can write a `Decision:` line or a `Proposal` row that no person gave.
+- Ruling, the forged yes in the request text: In scope — Plan row and one sentence in the request text
+- Ruling, `ux.md` text: In scope — the task's authorization is no yes for a new part
+- Issue part 2, "removed" part, decided by brief R3 against the issue text: In scope — A removed part alone needs no yes
+- Issue part 2, "each new variant": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice, "A new variant of a part has no reader today."
+- Issue part 2, "The entry names the closest part that exists and says why a variant of it is not enough.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "Each part that you do not build is a row of the plan with the decider" later slice. Not named in brief R2.
+- Issue part 2, "A changed picture needs a new yes." and "The yes quotes the person's words about that picture.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "Each part that you do not build is a row of the plan with the decider" later slice. Not named in brief R2. The quoted words are checked and their tie to a picture is not.
+- Issue part 1, one owner for each fact: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice, with the register and the parts page
+- Issue part 3, screen register and `design-gaps`: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue part 4, "A pop-up uses the one dialog part.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "in this slice only if an existing reader can decide them with no guess." No reader finds a pop-up.
+- Issue part 4, "A page body holds organisms, molecules and atoms from the library. It holds no local component that draws something.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "in this slice only if an existing reader can decide them with no guess." No reader finds a component that the page does not export.
+- Issue part 5, generated parts page: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue part 6, `parts` command, plan step and board block: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue part 7, two looks: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue part 8, design boards: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue part 9, surfaces outside the screens: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+- Issue, fast part in the edit hook: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: "NO edit hook in this slice"
+- Issue, adoption steps: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 22 Dec 2026: later slice
+
+## Repository context
+
+Owners: `.hooks/ui_library.py` (`library_parts`, `LANGUAGES`, `COMPONENT_NAME`), `.hooks/decision_lines.py` (`answered_names`), `.hooks/plan_controls.py` (`new_part`), `.hooks/plan_coverage.py` (`records_yes`), `.hooks/plans.py` (`default_branch_point`), `.hooks/plan_texts.py` (`batch_git_texts`). New owner: `.hooks/design_change.py`, what a branch changes in the design system. `ui_whole.py` (947 lines) has no room for it, and no present module compares two trees of the library.
+Same cause: #943 closed the same gap for `DESIGN.md` edits (helped). Searched the hooks for each reader of `Controls:`, `Decision:` and library parts. No check compares the parts of two trees.
+Single source: parts, answers, the recorded yes and the branch point each keep their one reader above. The new module holds only the comparison and the two rules. The plan loop of `edit_refusals` is shared with the folder rule and not copied.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous, batch 49 brief. The coordinator accepted stage 1 with one cut on 22 Dec 2026. The coordinator owns delivery.
+
+## Acceptance + steps
+
+- [ ] Regression: The reproduction above fails for the part with no yes. It passes after `PromoSpinner` is removed. → `tests/test_design_change.py::test_the_reproduction_fails_until_the_part_goes`, fixed in `.hooks/design_change.py` and `.hooks/whole_project.py`
+- [ ] Logic: A part added with a `new` entry but no quoted yes fails, also in Autonomous mode. (brief table) → `tests/test_design_change.py::test_a_new_part_needs_an_asked_yes` rows: no `new` entry, no `Decision:` line, a line that names another part, an answer that is still to come, only the Autonomous words. One row fails with a `new` entry and a mockup but no `Decision:` line. One row passes.
+- [ ] Logic: a real date, quoted owner words, the part's name in the choice, and only the asked form (brief R2, ruling 3) → `tests/test_design_change.py::test_a_new_part_needs_an_asked_yes` rows: no date, a quoted refusal, typed words with no question.
+- [ ] Logic: It is a blocking finding in `check` and so in the required CI check. A project cannot switch the rule off with a setting or an ignore comment. (brief R6, rulings 1 and 2, issue) → `tests/test_design_change.py::test_the_full_check_blocks_and_the_quick_check_does_not_load_it`
+- [ ] Logic: The same project gives the same findings with Claude, Codex and Antigravity (issue) → N/A — the check reads files and Git objects and no agent name; inspect the module.
+- [ ] Logic: Compare by part name within a language, not by file. Read only the library files that the branch changes. (brief R1) → `tests/test_design_change.py::test_the_same_name_in_another_language_is_new`
+- [ ] Logic: `answered_names` and every present caller keep their verdicts (ruling 3) → `tests/test_decision_lines.py` and `tests/test_decision_owner_words.py` pass unchanged. N/A — whole files, no single test name.
+- [ ] Logic: Two parts added and one yes: one finding, for the part with no yes. One `new` entry covers its file; each part needs its own name in a `Decision:` line. (brief table, ruling 4) → `tests/test_design_change.py::test_two_parts_and_one_yes_give_one_finding`
+- [ ] Logic: A refactor that changes no pixel needs no new approval. Ruling 7 bounds it: a new name needs a yes. A part moved to another file, same name: no finding. A part renamed: one finding. A part removed: no finding. A removed part alone needs no yes. (brief R1 and R3) → `tests/test_design_change.py::test_moves_renames_and_removals`
+- [ ] Logic: A story file or a preview adds a name: no part (brief table) → `tests/test_design_change.py::test_names_that_are_no_part`
+- [ ] Logic: the name filter of `part_findings` alone, and no second way to decide what a part is (ruling 5). No finding: a type, an interface, an enum, a hook, `MAX_ROWS`, a lower-case constant, and any of these in a `.ts` file → `tests/test_design_change.py::test_names_that_are_no_part`
+- [ ] Logic: a context, a capitalised constant and a capitalised object in a `.tsx` file are decided by the count (ruling 5, answer) → `tests/test_design_change.py::test_names_that_the_count_decides` the filter counts them today. The rows are written last, after the count on real apps.
+- [ ] Logic: The parts "at the merge base" and "at the head" come from this one reader on the two trees, at the branch point that `edit_refusals` already reads (brief R1, ruling 16) → `tests/test_design_change.py::test_a_part_that_the_base_removed_later_is_not_new`
+- [ ] Logic: the base and the head lists together (ruling 6) → `tests/test_design_change.py::test_a_moved_library_folder_adds_no_part`
+- [ ] Logic: A base with no `ui_library` setting: nothing is judged. (ruling 6) → `tests/test_design_change.py::test_a_first_library_setting_is_not_judged` for a part and for an entry.
+- [ ] Logic: Each case has a web fixture. → `tests/test_design_change.py::test_the_reproduction_fails_until_the_part_goes` and the web rows of each table.
+- [ ] Logic: the Dart, Swift and Kotlin fixture for the part rule (issue acceptance, brief) → `tests/test_design_change.py::test_the_part_rule_in_each_language` source files only, no compiler.
+- [ ] Logic: A screen folder added to `ui_library` with no yes fails. Any added entry needs the yes: a new folder, a wider pattern, a renamed folder. A removed entry needs none. (issue, ruling 15) → `tests/test_design_change.py::test_a_library_entry_needs_a_recorded_yes`
+- [ ] Logic: A finding of this rule never enters a debt record and never passes while a record is pending. So this slice writes no debt entry and needs no `adopt` step. (ruling 1, brief R3) → `tests/test_design_change.py::test_the_findings_never_enter_the_debt_record`
+- [ ] Logic: A branch with no library change: no finding, no Git call, no import of the new module. In the real run, a branch that adds no part gives no finding of the part rule. (brief R3, R6 and R9) → `tests/test_design_change.py::test_an_unrelated_change_loads_nothing` in a fresh interpreter, also with no `ui_library` setting.
+- [ ] Logic: The part rule reads the changed plans only when the branch adds a part. (ruling 2) → `tests/test_design_change.py::test_plans_are_read_only_for_a_new_part`
+- [ ] Logic: A part extracted with no visible change is a new name, so it needs a yes, with the normal section. The plan check and `ship` accept that section. (ruling 7) → `tests/test_design_change.py::test_an_extracted_part_passes_with_the_normal_section`
+- [ ] Logic: No hook entry may load the new code, except the full check that pre-push starts (brief R6, ruling 16) → N/A — list the importers. The coordinator runs `hook_work.py` on the final head.
+- [ ] Logic: New code goes in ONE new module (brief R7) → N/A — inspect the diff and the line counts. The diff holds no `.hooks/ui_faults.py`, `.hooks/browser.py`, `.hooks/ui_load_frames.py` or `.hooks/ui_requests.py`.
+- [ ] Logic: plain words, at most 20 words a sentence, one action (brief R8). With no yes the finding says: use existing parts and list the wish. Each finding names the file, the rule and the existing part to use. The rule is `HE-UI-SOURCE`, and the parts to use are those that `UI-LIBRARY.md` lists. → `tests/test_design_change.py::test_the_words_of_each_finding`
+- [ ] Logic: Plan row and one sentence in the request text (rulings, the forged yes) → N/A — the coordinator writes the request; the sentence goes in the builder's report.
+- [ ] Logic: the task's authorization is no yes for a new part (rulings, texts) → N/A — rule text in `ux.md`, read by the coordinator's Reader step and by one Claude and one Codex judge case.
+- [ ] Logic: The quick check and the full check take no more time than their normal variation. → N/A — measured by the coordinator on the final head.
+- [ ] Logic: Read-only runs on copies of installed apps show no false findings before release. → N/A — the coordinator runs the comparison from a patch of the hook change.
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --plan-stage Draft` on `946085a6a` passed the two selected secret scans.
+Execution: One builder. One second reader on the sources and this plan. First slice: the part rule with its table, then the folder rule, then the texts. The coordinator reviews, compares on installed apps and delivers.
+
+## Risks + recovery
+
+A false finding blocks work in an installed app. The comparison runs before any Complete commit, and one revert of the call line turns the rule off.
+Existing tests: only test_ui_shell (`admin.html`) and test_ui_loading (`src/pages/Orders.tsx`, no router config named in the call) pass a changed UI file to `whole_blocks`, by the call lines. Neither names a base. Callers of the join points are test_ui_shell, test_positional_selectors, test_ui_loading, test_env_config and test_debt_hop (`whole_blocks`), test_design_edit (`edit_refusals`, through the check). No expected value changes, by reading. Not run.
+Shared reach: `whole_blocks` has two callers, the full check and `validate_whole_project`. The second passes no changed files, so the rule stays silent there. `edit_refusals` has one caller. The open branch for #962 holds `plan-checks.md`, `pyproject.toml`, `plans.py`, `turn_text.py` and `agent_hooks.py`. The rebuild branch changes most owners named above.
+Cost: Stop, session, guard and the quick check gain no import, read, process start or regex compile. A pre-push that starts the full check loads one module when the branch changes a library file or the gates file. That case adds one `git cat-file` process, and one `git merge-base` when the check has not asked for the branch point yet.
+Boundary: none. The rule reads the project folder and its Git objects, and it writes nothing.
+Limits: a yes that an agent forges passes in CI, because only the Stop rule of a session guards quoted words. A part exported by `export { Name }` or `export default Name` is not read. A context, a capitalised constant or a capitalised object in a `.tsx` or `.jsx` library file counts as a part. The repair is to move the name to a `.ts` file. This limit stands until the count on real apps; the coordinator rules again if real changes hold such names.
+
+## ux_reference
+
+N/A — no visual interface changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — a local check of source files, no application journey.
+Real service: N/A — the check calls no outside service.
+AI calls: N/A — no model calls in the check.
+Retro: Pending
+Delivery target: Merge
+Delivery: Pending — coordinator review, comparison and remote checks.
