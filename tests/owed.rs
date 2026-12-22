@@ -1417,14 +1417,15 @@ fn runs_again(case: &str, step: &str) -> Fine {
         why.contains(&file) || case == "chain" || case == "circle",
         "{case}: {why}"
     );
-    let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Fine {
+    let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Result<String, Box<dyn Error>> {
         let out = repo.run("verify")?;
         let said = ws::text(&out.stdout);
         assert_eq!(last(&out, 0, true), ALL, "{case}");
         assert!(said.contains(note), "{case}: {said}");
         let ran = started(repo, &[jobs::TEST, jobs::COVERED])?;
         assert_eq!(ran.len(), if runs { 2 } else { 0 }, "{case}: {ran:?}");
-        Ok(())
+        let mut records = repo.records(&[jobs::TEST])?;
+        Ok(records.remove(jobs::TEST).ok_or("no record")?.inputs)
     };
     let fault = format!("result store: not used ({why}. {step})");
     let debt = last(&repo.run("check")?, 0, false);
@@ -1432,15 +1433,21 @@ fn runs_again(case: &str, step: &str) -> Fine {
         debt.starts_with("4 passed here, 0 failed, 2 owed: js-test"),
         "{case}: {debt}"
     );
-    verify(&repo, &fault, true)?;
+    let first = verify(&repo, &fault, true)?;
+    fs::write(repo.root.join(".git/info/exclude"), "notes.md\n")?;
+    fs::write(
+        repo.root.join("notes.md"),
+        "Only the key reads this file.\n",
+    )?;
     repo.run("check")?;
-    verify(&repo, &fault, true)?;
+    let second = verify(&repo, &fault, true)?;
+    assert_eq!(first, second, "{case}: the record holds a key");
     let records = repo.records.clone();
     do_the_step(&mut repo, case, &records)?;
     fs::remove_dir_all(&repo.records)?;
     repo.run("check")?;
-    verify(&repo, "miss, stored, key ", true)?;
-    verify(&repo, "result store: hit, key ", false)
+    let key = verify(&repo, "miss, stored, key ", true)?;
+    verify(&repo, &format!("result store: hit, key {key}"), false).map(drop)
 }
 
 fn failing(case: &str, host: &str) -> &'static [&'static str] {

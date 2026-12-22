@@ -491,6 +491,39 @@ mod tests {
     use super::{Entry, Index, Stat, fs};
 
     #[test]
+    fn a_settings_file_that_changes_after_the_walk_gives_no_verdict()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("disk-settings")?;
+        let root = folder.path().canonicalize()?;
+        let part = |file: &str| root.join("part").join(file);
+        fs::create_dir_all(part("node_modules/dep"))?;
+        let files = [
+            "tsconfig.json",
+            "jsconfig.json",
+            "package.json",
+            "base.json",
+            "node_modules/dep/tsconfig.json",
+        ];
+        for file in files {
+            fs::write(part(file), "{}")?;
+        }
+        fs::write(part("tsconfig.json"), r#"{"extends":"./base.json"}"#)?;
+        let (_, entries) =
+            super::Disk::scan(&root, "".as_ref(), None, |_| Ok(())).map_err(|error| error.0)?;
+        let judge = || super::settings::verdicts(&root, "", &entries).err();
+        assert_eq!(judge(), None);
+        for file in files {
+            let before = fs::read_to_string(part(file))?;
+            fs::write(part(file), format!("{before}\n"))?;
+            let why = judge().ok_or(file)?;
+            assert_eq!(why.0, format!("part/{file} changed while reading"));
+            fs::write(part(file), before)?;
+        }
+        assert_eq!(judge(), None);
+        Ok(())
+    }
+
+    #[test]
     fn a_disk_or_tool_refusal_keeps_failures_and_prints_its_repair_on_one_line()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::{jobs, owed};
