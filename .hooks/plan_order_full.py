@@ -37,7 +37,7 @@ class FullJudged(NamedTuple):
     causes: dict[str, str]
     pins: dict[str, OrderedRows]
     hotfixes: dict[str, str]
-    ticked: dict[str, list[bool]]
+    ticked: Ticked
 
 
 def _norm_path(raw: str) -> str:
@@ -222,10 +222,32 @@ def _added(branch: Branch, rows: list[OrderedRow]) -> dict[tuple[str, str], int 
     return {(p, n): first_test_commit(branch, p, leaf, n) for p, leaf, n, _ in rows}
 
 
-def _differs(branch: Branch, files: frozenset[str]) -> bool:
-    """Whether a file differs between the merge-base of the point and the head, the branch's own change: a merge commit lists no files in the history read."""
-    if not files:
-        return False
+class Ticked:
+    """The tick mark of each Regression row by plan, and which files of the ticked rows the branch's own change holds, read at most once in a run."""
+
+    def __init__(self) -> None:
+        self.marks: dict[str, list[bool]] = {}
+        self.files: set[str] = set()
+        self.changed: frozenset[str] | None = None
+
+    def add(self, plan: str, rows: list[OrderedRow], marks: list[bool]) -> None:
+        self.marks[plan] = marks
+        self.files.update(f for row, mark in zip(rows, marks) if mark for f in row[3])
+
+    def marked(self, plan: str, at: int) -> bool:
+        marks = self.marks.get(plan, [])
+        return at < len(marks) and marks[at]
+
+    def differs(self, branch: Branch, files: frozenset[str]) -> bool:
+        """Whether a file differs between the merge-base of the point and the head, the branch's own change: a merge commit lists no files in the history read."""
+        if not files:
+            return False
+        if self.changed is None:
+            self.changed = _differing(branch, frozenset(self.files))
+        return not files.isdisjoint(self.changed)
+
+
+def _differing(branch: Branch, files: frozenset[str]) -> frozenset[str]:
     done = subprocess.run(
         [
             "git",
@@ -242,7 +264,7 @@ def _differs(branch: Branch, files: frozenset[str]) -> bool:
         text=True,
         check=False,
     )
-    return done.returncode == 0 and not files.isdisjoint(done.stdout.split("\0"))
+    return frozenset(done.stdout.split("\0")) if done.returncode == 0 else frozenset()
 
 
 def unfixed_row(
@@ -250,13 +272,14 @@ def unfixed_row(
     plan: str,
     row: OrderedRow,
     added: int | None,
+    ticked: Ticked,
 ) -> list[str]:
     """A ticked Regression row whose test the branch adds names at least one file that a commit of the branch changes (#1611); a problem is judged again on the commits that the shipping base lacks."""
     path, leaf, node, files = row
     if added is None:
         return []
     fixed = any(not files.isdisjoint(c.files) for c in branch.commits)
-    if fixed or _differs(branch, files):
+    if fixed or ticked.differs(branch, files):
         return []
     fresh = branch.unshipped()
     if fresh is not branch and first_test_commit(fresh, path, leaf, node) is None:
@@ -272,17 +295,17 @@ def row_order_problems(
     plan: str,
     rows: list[OrderedRow],
     kind: str,
-    ticked: list[bool] | None = None,
+    ticked: Ticked | None = None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. `ticked` holds one mark for each row."""
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. `ticked` holds one mark for each Regression row."""
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for at, row in enumerate(rows):
         judged = branch
-        if ticked and ticked[at]:
-            problems += unfixed_row(branch, plan, row, added[(row[0], row[2])])
+        if ticked is not None and ticked.marked(plan, at):
+            problems += unfixed_row(branch, plan, row, added[(row[0], row[2])], ticked)
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
         late = problem is not None and added[(row[0], row[2])] is not None
         if late and (fresh := branch.unshipped()) is not branch:
@@ -305,7 +328,7 @@ def full_regression_first(
     branch: Branch,
     fixes: dict[str, OrderedRows],
     causes: dict[str, str],
-    ticked: dict[str, list[bool]],
+    ticked: Ticked,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -318,9 +341,7 @@ def full_regression_first(
                 f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
                 "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
             )
-        found, ready = row_order_problems(
-            branch, plan, rows, "regression", ticked.get(plan)
-        )
+        found, ready = row_order_problems(branch, plan, rows, "regression", ticked)
         problems += found
         candidates += ready
     return problems, candidates
@@ -345,7 +366,7 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
     causes: dict[str, str] = {}
     pin_rows: dict[str, OrderedRows] = {}
     hotfixes: dict[str, str] = {}
-    ticked: dict[str, list[bool]] = {}
+    ticked = Ticked()
     for path in plan_order.plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
@@ -360,8 +381,9 @@ def _full_judged(root: Path, changed: set[str]) -> FullJudged:
         ]
         if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
             causes[name] = cause
-            ticked[name] = []
-            fixes[name] = full_ordered_rows(sections, "Regression:", marks=ticked[name])
+            marks: list[bool] = []
+            fixes[name] = full_ordered_rows(sections, "Regression:", marks=marks)
+            ticked.add(name, fixes[name][0], marks)
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
             and (pinned := pins(sections, root, changed)) is not None
