@@ -533,6 +533,56 @@ fn a_file_in_the_place_of_a_folder_names_the_member_that_changed_the_folder() ->
     Ok(())
 }
 
+#[test]
+fn a_conflict_for_which_git_lists_no_file_names_the_folder_of_its_message() -> Tested {
+    let root = scratch("batch-git-split")?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let text = |place: usize| format!("file {place}\n").repeat(5);
+    let at = |folders: [&str; 4]| -> Files {
+        let own = folders.iter().enumerate();
+        own.map(|(place, folder)| (format!("{folder}/f{place}.ts"), text(place)))
+            .collect()
+    };
+    let old = at(["x"; 4]);
+    let base = commit(&mut commits, &[], &old);
+    let split = commit(&mut commits, &[base], &at(["y", "y", "z", "z"]));
+    let other = commit(&mut commits, &[base], &changed(&old, &[("k.ts", "k\n")]));
+    let adds = commit(
+        &mut commits,
+        &[base],
+        &changed(&old, &[("x/new.ts", "new\n")]),
+    );
+    let ids = commits.ids()?;
+    for (first, last) in [(split, adds), (adds, split)] {
+        let given = [
+            ready("a", &ids[first]),
+            ready("b", &ids[other]),
+            ready("c", &ids[last]),
+        ];
+        let (answer, _) = end_of(&root, &ids[base], &given)?;
+        let wanted = aside("c", &ids[last], &["x"], With::Member("a".into()));
+        assert_eq!(asides(&answer), [wanted], "{answer:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_of_a_linked_checkout_gives_the_answer_of_the_repository() -> Tested {
+    let trio = Trio::new("batch-git-linked", 1)?;
+    let linked = scratch("batch-git-linked-checkout")?;
+    fs::remove_dir(&linked)?;
+    let target = shown(&linked);
+    let add = ["worktree", "add", "-q", "--detach", &target, &trio.ids[0]];
+    git(&trio.root, &add)?;
+    let folder = linked.join("folder");
+    fs::create_dir(&folder)?;
+    let (from_folder, _) = end_of(&folder, &trio.ids[0], &trio.given())?;
+    let (from_root, _) = end_of(&trio.root, &trio.ids[0], &trio.given())?;
+    assert_eq!(asides(&from_root).len(), 1);
+    assert_eq!(from_folder, from_root);
+    Ok(())
+}
+
 fn every_file(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
     let mut found = BTreeMap::new();
     let mut folders = vec![root.to_owned()];
