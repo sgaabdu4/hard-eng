@@ -1507,6 +1507,28 @@ pub(crate) enum NotOpened {
     NotPrepared,
 }
 
+/// Whether a repository is in a place where Git looks for the one of `root`. The words of Git about a
+/// repository that it does not open change with its version, so only its exit status is read. This
+/// question reads no owner and no setting. Git does not look above a file with the name `.git`.
+fn repository_is_there(program: &Path, root: &Path) -> bool {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let resolves = |place: &Path| {
+        let mut command = closed_git(program, &root);
+        command.args(["rev-parse", "--resolve-git-dir"]).arg(place);
+        command.output().is_ok_and(|output| output.status.success())
+    };
+    for folder in root.ancestors() {
+        let own = folder.join(".git");
+        if own.is_file() {
+            return resolves(&own);
+        }
+        if resolves(&own) || resolves(folder) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Git in a bare folder of its own that shares only the objects of a repository. No setting and no
 /// attribute file of the clone, the person or the machine takes part.
 pub(crate) struct ObjectGit {
@@ -1530,11 +1552,10 @@ impl ObjectGit {
         ];
         let output = asked(&program, root, &questions).map_err(|_| NotOpened::NoGit)?;
         if !output.status.success() {
-            let none = output.stderr.starts_with(b"fatal: not a git repository");
-            return Err(if none {
-                NotOpened::NoRepository
-            } else {
+            return Err(if repository_is_there(&program, root) {
                 NotOpened::Refused
+            } else {
+                NotOpened::NoRepository
             });
         }
         // The path of a repository can hold any byte. Git refuses a format that is not its own word.
