@@ -113,6 +113,7 @@ pub enum Unread {
     Unpacked,
     Large,
     Broken,
+    NotText,
 }
 
 impl Unread {
@@ -122,8 +123,9 @@ impl Unread {
             Unread::Doubled => "two entries with one name",
             Unread::Entries => "more than 512 entries",
             Unread::Unpacked => "more than 64 MiB unpacked",
-            Unread::Large => "a record over 8 MiB",
-            Unread::Broken => "a record that does not read to its end",
+            Unread::Large => "an entry over 8 MiB",
+            Unread::Broken => "an entry that does not read to its end",
+            Unread::NotText => "an entry that is not text",
         }
     }
 }
@@ -166,14 +168,9 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         if entry.size() > MAX_RECORD {
             return Err(Unread::Large);
         }
-        let mut text = String::new();
-        (&mut entry)
-            .take(MAX_RECORD + 1)
-            .read_to_string(&mut text)
-            .map_err(|_| Unread::Broken)?;
-        if text.len() as u64 > MAX_RECORD {
-            return Err(Unread::Large);
-        }
+        let mut bytes = Vec::new();
+        entry.read_to_end(&mut bytes).map_err(|_| Unread::Broken)?;
+        let text = String::from_utf8(bytes).map_err(|_| Unread::NotText)?;
         found.records.push((name, text));
     }
     Ok(found)
