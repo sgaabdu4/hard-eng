@@ -176,10 +176,15 @@ def test_a_stop_does_not_ask_a_branch_to_complete_a_plan_that_it_took(
     assert branch_stop(tmp_path, how, monkeypatch) == ("passes", QUICK)
 
 
+PROJECT, HARD_ENG = "REQ", "HE"
+LIVE, OLD_ID, MISSING = (
+    f"{PROJECT}-{name}" for name in ("ONE-01", "OLD-01", "MISSING-99")
+)
+SHIPPED = f"{HARD_ENG}-FIXTURE-ROW"
 RULE = "Each saved record of the project keeps the date of its last change."
 REGISTRY = f"""# Requirements
 
-## REQ-ONE-01
+## {LIVE}
 Status: Active
 Proof: guidance
 
@@ -188,20 +193,20 @@ Proof: guidance
 No check because: a person reads it
 Example: a record with no date
 
-## REQ-OLD-01
-Status: Retired — use REQ-ONE-01
+## {OLD_ID}
+Status: Retired — use {LIVE}
 """
 HE_FILE = ".agents/skills/he/references/requirements.md"
 HE_TEXT = (SOURCE / HE_FILE).read_text()
 HE_RULE = "A pull request holds at most the commits that its host can rebase in one go."
 RULES = {
     "docs/requirements.md": REGISTRY,
-    HE_FILE: f"{HE_TEXT}\n## HE-FIXTURE-ROW\nProof: guidance\n\n{HE_RULE}\n\nNo check because: a fixture\nExample: a long request\n",
-    "AGENTS.md": f"{(SOURCE / 'AGENTS.md').read_text()}\n- Dates: REQ-ONE-01. Commits: HE-FIXTURE-ROW.\n",
+    HE_FILE: f"{HE_TEXT}\n## {SHIPPED}\nProof: guidance\n\n{HE_RULE}\n\nNo check because: a fixture\nExample: a long request\n",
+    "AGENTS.md": f"{(SOURCE / 'AGENTS.md').read_text()}\n- Dates: {LIVE}. Commits: {SHIPPED}.\n",
 }
 LINES = {
-    "unknown ID": "It follows REQ-MISSING-99.",
-    "retired ID": "It follows REQ-OLD-01.",
+    "unknown ID": f"It follows {MISSING}.",
+    "retired ID": f"It follows {OLD_ID}.",
     "copied project sentence": RULE,
     "copied Hard Eng sentence": HE_RULE,
 }
@@ -330,7 +335,7 @@ FOUND = {
     "with the unknown ID": (
         {EPIC: UNKNOWN},
         DONE,
-        f"{EPIC}:4 names unknown REQ-MISSING-99",
+        f"{EPIC}:4 names unknown {MISSING}",
     ),
     "below a Complete parent": (
         {EPIC: DONE},
