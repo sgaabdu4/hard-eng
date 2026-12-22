@@ -565,53 +565,201 @@ fn a_fault_in_a_file_kind_that_only_tests_read_keeps_their_results_out_of_the_st
 
 fn commit_all(repo: &mut ws::Repo) -> Fine {
     ws::git(&repo.root, &["add", "--", "."])?;
-    ws::git(&repo.root, &["commit", "-qm", "settings"])?;
+    ws::git(&repo.root, &["commit", "--allow-empty", "-qm", "settings"])?;
     repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
     Ok(())
 }
 
-type Manifest = (&'static str, &'static str, bool, Option<&'static str>);
+struct Refused {
+    name: &'static str,
+    file: &'static str,
+    is_committed: bool,
+    changed: Option<&'static str>,
+    alias: Option<&'static str>,
+    makes: Makes,
+}
 
-fn run_manifest(&(name, package, is_committed, changed): &Manifest) -> Fine {
-    let mut repo = ws::ready(&format!("settled-manifest-{name}"))?;
-    let file = format!("{package}/package.json").replace("./", "");
-    repo.edit(&file, |text| {
-        text.replacen("\"private\"", "\"type\": \"module\",\n  \"private\"", 1)
-    })?;
-    if is_committed {
-        commit_all(&mut repo)?;
+#[derive(Clone, Copy)]
+enum Makes {
+    Twice,
+    Line,
+    Comment,
+    Folder,
+    LinkToFolder,
+}
+
+impl Makes {
+    fn apply(self, repo: &ws::Repo, file: &str) -> Result<(String, &'static str), Box<dyn Error>> {
+        let path = repo.root.join(file);
+        let add = |text: &str| {
+            repo.edit(file, |before| {
+                before.replacen("\"private\"", &format!("{text}\"private\""), 1)
+            })
+        };
+        match self {
+            Makes::Twice => add("\"private\": true,\n  ")?,
+            Makes::Line => add("\"description\": \"a\u{2028}b\",\n  ")?,
+            Makes::Comment => add("// a note\n  ")?,
+            Makes::Folder => fs::create_dir_all(&path)?,
+            Makes::LinkToFolder => std::os::unix::fs::symlink(".", &path)?,
+        }
+        Ok(match self {
+            Makes::Twice => (
+                format!(
+                    "{file} is not a plain JSON object: the name private stands two times in one object"
+                ),
+                JSON,
+            ),
+            Makes::Line => (
+                format!(
+                    "{file} is not a plain JSON object: it holds the character U+2028 or U+2029"
+                ),
+                JSON,
+            ),
+            Makes::Comment => (
+                format!(
+                    "the package graph cannot name the packages that the tests depend on: {file} cannot be read as strict JSON, or a field in it has the wrong form"
+                ),
+                JSON,
+            ),
+            Makes::Folder | Makes::LinkToFolder => (
+                format!("{file} is a link, or lies behind a link, or is not a regular file"),
+                "Use a regular project file with no links in its path.",
+            ),
+        })
     }
-    if let Some(changed) = changed {
-        repo.append(changed, "\nexport const touched = 1;\n")?;
+}
+
+fn run_refused(row: &Refused) -> Fine {
+    let name = row.name;
+    let mut repo = ws::ready(&format!("settled-refused-{name}"))?;
+    if let Some(alias) = row.alias {
+        repo.edit("packages/app-one/package.json", |text| {
+            text.replace(
+                "\"@fixture/shared\": \"workspace:*\"",
+                &format!("\"alias\": \"{alias}\""),
+            )
+        })?;
     }
-    let why = format!(
-        "Settings refused ({file} is not a plain JSON object: the name type stands two times in one object). {JSON}"
-    );
-    for host in ["check", "verify", "check"] {
-        let said = said(&repo.run(host)?);
+    let mut told = None;
+    if row.is_committed {
+        told = Some(row.makes.apply(&repo, row.file)?);
+    }
+    commit_all(&mut repo)?;
+    match row.changed {
+        Some("removed") => fs::remove_dir_all(repo.root.join("packages/app-two"))?,
+        Some(changed) => repo.append(changed, "\nexport const touched = 1;\n")?,
+        None => {}
+    }
+    let (why, step) = match told {
+        Some(told) => told,
+        None => row.makes.apply(&repo, row.file)?,
+    };
+    for host in ["check", "verify", "check", "alone"] {
+        let command = if host == "alone" {
+            fs::remove_dir_all(&repo.records)?;
+            "verify"
+        } else {
+            host
+        };
+        let said = said(&repo.run(command)?);
         let end = said.lines().last().unwrap_or_default();
         assert!(
             end.starts_with("0 passed here, 0 failed, "),
-            "{name}: {said}"
+            "{name} {host}: {said}"
         );
-        assert!(end.ends_with(&why), "{name}: {said}");
+        assert!(
+            end.ends_with(&format!("Settings refused ({why}). {step}")),
+            "{name} {host}: {said}"
+        );
+        if row.file.ends_with("bunfig.toml") {
+            continue;
+        }
+        let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
+        assert_eq!(
+            fs::read_to_string(tree.join("result-store.txt")).unwrap_or_default(),
+            format!("result store: not used ({why}. {step})"),
+            "{name} {host}"
+        );
     }
-    fs::remove_dir_all(&repo.records)?;
-    let alone = said(&repo.run("verify")?);
-    assert!(alone.contains(&why), "{name}: {alone}");
+    let stored = fs::read_dir(repo.xdg.join("hard-eng/store")).map_or(0, Iterator::count);
+    assert!(
+        stored == 0 || row.file.ends_with("bunfig.toml"),
+        "{name}: a result is stored"
+    );
     Ok(())
 }
 
 #[test]
-fn a_fault_in_the_manifest_of_a_picked_package_or_its_dependency_refuses_every_job() -> Fine {
-    let rows: [Manifest; 5] = [
-        ("own", APP, false, Some(INVOICE)),
-        ("alone", APP, false, None),
-        ("dependent", APP, true, Some(MONEY)),
-        ("dependency", "packages/shared", true, Some(INVOICE)),
-        ("root", ".", true, Some(INVOICE)),
+fn a_fault_that_the_type_job_or_the_graph_meets_refuses_every_job_and_stores_nothing() -> Fine {
+    let shared = "packages/shared/package.json";
+    let own = "packages/app-one/package.json";
+    let row = |name, file, makes, changed| Refused {
+        name,
+        file,
+        is_committed: true,
+        changed,
+        alias: None,
+        makes,
+    };
+    let alias = |name, makes, alias| Refused {
+        alias: Some(alias),
+        ..row(name, shared, makes, Some(INVOICE))
+    };
+    let rows = [
+        Refused {
+            is_committed: false,
+            ..row("own", own, Makes::Twice, Some(INVOICE))
+        },
+        Refused {
+            is_committed: false,
+            ..row("alone", own, Makes::Twice, None)
+        },
+        row("dependent", own, Makes::Twice, Some(MONEY)),
+        row("dependency", shared, Makes::Twice, Some(INVOICE)),
+        row("root", "package.json", Makes::Twice, Some(INVOICE)),
+        row(
+            "root-removed",
+            "package.json",
+            Makes::Twice,
+            Some("removed"),
+        ),
+        row(
+            "root-removed-line",
+            "package.json",
+            Makes::Line,
+            Some("removed"),
+        ),
+        alias("alias", Makes::Twice, "../shared"),
+        alias("alias-line", Makes::Line, "../shared"),
+        alias("alias-dot", Makes::Twice, "./../shared"),
+        alias("alias-dot-line", Makes::Line, "./../shared"),
+        row(
+            "comment",
+            "packages/app-two/package.json",
+            Makes::Comment,
+            Some(INVOICE),
+        ),
+        row(
+            "nested-folder",
+            "packages/app-one/src/package.json",
+            Makes::Folder,
+            Some(INVOICE),
+        ),
+        row(
+            "above-link",
+            "packages/package.json",
+            Makes::LinkToFolder,
+            Some(INVOICE),
+        ),
+        row(
+            "bunfig-folder",
+            "packages/app-one/src/bunfig.toml",
+            Makes::Folder,
+            Some(INVOICE),
+        ),
     ];
-    in_groups(&rows, |row| (row.0, run_manifest(row)))
+    in_groups(&rows, |row| (row.name, run_refused(row)))
 }
 
 #[test]

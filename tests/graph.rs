@@ -505,6 +505,9 @@ fn a_dependency_with_a_path_links_to_the_package_at_that_path_whatever_its_name(
             "local-lib",
             "workspace:../shared",
         ),
+        ("path-bare", "dependencies", "local-lib", "../shared"),
+        ("path-dot", "devDependencies", "local-lib", "./../shared"),
+        ("path-space", "dependencies", "local-lib", " ../shared"),
         (
             "path-optional",
             "optionalDependencies",
@@ -541,6 +544,14 @@ fn a_path_that_leaves_the_workspace_or_names_no_package_widens_the_pick_with_the
         ("path-outside", "file:../../../elsewhere"),
         ("path-not-a-package", "link:../nothing"),
         ("path-archive", "file:./vendor.tgz"),
+        ("path-bare-outside", "../../../elsewhere"),
+        ("path-bare-nothing", "./nothing"),
+        ("path-bare-archive", "./vendor.tgz"),
+        ("path-backslash", "..\\shared"),
+        ("path-root", "/packages/shared"),
+        ("path-home", "~/shared"),
+        ("path-workspace-root", "workspace:/packages/shared"),
+        ("path-workspace-home", "workspace:~/shared"),
     ] {
         let (base, head) = states(case, &fixture, &fixture)?;
         rewrite_loner(&base, &head, "dependencies", "far", spec);
