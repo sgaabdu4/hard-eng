@@ -390,14 +390,13 @@ struct Earlier<'a> {
 }
 
 impl Earlier<'_> {
-    /// All of them stood there with no conflict in the path, or the conflict was there without them.
+    /// All of them stood there with no conflict in the path itself, or a conflict that touches the
+    /// path was there without them.
     fn speaks_against(&self, found: &[&Source], path: &str) -> bool {
-        let mut stood = found.iter().map(|one| one.stood_in(&self.changes));
-        if self.conflict.iter().any(|one| one == path) {
-            !stood.any(|here| here)
-        } else {
-            stood.all(|here| here)
-        }
+        let stood = |one: &&Source| one.stood_in(&self.changes);
+        let quiet = !self.conflict.iter().any(|one| one == path);
+        let loud = self.conflict.iter().any(|one| touch(one, path));
+        quiet && found.iter().all(stood) || loud && !found.iter().any(stood)
     }
 }
 
