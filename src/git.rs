@@ -97,13 +97,8 @@ struct Repository {
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
 
-fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
-    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    if let Ok(known) = ACCEPTED.lock()
-        && let Some(top) = known.get(&canonical)
-    {
-        return Ok(top.clone());
-    }
+/// Git's own answer about the repository of `root`, with the settings that decide if Git trusts it.
+fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitError> {
     let mut command = Command::new(program);
     command
         .current_dir(root)
@@ -117,19 +112,33 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
             "-c",
             "core.fsmonitor=false",
         ])
-        .args([
-            "rev-parse",
-            "--show-toplevel",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ]);
-    refuse_command_scope()?;
+        .arg("rev-parse")
+        .args(questions);
     for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
-    let output = command.output().map_err(cannot_start)?;
+    command.output().map_err(cannot_start)
+}
+
+fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
+    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    if let Ok(known) = ACCEPTED.lock()
+        && let Some(top) = known.get(&canonical)
+    {
+        return Ok(top.clone());
+    }
+    refuse_command_scope()?;
+    let output = asked(
+        program,
+        root,
+        &[
+            "--show-toplevel",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )?;
     if !output.status.success() {
         let reason = escaped(&output.stderr);
         let advice = if reason.contains("dubious ownership") {
@@ -191,6 +200,15 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
     }
 }
 
+fn finished(mut command: Command, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let output = command.args(args).output().map_err(cannot_start)?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(git_failed(args, &output))
+    }
+}
+
 fn git_failed(args: &[&str], output: &Output) -> GitError {
     let reason = escaped(&output.stderr);
     GitError(format!(
@@ -200,13 +218,11 @@ fn git_failed(args: &[&str], output: &Output) -> GitError {
     ))
 }
 
-/// Git in the repository of `root`, with no setting from outside it.
-fn git_command(root: &Path) -> Result<Command, GitError> {
-    let program = trusted_git(root)?;
-    let top = accepted(&program, root)?.top;
-    let mut command = Command::new(&program);
+/// Git in `folder`, with no setting from outside its repository.
+fn closed_git(program: &Path, folder: &Path) -> Command {
+    let mut command = Command::new(program);
     command
-        .current_dir(root)
+        .current_dir(folder)
         .env_clear()
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
@@ -224,6 +240,14 @@ fn git_command(root: &Path) -> Result<Command, GitError> {
             "core.fsmonitor=false",
         ])
         .args(["-c", "core.hooksPath=/dev/null"]);
+    command
+}
+
+/// Git in the repository of `root`, with no setting from outside it.
+fn git_command(root: &Path) -> Result<Command, GitError> {
+    let program = trusted_git(root)?;
+    let top = accepted(&program, root)?.top;
+    let mut command = closed_git(&program, root);
     let mut setting = std::ffi::OsString::from("safe.directory=");
     setting.push(&top);
     command.arg("-c").arg(setting);
@@ -308,11 +332,14 @@ fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
 }
 
 pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
-    let spec = format!("{rev}^{{commit}}");
-    let out = git(
-        root,
+    peeled(git_command(root)?, rev, "commit")
+}
+
+fn peeled(command: Command, rev: &str, kind: &str) -> Result<String, GitError> {
+    let spec = format!("{rev}^{{{kind}}}");
+    let out = finished(
+        command,
         &["rev-parse", "--verify", "--end-of-options", &spec],
-        None,
     )?;
     Ok(utf8(&out)?.trim().to_owned())
 }
@@ -1271,13 +1298,7 @@ impl Drop for IndexCopy {
 }
 
 pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
-    let spec = format!("{rev}^{{tree}}");
-    let out = git(
-        root,
-        &["rev-parse", "--verify", "--end-of-options", &spec],
-        None,
-    )?;
-    Ok(utf8(&out)?.trim().to_owned())
+    peeled(git_command(root)?, rev, "tree")
 }
 
 pub fn prefix(root: &Path) -> Result<String, GitError> {
@@ -1322,22 +1343,30 @@ pub fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, MergeBaseErro
     if !forms::is_object_id(a) || !forms::is_object_id(b) {
         return Err(MergeBaseError::BadCommit);
     }
+    let command = git_command(root).map_err(MergeBaseError::Git)?;
+    let found = merge_bases(command, a, b).map_err(MergeBaseError::Git)?;
+    match found.as_slice() {
+        [] => Err(MergeBaseError::None),
+        [one] => Ok(one.clone()),
+        _ => Err(MergeBaseError::Several),
+    }
+}
+
+/// An empty list: the two commits share no commit.
+fn merge_bases(mut command: Command, a: &str, b: &str) -> Result<Vec<String>, GitError> {
     let args = ["merge-base", "--all", a, b];
-    let output = git_output(root, &args, None).map_err(MergeBaseError::Git)?;
+    let output = command.args(args).output().map_err(cannot_start)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
-        return Err(MergeBaseError::None);
+        return Ok(vec![]);
     }
     if !output.status.success() {
-        return Err(MergeBaseError::Git(git_failed(&args, &output)));
+        return Err(git_failed(&args, &output));
     }
-    let mut found = utf8(&output.stdout).map_err(MergeBaseError::Git)?.lines();
-    match (found.next(), found.next()) {
-        (Some(one), None) => Ok(one.to_owned()),
-        (Some(_), Some(_)) => Err(MergeBaseError::Several),
-        (None, _) => Err(MergeBaseError::Git(GitError(
-            "git merge-base printed no commit".into(),
-        ))),
+    let found: Vec<String> = utf8(&output.stdout)?.lines().map(str::to_owned).collect();
+    if found.is_empty() {
+        return Err(GitError("git merge-base printed no commit".into()));
     }
+    Ok(found)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1395,8 +1424,11 @@ pub(crate) fn added_between_matching(
 }
 
 pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
-    let entries = entries_between(root, from, to)?;
-    Ok(entries.into_iter().map(|(entry, _)| entry.path).collect())
+    Ok(paths_of(entries_between(root, from, to)?))
+}
+
+fn paths_of(entries: Vec<(Entry, String)>) -> Vec<String> {
+    entries.into_iter().map(|(entry, _)| entry.path).collect()
 }
 
 fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
@@ -1405,8 +1437,16 @@ fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, Stri
             "a commit is named by 40 or 64 lower-case hex digits".into(),
         ));
     }
-    let out = git(
-        root,
+    changed_entries(git_command(root)?, from, to)
+}
+
+fn changed_entries(
+    command: Command,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(Entry, String)>, GitError> {
+    let out = finished(
+        command,
         &[
             "diff",
             "--raw",
@@ -1419,7 +1459,6 @@ fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, Stri
             to,
             "--",
         ],
-        None,
     )?;
     let words = out.split(|byte| *byte == 0).filter(|word| !word.is_empty());
     let words = words.enumerate().map(|(place, word)| {
@@ -1459,21 +1498,50 @@ pub(crate) enum TreeJoin {
     Conflict(Vec<String>),
 }
 
-/// Joins trees in a bare folder of its own that shares only the objects, so no setting, no merge
-/// driver and no attribute file of the clone takes part.
-pub(crate) struct TreeJoiner {
-    root: PathBuf,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotOpened {
+    NoRepository,
+    Refused,
+    NoFolder,
+}
+
+/// Git in a bare folder of its own that shares only the objects of a repository. No setting and no
+/// attribute file of the clone, the person or the machine takes part.
+pub(crate) struct ObjectGit {
+    program: PathBuf,
     objects: PathBuf,
     folder: crate::work::TempFolder,
 }
 
-impl TreeJoiner {
-    /// The trees that it joins have ids of the same length as `id`.
-    pub(crate) fn new(root: &Path, id: &str) -> Result<TreeJoiner, GitError> {
-        let objects = common_dir(root)?.join("objects");
+impl ObjectGit {
+    /// Only this step starts Git in the clone, to find the objects and the length of their ids.
+    pub(crate) fn open(root: &Path) -> Result<ObjectGit, NotOpened> {
+        if !root.is_dir() {
+            return Err(NotOpened::NoRepository);
+        }
+        let refused = |_: GitError| NotOpened::Refused;
+        let program = trusted_git(root).map_err(refused)?;
+        let questions = [
+            "--show-object-format",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ];
+        let output = asked(&program, root, &questions).map_err(refused)?;
+        if !output.status.success() {
+            let none = output.stderr.starts_with(b"fatal: not a git repository");
+            return Err(if none {
+                NotOpened::NoRepository
+            } else {
+                NotOpened::Refused
+            });
+        }
+        let text = utf8(&output.stdout).map_err(refused)?;
+        let (format, common) = text
+            .strip_suffix('\n')
+            .and_then(|text| text.split_once('\n'))
+            .ok_or(NotOpened::Refused)?;
         let folder =
-            crate::work::TempFolder::create("hard-eng-join").map_err(|error| GitError(error.0))?;
-        let format = if id.len() == 64 { "sha256" } else { "sha1" };
+            crate::work::TempFolder::create("hard-eng-objects").map_err(|_| NotOpened::NoFolder)?;
         let args = [
             "init",
             "-q",
@@ -1482,19 +1550,37 @@ impl TreeJoiner {
             "--object-format",
             format,
         ];
-        let made = git_command(root)?
-            .args(args)
-            .arg(folder.path())
-            .output()
-            .map_err(cannot_start)?;
-        if !made.status.success() {
-            return Err(git_failed(&args, &made));
-        }
-        Ok(TreeJoiner {
-            root: root.to_owned(),
-            objects,
+        finished(closed_git(&program, folder.path()), &args).map_err(|_| NotOpened::NoFolder)?;
+        Ok(ObjectGit {
+            program,
+            objects: Path::new(common).join("objects"),
             folder,
         })
+    }
+
+    fn command(&self) -> Command {
+        let mut command = closed_git(&self.program, self.folder.path());
+        command
+            .env("GIT_DIR", self.folder.path())
+            .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .env("GIT_ATTR_NOSYSTEM", "1");
+        command
+    }
+
+    pub(crate) fn has_commit(&self, id: &str) -> bool {
+        peeled(self.command(), id, "commit").is_ok_and(|found| found == id)
+    }
+
+    pub(crate) fn tree_of(&self, commit: &str) -> Result<String, GitError> {
+        peeled(self.command(), commit, "tree")
+    }
+
+    pub(crate) fn merge_bases(&self, a: &str, b: &str) -> Result<Vec<String>, GitError> {
+        merge_bases(self.command(), a, b)
+    }
+
+    pub(crate) fn paths_between(&self, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+        Ok(paths_of(changed_entries(self.command(), from, to)?))
     }
 
     /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
@@ -1510,11 +1596,8 @@ impl TreeJoiner {
             onto,
             head,
         ];
-        let output = git_command(&self.root)?
-            .env("GIT_DIR", self.folder.path())
-            .env("GIT_OBJECT_DIRECTORY", &self.objects)
-            .env("GIT_ATTR_NOSYSTEM", "1")
-            .args(["-c", "core.attributesFile=/dev/null"])
+        let output = self
+            .command()
             .arg(format!("--attr-source={onto}"))
             .args(args)
             .output()
@@ -1525,33 +1608,21 @@ impl TreeJoiner {
         let (true, Some(tree)) = (conflict || output.status.success(), tree) else {
             return Err(git_failed(&args, &output));
         };
-        if !conflict {
-            return Ok(TreeJoin::Tree(tree.to_owned()));
+        if conflict {
+            Ok(TreeJoin::Conflict(conflict_paths(words, [onto, head])?))
+        } else {
+            Ok(TreeJoin::Tree(tree.to_owned()))
         }
-        // Git names a file in the place of a folder `<path>~<tree>`.
-        let labels = [onto, head].map(|tree| format!("~{tree}"));
-        let own_name = |word: &[u8]| {
-            let path = plain_path(word);
-            let own = labels.iter().find_map(|label| path.strip_suffix(label));
-            own.map(str::to_owned).unwrap_or(path)
-        };
-        let mut paths: BTreeSet<String> = words
-            .by_ref()
-            .take_while(|word| !word.is_empty())
-            .map(own_name)
-            .collect();
-        if paths.is_empty() {
-            paths.extend(conflict_message_paths(words)?);
-        }
-        Ok(TreeJoin::Conflict(paths.into_iter().collect()))
     }
 }
 
-/// Each message of a join is a count, that many paths, a kind and a text.
-fn conflict_message_paths<'a>(
+/// The paths that Git lists before the empty word, and those that a conflict message names. Each
+/// message is a count, that many paths, a kind and a text.
+fn conflict_paths<'a>(
     mut words: impl Iterator<Item = &'a [u8]>,
+    trees: [&str; 2],
 ) -> Result<Vec<String>, GitError> {
-    let mut found = vec![];
+    let mut found: Vec<&[u8]> = words.by_ref().take_while(|word| !word.is_empty()).collect();
     while let Some(count) = words.next().filter(|word| !word.is_empty()) {
         let count: usize = utf8(count)?
             .parse()
@@ -1559,11 +1630,20 @@ fn conflict_message_paths<'a>(
         let paths: Vec<&[u8]> = words.by_ref().take(count).collect();
         let kind = words.next().unwrap_or_default();
         if kind.starts_with(b"CONFLICT") {
-            found.extend(paths.into_iter().map(plain_path));
+            found.extend(paths);
         }
         words.next();
     }
-    Ok(found)
+    // Git names a file in the place of a folder `<path>~<tree>`.
+    let labels = trees.map(|tree| format!("~{tree}"));
+    let own_name = |word: &[u8]| {
+        let own = labels
+            .iter()
+            .find_map(|label| word.strip_suffix(label.as_bytes()));
+        plain_path(own.unwrap_or(word))
+    };
+    let paths: BTreeSet<String> = found.into_iter().map(own_name).collect();
+    Ok(paths.into_iter().collect())
 }
 
 pub struct DetachedCheckout {

@@ -770,14 +770,15 @@ fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Teste
     let (two_folders, one_folder) = (at(["w", "w", "x", "x"]), at(["y"; 4]));
     let (whole, split) = (at(["x"; 4]), at(["y", "y", "z", "z"]));
     for (place, (old, a, b, c, paths, with)) in [
-        // `a` deletes the file, `b` adds a file at its new name, `c` renames it.
+        // `a` deletes the file, `b` adds a file at its new name, `c` renames it. Git names the new
+        // name also with `a` alone, so `b` is not proved.
         (
             &there,
             gone.clone(),
             plus(&there, "new.ts"),
             moved.clone(),
             vec!["new.ts", "old.ts"],
-            With::Each(each.clone()),
+            one_of(&["a", "b"], false)?,
         ),
         // `a` renames the file, `c` deletes it.
         (
