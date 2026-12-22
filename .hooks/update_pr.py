@@ -774,6 +774,7 @@ def wait_for_running_update(root: Path) -> None:
 
 def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
     """Push the update branch from a checkout of its tip, so the update's own pre-push code judges it: this checkout when it is at the tip, else a new worktree with this checkout's local files and hooks folder, which runs this checkout's hooks folder when only this checkout finds a pre-push hook; say as `pushed_from` does, and name the hook of a refused push that runs another release."""
+    from hook_launchers import hook_identity
     from update_notices import other_code_note
 
     if git_lines(root, "rev-parse", "HEAD") == git_lines(root, "rev-parse", UPDATE_REF):
@@ -789,7 +790,8 @@ def push_lines(root: Path, expected: str) -> tuple[bool, bool, str]:
         caller = [] if own or not mine else ["-c", f"core.hooksPath={mine.parent}"]
         passed, stopped = pushed_from(tree, expected, environment, caller)
         # A hook in the temporary tree is the pushed one and is gone after the push.
-        ran = mine if own in {None, mine} else None
+        same = own and mine and hook_identity(own) == hook_identity(mine)
+        ran = mine if same or own is None else None
         return passed, stopped, "" if passed else other_code_note(root, ran)
 
 
