@@ -2,11 +2,17 @@
 
 from collections import Counter
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 from conftest import commit, git, init
-from test_independent_failures import NO_FILE, _faults, _git_starts, _rows_and_test
+from test_independent_failures import (
+    GATES,
+    NO_FILE,
+    _ci_request,
+    _faults,
+    _git_starts,
+    _rows_and_test,
+)
 from test_plan_order import FIX, PLAN, TEST, fix_plan
 from test_swift import write
 
@@ -122,26 +128,36 @@ def test_two_merge_bases_give_no_refusal_that_the_merge_base_form_lacks(
         assert set(_faults(root, point)) <= merge_base
 
 
-def _rows_case(
-    root: Path, monkeypatch: pytest.MonkeyPatch, rows: int, tests: int, state: str
-) -> str:
-    init(root)
-    write(root, {"README.md": "x\n"})
-    start = commit(root, "base")
-    git(root, "branch", "-M", "work")
+def _rows(rows: int, tests: int, faulted: bool, tag: str) -> tuple[str, dict[str, str]]:
     cases = "ab"[:tests]
     lines = [
-        f"- [x] Regression: row {r} skips tax; "
-        + ("`total`" if state == "faulted" else f"`src/f{r}.py`")
+        f"- [x] Regression: row {tag}{r} skips tax; "
+        + ("`total`" if faulted else f"`src/f{r}.py`")
         + " → "
-        + " ".join(f"`tests/test_r{r}.py::test_{c}`" for c in cases)
+        + " ".join(f"`tests/test_{tag}{r}.py::test_{c}`" for c in cases)
         for r in range(rows)
     ]
-    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
-    write(root, {PLAN: fix_plan("\n".join(lines))})
-    commit(root, "plan")
     body = "".join(f"def test_{c}():\n    assert True\n" for c in cases)
-    write(root, {f"tests/test_r{r}.py": body for r in range(rows)})
+    return "\n".join(lines), {f"tests/test_{tag}{r}.py": body for r in range(rows)}
+
+
+def _rows_case(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rows: int,
+    tests: int,
+    state: str,
+    first: dict[str, str] | None = None,
+) -> str:
+    init(root)
+    write(root, {"README.md": "x\n", **(first or {})})
+    start = commit(root, "base")
+    git(root, "branch", "-M", "work")
+    lines, files = _rows(rows, tests, state == "faulted", "r")
+    monkeypatch.delenv("HARD_ENG_PUSH_REF", raising=False)
+    write(root, {PLAN: fix_plan(lines)})
+    commit(root, "plan")
+    write(root, files)
     commit(root, "failing tests")
     fixes = {f"src/f{r}.py": "x = 1\n" for r in range(rows)}
     if state == "normal":
@@ -163,19 +179,15 @@ S_CELLS = [
     for rows in (1, 2, 3)
     for tests in (1, 2)
     for state in ("faulted", "merge", "normal")
-    for path in ("local", "push", "ci")
+    for path in ("local", "push")
 ]
 
 
 def _starts(
     root: Path, monkeypatch: pytest.MonkeyPatch, cell: str
 ) -> tuple[list[str], int]:
-    import ship_record
-
     rows, tests, state, path = cell.split("-")
     start = _rows_case(root, monkeypatch, int(rows), int(tests), state)
-    scope = ("main", start) if path == "ci" else None
-    monkeypatch.setattr(ship_record, "shipped_scope", Mock(return_value=scope))
     if path == "push":
         monkeypatch.setenv("HARD_ENG_PUSH_REF", "refs/heads/work")
     return _git_starts(root, start)
@@ -184,68 +196,45 @@ def _starts(
 BASE_STARTS = {
     "1-1-faulted-local": 8,
     "1-1-faulted-push": 4,
-    "1-1-faulted-ci": 8,
     "1-1-merge-local": 8,
     "1-1-merge-push": 4,
-    "1-1-merge-ci": 8,
     "1-1-normal-local": 8,
     "1-1-normal-push": 4,
-    "1-1-normal-ci": 8,
     "1-2-faulted-local": 12,
     "1-2-faulted-push": 4,
-    "1-2-faulted-ci": 12,
     "1-2-merge-local": 12,
     "1-2-merge-push": 4,
-    "1-2-merge-ci": 12,
     "1-2-normal-local": 12,
     "1-2-normal-push": 4,
-    "1-2-normal-ci": 12,
     "2-1-faulted-local": 12,
     "2-1-faulted-push": 4,
-    "2-1-faulted-ci": 12,
     "2-1-merge-local": 12,
     "2-1-merge-push": 4,
-    "2-1-merge-ci": 12,
     "2-1-normal-local": 12,
     "2-1-normal-push": 4,
-    "2-1-normal-ci": 12,
     "2-2-faulted-local": 20,
     "2-2-faulted-push": 4,
-    "2-2-faulted-ci": 20,
     "2-2-merge-local": 20,
     "2-2-merge-push": 4,
-    "2-2-merge-ci": 20,
     "2-2-normal-local": 20,
     "2-2-normal-push": 4,
-    "2-2-normal-ci": 20,
     "3-1-faulted-local": 16,
     "3-1-faulted-push": 4,
-    "3-1-faulted-ci": 16,
     "3-1-merge-local": 16,
     "3-1-merge-push": 4,
-    "3-1-merge-ci": 16,
     "3-1-normal-local": 16,
     "3-1-normal-push": 4,
-    "3-1-normal-ci": 16,
     "3-2-faulted-local": 28,
     "3-2-faulted-push": 4,
-    "3-2-faulted-ci": 28,
     "3-2-merge-local": 28,
     "3-2-merge-push": 4,
-    "3-2-merge-ci": 28,
     "3-2-normal-local": 28,
     "3-2-normal-push": 4,
-    "3-2-normal-ci": 28,
-}
-FAULTED_IN_SHIPPED_SCOPE = {
-    f"{rows}-{tests}-faulted-ci" for rows in (1, 2, 3) for tests in (1, 2)
 }
 
 
 def _allowed(cell: str) -> int:
     _, _, state, path = cell.split("-")
-    if cell in FAULTED_IN_SHIPPED_SCOPE:
-        return 2
     return 0 if path == "push" or state == "normal" else 1
 
 
@@ -257,10 +246,100 @@ def test_the_row_rule_adds_at_most_one_git_start_in_a_run(
         with monkeypatch.context() as patched:
             _, starts = _starts(tmp_path / cell, patched, cell)
         added[cell] = starts - BASE_STARTS[cell]
-    wrong = {
-        cell: extra
-        for cell, extra in added.items()
-        if extra > _allowed(cell) or (cell in FAULTED_IN_SHIPPED_SCOPE and extra != 2)
-    }
+    wrong = {cell: extra for cell, extra in added.items() if extra > _allowed(cell)}
     assert wrong == {}
-    assert sorted(Counter(added.values()).items()) == [(0, 30), (1, 18), (2, 6)]
+    assert sorted(Counter(added.values()).items()) == [(0, 24), (1, 12)]
+
+
+CI_CELLS = [
+    *(
+        f"task-{rows}-{tests}-{state}"
+        for rows in (1, 2, 3)
+        for tests in (1, 2)
+        for state in ("faulted", "merge", "normal")
+    ),
+    *(
+        f"release-{rows}-{tests}-{state}"
+        for rows, tests in ((1, 1), (3, 2))
+        for state in ("passing", "faulted")
+    ),
+    "own_base-1-1-faulted",
+    "no_gates-1-1-faulted",
+]
+
+
+def _ci_case(root: Path, monkeypatch: pytest.MonkeyPatch, cell: str) -> str:
+    kind, rows, tests, state = cell.split("-")
+    first = {} if kind == "no_gates" else {"hard-eng.gates.json": GATES}
+    shipped = "faulted" if kind == "release" else state
+    start = _rows_case(root, monkeypatch, int(rows), int(tests), shipped, first)
+    for name in ("main", "develop"):
+        git(root, "update-ref", f"refs/remotes/origin/{name}", start)
+    if kind == "own_base":
+        write(root, {"hard-eng.gates.json": GATES.replace("develop", "other")})
+        commit(root, "the branch names its own shipping base")
+    if kind == "release":
+        git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        lines, files = _rows(int(rows), int(tests), True, "u")
+        if state == "passing":
+            _, files = _rows(int(rows), int(tests), True, "r")
+            files = {
+                name: f"{body}def test_z():\n    pass\n" for name, body in files.items()
+            }
+        else:
+            write(root, {"features/other/PLAN.md": fix_plan(lines)})
+            commit(root, "an unshipped plan")
+        write(root, files)
+        commit(root, "unshipped tests")
+    _ci_request(root, monkeypatch, "main" if kind == "release" else "develop")
+    return start
+
+
+CI_BASE_STARTS = {
+    "task-1-1-faulted": 8,
+    "task-1-1-merge": 8,
+    "task-1-1-normal": 8,
+    "task-1-2-faulted": 12,
+    "task-1-2-merge": 12,
+    "task-1-2-normal": 12,
+    "task-2-1-faulted": 12,
+    "task-2-1-merge": 12,
+    "task-2-1-normal": 12,
+    "task-2-2-faulted": 20,
+    "task-2-2-merge": 20,
+    "task-2-2-normal": 20,
+    "task-3-1-faulted": 16,
+    "task-3-1-merge": 16,
+    "task-3-1-normal": 16,
+    "task-3-2-faulted": 28,
+    "task-3-2-merge": 28,
+    "task-3-2-normal": 28,
+    "release-1-1-passing": 8,
+    "release-1-1-faulted": 12,
+    "release-3-2-passing": 28,
+    "release-3-2-faulted": 52,
+    "own_base-1-1-faulted": 8,
+    "no_gates-1-1-faulted": 8,
+}
+
+
+def _ci_wanted(cell: str) -> tuple[int, int, bool]:
+    kind, rows, tests, state = cell.split("-")
+    if kind != "task" or state == "normal":
+        return 0, 0, True
+    return 1, (int(rows) * int(tests) if state == "faulted" else 0), True
+
+
+def test_ci_judges_rows_only_in_a_task_request_at_one_git_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from project_files import keeping
+
+    found: dict[str, tuple[int, int, bool]] = {}
+    for cell in CI_CELLS:
+        with monkeypatch.context() as patched, keeping("references"):
+            start = _ci_case(tmp_path / cell, patched, cell)
+            faults, starts = _git_starts(tmp_path / cell, start)
+        rows = all("the ticked Regression row of" in fault for fault in faults)
+        found[cell] = (starts - CI_BASE_STARTS[cell], len(faults), rows)
+    assert found == {cell: _ci_wanted(cell) for cell in CI_CELLS}
