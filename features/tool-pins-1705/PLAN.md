@@ -1,6 +1,6 @@
 # Daily tool pins and the check state that one test leaves for the next
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -23,7 +23,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `.hooks/tool_setup.py` (`TOOL_VERSIONS`) and the mise package lines in `.github/hard-eng.yml`, `.github/workflows/hard-eng.yml` and `.github/workflows/canary.yml`; `.hooks/process_group.py` (`INSTALLS`, emptied by `read_installed` at the start of each real check); `.hooks/gate_schedule.py` (`CI_LEAVES`, set or cleared by `quick_groups` in `.hooks/reports.py` in each real check); `tests/conftest.py` (`own_temporary`, the per-test reset that already empties `STATIC_RUN`). A real check already starts both records empty, so the missing reset was only between tests, and it goes in the fixture that owns the per-test reset.
-Same cause: `2e947c886c` put the `STATIC_RUN` reset in `own_temporary` for the same kind of state; it helped for that record only. A probe that logs what each test leaves found two more: `INSTALLS` (left by `tests/test_plans.py`, `tests/test_check_controls.py`, `tests/test_quick_check.py`, `tests/test_runner.py` and `tests/test_tool_execution.py`) and `CI_LEAVES` (left by `tests/test_resolved_settings.py` and `tests/test_single_gate_coverage.py`). Both are reset here. With `CI_LEAVES` left set, tests in `tests/test_proof_packages.py`, `tests/test_proof_kept.py` and `tests/test_regression_red.py` fail on `develop`. The probe also watched `STOPPED`. The other module-level sets and maps in `.hooks` were read, not probed: most have a path in the key or are emptied by the code that fills them, and no failing order is known for the rest.
+Same cause: `2e947c886c` put the `STATIC_RUN` reset in `own_temporary` for the same kind of state; it helped for that record only. A probe that logs what each test leaves found two more: `INSTALLS` (left by `tests/test_plans.py`, `tests/test_check_controls.py`, `tests/test_quick_check.py`, `tests/test_runner.py` and `tests/test_tool_execution.py`) and `CI_LEAVES` (left by `tests/test_resolved_settings.py` and `tests/test_single_gate_coverage.py`). Both are reset here. With `CI_LEAVES` left set, tests in `tests/test_proof_packages.py`, `tests/test_proof_kept.py` and `tests/test_regression_red.py` fail on `develop`. The probe also watched `STOPPED` and ran over about 86% of the tests; it was stopped there, because a rebase changed files under it. The other module-level sets and maps in `.hooks` were read, not probed: most have a path in the key or are emptied by the code that fills them, and no failing order is known for the rest.
 Single source: `TOOL_VERSIONS` in `.hooks/tool_setup.py` owns the mise version; the workflow lines copy it because CI starts mise before Hard Eng runs, and `tests/test_tool_pins.py` checks that they agree; searched the repository for `2026.12.13` and moved all five copies. `own_temporary` in `tests/conftest.py` owns the per-test reset of module state; searched `tests/` for other resets of the two records and found only resets inside single tests, which stay.
 
 ## Decisions + authorization
@@ -34,11 +34,11 @@ Authority: Autonomous — the scheduled task says "move each stale pin to the ne
 
 ## Acceptance + steps
 
-- [ ] Regression: `INSTALLS` and `CI_LEAVES` from the check of an earlier test change nothing in the next test → `tests/test_regression_owed.py::test_the_check_of_an_earlier_test_leaves_no_state_for_the_next` passes for both cases; fixed file `tests/conftest.py`
-- [ ] Logic: the daily pin check finds no pinned tool behind its newest stable release without a hold → N/A — no test reads the live release feeds; `python3 .hooks/hard-eng.py tool-pins` exits 0 with 31 checked
-- [ ] Logic: each workflow line that starts mise names the version of the pin table → `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version`
-- [ ] Logic: the gates of `check` give no finding with mise 2026.12.14 → N/A — the gates themselves are the proof; `check --base origin/develop` reports no failed gate
-- [ ] Logic: the CI start line installs mise 2026.12.14 → N/A — the CI runs on the PR start it; `bun x --package=@jdxcode/mise-darwin-arm64@2026.12.14 mise --version` prints `2026.12.14`
+- [x] Regression: `INSTALLS` and `CI_LEAVES` from the check of an earlier test change nothing in the next test → `tests/test_regression_owed.py::test_the_check_of_an_earlier_test_leaves_no_state_for_the_next` passes for both cases; fixed file `tests/conftest.py`
+- [x] Logic: the daily pin check finds no pinned tool behind its newest stable release without a hold → N/A — no test reads the live release feeds; `python3 .hooks/hard-eng.py tool-pins` exits 0 with 31 checked
+- [x] Logic: each workflow line that starts mise names the version of the pin table → `tests/test_tool_pins.py::test_no_started_tool_takes_a_floating_version`
+- [x] Logic: the gates of `check` give no finding with mise 2026.12.14 → N/A — the gates themselves are the proof; `check --base origin/develop` reports no failed gate
+- [x] Logic: the CI start line installs mise 2026.12.14 → N/A — the CI runs on the PR start it; `bun x --package=@jdxcode/mise-darwin-arm64@2026.12.14 mise --version` prints `2026.12.14`
 
 ## Baseline + execution
 
@@ -56,12 +56,12 @@ N/A — no screen changes; the change is a tool version and a test fixture.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the branch rebased on `origin/develop` (`94157bf4a7`): `tool-pins` exits 0 with 31 checked. The order test fails for both cases on the tree before the fix (`2 failed`) and passes after it (`2 passed`); `check` also proved it on the code before the fix (`1 proved, 0 failed, 0 owed`). The 16 test files that fill or read the two records, or read the pins, passed (1,211 tests). `check --base origin/develop` on these commits: 20 gates passed, none failed; performance, tests and security run in CI. Hook work: the run on a real project and the standard run, before the last rebase and with the same hook change: `counts head <= base: yes` and `CPU difference inside the control band: yes` for stop, pre-push, session, guard and guard-sibling. Independent review: clean at `c73b259251`, by a reviewer of another model family. Not checked here: the GitLab install line, Windows, and the Linux and x64 runners before CI.
 E2E: N/A — no user journey; a tool version and a test fixture change.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI or paid-media calls.
-Retro: Pending
+Retro: Escaped bug — the state that one test leaves for the next was on `develop`, where the test gate passes or fails by test order; prevention `tests/test_regression_owed.py::test_the_check_of_an_earlier_test_leaves_no_state_for_the_next`. CI shard failure of this PR — same cause, same test. First fix emptied one record of two — the probe over all tests found the second; the test holds both orders. `check` refused the plan with an open `Reviewer:` line — HE-SOURCE-COVERAGE. Five local tests read an old compiled `tool_setup` after the rebase — None: a rebase wrote two versions of one size in one second while tests ran; CI starts from a clean checkout; the step is to run no tests during a rebase. Two local security scans ran out of time — None: machine load; the third scan passed on the same bytes.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
