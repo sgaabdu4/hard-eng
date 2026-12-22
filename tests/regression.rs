@@ -373,12 +373,12 @@ fn a_fault_that_only_one_source_proves_is_not_reported() {
         &[FIRST],
         &[(&[SECOND, FIX], &[FIRST, SECOND]), join],
     );
-    let two_starts = row(
+    let fixed_between_the_starts = row(
         JOINED,
         &[],
         &[
-            (&[FIRST, FIX], &[FIRST]),
-            (&[SECOND], &[FIRST, SECOND]),
+            (&[FIRST], &[FIRST]),
+            (&[SECOND, FIX], &[FIRST, SECOND]),
             join,
         ],
     );
@@ -397,13 +397,93 @@ fn a_fault_that_only_one_source_proves_is_not_reported() {
         &[(&[FIX], &[FIRST, SECOND]), join],
     );
     assert_eq!(choose(&one_at_base), sources);
-    assert_eq!(choose(&two_starts), sources);
+    assert_eq!(choose(&fixed_between_the_starts), sources);
     assert_eq!(choose(&made_again), sources);
     other_parent_below.commits[0].parents = texts(&["elsewhere"]);
     assert_eq!(
         choose(&other_parent_below),
         Choice::Faulty(vec![
             Fault::OtherParent(vec![id(1)]),
+            Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn two_sources_with_no_fix_after_the_earliest_start_have_no_fix() {
+    let join: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[JOINED]);
+    let two_starts = row(
+        JOINED,
+        &[],
+        &[
+            (&[FIRST, FIX], &[FIRST]),
+            (&[SECOND], &[FIRST, SECOND]),
+            join,
+        ],
+    );
+    assert_eq!(
+        choose(&two_starts),
+        Choice::Faulty(vec![
+            Fault::NoFixAfterStart,
+            Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn a_base_test_that_moves_before_a_join_is_not_new() {
+    let row = row(
+        JOINED,
+        &[FIRST, OTHER],
+        &[
+            (&[FIRST, SECOND], &[SECOND, OTHER]),
+            (&[SECOND, OTHER, JOINED], &[JOINED]),
+            (&[FIX], &[JOINED]),
+        ],
+    );
+    assert_eq!(
+        choose(&row),
+        Choice::Faulty(vec![
+            Fault::TestNotNew,
+            Fault::SourceNotKnown(texts(&[OTHER, SECOND])),
+        ])
+    );
+}
+
+#[test]
+fn a_joined_source_counts_as_all_of_its_own_sources() {
+    let last = "tests/last.rs";
+    let sources = Fault::SourceNotKnown(texts(&[JOINED, OTHER]));
+    let first_join: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[JOINED, OTHER]);
+    let second_join: (&[&str], &[&str]) = (&[JOINED, OTHER, last], &[last]);
+    let fix: (&[&str], &[&str]) = (&[FIX], &[last]);
+    let all: &[&str] = &[FIRST, SECOND, OTHER];
+    assert_eq!(
+        choose(&row(last, all, &[first_join, second_join, fix])),
+        Choice::Faulty(vec![Fault::TestNotNew, sources.clone()])
+    );
+    let made: (&[&str], &[&str]) = (&[FIRST, SECOND, OTHER, FIX], all);
+    assert_eq!(
+        choose(&row(last, &[], &[made, first_join, second_join])),
+        Choice::Faulty(vec![Fault::NoFixAfterStart, sources.clone()])
+    );
+    let made: (&[&str], &[&str]) = (&[SECOND, OTHER, FIX], all);
+    assert_eq!(
+        choose(&row(last, &[FIRST], &[made, first_join, second_join])),
+        Choice::Faulty(vec![sources])
+    );
+}
+
+#[test]
+fn a_long_chain_of_joins_is_read_one_time() {
+    let split: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[FIRST, SECOND]);
+    let join: (&[&str], &[&str]) = (&[FIRST, SECOND, JOINED], &[JOINED]);
+    let mut commits = [split, join].repeat(30);
+    commits.push((&[FIX], &[JOINED]));
+    assert_eq!(
+        choose(&row(JOINED, &[JOINED], &commits)),
+        Choice::Faulty(vec![
+            Fault::TestNotNew,
             Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
         ])
     );
@@ -700,6 +780,25 @@ fn fate<'a>(life: &'a Life, plant: &Plant, newest: usize) -> Fate<'a> {
     }
 }
 
+/// The faults that hold for each test that could be the source.
+fn proved(
+    life: &Life,
+    plant: &Plant,
+    newest: usize,
+    fix_after: &impl Fn(usize) -> Option<usize>,
+) -> BTreeSet<Fault> {
+    match fate(life, plant, newest) {
+        Fate::AtBase => BTreeSet::from([Fault::TestNotNew]),
+        Fate::Made(made) if fix_after(made).is_none() => BTreeSet::from([Fault::NoFixAfterStart]),
+        Fate::Made(_) | Fate::NotKnown => BTreeSet::new(),
+        Fate::Joined(sources) => sources
+            .iter()
+            .map(|source| proved(source, plant, life.made - 1, fix_after))
+            .reduce(|all, one| all.intersection(&one).cloned().collect())
+            .unwrap_or_default(),
+    }
+}
+
 fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
     let fixed: &[(usize, &str)] = if plant.no_fix_path { &[] } else { &story.fixed };
     let fix_after = |made: usize| fixed.iter().map(|(at, _)| *at).find(|at| *at > made);
@@ -732,22 +831,7 @@ fn expected(story: &Story, plant: &Plant, old: Old) -> Choice {
                 .map(|source| source.file_at[&parent].clone())
                 .collect();
             files.sort();
-            let base = &story.row.base.holders;
-            let fates: Vec<Fate> = sources.iter().map(|s| fate(s, plant, parent)).collect();
-            if files.iter().all(|file| base.contains(file))
-                && fates.iter().all(|fate| matches!(fate, Fate::AtBase))
-            {
-                faults.push(Fault::TestNotNew);
-            }
-            if let [Fate::Made(made), rest @ ..] = fates.as_slice()
-                && rest
-                    .iter()
-                    .all(|fate| matches!(fate, Fate::Made(at) if at == made))
-                && !files.iter().any(|file| base.contains(file))
-                && fix_after(*made).is_none()
-            {
-                faults.push(Fault::NoFixAfterStart);
-            }
+            faults.extend(proved(life, plant, last, &fix_after));
             faults.push(Fault::SourceNotKnown(files));
         }
     }
