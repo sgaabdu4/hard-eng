@@ -10,6 +10,7 @@ import look_records
 import pytest
 import ui_measure
 from conftest import commit, git
+from look_pictures import RunEntry
 from plans import usability_rules
 from test_look import (
     PNG,
@@ -79,12 +80,10 @@ def covering(
         digests,
         look_records.lacks_record(project, digests),
     )
-    return look_passes.covering_record(
-        project,
-        head(project),
-        dict(zip(digests, keys, strict=True)),
-        lambda _record, covered: covered,
-    )
+    names = [image.name for image in images]
+    run = [RunEntry(*entry) for entry in zip(names, digests, keys, strict=True)]
+    base, held = look_passes.held_from(project, head(project), "", None, run)
+    return (base, {run[place].digest for place in held}) if held else None
 
 
 def record_file(project: Path, old: str, images: list[Path]) -> Path:
@@ -100,6 +99,8 @@ def set_rule(
     record["rules"] = [
         line if text.startswith(f"{rule}:") else text for text in record["rules"]
     ]
+    for item in record["images"]:
+        item.pop("passes", None)
     path.write_text(json.dumps(record))
 
 

@@ -131,10 +131,12 @@ def carried_record(
     entries = look.listed_images(record)
     digests = [str(item["sha256"]) for item in entries]
     if outcome == "findings":
-        from ui_proof import browser_record_files
-
-        captures = [item for _, item in browser_record_files(evidence or root)]
-        if _stale_digests(root, captures, head, digests):
+        known = Pictures.read(evidence or root)
+        if any(
+            known.by_digest.get(digest)
+            and not known.current(root, head, str(item.get("file")), digest)
+            for item, digest in zip(entries, digests, strict=True)
+        ):
             return None
     plan = record.get("plan")
     try:
@@ -274,7 +276,22 @@ def records_for(root: Path, head: str) -> list[dict[str, object]]:
 
 
 def failing_images(record: dict[str, object]) -> set[str] | None:
-    """The digests of the images that own a Fail item of the record: the image that each item names first, found through the entries of this record's own review. An owner-check line is left out, since code writes it again at each head. A piece with no image name (an opening sentence, or words after an item) belongs to the item before it. None when a Fail line names no image of that review at all, or an image that is not in it, or an entry that the reviewer got has no name, or the record holds no Fail line at all (a findings verdict with only Pass lines), so no image can be told apart."""
+    """The digests of the entries that `failing_names` finds."""
+    names = failing_names(record)
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    return (
+        None
+        if names is None
+        else {
+            str(item["sha256"])
+            for item in entries
+            if not carried(item) and item.get("name") in names
+        }
+    )
+
+
+def failing_names(record: dict[str, object]) -> set[str] | None:
+    """The names of the entries that own a Fail item of the record: the image that each item names first, found through the entries of this record's own review. An owner-check line is left out, since code writes it again at each head. A piece with no image name (an opening sentence, or words after an item) belongs to the item before it. None when a Fail line names no image of that review at all, or an image that is not in it, or an entry that the reviewer got has no name, or the record holds no Fail line at all (a findings verdict with only Pass lines), so no image can be told apart."""
     entries = [
         item
         for item in cast(list[dict[str, object]], record.get("images", []))
@@ -282,11 +299,7 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
     ]
     if not all(item.get("name") and item.get("sha256") for item in entries):
         return None
-    own = {
-        str(item["name"]): str(item["sha256"])
-        for item in entries
-        if "carried_from" not in item
-    }
+    own = {str(item["name"]) for item in entries if not carried(item)}
     prefixes = owner_prefixes()
     lines = [
         *(
@@ -310,7 +323,7 @@ def failing_images(record: dict[str, object]) -> set[str] | None:
         ]
         if not named or any(name not in own for name in named):
             return None
-        failing.update(own[name] for name in named)
+        failing.update(named)
     return failing
 
 
@@ -567,23 +580,6 @@ def lacks_record(root: Path | None, digests: list[str]) -> bool:
 
     recorded = {record["sha256"] for _, record in browser_record_files(root)}
     return any(digest not in recorded for digest in digests)
-
-
-def _stale_digests(
-    root: Path, records: list[dict[str, object]], head: str, digests: list[str]
-) -> set[str]:
-    """The digests that have capture records and none that counts at the head (see `capture_fresh.capture_current`); a digest with no record is a mockup or a native screen."""
-    from capture_fresh import capture_current
-
-    own: dict[str, list[dict[str, object]]] = {}
-    for record in records:
-        if record["sha256"] in digests:
-            own.setdefault(record["sha256"], []).append(record)
-    return {
-        digest
-        for digest, held in own.items()
-        if not any(capture_current(root, item, head, allow_dirty=True) for item in held)
-    }
 
 
 def stale_problem(

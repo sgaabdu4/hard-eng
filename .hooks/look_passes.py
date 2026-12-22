@@ -1,21 +1,22 @@
 """The clean reads of each look image: every run that sends an image to the reviewer and finds no counted Fail on it adds one commit id to the `passes` of its entry. Ship ready needs one read that counts at the current content of each image, and `look` holds an image back only when it has one."""
 
 import json
-from collections.abc import Callable
+from itertools import count
 from pathlib import Path
 from typing import cast
 
 from look_answer import VERDICT_OUTCOMES, part_item
-from look_pictures import Pictures, carried, same_picture
+from look_pictures import Pictures, Read, RunEntry, carried, same_picture
 from look_records import (
     _carried_heads,
     _LegacyIndex,
     _same,
     branch_records,
-    failing_images,
+    failing_names,
 )
 
 type Record = dict[str, object]
+type Held = dict[int, Read]
 
 NEEDED = 1
 VERDICTS = ("clean", "findings")
@@ -134,11 +135,9 @@ def entry_passes(record: dict[str, object], item: dict[str, object]) -> list[str
     outcome = record.get("outcome")
     if outcome == "clean":
         return [str(owner)]
-    failing = failing_images(record) if outcome == "findings" else None
+    failing = failing_names(record) if outcome == "findings" else None
     return (
-        [str(owner)]
-        if failing is not None and item.get("sha256") not in failing
-        else []
+        [str(owner)] if failing is not None and item.get("name") not in failing else []
     )
 
 
@@ -147,35 +146,74 @@ def _verdicts(root: Path, head: str) -> list[dict[str, object]]:
     return [record for _, record in branch_records(root, head, (*VERDICTS, "partial"))]
 
 
-def _earlier(records: list[dict[str, object]], item: dict[str, object]) -> list[str]:
-    """The passes of the newest record that holds this digest under this key."""
+def _speaks(run: list[RunEntry], place: int, record: Record) -> list[Record]:
+    """The entries of a record that can be the read of this entry of the run: those with its bytes under its own file name, or else under a name that no other equal entry of the run has, as after a rename."""
+    own = run[place]
+    equal = [item for item in _images(record) if item.get("sha256") == own.digest]
+    others = {entry.file for entry in run if entry.digest == own.digest} - {own.file}
+    return [item for item in equal if item.get("file") == own.file] or [
+        item for item in equal if item.get("file") not in others
+    ]
+
+
+def speaking(
+    run: list[RunEntry], place: int, records: list[Record], head: str
+) -> tuple[Record, list[Record]] | None:
+    """The newest record that decides this entry of the run, and its entries that speak for it under the key of the run. None when a run of this head read the entry under another key, since its capture record changed. An entry that no record can hold (see `_speaks`) is a new copy: then each entry with its bytes and key speaks."""
+    known = False
     for record in records:
-        for other in cast(list[dict[str, object]], record.get("images", [])):
-            if other.get("sha256") == item.get("sha256") and _same(
-                other.get("inputs"), item.get("inputs")
-            ):
-                return entry_passes(record, other)
-    return []
+        found = _speaks(run, place, record)
+        known = known or bool(found)
+        if same := [i for i in found if _same(i.get("inputs"), run[place].key)]:
+            return record, same
+        if record.get("head") == head and any(
+            item.get("read") is True and not carried(item) for item in found
+        ):
+            return None
+    for record in [] if known else records:
+        if same := [
+            item
+            for item in _images(record)
+            if item.get("sha256") == run[place].digest
+            and _same(item.get("inputs"), run[place].key)
+        ]:
+            return record, same
+    return None
+
+
+def _own(run: list[RunEntry], place: int, found: list[Record]) -> Record:
+    """The entry whose state this entry of the run takes: the first equal entry of the run takes the first one, the second the second."""
+    return found[min(run[:place].count(run[place]), len(found) - 1)]
+
+
+def _images(record: Record) -> list[Record]:
+    return cast(list[Record], record.get("images", []))
+
+
+def _earlier(
+    run: list[RunEntry], place: int, records: list[Record], head: str
+) -> list[str]:
+    """The passes of the read that decides this entry of the run (see `speaking`)."""
+    found = speaking(run, place, records, head)
+    return entry_passes(found[0], _own(run, place, found[1])) if found else []
 
 
 def entry_disputes(record: Record, item: Record) -> list[Record]:
-    """The disputes of a record that clear an item on this entry. A carried dispute names its pictures by digest. Any other names the frames of its own review, so in a record with a review of its own it does not speak for a carried entry, whose frame name is from another run."""
+    """The disputes of a record that clear an item on this entry. A carried dispute names the places of its pictures in the record. Any other names the frames of its own review, so in a record with a review of its own it does not speak for a carried entry, whose frame name is from another run."""
     disputes = cast(list[Record], record.get("disputes") or [])
     if not disputes:
         return []
     from look_dispute import explaining
 
-    digest = str(item.get("sha256"))
+    images = _images(record)
+    place = next(n for n, entry in enumerate(images, 1) if entry is item)
     named = [
-        entry
-        for entry in disputes
-        if digest in cast(list[str], entry.get("images", []))
+        entry for entry in disputes if place in cast(list[int], entry.get("places", []))
     ]
-    if carried(item) and not all(
-        carried(entry) for entry in cast(list[Record], record["images"])
-    ):
+    if carried(item) and not all(map(carried, images)):
         return named
-    framed = [entry for entry in disputes if "images" not in entry]
+    framed = [entry for entry in disputes if "places" not in entry]
+    digest = str(item.get("sha256"))
     return [*named, *explaining({"images": [item], "disputes": framed}, {digest})]
 
 
@@ -195,20 +233,21 @@ def disputes_hold(root: Path, head: str, record: Record, item: Record) -> bool:
     )
 
 
-def carried_disputes(record: Record, covered: set[str]) -> list[Record]:
-    """The disputes that clear an item on these pictures of a record, as another record carries them: with the digests of the pictures, the head of the dispute and the Decision lines of its record, since the frame names mean nothing there."""
-    found: dict[int, tuple[Record, list[str]]] = {}
-    for item in cast(list[Record], record.get("images", [])):
-        digest = str(item.get("sha256"))
-        for entry in entry_disputes(record, item) if digest in covered else []:
-            pictures = found.setdefault(id(entry), (entry, []))[1]
-            if digest not in pictures:
-                pictures.append(digest)
-    source = {
-        "carried_from": record.get("head"),
-        "decisions": record.get("decisions", []),
-    }
-    return [{**source, **entry, "images": names} for entry, names in found.values()]
+def carried_disputes(held: Held) -> list[Record]:
+    """The disputes that clear an item on these reads, as the record of the run carries them: with the places of the pictures in it, the head of the dispute and the Decision lines of its record, since the frame names mean nothing there."""
+    found: dict[int, tuple[Record, Record, list[int]]] = {}
+    for place, (record, item) in held.items():
+        for entry in entry_disputes(record, item):
+            found.setdefault(id(entry), (record, entry, []))[2].append(place + 1)
+    return [
+        {
+            "carried_from": record.get("head"),
+            "decisions": record.get("decisions", []),
+            **entry,
+            "places": places,
+        }
+        for record, entry, places in found.values()
+    ]
 
 
 def _clears(dispute: Record, rule: str, element: str) -> bool:
@@ -240,38 +279,37 @@ def _repeated(record: Record) -> dict[str, list[tuple[str, str]]]:
 
 
 def repeated_disputes(
-    root: Path, record: Record, records: list[Record], sent: set[str]
+    root: Path, record: Record, records: list[Record], held: Held
 ) -> list[Record]:
     """The disputes that a read of this run rests on: the reviewer repeated an item that an earlier dispute cleared on the same picture, and code did not count it because the dispute took it off the earlier points. Each such entry keeps the newest of these disputes with its cites, also when it does not hold any more, so it covers no later head then."""
     repeated = _repeated(record)
     if not repeated:
         return []
     known = Pictures.read(root)
-    held = list(zip(records, known.held(records), strict=True))
+    judged = list(zip(records, known.held(records), strict=True))
     found: list[Record] = []
-    for place, item in enumerate(cast(list[Record], record["images"]), 1):
-        digest = str(item.get("sha256"))
-        points = repeated.get(f"image-{place}.png", []) if digest in sent else []
+    for place, item in enumerate(_images(record)):
+        points = repeated.get(f"image-{place + 1}.png", []) if place not in held else []
         file, route = known.entry(item)
         names = {file, str(item.get("was") or file)}
         earlier = (
             entry
-            for source, entries in held
+            for source, entries in judged
             for other, picture in entries
             if points and any(same_picture(picture, (name, route)) for name in names)
-            for entry in reversed(carried_disputes(source, {str(other["sha256"])}))
+            for entry in reversed(carried_disputes({place: (source, other)}))
         )
         disputes = list(earlier)
         for rule, element in points:
             newest = next((e for e in disputes if _clears(e, rule, element)), None)
-            if newest and (row := {**newest, "images": [digest]}) not in found:
-                found.append(row)
+            if newest and newest not in found:
+                found.append(newest)
     return found
 
 
 def _failing(record: dict[str, object]) -> set[str] | None:
-    """The digests that a Fail names in a findings record, none in any other record, and None when the Fails name no image."""
-    return failing_images(record) if record.get("outcome") == "findings" else set()
+    """The names of the entries that a Fail names in a findings record, none in any other record, and None when the Fails name no image."""
+    return failing_names(record) if record.get("outcome") == "findings" else set()
 
 
 def rewritten(root: Path, head: str, passes: list[str]) -> bool:
@@ -286,45 +324,31 @@ def rewritten(root: Path, head: str, passes: list[str]) -> bool:
     )
 
 
-def with_passes(
-    root: Path,
-    record: dict[str, object],
-    head: str,
-    sent: set[str],
-    base: dict[str, object],
-) -> None:
-    """Set the passes of each image entry of a record that this run writes, and the disputes that the entries rest on. `sent` holds the digests that the run gave to the reviewer; each other entry was carried from `base` and keeps the passes and disputes that it had there."""
+def with_passes(root: Path, record: dict[str, object], head: str, held: Held) -> None:
+    """Set the passes of each image entry of a record that this run writes, and the disputes that the entries rest on. `held` has the read of each place that the run did not send: that entry keeps the passes and disputes that it had there."""
     records = _verdicts(root, head)
     failing = _failing(record)
-    pictures = {
-        str(item.get("sha256")) for item in cast(list[Record], record["images"])
-    }
-    kept = {
-        str(item.get("sha256")): item
-        for item in cast(list[dict[str, object]], base.get("images", []))
-    }
-    for item in cast(list[dict[str, object]], record["images"]):
-        digest = str(item.get("sha256"))
-        if digest not in sent:
-            carried = entry_passes(base, kept[digest])
-            stamp = rewritten(root, head, carried)
-            item["passes"] = [*carried, head] if stamp else carried
+    images = _images(record)
+    run = [
+        RunEntry(str(item.get("file")), str(item["sha256"]), str(item.get("inputs")))
+        for item in images
+    ]
+    for place, item in enumerate(images):
+        if place in held:
+            kept = entry_passes(*held[place])
+            item["passes"] = [*kept, head] if rewritten(root, head, kept) else kept
             continue
-        passes: list[str] = _earlier(records, item)
-        if (
-            item.get("read") is True
-            and "carried_from" not in item
-            and (
-                record.get("outcome") in VERDICTS
-                or item.get("name") in cast(list[str], record.get("kept", []))
-            )
+        passes: list[str] = _earlier(run, place, records, head)
+        if item.get("read") is True and (
+            record.get("outcome") in VERDICTS
+            or item.get("name") in cast(list[str], record.get("kept", []))
         ):
-            held = failing is None or digest in failing
-            passes = [] if held else [*passes, head]
+            failed = failing is None or item.get("name") in failing
+            passes = [] if failed else [*passes, head]
         item["passes"] = passes
     if disputes := [
-        *carried_disputes(base, pictures - sent),
-        *repeated_disputes(root, record, records, sent),
+        *carried_disputes(held),
+        *repeated_disputes(root, record, records, held),
     ]:
         record["disputes"] = disputes
 
@@ -339,171 +363,115 @@ def with_cleared(record: dict[str, object], head: str, frames: set[str]) -> None
             and item.get("read") is True
             and "carried_from" not in item
             and failing is not None
-            and item.get("sha256") not in failing
+            and item.get("name") not in failing
             and head not in passes
         ):
             item["passes"] = [*passes, head]
 
 
-def held_back(
-    root: Path, head: str, point: str, base: dict[str, object], covered: set[str]
-) -> set[str]:
-    """The covered digests whose entry in `base` has the passes that let `look` hold it back, and rests on no dispute that stopped to hold."""
-    entries = {
-        str(item.get("sha256")): item
-        for item in cast(list[dict[str, object]], base.get("images", []))
-    }
-    return {
-        digest
-        for digest in covered
-        if digest in entries
-        and counted(root, head, point, entry_passes(base, entries[digest])) >= NEEDED
-        and disputes_hold(root, head, base, entries[digest])
-    }
+def finished(record: Record, item: Record) -> bool:
+    """Whether the run of this record judged the entry: an unfinished run only the pictures that it kept, any other run each one."""
+    kept = cast(list[str], record.get("kept") or [])
+    return not kept or (item.get("name") in kept and not carried(item))
 
 
-def joined(
-    root: Path, found: list[tuple[int, Record, set[str]]], wanted: set[str]
-) -> tuple[Record, set[str]] | None:
-    """One record for the pictures that these records cover, (file time, record, digests) each, and those digests. Each entry keeps the head, the passes, the disputes and the items that did not count of its own record; `parts` holds the records. The clean record that covers the most pictures gives the rest, so when no picture is left to read its verdict stands. With no clean record nothing gives a verdict for the whole set: then the one record that covers the most is used alone, and the other pictures are read."""
-    if not found:
-        return None
-    covered = {digest for _, _, digests in found for digest in digests}
-    clean = [row for row in found if row[1].get("outcome") == "clean"]
-    alone = len(found) == 1 or (not clean and covered >= wanted)
-    best = max(found if alone else clean or found, key=lambda r: (len(r[2]), r[0]))
-    if alone:
-        return best[1], best[2]
-    from look_ends import carry_uncounted
-
-    images = [
-        {
-            **item,
-            "passes": entry_passes(record, item),
-            "carried_from": record.get("head"),
-            "carried_heads": _carried_heads(item, record, root),
-        }
-        for _, record, digests in found
-        for item in cast(list[Record], record["images"])
-        if str(item.get("sha256")) in digests
-    ]
-    disputes: list[Record] = []
-    moved: list[object] = []
-    for _, record, digests in found:
-        disputes += carried_disputes(record, digests)
-        part: Record = {"images": images}
-        carry_uncounted(part, record, digests)
-        moved += cast(list[object], part.get("not_counted", []))
-    whole = ("head", "tree", "carried_from", "not_counted")
-    base = {key: value for key, value in best[1].items() if key not in whole}
-    base |= {"images": images, "disputes": disputes}
-    base |= {"not_counted": moved} if moved else {}
-    return {**base, "parts": [record for _, record, _ in found]}, covered
-
-
-def unambiguous_keys(digests: list[str], keys: list[str]) -> dict[str, str]:
-    """A digest can hold images back only when all of them have the same inputs."""
-    wanted = dict(zip(digests, keys, strict=True))
-    for digest, key in zip(digests, keys, strict=True):
-        if wanted.get(digest) != key:
-            wanted.pop(digest, None)
-    return wanted
-
-
-def covering_record(
-    root: Path,
-    head: str,
-    wanted: dict[str, str],
-    narrow: Callable[[dict[str, object], set[str]], set[str]],
-) -> tuple[dict[str, object], set[str]] | None:
-    """The clean or findings records of this branch that cover images with the wanted key (image digest to key), as one record (see `look_passes.joined`), and the digests it covers. For each digest, only the newest record that holds it with that key decides, in the order of `_newest_paths`: an older record never covers an image that a newer record failed or did not read, and a record of this head for the same images covers none, since the new record takes its place. A findings record covers only the images that no Fail item names first, and never the whole set. `narrow` cuts the digests that a record covers before the records are joined."""
-    decided: set[str] = set()
-    wanted_keys = set(wanted)
-    found: list[tuple[int, dict[str, object], set[str]]] = []
-    for path, record in branch_records(root, head, ("clean", "findings", "partial")):
-        outcome = record.get("outcome")
-        kept = cast(list[str], record.get("kept") or [])
-        partial = bool(kept)
-        images = cast(list[dict[str, object]], record.get("images", []))
-        entries = [
-            item
-            for item in images
-            if str(item.get("sha256")) not in decided
-            and _same(item.get("inputs"), wanted.get(str(item.get("sha256"))))
-        ]
-        if not entries:
-            continue
-        same = {str(item.get("sha256")) for item in images} == wanted_keys
-        if record.get("head") == head and same and not partial:
-            decided.update(str(item["sha256"]) for item in entries)
-            continue
-        failing = set() if outcome == "clean" or partial else failing_images(record)
-        covered = {
-            str(item["sha256"])
-            for item in entries
-            if failing is not None
-            and item.get("read") is True
-            and str(item["sha256"]) not in failing
-            and (not partial or item.get("name") in kept)
-        }
-        decided.update(str(item["sha256"]) for item in entries)
-        for item in images:
-            digest = str(item.get("sha256"))
-            if digest in covered and item.get("inputs") != wanted[digest]:
-                covered.discard(digest)
-        covered = narrow(record, covered)
-        whole = (outcome == "findings" or partial) and covered >= wanted_keys
-        if covered and not whole:
-            found.append((path.stat().st_mtime_ns, record, covered))
-    return joined(root, found, wanted_keys)
+def covers(root: Path, head: str, point: str, record: Record, item: Record) -> bool:
+    """Whether this entry lets `look` hold its picture back: its run judged and read it, no Fail names it, it has the passes, and it rests on no dispute that stopped to hold."""
+    failing = _failing(record)
+    return (
+        finished(record, item)
+        and item.get("read") is True
+        and failing is not None
+        and (carried(item) or item.get("name") not in failing)
+        and counted(root, head, point, entry_passes(record, item)) >= NEEDED
+        and disputes_hold(root, head, record, item)
+    )
 
 
 def combined(
     images: list[Path],
-    digests: list[str],
-    base: dict[str, object],
-    covered: set[str],
-    fresh: dict[str, object] | None,
+    held: Held,
+    base: Record,
+    fresh: Record | None,
     root: Path | None = None,
-) -> dict[str, object]:
-    """One record for all images: each covered image keeps its entry from the earlier record, the others come from the new review."""
+    head: str = "",
+) -> Record:
+    """One record for all images: each held place keeps its earlier entry, the others come from the new review. With no review, `base` gives the verdict. An entry of another head is marked as carried; an entry of a record of this head stays what it is there, under a frame name that no other entry has."""
     record = dict(fresh if fresh is not None else base)
     index = _LegacyIndex()
-    kept = {
-        str(item["sha256"]): {
-            **item,
-            "carried_from": base.get("head") or item.get("carried_from"),
-            "carried_heads": _carried_heads(item, base, root, index),
-        }
-        for item in cast(list[dict[str, object]], base.get("images", []))
-        if str(item["sha256"]) in covered
-    }
-    reviewed = iter(cast(list[dict[str, object]], fresh["images"]) if fresh else [])
-    entries = []
-    for image, digest in zip(images, digests, strict=True):
-        item = kept[digest] if digest in covered else next(reviewed)
+    reviewed = _images(fresh) if fresh is not None else []
+    names = {item.get("name") for item in reviewed}
+    free = (name for n in count(1) if (name := f"image-{n}.png") not in names)
+    rest = iter(reviewed)
+    entries: list[Record] = []
+    for place, image in enumerate(images):
+        source, item = held[place] if place in held else ({}, next(rest))
         entry = {**item, "file": image.name}
-        if digest in covered and item.get("file") != image.name:
-            entry.pop("was", None)
+        if place in held:
+            if item.get("file") != image.name:
+                entry.pop("was", None)
+            if not head or source.get("head") != head:
+                entry["carried_from"] = source.get("head") or item.get("carried_from")
+                entry["carried_heads"] = _carried_heads(item, source, root, index)
+            elif not carried(item):
+                entry["name"] = next(free)
         entries.append(entry)
     record["images"] = entries
-    if covered or any("skipped" in entry for entry in entries):
-        from look_ends import carry_uncounted
-
-        carry_uncounted(record, base, covered)
+    if held or any("skipped" in entry for entry in entries):
+        _with_uncounted(record, held)
     if fresh is None:
-        for key in ("plan", "plan_sha256", "disputes", "parts"):
+        for key in ("plan", "plan_sha256", "disputes", "carried_from"):
             record.pop(key, None)
     return record
 
 
+def _with_uncounted(record: Record, held: Held) -> None:
+    """Keep the items that did not count of each entry, from its own record and with its place in this one. `look_ends.carry_uncounted` matches by digest, so each call gets the place of an entry as its digest."""
+    from look_ends import carry_uncounted
+
+    images = _images(record)
+    new = [
+        {"sha256": "", "name": "" if place in held else entry.get("name")}
+        for place, entry in enumerate(images)
+    ]
+    part: Record = {"images": new, "not_counted": record.pop("not_counted", [])}
+    carry_uncounted(part, {}, set())
+    moved = cast(list[dict[str, str]], part.get("not_counted", []))
+    for source in _sources(held):
+        old = _images(source)
+        tags = {id(item): str(n) for n, item in enumerate(old)}
+        part = {
+            "images": [
+                {
+                    "sha256": tags.get(id(held[n][1]), "") if n in held else "",
+                    "name": "",
+                }
+                for n in range(len(images))
+            ]
+        }
+        view: Record = {
+            "images": [{"sha256": tag} for tag in tags.values()],
+            "not_counted": source.get("not_counted", []),
+        }
+        carry_uncounted(part, view, set(tags.values()))
+        moved += cast(list[dict[str, str]], part.get("not_counted", []))
+    if moved:
+        moved.sort(key=lambda entry: int(entry["item"].partition(".")[0][6:]))
+        record["not_counted"] = moved
+
+
+def _sources(held: Held) -> list[Record]:
+    """Each record that holds a picture of the run back, once."""
+    return list({id(record): record for record, _ in held.values()}.values())
+
+
 def kept_verdict(
-    root: Path, head: str, digests: list[str], keys: list[str], old: set[str]
+    root: Path, head: str, run: list[RunEntry], old: set[str]
 ) -> dict[str, object] | None:
     """The first clean or findings record of this head for these images, when each of its images has the key of this run; a run that ended `not done` never holds a head, and neither does one that skipped an image whose findings are now old (`look_skipped.old_findings`)."""
     from look import record_path
 
-    path = record_path(root, head, digests)
+    path = record_path(root, head, [entry.digest for entry in run])
     try:
         record = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -518,42 +486,65 @@ def kept_verdict(
     ):
         return None
     saved = sorted((str(i.get("sha256")), str(i.get("inputs"))) for i in entries)
-    return record if saved == sorted(zip(digests, keys, strict=True)) else None
+    same = saved == sorted((entry.digest, entry.key) for entry in run) and all(
+        speaking(run, place, [record], head) for place in range(len(run))
+    )
+    return record if same else None
 
 
 def held_from(
     root: Path,
     head: str,
     point: str,
-    kept: dict[str, object] | None,
-    wanted: dict[str, str],
-) -> tuple[dict[str, object], set[str]]:
-    """The record that holds images back, and their digests. A kept verdict of this head holds back each image with a counted pass; the other records hold back what `covering_record` covers once each is cut to the images with a counted pass."""
-    if kept:
-        return kept, held_back(root, head, point, kept, set(wanted))
-    found = covering_record(
-        root,
-        head,
-        wanted,
-        lambda record, covered: held_back(root, head, point, record, covered),
+    kept: Record | None,
+    run: list[RunEntry],
+    every: bool = False,
+) -> tuple[Record, Held]:
+    """The record that gives the verdict when no picture is left to read, and the read that holds back each place of the run. A kept verdict of this head decides alone. Else the deciding record of each entry holds it back (see `speaking`) when each entry that speaks for it covers (see `covers`), and nothing is held back when the run writes the record of this head for the same images again. The verdict comes from the clean record that covers the most pictures, the newest on a tie. Without a clean one nothing gives a verdict for the whole set: then a record that covers it alone holds nothing back, and of several only the one that covers the most. With `every` (`look --all`) nothing is held back."""
+    if every:
+        return {}, {}
+    outcomes = (*VERDICTS, "partial")
+    records = [kept] if kept else [r for _, r in branch_records(root, head, outcomes)]
+    digests = sorted(entry.digest for entry in run)
+    if not kept and any(
+        record.get("head") == head
+        and not record.get("kept")
+        and sorted(str(item.get("sha256")) for item in _images(record)) == digests
+        for record in records
+    ):
+        return {}, {}
+    held: Held = {}
+    for place in range(len(run)):
+        found = speaking(run, place, records, head)
+        if found and all(covers(root, head, point, found[0], i) for i in found[1]):
+            held[place] = found[0], _own(run, place, found[1])
+    if not held:
+        return {}, {}
+    used = [record for record in records if any(record is r for r, _ in held.values())]
+    clean = [record for record in used if record.get("outcome") == "clean"]
+    base = max(
+        clean or used, key=lambda record: sum(record is r for r, _ in held.values())
     )
-    return found if found else ({}, set())
+    if not clean and len(held) == len(run):
+        only = {place: read for place, read in held.items() if read[0] is base}
+        return ({}, {}) if len(used) == 1 else (base, only)
+    return base, held
 
 
-def sent_line(sent: int, digests: list[str], covered: set[str]) -> str:
+def sent_line(sent: int, total: int, held: int) -> str:
     """How many pictures of the run the reviewer gets, an earlier read holds back and code refused; the three counts add up to the pictures of the run."""
-    held = sum(digest in covered for digest in digests)
-    refused = len(digests) - sent - held
+    refused = total - sent - held
     return (
-        f"Hard Eng: look: sent {sent} of {len(digests)} pictures to the reviewer; held back {held}"
+        f"Hard Eng: look: sent {sent} of {total} pictures to the reviewer; held back {held}"
         + (f"; {refused} not sent because of measured findings" if refused else "")
     )
 
 
-def announce_carry(base: Record, head: str, tree: str, covered: set[str]) -> None:
-    """Name each earlier commit with the tree of this head whose record holds images back."""
-    for record in cast(list[Record], base.get("parts", [base])) if covered else []:
-        if (source := record.get("head")) != head and record.get("tree") == tree:
+def announce_carry(held: Held, head: str, tree: str) -> None:
+    """Name each earlier commit with the tree of this head whose record holds images back, once."""
+    same = (r.get("head") for r in _sources(held) if r.get("tree") == tree)
+    for source in dict.fromkeys(same):
+        if source != head:
             print(
                 f"Hard Eng: look: carried across an equal tree from {source}: the code is the same."
             )
@@ -584,29 +575,26 @@ def clean_read_problem(
     digests: list[str],
     point: str,
 ) -> str | None:
-    """None when each of these After images has a counted pass in the record that backs the head: a clean read on this branch at its current content, by a look run after the branch left the base at `point`."""
-    entries = {
-        str(item.get("sha256")): item
-        for item in cast(list[dict[str, object]], backing.get("images", []))
-    }
+    """None when each entry of these After images has a counted pass in the record that backs the head: a clean read on this branch at its current content, by a look run after the branch left the base at `point`."""
     wanted = set(digests)
-    short = [
-        digest
+    entries = {
+        digest: [i for i in _images(backing) if i.get("sha256") == digest]
         for digest in wanted
-        if digest not in entries
-        or counted(root, head, point, entry_passes(backing, entries[digest])) < NEEDED
-    ]
+    }
+
+    def read(digest: str, start: str) -> bool:
+        return bool(entries[digest]) and all(
+            counted(root, head, start, entry_passes(backing, item)) >= NEEDED
+            for item in entries[digest]
+        )
+
+    short = [digest for digest in wanted if not read(digest, point)]
     if not short:
         return None
     plan = backing.get("plan")
     scope = f" --plan {plan}" if isinstance(plan, str) and plan else ""
     own = branch_point(root, head)
-    held = any(
-        digest in entries
-        and counted(root, head, own, entry_passes(backing, entries[digest])) >= NEEDED
-        for digest in short
-    )
-    again = " --all" if held else ""
+    again = " --all" if any(read(digest, own) for digest in short) else ""
     return (
         f"Look review: {len(short)} of {len(wanted)} After images lack a clean read on this branch; "
         f"run `python3 .hooks/hard-eng.py look{scope}{again} <After images>` again, "
