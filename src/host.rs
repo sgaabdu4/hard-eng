@@ -111,12 +111,19 @@ struct Spent {
     answers: BTreeMap<String, Answer>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    No,
+    Yes,
+    Unread,
+}
+
 #[derive(Clone)]
 enum Answer {
     Reply {
         status: u16,
         body: Vec<u8>,
-        next: bool,
+        next: Next,
     },
     Unkept {
         status: u16,
@@ -463,17 +470,23 @@ impl Host {
                 .map(|value| link_next(value.as_bytes()))
                 .collect(),
         };
-        let more = links.iter().any(|link| *link != Some(false));
-        let next = match side {
-            Side::Signed => "-",
-            Side::Api if links.contains(&None) => "next unread",
-            Side::Api if more => "next yes",
-            Side::Api => "next no",
+        let next = if links.contains(&None) {
+            Next::Unread
+        } else if links.contains(&Some(true)) {
+            Next::Yes
+        } else {
+            Next::No
+        };
+        let column = match (side, next) {
+            (Side::Signed, _) => "-",
+            (Side::Api, Next::Unread) => "next unread",
+            (Side::Api, Next::Yes) => "next yes",
+            (Side::Api, Next::No) => "next no",
         };
         let kept =
             !(300..400).contains(&status) && (side == Side::Api || (200..300).contains(&status));
         if !kept {
-            self.keep(shown, &status.to_string(), next, None);
+            self.keep(shown, &status.to_string(), column, None);
             let location = response
                 .headers()
                 .get("location")
@@ -484,12 +497,8 @@ impl Host {
         match response.body_mut().with_config().limit(room).read_to_vec() {
             Ok(body) => {
                 self.settle(body.len(), None);
-                self.keep(shown, &status.to_string(), next, Some(&body));
-                Answer::Reply {
-                    status,
-                    body,
-                    next: more,
-                }
+                self.keep(shown, &status.to_string(), column, Some(&body));
+                Answer::Reply { status, body, next }
             }
             Err(ureq::Error::BodyExceedsLimit(_)) => self.failed(shown, Failure::OverCap),
             Err(ureq::Error::Timeout(_)) => self.failed(shown, Failure::TimeLimit),
@@ -520,7 +529,7 @@ impl Host {
         self.page(path).map(|(value, _)| value)
     }
 
-    fn page<T: DeserializeOwned>(&self, path: &str) -> Result<(T, bool), HostError> {
+    fn page<T: DeserializeOwned>(&self, path: &str) -> Result<(T, Next), HostError> {
         let url = format!("{}{path}", self.api);
         match self.fetch(&url, path.to_owned(), Side::Api) {
             Answer::Failed(word) => Err(HostError(format!(
@@ -553,7 +562,7 @@ impl Host {
         &self,
         repo: &str,
         commit: &str,
-    ) -> Result<(Vec<CommitPull>, bool), HostError> {
+    ) -> Result<(Vec<CommitPull>, Next), HostError> {
         self.page(&format!(
             "/repos/{repo}/commits/{commit}/pulls?per_page={PAGE}"
         ))
@@ -563,20 +572,20 @@ impl Host {
         let path = format!(
             "/repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page={PAGE}"
         );
-        let (runs, next): (Runs, bool) = self.page(&path)?;
+        let (runs, next): (Runs, Next) = self.page(&path)?;
         listed(&path, runs.total_count, runs.workflow_runs, next)
     }
 
     pub fn jobs(&self, repo: &str, run: u64, attempt: u32) -> Result<Vec<Job>, HostError> {
         let path =
             format!("/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page={PAGE}");
-        let (jobs, next): (Jobs, bool) = self.page(&path)?;
+        let (jobs, next): (Jobs, Next) = self.page(&path)?;
         listed(&path, jobs.total_count, jobs.jobs, next)
     }
 
     pub fn artifacts(&self, repo: &str, run: u64) -> Result<Vec<Artifact>, HostError> {
         let path = format!("/repos/{repo}/actions/runs/{run}/artifacts?per_page={PAGE}");
-        let (found, next): (Artifacts, bool) = self.page(&path)?;
+        let (found, next): (Artifacts, Next) = self.page(&path)?;
         listed(&path, found.total_count, found.artifacts, next)
     }
 
@@ -720,17 +729,26 @@ fn safe_redirect(location: &str, loopback: bool) -> bool {
     location.starts_with("https://") || (loopback && location.starts_with(LOOPBACK))
 }
 
-pub fn whole(total: Option<u64>, count: usize, next: bool) -> bool {
+pub fn whole(total: Option<u64>, count: usize, next: Next) -> bool {
     let count = count as u64;
-    !next && total.map_or(count < PAGE, |total| total == count)
+    next == Next::No && total.map_or(count < PAGE, |total| total == count)
 }
 
-fn listed<T>(path: &str, total: u64, items: Vec<T>, next: bool) -> Result<Vec<T>, HostError> {
+fn listed<T>(path: &str, total: u64, items: Vec<T>, next: Next) -> Result<Vec<T>, HostError> {
+    if next == Next::Unread {
+        return Err(HostError(format!(
+            "GET {path}: the Link header of the host cannot be read, so it is not known if a next page exists, and the answer is not read in full."
+        )));
+    }
     if !whole(Some(total), items.len(), next) {
         return Err(HostError(format!(
             "GET {path}: the host lists {total} items, gave {}{}, so the answer is not read in full. Next step: reduce the items of the run, or ask for a program that reads more than one page.",
             items.len(),
-            if next { " and names a next page" } else { "" }
+            if next == Next::Yes {
+                " and names a next page"
+            } else {
+                ""
+            }
         )));
     }
     Ok(items)
