@@ -704,7 +704,7 @@ def test_the_staging_lines_print_under_the_production_header(released: Path) -> 
     production = github("  push:\n    branches: [main]\n", environment="production")
     texts = {
         ".github/workflows/release.yml": production,
-        WORKFLOW: github(),
+        WORKFLOW: "concurrency: staging\n" + github(),
         "hard-eng.gates.json": gates(),
     }
     kinds = dict(workflow_kinds(released, texts, set()))
