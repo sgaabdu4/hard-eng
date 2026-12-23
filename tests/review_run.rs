@@ -483,7 +483,31 @@ fn a_later_brief_names_the_new_commits_as_the_focus() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(3);
     assert!(!brief.out.contains("They change:"), "{brief:?}");
-    assert!(brief.out.contains("joined with the base"), "{brief:?}");
+    let joined = "The branch was joined with the base since the last read head";
+    assert!(brief.out.contains(joined), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn a_brief_says_only_what_happened_since_the_last_round() -> Tested {
+    let lab = Lab::new("review-since")?;
+    let older = lab.head()?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    let read = lab.head()?;
+    let main = lab.git(&["rev-parse", "main"])?;
+    let brief = lab.review_on("HEAD~1", &[])?;
+    let other = format!("The last round read a diff for another base, from {main}, so read");
+    assert!(brief.out.contains(&other), "{brief:?}");
+    lab.git(&["reset", "-q", "--hard", &older])?;
+    let brief = lab.review(&[])?;
+    let back = format!("HEAD went back to a commit before the last read head {read}, so read");
+    assert!(brief.out.contains(&back), "{brief:?}");
+    lab.git(&["reset", "-q", "--hard", &read])?;
+    lab.git(&["commit", "-q", "--amend", "-m", "other words"])?;
+    let brief = lab.review(&[])?;
+    let lost = format!("HEAD does not hold the last read head {read}, as after a rebase");
+    assert!(brief.out.contains(&lost), "{brief:?}");
     Ok(())
 }
 
@@ -494,7 +518,8 @@ fn a_rebased_or_amended_branch_keeps_its_rounds_and_says_so() -> Tested {
     lab.git(&["commit", "-q", "--amend", "-m", "other words"])?;
     let brief = lab.review(&[])?;
     brief.is_brief(2);
-    assert!(brief.out.contains("rebased, amended or joined"));
+    let lost = "HEAD does not hold the last read head";
+    assert!(brief.out.contains(lost), "{brief:?}");
     lab.git(&["switch", "-q", "main"])?;
     lab.commit("base.txt", "one\ntwo\nthree\n")?;
     lab.git(&["switch", "-q", "work"])?;
