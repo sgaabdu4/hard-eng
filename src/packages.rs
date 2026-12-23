@@ -21,6 +21,8 @@ const LIST_FILE: &str = "osv-scalibr/npm/all.zip";
 const LIST_RECORD: &str = "npm.json";
 /// In seconds. A version that passes the release age is looked up in a list from after its release.
 pub const LIST_AGE_LIMIT: u64 = 86_400;
+/// In seconds. A project can ask for more than these three days, not for less.
+pub const RELEASE_AGE_FLOOR: u64 = 259_200;
 // A version with published advisories: a list that does not name it cannot be used.
 const KNOWN_BAD: (&str, &str) = ("flatmap-stream", "0.1.1");
 const NETWORK_ENV: [&str; 9] = [
@@ -600,7 +602,7 @@ impl fmt::Display for Young {
         } = self;
         write!(
             out,
-            "{package}@{version}: published {published}, {age} seconds ago; the project asks for {required}"
+            "{package}@{version}: published {published}, {age} seconds ago; the check asks for {required}"
         )
     }
 }
@@ -706,17 +708,20 @@ pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn setting(root: &Path) -> Result<ReleaseAge, String> {
-    let unset = || {
-        "bunfig.toml sets no minimumReleaseAge in [install], so there is no age to hold the new packages to. Next step: set it, in seconds.".to_owned()
-    };
+fn setting(root: &Path) -> Result<Option<ReleaseAge>, String> {
     if fs::symlink_metadata(root.join("bunfig.toml")).is_err() {
-        return Err(unset());
+        return Ok(None);
     }
     let text = git::read_project_file(root, "bunfig.toml")
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .ok_or("bunfig.toml is not a regular UTF-8 file")?;
-    release_age(&text)?.ok_or_else(unset)
+    release_age(&text)
+}
+
+// A raise, not a finding: the fault to stop is a young package, and the setting only names an age.
+fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
+    age.filter(|age| !age.excludes_version(&package.name, &package.version))
+        .map_or(RELEASE_AGE_FLOOR, |age| age.seconds.max(RELEASE_AGE_FLOOR))
 }
 
 fn release(
@@ -734,7 +739,7 @@ fn release(
     read_release(&report, run.status.code(), package, required, now)
 }
 
-/// Holds each package that the change adds to `bun.lock` to the release age of the project.
+/// Holds each package that the change adds to `bun.lock` to a release age.
 pub fn young(bun: &Path, root: &Path, base_lock: Option<&str>, now: SystemTime) -> Checked<Young> {
     let head = match head_lock(root) {
         Ok(Some(text)) => lock(root, &text),
@@ -760,20 +765,15 @@ pub fn young(bun: &Path, root: &Path, base_lock: Option<&str>, now: SystemTime) 
     };
     let mut checked = Checked::none();
     for package in added {
-        if age.excludes_version(&package.name, &package.version) {
-            continue;
-        }
-        match release(bun, root, package, age.seconds, now) {
+        match release(bun, root, package, required(age.as_ref(), package), now) {
             Ok(young) => checked.found.extend(young),
             Err(why) => checked.unproved.push(why),
         }
     }
     for (name, source) in other {
-        if !age.excludes_version(name, source) {
-            checked.unproved.push(format!(
-                "{name}@{source} is not from a package registry, so no publish time is known for it"
-            ));
-        }
+        checked.unproved.push(format!(
+            "{name}@{source} is not from a package registry, so no publish time is known for it"
+        ));
     }
     checked
 }
