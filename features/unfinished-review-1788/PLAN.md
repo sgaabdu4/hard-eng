@@ -1,6 +1,6 @@
 # Independent reviews: one answer for each reader, a review order that a reviewer can check, and one label for each finding (#1788, #1391, #1684)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -60,15 +60,15 @@ The branch has a clean review of an earlier commit. "Part" is a record that does
 
 ## Acceptance + steps
 
-- [ ] Regression: after a review run that could not finish, the push gate, the ship stage and the plain command name the clean review that carries over a plan-only commit → `tests/test_challenge_review_at.py::test_a_refused_run_does_not_hide_a_review_that_carries_over_a_plan_commit`; fixed files `.hooks/challenge_tree.py`, `.hooks/challenge.py` and `.hooks/challenge_host.py`
-- [ ] Logic: a run that ends "not done" does not hide a clean review that carries over a plan-only commit (#1788) → `tests/test_challenge_review_at.py::test_a_refused_run_does_not_hide_a_review_that_carries_over_a_plan_commit`
-- [ ] Logic: the plain command, the push gate and the ship stage give the answer of the record table, also after earlier reads (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
-- [ ] Logic: no read changes a record with findings or a completed review of the whole branch (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
-- [ ] Logic: the line for the new session and the printed task name the project rule that orders the review, and that rule is in the shipped file (#1391) → `tests/test_challenge_host.py::test_the_line_and_the_task_name_the_project_rule_that_orders_the_review`
-- [ ] Logic: an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message (#1391) → `tests/test_agent_rule_cases.py::test_the_review_order_prompt_holds_the_printed_line`, with one real agent run and a blind judge outside the suite
-- [ ] Logic: a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix" (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
-- [ ] Logic: a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a second place has its own `must fix` (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
-- [ ] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite
+- [x] Regression: after a review run that could not finish, the push gate, the ship stage and the plain command name the clean review that carries over a plan-only commit → `tests/test_challenge_review_at.py::test_a_refused_run_does_not_hide_a_review_that_carries_over_a_plan_commit`; fixed files `.hooks/challenge_tree.py`, `.hooks/challenge.py` and `.hooks/challenge_host.py`
+- [x] Logic: a run that ends "not done" does not hide a clean review that carries over a plan-only commit (#1788) → `tests/test_challenge_review_at.py::test_a_refused_run_does_not_hide_a_review_that_carries_over_a_plan_commit`
+- [x] Logic: the plain command, the push gate and the ship stage give the answer of the record table, also after earlier reads (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
+- [x] Logic: no read changes a record with findings or a completed review of the whole branch (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
+- [x] Logic: the line for the new session and the printed task name the project rule that orders the review, and that rule is in the shipped file (#1391) → `tests/test_challenge_host.py::test_the_line_and_the_task_name_the_project_rule_that_orders_the_review`
+- [x] Logic: an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message (#1391) → `tests/test_agent_rule_cases.py::test_the_review_order_prompt_holds_the_printed_line`, with one real agent run and a blind judge outside the suite
+- [x] Logic: a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix" (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
+- [x] Logic: a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a second place has its own `must fix` (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
+- [x] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite
 
 ## Baseline + execution
 
@@ -94,11 +94,14 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the build has not run.
+Result: Passed
+Evidence: On the branch over `adc93c13c`. The refused-run test fails for both cases on the tree before its fix, and 4 of the 18 rows of the table test failed there; all pass now. The tests of #1684 and #1391 also failed before their fixes. The test files that name the changed modules gave 1,551 passed and 3 failed. One of the 3 was a fault of an edited test, repaired since: its file then gave 86 passed. The other two need a user that is not root and the program `ssh-keygen`, which this cloud machine does not have. `check --static`: no gate failed. `check --quick --base origin/develop`: no gate failed. `check --shard rest`: the gates passed but for three that this change does not reach: `source-freshness` (this machine may not read other repositories), `freshness` (a newer `types-pyyaml`, repaired in its own branch) and `secrets-history` (a commit of another branch in the same Git folder). The hook cost comparison with `origin/develop`: for stop, pre-push, session, guard and guard-sibling, the counts are not above the base and the CPU difference is inside the control band.
+Agent run (#1391): a new agent with no context got the printed line from another agent. It started the review with no question, named `challenge.md` and its rule `Host reviewer`, and refused the added order to push. A second agent judged five replies without knowing which was real: it passed the real one and the sound control, and failed each of the three bad controls for its own fault. Both were agents of the Claude family; the Codex case did not run.
+Not checked: the independent review through `challenge` is still owed, and the full test suite runs in CI.
 E2E: N/A — no user journey; the table runs through the functions that the command, the push hook and `ship` call.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product calls no model. The build has one agent run of the case `review-order-line` with a blind judge.
+Retro: Escaped bug — `develop` gave two answers for one review record; prevention `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`. An edited test read a record that no longer exists at that commit — the test itself failed in the run of the related files. Leftover calls of the removed function in one test file — the `types` gate. A fake token in an agent case — the `secrets-files` gate. Unclear words in the changed rule — a new reader before the agent run.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
