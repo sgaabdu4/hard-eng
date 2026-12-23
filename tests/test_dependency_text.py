@@ -3,13 +3,13 @@
 import json
 from pathlib import Path
 
-import debt
 import debt_change
 import pytest
 import ship_scope
 from change_size import dependency_bump_needs_no_plan, size_verdict
 from conftest import commit, git, init
-from test_debt_schedule import adopted, project, schedules
+from test_debt_schedule import adopted, project
+from test_planned_update import owes_no_tenth, write
 
 __all__ = ["project"]
 
@@ -148,21 +148,15 @@ def moved(tmp_path: Path, edits: list[Edit]) -> tuple[Path, str]:
     """A branch with the edits and a plan of its own, not yet committed."""
     root = tmp_path / "repo"
     init(root)
-    write(root, BASE)
+    write(root, {**BASE})
     base = commit(root, "base").strip()
     git(root, "switch", "-qc", "bump")
     for name, old, new in edits:
         text = (root / name).read_text()
         assert text.count(old) == 1, (name, old)
         (root / name).write_text(text.replace(old, new))
-    write(root, PLAN)
+    write(root, {**PLAN})
     return root, base
-
-
-def write(root: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
 
 
 @pytest.mark.parametrize("edits", MOVES.values(), ids=MOVES)
@@ -212,10 +206,4 @@ def test_the_debt_schedule_skips_a_planned_version_move(
     changed = BASE[name].replace(old, new)
     write(project, {name: changed, "deno.lock": '{"version": "5"}\n', **PLAN})
     commit(project, "bump with its plan")
-    debt.require_shrink(project, main)
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(2, 0)]
-    write(project, {"module.py": "value = 1\n"})
-    commit(project, "other work beside the update")
-    with pytest.raises(ValueError, match="does not count this PR"):
-        debt.require_shrink(project, main)
+    owes_no_tenth(project, main)
