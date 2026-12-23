@@ -10,7 +10,7 @@ import agent_compare
 import agent_results
 import pytest
 from agent_checks import Access, Ungraded, main
-from agent_clients import Agent, Client, Ready
+from agent_clients import CLIENTS, Agent, Client, Ready
 from conftest import SOURCE, commit, init
 from test_agent_compare import GOOD_DIAGNOSIS
 
@@ -219,3 +219,14 @@ def test_controls_are_kept_only_for_a_name_with_a_version(
         Ungraded,
     )
     assert (calibrated is not None) is kept
+
+
+def test_the_claude_default_follows_the_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = tmp_path / "hard-eng"
+    local.mkdir()
+    profile = {"claude": {"reasoning": {"model": "claude-made-up-7"}}}
+    (local / "models.json").write_text(json.dumps({"hosts": profile}))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    assert CLIENTS["claude"].model == "claude-made-up-7"
