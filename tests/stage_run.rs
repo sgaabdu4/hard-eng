@@ -2030,6 +2030,12 @@ fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
             "key js-lint: not computed, the project cannot be read",
         ),
         (
+            "the cause holds line ends",
+            record.clone(),
+            Err("git failed: hint\nerror: bad tree\r\n".to_owned()),
+            "key js-lint: not computed, git failed: hint error: bad tree",
+        ),
+        (
             "the owner refuses the key of the job",
             record.clone(),
             Ok(keys_of(
