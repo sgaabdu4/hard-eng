@@ -12,10 +12,13 @@ import yaml
 from conftest import SOURCE, commit, git, init
 from gate_config import Gate, Group
 from pr_text import body_problem
+from test_submodule_sync import allow_file_protocol
 
 import official_skills
 
 OLD, TARGET, YOUNG = "a" * 40, "b" * 40, "c" * 40
+SKILL = ".agents/skill-sources/skill"
+SKILL_URL = "https://github.com/example/skill.git"
 COPY = ".agents/skills/backend/references/official/vendor-x"
 GATE: Gate = {
     "name": "source-freshness",
@@ -25,15 +28,20 @@ GATE: Gate = {
         "ls-files",
         "--stage",
         "--",
+        ".agents/skill-sources",
         ":(glob).agents/skills/*/references/official/**/SOURCE.json",
     ],
     "report": {"type": "freshness", "path": "coverage/sources.txt", "stdout": True},
 }
 OTHER: Gate = {**GATE, "name": "freshness", "command": ["false"]}
-REBUILD = f"""from pathlib import Path
-folder = Path("{COPY}")
-(folder / "guide.md").write_text((folder / "SOURCE.json").read_text())
-(folder / "added.md").write_text("new guide\\n")
+REBUILD = f"""import json, sys
+from pathlib import Path
+for record in sorted(Path(".").glob(".agents/skills/*/references/official/*/SOURCE.json")):
+    if json.loads(record.read_text())["commit"] == "{TARGET}":
+        if record.parent.name == "vendor-large":
+            sys.exit("one section is too large")
+        record.with_name("guide.md").write_text(record.read_text())
+        record.with_name("added.md").write_text("new guide\\n")
 """
 LISTING = (
     "api --paginate --slurp repos/owner/name/pulls?state=open&per_page=100"
@@ -55,35 +63,30 @@ OWN = [pull(7, "owner/name")]
 FORK = [pull(8, "stranger/name"), pull(9, None)]
 
 
-def copy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> Path:
-    """A repository with one official copy, and GitHub's saved answer for its pin: one commit past the cutoff and one that is too young."""
-    root = tmp_path / "project"
-    init(root)
-    (root / COPY).mkdir(parents=True)
-    record = {"repo": "example/x", "path": "skills/x", "commit": OLD}
-    (root / COPY / "SOURCE.json").write_text(json.dumps(record) + "\n")
-    (root / COPY / "guide.md").write_text("old guide\n")
-    (root / "official_skills.py").write_text(REBUILD)
-    (root / ".hooks").mkdir()
-    for name in ("source_pins.py", "project_files.py"):
-        (root / ".hooks" / name).write_text((SOURCE / ".hooks" / name).read_text())
-    commit(root, "pin the old commit")
-    answer = {
-        "status": status,
-        "commits": [
-            {"sha": sha, "commit": {"committer": {"date": date}}}
-            for sha, date in (
-                (TARGET, "2026-12-01T00:00:00Z"),
-                (YOUNG, "2099-01-01T00:00:00Z"),
-            )
-            if status == "ahead"
-        ],
-    }
+def add_copy(root: Path, folder: str, repository: str) -> None:
+    (root / folder).mkdir(parents=True)
+    record = {"repo": repository, "path": "skills/x", "commit": OLD}
+    (root / folder / "SOURCE.json").write_text(json.dumps(record) + "\n")
+    (root / folder / "guide.md").write_text("old guide\n")
+
+
+def github_says(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[str, str, str]]
+) -> None:
+    """GitHub's saved answer for the pin of each repository: its pin, its status, and one commit past the cutoff before one that is too young."""
 
     def reply(request: urllib.request.Request, timeout: float) -> io.BytesIO:
-        assert request.full_url.endswith(f"/repos/example/x/compare/{OLD}...HEAD")
         assert timeout
-        return io.BytesIO(json.dumps(answer).encode())
+        owner, name, _, compared = request.full_url.split("/repos/")[1].split("/")
+        pinned, status, target = answers[f"{owner}/{name}"]
+        assert compared == f"{pinned}...HEAD"
+        dates = {target: "2026-12-01T00:00:00Z", YOUNG: "2099-01-01T00:00:00Z"}
+        commits = [
+            {"sha": sha, "commit": {"committer": {"date": date}}}
+            for sha, date in dates.items()
+            if status == "ahead"
+        ]
+        return io.BytesIO(json.dumps({"status": status, "commits": commits}).encode())
 
     def groups(_root: Path) -> list[Group]:
         return [{"path": ".", "checks": [OTHER, GATE]}]
@@ -91,7 +94,32 @@ def copy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -
     monkeypatch.setenv("GH_TOKEN", "test-token")
     monkeypatch.setattr("https_open.open_https", reply)
     monkeypatch.setattr("gate_config.load_groups", groups)
+
+
+def copy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> Path:
+    """A repository with one official copy whose pin has this status."""
+    root = tmp_path / "project"
+    init(root)
+    add_copy(root, COPY, "example/x")
+    (root / "official_skills.py").write_text(REBUILD)
+    (root / ".hooks").mkdir()
+    for name in ("source_pins.py", "project_files.py"):
+        (root / ".hooks" / name).write_text((SOURCE / ".hooks" / name).read_text())
+    commit(root, "pin the old commit")
+    github_says(monkeypatch, {"example/x": (OLD, status, TARGET)})
     return root
+
+
+def publish_moves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: Path, work: Path
+) -> tuple[Path, int]:
+    """The second job: a clean checkout of the same commit, with only the folder of the first job."""
+    git(root, "reset", "-q", "--hard")
+    remote = tmp_path / "remote.git"
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(root, "remote", "add", "origin", str(remote))
+    saved_gh(tmp_path, monkeypatch, [])
+    return remote, official_skills.publish(root, work, "owner/name")
 
 
 def test_a_due_copy_moves_and_the_patch_holds_the_move(
@@ -131,6 +159,120 @@ def test_nothing_due_and_a_manual_pin_give_no_patch(
     assert git(root, "status", "--porcelain") == ""
 
 
+def test_a_pin_for_a_person_does_not_hold_back_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One copy cannot be rebuilt, one moves and one is off its branch; the first and the last need a person."""
+    root = copy_project(tmp_path, monkeypatch, "ahead")
+    official = Path(COPY).parent
+    large, off = f"{official}/vendor-large", f"{official}/vendor-y"
+    add_copy(root, large, "example/large")
+    add_copy(root, off, "example/y")
+    commit(root, "two more copies")
+    github_says(
+        monkeypatch,
+        {
+            "example/x": (OLD, "ahead", TARGET),
+            "example/large": (OLD, "ahead", TARGET),
+            "example/y": (OLD, "diverged", TARGET),
+        },
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+
+    assert official_skills.move_due(root, work) == 0
+
+    output = capfd.readouterr().out
+    left = output.partition("Not moved; a person must look at each of these:\n")[2]
+    first, second = left.splitlines()
+    assert first.startswith(f"{large}/SOURCE.json: the move failed: ")
+    assert second.startswith(
+        f".: Outdated direct dependencies: {off}/SOURCE.json {OLD} → "
+        "a commit not on its default branch. Move each pin to its target by hand"
+    )
+    assert "Every direct dependency" not in output
+    assert "Nothing is due" not in output
+    remote, code = publish_moves(tmp_path, monkeypatch, root, work)
+    assert code == 0
+    branch = official_skills.PINS_BRANCH
+    assert git(remote, "diff", "--name-only", f"{branch}~1", branch).splitlines() == [
+        f"{COPY}/SOURCE.json",
+        f"{COPY}/added.md",
+        f"{COPY}/guide.md",
+    ]
+    body = (work / "body.md").read_text()
+    assert (
+        f"This change does not move these pins. A person must look at each one:\n\n```text\n{left}```\n"
+        in body
+    )
+    assert body_problem(body) is None
+    assert f"pin {large}" not in body
+
+
+def test_a_due_skill_submodule_moves_and_its_pin_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream = tmp_path / "upstream"
+    init(upstream)
+    (upstream / "SKILL.md").write_text("first\n")
+    first = commit(upstream, "first")
+    (upstream / "SKILL.md").write_text("second\n")
+    second = commit(upstream, "second")
+    root = copy_project(tmp_path, monkeypatch, "identical")
+    allow_file_protocol(monkeypatch)
+    git(root, "submodule", "add", "-q", str(upstream), SKILL)
+    git(root, "-C", SKILL, "checkout", "-q", first)
+    git(root, "config", "--file", ".gitmodules", f"submodule.{SKILL}.url", SKILL_URL)
+    commit(root, "pin the first commit")
+    github_says(
+        monkeypatch,
+        {
+            "example/x": (OLD, "identical", TARGET),
+            "example/skill": (first, "ahead", second),
+        },
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+
+    assert official_skills.move_due(root, work) == 0
+
+    assert git(root, "-C", SKILL, "rev-parse", "HEAD") == second
+    remote, code = publish_moves(tmp_path, monkeypatch, root, work)
+    assert code == 0
+    branch = official_skills.PINS_BRANCH
+    assert git(remote, "diff", "--name-only", f"{branch}~1", branch) == SKILL
+    pinned = git(remote, "ls-tree", branch, "--", SKILL)
+    assert pinned == f"160000 commit {second}\t{SKILL}"
+    body = (work / "body.md").read_text()
+    assert f"git -C {SKILL} checkout --quiet {second}" in body
+    assert "A person must look" not in body
+
+
+def saved_gh(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pulls: list[Pull],
+    refusal: str = "",
+) -> None:
+    """A `gh` that gives these pull requests in pages and opens a new one, or refuses to."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tmp_path / "pulls.json").write_text(
+        json.dumps([pulls[at : at + 100] for at in range(0, len(pulls), 100)])
+    )
+    (tools / "gh").write_text(
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/asked.txt\n'
+        f'if [ "$1" = api ]; then cat {tmp_path}/pulls.json; exit 0; fi\n'
+        + (
+            f"echo '{refusal}' >&2; exit 1\n"
+            if refusal
+            else "echo https://github.com/owner/name/pull/9\n"
+        )
+    )
+    (tools / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+
+
 def ready_to_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -160,22 +302,7 @@ def ready_to_publish(
     (work / "pins.patch").write_text(git(root, "diff", "--binary") + "\n")
     git(root, "checkout", "-q", "--", ".")
     (work / "steps.txt").write_text(".: python3 official_skills.py\n")
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    (tmp_path / "pulls.json").write_text(
-        json.dumps([pulls[at : at + 100] for at in range(0, len(pulls), 100)])
-    )
-    (tools / "gh").write_text(
-        f'#!/bin/sh\necho "$@" >> {tmp_path}/asked.txt\n'
-        f'if [ "$1" = api ]; then cat {tmp_path}/pulls.json; exit 0; fi\n'
-        + (
-            f"echo '{refusal}' >&2; exit 1\n"
-            if refusal
-            else "echo https://github.com/owner/name/pull/9\n"
-        )
-    )
-    (tools / "gh").chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    saved_gh(tmp_path, monkeypatch, pulls, refusal)
     return root, work, remote
 
 
@@ -276,7 +403,7 @@ def stage(root: Path, mode: str, name: str, text: str = "new\n") -> None:
     git(root, "update-index", "--add", "--cacheinfo", f"{mode},{value},{name}")
 
 
-HOOK, SKILL = ".hooks/guard.py", ".agents/skill-sources/skill"
+HOOK = ".hooks/guard.py"
 CHANGES = [
     pytest.param("160000", SKILL, True, id="submodule"),
     pytest.param("160000", f"{COPY}/guide.md", False, id="submodule-in-a-copy"),
