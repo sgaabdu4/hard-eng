@@ -18,6 +18,7 @@ from typing import IO
 from bun_reach import (
     bun_node,
     bun_tests_batch,
+    cached_yaml,
     install_launcher,
     link_bun_outside_mise,
     without_store_bun,
@@ -160,8 +161,10 @@ def quick_mode() -> bool:
     return "--quick" in sys.argv
 
 
-def yaml_python(*arguments: str, options: tuple[str, ...] = ()) -> list[str]:
-    command = ["uv", "run", *options, "--no-project", "--with", "pyyaml", "--python"]
+def yaml_python(
+    *arguments: str, options: tuple[str, ...] = (), requirement: str = "pyyaml"
+) -> list[str]:
+    command = ["uv", "run", *options, "--no-project", "--with", requirement, "--python"]
     return [*command, sys.executable, "python", *arguments]
 
 
@@ -171,8 +174,13 @@ def ensure_python_runtime(*, options: tuple[str, ...] = ()) -> None:
         os.environ.pop("VIRTUAL_ENV", None)
     if importlib.util.find_spec("yaml") is None:
         os.environ[RESTARTED] = "1"
+        cached = "" if "--offline" in options else cached_yaml()
+        if cached:
+            options = ("--offline", *options)
+        requirement = cached or "pyyaml"
         try:
-            os.execvp("uv", yaml_python(*sys.argv, options=options))
+            command = yaml_python(*sys.argv, options=options, requirement=requirement)
+            os.execvp("uv", command)
         except FileNotFoundError as error:
             raise FileNotFoundError(
                 "uv is not on PATH; Hard Eng needs it. Install uv, then run again."
