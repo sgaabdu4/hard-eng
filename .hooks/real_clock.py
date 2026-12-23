@@ -85,6 +85,12 @@ POSITIONAL_SELECTOR_HEADER = (
 SELECTOR_DIRECT_MARKS = (":nth-", "xpath=", "__", "._")
 XPATH_OPEN_MARKS = ("'//", '"//', "`//", "(//", ">> //", ".//")
 XPATH_STRATEGY_MARKS = ("By.xpath", "document.evaluate")
+XPATH_ALIAS_MARKS = ("xpath/", "xpath:", "'xpath'", '"xpath"') + (
+    "by_xpath",
+    "cy.xpath",
+    ".waitForXPath",
+    ".$x",
+)
 SELECTOR_CALL_HINTS = (
     "locator",
     "frameLocator",
@@ -104,6 +110,8 @@ SELECTOR_CALL_HINTS = (
     ".click",
     ".hover",
     "document.evaluate",
+    ".$",
+    ".waitForXPath",
 )
 PLAYWRIGHT_TAIL = (
     "wait for the element, the network call or the state instead; for a set length, "
@@ -636,7 +644,10 @@ def positional_selector_hits(name: str, text: str) -> list[str]:
         and (
             any(mark in text for mark in XPATH_OPEN_MARKS)
             or any(mark in text for mark in XPATH_STRATEGY_MARKS)
-            or (kind == "python" and ('"xpath"' in text or "'xpath'" in text))
+            or (
+                ("xpath" in text or "XPath" in text or ".$x" in text)
+                and any(mark in text for mark in XPATH_ALIAS_MARKS)
+            )
             or _has_xpath_strategy(text)
         )
     )
