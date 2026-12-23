@@ -1,0 +1,918 @@
+mod command;
+mod scratch;
+mod support;
+
+use serde_json::{Value, json};
+use std::error::Error;
+use std::io::Write;
+use std::path::Path;
+use std::process::Stdio;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const SKIP: &str = "skips the Git hooks of this project";
+const OVERRIDE: &str = "turns off the Git hooks through core.hooksPath";
+const CONFIG: &str = "This changes core.hooksPath";
+const FORCE: &str = "the command does not name your branch";
+const BASE: &str = "force push rewrites the base branch";
+const DELETE: &str = "deletes the base branch";
+const DELETE_UNNAMED: &str = "deletes branches, and the command does not name each one";
+const MERGE: &str = "merges directly";
+const RULES: &str = "changes the branch rules of the host";
+const HIDDEN: &str = "cannot read";
+const UNREAD: &str = "cannot read the part of this command";
+
+fn claude(command: &str, cwd: &Path) -> Value {
+    json!({
+        "session_id": "abc123",
+        "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+        "transcript_path": "/transcripts/abc123.jsonl",
+        "cwd": cwd,
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+            "command": command,
+            "description": "Run a command",
+            "timeout": 120_000,
+            "run_in_background": false
+        },
+        "tool_use_id": "toolu_01"
+    })
+}
+
+fn codex(command: &str, cwd: &Path) -> Value {
+    json!({
+        "session_id": "0199-codex",
+        "transcript_path": null,
+        "cwd": cwd,
+        "hook_event_name": "PreToolUse",
+        "model": "gpt-5",
+        "permission_mode": "default",
+        "turn_id": "turn-1",
+        "tool_name": "Bash",
+        "tool_use_id": "call-1",
+        "tool_input": { "command": command }
+    })
+}
+
+fn answer(input: &Value, claude_root: Option<&Path>) -> Result<Option<String>, Box<dyn Error>> {
+    let mut program = command::program()?;
+    program.arg("hook").env_remove("CLAUDE_PROJECT_DIR");
+    if let Some(root) = claude_root {
+        program.env("CLAUDE_PROJECT_DIR", root);
+    }
+    let mut child = program
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(input.to_string().as_bytes())?;
+    let out = child.wait_with_output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(0), "{input}: {said}");
+    assert_eq!(said, "", "{input}");
+    if out.stdout.is_empty() {
+        return Ok(None);
+    }
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    let reason = reply
+        .pointer("/hookSpecificOutput/permissionDecisionReason")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("no reason in {reply}"))?
+        .to_owned();
+    assert_eq!(
+        reply,
+        json!({ "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }})
+    );
+    Ok(Some(reason))
+}
+
+/// Each row goes in once in the form of each client; every wrong row is named.
+fn judge(name: &str, rows: &[(&str, Option<&str>)]) -> Tested {
+    let cwd = scratch::scratch(&format!("guard-{name}"))?;
+    let mut wrong = Vec::new();
+    for (command, expected) in rows {
+        for (client, input, root) in [
+            ("claude", claude(command, &cwd), Some(cwd.as_path())),
+            ("codex", codex(command, &cwd), None),
+        ] {
+            let found = answer(&input, root)?;
+            let right = match (&found, expected) {
+                (None, None) => true,
+                (Some(reason), Some(part)) => reason.contains(part),
+                _ => false,
+            };
+            if !right {
+                wrong.push(format!(
+                    "{client}: {command}\n  expected {expected:?}\n  found {found:?}"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+fn all<'a>(commands: &[&'a str], expected: Option<&'a str>) -> Vec<(&'a str, Option<&'a str>)> {
+    commands
+        .iter()
+        .map(|command| (*command, expected))
+        .collect()
+}
+
+#[test]
+fn a_hook_skip_is_refused_in_each_spelling() -> Tested {
+    let rows = all(
+        &[
+            "git push --no-verify origin feature",
+            "git push origin feature --no-verify",
+            "git push --no-veri origin feature",
+            "git push 2>&1 --no-verify",
+            "git push --no-verify 2>&1 | tail -5",
+            "git push --no-ver\\ify",
+            "git push $'--no-verify'",
+            "git push $'\\x2d-no-verify'",
+            "git \"push\" --no-verify",
+            "git pu'sh' --no-\"verify\"",
+            "git push --dry-run --no-verify origin feature",
+            "git push -o ci.skip --no-verify",
+            "git commit --no-verify -m 'save'",
+            "git commit --no-verif -m save",
+            "git commit -n -m save",
+            "git commit -nm save",
+            "git commit -anm save",
+            "git commit -am save -n",
+            "git commit -am \"save: it's done\" --no-verify",
+            "git commit -m x 2>/dev/null -n",
+            "git commit --amend --no-edit --no-verify",
+            "git commit --amend --no-edit -n",
+            "git commit --no-verify -m \"$(cat <<'EOF'\nFix the label\n\nIt's (really) done.\nEOF\n)\"",
+            "git commit -n -F - <<'EOF'\nFix the label\nEOF",
+            "git commit -F - <<'EOF' --no-verify\nFix the label\nEOF",
+            "git commit -F - <<EOF && git push --no-verify\nFix the label\nEOF",
+            "git merge --no-verify origin/main",
+            "git merge --no-verify --no-ff topic",
+            "git rebase --no-verify main",
+            "git pull --no-verify",
+            "git am -n fix.patch",
+            "git am --no-verify < fix.patch",
+            "cd app && git add -A && git commit --no-verify -m wip",
+            "cd app&&git commit -n -m x",
+            "(git push --no-verify)",
+            "{ git push --no-verify; }",
+            "! git push --no-verify",
+            "true || git push --no-verify",
+            "echo \"$(git push --no-verify)\"",
+            "echo `git push --no-verify`",
+            "if git diff --quiet; then git push --no-verify; fi",
+            "for b in a b; do git push origin \"$b\" --no-verify; done",
+            "while read -r b; do git push --no-verify origin $b; done < list",
+            "case $x in a) git push --no-verify ;; esac",
+            "publish() { git push --no-verify \"$@\"; }; publish origin",
+            "diff <(git push --no-verify) b",
+            "cat <<EOF\n$(git push --no-verify)\nEOF",
+            "[ -f x ] && git push --no-verify",
+            "sleep 5 & git push --no-verify &",
+            "git -C dir push --no-verify",
+            "git -C \"/tmp/my repo\" push --no-verify",
+            "git -C \"$(git rev-parse --show-toplevel)\" push --no-verify",
+            "git --no-pager -c color.ui=never push --no-verify",
+            "git --git-dir .git --work-tree . commit -n -m x",
+            "GIT_TRACE=1 git push --no-verify",
+            "/usr/bin/git push --no-verify",
+            "\\git push --no-verify",
+            "\"$(brew --prefix)/bin/git\" push --no-verify",
+            "env git push --no-verify",
+            "env -i PATH=\"$PATH\" git push --no-verify",
+            "env -u GIT_DIR GIT_TRACE=1 git push --no-verify",
+            "env -S 'git push --no-verify'",
+            "command git push --no-verify",
+            "exec git push --no-verify",
+            "nohup git push --no-verify >push.log 2>&1 &",
+            "time git push --no-verify",
+            "time -p git push --no-verify",
+            "timeout 60 git push --no-verify",
+            "timeout -k 5 --signal=TERM 60s git push --no-verify",
+            "timeout --signal TERM 60s git push --no-verify",
+            "nice -n 10 git push --no-verify",
+            "nice git push --no-verify",
+            "sudo -u build git push --no-verify",
+            "sudo GIT_TRACE=1 git push --no-verify",
+            "echo origin | xargs git push --no-verify",
+            "ls | xargs -n 1 -P4 -I{} git -C {} push --no-verify",
+            "bash -c 'git push --no-verify'",
+            "bash -lc \"cd app && git push --no-verify\"",
+            "bash -c \"cd $dir && git push --no-verify\"",
+            "bash -euo pipefail -c 'git push --no-verify'",
+            "bash --norc -c 'git push --no-verify'",
+            "sh -c \"bash -c 'git push --no-verify'\"",
+            "zsh -c 'git push --no-verify'",
+            "dash -ec 'git push --no-verify'",
+            "eval 'git push --no-verify'",
+            "eval git push --no-verify",
+            "bash <<'EOF'\ncd app\ngit push --no-verify\nEOF",
+            "bash -s <<EOF\ngit push --no-verify\nEOF",
+            "sh <<< 'git push --no-verify'",
+        ],
+        Some(SKIP),
+    );
+    judge("skip", &rows)
+}
+
+#[test]
+fn a_word_that_only_looks_like_a_hook_skip_passes() -> Tested {
+    let rows = all(
+        &[
+            "git push origin feature",
+            "git push -n origin main",
+            "git push --dry-run origin main",
+            "git push -u origin feature",
+            "git push --verify origin feature",
+            "git push -o --no-verify origin feature",
+            "git push --push-option --no-verify origin feature",
+            "git commit -m 'fix the label'",
+            "git commit -m \"no-verify in text\"",
+            "git commit -m 'never run git push --no-verify'",
+            "git commit -m --no-verify",
+            "git commit -mn",
+            "git commit -am 'n'",
+            "git commit -uno -m save",
+            "git commit -Snone -m save",
+            "git commit -- --no-verify",
+            "git commit --message -n",
+            "git commit --amend --no-edit",
+            "git commit -m \"$(cat <<'EOF'\nStop --no-verify\n\ngit push --no-verify is refused (see `docs`)\nEOF\n)\"",
+            "git commit -F - <<'EOF'\ngit commit -n and git push --no-verify\nEOF",
+            "git merge -n origin/main",
+            "git merge --no-ff --no-edit topic",
+            "git merge --verify-signatures topic",
+            "git rebase -n main",
+            "git log -n 5",
+            "git log --grep commit -n 5",
+            "git log --oneline -n5 -- src",
+            "git show --no-verify",
+            "echo 'never run git push --no-verify'",
+            "echo \"git push --no-verify\" >> notes.md",
+            "echo git push --no-verify",
+            "printf '%s\\n' 'git commit -n'",
+            "rg -n 'git push --no-verify' src",
+            "grep -rn -- --no-verify .",
+            "# git push --no-verify\ngit status",
+            "git status # then git push --no-verify",
+            "cat > notes.md <<'EOF'\ngit push --no-verify\nEOF",
+            "cat > run.sh <<EOF\n#!/bin/bash\ngit push --no-verify\nEOF",
+            "python3 - <<'EOF'\nprint('git push --no-verify')\nEOF",
+            "python3 -c \"print('git push --no-verify')\"",
+            "node -e 'console.log(`git push --no-verify`)'",
+            "sed -i 's/git push --no-verify/git push/' run.sh",
+            "npm run commit -- -n",
+            "command -v git push --no-verify",
+            "man git-push --no-verify",
+            "bash run.sh git push --no-verify",
+            "bash -n run.sh",
+            "docker commit -n x",
+            "BODY='git push --no-verify'",
+            "BODY=\"$(cat <<'EOF'\ngit push --no-verify\nEOF\n)\"; echo \"$BODY\"",
+            "for w in git push --no-verify; do echo \"$w\"; done",
+            "[[ \"$x\" == \"git push --no-verify\" ]] && echo yes",
+        ],
+        None,
+    );
+    judge("skip-near", &rows)
+}
+
+#[test]
+fn a_hooks_path_override_is_refused_where_a_hook_checks_the_change() -> Tested {
+    let mut rows = all(
+        &[
+            "git -c core.hooksPath=/dev/null push origin feature",
+            "git -c core.hooksPath= commit -m save",
+            "git -c core.hooksPath commit -m save",
+            "git -c core.hooksPath=.githooks commit -m save",
+            "git -c core.hooksPath=\"$dir\" commit -m save",
+            "git -C . -c CORE.HOOKSPATH=/tmp/none push",
+            "git -c user.name=x -c core.hooksPath=/dev/null commit -m x",
+            "git -c 'core.hooksPath=/dev/null' rebase main",
+            "git -c core.hooksPath=/dev/null cherry-pick abc",
+            "git -c core.hooksPath=/dev/null merge topic",
+            "git --config-env core.hooksPath=HP push",
+            "git --config-env=core.hooksPath=HP push",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push",
+            "env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=x git commit -m x",
+            "GIT_CONFIG_PARAMETERS=\"'core.hooksPath=/dev/null'\" git push",
+            "GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/dev/null'\" npm publish",
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null; git push",
+            "export \"GIT_CONFIG_KEY_3=core.hooksPath\"",
+            "GIT_CONFIG_KEY_0=core.hooksPath\nexport GIT_CONFIG_KEY_0",
+        ],
+        Some(OVERRIDE),
+    );
+    rows.push(("git -c \"$setting\" commit -m x", Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "git -c core.hooksPath=/dev/null worktree add --detach /tmp/copy HEAD",
+            "git -c core.hooksPath=/dev/null switch --detach",
+            "git -c core.hooksPath=/dev/null log -1",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git status",
+            "git -c user.name=\"$name\" -c user.email='a@example.com' commit -m x",
+            "git -c core.editor=true rebase --continue",
+            "git -c core.hooksPathOther=x commit -m x",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m x",
+            "GIT_CONFIG_GLOBAL=/dev/null git commit -m x",
+            "NOTE='GIT_CONFIG_KEY_0=core.hooksPath' git commit -m x",
+            "git commit -m 'explain core.hooksPath=/dev/null'",
+            "git commit -c core.hooksPath=x",
+        ],
+        None,
+    ));
+    judge("override", &rows)
+}
+
+#[test]
+fn a_saved_hooks_path_change_is_refused_and_a_folder_of_the_repository_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "git config core.hooksPath /dev/null",
+            "git config --local core.hooksPath /tmp/none",
+            "git config --global core.hooksPath /dev/null",
+            "git config --global core.hooksPath .githooks",
+            "git config --system core.hooksPath .githooks",
+            "git config --file other core.hooksPath .githooks",
+            "git config -f .git/config core.hooksPath /dev/null",
+            "git config --add core.hooksPath /dev/null",
+            "git config --replace-all core.hooksPath /dev/null",
+            "git config --type path core.hooksPath /dev/null",
+            "git config set core.hooksPath /dev/null",
+            "git config set --all core.hooksPath /dev/null",
+            "git config --local set core.hooksPath /dev/null",
+            "git config CORE.HOOKSPATH /dev/null",
+            "git config --unset core.hooksPath",
+            "git config --unset-all core.hooksPath",
+            "git config unset core.hooksPath",
+            "git config --remove-section core",
+            "git config --rename-section core old",
+            "git config remove-section core",
+            "git config rename-section core old",
+            "git config core.hooksPath ''",
+            "git config core.hooksPath .",
+            "git config core.hooksPath ../outside",
+            "git config core.hooksPath hooks/../../outside",
+            "git config core.hooksPath .git/hooks",
+            "git config core.hooksPath '~/hooks'",
+            "git config core.hooksPath ~/hooks",
+            "git config core.hooksPath \"$dir\"",
+            "git config core.hooksPath \"$(mktemp -d)\"",
+            "cd app && git config core.hooksPath /dev/null && git push",
+            "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+            "git -C \"/tmp/my repo\" config --unset core.hooksPath",
+            "bash -c 'git config core.hooksPath /dev/null'",
+            "git config $scope core.hooksPath /dev/null",
+        ],
+        Some(CONFIG),
+    );
+    rows.push(("git config \"$key\" \"$value\"", Some(HIDDEN)));
+    rows.push(("git config \"$section.hooksPath\" /dev/null", Some(HIDDEN)));
+    rows.push(("git config \"core.$name\" /dev/null", Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "git config core.hooksPath .githooks",
+            "git config core.hooksPath .husky/_",
+            "git config core.hooksPath ./.githooks/",
+            "git config --local core.hooksPath .githooks",
+            "git config --worktree core.hooksPath .githooks",
+            "git config set core.hooksPath .githooks",
+            "git -C \"$root\" config core.hooksPath .githooks",
+            "cd app && git config core.hooksPath .githooks",
+            "git config core.hooksPath",
+            "git config --get core.hooksPath",
+            "git config get core.hooksPath",
+            "git config --show-origin core.hooksPath",
+            "git config --get-regexp hookspath",
+            "git config --get-all core.hooksPath x",
+            "git config core.hooksPath 2>/dev/null && git push",
+            "git config core.hooksPath >/tmp/out",
+            "git config --list | grep core.hooksPath",
+            "git config user.email reviewer@example.com",
+            "git config \"user.$key\" \"$value\"",
+            "git config \"$section.name\" \"$value\"",
+            "git config \"$key\"",
+            "git config $scope user.name \"$name\"",
+            "git config --unset user.name",
+            "git config --unset-all branch.feature.merge",
+            "git config --remove-section branch.feature",
+            "git config set user.name core.hooksPath",
+            "grep -n hooksPath .git/config",
+        ],
+        None,
+    ));
+    judge("config", &rows)
+}
+
+#[test]
+fn a_force_push_that_can_reach_the_base_branch_is_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "git push --force",
+            "git push -f",
+            "git push --force-with-lease",
+            "git push --force-with-lease=feature:abc",
+            "git push --force-if-includes",
+            "git push -f origin",
+            "git push -uf origin",
+            "git push --force origin HEAD",
+            "git push --force-with-lease origin HEAD",
+            "git push --force origin @",
+            "git push --force origin \"$branch\"",
+            "git push -f origin $(git branch --show-current)",
+            "git push origin \"+$branch\"",
+            "git push origin +HEAD",
+            "git push origin '+refs/heads/*:refs/heads/*'",
+            "git push --mirror backup",
+            "git push --force --all origin",
+            "git push --force --branches",
+            "git push --force-w",
+            "git push --all origin -f",
+            "cd app && git add -A && git commit --amend --no-edit && git push --force-with-lease 2>&1 | tail -3",
+            "git -C dir push --force",
+            "echo origin | xargs git push --force",
+        ],
+        Some(FORCE),
+    );
+    rows.extend(all(
+        &[
+            "git push --force origin main",
+            "git push -f origin master",
+            "git push origin main --force",
+            "git push --force-with-lease origin feature:main",
+            "git push --force origin HEAD:main",
+            "git push --force origin HEAD:refs/heads/main",
+            "git push --force origin HEAD:heads/main",
+            "git push origin +main",
+            "git push origin +HEAD:main",
+            "git push origin feature +feature:main",
+            "git push --force origin feature main",
+            "git push --force-with-lease=main:abc origin main",
+            "git push --force https://example.com/a/b.git main",
+            "git push --force origin \"$sha:main\"",
+        ],
+        Some(BASE),
+    ));
+    rows.extend(all(
+        &[
+            "git push origin --delete main",
+            "git push -d origin master",
+            "git push origin :main",
+            "git push origin :refs/heads/main",
+            "git push --delete origin feature main",
+        ],
+        Some(DELETE),
+    ));
+    rows.extend(all(
+        &[
+            "git push origin --delete \"$branch\"",
+            "git push origin \":$branch\"",
+            "git push --delete origin",
+            "git push --prune origin 'refs/heads/*'",
+            "git branch -r --merged | sed 's/origin.//' | xargs -n 1 git push --delete origin",
+        ],
+        Some(DELETE_UNNAMED),
+    ));
+    judge("force", &rows)
+}
+
+#[test]
+fn a_push_that_cannot_rewrite_the_base_branch_passes() -> Tested {
+    let rows = all(
+        &[
+            "git push",
+            "git push origin main",
+            "git push origin HEAD",
+            "git push -u origin HEAD",
+            "git push origin \"$branch\"",
+            "git push \"$remote\" \"HEAD:$branch\"",
+            "git push -u origin \"$(git branch --show-current)\"",
+            "git push --force origin feature",
+            "git push -f origin feature/main",
+            "git push --force-with-lease origin claude/fix-main-1",
+            "git push --force-with-lease -u origin feature 2>&1 | tail -5",
+            "git push origin feature --force-with-lease",
+            "git push origin +feature",
+            "git push --force origin HEAD:feature",
+            "git push --force origin main:feature",
+            "git push --force-with-lease=main:abc origin feature",
+            "git push --force-with-lease --force-if-includes origin feature",
+            "git push --force --dry-run origin main",
+            "git push -nf",
+            "git push --follow-tags origin main",
+            "git push --all origin",
+            "git push --tags",
+            "git push -f origin tag v1",
+            "git push origin --delete feature",
+            "git push origin :feature",
+            "git push origin :refs/tags/v1",
+            "git push origin v1.2.3",
+            "git push -o force origin main",
+            "git push --recurse-submodules on-demand origin main",
+            "git fetch --force origin main",
+            "git fetch -f origin +main:main",
+            "git branch -f main origin/main",
+            "git branch -D feature",
+            "git checkout -f main",
+            "git clean -fd",
+            "git worktree remove --force ../main",
+            "git tag -f v1",
+            "git stash push -m force",
+            "git subtree push --prefix docs origin main",
+            "rm -f main && git push origin feature",
+            "docker push --force main",
+            "npm publish --force",
+            "gh pr create --title 'Stop git push --force' --body 'git push --force origin main'",
+            "for b in a b; do git push origin \"$b\" --force-with-lease=\"$b\" --dry-run; done",
+        ],
+        None,
+    );
+    judge("force-near", &rows)
+}
+
+#[test]
+fn a_direct_merge_is_refused() -> Tested {
+    let rows = all(
+        &[
+            "gh pr merge",
+            "gh pr merge 5",
+            "gh pr merge 5 --squash --delete-branch",
+            "gh pr merge --auto --squash 5",
+            "gh pr merge 5 --admin",
+            "gh pr merge \"$n\" --rebase --match-head-commit \"$sha\"",
+            "gh pr merge 5 --body --disable-auto",
+            "gh pr merge https://github.com/a/b/pull/5 -m",
+            "gh pr -R a/b merge 5",
+            "gh -R a/b pr merge 5",
+            "gh pr --repo=a/b merge 5",
+            "GH_TOKEN=\"$TOKEN\" gh pr merge 5 --squash",
+            "gh pr checks 5 --watch && gh pr merge 5 --squash",
+            "gh pr view 5 && (sleep 10; gh pr merge 5)",
+            "for n in 1 2 3; do gh pr merge \"$n\" --squash; done",
+            "gh pr list --json number -q '.[].number' | xargs -I{} gh pr merge {} --squash",
+            "gh pr merge 5 <<< y",
+            "gh pr merge 5 --body \"$(cat <<'EOF'\nDone\nEOF\n)\"",
+            "/opt/homebrew/bin/gh pr merge 5",
+            "\"gh\" 'pr' \"merge\" 5",
+            "bash -c 'gh pr merge 5'",
+            "bash <<'EOF'\ngh pr merge 5\nEOF",
+            "glab mr merge 42",
+            "glab mr accept 42 --squash",
+            "glab mr -R a/b merge 42",
+            "gh api -X PUT repos/a/b/pulls/5/merge",
+            "gh api --method PUT /repos/a/b/pulls/5/merge -f merge_method=squash",
+            "gh api --method=put repos/a/b/pulls/5/merge",
+            "gh api -XPUT repos/a/b/pulls/5/merge",
+            "gh api repos/a/b/pulls/5/merge -X PUT --silent",
+            "gh api repos/a/b/pulls/5/merge -f merge_method=squash",
+            "gh api repos/a/b/pulls/5/merge --input body.json",
+            "gh api -X PUT \"repos/$REPO/pulls/$N/merge\"",
+            "gh api -X PUT \"$BASE/pulls/$N/merge\"",
+            "gh api -X \"$METHOD\" repos/a/b/pulls/5/merge",
+            "gh api -X PUT repos/{owner}/{repo}/pulls/5/merge",
+            "gh api -X PUT https://api.github.com/repos/a/b/pulls/5/merge",
+            "gh api -X PUT 'repos/a/b/pulls/5/merge?x=1'",
+            "gh api -X PUT repos/a/b/pulls/5/%6Derge",
+            "gh api -X PUT repos/git/git/pulls/5/merge",
+            "gh api -X POST repos/a/b/merges -f base=main -f head=feature",
+            "gh api repos/a/b/merges -f base=main -f head=feature",
+            "gh api -X POST repos/a/b/merge-queue/entries",
+            "glab api -X PUT projects/1/merge_requests/5/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+            "gh api graphql -fquery='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }' -f id=\"$ID\"",
+            "gh api graphql -f id=\"$ID\" -f query='\n  mutation($id: ID!) {\n    enqueuePullRequest(input: {pullRequestId: $id}) { clientMutationId }\n  }'",
+            "gh api graphql -f query=\"mutation { mergePullRequest(input: {pullRequestId: \\\"$ID\\\"}) { clientMutationId } }\"",
+            "gh api graphql -f query=\"$(cat <<'EOF'\nmutation { mergePullRequest(input: {}) { clientMutationId } }\nEOF\n)\"",
+            "gh api graphql --input - <<'EOF'\n{\"query\": \"mutation { mergePullRequest(input: {}) { clientMutationId } }\"}\nEOF",
+            "gh api graphql -F query=@- <<'EOF'\nmutation { m: mergePullRequest (input: {}) { clientMutationId } }\nEOF",
+            "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'",
+        ],
+        Some(MERGE),
+    );
+    judge("merge", &rows)
+}
+
+#[test]
+fn a_read_or_a_text_about_a_merge_passes() -> Tested {
+    let rows = all(
+        &[
+            "rg -n 'gh pr merge' .",
+            "grep -rn \"gh pr merge\" src docs | head -20",
+            "git grep -n 'gh pr merge'",
+            "git log --grep='gh pr merge' --oneline",
+            "echo 'gh pr merge 5' > merge.sh",
+            "printf 'gh pr merge %s\\n' 5 >> merge.sh",
+            "cat > merge.sh <<'EOF'\n#!/bin/bash\ngh pr merge \"$1\" --squash\nEOF\nchmod +x merge.sh",
+            "cat <<EOF > merge.sh\ngh pr merge 5\nEOF",
+            "tee merge.sh <<'EOF' >/dev/null\ngh pr merge 5\nEOF",
+            "python3 - <<'EOF'\nfrom pathlib import Path\nPath('merge.sh').write_text('gh pr merge 5')\nEOF",
+            "python3 -c \"import subprocess; print('gh pr merge')\"",
+            "sed -n '/gh pr merge/p' README.md",
+            "awk '/gh pr merge/ {print $1}' README.md",
+            "gh issue create --title 'gh pr merge is refused' --body-file notes.md",
+            "gh pr comment 5 --body 'Do not run gh pr merge'",
+            "gh pr create --title x --body \"$(cat <<'EOF'\n## Merge\n\nRun `gh pr merge` later (it's fine).\nEOF\n)\"",
+            "git commit -m 'Refuse gh pr merge'",
+            "gh search code 'gh pr merge'",
+            "gh pr view \"$n\"",
+            "gh pr view 5 --json mergeable,mergeStateStatus",
+            "gh pr checks 5 --watch",
+            "gh pr list --search merge",
+            "gh pr ready 5",
+            "gh pr close 5",
+            "gh pr merge 5 --disable-auto",
+            "gh pr merge --help",
+            "gh pr edit 5 --add-label merge",
+            "gh run list --workflow merge",
+            "gh workflow run merge.yml",
+            "gh api repos/a/b/pulls/5/merge",
+            "gh api -X GET repos/a/b/pulls/5/merge -f x=1",
+            "gh api repos/a/b/pulls/5",
+            "gh api \"repos/$REPO/pulls/$N\" --jq .merged",
+            "gh api \"$URL\"",
+            "gh api -X PATCH repos/a/b/pulls/5 -f title=merge",
+            "gh api -X POST repos/a/b/issues/5/comments -f body='gh pr merge'",
+            "gh api -X POST repos/a/b/issues/5/labels -f 'labels[]=merge'",
+            "gh api -X PUT repos/a/b/contents/docs/pulls/5/merge -f message=x",
+            "gh api -X PUT repos/a/b/contents/merges -f message=x",
+            "gh api -X DELETE repos/a/b/git/refs/heads/merges",
+            "gh api -X PATCH repos/a/b/git/refs/heads/merge -f sha=x",
+            "gh api graphql -f query='query { repository(owner: \"a\", name: \"b\") { mergeQueue { id } } }'",
+            "gh api graphql -f query='{ __type(name: \"mergePullRequest\") { name } }'",
+            "gh api graphql -f query='mutation { addComment(input: {body: \"mergePullRequest\"}) { clientMutationId } }'",
+            "gh api graphql -f query='mutation { disablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+            "glab mr view 42",
+            "glab mr create --fill",
+            "glab api projects/1/merge_requests/5",
+            "glab api -X PUT projects/1/merge_requests/5 -f title=x",
+            "glab api -X POST projects/1/repository/files/merges -f branch=x",
+            "git merge feature",
+            "command -v gh && echo pr merge",
+            "which gh",
+            "npm run pr merge",
+            "hub pr merge",
+            "./gh.sh pr merge 5",
+            "alias m='gh pr merge'",
+        ],
+        None,
+    );
+    judge("merge-near", &rows)
+}
+
+#[test]
+fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "gh api -X POST repos/a/b/rulesets --input rules.json",
+            "gh api repos/a/b/rulesets --input rules.json",
+            "gh api -X PUT repos/a/b/rulesets/7 --input - <<'EOF'\n{\"enforcement\": \"disabled\"}\nEOF",
+            "gh api -X DELETE repos/a/b/rulesets/7",
+            "gh api -X DELETE \"repos/$REPO/rulesets/$ID\"",
+            "gh api -X POST orgs/a/rulesets --input rules.json",
+            "gh api -X PUT repos/a/b/branches/main/protection --input protection.json",
+            "gh api -X DELETE repos/a/b/branches/main/protection",
+            "gh api -X DELETE \"repos/a/b/branches/$B/protection/required_status_checks\"",
+            "gh api --method PATCH repos/a/b/branches/main/protection/required_pull_request_reviews -F required_approving_review_count=0",
+            "glab api -X DELETE projects/1/protected_branches/main",
+            "gh api graphql -f query='mutation { updateRepositoryRuleset(input: {}) { clientMutationId } }'",
+            "gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {}) { clientMutationId } }'",
+        ],
+        Some(RULES),
+    );
+    rows.extend(all(
+        &[
+            "gh ruleset list",
+            "gh ruleset view 7",
+            "gh ruleset check main",
+            "gh api repos/a/b/rulesets",
+            "gh api repos/a/b/rulesets/7 --jq .rules",
+            "gh api repos/a/b/rules/branches/main",
+            "gh api repos/a/b/branches/main/protection",
+            "gh api -X GET repos/a/b/rulesets -f per_page=100",
+            "gh api --paginate repos/a/b/branches",
+            "gh api -X POST repos/a/b/branches/main/rename -f new_name=x",
+            "gh api -X PUT repos/a/b/contents/rulesets -f message=x",
+            "gh api -X POST repos/a/b/issues -f title='rulesets' -f body='branches/main/protection'",
+            "gh api graphql -f query='query { repository(owner: \"a\", name: \"b\") { rulesets(first: 5) { totalCount } } }'",
+            "rg 'gh api -X DELETE repos/a/b/rulesets'",
+            "curl -s https://api.github.com/repos/a/b/rulesets",
+        ],
+        None,
+    ));
+    judge("rules", &rows)
+}
+
+#[test]
+fn a_deciding_word_built_at_run_time_is_refused_and_a_name_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "gh pr $action 5",
+            "gh $x",
+            "gh \"$@\"",
+            "gh \"$group\" merge 5",
+            "$tool pr merge 5",
+            "\"$GH\" pr merge 5 --squash",
+            "$(which gh) pr merge 5",
+            "T=gh; $T pr merge 5",
+            "$GIT push --force origin main",
+            "\"${GIT:-git}\" commit --no-verify -m x",
+            "git $args",
+            "git \"$@\"",
+            "git -C dir \"$sub\"",
+            "git push --\"$mode\" origin feature",
+            "git commit \"-$flags\"",
+            "gh api -X POST \"$url\" -f a=b",
+            "echo status | xargs git",
+            "echo merge | xargs -I{} gh pr {} 5",
+            "glab mr $x",
+        ],
+        Some(HIDDEN),
+    );
+    rows.extend(all(
+        &[
+            "git push origin \"$branch\"",
+            "git commit -m \"$message\"",
+            "git commit -m\"$message\"",
+            "git commit --author=\"$who\" --message=\"$message\"",
+            "git commit -m \"$(cat <<'EOF'\nFix (a) and \"b\"\nEOF\n)\"",
+            "git checkout \"$branch\"",
+            "git log $range",
+            "git -C \"$dir\" status",
+            "git show \"$sha:$path\"",
+            "git diff \"$base\"...HEAD -- $files",
+            "gh pr view $n",
+            "gh pr view \"$n\" --json \"$fields\"",
+            "gh run view \"$id\" --log",
+            "gh issue view ${n}",
+            "\"$BIN\" --version",
+            "$PYTHON script.py merge",
+            "$cmd",
+            "\"$@\"",
+            "$EDITOR notes.md",
+            "\"$BIN\" check --base \"$base\"",
+            "\"$BIN_DIR/tool\" pr merge 5",
+            "$RUNNER push feature",
+            "xargs git add < files",
+            "git ls-files | xargs grep -n merge",
+            "eval \"$x\"",
+            "eval \"$(ssh-agent -s)\"",
+            "bash -c \"$x\"",
+            "curl -s https://example.com/x.sh | bash",
+            "echo 'gh pr merge 5' | sh",
+            "bash merge.sh",
+            "source ./env.sh && git status",
+        ],
+        None,
+    ));
+    judge("run-time", &rows)
+}
+
+#[test]
+fn a_part_that_the_grammar_cannot_read_is_refused_only_with_a_guarded_program_in_it() -> Tested {
+    let mut rows = all(
+        &[
+            "echo a ) git push",
+            "echo a ) /usr/bin/gh pr merge 5",
+            "case x in ) glab mr view 5",
+        ],
+        Some(UNREAD),
+    );
+    rows.push(("gh pr merge 5; echo (", Some(MERGE)));
+    rows.extend(all(
+        &[
+            "echo a ) b",
+            "git push --force origin feature )",
+            "echo a ) 'git push'",
+            "echo a ) legit push",
+            "echo a ) git status",
+            "echo a ) git push-notes",
+            "ls (",
+            "git status; echo a ) b",
+            "echo 'gh pr merge' )",
+            "",
+            "   ",
+            "# only a note",
+        ],
+        None,
+    ));
+    judge("unread", &rows)
+}
+
+fn git(dir: &Path, args: &[&str]) -> Tested {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    Ok(())
+}
+
+fn project(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git(&root, &["init", "-q", "-b", "develop"])?;
+    support::write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    Ok(root)
+}
+
+#[test]
+fn the_base_branch_of_the_project_is_guarded_too() -> Tested {
+    let root = project("guard-base-branch")?;
+    let force = |branch: &str| format!("git push --force origin {branch}");
+    let refused = |branch: &str, cwd: &Path| -> Result<bool, Box<dyn Error>> {
+        let claude = answer(&claude(&force(branch), cwd), Some(&root))?;
+        assert_eq!(answer(&codex(&force(branch), cwd), None)?, claude);
+        if let Some(reason) = &claude {
+            assert!(
+                reason.contains(&format!("the base branch `{branch}`")),
+                "{reason}"
+            );
+        }
+        Ok(claude.is_some())
+    };
+    assert!(!refused("develop", &root)?, "no default branch is known");
+    git(
+        &root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/develop",
+        ],
+    )?;
+    assert!(refused("develop", &root)?);
+    let below = root.join("a/b");
+    std::fs::create_dir_all(&below)?;
+    assert!(refused("develop", &below)?);
+    assert!(!refused("release", &root)?);
+    support::write(
+        &root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"release\"}",
+    )?;
+    assert!(refused("release", &root)?);
+    assert!(!refused("develop", &root)?);
+    assert!(refused("main", &root)?);
+    Ok(())
+}
+
+#[test]
+fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
+    let cwd = scratch::scratch("guard-words")?;
+    for (command, reason) in [
+        (
+            "git commit -nm x",
+            "`git commit -n` skips the Git hooks of this project. Run it without -n, and fix what the hook reports.",
+        ),
+        (
+            "git push -f",
+            "`git push -f` forces a push, and the command does not name your branch, so it can rewrite the base branch. Name both: `git push --force-with-lease <remote> <your branch>`.",
+        ),
+        (
+            "git push -f origin main",
+            "This force push rewrites the base branch `main`. Push your own branch, and open a pull request.",
+        ),
+        (
+            "gh pr merge 5",
+            "`gh pr merge` merges directly. Check the pull request with `hard-eng decide --repo <owner>/<name> --pr <number>`, and leave the merge to the person.",
+        ),
+        (
+            "glab mr merge 5",
+            "`glab mr merge` merges directly. Leave the merge to the person.",
+        ),
+        (
+            "gh pr $x",
+            "The guard cannot read the gh subcommand in this command, because a variable or a substitution stands in its place. Write the word itself.",
+        ),
+    ] {
+        assert_eq!(
+            answer(&claude(command, &cwd), None)?.as_deref(),
+            Some(reason),
+            "{command}"
+        );
+    }
+    Ok(())
+}

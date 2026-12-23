@@ -1,0 +1,437 @@
+use super::Refusal;
+use super::options::{Argument, Form, scan};
+use super::shell::{RUN_TIME, Word};
+
+const HOOKS_PATH: &str = "core.hookspath";
+
+const GLOBAL: Form = Form {
+    values: "Cc",
+    attached: "",
+    long: &[
+        "git-dir",
+        "work-tree",
+        "namespace",
+        "shallow-file",
+        "config-env",
+        "attr-source",
+    ],
+    short_forms: false,
+};
+
+/// Subcommands that start no hook which checks a change.
+const NO_CHECK_HOOK: [&str; 25] = [
+    "blame",
+    "branch",
+    "cat-file",
+    "checkout",
+    "clone",
+    "describe",
+    "diff",
+    "fetch",
+    "grep",
+    "init",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "ls-tree",
+    "merge-base",
+    "remote",
+    "restore",
+    "rev-list",
+    "rev-parse",
+    "show",
+    "stash",
+    "status",
+    "switch",
+    "tag",
+    "worktree",
+];
+
+pub(super) fn override_refusal(subcommand: &str) -> Refusal {
+    let what = if subcommand.is_empty() {
+        "This command".to_owned()
+    } else {
+        format!("This `git {subcommand}`")
+    };
+    Refusal::Named(format!(
+        "{what} turns off the Git hooks through core.hooksPath. Run it without that setting, and fix what the hook reports."
+    ))
+}
+
+pub(super) fn carries_hooks_path(assignment: &Word) -> bool {
+    let Some((name, value)) = assignment.text.split_once('=') else {
+        return false;
+    };
+    let value = value.to_ascii_lowercase();
+    name == "GIT_CONFIG_PARAMETERS" && value.contains(HOOKS_PATH)
+        || name.starts_with("GIT_CONFIG_KEY_") && value == HOOKS_PATH
+}
+
+pub(super) fn judge(
+    words: &[Word],
+    overridden: bool,
+    base: &dyn Fn() -> Option<String>,
+) -> Option<Refusal> {
+    let (options, at) = scan(words, GLOBAL, true);
+    let subcommand = words.get(at)?;
+    if !subcommand.is_known() {
+        return Some(Refusal::Hidden("the git subcommand"));
+    }
+    let subcommand = subcommand.text.as_str();
+    let rest = words.get(at + 1..).unwrap_or_default();
+    if !NO_CHECK_HOOK.contains(&subcommand) {
+        if overridden {
+            return Some(override_refusal(subcommand));
+        }
+        for option in &options {
+            let Argument::Value(name, value) = option else {
+                continue;
+            };
+            if !matches!(&**name, "-c" | "--config-env") {
+                continue;
+            }
+            let key = value.text.split('=').next().unwrap_or_default();
+            if key.eq_ignore_ascii_case(HOOKS_PATH) {
+                return Some(override_refusal(subcommand));
+            }
+            if key.contains(RUN_TIME) && subcommand != "config" {
+                return Some(Refusal::Hidden("the name of the setting after `-c`"));
+            }
+        }
+    }
+    match subcommand {
+        "push" => push(rest, base),
+        "config" => config(rest),
+        _ => hook_skip(subcommand, rest),
+    }
+}
+
+fn form(subcommand: &str) -> Option<Form> {
+    let (values, attached, long): (_, _, &'static [&'static str]) = match subcommand {
+        "commit" => (
+            "mFcCtU",
+            "uS",
+            &[
+                "message",
+                "file",
+                "author",
+                "date",
+                "template",
+                "reuse-message",
+                "reedit-message",
+                "fixup",
+                "squash",
+                "cleanup",
+                "trailer",
+                "pathspec-from-file",
+                "unified",
+                "inter-hunk-context",
+            ],
+        ),
+        "merge" | "pull" => (
+            if subcommand == "merge" { "msXF" } else { "sXo" },
+            "Srj",
+            &[
+                "message",
+                "file",
+                "strategy",
+                "strategy-option",
+                "into-name",
+                "cleanup",
+                "upload-pack",
+                "depth",
+                "deepen",
+                "shallow-since",
+                "shallow-exclude",
+                "refmap",
+                "server-option",
+                "negotiation-tip",
+            ],
+        ),
+        "am" => (
+            "Cp",
+            "S",
+            &[
+                "directory",
+                "exclude",
+                "include",
+                "whitespace",
+                "patch-format",
+                "resolvemsg",
+                "quoted-cr",
+                "empty",
+            ],
+        ),
+        "rebase" => (
+            "sXxC",
+            "Sr",
+            &[
+                "onto",
+                "exec",
+                "strategy",
+                "strategy-option",
+                "empty",
+                "whitespace",
+            ],
+        ),
+        "push" => (
+            "o",
+            "",
+            &[
+                "repo",
+                "receive-pack",
+                "exec",
+                "push-option",
+                "recurse-submodules",
+            ],
+        ),
+        _ => return None,
+    };
+    Some(Form {
+        values,
+        attached,
+        long,
+        short_forms: true,
+    })
+}
+
+/// The option that skips the hooks, in the spelling of the command.
+fn skip<'a>(subcommand: &str, arguments: &'a [Argument]) -> Option<&'a str> {
+    arguments.iter().find_map(|argument| match argument {
+        Argument::Flag(name)
+            if name.starts_with("--no-v") && "--no-verify".starts_with(&**name)
+                || name == "-n" && matches!(subcommand, "commit" | "am") =>
+        {
+            Some(name.as_str())
+        }
+        _ => None,
+    })
+}
+
+fn skip_refusal(subcommand: &str, arguments: &[Argument]) -> Option<Refusal> {
+    if let Some(name) = skip(subcommand, arguments) {
+        return Some(Refusal::Named(format!(
+            "`git {subcommand} {name}` skips the Git hooks of this project. Run it without {name}, and fix what the hook reports."
+        )));
+    }
+    arguments
+        .iter()
+        .any(|argument| matches!(argument, Argument::Unreadable))
+        .then_some(Refusal::Hidden("an option"))
+}
+
+fn hook_skip(subcommand: &str, words: &[Word]) -> Option<Refusal> {
+    let (arguments, _) = scan(words, form(subcommand)?, false);
+    skip_refusal(subcommand, &arguments)
+}
+
+fn push(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+    let (arguments, _) = scan(words, form("push")?, false);
+    if let Some(refusal) = skip_refusal("push", &arguments) {
+        return Some(refusal);
+    }
+    let mut force = None;
+    let mut delete = false;
+    let mut every = None;
+    let mut operands = Vec::new();
+    for argument in &arguments {
+        let name = match argument {
+            Argument::Operand(word) => {
+                operands.push(word);
+                continue;
+            }
+            Argument::Flag(name) | Argument::Value(name, _) => name.as_str(),
+            Argument::Unreadable => continue,
+        };
+        let is = |full: &str, shortest: &str| name.starts_with(shortest) && full.starts_with(name);
+        if name == "-n" || is("--dry-run", "--dr") {
+            return None;
+        } else if name == "-f"
+            || is("--force", "--fo")
+            || is("--force-with-lease", "--force-")
+            || is("--force-if-includes", "--force-")
+        {
+            force = Some(name);
+        } else if name == "-d" || is("--delete", "--de") {
+            delete = true;
+        } else if is("--mirror", "--m") {
+            force = Some(name);
+            every = Some(name);
+        } else if is("--prune", "--pru") {
+            delete = true;
+            every = Some(name);
+        } else if is("--all", "--al") || is("--branches", "--b") {
+            every = Some(name);
+        }
+    }
+    let refs = operands.get(1..).unwrap_or_default();
+    if let Some(name) = every
+        && (force.is_some() || delete)
+    {
+        return Some(unnamed(&format!("`git push {name}`"), delete));
+    }
+    if refs.is_empty() {
+        return match force {
+            _ if delete => Some(unnamed("This push", true)),
+            Some(name) => Some(unnamed(&format!("`git push {name}`"), false)),
+            None => None,
+        };
+    }
+    let mut tag = false;
+    for word in refs {
+        if tag || word.text == "tag" {
+            tag = !tag;
+            continue;
+        }
+        let (plus, text) = match word.text.strip_prefix('+') {
+            Some(rest) => (true, rest),
+            None => (false, word.text.as_str()),
+        };
+        let (from, to) = match text.split_once(':') {
+            Some((from, to)) => (Some(from), to),
+            None => (None, text),
+        };
+        let removes = delete || from == Some("") && !to.is_empty();
+        if !(removes || plus || force.is_some()) {
+            continue;
+        }
+        if let Some(refusal) = destination(to, removes, base) {
+            return Some(refusal);
+        }
+    }
+    None
+}
+
+fn unnamed(what: &str, delete: bool) -> Refusal {
+    Refusal::Named(if delete {
+        format!(
+            "{what} deletes branches, and the command does not name each one. Name the remote and one branch: `git push <remote> --delete <branch>`."
+        )
+    } else {
+        format!(
+            "{what} forces a push, and the command does not name your branch, so it can rewrite the base branch. Name both: `git push --force-with-lease <remote> <your branch>`."
+        )
+    })
+}
+
+fn destination(to: &str, removes: bool, base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+    let branch = to
+        .strip_prefix("refs/heads/")
+        .or_else(|| to.strip_prefix("heads/"))
+        .unwrap_or(to);
+    let unclear = matches!(branch, "" | "HEAD" | "@")
+        || branch.contains([RUN_TIME, '*', '?', '[', '{', '^', '~', ' ']);
+    if unclear {
+        return Some(unnamed("This push", removes));
+    }
+    if !matches!(branch, "main" | "master") && base().as_deref() != Some(branch) {
+        return None;
+    }
+    Some(Refusal::Named(if removes {
+        format!("This push deletes the base branch `{branch}`. Leave that branch in place.")
+    } else {
+        format!(
+            "This force push rewrites the base branch `{branch}`. Push your own branch, and open a pull request."
+        )
+    }))
+}
+
+fn config(words: &[Word]) -> Option<Refusal> {
+    const FORM: Form = Form {
+        values: "ft",
+        attached: "",
+        long: &["file", "blob", "type", "default", "comment", "value", "url"],
+        short_forms: true,
+    };
+    let (mut options, mut at) = scan(words, FORM, true);
+    let mut action = "";
+    if let Some(word) = words.get(at)
+        && [
+            "set",
+            "unset",
+            "get",
+            "list",
+            "edit",
+            "rename-section",
+            "remove-section",
+        ]
+        .contains(&&*word.text)
+    {
+        action = &word.text;
+        let (more, further) = scan(words.get(at + 1..).unwrap_or_default(), FORM, true);
+        options.extend(more);
+        at += 1 + further;
+    }
+    let has = |full: &str| {
+        options.iter().any(|option| {
+            matches!(option, Argument::Flag(name) | Argument::Value(name, _)
+                if name == full || name.len() > 5 && full.starts_with(&**name) && full != "--get")
+        })
+    };
+    let reads = ["get", "list", "edit"].contains(&action)
+        || [
+            "--get",
+            "--get-all",
+            "--get-regexp",
+            "--get-urlmatch",
+            "--list",
+            "-l",
+        ]
+        .into_iter()
+        .chain(["--edit", "-e", "--get-color", "--get-colorbool"])
+        .any(has);
+    let mut key = words.get(at)?;
+    if reads {
+        return None;
+    }
+    if let Some(next) = words.get(at + 1)
+        && key.is_all_run_time()
+        && !key.source.contains('"')
+        && next.is_known()
+        && next.text.contains('.')
+    {
+        (key, at) = (next, at + 1);
+    }
+    let refused = || {
+        Some(Refusal::Named(
+            "This changes core.hooksPath, so the Git hooks of this project can stop. Leave the setting, or set it to a hooks folder of this repository: `git config core.hooksPath .githooks`."
+                .to_owned(),
+        ))
+    };
+    if action.ends_with("-section") || has("--remove-section") || has("--rename-section") {
+        return key
+            .text
+            .eq_ignore_ascii_case("core")
+            .then(refused)
+            .flatten();
+    }
+    let removes = action == "unset" || has("--unset") || has("--unset-all");
+    let value = words.get(at + 1);
+    if !removes && value.is_none() && action != "set" {
+        return None;
+    }
+    if !key.is_known() {
+        let name = key.text.to_ascii_lowercase();
+        let start = name.split(RUN_TIME).next().unwrap_or_default();
+        let end = name.rsplit(RUN_TIME).next().unwrap_or_default();
+        let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end);
+        return hidden.then_some(Refusal::Hidden("the name of the Git setting"));
+    }
+    if !key.text.eq_ignore_ascii_case(HOOKS_PATH) {
+        return None;
+    }
+    let elsewhere = ["--global", "--system", "--file", "-f", "--blob"]
+        .into_iter()
+        .any(has);
+    let own = !removes && !elsewhere && value.is_some_and(|value| is_own_folder(&value.text));
+    if own { None } else { refused() }
+}
+
+fn is_own_folder(value: &str) -> bool {
+    let mut parts = value.split('/').filter(|part| !matches!(*part, "" | "."));
+    let first = parts.clone().next();
+    first.is_some_and(|first| !first.eq_ignore_ascii_case(".git") && !first.starts_with('~'))
+        && !value.starts_with('/')
+        && !value.contains([RUN_TIME, '$', '\\'])
+        && parts.all(|part| part != "..")
+}

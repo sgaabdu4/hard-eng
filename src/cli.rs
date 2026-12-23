@@ -39,6 +39,15 @@ pub fn run(args: &[String]) -> ExitCode {
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["stage", rest @ ..] => crate::stage_run::command(rest, connect, &owner_keys),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
+        ["hook"] => crate::hook::command(|root, base| {
+            let args = JobArgs {
+                root,
+                base,
+                records: None,
+            };
+            let options = prepare_job(args, bun_tools)?;
+            check::run(&options).map_err(|error| error.to_string())
+        }),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
         ["install", "--root", dir] => run_install(
             Path::new(dir),

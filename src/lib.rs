@@ -15,6 +15,8 @@ pub mod decision;
 pub mod forms;
 pub mod git;
 pub mod graph;
+pub mod guard;
+pub mod hook;
 pub mod host;
 pub mod host_write;
 pub mod install;
