@@ -1806,6 +1806,16 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
 }
 
 #[test]
+fn a_hook_file_with_a_byte_order_mark_is_refused_with_that_word() -> Tested {
+    for name in HOOK_FILES {
+        let root = scratch::scratch("install-hooks-mark")?;
+        support::write(&root, name, "\u{feff}{}")?;
+        assert!(refused(&root, name)?.contains(&format!("{name} starts with a byte order mark.")));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_hook_file_that_only_names_the_folder_of_the_older_program_passes() -> Tested {
     let root = scratch::scratch("install-hooks-near")?;
     for command in [
