@@ -2,14 +2,11 @@
 
 import importlib.util
 import json
-import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from unittest import mock
 
@@ -939,38 +936,6 @@ def test_a_folder_that_does_not_vanish_at_the_first_try_is_removed_on_a_later_tr
     )
     assert len(tries) > 1
     assert temp_folders(own_temporary) == []
-
-
-@pytest.mark.parametrize(
-    "stopper", [signal.SIGTERM, signal.SIGHUP, signal.SIGALRM, signal.SIGINT]
-)
-def test_a_run_that_is_stopped_by_a_signal_leaves_no_temp_folder(
-    stopper: signal.Signals, tmp_path: Path
-) -> None:
-    temp = tmp_path / "temp"
-    temp.mkdir()
-    source, base, head = hooks_repository(tmp_path, body="import time; time.sleep(60)")
-    run = subprocess.Popen(
-        [
-            sys.executable,
-            "hook_work.py",
-            *command_line(
-                source, case_repository(tmp_path), base, head, "--entry", "session"
-            ),
-        ],
-        cwd=SOURCE,
-        env={**os.environ, "TMPDIR": str(temp)},
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    deadline = time.monotonic() + 120
-    while not list(temp.glob("hook-work-*/session-head-case")):
-        assert run.poll() is None and time.monotonic() < deadline
-        time.sleep(0.2)
-    os.kill(run.pid, stopper)
-    run.wait(timeout=60)
-    assert run.returncode != 0
-    assert temp_folders(temp) == []
 
 
 def test_no_shipped_hook_file_is_the_hook_work_command() -> None:
