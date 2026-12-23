@@ -103,9 +103,7 @@ def test_a_fetch_with_no_answer_is_started_one_time(
 ) -> None:
     starts: list[list[str]] = []
 
-    def no_answer(
-        command: list[str], **_: object
-    ) -> subprocess.CompletedProcess[str]:
+    def no_answer(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         starts.append(command)
         raise fault
 
