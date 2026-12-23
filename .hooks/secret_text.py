@@ -381,21 +381,8 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
-COMMIT_WORD_RE: re.Pattern[str] | None = None
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
-PLAN_MARKS = (
-    (
-        r"(?<![\w.~-])(?:/private)?(?:/tmp|/var/folders)/[A-Za-z0-9_]",
-        "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
-    ),
-    (
-        r"(?i)(?<![a-z0-9])(?:(?:session|cse)_01[a-z0-9]{20,}|task_[a-z]_[0-9a-f]{32})"
-        r"|(?<![a-z])(?:task|thread|session)s?(?:[ _-]?id)?[\s:=#\"'`(\[/_-]{1,4}"
-        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
-        "holds an agent task, thread or session ID; remove it, or name the work in words",
-    ),
-)
 
 
 def home_paths(
@@ -421,50 +408,6 @@ def home_paths(
     ]
 
 
-def plan_marks(name: str, lines: list[tuple[int, str]]) -> list[str]:
-    return [
-        f"{name}:{number} {words}"
-        for number, line in lines
-        for pattern, words in PLAN_MARKS
-        if re.search(pattern, line)
-    ]
-
-
-def replaced_commits(
-    root: Path, added: dict[str, list[tuple[int, str]]], point: str
-) -> list[str]:
-    """The refusal of each plan word that Git resolves to a commit which neither HEAD nor the base reaches; one Git call, and none without a hex word."""
-    global COMMIT_WORD_RE
-    if COMMIT_WORD_RE is None:
-        COMMIT_WORD_RE = re.compile(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])")
-    cited = [
-        (name, number, word)
-        for name, lines in added.items()
-        for number, line in lines
-        for word in COMMIT_WORD_RE.findall(line)
-    ]
-    if not cited:
-        return []
-    import subprocess
-
-    from plans import release_references
-
-    words = sorted({word for _, _, word in cited})
-    listed = subprocess.check_output(
-        ["git", "rev-list", "--ignore-missing", *words]
-        + ["--not", "HEAD", point, *release_references(root)],
-        cwd=root,
-        text=True,
-    ).split()
-    lost = {word for word in words if any(c.startswith(word) for c in listed)}
-    return [
-        f"{name}:{number} names commit {word}, which HEAD and the base do not reach; "
-        "cite a commit that one of them holds, or name the change in words"
-        for name, number, word in cited
-        if word in lost
-    ]
-
-
 def private_text(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
@@ -482,11 +425,14 @@ def private_text(
             plans[name] = lines
             if name in candidates:
                 problems += home_paths(name, lines)
-            problems += plan_marks(name, lines)
         elif (
             name in candidates
             and name.lower().endswith(DOCUMENT_SUFFIXES)
             and not name.startswith(UNOWNED)
         ):
             problems += home_paths(name, lines, True)
-    return problems + replaced_commits(root, plans, point)
+    if plans:
+        from plan_private import plan_refusals
+
+        problems += plan_refusals(root, plans, point)
+    return problems
