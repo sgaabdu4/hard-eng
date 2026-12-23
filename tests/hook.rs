@@ -31,6 +31,7 @@ struct Session {
     cwd: PathBuf,
     data: PathBuf,
     id: String,
+    env: Vec<(&'static str, PathBuf)>,
 }
 
 impl Session {
@@ -41,6 +42,7 @@ impl Session {
             cwd: root.to_owned(),
             data: data.to_owned(),
             id: format!("session-{client:?}"),
+            env: Vec::new(),
         }
     }
 
@@ -74,6 +76,7 @@ impl Session {
         if self.client == Client::Claude {
             program.env("CLAUDE_PROJECT_DIR", &self.root);
         }
+        program.envs(self.env.iter().map(|(name, value)| (name, value)));
         let mut child = program
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -128,12 +131,14 @@ fn name_the_base(root: &Path) -> Tested {
     Ok(())
 }
 
-/// A project that no check can run in, so each turn end fails fast.
+/// A project whose workspace cannot be read, so each turn end fails fast.
 fn plain(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
     let top = scratch(name)?;
     let root = top.join("project");
     write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    write(&root, "package.json", "{\"workspaces\": 5}")?;
     git(&root, &["init", "-q", "-b", "work"])?;
+    git(&root, &["remote", "add", "origin", "../remote.git"])?;
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-q", "-m", "base"])?;
     name_the_base(&root)?;
@@ -282,7 +287,7 @@ fn a_project_without_the_block_is_told_to_install() -> Tested {
         let session = Session::new(client, &root, &data);
         let reason = session.blocked()?;
         assert!(
-            reason.starts_with("Nothing was checked: no folder from "),
+            reason.starts_with("Nothing was checked. No folder from "),
             "{reason}"
         );
         assert!(reason.contains("hard-eng install --root"), "{reason}");
@@ -301,6 +306,7 @@ fn the_project_is_the_nearest_folder_with_the_block_inside_the_repository() -> T
 
     let block = hard_eng::install::marked_block();
     write(&root, "app/AGENTS.md", &block)?;
+    write(&root, "app/package.json", "{\"workspaces\": 5}")?;
     write(
         &root,
         "app/hard-eng.json",
@@ -312,7 +318,7 @@ fn the_project_is_the_nearest_folder_with_the_block_inside_the_repository() -> T
     fs::create_dir_all(&inner)?;
     git(&inner, &["init", "-q"])?;
     session.cwd = inner;
-    assert!(session.blocked()?.contains("no folder from"));
+    assert!(session.blocked()?.contains("No folder from"));
     Ok(())
 }
 
@@ -356,7 +362,6 @@ fn an_unknown_base_blocks_and_each_named_repair_works() -> Tested {
     let remote = root.with_file_name("remote.git");
     let remote = hard_eng::git::path_text(&remote)?;
     git(&root, &["clone", "-q", "--bare", ".", remote])?;
-    git(&root, &["remote", "add", "origin", remote])?;
     git(&root, &["update-ref", "-d", "refs/remotes/origin/main"])?;
     git(&root, &["fetch", "-q", "origin"])?;
     git(
@@ -366,11 +371,7 @@ fn an_unknown_base_blocks_and_each_named_repair_works() -> Tested {
     let session = Session::new(Client::Claude, &root, &data);
 
     let reason = session.blocked()?;
-    assert!(
-        reason.contains("`git remote set-head origin --auto`"),
-        "{reason}"
-    );
-    git(&root, &["remote", "set-head", "origin", "--auto"])?;
+    follow(&root, &reason, &[("<branch>", "work")])?;
     assert!(session.blocked()?.contains("no package was found"));
 
     git(
@@ -503,9 +504,7 @@ fn a_command_without_a_force_push_starts_no_program() -> Tested {
         "#!/bin/sh\necho ran >> {}\nexit 1\n",
         hard_eng::git::shell_word(&mark)
     );
-    write(&bin, "git", &script)?;
-    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(bin.join("git"), mode)?;
+    stub(&bin, "git", &script)?;
     let mut ran = Vec::new();
     for command in ["ls -la && cargo test", "git push --force origin feature"] {
         let input = json!({
@@ -529,5 +528,153 @@ fn a_command_without_a_force_push_starts_no_program() -> Tested {
         ran.push(mark.exists());
     }
     assert_eq!(ran, [false, true]);
+    Ok(())
+}
+
+fn stub(folder: &Path, name: &str, script: &str) -> Tested {
+    write(folder, name, script)?;
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    Ok(fs::set_permissions(folder.join(name), mode)?)
+}
+
+#[test]
+fn a_fault_of_git_is_told_in_the_words_of_git() -> Tested {
+    let (root, data) = plain("hook-git-fault")?;
+    let top = root.with_file_name("bins");
+    let (none, owned) = (top.join("none"), top.join("owned"));
+    fs::create_dir_all(&none)?;
+    stub(
+        &owned,
+        "git",
+        "#!/bin/sh\necho \"fatal: detected dubious ownership in repository at '$PWD'\" >&2\nexit 128\n",
+    )?;
+    for (name, value, part) in [
+        (
+            "GIT_CONFIG_COUNT",
+            PathBuf::from("0"),
+            "GIT_CONFIG_COUNT is set",
+        ),
+        ("PATH", none, "no git is on PATH"),
+        ("PATH", owned, "git config --global --add safe.directory "),
+    ] {
+        for client in CLIENTS {
+            let mut session = Session::new(client, &root, &data);
+            session.id = format!("{client:?} {part}");
+            session.env = vec![(name, value.clone())];
+            let reason = session.blocked()?;
+            assert!(reason.starts_with("Nothing was checked. "), "{reason}");
+            assert!(reason.contains(part), "{reason}");
+            assert!(reason.contains("Next step: "), "{reason}");
+            assert!(!reason.contains("AGENTS.md"), "{reason}");
+            let again = session.told()?;
+            assert!(again.starts_with("hard-eng check still fails: "), "{again}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_folder_in_no_repository_is_named_as_that() -> Tested {
+    let top = hard_eng::work::TempFolder::create("hook-no-repository")?;
+    let root = top.path().join("project");
+    write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    for client in CLIENTS {
+        let mut session = Session::new(client, &root, &top.path().join("data"));
+        let reason = session.blocked()?;
+        assert!(
+            reason.contains("is in no work tree of a Git repository"),
+            "{reason}"
+        );
+        assert!(reason.contains("`git init`"), "{reason}");
+        assert!(!reason.contains("AGENTS.md"), "{reason}");
+        session.root = top.path().join("gone");
+        if client == Client::Claude {
+            let reason = session.blocked()?;
+            assert!(reason.contains("gone cannot be read"), "{reason}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn claude_code_outside_the_repository_checks_the_named_project() -> Tested {
+    let (root, data) = plain("hook-outside")?;
+    let top = hard_eng::work::TempFolder::create("hook-outside")?;
+    for cwd in [top.path().to_owned(), root.join(".git")] {
+        let mut session = Session::new(Client::Claude, &root, &data);
+        session.id = hard_eng::git::shown(&cwd);
+        session.cwd = cwd;
+        assert!(session.blocked()?.contains("no package was found"));
+    }
+    Ok(())
+}
+
+const GONE: &str = "{\"schema_version\": 1, \"base_branch\": \"gone\"}";
+
+fn worktree(root: &Path, name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let other = root.with_file_name(name);
+    let path = hard_eng::git::path_text(&other)?;
+    git(root, &["worktree", "add", "-q", "--detach", path])?;
+    Ok(other)
+}
+
+#[test]
+fn a_project_in_a_subfolder_is_found_in_another_worktree() -> Tested {
+    let (root, data) = plain("hook-worktree-below")?;
+    git(&root, &["rm", "-q", "AGENTS.md", "package.json"])?;
+    for app in ["one", "two"] {
+        let folder = root.join("mono").join(app);
+        write(&folder, "AGENTS.md", &hard_eng::install::marked_block())?;
+        write(&folder, "package.json", "{\"workspaces\": 5}")?;
+    }
+    fs::create_dir_all(root.join("mono/one/src"))?;
+    write(&root, "mono/one/src/a.txt", "a")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "mono"])?;
+    let other = worktree(&root, "other")?;
+    write(&other, "mono/one/hard-eng.json", GONE)?;
+    let mut session = Session::new(Client::Claude, &root.join("mono/one"), &data);
+    for cwd in ["", "mono", "mono/one", "mono/one/src", "mono/two"] {
+        session.cwd = other.join(cwd);
+        session.id = cwd.into();
+        assert!(session.blocked()?.contains("`origin/gone`"), "{cwd}");
+    }
+
+    session.root.clone_from(&root);
+    session.cwd = other.join("mono/one/src");
+    session.id = "no block at the top".into();
+    assert!(session.blocked()?.contains("`origin/gone`"));
+
+    fs::remove_dir_all(other.join("mono/one"))?;
+    session.root = root.join("mono/one");
+    session.cwd = other.join("mono/two");
+    session.id = "not in this worktree".into();
+    assert!(session.blocked()?.contains("no package was found"));
+    Ok(())
+}
+
+/// Runs each command that a reason names after `Next step: `, with its open parts filled in.
+fn follow(root: &Path, reason: &str, filled: &[(&str, &str)]) -> Tested {
+    let steps = reason.split_once("Next step: ").ok_or("no step")?.1;
+    let steps = steps.split(" Or ").next().unwrap_or_default();
+    let commands = steps.split('`').skip(1).step_by(2);
+    let mut ran = 0;
+    for command in commands.filter(|text| text.starts_with("git ")) {
+        let command = filled
+            .iter()
+            .fold(command.to_owned(), |text, (mark, value)| {
+                text.replace(mark, value)
+            });
+        assert!(!command.contains('<'), "{command}");
+        let out = std::process::Command::new("sh")
+            .args(["-c", &command])
+            .current_dir(root)
+            .env("GIT_COMMITTER_NAME", "fixture")
+            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
+            .output()?;
+        assert!(out.status.success(), "{command}: {}", text(&out.stderr));
+        ran += 1;
+    }
+    assert!(ran > 0, "{reason}");
     Ok(())
 }

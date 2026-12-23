@@ -1,4 +1,4 @@
-use crate::git;
+use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
 use crate::project::Project;
@@ -63,7 +63,7 @@ fn answer(
                 .and_then(Value::as_str)
                 .ok_or("tool_input.command is not text")?;
             let base = || {
-                let root = project(&input)?;
+                let root = project(&input).ok()?;
                 base_branch(&root).ok().flatten()
             };
             Ok(guard::refusal(command, &base).map(|reason| {
@@ -79,29 +79,85 @@ fn answer(
     }
 }
 
-/// `CLAUDE_PROJECT_DIR` stays at the first checkout when the agent enters a worktree, and `cwd` follows.
-fn start(input: &Input) -> PathBuf {
-    let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|value| !value.is_empty())
-    else {
-        return input.cwd.clone();
-    };
-    let named = PathBuf::from(named);
-    let worktree = git::common_dir(&named)
-        .is_ok_and(|common| git::common_dir(&input.cwd).is_ok_and(|other| other == common))
-        && git::repository(&named) != git::repository(&input.cwd);
-    if worktree { input.cwd.clone() } else { named }
+fn stepped(why: &str) -> String {
+    if why.contains("Next step: ") {
+        return why.to_owned();
+    }
+    format!("{why}\nNext step: repair what Git reports.")
 }
 
-fn project(input: &Input) -> Option<PathBuf> {
-    let start = fs::canonicalize(start(input)).ok()?;
-    let top = fs::canonicalize(git::repository(&start).ok()?).ok()?;
-    start
-        .ancestors()
-        .take_while(|folder| folder.starts_with(&top))
-        .find(|folder| {
-            fs::read(folder.join("AGENTS.md")).is_ok_and(|text| text.starts_with(START.as_bytes()))
-        })
-        .map(Path::to_path_buf)
+fn is_outside(error: &GitError) -> bool {
+    ["not a git repository (or any", "must be run in a work tree"]
+        .iter()
+        .any(|words| error.0.contains(words))
+}
+
+fn real(folder: &Path) -> Result<PathBuf, String> {
+    fs::canonicalize(folder).map_err(|error| {
+        format!(
+            "The folder {} cannot be read: {error}. Next step: start the client in the project folder.",
+            git::shown(folder)
+        )
+    })
+}
+
+/// The top of the work tree with `folder`, with links resolved.
+fn top(folder: &Path) -> Result<PathBuf, String> {
+    let top = git::repository(folder).map_err(|error| {
+        if is_outside(&error) {
+            format!("The folder {} is in no work tree of a Git repository. Next step: start the client in the project folder. If it is the project folder, run `git init` there.", git::shown(folder))
+        } else {
+            stepped(&error.0)
+        }
+    })?;
+    real(&top)
+}
+
+/// The folders to search from. `CLAUDE_PROJECT_DIR` stays at the first checkout when the agent enters a worktree, and `cwd` follows.
+fn starts(input: &Input) -> Result<Vec<PathBuf>, String> {
+    let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|value| !value.is_empty())
+    else {
+        return Ok(vec![real(&input.cwd)?]);
+    };
+    let named = real(Path::new(&named))?;
+    let named_top = top(&named)?;
+    let Ok(cwd) = real(&input.cwd) else {
+        return Ok(vec![named]);
+    };
+    let cwd_top = match git::repository(&cwd) {
+        Ok(top) => real(&top)?,
+        Err(error) if is_outside(&error) => return Ok(vec![named]),
+        Err(error) => return Err(stepped(&error.0)),
+    };
+    let common = |folder: &Path| git::common_dir(folder).map_err(|error| stepped(&error.0));
+    if cwd_top == named_top || common(&cwd)? != common(&named)? {
+        return Ok(vec![named]);
+    }
+    let below = named.strip_prefix(&named_top).unwrap_or(Path::new(""));
+    let same = fs::canonicalize(cwd_top.join(below));
+    Ok(same.into_iter().chain([cwd]).collect())
+}
+
+fn project(input: &Input) -> Result<PathBuf, String> {
+    let starts = starts(input)?;
+    for start in &starts {
+        let top = top(start)?;
+        let found = start
+            .ancestors()
+            .take_while(|folder| folder.starts_with(&top))
+            .find(|folder| {
+                fs::read(folder.join("AGENTS.md"))
+                    .is_ok_and(|text| text.starts_with(START.as_bytes()))
+            });
+        if let Some(found) = found {
+            return Ok(found.to_owned());
+        }
+    }
+    let at = starts.first().map(|start| git::shown(start));
+    Err(format!(
+        "No folder from {} up to the top of its Git repository holds an AGENTS.md with the Hard Eng block. Next step: run `hard-eng install --root <project folder>`.",
+        at.unwrap_or_default()
+    ))
 }
 
 fn base_branch(root: &Path) -> Result<Option<String>, String> {
@@ -131,20 +187,23 @@ fn base_commit(root: &Path) -> Result<String, String> {
 struct Failure {
     lines: Vec<String>,
     state: String,
+    /// The state names the files.
+    same_files: bool,
 }
 
 fn failure(
     input: &Input,
     check: impl Fn(PathBuf, String) -> Result<Summary, String>,
 ) -> Option<Failure> {
-    let Some(root) = project(input) else {
-        let at = git::shown(&start(input));
-        return Some(Failure {
-            state: format!("no project {at}"),
-            lines: vec![format!(
-                "Nothing was checked: no folder from {at} up to the top of its Git repository holds an AGENTS.md with the Hard Eng block. Next step: run `hard-eng install --root <project folder>`."
-            )],
-        });
+    let root = match project(input) {
+        Ok(root) => root,
+        Err(why) => {
+            return Some(Failure {
+                state: format!("no project {why}"),
+                lines: vec![format!("Nothing was checked. {why}")],
+                same_files: false,
+            });
+        }
     };
     let tree = git::TreeHasher::new(&root)
         .hash()
@@ -155,6 +214,7 @@ fn failure(
             return Some(Failure {
                 state: format!("no base {tree} {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
+                same_files: true,
             });
         }
     };
@@ -170,6 +230,7 @@ fn failure(
     Some(Failure {
         lines,
         state: format!("{kind} {base} {tree}"),
+        same_files: true,
     })
 }
 
@@ -186,8 +247,13 @@ fn turn_end(
     let kept = repeated || blocks.keep(&failure.state);
     if repeated || !kept && input.stop_hook_active {
         let first = failure.lines.first().map_or("", String::as_str);
+        let same = if repeated && failure.same_files {
+            ", and no file changed since the last report"
+        } else {
+            ""
+        };
         return Some(json!({ "systemMessage": format!(
-            "hard-eng check still fails, and no file changed since the last report: {first}"
+            "hard-eng check still fails{same}: {first}"
         )}));
     }
     Some(json!({ "decision": "block", "reason": failure.lines.join("\n") }))
