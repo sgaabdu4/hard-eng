@@ -814,12 +814,10 @@ def with_freshness(root: Path, output: JsonObject) -> JsonObject:
 
 
 def unchanged_notice(root: Path, notice: str) -> JsonObject:
-    message = (
-        f"{notice}. Planning-only; no code checks run."
-        if notice
-        else "No changes since session base; no code checks run."
+    message = f"No changes since session base in {root}, so no code checks run. Edits in another folder or clone are not checked here."
+    return with_freshness(
+        root, {"systemMessage": f"{notice}. {message}" if notice else message}
     )
-    return with_freshness(root, {"systemMessage": message})
 
 
 @keeping("listings")
@@ -877,7 +875,7 @@ def checked_session(
             held = planning_hold(state, notice, (base, current), only)
             return held if "decision" in held else with_freshness(root, held)
         planning_clear(state)
-        if not names and recorded:
+        if not names and (recorded or notice):
             return unchanged_notice(root, notice)
         if notice and planning_only(root, set(names)):
             return with_freshness(

@@ -428,9 +428,11 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
 
 
 def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
+    """The notice of the Draft plans, and whether one holds the turn; a waiting plan that the session did not change is only counted."""
     paths = plan_files(root)
     selected = [path for path in paths if str(path.relative_to(root)) in changed]
-    messages = []
+    messages: list[str] = []
+    waiting: list[Path] = []
     unfinished = False
     for path in selected or paths:
         content = path.read_text()
@@ -442,12 +444,22 @@ def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
 
             if held_by_base(root, path):
                 continue
-        unfinished |= (noted := design_notice(root, path, errors, stuck))[1]
-        messages.append(f"{path.relative_to(root)}: {noted[0]}")
-    notice = (
-        "Hard Eng: Planning incomplete — " + " | ".join(messages) if messages else ""
-    )
-    return notice, unfinished
+        noted, holds = design_notice(root, path, errors, stuck)
+        if holds or selected:
+            unfinished |= holds
+            messages.append(f"{path.relative_to(root)}: {noted}")
+        else:
+            waiting.append(path)
+    if messages:
+        return "Hard Eng: Planning incomplete — " + " | ".join(messages), unfinished
+    if waiting:
+        shown = ", ".join(str(path.relative_to(root)) for path in waiting[:3])
+        more = ", …" if len(waiting) > 3 else ""
+        return (
+            f"Hard Eng: plans that wait for an answer and that this session did not change: {len(waiting)} ({shown}{more})",
+            False,
+        )
+    return "", False
 
 
 def build_in_progress(root: Path, changed: set[str]) -> bool:
