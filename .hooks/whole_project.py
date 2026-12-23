@@ -29,6 +29,7 @@ from comments import (
 from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
+from gate_times import RuleTimes
 from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
@@ -47,7 +48,6 @@ from project_files import (
 )
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
-from rule_times import RuleTimes
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
