@@ -3,6 +3,7 @@
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from http.client import IncompleteRead
 from pathlib import Path
 
 import pytest
@@ -187,3 +188,47 @@ def test_only_a_ci_run_of_an_installed_project_reads_action_pins(
     assert capsys.readouterr().out == PASSED * 2
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert checked(root, PATCHED) == [RELEASES]
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (IncompleteRead(b""), "IncompleteRead(0 bytes read)"),
+        (RuntimeError("no thread"), "RuntimeError('no thread')"),
+    ],
+)
+def test_a_notice_that_stops_prints_one_line_and_the_check_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    said: str,
+) -> None:
+    in_actions(monkeypatch, [])
+    asked: list[str] = []
+
+    def fetch(url: str) -> object:
+        asked.append(url)
+        raise error
+
+    root = installed(tmp_path, {OWN: uses()})
+    with keeping("references"):
+        KEPT["references"][("freshness base",)] = (root, "")
+        for _ in range(2):
+            validate_freshness(root / "listing.txt", GATE, fetch, NOW, directory=root)
+    assert asked == [RELEASES]
+    line = (
+        f"The action pin notice stopped: {said}. It changes no result of this check.\n"
+    )
+    assert capsys.readouterr().out == PASSED + line + PASSED
+
+
+def test_a_bad_hold_stops_the_notice_and_not_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    in_actions(monkeypatch, [{"package": "owner/tool"}])
+    assert checked(installed(tmp_path, {OWN: uses()}), PATCHED) == []
+    assert capsys.readouterr().out == PASSED + (
+        "The action pin notice stopped: ValueError('Each hold needs package, version, "
+        "reason and until'). It changes no result of this check.\n"
+    )
