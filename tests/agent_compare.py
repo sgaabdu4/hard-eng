@@ -122,7 +122,9 @@ def cross_client_grader(
     def grade(prompt: str, name: str) -> dict[str, object] | None:
         return grade_fn(judge_client, judge_opts, evidence, prompt, name)
 
-    return grade, calibration_fn(judge_opts, judge_opts.model)
+    # An alias can move to a new model, so controls of a name with no version are not kept.
+    versioned = any(map(str.isdigit, model))
+    return grade, calibration_fn(judge_opts, model) if versioned else None
 
 
 def _matches_other_client(
