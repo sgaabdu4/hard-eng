@@ -748,8 +748,13 @@ def install_revision(
     if not changes and not links:
         install_planned_hook(root, hook)
         return UP_TO_DATE
+    from bun_reach import bun_move_note
+
+    note = bun_move_note(root, changes)
     local_settings(root)
     commit_update(root, changes, links, revision)
+    if note:
+        print(note, flush=True)
     retire_local_generation(root)
     if hook[0] not in changes:
         install_planned_hook(root, hook)
