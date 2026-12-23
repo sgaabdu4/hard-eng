@@ -13,7 +13,7 @@ from browser_notes import (
     session_position,
     split_route_scripts,
 )
-from test_browser import fake_tool, page, session
+from test_browser import fake_tool, page, plain_step, session
 from test_browser_capture_errors import one_image, stub_capture
 
 
@@ -117,6 +117,9 @@ def test_a_session_opened_outside_the_command_still_reaches_the_request_delay_re
     assert browser.require(done) == '"x"'
 
 
+HELD = ["own.js", "second one.js"]
+
+
 def capture_source(root: Path, source: str) -> list[str]:
     """The source words of a capture: a states file, a record to take again, with or without steps, or a URL."""
     url = "http://127.0.0.1:9/a"
@@ -126,7 +129,8 @@ def capture_source(root: Path, source: str) -> list[str]:
         return [url]
     path = root / "source.json"
     if source.startswith("states"):
-        path.write_text(json.dumps([{"name": "a", **entry}]))
+        names = ["a", "b"] if source == "states-two-pages" else ["a"]
+        path.write_text(json.dumps([{"name": name, **entry} for name in names]))
         return ["--states", str(path)]
     path.write_text(json.dumps({"image": "a-390.png", "replay": entry}))
     return ["--again", str(path)]
@@ -153,15 +157,17 @@ def capture_calls(
 
     monkeypatch.setattr(browser, "run_tool", record)
     if held:
-        own = root / "own.js"
-        own.write_text("window.x = 1;\n")
-        keep_route_scripts(browser.output_folder(root), "s1", [str(own)])
+        for name in HELD:
+            (root / name).write_text("window.x = 1;\n")
+        with monkeypatch.context() as there:
+            there.chdir(root)
+            keep_route_scripts(browser.output_folder(root), "s1", HELD)
     words = ["capture", *capture_source(root, source), "--session", "s1"]
     return int(browser.browser_command(root, words)), calls
 
 
 @pytest.mark.parametrize(
-    "source", ["states-with-steps", "states-no-steps", "again-with-steps"]
+    "source", ["states-with-steps", "states-two-pages", "again-with-steps"]
 )
 def test_a_capture_that_closes_its_session_refuses_route_start_scripts(
     tmp_path: Path,
@@ -172,23 +178,26 @@ def test_a_capture_that_closes_its_session_refuses_route_start_scripts(
 ) -> None:
     code, calls = capture_calls(browser, tmp_path, monkeypatch, source, held=True)
     assert (code, calls) == (1, [])
+    held = [str((tmp_path / name).resolve()) for name in HELD]
+    ready = f"AGENT_BROWSER_INIT_SCRIPTS='{','.join(held)}'"
     assert (
         "session s1 holds start scripts from --init-script. This capture closes the "
         "session between pages or widths, and the first close ends them, so nothing was "
-        "captured. Name the script files, with commas between them, in "
-        "AGENT_BROWSER_INIT_SCRIPTS and capture with another session name; then they run "
-        "at every width and page."
+        f"captured. Set {ready} and capture with another session name; then they run at "
+        "every width and page."
     ) in capsys.readouterr().err
-    assert route_scripts(browser.output_folder(tmp_path), "s1")
+    assert route_scripts(browser.output_folder(tmp_path), "s1") == held
 
 
 @pytest.mark.parametrize(
     ("source", "held"),
     [
         ("url", True),
+        ("states-no-steps", True),
         ("again-no-steps", True),
         ("states-with-steps", False),
         ("states-no-steps", False),
+        ("states-two-pages", False),
         ("again-with-steps", False),
     ],
 )
@@ -200,18 +209,44 @@ def test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on(
     held: bool,
 ) -> None:
     code, calls = capture_calls(browser, tmp_path, monkeypatch, source, held)
-    assert (code, calls) == (0, [("close",)])
+    closes = 2 if source == "states-two-pages" else 1
+    assert (code, calls) == (0, [("close",)] * closes)
+
+
+def mark_script(root: Path) -> Path:
+    """A start script that adds an element for `--ring`, so a width without the script keeps no image."""
+    script = root / "own.js"
+    script.write_text(
+        "addEventListener('DOMContentLoaded', () => "
+        "document.body.insertAdjacentHTML('beforeend', '<p id=mark>Mark</p>'));\n"
+    )
+    return script
+
+
+def test_a_route_start_script_runs_at_each_width_of_one_page_with_no_steps(
+    tmp_path: Path, site: str, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    monkeypatch.delenv("AGENT_BROWSER_INIT_SCRIPTS", raising=False)
+    page(tmp_path, "a.html", "<p>Text</p>")
+    name, url = session(), f"{site}/a.html"
+    script = str(mark_script(tmp_path))
+    plain_step(tmp_path, name, "open", "--init-script", script, url)
+    states = tmp_path / "states.json"
+    states.write_text(json.dumps([{"name": "a", "url": url, "steps": []}]))
+    words = ["--states", str(states), "--session", name, "--ring", "#mark"]
+    browser.browser_command(tmp_path, ["capture", *words])
+    images = (tmp_path / ".hard-eng/browser").glob("*.png")
+    assert sorted(image.name for image in images) == [
+        "a-1280.png",
+        "a-390.png",
+        "a-768.png",
+    ]
 
 
 def test_start_scripts_of_the_environment_run_at_each_width_and_page(
     tmp_path: Path, site: str, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-    """The ring needs the element that only the start script adds, so a width without it keeps no image."""
-    script = tmp_path / "own.js"
-    script.write_text(
-        "addEventListener('DOMContentLoaded', () => "
-        "document.body.insertAdjacentHTML('beforeend', '<p id=mark>Mark</p>'));\n"
-    )
+    script = mark_script(tmp_path)
     monkeypatch.setenv("AGENT_BROWSER_INIT_SCRIPTS", str(script))
     page(tmp_path, "a.html", "<button id=show>Show</button>")
     steps: dict[str, list[list[str]]] = {
