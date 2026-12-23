@@ -21,11 +21,11 @@ from local_stack import (
     SECRET_FIX,
     TRACE_FLAGS,
     Suite,
-    code_lines,
     e2e_suite,
     one_playwright_run,
     output_folder,
     project_backends,
+    runs_command,
     runs_local_e2e,
 )
 from local_stack_layout import SCRIPT
@@ -211,7 +211,7 @@ def add_local_stack_job(
     """Add the job once to the generated workflow, as a required check."""
     if not local_stack_backends(root):
         return content
-    if CI_RUN not in content:
+    if not runs_command(content, CI_RUN):
         if not _job_wanted(root, changes)[0]:
             return content
         job = local_stack_job(root, template)
@@ -304,7 +304,7 @@ def _step_number(steps: list[object], field: str, text: str) -> int:
             for number, step in enumerate(steps, 1)
             if isinstance(step, dict)
             and (
-                text in code_lines(str(step.get(field, "")))
+                runs_command(str(step.get(field, "")), text)
                 if field == "run"
                 else step.get(field) == text
             )
@@ -338,7 +338,7 @@ def _job_wanted(
     if runs_local_e2e(list(texts), texts):
         return False, None
     suite, _ = e2e_suite(*project_files(root))
-    if suite and any(suite.command in code_lines(text) for text in texts.values()):
+    if suite and any(runs_command(text, suite.command) for text in texts.values()):
         print(
             f"Local stack: a CI job already runs `{suite.command}`; make it run `{CI_RUN}` instead of adding a second E2E job.",
             file=sys.stderr,
