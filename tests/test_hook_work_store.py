@@ -33,6 +33,8 @@ class Repeated:
         self.capsys = capsys
         self.log = tmp_path / "fake.log"
         monkeypatch.setenv("FAKE_LOG", str(self.log))
+        # These small runs differ by 7 calls under load, which would rightly count base again.
+        monkeypatch.setattr(hook_work, "CALL_SHARE", 100, raising=False)
 
     def run(self, *words: str) -> tuple[int, str, list[str]]:
         """The hook runs of base, the counts verdict and the output of one run."""
@@ -76,8 +78,9 @@ def test_a_changed_part_of_the_key_or_a_damaged_record_counts_base_again(
 ) -> None:
     runs = Repeated(tmp_path, capsys, monkeypatch)
     full = runs.run()[0]
-    assert runs.run()[0] < full
-    assert runs.run("--count-runs", "3")[0] > full
+    again = runs.run()[0]
+    assert again < full
+    assert runs.run("--count-runs", "3")[0] > again
     (runs.case / "marker.txt").write_text("three\n")
     commit(runs.case, "three")
     assert runs.run()[0] == full

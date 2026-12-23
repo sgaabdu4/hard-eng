@@ -374,9 +374,9 @@ def test_the_control_names_a_temp_path_without_changing_counts(
     assert count_table(lines, "session") == count_table(bare, "session")
 
 
-def counts_answer(head: dict[str, int]) -> str:
-    """`yes` or `no`: the counts verdict for a head of these counts against a base and a control of ten each."""
-    counts = dict.fromkeys(hook_work.COUNTS, 10)
+def counts_answer(head: dict[str, int], base: dict[str, int] | None = None) -> str:
+    """`yes` or `no`: the counts verdict for a head of these counts against a base and a control of ten each, or of `base`."""
+    counts = base or dict.fromkeys(hook_work.COUNTS, 10)
     held = {"base": [counts] * 2, "head": [head] * 2, "control": [counts] * 2}
     counted = {
         side: [{**run, "exit": 0, "outcome": "0", "failed gates": ""} for run in runs]
