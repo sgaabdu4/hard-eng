@@ -666,9 +666,7 @@ def ui_findings_whole(
         + screen_style_findings(texts, web_judged, library, token_set, exempt_set)
         + disclosure_findings(texts, web_judged, library, token_set, exempt_set)
         + lost_utility_whole(root, texts, web_judged)
-        + part_style_findings(
-            root, texts, web_judged, library, token_set, exempt_set
-        )
+        + part_style_findings(root, texts, web_judged, library, token_set, exempt_set)
         + near_copy_findings(owned, library)
         + layer_import_findings(owned, library, index_layers)
         + native_screen_style_findings(

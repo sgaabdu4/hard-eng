@@ -360,9 +360,9 @@ def package_findings(
     used = {word for text in screens.values() for word in string_words(text)}
     given: dict[tuple[str, str], set[frozenset[str]]] = {}
     for name, text in screens.items():
-        for part, tags in (
-            {} if name in no_screens else given_classes(name, text, parts)
-        ).items():
+        if name in no_screens:
+            continue
+        for part, tags in given_classes(name, text, parts).items():
             given.setdefault(part, set()).update(tags)
     found: list[str] = []
     for name in page_sheets:
