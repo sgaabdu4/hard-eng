@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from closing_words import Closing, closing_problems, pull_closing, unsent_closing
 from gate_config import JsonObject, JsonValue
+from pr_size import HTML_COMMENT, blank, size_problems
 from project_files import GIT_LISTING
 from source_scan import private_body_text, split_outside
 
@@ -50,73 +51,11 @@ LINE_BREAK = re.compile(r"<br[ \t]*/?>", re.IGNORECASE)
 NOT_CHECKED_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Not checked:(.*)$", re.MULTILINE)
 EMPTY_ANSWER = re.compile(r"(?:none|nothing|n/a)?[ \t]*[-—–]*", re.IGNORECASE)
 DEPENDENCY_BOTS = frozenset({"dependabot[bot]", "renovate[bot]"})
-MAX_VISIBLE_CHARACTERS = 6000
-MAX_LINE_CHARACTERS = 600
-CODE_FENCE = re.compile(
-    r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1|\Z)", re.MULTILINE | re.DOTALL
-)
-HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
-DETAILS_TAG = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
-LINK_TARGET = re.compile(r"\]\([^)\n]*\)")
-
-
-def _blank(match: re.Match[str]) -> str:
-    return "\n" * match.group().count("\n")
-
-
-def _hide_details(text: str) -> str:
-    """Blank every details block, nested ones too; an unclosed one hides the rest."""
-    depth = 0
-    start = 0
-    parts: list[str] = []
-    for tag in DETAILS_TAG.finditer(text):
-        if tag.group(1):
-            depth = max(depth - 1, 0)
-            if depth == 0:
-                parts.append("\n" * text[start : tag.end()].count("\n"))
-                start = tag.end()
-            continue
-        if depth == 0:
-            parts.append(text[start : tag.start()])
-            start = tag.start()
-        depth += 1
-    if depth:
-        return "".join(parts) + "\n" * text[start:].count("\n")
-    return "".join(parts) + text[start:]
-
-
-def _visible(body: str) -> str:
-    """The body without code blocks, folded blocks, comments and link targets."""
-    text = body.replace("\r\n", "\n")
-    text = CODE_FENCE.sub(_blank, text)
-    text = HTML_COMMENT.sub(_blank, text)
-    return LINK_TARGET.sub("]()", _hide_details(text))
-
-
-def _size_problems(body: str) -> list[str]:
-    """Name a wall of visible text and every very long visible line; empty when short."""
-    problems: list[str] = []
-    visible = _visible(body)
-    size = len(visible.replace("\n", ""))
-    if size > MAX_VISIBLE_CHARACTERS:
-        problems.append(
-            f"PR body shows {size:,} characters outside folded blocks and code blocks; "
-            f"the limit is {MAX_VISIBLE_CHARACTERS:,}. Put a short summary first, "
-            "and move each long list into a <details> block or link the plan"
-        )
-    for number, line in enumerate(visible.split("\n"), 1):
-        if len(line) > MAX_LINE_CHARACTERS:
-            problems.append(
-                f"PR body line {number} has {len(line):,} characters "
-                f'(it starts "{line.strip()[:40]}"); the limit is {MAX_LINE_CHARACTERS}. '
-                "Split it into a list or short paragraphs, or move it into a <details> block"
-            )
-    return problems
 
 
 def _diagrams(body: str) -> list[str]:
     """The text of each Mermaid block that GitHub draws; examples in other fences and comments do not count."""
-    text = HTML_COMMENT.sub(_blank, body.replace("\r\n", "\n"))
+    text = HTML_COMMENT.sub(blank, body.replace("\r\n", "\n"))
     return [
         fence.group(3)
         for fence in MERMAID_FENCE.finditer(text)
@@ -245,7 +184,7 @@ def body_problems(body: str, closing: Closing | None = None) -> list[str]:
             "`Not checked: <what no check covered>`, "
             "or `Not checked: None — <reason>`"
         )
-    problems.extend(_size_problems(body))
+    problems.extend(size_problems(body))
     problems.extend(closing_problems(body, *closing) if closing else [])
     problems.extend(private_body_text(body))
     return problems
