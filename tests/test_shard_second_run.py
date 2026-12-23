@@ -70,6 +70,21 @@ def test_a_second_run_does_not_stand_alone_in_a_job(
     }
 
 
+@pytest.mark.parametrize("count", [2, 3, 5, 16])
+@pytest.mark.parametrize("files", [1, 2, 3, 7, 40])
+def test_each_changed_file_runs_two_times_and_no_job_has_only_a_second_run(
+    files: int, count: int
+) -> None:
+    sizes = {f"tests/test_{n}.py": 1000 * (files - n) + 7 for n in range(files)}
+    for changed in (set(sizes), set(list(sizes)[::2]), set[str]()):
+        first, second = shards.split_runs(sizes, count, frozenset(changed))
+        assert sorted(name for part in first for name in part) == sorted(sizes)
+        assert sorted(name for part in second for name in part) == sorted(changed)
+        assert all(own for own, again in zip(first, second, strict=True) if again)
+        if files > count:
+            assert all(first)
+
+
 def test_a_failed_second_run_names_the_job_of_the_first_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -116,7 +116,7 @@ def judge_against(
     monkeypatch.setattr(gate_config, "changed_files", listing)
 
 
-def test_a_changed_test_file_counts_in_two_jobs_on_a_branch(
+def test_a_changed_test_file_counts_twice_on_a_branch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     build(tmp_path, SIZES, TIMES)
@@ -137,8 +137,8 @@ def test_a_file_the_second_run_leaves_out_counts_once(
     judge_against(monkeypatch, tmp_path, "main", {file_name("beta"), *left_out})
     assert lists(tmp_path) == {
         "1": ["alpha"],
-        "2": [NESTED, "beta"],
-        "3": ["delta", "epsilon", "gamma"],
+        "2": ["gamma", "beta again"],
+        "3": [NESTED, "beta", "delta", "epsilon"],
     }
 
 
