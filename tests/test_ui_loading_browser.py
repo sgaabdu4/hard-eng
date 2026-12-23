@@ -697,7 +697,7 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
         ("page.responseStatus", json.dumps([200, False, "http://x/", False])),
         ("__heMode", mode[0]),
         ("innerText", "Plots"),
-        ("innerHeight", json.dumps(["/", 900, 0])),
+        ("innerHeight", json.dumps(["/", 900, 0, "http://x/"])),
         ("location.origin", "http://x/"),
     )
     answer = next(
