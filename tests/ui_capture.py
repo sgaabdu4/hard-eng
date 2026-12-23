@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 from collections import Counter
 from collections.abc import Callable, Generator
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from test_browser import session
+from ui_measure import LIMITS
 
 WIDTHS = (390, 768, 1280)
 PRESS_STYLE = "button:active,a:active,[role=button]:active{transform:scale(.98)}"
@@ -26,6 +28,11 @@ LEFT = (
     " (await caches.keys()).length,"
     " await fetch(PAGE, {cache: 'only-if-cached', mode: 'same-origin'})"
     ".then((reply) => (reply.ok ? 1 : 0), () => 0)]))()"
+)
+# A page text with none of these cannot change after its load, so its capture needs no quiet time.
+CAN_CHANGE = re.compile(
+    r"<(script|i?frame|object|embed|video|audio|animate|set|template|link|image|use|\w+-)|src|url\(|@import|http-equiv|animation|transition|\son\w+\s*=",
+    re.IGNORECASE,
 )
 opened: list[str] = []
 worker_tools: list[Path] = []
@@ -100,8 +107,11 @@ def capture(
     name: str,
     skip: tuple[str, ...] = (),
 ) -> dict[int, Counter[str]]:
-    """Capture one served page at each width; return the finding rules at each width."""
-    with shared_session(browser) as shared:
+    """Capture one served page at each width; return the finding rules at each width. A page that cannot change after its load skips the quiet time of the tool; every other page gets it in full."""
+    page = tmp_path / f"pages/{name}.html"
+    with shared_session(browser) as shared, pytest.MonkeyPatch.context() as patch:
+        if page.is_file() and not CAN_CHANGE.search(page.read_text()):
+            patch.setitem(LIMITS, "action_quiet_ms", 0)
         code = browser.browser_command(
             tmp_path,
             ["capture", f"{site}/{name}.html", "--session", shared, "--name", name],
