@@ -181,3 +181,17 @@ fn tools_path_of_an_unknown_tool_fails() -> Result<(), Box<dyn Error>> {
     assert!(String::from_utf8(out.stderr)?.contains("tools.lock.json"));
     Ok(())
 }
+
+#[test]
+fn a_job_command_with_wrong_words_prints_its_own_form_only() -> Result<(), Box<dyn Error>> {
+    for name in ["check", "verify", "format"] {
+        let out = command::program()?.arg(name).output()?;
+        assert_eq!(out.status.code(), Some(2));
+        let text = String::from_utf8(out.stderr)?;
+        let line = text.lines().next().unwrap_or_default();
+        let form = format!("usage: hard-eng {name} --base <commit> [--root <dir>]");
+        assert!(line.starts_with(&form), "{line}");
+        assert!(!line.contains(" | "), "{line}");
+    }
+    Ok(())
+}
