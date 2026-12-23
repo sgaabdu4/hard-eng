@@ -259,7 +259,7 @@ const buttonLink = (el) => { const s = getComputedStyle(el); return opaque(s.bac
 for (const el of controls) {
   const button = el.matches("button,[role=button],input[type=button],input[type=submit],input[type=reset]") || (el.tagName === "A" && buttonLink(el));
   if (!button || el.matches(":disabled") || el.getAttribute("aria-disabled") === "true") continue;
-  if (!pressed || !el.matches(pressed)) found.push({ rule: "press-style", at: name(el) });
+  if (!pressed || !el.matches(pressed)) found.push(markSpot(el, { rule: "press-style", at: name(el) }));
 }
 """
 

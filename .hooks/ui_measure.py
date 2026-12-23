@@ -205,7 +205,7 @@ const ownText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.nod
 const texts = [...document.body.querySelectorAll("*")].filter((el) => ownText(el) && visible(el));
 for (const el of texts) {
   const px = parseFloat(getComputedStyle(el).fontSize);
-  if (px < LIMITS.text_px) found.push({ rule: "text-size", at: name(el), px });
+  if (px < LIMITS.text_px) found.push(markSpot(el, { rule: "text-size", at: name(el), px }));
 }
 const isLink = (el) => el.tagName === "A" || el.getAttribute("role") === "link";
 const inSentence = (el) => {
@@ -271,7 +271,7 @@ for (const el of controls) {
   const under = !exempt && (b.width < floor || b.height < floor);
   const fact = { at: factName(el), w: Math.round(b.width), h: Math.round(b.height), floor, under, exempt };
   controlFacts.set(JSON.stringify(fact), fact);
-  if (under) found.push({ rule: "tap-size", at: name(el), w: fact.w, h: fact.h });
+  if (under) found.push(markSpot(el, { rule: "tap-size", at: name(el), w: fact.w, h: fact.h }));
 }
 const pseudoText = (el) => ["::before", "::after"].map((p) => {
   const c = getComputedStyle(el, p).content;
@@ -519,7 +519,7 @@ const stackedBlocks = (el) => {
 for (const el of controls) {
   const s = getComputedStyle(el);
   if ((el.tagName === "BUTTON" || el.getAttribute("role") === "button" || (el.tagName === "A" && chip(el))) && !stackedBlocks(el) && labelLines(el) > 1) {
-    found.push({ rule: "wrapped-label", at: name(el), lines: labelLines(el) });
+    found.push(markSpot(el, { rule: "wrapped-label", at: name(el), lines: labelLines(el) }));
   }
   if (el.tagName === "SELECT") {
     const opt = el.options[el.selectedIndex];
@@ -530,7 +530,7 @@ for (const el of controls) {
       const arrow = (s.appearance === "none" || s.webkitAppearance === "none") ? 0 : 18;
       const avail = el.clientWidth - pad - arrow;
       if (avail <= 8 || measureCtx.measureText(label).width > avail + 4) {
-        found.push({ rule: "clipped-control", at: name(el), why: "select clips selected option" });
+        found.push(markSpot(el, { rule: "clipped-control", at: name(el), why: "select clips selected option" }));
       }
     }
   } else if (
@@ -540,7 +540,7 @@ for (const el of controls) {
     s.textOverflow !== "ellipsis" &&
     el.scrollWidth > el.clientWidth + 2
   ) {
-    found.push({ rule: "clipped-control", at: name(el), why: "button text clipped" });
+    found.push(markSpot(el, { rule: "clipped-control", at: name(el), why: "button text clipped" }));
   }
 }
 ROW_JS
@@ -840,7 +840,7 @@ for (const el of rounded) {
 GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, shared_parts: sharedParts(), padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
 const route = found.some((item) => item.element_path) ? location.href : "";
 return JSON.stringify({ found, measured: { ...measured, ...(await window.__heMotionNote?.()) }, route, reduced: window.__heReduced?.scheme, folds: FOLDS_EXPR });
 })()"""
@@ -980,11 +980,9 @@ def write_record(
     if image_height and viewport_height:
         payload["image_height"] = image_height
         payload["viewport_height"] = viewport_height
-    if steps:
-        payload["steps"] = list(steps)
-    if step_targets:
-        payload["step_targets"] = list(step_targets)
     state = {
+        "steps": list(steps) if steps else None,
+        "step_targets": list(step_targets) if step_targets else None,
         "settle_limit": settle_limit or None,
         "pointer_held": pointer_held or None,
         "unmoved": unmoved or None,

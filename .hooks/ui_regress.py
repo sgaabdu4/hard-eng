@@ -527,7 +527,7 @@ def old_finder(
     """How to clear the findings of a record: None when the base capture of its screen records each of them, so none is new and none blocks; the base steps when that capture is missing; else fix the screen."""
     fix = FIX_SCREEN
 
-    def new_findings(record: Mapping[str, object]) -> str | None:
+    def judged(record: Mapping[str, object]) -> str | None:
         from ui_position import position_replay_recovery
         from ui_proof import _stem
 
@@ -556,6 +556,13 @@ def old_finder(
                 return problem
             changed = changed or worse
         return fix if changed else None
+
+    def new_findings(record: Mapping[str, object]) -> str | None:
+        if (problem := judged(record)) is None or not (base := point()):
+            return problem
+        from ui_new_page import new_page_problem
+
+        return new_page_problem((root, base, head), evidence, record, problem)
 
     return new_findings
 
