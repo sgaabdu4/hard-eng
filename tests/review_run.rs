@@ -281,6 +281,9 @@ fn a_file_that_is_in_no_commit_stops_the_brief_by_name() -> Tested {
     lab.git(&["add", "-A"])?;
     lab.review(&[])?.refuses("a.txt");
     lab.git(&["reset", "-q", "--hard"])?;
+    lab.git(&["mv", "a.txt", "z.txt"])?;
+    lab.review(&[])?.refuses("commits: a.txt, z.txt. ");
+    lab.git(&["reset", "-q", "--hard"])?;
     lab.reply(NONE)?.is(0, "clean");
     for number in 0..12 {
         write(&lab.root, &format!("many-{number}"), "x")?;
@@ -413,8 +416,8 @@ fn a_reply_that_cannot_be_read_records_no_round() -> Tested {
     for bad in [
         "clean",
         "[]",
-        r#"{"diff":"","findings":[],"note":"x"}"#,
-        r#"{"diff":"","diff":"","findings":[]}"#,
+        r#"{"findings":[],"note":"x"}"#,
+        r#"{"findings":[],"diff":"x"}"#,
         &must_fix("../a.txt"),
         &must_fix("a.txt").replace("{\"place\"", "{\"point\":1,\"place\""),
     ] {
@@ -644,6 +647,13 @@ fn a_lost_earlier_head_gives_round_one() -> Tested {
     brief.is_brief(1);
     let lost = "Git cannot compare each of their read heads";
     assert!(brief.out.contains(lost), "{brief:?}");
+    lab.git(&["reset", "-q", "--soft", "main"])?;
+    lab.git(&["commit", "-q", "-m", "one"])?;
+    lab.git(&["reflog", "expire", "--expire=all", "--all"])?;
+    lab.git(&["gc", "-q", "--prune=now"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(brief.out.contains(lost), "{brief:?}");
     Ok(())
 }
 
@@ -691,6 +701,22 @@ fn a_round_with_another_base_loses_no_stored_round() -> Tested {
     said.is(0, "clean");
     assert!(said.out.contains("Declined point 1 (must fix) a.txt:1\n"));
     lab.review_on("HEAD~1", &[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_rebased_branch_goes_on_with_its_oldest_rounds() -> Tested {
+    let lab = Lab::new("review-oldest")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("b.txt", "b\n")?;
+    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("c.txt", "c\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"));
     Ok(())
 }
 
@@ -1028,6 +1054,50 @@ fn each_printed_review_command_has_the_base_and_the_folder() -> Tested {
             assert!(command.contains(&place), "{step}: {command}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn each_git_that_a_review_starts_is_told_to_fetch_nothing() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-no-fetch")?;
+    let path = std::env::var("PATH")?;
+    let tools = lab.replies.join("tools");
+    let log = lab.replies.join("log");
+    let log_word = hard_eng::git::path_text(&log)?;
+    let script = format!(
+        "#!/bin/sh\necho \"${{GIT_NO_LAZY_FETCH}} ${{GIT_ALLOW_PROTOCOL-any}} $*\" >> '{log_word}'\nPATH='{path}'\nexec git \"$@\"\n"
+    );
+    write(&tools, "git", &script)?;
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755))?;
+    let out = command::program()?
+        .args(["review", "--base", "main"])
+        .env("XDG_DATA_HOME", &lab.data)
+        .env(
+            "PATH",
+            format!("{}:{path}", hard_eng::git::path_text(&tools)?),
+        )
+        .current_dir(&lab.root)
+        .output()?;
+    assert!(out.stdout.starts_with(b"Review brief: "), "{out:?}");
+    let log = fs::read_to_string(&log)?;
+    assert!(log.contains(" status ") && log.contains(" cat-file "));
+    for start in log.lines() {
+        assert!(start.starts_with("1  -c "), "{start}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_submodule_commit_that_no_clone_holds_is_no_lost_object() -> Tested {
+    let lab = Lab::new("review-submodule")?;
+    let entry = format!("160000,{},part", "1".repeat(40));
+    lab.git(&["update-index", "--add", "--cacheinfo", &entry])?;
+    lab.git(&["commit", "-q", "-m", "part"])?;
+    fs::create_dir(lab.root.join("part"))?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(brief.out.contains("\n+Subproject commit 1111"));
     Ok(())
 }
 

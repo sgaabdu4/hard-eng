@@ -458,9 +458,7 @@ pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, St
 
 /// The files that `git status` of the person reports, in the plain path form.
 pub(crate) fn uncommitted(root: &Path) -> Result<Vec<String>, GitError> {
-    let program = trusted_git(root)?;
-    accepted(&program, root)?;
-    let mut command = person_git(&program, root);
+    let mut command = person_git(&trusted_git(root)?, root);
     command.env("GIT_OPTIONAL_LOCKS", "0");
     let out = finished(command, &["status", "--porcelain", "-z", "--no-renames"])?;
     let records = out.split(|byte| *byte == 0).filter(|part| !part.is_empty());
