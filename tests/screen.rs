@@ -1,0 +1,512 @@
+use hard_eng::screen::{
+    CaptureFacts, Cause, Facts, Fault, Field, Finding, FindingField, Judged, Place, Refused,
+    Screens, Side, Why, judge,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+const FOOTER: &str = "footer";
+const SCRIPT: &str = "src/app.js";
+const WIDE: u32 = 1280;
+
+fn overflow(element: &str, pixels: u32) -> Fault {
+    let element = element.into();
+    Fault::Overflow { element, pixels }
+}
+
+fn contrast(element: &str, ratio: u32) -> Fault {
+    let element = element.into();
+    Fault::Contrast { element, ratio }
+}
+
+fn touch(element: &str, pixels: u32) -> Fault {
+    let element = element.into();
+    Fault::TouchSize { element, pixels }
+}
+
+fn message(letter: char) -> Fault {
+    Fault::ConsoleError {
+        digest: letter.to_string().repeat(64),
+    }
+}
+
+/// A capture that measured `one` and `two` in the footer and in `form`, with these findings.
+fn capture(route: &str, findings: &[(&str, Fault)]) -> CaptureFacts {
+    let elements = BTreeSet::from(["one".to_owned(), "two".to_owned()]);
+    CaptureFacts {
+        route: route.into(),
+        state: None,
+        width: WIDE,
+        measured: BTreeMap::from([
+            (FOOTER.into(), elements.clone()),
+            ("form".into(), elements),
+            (SCRIPT.into(), BTreeSet::new()),
+        ]),
+        findings: findings
+            .iter()
+            .map(|(part, fault)| Finding {
+                part: (*part).into(),
+                fault: fault.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn in_state(state: &str, capture: CaptureFacts) -> CaptureFacts {
+    CaptureFacts {
+        state: Some(state.into()),
+        ..capture
+    }
+}
+
+fn at_width(width: u32, capture: CaptureFacts) -> CaptureFacts {
+    CaptureFacts { width, ..capture }
+}
+
+fn without(part: &str, mut capture: CaptureFacts) -> CaptureFacts {
+    capture.measured.remove(part);
+    capture
+}
+
+fn facts(head: &[CaptureFacts], base: &[CaptureFacts], edited: &[&str]) -> Facts {
+    Facts {
+        head: head.to_vec(),
+        base: base.to_vec(),
+        edited: edited.iter().map(|part| (*part).into()).collect(),
+    }
+}
+
+fn judged(facts: &Facts) -> Result<Judged, Vec<Refused>> {
+    Screens::new(facts).map(|screens| judge(&screens))
+}
+
+fn causes(
+    head: &[CaptureFacts],
+    base: &[CaptureFacts],
+    edited: &[&str],
+) -> Result<Vec<Cause>, Vec<Refused>> {
+    let judged = judged(&facts(head, base, edited))?;
+    let causes: Vec<Cause> = judged.new_findings().iter().map(|new| new.cause).collect();
+    assert_eq!(judged.blocks(), !causes.is_empty());
+    Ok(causes)
+}
+
+fn refusals(facts: &Facts) -> Vec<Refused> {
+    Screens::new(facts).err().unwrap_or_default()
+}
+
+#[test]
+fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> {
+    for fault in [
+        overflow("one", 4),
+        contrast("one", 310),
+        touch("one", 20),
+        message('a'),
+    ] {
+        let part = if fault == message('a') {
+            SCRIPT
+        } else {
+            FOOTER
+        };
+        let same = capture("/", &[(part, fault)]);
+        let judged = judged(&facts(
+            std::slice::from_ref(&same),
+            std::slice::from_ref(&same),
+            &[part],
+        ))?;
+        assert!(!judged.blocks());
+        assert_eq!(judged.old_findings().len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_finding_that_the_base_shows_clean_is_new() {
+    for (part, fault) in [
+        (FOOTER, overflow("one", 1)),
+        (FOOTER, contrast("one", 449)),
+        (FOOTER, touch("one", 23)),
+        (SCRIPT, message('a')),
+    ] {
+        let head = capture("/", &[(part, fault)]);
+        assert_eq!(
+            causes(&[head], &[capture("/", &[])], &[]),
+            Ok(vec![Cause::CleanAtBase])
+        );
+    }
+}
+
+#[test]
+fn only_more_harm_than_the_base_is_new() {
+    for (base, worse, better) in [
+        (overflow("one", 4), overflow("one", 5), overflow("one", 3)),
+        (
+            contrast("one", 310),
+            contrast("one", 309),
+            contrast("one", 311),
+        ),
+        (touch("one", 20), touch("one", 19), touch("one", 21)),
+    ] {
+        let base = [capture("/", &[(FOOTER, base)])];
+        let of = |fault| causes(&[capture("/", &[(FOOTER, fault)])], &base, &[]);
+        assert_eq!(of(worse), Ok(vec![Cause::WorseThanBase]));
+        assert_eq!(of(better), Ok(vec![]));
+    }
+}
+
+#[test]
+fn a_finding_of_another_element_part_kind_or_message_does_not_make_it_old() {
+    let base = [capture(
+        "/",
+        &[(FOOTER, touch("one", 1)), (SCRIPT, message('a'))],
+    )];
+    for (part, fault) in [
+        (FOOTER, touch("two", 20)),
+        ("form", touch("one", 20)),
+        (FOOTER, contrast("one", 310)),
+        (SCRIPT, message('b')),
+    ] {
+        let head = capture("/", &[(part, fault)]);
+        assert_eq!(causes(&[head], &base, &[]), Ok(vec![Cause::CleanAtBase]));
+    }
+}
+
+#[test]
+fn a_new_page_does_not_pay_for_a_shared_part_that_the_change_leaves_alone() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let base = [capture("/a", &fault), capture("/b", &fault)];
+    let head = [capture("/new", &fault)];
+    assert_eq!(causes(&head, &base, &["form"]), Ok(vec![]));
+    assert_eq!(causes(&head, &base, &[FOOTER]), Ok(vec![Cause::EditedPart]));
+    let own = [capture("/new", &[("form", touch("one", 20))])];
+    let bare = base.map(|one| without("form", one));
+    assert_eq!(causes(&own, &bare, &[]), Ok(vec![Cause::NotAtBase]));
+}
+
+#[test]
+fn a_new_page_that_makes_a_shared_part_worse_blocks() {
+    let base = [capture("/a", &[(FOOTER, touch("one", 20))])];
+    let head = [capture("/new", &[(FOOTER, touch("one", 19))])];
+    assert_eq!(causes(&head, &base, &[]), Ok(vec![Cause::WorseThanBase]));
+    let clean = [capture("/a", &[])];
+    assert_eq!(causes(&head, &clean, &[]), Ok(vec![Cause::CleanAtBase]));
+}
+
+#[test]
+fn other_pages_that_do_not_agree_do_not_make_a_finding_old() {
+    let (fault, clean) = (
+        capture("/a", &[(FOOTER, touch("one", 20))]),
+        capture("/b", &[]),
+    );
+    let head = [capture("/new", &[(FOOTER, touch("one", 20))])];
+    for base in [[fault.clone(), clean.clone()], [clean, fault]] {
+        assert_eq!(causes(&head, &base, &[]), Ok(vec![Cause::PagesDisagree]));
+    }
+}
+
+#[test]
+fn the_same_page_at_the_base_decides_before_other_pages() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let head = [capture("/a", &fault)];
+    let clean_here = [capture("/a", &[]), capture("/b", &fault)];
+    assert_eq!(
+        causes(&head, &clean_here, &[]),
+        Ok(vec![Cause::CleanAtBase])
+    );
+    let fault_here = [capture("/a", &fault), capture("/b", &[])];
+    assert_eq!(causes(&head, &fault_here, &[FOOTER]), Ok(vec![]));
+}
+
+#[test]
+fn a_part_that_the_same_page_gets_from_other_pages_is_read_there() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let base = [without(FOOTER, capture("/a", &[])), capture("/b", &fault)];
+    let head = [capture("/a", &fault)];
+    assert_eq!(causes(&head, &base, &[]), Ok(vec![]));
+    assert_eq!(causes(&head, &base, &[FOOTER]), Ok(vec![Cause::EditedPart]));
+}
+
+#[test]
+fn a_state_that_only_the_head_has_is_compared_with_the_plain_page() {
+    let fault = [("form", touch("one", 20))];
+    let head = [in_state("step-2", capture("/a", &fault))];
+    let plain = capture("/a", &fault);
+    assert_eq!(
+        causes(&head, std::slice::from_ref(&plain), &["form"]),
+        Ok(vec![])
+    );
+    let with_state = [plain, in_state("step-2", capture("/a", &[]))];
+    assert_eq!(
+        causes(&head, &with_state, &[]),
+        Ok(vec![Cause::CleanAtBase])
+    );
+}
+
+#[test]
+fn a_width_is_never_compared_with_another_width() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let base = [capture("/a", &fault)];
+    for route in ["/a", "/new"] {
+        let head = [at_width(390, capture(route, &fault))];
+        assert_eq!(causes(&head, &base, &[]), Ok(vec![Cause::NotAtBase]));
+    }
+}
+
+#[test]
+fn every_finding_is_in_one_list_in_any_input_order() -> Result<(), Vec<Refused>> {
+    let head = [
+        capture(
+            "/b",
+            &[(FOOTER, touch("one", 20)), ("form", overflow("two", 9))],
+        ),
+        in_state("open", capture("/a", &[(FOOTER, contrast("two", 200))])),
+        at_width(390, capture("/a", &[(SCRIPT, message('c'))])),
+    ];
+    let base = [
+        capture("/b", &[(FOOTER, touch("one", 20))]),
+        capture("/a", &[(FOOTER, contrast("two", 200))]),
+    ];
+    let forward = judged(&facts(&head, &base, &[]))?;
+    assert_eq!(forward.new_findings().len(), 2);
+    assert_eq!(forward.old_findings().len(), 2);
+    let (mut head, mut base) = (head, base);
+    head.reverse();
+    head.iter_mut().for_each(|one| one.findings.reverse());
+    base.reverse();
+    assert_eq!(judged(&facts(&head, &base, &[]))?, forward);
+    Ok(())
+}
+
+#[test]
+fn no_head_capture_is_refused() {
+    let place = Place::HeadCaptures;
+    let why = Why::Missing;
+    assert_eq!(
+        refusals(&facts(&[], &[capture("/", &[])], &[])),
+        vec![Refused { place, why }]
+    );
+}
+
+fn at(side: Side, capture: usize, field: Field, why: Why) -> Refused {
+    let place = Place::Capture {
+        side,
+        capture,
+        field,
+    };
+    Refused { place, why }
+}
+
+fn in_finding(capture: usize, finding: usize, field: FindingField, why: Why) -> Refused {
+    let place = Place::Finding {
+        side: Side::Head,
+        capture,
+        finding,
+        field,
+    };
+    Refused { place, why }
+}
+
+#[test]
+fn each_bad_capture_field_is_named_at_its_place() {
+    let bad = |change: &dyn Fn(&mut CaptureFacts)| {
+        let mut one = capture("/bad", &[]);
+        change(&mut one);
+        one
+    };
+    let part = |name: &str| BTreeMap::from([(name.to_owned(), BTreeSet::new())]);
+    let elements = BTreeSet::from(["a b".to_owned(), "c\u{200b}".to_owned(), "ok".to_owned()]);
+    let second = Field::MeasuredElement {
+        part: 0,
+        element: 1,
+    };
+    let first = Field::MeasuredElement {
+        part: 0,
+        element: 0,
+    };
+    let cases = [
+        (
+            bad(&|one| one.route = "bad".into()),
+            vec![(Field::Route, Why::Form)],
+        ),
+        (
+            bad(&|one| one.route = "/a?b".into()),
+            vec![(Field::Route, Why::Form)],
+        ),
+        (
+            bad(&|one| one.route = "/a//b".into()),
+            vec![(Field::Route, Why::Form)],
+        ),
+        (
+            bad(&|one| one.state = Some(String::new())),
+            vec![(Field::State, Why::Form)],
+        ),
+        (bad(&|one| one.width = 0), vec![(Field::Width, Why::Amount)]),
+        (
+            bad(&|one| one.measured = part(" x")),
+            vec![(Field::MeasuredPart(0), Why::Form)],
+        ),
+        (
+            bad(&|one| one.measured = BTreeMap::from([(FOOTER.into(), elements.clone())])),
+            vec![(first, Why::Form), (second, Why::Form)],
+        ),
+    ];
+    for side in [Side::Head, Side::Base] {
+        for place in 0..3 {
+            for (one, expected) in &cases {
+                let mut all = vec![capture("/a", &[]), capture("/b", &[])];
+                all.insert(place, one.clone());
+                let good = [capture("/a", &[])];
+                let told = match side {
+                    Side::Head => facts(&all, &good, &[]),
+                    Side::Base => facts(&good, &all, &[]),
+                };
+                let expected: Vec<Refused> = expected
+                    .iter()
+                    .map(|(field, why)| at(side, place, *field, *why))
+                    .collect();
+                assert_eq!(refusals(&told), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn each_bad_finding_is_named_at_its_place() {
+    let short = Fault::ConsoleError {
+        digest: "a".repeat(63),
+    };
+    for (part, fault, field, why) in [
+        ("a b", touch("one", 1), FindingField::Part, Why::Form),
+        (FOOTER, touch("", 1), FindingField::Element, Why::Form),
+        (SCRIPT, short, FindingField::Digest, Why::Form),
+        (
+            FOOTER,
+            overflow("one", 0),
+            FindingField::Amount,
+            Why::Amount,
+        ),
+        (
+            FOOTER,
+            contrast("one", 99),
+            FindingField::Amount,
+            Why::Amount,
+        ),
+        (
+            FOOTER,
+            contrast("one", 2101),
+            FindingField::Amount,
+            Why::Amount,
+        ),
+        (
+            FOOTER,
+            touch("three", 1),
+            FindingField::Whole,
+            Why::NotMeasured,
+        ),
+        (
+            "header",
+            touch("one", 1),
+            FindingField::Whole,
+            Why::NotMeasured,
+        ),
+        (
+            "other.js",
+            message('a'),
+            FindingField::Whole,
+            Why::NotMeasured,
+        ),
+    ] {
+        for place in 0..3 {
+            let mut all = vec![(FOOTER, touch("two", 9)), ("form", touch("two", 9))];
+            all.insert(place, (part, fault.clone()));
+            let told = facts(&[capture("/", &all)], &[], &[]);
+            assert_eq!(refusals(&told), vec![in_finding(0, place, field, why)]);
+        }
+    }
+    let edges = [
+        (FOOTER, contrast("one", 100)),
+        (FOOTER, contrast("two", 2100)),
+    ];
+    assert_eq!(refusals(&facts(&[capture("/", &edges)], &[], &[])), vec![]);
+}
+
+#[test]
+fn a_second_capture_of_a_screen_and_a_second_finding_of_a_kind_are_refused() {
+    let twice = [
+        (FOOTER, touch("one", 9)),
+        (FOOTER, touch("two", 9)),
+        (FOOTER, touch("one", 8)),
+    ];
+    let head = [
+        capture("/a", &twice),
+        capture("/b", &[]),
+        capture("/a", &[]),
+    ];
+    assert_eq!(
+        refusals(&facts(&head, &[], &[])),
+        vec![
+            at(Side::Head, 2, Field::Whole, Why::Repeated),
+            in_finding(0, 2, FindingField::Whole, Why::Repeated),
+        ]
+    );
+    let apart = [
+        capture("/a", &[]),
+        in_state("open", capture("/a", &[])),
+        at_width(390, capture("/a", &[])),
+    ];
+    assert_eq!(refusals(&facts(&apart, &apart, &[])), vec![]);
+}
+
+#[test]
+fn every_refused_fact_is_in_one_answer() {
+    let mut first = capture("no-slash", &[("a b", overflow("", 0))]);
+    first.width = 0;
+    let told = facts(&[first], &[capture("//", &[])], &["ok", "not ok"]);
+    let edited = Place::EditedPart(0);
+    let mut expected = vec![
+        at(Side::Head, 0, Field::Route, Why::Form),
+        at(Side::Head, 0, Field::Width, Why::Amount),
+        at(Side::Base, 0, Field::Route, Why::Form),
+        in_finding(0, 0, FindingField::Part, Why::Form),
+        in_finding(0, 0, FindingField::Element, Why::Form),
+        in_finding(0, 0, FindingField::Amount, Why::Amount),
+        Refused {
+            place: edited,
+            why: Why::Form,
+        },
+    ];
+    expected.sort_unstable();
+    assert_eq!(refusals(&told), expected);
+}
+
+#[test]
+fn two_hundred_large_captures_are_judged_in_two_seconds() -> Result<(), Vec<Refused>> {
+    let elements: BTreeSet<String> = (0..20).map(|at| format!("e{at}")).collect();
+    let measured: BTreeMap<String, BTreeSet<String>> = (0..20)
+        .map(|at| (format!("part-{at}"), elements.clone()))
+        .collect();
+    let findings: Vec<Finding> = (0..20)
+        .map(|at| Finding {
+            part: format!("part-{at}"),
+            fault: touch("e7", 20),
+        })
+        .collect();
+    let site = |start: &str| -> Vec<CaptureFacts> {
+        (0..200)
+            .map(|at| CaptureFacts {
+                route: format!("/{start}{at}"),
+                state: None,
+                width: WIDE,
+                measured: measured.clone(),
+                findings: findings.clone(),
+            })
+            .collect()
+    };
+    let told = facts(&site("new"), &site("old"), &[]);
+    let start = Instant::now();
+    let judged = judged(&told)?;
+    let time = start.elapsed();
+    assert_eq!(judged.old_findings().len(), 4000);
+    assert!(time < Duration::from_secs(2), "{time:?}");
+    Ok(())
+}
