@@ -1,3 +1,5 @@
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -6,11 +8,13 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 const LOCK_TEXT: &str = include_str!("../tools.lock.json");
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+const CERTIFICATE_FILE: &str = "SSL_CERT_FILE";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -52,6 +56,10 @@ pub enum ToolsError {
     TooManyRedirects(String),
     Fetch {
         url: String,
+        reason: String,
+    },
+    BadCertificates {
+        path: String,
         reason: String,
     },
     BadChecksum {
@@ -108,6 +116,10 @@ impl fmt::Display for ToolsError {
             ToolsError::Fetch { url, reason } => write!(
                 out,
                 "the download of {url} failed: {reason}. Check the network, then run hard-eng tools install again."
+            ),
+            ToolsError::BadCertificates { path, reason } => write!(
+                out,
+                "the certificate file {path}, named by {CERTIFICATE_FILE}, cannot be used: {reason}. Nothing was downloaded. Correct the file or the variable, then run hard-eng tools install again."
             ),
             ToolsError::BadChecksum {
                 url,
@@ -327,18 +339,45 @@ pub fn follow(
     Err(ToolsError::TooManyRedirects(url.to_owned()))
 }
 
+fn certificates_in(path: &Path) -> Result<Vec<Certificate<'static>>, ToolsError> {
+    let refused = |reason: String| ToolsError::BadCertificates {
+        path: crate::git::shown(path),
+        reason,
+    };
+    let bytes = fs::read(path).map_err(|error| refused(error.to_string()))?;
+    let mut found = Vec::new();
+    for block in CertificateDer::pem_slice_iter(&bytes) {
+        let der = block.map_err(|error| refused(format!("it is not valid PEM: {error}")))?;
+        found.push(Certificate::from_der(&der).to_owned());
+    }
+    if found.is_empty() {
+        return Err(refused("it holds no certificate in PEM form".into()));
+    }
+    Ok(found)
+}
+
 pub struct Https;
 
 impl Fetch for Https {
     fn get(&self, url: &str) -> Result<Vec<u8>, ToolsError> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let named = std::env::var_os(CERTIFICATE_FILE)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        let mut config = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(600)))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
+        if let Some(path) = &named {
+            let roots = RootCerts::new_with_certs(&certificates_in(path)?);
+            config = config.tls_config(TlsConfig::builder().root_certs(roots).build());
+        }
+        let trusted = named.as_ref().map_or_else(String::new, |path| {
+            let path = crate::git::shown(path);
+            format!("; only the certificates in {path}, named by {CERTIFICATE_FILE}, are trusted")
+        });
+        let agent: ureq::Agent = config.build().into();
         follow(url, &mut |current| {
             let fail = |reason: String| ToolsError::Fetch {
                 url: current.to_owned(),
@@ -347,7 +386,7 @@ impl Fetch for Https {
             let mut response = agent
                 .get(current)
                 .call()
-                .map_err(|error| fail(error.to_string()))?;
+                .map_err(|error| fail(format!("{error}{trusted}")))?;
             let status = response.status().as_u16();
             match status {
                 301 | 302 | 303 | 307 | 308 => {
