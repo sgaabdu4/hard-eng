@@ -93,6 +93,7 @@ fn dart_writes_the_report_and_the_coverage_to_the_records_folder() -> Fine {
         words,
         [
             "/sdk/dart".to_owned(),
+            "--suppress-analytics".into(),
             "test".into(),
             "--reporter=expanded".into(),
             format!("--file-reporter=json:{}", path(&report)?),
@@ -101,10 +102,6 @@ fn dart_writes_the_report_and_the_coverage_to_the_records_folder() -> Fine {
         ]
     );
     assert_eq!(env.get("CI").map(String::as_str), Some("true"));
-    assert_eq!(
-        env.get("DART_SUPPRESS_ANALYTICS").map(String::as_str),
-        Some("true")
-    );
     assert_eq!(folder, Some(app));
     assert_eq!(outcome(&ran), Outcome::Pass);
     assert_eq!(

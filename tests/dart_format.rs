@@ -167,6 +167,7 @@ fn the_start_asks_for_a_report_and_writes_no_file() -> Fine {
         started,
         [
             "/sdk/bin/dart",
+            "--suppress-analytics",
             "format",
             "--output=json",
             "--",
