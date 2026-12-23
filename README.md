@@ -410,6 +410,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-UI-SOURCE](.agents/skills/he/references/requirements.md#he-ui-source) | Blocks raw tokens, `transition: all`, bad imports, duplicate keys, raw base elements outside `ui_library`, stale `UI-LIBRARY.md`, token drift, and a new library part or folder with no yes from a person. | Check |
 | [HE-ENV-CONFIG](.agents/skills/he/references/requirements.md#he-env-config) | A project with `environments/*.json` keeps non-secret settings there, keeps production apart from the other environments, and reads env vars only in declared config owners; `env-config` lists hits. | Check |
 | [HE-NO-TEXT-WALLS](.agents/skills/he/references/requirements.md#he-no-text-walls) | Screen copy ≤25 words & ≤3 sentences per block (≤20 words/sentence); `text-walls` checks it. | Check |
+| [HE-TEST-RUNS](.agents/skills/he/references/requirements.md#he-test-runs) | A CI file or a gate runs each JS/TS, Python and Dart test file. | Check |
 | [HE-UNTRUSTED-JSON](.agents/skills/he/references/requirements.md#he-untrusted-json) | Parsed JS/TS/Deno JSON stays `unknown` until validated (no casts except `as const`). | Check |
 | [HE-ADR-SCOPE](.agents/skills/he/references/requirements.md#he-adr-scope) | Active ADRs list `Applies to:` path prefixes and update when covered files disappear. | Check |
 | [HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll) | Long jobs run in the background; hooks block foreground sleep polling. | Check |

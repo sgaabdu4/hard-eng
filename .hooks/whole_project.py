@@ -895,6 +895,10 @@ def whole_kinds(
     ]
     kinds += workflow_kinds(root, texts, skipped)
     lap("Workflow and E2E rules", [])
+    from unrun_tests import unrun_kinds
+
+    kinds += unrun_kinds(root, texts, changed)
+    lap("HE-TEST-RUNS", [])
     kinds += ai_retry_kinds(texts, sources)
     from source_scan import reply_candidates
 

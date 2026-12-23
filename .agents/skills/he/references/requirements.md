@@ -93,6 +93,12 @@ On-screen text comes in short blocks: at most 25 words and 3 sentences in a bloc
 
 Proof: check
 
+## HE-TEST-RUNS
+
+A GitHub workflow, a GitLab pipeline or a gate of `hard-eng.gates.json` runs each JavaScript, TypeScript, Python and Dart test file. A manual or scheduled workflow counts; a Git hook does not. The full check follows each command, through scripts and test settings, to the files that it selects. It refuses each test file that nothing reaches, and each `path::test` in a changed `PLAN.md` that names one. A command that the text cannot show, such as one with an unknown variable, excuses only the files that it may run; one output line names it. To fix a hit, add the file to a suite that runs.
+
+Proof: check
+
 ## HE-UNTRUSTED-JSON
 
 In JavaScript, TypeScript and Deno, parsed JSON has the type `unknown` until code validates it. TypeScript (`tsconfig.json`) and Deno (`deno.json` / `deno.jsonc`) configurations must load the Hard Eng declarations that set this type.

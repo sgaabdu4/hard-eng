@@ -170,6 +170,18 @@ REACHED: dict[str, Files] = {
         "scripts/local-stack.sh": STACK,
         "package.json": scripts({"test:e2e": "playwright test"}),
     },
+    "script with the name of a shell command": {CI: workflow("scripts/test")}
+    | {"scripts/test": "#!/bin/sh\nnpx coverage run playwright test $@\n"},
+    "script behind a tool": {CI: workflow("xvfb-run scripts/e2e")}
+    | {"scripts/e2e": "#!/bin/sh\nnpx playwright test\n"},
+    "matrix expression": {
+        CI: workflow("just mode=${{ matrix.os == 'mac' && 'slow' || '' }} e2e")
+    }
+    | {"justfile": "e2e:\n    npx playwright test\n"},
+    "just": {CI: workflow("just mode=fast cov")}
+    | {
+        "justfile": 'mode := ""\n\ncov *args="e2e --quiet":\n    npx {{ if mode != "" { "-y" } else { "" } }} playwright test {{args}}\n'
+    },
     "local action": {
         CI: "on: push\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/e2e\n",
         ".github/actions/e2e/action.yml": "runs:\n  using: composite\n  steps:\n    - run: npx playwright test\n      shell: bash\n",
@@ -228,6 +240,43 @@ def test_an_unclear_command_is_named_and_refuses_nothing(
     assert "2 test files" in shown[0]
 
 
+@pytest.mark.parametrize(
+    ("script", "named"),
+    [
+        ("eslint . && specrunner --fast", "specrunner --fast"),
+        ("tsc && node --test dist/", "node --test dist/"),
+        ("tsc && node dist/test/all.js", "node dist/test/all.js"),
+        ("specrunner --title ' '", "specrunner --title"),
+    ],
+)
+def test_a_test_script_with_an_unknown_tool_refuses_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], script: str, named: str
+) -> None:
+    """HE-TEST-RUNS: a test script can start a tool, or a built file, that the text cannot show."""
+    files = {CI: workflow("npm test"), "package.json": manifest(test=script), **PAIR}
+    assert unrun(tmp_path, files) == []
+    assert named in capsys.readouterr().out
+
+
+def test_a_tests_gate_that_the_text_cannot_show_refuses_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HE-TEST-RUNS: a gate with the role `tests` runs tests, also with a tool that is not known."""
+    check = {"name": "unit", "role": "tests", "command": ["bazel", "coverage", "//app"]}
+    config = {"version": 1, "shared": [check]}
+    assert unrun(tmp_path, {"hard-eng.gates.json": json.dumps(config), **PAIR}) == []
+    assert "bazel coverage //app" in capsys.readouterr().out
+
+
+def test_a_known_build_tool_is_no_unclear_command(tmp_path: Path) -> None:
+    """HE-TEST-RUNS: a build in a check script does not hide a file that nothing runs."""
+    script = "next build && size-limit && vitest run src"
+    steps = ("npx playwright install --with-deps chromium", "npm run ci")
+    files = {CI: workflow(*steps), "package.json": manifest(ci=script)}
+    files |= {**PAIR, **specs("src/unit.test.ts")}
+    assert unrun(tmp_path, files) == [*PAIR]
+
+
 def test_a_variable_that_picks_no_test_is_no_unclear_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -259,7 +308,8 @@ RUNNERS: dict[str, tuple[Files, list[str], list[str]]] = {
     "vitest": (
         {
             CI: workflow("npx vitest run --coverage"),
-            "vitest.config.ts": 'export default mergeConfig(base, defineConfig({ test: { exclude: [...configDefaults.exclude, "e2e/**"] } }));\n',
+            "vite.config.ts": 'const plugins = [react()];\nexport default defineConfig(({ mode }) => ({ plugins, base: "/" }));\n',
+            "vitest.config.ts": 'import base from "./vite.config";\n\nexport default mergeConfig(base, defineConfig({ test: { exclude: [...configDefaults.exclude, "e2e/**"] } }));\n',
         },
         ["src/a.test.ts", "src/b.spec.tsx"],
         ["e2e/c.spec.ts"],
@@ -338,8 +388,8 @@ def test_a_file_that_holds_no_test_is_no_test_file(tmp_path: Path) -> None:
     assert unrun(tmp_path, files) == []
 
 
-def test_an_old_list_is_debt_and_a_new_file_is_refused(tmp_path: Path) -> None:
-    """HE-TEST-RUNS: the record holds the old files, also after a new suite, and never a new file."""
+def recorded(tmp_path: Path) -> tuple[Path, str]:
+    """A project with one unrun spec in its debt record, and the commit that holds it."""
     files = {
         "hard-eng.gates.json": gates(),
         CI: workflow("npx playwright test e2e"),
@@ -349,6 +399,12 @@ def test_an_old_list_is_debt_and_a_new_file_is_refused(tmp_path: Path) -> None:
     root = seed_repo(tmp_path, files)
     assert debt.record(root, [], set(), {}) == 0
     base = commit(root, "Record the old findings")
+    return root, base
+
+
+def test_an_old_list_is_debt_and_a_new_file_is_refused(tmp_path: Path) -> None:
+    """HE-TEST-RUNS: the record holds the old files, also after a new suite, and never a new file."""
+    root, base = recorded(tmp_path)
     (root / "package.json").write_text(manifest(old="playwright test old"))
     assert "HE-TEST-RUNS" not in "\n".join(refusals(root, base))
     (root / "old/d.spec.ts").write_text(SPEC)
@@ -365,15 +421,7 @@ def refusals(root: Path, base: str) -> list[str]:
 
 def test_a_plan_that_cites_an_unrun_test_is_refused(tmp_path: Path) -> None:
     """HE-TEST-RUNS: a changed plan cannot use a recorded, unrun test file as proof."""
-    files = {
-        "hard-eng.gates.json": gates(),
-        CI: workflow("npx playwright test e2e"),
-        **PAIR,
-        **specs("old/c.spec.ts"),
-    }
-    root = seed_repo(tmp_path, files)
-    assert debt.record(root, [], set(), {}) == 0
-    base = commit(root, "Record the old findings")
+    root, base = recorded(tmp_path)
     plan = root / "features/cart/PLAN.md"
     plan.parent.mkdir(parents=True)
     plan.write_text(
