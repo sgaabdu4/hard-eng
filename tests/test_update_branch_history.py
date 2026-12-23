@@ -33,7 +33,7 @@ from test_update_release_order import (
     UNFINISHED,
     UNREADABLE_NOTE,
     base_steps,
-    base_takes_the_next,
+    fixed_and_overtaken,
     in_repair,
     on_origin,
     update_pr_says,
@@ -322,13 +322,9 @@ def test_an_older_update_that_a_person_rebased_is_not_published(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The steps of the report, with releases that the updater itself builds."""
-    source, target, remote = feature
+    _, target, remote = feature
     gh = use_fake_gh(monkeypatch)
-    newer_release(source, monkeypatch, "first update")
-    assert update_runner.apply_update(target) == 0
-    fix_update_branch(target)
-    git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
-    base_takes_the_next(feature, monkeypatch)
+    fixed_and_overtaken(feature, monkeypatch)
     git(target, "fetch", "-q", "origin")
     work = target.parent / "rewriting"
     git(target, "worktree", "add", "-q", str(work), BRANCH)
