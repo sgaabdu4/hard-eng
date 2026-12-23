@@ -148,3 +148,60 @@ def test_setup_writes_the_dot_folder_settings_only_for_a_new_package(
         ],
     }
     assert table == (strict if settings else {**strict, **dots})
+
+
+def own_excludes(root: Path, key: str, excludes: list[str]) -> Path:
+    """An old project that reads its dot folders in a run by hand, less the folders that it names itself."""
+    names = [".venv", ".hooks", ".agents", ".env-3", *excludes]
+    dots = f"disable-project-excludes-heuristics = true\n{key} = {json.dumps(names)}\n"
+    return made_up_project(root, STRICT + dots)
+
+
+@pytest.mark.parametrize(
+    ("excludes", "wanted"),
+    [
+        ([".github/**", ".claude"], []),
+        (["**/scripts/*.py", ".cl*/own.py"], []),
+        (["**/.github/", "./.claude//tools"], []),
+        ([".github/scripts/**/fault.py", ".claude/**/tools/own.p?"], []),
+        ([".claude/**", ".git", "fault.py", ".GITHUB/**", f"{OWN}/**"], [OWN]),
+    ],
+)
+def test_the_types_gate_leaves_out_what_a_project_excludes_itself(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    excludes: list[str],
+    wanted: list[str],
+) -> None:
+    """#1804: an old project with the dot folder setting and its own excludes got new findings, so an update stopped on them; the gate finds the same files as a run by hand."""
+    root = own_excludes(tmp_path, "project-excludes", excludes)
+    assert found_by(gate_command(runner, monkeypatch), root) == wanted
+    by_hand = ["uvx", f"pyrefly@{TOOL_VERSIONS['pyrefly']}", "check"]
+    assert found_by(by_hand, root) == wanted
+
+
+@pytest.mark.parametrize(
+    ("key", "exclude"),
+    [
+        ("project-excludes", "[.]claude"),
+        ("project-excludes", "src/../.claude"),
+        ("project-excludes", "/srv/.claude"),
+        ("project-excludes", ".claude/***/own.py"),
+        ("project-excludes", ""),
+        ("project_excludes", "**"),
+    ],
+)
+def test_an_exclude_that_is_not_read_with_certainty_adds_no_dot_folder_file(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    exclude: str,
+) -> None:
+    """#1804: `**` below the older key name is read, and leaves out each file."""
+    root = own_excludes(tmp_path, key, [exclude])
+    command = gate_command(runner, monkeypatch)
+    assert [word for word in command if word.endswith(".py")] == [
+        str(root / "src/app.py")
+    ]
