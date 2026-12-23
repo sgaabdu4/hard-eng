@@ -1013,10 +1013,11 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
 
 #[test]
 fn each_case_of_a_junit_report_tells_its_name_and_its_end() {
-    let text = r#"<testsuites tests="4" failures="2" skipped="1"><testsuite tests="4" failures="2" skipped="1">
+    let text = r#"<testsuites tests="5" failures="2" errors="1" skipped="1"><testsuite tests="5" failures="2" errors="1" skipped="1">
 <testcase name="a &amp; b"/>
 <testcase name="fails"><failure type="AssertionError"/></testcase>
 <testcase name="no type"><failure/></testcase>
+<testcase name="broken"><error type="AssertionError"/></testcase>
 <testcase name="waits"><skipped/></testcase>
 </testsuite></testsuites>"#;
     let named = |name: &str, end| (name.to_owned(), end);
@@ -1026,6 +1027,7 @@ fn each_case_of_a_junit_report_tells_its_name_and_its_end() {
             named("a & b", CaseEnd::Passed),
             named("fails", CaseEnd::Failed(Some("AssertionError".into()))),
             named("no type", CaseEnd::Failed(None)),
+            named("broken", CaseEnd::Failed(None)),
             named("waits", CaseEnd::Skipped),
         ])
     );

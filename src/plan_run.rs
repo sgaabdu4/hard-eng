@@ -2,14 +2,13 @@ use crate::cli;
 use crate::criteria::{self, Moment, NamedTest, Proof, Reading, RowResult, Verdict};
 use crate::forms;
 use crate::git::{self, TreeHasher};
-use crate::key;
 use crate::plan_text;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::rules::Engine;
-use crate::test_calls;
+use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
-use crate::work::{CheckError, INSTALL_STEPS, Summary, Tool};
+use crate::work::{CheckError, Summary, Tool};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -30,15 +29,23 @@ pub fn run(
     let base = git::resolve(&root, &config.base)?;
     git::refuse_hidden(&root)?;
     let text = head_text(&root, &config.file)?;
-    let rules = Engine::embedded().map_err(CheckError)?.ids();
-    let trees = Trees {
+    let head = plain(git::tree_files(&root, ".")?);
+    if !head.contains(&config.file) {
+        return Err(CheckError(format!(
+            "Git ignores {}, so no commit can hold it. Next step: take it out of the ignore file, or use another place.",
+            config.file
+        )));
+    }
+    let mut trees = Trees {
         base: plain(git::files_at(&root, &base, ".")?),
-        head: plain(git::tree_files(&root, ".")?),
-        rules,
+        head,
+        rules: Engine::embedded().map_err(CheckError)?.ids(),
     };
+    let old = trees.base_rows(&root, &base, &config.file)?;
+    trees.add_gone(old.values().flat_map(|row| &row.fixes));
     match config.moment {
         Moment::Plan => {
-            let reading = criteria::judge(&text, Moment::Plan, &trees.facts(true)?);
+            let reading = criteria::judge(&text, Moment::Plan, &trees.facts()?);
             Ok(planned(&reading))
         }
         Moment::Verify => Verifying {
@@ -47,6 +54,7 @@ pub fn run(
             file: &config.file,
             text: &text,
             trees: &trees,
+            old: &old,
         }
         .run(bun),
     }
@@ -74,15 +82,78 @@ struct Trees {
 }
 
 impl Trees {
-    fn facts(&self, with_head: bool) -> Result<criteria::Facts, CheckError> {
-        let head = if with_head { &self.head } else { &self.base };
-        criteria::Facts::new(self.base.clone(), head.clone(), self.rules.clone()).map_err(|bad| {
+    /// A landed row stays whole when a later change takes a file of its fix away.
+    fn add_gone<'a>(&mut self, paths: impl Iterator<Item = &'a String>) {
+        for path in paths {
+            let is_file_and_folder = self.base.union(&self.head).any(|held| {
+                held.starts_with(&format!("{path}/")) || path.starts_with(&format!("{held}/"))
+            });
+            if !is_file_and_folder {
+                self.base.insert(path.clone());
+            }
+        }
+    }
+
+    /// The regression rows of the criteria file at the base. A file that a row names need not be there.
+    fn base_rows(
+        &self,
+        root: &Path,
+        base: &str,
+        file: &str,
+    ) -> Result<BTreeMap<String, BaseRowFacts>, CheckError> {
+        if !self.base.contains(file) {
+            return Ok(BTreeMap::new());
+        }
+        let name = git::name_of(file).unwrap_or_default();
+        let Ok(text) = String::from_utf8(git::blob_at(root, base, &name)?) else {
+            return Ok(BTreeMap::new());
+        };
+        let mut trees = Trees {
+            base: self.base.clone(),
+            head: self.base.clone(),
+            rules: self.rules.clone(),
+        };
+        trees.add_gone(fixes_named(&text).iter());
+        let reading = criteria::judge(&text, Moment::Verify, &trees.facts()?);
+        let rows = reading.rows().iter().filter_map(|row| match row {
+            RowResult::Ready(row) => match row.proof() {
+                Proof::Regression { test, fixes, .. } => Some((
+                    row.id().to_owned(),
+                    BaseRowFacts {
+                        test: test_facts(test),
+                        fixes: fixes.iter().cloned().collect(),
+                    },
+                )),
+                _ => None,
+            },
+            _ => None,
+        });
+        Ok(rows.collect())
+    }
+
+    fn facts(&self) -> Result<criteria::Facts, CheckError> {
+        let Trees { base, head, rules } = self;
+        criteria::Facts::new(base.clone(), head.clone(), rules.clone()).map_err(|bad| {
             CheckError(format!(
                 "{} file names of the project cannot be judged. Next step: report this as a fault of hard-eng.",
                 bad.len()
             ))
         })
     }
+}
+
+fn fixes_named(text: &str) -> Vec<String> {
+    let Ok(file) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let rows = file["criteria"].as_array().map_or(&[][..], Vec::as_slice);
+    rows.iter()
+        .filter_map(|row| row["proof"]["fixes"].as_array())
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .filter(|path| forms::is_path(path))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn row_name(row: usize, result: &RowResult) -> String {
@@ -140,6 +211,7 @@ struct Verifying<'a> {
     file: &'a str,
     text: &'a str,
     trees: &'a Trees,
+    old: &'a BTreeMap<String, BaseRowFacts>,
 }
 
 struct Judged {
@@ -151,14 +223,13 @@ struct Judged {
 impl Verifying<'_> {
     fn run(&self, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Summary, CheckError> {
         let head = git::resolve(self.root, "HEAD")?;
-        let hasher = TreeHasher::new(self.root);
         let tree = git::tree_of(self.root, &head)?;
-        if hasher.hash()? != tree {
+        if TreeHasher::new(self.root).hash()? != tree {
             return Err(CheckError(
                 "the working tree is not the tree of HEAD, and the proof is about commits. Next step: commit or remove every change, then run the same command again.".into(),
             ));
         }
-        let reading = criteria::judge(self.text, Moment::Verify, &self.trees.facts(true)?);
+        let reading = criteria::judge(self.text, Moment::Verify, &self.trees.facts()?);
         let Judged {
             mut faults,
             settled,
@@ -177,17 +248,11 @@ impl Verifying<'_> {
             });
         }
         let proved = self.prove(&head, bun, &asks, &mut lines)?;
-        if !asks.is_empty() && (hasher.hash()? != tree || git::resolve(self.root, "HEAD")? != head)
-        {
-            return Err(CheckError(
-                "a file or HEAD changed during the run, so no result is given. Next step: finish the edit, commit, then run the same command again.".into(),
-            ));
-        }
         lines.extend(settled);
         let passed = proved == asks.len();
         lines.push(if passed {
             format!(
-                "hard-eng plan: verified {} rows of {}. A row of another kind than regression names a test or a rule that is there; hard-eng verify and hard-eng check run them.",
+                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression names a test or a rule that is there; hard-eng verify and hard-eng check run them.",
                 reading.rows().len(),
                 self.file
             )
@@ -230,7 +295,6 @@ impl Verifying<'_> {
             .map(|(_, _, test, _)| test.name.as_str())
             .collect();
         let history = History::read(self.root, self.base, head, &names)?;
-        let old = self.base_rows()?;
         let facts: Vec<Facts> = regressions
             .iter()
             .map(|(_, id, test, fixes)| {
@@ -239,31 +303,49 @@ impl Verifying<'_> {
                     id: (*id).to_owned(),
                     test: test_facts(test),
                     fixes: fixes.iter().cloned().collect(),
-                    base_row: old.get(*id).cloned(),
+                    base_row: self.old.get(*id).cloned(),
                     base,
                     commits,
                 }
             })
             .collect();
-        for ((name, _, _, _), line) in regressions.iter().zip(regression::lines(&facts)) {
+        let changed = regression_run::changed(self.root, self.base, head)?;
+        for ((name, _, test, fixes), line) in regressions.iter().zip(regression::lines(&facts)) {
             match line.choice {
                 Choice::Replay {
                     commit,
-                    name: test,
+                    name: title,
                     replay_file,
                     head_file,
-                } => judged.asks.push((
-                    name.clone(),
-                    Ask {
+                } => {
+                    let mut faults: Vec<String> = fixes
+                        .iter()
+                        .filter(|file| is_test_file(file))
+                        .map(|file| plan_text::test_as_fix(file))
+                        .collect();
+                    if !fixes.iter().any(|file| changed.contains(file)) {
+                        faults.push(plan_text::OWN_FAULT.into());
+                    }
+                    if !self.has_same_text(test, &commit, &replay_file)? {
+                        faults.push(plan_text::changed_test(&head_file, &commit));
+                    }
+                    judged
+                        .faults
+                        .extend(faults.iter().map(|fault| format!("{name}: {fault}")));
+                    let ask = Ask {
                         commit,
-                        name: test,
+                        name: title,
                         replay_file,
                         head_file,
-                    },
-                )),
-                Choice::Settled => judged.settled.push(format!(
-                    "{name}: settled; the base holds the same test and the same row"
-                )),
+                    };
+                    judged.asks.push((name.clone(), ask));
+                }
+                Choice::Settled => {
+                    let same_text = !changed.contains(&test.file)
+                        || self.has_same_text(test, self.base, &test.file)?;
+                    let line = plan_text::settled(same_text);
+                    judged.settled.push(format!("{name}: {line}"));
+                }
                 Choice::Faulty(faults) => judged.faults.extend(
                     faults
                         .iter()
@@ -289,29 +371,22 @@ impl Verifying<'_> {
         })
     }
 
-    fn base_rows(&self) -> Result<BTreeMap<String, BaseRowFacts>, CheckError> {
-        if !self.trees.base.contains(self.file) {
-            return Ok(BTreeMap::new());
-        }
-        let name = git::name_of(self.file).unwrap_or_default();
-        let Ok(text) = String::from_utf8(git::blob_at(self.root, self.base, &name)?) else {
-            return Ok(BTreeMap::new());
+    /// `file` is the place of the test at `commit`. An unclear test on the head has a fault of its own.
+    fn has_same_text(
+        &self,
+        test: &NamedTest,
+        commit: &str,
+        file: &str,
+    ) -> Result<bool, CheckError> {
+        let name = git::name_of(file).unwrap_or_default();
+        let Ok(then) = String::from_utf8(git::blob_at(self.root, commit, &name)?) else {
+            return Ok(false);
         };
-        let reading = criteria::judge(&text, Moment::Verify, &self.trees.facts(false)?);
-        let rows = reading.rows().iter().filter_map(|row| match row {
-            RowResult::Ready(row) => match row.proof() {
-                Proof::Regression { test, fixes, .. } => Some((
-                    row.id().to_owned(),
-                    BaseRowFacts {
-                        test: test_facts(test),
-                        fixes: fixes.iter().cloned().collect(),
-                    },
-                )),
-                _ => None,
-            },
-            _ => None,
-        });
-        Ok(rows.collect())
+        let now = head_text(self.root, &test.file)?;
+        let Ok(Calls::One(now)) = test_calls::named(&test.file, &now, &test.name) else {
+            return Ok(true);
+        };
+        Ok(test_calls::named(file, &then, &test.name) == Ok(Calls::One(now)))
     }
 
     /// The number of rows that a run proved.
@@ -324,14 +399,6 @@ impl Verifying<'_> {
     ) -> Result<usize, CheckError> {
         if asks.is_empty() {
             return Ok(0);
-        }
-        if git::is_project_file(self.root, "package.json")
-            && !key::installed(self.root, &git::repository(self.root)?)
-        {
-            return Err(CheckError(format!(
-                "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
-                git::shown(self.root)
-            )));
         }
         let wanted: Vec<Ask> = asks.iter().map(|(_, ask)| ask.clone()).collect();
         let answers = regression_run::run(self.root, head, &bun().map_err(CheckError)?, &wanted)?;
