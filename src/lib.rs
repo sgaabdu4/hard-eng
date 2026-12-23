@@ -34,6 +34,7 @@ mod regression_run;
 pub mod report;
 pub mod review;
 pub mod review_lines;
+pub mod review_run;
 pub mod rules;
 pub mod stage;
 pub mod stage_host;

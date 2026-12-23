@@ -1505,6 +1505,9 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         .lines()
         .filter(|line| line.contains(" --base <commit>`"))
         .collect();
+    let (any_repository, lines): (Vec<&str>, Vec<&str>) = lines
+        .into_iter()
+        .partition(|line| line.contains("in any Git repository"));
     assert_eq!(lines.len(), 6, "{lines:?}");
     for line in lines {
         let command = line
@@ -1550,6 +1553,19 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
     assert!(check_line.contains("format, lint, types and added switch-offs"));
     let records = workspace.records(&["js-format", "js-lint", "js-types", "switch-offs-added"])?;
     assert_eq!(records.len(), 4, "{:?}", records.keys());
+    assert_eq!(any_repository.len(), 1, "{any_repository:?}");
+    assert!(any_repository.concat().contains("`hard-eng review "));
+    for kind in &kinds {
+        let dirty = run_line(kind, "review")?;
+        assert!(
+            ws::text(&dirty.stderr).contains("in no commit"),
+            "{dirty:?}"
+        );
+        ws::git(&kind.root, &["add", "-A"])?;
+        ws::git(&kind.root, &["commit", "-q", "-m", "change"])?;
+        let brief = ws::text(&run_line(kind, "review")?.stdout);
+        assert!(brief.starts_with("Review brief: round 1 "), "{}", kind.name);
+    }
     Ok(())
 }
 #[cfg(target_os = "linux")]
