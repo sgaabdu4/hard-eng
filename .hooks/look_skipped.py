@@ -8,6 +8,10 @@ from look_pictures import RunEntry
 
 NOT_READ = "not read: an image has measure findings at the head; fix them, capture again and run look"
 DRIFT_FIX = "; fix the screens and capture them again"
+NO_BASE_PAIR = (
+    "a base capture of one of these pages is missing, and look knows no exact step to take it; "
+    "with clean base captures of both pages, a difference that both had there fails nothing"
+)
 
 
 def old_findings(
@@ -60,8 +64,9 @@ def new_drift(
     commits: tuple[Path, str, str],
     evidence: Path,
     records: Sequence[Mapping[str, object]],
+    note: str = "",
 ) -> list[str]:
-    """The drift lines of these records at the head without each old pair: in every slot where its two screens differ, each screen holds exactly the values of its base capture. `commits` are the root, the branch point and the head."""
+    """The drift lines of these records at the head without each old pair: in every slot where its two screens differ, each screen holds exactly the values of its base capture. `commits` are the root, the branch point and the head. `note` is one more line when a screen of a pair with a line has no base capture."""
     from ui_drift import Slots, drift_problem, measured_parts, slot_values
     from ui_proof import _stem
     from ui_regress import _base_record, clean_records
@@ -74,9 +79,12 @@ def new_drift(
         for record in records
     }
 
+    unproven: set[str] = set()
+
     def old(
         key: object, pair: Mapping[str, Slots], drifted: set[tuple[str, int]]
     ) -> bool:
+        unproven.update(image for image in pair if not bases[image])
         for image, now in pair.items():
             parts = measured_parts(bases[image] or {})
             before = slot_values([p for p in parts if p.get("key") == key])
@@ -84,7 +92,8 @@ def new_drift(
                 return False
         return True
 
-    return drift_problem(records, old)
+    lines = drift_problem(records, old)
+    return [*lines, note] if note and unproven else lines
 
 
 def drift_lines(
@@ -102,7 +111,7 @@ def drift_lines(
         ]
         lines = drift_problem(records)
         if lines and point:
-            return new_drift((root, point, head), root, records)
+            return new_drift((root, point, head), root, records, NO_BASE_PAIR)
         return lines
 
     return keep("run", ("drift", str(root), head, point, *sorted(same)), found)
