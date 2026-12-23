@@ -530,6 +530,21 @@ impl History {
         })
     }
 
+    /// Each decline with the newest finding of its point, in the order of the declines.
+    pub fn declines(&self) -> Vec<(&Finding, &Decline)> {
+        let finding = |number| {
+            let mut told = self.rounds().rev().flatten();
+            told.find(|held| held.number == number)
+        };
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Recorded::Declined { decline } => Some((&finding(decline.point)?.finding, decline)),
+                Recorded::Read { .. } | Recorded::Carried {} => None,
+            })
+            .collect()
+    }
+
     fn points(&self, round: &[Numbered]) -> Vec<Point> {
         round
             .iter()
