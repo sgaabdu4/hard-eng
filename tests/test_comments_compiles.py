@@ -66,4 +66,4 @@ def test_the_comment_block_prescan_makes_no_extra_calls_per_line() -> None:
 
 def test_loading_the_scanner_compiles_no_more_patterns() -> None:
     (count,) = probed("import source_scan\nprint(len(compiled))\n")
-    assert int(count) <= 13, "each hook process that loads the scanner pays"
+    assert int(count) <= 12, "each hook process that loads the scanner pays"
