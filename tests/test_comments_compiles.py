@@ -8,8 +8,8 @@ from pathlib import Path
 from source_scan import may_hold_block
 
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
-PROBE = """
-import re, sys
+COUNTED = """
+import bisect, contextlib, keyword, re, sys, tokenize
 from pathlib import Path
 from re import _compiler
 sys.path.insert(0, sys.argv[1])
@@ -19,6 +19,8 @@ def counted(pattern, flags=0):
     compiled.append(pattern)
     return real(pattern, flags)
 _compiler.compile = counted
+"""
+PROBE = """
 import comments
 print(comments.scoped_names({"a.py": [(1, "x")]}, {}))
 names = ("PYTHON_OFF", "SCRIPT_OFF", "DART_OFF", "SWIFT_OFF", "RUST_OFF")
@@ -32,16 +34,20 @@ print(comments.pattern_switch_offs(root, "a.py", [(1, sys.argv[3])], "adds"))
 MARK = "# no" + "qa"
 
 
-def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None:
-    line = f"x = 1  {MARK}"
-    (tmp_path / "a.py").write_text(line + "\n")
+def probed(code: str, *arguments: str) -> list[str]:
     done = subprocess.run(
-        [sys.executable, "-c", PROBE, str(HOOKS), str(tmp_path), line],
+        [sys.executable, "-c", COUNTED + code, str(HOOKS), *arguments],
         capture_output=True,
         text=True,
         check=True,
     )
-    scoped, loaded, rust, found = done.stdout.splitlines()
+    return done.stdout.splitlines()
+
+
+def test_loading_comments_compiles_no_switch_off_pattern(tmp_path: Path) -> None:
+    line = f"x = 1  {MARK}"
+    (tmp_path / "a.py").write_text(line + "\n")
+    scoped, loaded, rust, found = probed(PROBE, str(tmp_path), line)
     assert rust == "0", "the gate check loads the Rust settings for every gate"
     assert scoped == "['a.py']"
     assert loaded == "0 False"
@@ -56,3 +62,8 @@ def test_the_comment_block_prescan_makes_no_extra_calls_per_line() -> None:
         return sum(entry.callcount for entry in profile.getstats())
 
     assert calls(1_000) == calls(1)
+
+
+def test_loading_the_scanner_compiles_no_more_patterns() -> None:
+    (count,) = probed("import source_scan\nprint(len(compiled))\n")
+    assert int(count) <= 13, "each hook process that loads the scanner pays"
