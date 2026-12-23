@@ -642,17 +642,9 @@ def recorded_specs(root: Path) -> set[str]:
     return found
 
 
-def spec_run_problems(root: Path, base: str | None) -> list[str]:
+def spec_run_problems(root: Path, changed: set[str]) -> list[str]:
     """The refusal of the browser specs that no gate runs, that the change reaches and that have no run at the head. CI keeps no record, so it skips this."""
-    from gate_config import changed_files
-    from plans import default_branch_point, is_plan_path
-
     if not (root / GATES).is_file():
-        return []
-    if (point := base or default_branch_point(root)) is None:
-        return []
-    changed = changed_files(root, point) or set()
-    if all(is_plan_path(Path(one)) or one.endswith(".md") for one in changed):
         return []
     routes = changed_routes(root, changed)
     linked = {
