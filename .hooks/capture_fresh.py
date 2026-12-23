@@ -6,6 +6,7 @@ import re
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from plans import (
     CAPTURES,
@@ -330,19 +331,20 @@ def status_entries(raw: str) -> list[tuple[str, str]]:
     return [(code, path) for code, path in found if path]
 
 
-def screen_dirty(root: Path, head: str) -> bool:
-    """Whether a changed file that can change the screen (see `screen_changes`), or an untracked one under `ui_paths` or that app code loads, is in the checkout, or git cannot say; committed code cannot import another untracked file by its name without failing the build."""
+def screen_state(root: Path, head: str) -> dict[str, object]:
+    """The `dirty` flag of a capture record and the hash that Git gives the bytes of each changed file, the empty text for a deleted one: `dirty_files` for the files that can change the screen (see `screen_changes`), `dirty_others` for the test-named and Markdown files that no app code names, since a page can load one with no name. The record is dirty when a screen file is changed, or untracked under `ui_paths` or loaded by app code; other committed code cannot import an untracked file by its name without failing the build, but a changed file can, so a dirty record holds those too. A failed git status counts as dirty. With no hashes, as for a symlink or a submodule, a record has neither field."""
     done = subprocess.run(
-        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+        ["git", "status", "--porcelain", "-z", "--untracked-files=all"]
+        + ["--ignore-submodules=none"],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
     if done.returncode:
-        return True
+        return {"dirty": True}
     if not (entries := status_entries(done.stdout)):
-        return False
+        return {"dirty": False, "dirty_files": {}}
     patterns = ui_patterns(root)
     names = sorted({name for _, name in entries})
     folders = (
@@ -351,7 +353,7 @@ def screen_dirty(root: Path, head: str) -> bool:
         else set()
     )
     changed = screen_changes(root, names, patterns, folders)
-    return any(
+    if not any(
         name in changed
         and (
             code != "??"
@@ -359,6 +361,114 @@ def screen_dirty(root: Path, head: str) -> bool:
             or screen_neutral(name, patterns, folders)
         )
         for code, name in entries
+    ):
+        return {"dirty": False, "dirty_files": {}}
+    others = [name for name in names if name not in changed and load_word(name)]
+    if (shown := disk_hashes(root, [*changed, *others])) is None:
+        return {"dirty": True}
+    return {
+        "dirty": True,
+        "dirty_files": {name: shown[name] for name in changed},
+        "dirty_others": {name: shown[name] for name in others},
+    }
+
+
+def disk_hashes(root: Path, names: Sequence[str]) -> dict[str, str] | None:
+    """For each name, the hash that Git would store for the file in the checkout, the empty text when there is none; None when one is no plain file or git cannot say."""
+    found = dict.fromkeys(names, "")
+    files: list[str] = []
+    for name in found:
+        path = root / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            return None
+        if path.is_file():
+            if "\n" in name or name.startswith('"'):
+                return None
+            files.append(name)
+    if files:
+        done = subprocess.run(
+            ["git", "hash-object", "--stdin-paths"],
+            cwd=root,
+            input="\n".join([*files, ""]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        hashes = done.stdout.split()
+        if done.returncode or len(hashes) != len(files):
+            return None
+        found.update(zip(files, hashes, strict=True))
+    return found
+
+
+def commit_hashes(root: Path, commit: str, names: Sequence[str]) -> dict[str, str]:
+    """For each name, the hash of the file that the commit holds, the empty text when it holds none; a symlink or a submodule, or a git failure, gives a text that no record holds. It reads the whole tree, so no file name reaches git as a pattern or fills its command line."""
+
+    def read() -> dict[str, str] | None:
+        done = subprocess.run(
+            ["git", "ls-tree", "-r", "-z", "--full-tree", commit],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="surrogateescape",
+            check=False,
+        )
+        if done.returncode:
+            return None
+        found: dict[str, str] = {}
+        for entry in filter(None, done.stdout.split("\0")):
+            facts, _, name = entry.partition("\t")
+            mode, _, digest = facts.split()
+            found[name] = digest if mode.startswith("100") else "?"
+        return found
+
+    if not names:
+        return {}
+    tree = keep("records", ("commit_hashes", str(root), commit), read)
+    if tree is None:
+        return dict.fromkeys(names, "?")
+    return {name: tree.get(name, "") for name in names}
+
+
+class Edits(NamedTuple):
+    """The uncommitted screen edits of a checkout: the visible UI files, and the newest change time, which judges a record with no hashes."""
+
+    names: tuple[str, ...]
+    mtime_ns: int
+
+
+def predates_edit(
+    root: Path, record: Mapping[str, object], path: Path, edits: Edits | None
+) -> str | None:
+    """None when the record, kept at `path`, shows the edited checkout or the checkout has no screen edit; else the words that name the files that it does not show. A record with hashes is judged by the bytes of each edited file and each file of its `dirty_files`, else by the file time of the record."""
+    from update import COMMIT_ID
+
+    if edits is None:
+        return None
+    shown = record.get("dirty_files")
+    commit = record.get("commit")
+    if (
+        isinstance(shown, dict)
+        and isinstance(commit, str)
+        and COMMIT_ID.fullmatch(commit)
+    ):
+        names = sorted({*edits.names, *map(str, shown)})
+        now = keep(
+            "records",
+            ("disk_hashes", str(root), *names),
+            lambda: disk_hashes(root, names),
+        )
+        if now is not None:
+            clean = commit_hashes(root, commit, [n for n in names if n not in shown])
+            then = {**clean, **shown}
+            differ = [name for name in names if now[name] != then[name]]
+            return f" of {named(differ)}" if differ else None
+    return "" if path.stat().st_mtime_ns < edits.mtime_ns else None
+
+
+def named(names: Sequence[str]) -> str:
+    return ", ".join(names[:3]) + (
+        f" and {len(names) - 3} more" if len(names) > 3 else ""
     )
 
 
@@ -376,12 +486,16 @@ def engine_pins() -> dict[str, str]:
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
-    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
+    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; for a dirty record, those of them and of its hashed files whose bytes at the head are not the bytes that it showed. None when the record cannot carry: a dirty tree with no hashes, a commit that is not a full id or that git does not know."""
     from update import COMMIT_ID
 
     taken = record.get("commit")
+    shown = record.get("dirty_files") if record.get("dirty") else dict[str, str]()
+    others = record.get("dirty_others") if shown else dict[str, str]()
     if (
-        record.get("dirty")
+        not isinstance(shown, dict)
+        or not isinstance(others, dict)
+        or (record.get("dirty") and not shown)
         or not isinstance(taken, str)
         or not COMMIT_ID.fullmatch(taken)
         or not COMMIT_ID.fullmatch(head)
@@ -405,13 +519,18 @@ def carry_changes(
         SCREEN_CHANGES[key] = tuple(
             screen_changes(root, names, patterns, folders, head)
         )
-    return list(SCREEN_CHANGES[key])
+    if not shown:
+        return list(SCREEN_CHANGES[key])
+    shown = {**shown, **others}
+    checked = sorted({*SCREEN_CHANGES[key], *map(str, shown)})
+    held = commit_hashes(root, head, checked)
+    return [name for name in checked if shown.get(name) != held[name]]
 
 
 def capture_current(
     root: Path, record: Mapping[str, object], head: str, *, allow_dirty: bool = False
 ) -> bool:
-    """Whether a capture record counts at the head: it was taken at the head (from a clean tree, or from any tree when allow_dirty), or at an earlier clean commit from which only files that cannot change the screen changed since. Every reader of a capture's commit asks this."""
+    """Whether a capture record counts at the head: it was taken at the head (from a clean tree, or from any tree when allow_dirty), or at an earlier commit from which only files that cannot change the screen changed since, a dirty one when the head also holds the bytes that it showed (see `carry_changes`). Every reader of a capture's commit asks this."""
     if record.get("commit") == head:
         return allow_dirty or not record.get("dirty")
     return carry_changes(root, record, head) == []
@@ -453,8 +572,10 @@ def newest_captures[T: Mapping[str, object]](
             and branch_without_tool(root, base, head, commit)
         ):
             continue
-        if capture_current(root, record, base, allow_dirty=allow_dirty) and (
-            not require_ancestor or commit == base or ancestor(root, commit, base)
+        if (
+            (commit == base or not record.get("dirty"))
+            and capture_current(root, record, base, allow_dirty=allow_dirty)
+            and (not require_ancestor or commit == base or ancestor(root, commit, base))
         ):
             ordinary.append(record)
         elif record.get("dirty") is False:
@@ -780,15 +901,25 @@ def committed_engine(root: Path, commit: str) -> dict[str, str] | None:
         return None
 
 
+def recovery(root: Path, record: Mapping[str, object], head: str) -> str:
+    """What makes a refused capture count, with the files behind the refusal: a commit is enough for a dirty capture of the head that holds the hashes of what it showed."""
+    if record.get("commit") == head and record.get("dirty_files"):
+        return "commit exactly what it showed, and it counts"
+    return f"commit, then capture again{not_current_reason(root, record, head)}"
+
+
 def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> str:
     """The files behind a refusal of a capture of an earlier commit, or an empty text when the capture was not of a commit that could carry."""
     changed = carry_changes(root, record, head)
     if not changed:
         return ""
-    named = ", ".join(changed[:3]) + (
-        f" and {len(changed) - 3} more" if len(changed) > 3 else ""
-    )
+    commit = str(record["commit"])[:12]
+    if record.get("dirty"):
+        return (
+            f"; it was taken with uncommitted changes on commit {commit}, and the head does not hold what it showed ({named(changed)}). "
+            "A dirty capture carries to a commit that holds the bytes that it showed"
+        )
     return (
-        f"; it was taken at an earlier commit ({str(record['commit'])[:12]}), and files that can change the screen changed since ({named}). "
+        f"; it was taken at an earlier commit ({commit}), and files that can change the screen changed since ({named(changed)}). "
         "A capture carries across commits that change only test files, plans and Hard Eng files"
     )

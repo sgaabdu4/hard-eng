@@ -924,8 +924,8 @@ def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
 
 
 def checkout_state(root: Path) -> dict[str, object]:
-    """The commit a capture was taken from and whether the checkout had a change that can change the screen."""
-    from capture_fresh import screen_dirty
+    """The commit a capture was taken from, whether the checkout had a change that can change the screen, and the hashes of those changes."""
+    from capture_fresh import screen_state
 
     done = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -935,7 +935,7 @@ def checkout_state(root: Path) -> dict[str, object]:
         check=False,
     )
     commit = done.stdout.strip() if done.returncode == 0 else ""
-    return {"commit": commit, "dirty": screen_dirty(root, commit)}
+    return {"commit": commit, **screen_state(root, commit)}
 
 
 def write_record(
