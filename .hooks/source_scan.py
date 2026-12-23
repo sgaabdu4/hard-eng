@@ -571,6 +571,15 @@ def text_home_paths(name: str, text: str, placeholders: bool = False) -> list[st
     return home_paths(name, enumerate(text.splitlines(), 1), placeholders)
 
 
+def private_body_text(body: str) -> list[str]:
+    """The refusals of private text in a pull request body; the closing footer that Claude Code writes keeps its session link, which `reject_attribution` judges."""
+    from agent_hooks import without_attribution_footer
+    from plan_private import marked_lines
+
+    lines = enumerate(without_attribution_footer(body).splitlines(), 1)
+    return text_home_paths("PR body", body) + marked_lines("PR body", lines)
+
+
 def home_diff_headers(diff: str) -> Iterator[str]:
     """New file headers for patches with a home root on an added line."""
     for root in HOME_ROOTS:
