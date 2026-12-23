@@ -8,6 +8,8 @@ FAULT_RULES = {
     "stuck-hidden": "States",
     "broken-image": "States",
     "empty-busy": "States",
+    "late-image": "States",
+    "late-font": "States",
     "long-line": "Craft",
     "nested-card": "No clutter",
     "field-text": "Accessibility",
