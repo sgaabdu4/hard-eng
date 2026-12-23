@@ -2,11 +2,18 @@
 
 import fnmatch
 import json
+import re
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
+from plans import (
+    CAPTURES,
+    TEST_FOLDERS,
+    is_plan_capture,
+    is_plan_path,
+    is_test_name,
+)
 from project_files import git_stdout, keep
 
 TAKING_FILES = frozenset(
@@ -39,6 +46,14 @@ TAKING_FILES = frozenset(
     )
 )
 REPORT_FOLDER = "docs/client-report/"
+STYLE_SUFFIXES = frozenset((".css", ".scss", ".sass", ".less", ".styl"))
+NAMING_SUFFIXES = (
+    *("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro"),
+    *("css", "scss", "sass", "less", "styl", "html", "htm", "mdx"),
+    *("erb", "hbs", "njk", "liquid", "ejs", "pug"),
+    *("dart", "py", "swift", "kt", "java", "go", "rb", "php"),
+)
+MARKDOWN_GLOB = r"\*\.([@+?*]?[{(]([^})]*[,|])? *)?[mM][dD]($|[^[:alnum:]_-])"
 ENGINE_MOVED = "the browser engine pins"
 TOOL_SETUP = ".hooks/tool_setup.py"
 TOOL_FILES = frozenset(
@@ -69,11 +84,13 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether the name of a changed file says that it cannot change what a capture shows (`screen_changes` also asks whether app code loads it): a test-named file that is no stylesheet, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except such a test-named one."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
-    if is_test_name(path) or name.startswith(REPORT_FOLDER):
+    if name.startswith(REPORT_FOLDER) or (
+        is_test_name(path) and path.suffix.lower() not in STYLE_SUFFIXES
+    ):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
@@ -93,6 +110,121 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
             and not any(name.startswith(ui_root(item)) for item in patterns)
         )
     )
+
+
+def load_word(name: str) -> str:
+    """The word that code writes to load a file that only its name can make screen-neutral: the file name of a Markdown file, the name without its last ending of a test-named file; else the empty text."""
+    from update import maybe_installed
+
+    path = PurePosixPath(name)
+    if (
+        name.startswith(REPORT_FOLDER)
+        or is_plan_path(Path(name))
+        or maybe_installed(name)
+    ):
+        return ""
+    if path.suffix.lower() == ".md":
+        return path.name
+    return path.stem if is_test_name(path) else ""
+
+
+def matching_lines(root: Path, rev: str, pattern: str) -> dict[str, list[str]] | None:
+    """The lines that match this extended pattern in each code and page file outside each test folder, without Hard Eng's own, at `rev` (in the checkout when it is empty); None when git cannot search. The pattern goes through standard input, so a long one fits."""
+    from update import maybe_installed
+
+    done = subprocess.run(
+        ["git", "grep", "-a", "-z", "-E", *([] if rev else ["--untracked"])]
+        + ["-f", "-", *([rev] if rev else [])]
+        + ["--", *(f":(glob,icase)**/*.{suffix}" for suffix in NAMING_SUFFIXES)],
+        cwd=root,
+        input=f"{pattern}\n",
+        capture_output=True,
+        text=True,
+        errors="surrogateescape",
+        check=False,
+    )
+    if done.returncode not in (0, 1):
+        return None
+    found: dict[str, list[str]] = {}
+    for row in done.stdout.split("\n"):
+        hit, _, line = row.partition("\0")
+        found.setdefault(hit.removeprefix(f"{rev}:") if rev else hit, []).append(line)
+    return {
+        hit: lines
+        for hit, lines in found.items()
+        if hit
+        and not TEST_FOLDERS.intersection(PurePosixPath(hit).parts[:-1])
+        and not maybe_installed(hit)
+    }
+
+
+def named_in(
+    root: Path, rev: str, words: Mapping[str, str]
+) -> dict[str, set[str]] | None:
+    """For each of these files that a code or page file names, the files that hold its word as a whole file name; None when git cannot search. One search serves all words."""
+    escaped = "|".join(
+        "".join(f"\\{char}" if char in "[]\\.^$*+?(){}|" else char for char in word)
+        for word in sorted(set(words.values()))
+    )
+    edge = "[^[:alnum:]_-]"
+    lines = matching_lines(root, rev, f"(^|{edge})({escaped})($|{edge})")
+    if lines is None:
+        return None
+    found: dict[str, set[str]] = {}
+    for hit, texts in lines.items():
+        text = "\n".join(texts)
+        for name, word in words.items():
+            if word in text and re.search(
+                rf"(?<![A-Za-z0-9_-]){re.escape(word)}(?![A-Za-z0-9_-])", text
+            ):
+                found.setdefault(name, set()).add(hit)
+    return found
+
+
+def app_loaded(root: Path, rev: str, words: Mapping[str, str]) -> set[str]:
+    """Which of these files, each with its load word, app code names, also through test-named files that it names in turn; all of them when git cannot search. It searches once for each level of such files."""
+    named_by: dict[str, set[str]] = {}
+    seen, level = set(words), dict(words)
+    while level:
+        if any("\n" in word for word in level.values()):
+            return set(words)
+        if (found := named_in(root, rev, level)) is None:
+            return set(words)
+        named_by.update(found)
+        hits = set[str]().union(*found.values()) - seen
+        seen |= hits
+        level = {hit: word for hit in hits if (word := load_word(hit))}
+    names: dict[str, set[str]] = {}
+    for name, hits in named_by.items():
+        for hit in hits:
+            names.setdefault(hit, set()).add(name)
+    loaded: set[str] = set()
+    todo = [hit for hit in names if not is_test_name(PurePosixPath(hit))]
+    while todo:
+        new = names.get(todo.pop(), set()) - loaded
+        loaded |= new
+        todo += new
+    return loaded & set(words)
+
+
+def screen_changes(
+    root: Path,
+    names: Sequence[str],
+    patterns: Sequence[str],
+    folders: set[Path],
+    rev: str = "",
+) -> list[str]:
+    """The changed files that can change what a capture shows: each one whose name does not make it neutral, and each test-named or Markdown file that app code loads at `rev`, or through a pattern for Markdown files, such as `*.md`, under `ui_paths`."""
+    screen = {n for n in names if not screen_neutral(n, patterns, folders)}
+    words = {n: word for n in names if n not in screen and (word := load_word(n))}
+    screen |= app_loaded(root, rev, words)
+    if pages := [n for n in words if n.lower().endswith(".md")]:
+        globs = matching_lines(root, rev, MARKDOWN_GLOB)
+        if globs is None or any(
+            fnmatch.fnmatchcase(hit, item) for hit in globs for item in patterns
+        ):
+            screen.update(pages)
+    return [n for n in names if n in screen]
 
 
 def ui_root(pattern: str) -> str:
@@ -199,7 +331,7 @@ def status_entries(raw: str) -> list[tuple[str, str]]:
 
 
 def screen_dirty(root: Path, head: str) -> bool:
-    """Whether a changed file that is not screen-neutral, or an untracked one under `ui_paths`, is in the checkout; committed UI code cannot import an untracked file outside `ui_paths` without failing the build. One git status."""
+    """Whether a changed file that can change the screen (see `screen_changes`), or an untracked one under `ui_paths` or that app code loads, is in the checkout, or git cannot say; committed code cannot import another untracked file by its name without failing the build."""
     done = subprocess.run(
         ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
         cwd=root,
@@ -207,21 +339,27 @@ def screen_dirty(root: Path, head: str) -> bool:
         text=True,
         check=False,
     )
-    entries = status_entries(done.stdout if done.returncode == 0 else "")
-    if not entries:
+    if done.returncode:
+        return True
+    if not (entries := status_entries(done.stdout)):
         return False
     patterns = ui_patterns(root)
-    names = [
-        name
-        for code, name in entries
-        if code != "??" or any(fnmatch.fnmatchcase(name, item) for item in patterns)
-    ]
+    names = sorted({name for _, name in entries})
     folders = (
         committed_plan_folders(root, head)
         if head and any(Path(name).suffix.lower() in CAPTURES for name in names)
         else set()
     )
-    return any(not screen_neutral(name, patterns, folders) for name in names)
+    changed = screen_changes(root, names, patterns, folders)
+    return any(
+        name in changed
+        and (
+            code != "??"
+            or any(fnmatch.fnmatchcase(name, item) for item in patterns)
+            or screen_neutral(name, patterns, folders)
+        )
+        for code, name in entries
+    )
 
 
 def engine_pins() -> dict[str, str]:
@@ -265,7 +403,7 @@ def carry_changes(
             else set()
         )
         SCREEN_CHANGES[key] = tuple(
-            name for name in names if not screen_neutral(name, patterns, folders)
+            screen_changes(root, names, patterns, folders, head)
         )
     return list(SCREEN_CHANGES[key])
 
