@@ -57,6 +57,7 @@ class NativeTarget(NamedTuple):
 
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
 CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
+LOADED_PROFILES = Path("/sys/kernel/security/apparmor/policy/profiles")
 PROFILE = (
     "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
     "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
@@ -307,11 +308,17 @@ def install_shell(timeout: float) -> bool:
 
 
 def profile_current() -> bool:
-    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
+    """The AppArmor profile file lets the pinned headless shell keep its sandbox, and the kernel loaded it. Only root reads the kernel's one-file list, so this lists the folder of each loaded profile; when it cannot, the file decides."""
     try:
-        return LINUX_SHELLS in CHROME_PROFILE.read_text()
+        if LINUX_SHELLS not in CHROME_PROFILE.read_text():
+            return False
     except OSError:
         return False
+    try:
+        loaded = os.listdir(LOADED_PROFILES)
+    except OSError:
+        return True
+    return any(name.startswith(f"{CHROME_PROFILE.name}.") for name in loaded)
 
 
 def root_step() -> str:

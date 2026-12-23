@@ -90,6 +90,7 @@ def test_refuses_switching_off_the_sandbox(
     limit.write_text("1\n")
     monkeypatch.setattr(browser, "USERNS_LIMIT", limit)
     monkeypatch.setattr(browser_engine, "CHROME_PROFILE", profile)
+    monkeypatch.setattr(browser_engine, "LOADED_PROFILES", tmp_path / "unread")
     assert browser.browser_command(tmp_path, ["--session", "a", "open", "x"]) == 2
     message = capsys.readouterr().err
     assert f"sudo apparmor_parser -r {profile}" in message
