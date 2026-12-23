@@ -27,9 +27,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => finish(tools_install()),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command(rest, true, bun_tools, check::run),
-        ["verify", rest @ ..] => run_job_command(rest, true, bun_tools, verify::run),
-        ["format", rest @ ..] => run_job_command(rest, false, bun_tools, check::format),
+        ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
+        ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
+        ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
@@ -133,7 +133,15 @@ fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
     })
 }
 
+fn usage_of(command: &str) -> &'static str {
+    USAGE
+        .split(" | ")
+        .find(|form| form.split(' ').next() == Some(command))
+        .unwrap_or(USAGE)
+}
+
 fn run_job_command<T>(
+    command: &str,
     words: &[&str],
     allow_records: bool,
     resolve: fn(&Rc<Installed>) -> T,
@@ -142,7 +150,7 @@ fn run_job_command<T>(
     const NOT_CHECKED: &str =
         "Nothing was checked, so fix the error above and run the same command again.";
     let Some(args) = parse_job_args(words, allow_records) else {
-        eprintln!("{USAGE}");
+        eprintln!("usage: hard-eng {}", usage_of(command));
         if allow_records {
             eprintln!("{NOT_CHECKED}");
         }
