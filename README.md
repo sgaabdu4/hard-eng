@@ -375,7 +375,7 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 
 ## Dart tests, coverage and format
 
-No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`.
+No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`. Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.
 
 `dart_test::run` starts `dart test` with a JSON file report and an LCOV report, or `flutter test --no-pub --machine --coverage`, in one package folder. It refuses a package with no `.dart_tool/package_config.json` in that folder or above it, and deletes the reports of an earlier run first. `dart_test::uses_flutter` reads from `pubspec.yaml` which of the two a package needs.
 
@@ -392,7 +392,7 @@ No command calls these parts yet. They are readers and process starts for the Da
 - A changed file that holds `coverage:ignore` is a finding.
 - A report that is cut off is invalid.
 
-`dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file. A file with no result, a warning and a nonzero exit are invalid.
+`dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
 
 ## Limits
 

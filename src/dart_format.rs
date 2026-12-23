@@ -110,8 +110,7 @@ pub fn run(
     }
     let mut command = work::tool_command(dart, root);
     command
-        .env("DART_SUPPRESS_ANALYTICS", "true")
-        .args(["format", "--output=json"])
+        .args(["--suppress-analytics", "format", "--output=json"])
         .args(work::path_args(files));
     let done = output(command).map_err(io)?;
     Ok(read(
