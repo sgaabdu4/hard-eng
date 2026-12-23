@@ -793,6 +793,14 @@ def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
     )
 
 
+def suite_kinds(
+    root: Path, texts: dict[str, str], changed: set[str] | None
+) -> list[tuple[str, list[str]]]:
+    from unrun_tests import unrun_kinds
+
+    return unrun_kinds(root, texts, changed)
+
+
 def ai_retry_kinds(
     texts: dict[str, str], sources: list[str]
 ) -> list[tuple[str, list[str]]]:
@@ -895,9 +903,7 @@ def whole_kinds(
     ]
     kinds += workflow_kinds(root, texts, skipped)
     lap("Workflow and E2E rules", [])
-    from unrun_tests import unrun_kinds
-
-    kinds += unrun_kinds(root, texts, changed)
+    kinds += suite_kinds(root, texts, changed)
     lap("HE-TEST-RUNS", [])
     kinds += ai_retry_kinds(texts, sources)
     from source_scan import reply_candidates
