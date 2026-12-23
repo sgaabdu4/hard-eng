@@ -580,6 +580,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_schedule import run_checks
     from process_group import emit_rerun
 
+    swift_setup.require_first_launch(groups)
     gate_times.name_scope(groups)
     lock = threading.Lock()
     FAILED_GATES.clear()
