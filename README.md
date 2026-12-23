@@ -373,6 +373,27 @@ Whole-file mode uses the current snapshot, including unchanged files, and select
 
 The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot that includes untracked files. On supported conversions the only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For a modified file containing CRLF the selector compares the current blob in Git’s private snapshot with the working bytes converted to LF. If they match, it compares the cleaned bytes with the base. It always returns the original source. The added-lines reader retains its existing CRLF normalization. Coverage uses Bun's line numbers for the separators listed above.
 
+## Dart tests, coverage and format
+
+No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`.
+
+`dart_test::run` starts `dart test` with a JSON file report and an LCOV report, or `flutter test --no-pub --machine --coverage`, in one package folder. It refuses a package with no `.dart_tool/package_config.json` in that folder or above it, and deletes the reports of an earlier run first. `dart_test::uses_flutter` reads from `pubspec.yaml` which of the two a package needs.
+
+`dart_test::read` reads the report into passed, failed, skipped and errored tests.
+
+- A failed, errored or skipped test is a finding, with its file, line and name. An error that arrives after a test completed fails that test.
+- The run is invalid when the report has no start or no final done event, when a test has no result, when it holds no test, when a test file cannot load, when a test file that was asked for has no test case, when it names an unknown event or protocol, or when the done event, the group counts or the exit code disagree with the tests.
+- Text that a test prints is not an event.
+
+`dart_cover::judge` gives the changed lines that no test reaches, per file. A changed Dart file outside `test/`, `integration_test/` and `test_driver/` is judged.
+
+- A changed line with 0 hits is a finding. So is a changed line with text inside a function none of whose listed lines was reached, because Dart lists only some lines.
+- A changed file that the report does not list is named and is a finding. The one exception is a file whose syntax tree holds only directives, type names, constants, and interfaces, mixins and enums with no body.
+- A changed file that holds `coverage:ignore` is a finding.
+- A report that is cut off is invalid.
+
+`dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file. A file with no result, a warning and a nonzero exit are invalid.
+
 ## Limits
 
 - One function, `git::is_project_file`, decides which project files the program opens or gives to a tool: a regular file, judged without following a link, and a link on any part of the path between the project root and the file, such as a tracked folder that was replaced by a link, makes the file no project file. A symbolic link, tracked or untracked, is never opened by the program, never put on a Bun command line, and never read for a package list, a test setup file or a record identity (a test setup file that is a link widens the pick). Its changed lines stay unknown. The compiler is different: it finds the files of a package by the project settings and follows imports by itself, so it may still open a link that sits inside a package folder or is imported. The program does not give it that link and does not count it as a source file.
