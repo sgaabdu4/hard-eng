@@ -4,6 +4,7 @@ use crate::forms::{is_name, is_object_id};
 use crate::git;
 use crate::host::{CommitPull, Host, HostError, Limits, Run, RunRef};
 use crate::jobs;
+use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Stage, Verdict, plan};
 use crate::stage_host::{Ask, gather, job_spec};
@@ -520,7 +521,7 @@ fn key_line(
         },
         _ => "no record, the job of a request run is not read".to_owned(),
     };
-    format!("key {job}: {said}")
+    format!("key {job}: {}", one_line(&said).trim_end())
 }
 
 pub fn report(
