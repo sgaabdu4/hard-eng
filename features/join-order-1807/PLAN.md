@@ -4,7 +4,7 @@ Status: Complete
 
 ## Outcome + scope
 
-A branch that merges the default branch passes the commit order checks for each plan that it brings unchanged from there, with or without a `Hotfix:` line. Non-goals: the order rules, the size limits of a hotfix, the review of a join, and any rule for a branch without a merge.
+A branch that merges the default branch passes the commit order checks for each plan that it brings unchanged from there, with or without a `Hotfix:` line. Not covered, and filed as #1810: a landed `Pin:` row whose file moved, a landed Regression row whose test was renamed, a landed Autonomous mock whose plan the branch ticks, and a branch that starts from the default branch and merges the other way. Non-goals: the order rules, the size limits of a hotfix, the review of a join, and any rule for a branch without a merge.
 Journeys: N/A — Hard Eng has no app screens; the change is inside one check.
 
 ## Sources + coverage
@@ -51,10 +51,13 @@ Result: Passed
 Evidence: `uv run --no-sync pytest tests/test_plan_order_join.py` on `adc93c13c` passed before the change.
 Execution: One builder. Order: this plan, the failing tests, the fix. The code review runs through `challenge`.
 
+Review declined: .hooks/plan_order_full.py:434 .hooks/plan_order_full.py:425 the second look of the full check still judges the Pin and Regression rows of a landed plan, so a join fails after a file moved or a test was renamed :: The base gives the same fault with no part of this change. Both joins ran on `develop` `adc93c13c` and on this change, each with an ordinary plan and with a `Hotfix:` plan: all are refused on both sides, and with a `Hotfix:` plan the messages are equal. #1810 holds the repair.
+
 ## Risks + recovery
 
 - Risk: work reaches `develop` unjudged through a merge. Only commits that the remote default branch holds are left out, and that branch takes pull requests only.
 - The branch opens with the `types-pyyaml` update of `main`, because the freshness gate fails on `develop` without it.
+- Limit: the four cases of #1810 can still refuse a join. The first two ran on `develop` and fail there too; the other two were read in the code and not run.
 - Limit: a pull request straight from a default branch that has no merge commit at all is judged as before.
 - Recovery: revert the fix commit; no state is stored.
 
