@@ -1,6 +1,6 @@
 # Refuse a test file that no workflow and no gate runs
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -41,22 +41,26 @@ Authority: Autonomous — "Build the rule of issue #1799 in this repository" and
 - Decision: when a reader is not certain, it takes more files, not fewer, so that it gives no false alarm.
 - Decision: each hit is `<file>:1 is run by no workflow and no gate`. The suite stands in the header of its group, because the debt record holds the text of the hit, and a new suite name must not make an old hit new.
 - Decision: a Git hook is not a runner, because the request starts at the CI files and the gate file.
+- Decision: a tool that the reader does not know counts as a possible test run only when its name, a task word, a test folder or the name of its script speaks of tests. Without that limit, one build command would hide each unrun file.
+- Decision: a gate with the role `tests` that selects nothing in the text is not known, because its role says that it runs tests.
 - Decision: a filter by test name (`--grep`, `-k`, `-t`) makes its files not known, because the text cannot show which tests it picks.
 
 ## Acceptance + steps
 
-- [ ] Logic: A spec of a second Playwright config that nothing starts is refused with its suite → `tests/test_unrun_tests.py::test_a_second_config_that_nothing_starts_is_refused`
-- [ ] Logic: A spec that the config leaves out is refused → `tests/test_unrun_tests.py::test_a_spec_that_the_config_leaves_out_is_refused`
-- [ ] Logic: A test file whose script no workflow names is refused → `tests/test_unrun_tests.py::test_a_script_that_no_workflow_names_runs_nothing`
-- [ ] Logic: A shell-expanded folder selects only its own files → `tests/test_unrun_tests.py::test_a_shell_expanded_folder_selects_only_its_files`
-- [ ] Logic: A file that a folder, a pattern, a script that calls a script, a CI matrix, a shell script or a GitLab job reaches passes → `tests/test_unrun_tests.py::test_a_reached_file_passes`
-- [ ] Logic: A test file that a manual or scheduled workflow runs passes → `tests/test_unrun_tests.py::test_a_manual_or_scheduled_workflow_is_a_runner`
-- [ ] Logic: A command with a variable or a shell expression refuses nothing and is named in one line → `tests/test_unrun_tests.py::test_an_unclear_command_is_named_and_refuses_nothing`
-- [ ] Logic: Each runner selects the files that the real tool selects → `tests/test_unrun_tests.py::test_each_runner_selects_its_own_files`
-- [ ] Logic: An old list is recorded as debt, and a new file beside it is refused at once → `tests/test_unrun_tests.py::test_an_old_list_is_debt_and_a_new_file_is_refused`
-- [ ] Logic: A plan that cites a test file that nothing runs is refused → `tests/test_unrun_tests.py::test_a_plan_that_cites_an_unrun_test_is_refused`
-- [ ] Logic: A project with 2,000 test files takes less than two seconds → `tests/performance/test_unrun_tests_speed.py::test_two_thousand_test_files_take_under_two_seconds`
-- [ ] Logic: The rule HE-TEST-RUNS has one definition and one proof → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`
+- [x] Logic: A spec of a second Playwright config that nothing starts is refused with its suite → `tests/test_unrun_tests.py::test_a_second_config_that_nothing_starts_is_refused`
+- [x] Logic: A spec that the config leaves out is refused → `tests/test_unrun_tests.py::test_a_spec_that_the_config_leaves_out_is_refused`
+- [x] Logic: A test file whose script no workflow names is refused → `tests/test_unrun_tests.py::test_a_script_that_no_workflow_names_runs_nothing`
+- [x] Logic: A shell-expanded folder selects only its own files → `tests/test_unrun_tests.py::test_a_shell_expanded_folder_selects_only_its_files`
+- [x] Logic: A file that a folder, a pattern, a script that calls a script, a CI matrix, a shell script or a GitLab job reaches passes → `tests/test_unrun_tests.py::test_a_reached_file_passes`
+- [x] Logic: A test file that a manual or scheduled workflow runs passes → `tests/test_unrun_tests.py::test_a_manual_or_scheduled_workflow_is_a_runner`
+- [x] Logic: A command with a variable or a shell expression refuses nothing and is named in one line → `tests/test_unrun_tests.py::test_an_unclear_command_is_named_and_refuses_nothing`
+- [x] Logic: Each runner selects the files that the real tool selects → `tests/test_unrun_tests.py::test_each_runner_selects_its_own_files`
+- [x] Logic: An old list is recorded as debt, and a new file beside it is refused at once → `tests/test_unrun_tests.py::test_an_old_list_is_debt_and_a_new_file_is_refused`
+- [x] Logic: A plan that cites a test file that nothing runs is refused → `tests/test_unrun_tests.py::test_a_plan_that_cites_an_unrun_test_is_refused`
+- [x] Logic: A project with 2,000 test files takes less than two seconds → `tests/performance/test_unrun_tests_speed.py::test_two_thousand_test_files_take_under_two_seconds`
+- [x] Logic: A real form of a CI file, a package tool or a task file gives no false alarm → `tests/test_unrun_ways.py::test_a_real_way_to_a_test_gives_no_false_alarm`
+- [x] Logic: An ordinary build or setup command does not hide a file that nothing runs → `tests/test_unrun_ways.py::test_an_ordinary_command_hides_no_unrun_file`
+- [x] Logic: The rule HE-TEST-RUNS has one definition and one proof → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`
 
 ## Baseline + execution
 
@@ -75,11 +79,21 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: pending the build.
-E2E: Required — the real check command refuses a new unrun test file in a made-up project and passes after a workflow runs it.
+Result: Passed
+Evidence: on `f5808428a`, which holds only the plan and the tests, the cases of the issue failed. The later cases of `tests/test_unrun_ways.py` failed on the code of their time: 60 of 68 after round one of the review, 17 after round two. `tests/test_unrun_tests.py` and `tests/test_unrun_ways.py`: 148 passed. The 33 test files that use the changed parts, with the plan and requirement tests: 1,959 passed. All lint, type, dead-code, duplicate and Semgrep checks of the changed files: no finding. The full suite is left to CI.
+Real tools: the files that the reader selects were compared with the files that the real tool lists or runs. Playwright 32 of 32, Vitest 24 of 25, Jest 20 of 20, Bun 13 of 13, Node 5 of 5, Deno 9 of 9, pytest 17 of 17, unittest 6 of 6. In the one difference the reader takes more files, which gives no false alarm. Shell forms against real `bash`: 83 of 85 agree, no false alarm.
+Real projects: 40 public packages with CI files and tests, about 1,590 test files: 247 reached, 1,342 not known, 2 refused; both hits are true. Most are not known because the tests start through `tox`, `nox`, `hatch` or a workflow of another repository.
+This repository: 636 test files, all reached, no finding and no doubt, in 0.2 seconds.
+Time: 2,000 test files: the rule takes 0.07 to 0.11 seconds and the whole pass 0.74 to 0.96 seconds.
+Hook work: `hook_work.py --base origin/main` runs on the final code; its result stands in the text of the pull request.
+Review: a fresh reviewer, who did not see the work, tried to break it in two rounds. Round one gave twelve classes of fault, round two eight: false alarms, hidden files, crashes and slow forms. Each is repaired with a test or stands in the limits below. `challenge` could not run here, because `source-freshness` reads other GitHub repositories and this session may not.
+Reader: one reader checked the changed rule text; each unclear point is reworded.
+Limits: `!(...)` globs, and Swift, Rust and Go test files.
+Not checked: the private projects of the maintainer; the real Flutter and Dart tools; the Claude and the Codex judge case for the rule text, because Codex is not installed here.
+E2E: Passed — `hard-eng.py check` in a made-up Python project refused `e2e/pay.spec.ts` with exit 1 and no other failure. With a scheduled GitLab job that runs it, the same command ended with exit 0.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
+Retro: 38 made-up projects of the E2E tests held test files that nothing ran → HE-TEST-RUNS found them; each now has a gate that runs them. The rewrite after round one brought two new false alarms → `tests/test_unrun_ways.py` holds both forms. No escaped bug.
 
 Delivery target: PR
 Delivery: Pending — the checks of the pull request.
