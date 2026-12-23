@@ -152,9 +152,14 @@ typedef Read = int Function(int);
 
 const wait = Duration(seconds: 3);
 
+@Deprecated('x')
 abstract interface class Store {
   // one row
+  /// Doc.
+  @Deprecated('x')
   Future<int> load(int id);
+  @override
+  String toString();
   int get size;
   set size(int value);
   bool operator ==(Object other);
@@ -165,7 +170,11 @@ mixin Named {
   void show();
 }
 
-enum Mode { fast, slow }
+enum Mode {
+  @Deprecated('x')
+  fast,
+  slow,
+}
 
 class Keys {
   static const id = 'id';
