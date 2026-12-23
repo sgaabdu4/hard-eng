@@ -1143,7 +1143,7 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
         ),
         (
             "gh pr merge 5",
-            "`gh pr merge` merges directly. Check the pull request with `hard-eng decide --repo <owner>/<name> --pr <number>`, and leave the merge to the person.",
+            "`gh pr merge` merges directly. Run `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`, which merges only what the checks judged.",
         ),
         (
             "glab mr merge 5",

@@ -149,7 +149,7 @@ fn group_name(program: &str) -> &'static str {
 
 fn merge_refusal(program: &str, what: &str) -> Refusal {
     let step = if program == "gh" {
-        "Check the pull request with `hard-eng decide --repo <owner>/<name> --pr <number>`, and leave the merge to the person."
+        "Run `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`, which merges only what the checks judged."
     } else {
         "Leave the merge to the person."
     };
