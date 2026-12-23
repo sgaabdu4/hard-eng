@@ -381,6 +381,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     };
     let mut forced = reader.forced();
     forced.extend(reader.reached(lock));
+    let is_read = state.problems.is_empty();
     for (dir, deps) in &dependencies {
         let mut targets = forced.clone();
         for dependency in deps {
@@ -396,7 +397,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         }
         state.edges.insert(dir.clone(), targets);
     }
-    if side == Side::Head && state.problems.is_empty() {
+    if side == Side::Head && is_read {
         let own = manifests.iter().map(|(dir, held)| (dir.as_str(), held));
         let every: Vec<_> = [("", &manifest)].into_iter().chain(own).collect();
         let dir = lock.and_then(|lock| lock.differs(&every));
@@ -483,8 +484,13 @@ fn path_in_spec(spec: &str) -> Option<&str> {
         None => spec
             .strip_prefix("file:")
             .or_else(|| spec.strip_prefix("link:"))
-            .or_else(|| Some(spec).filter(is_path)),
+            .or_else(|| Some(spec).filter(|text| is_path(text) || is_archive(text))),
     }
+}
+
+fn is_archive(spec: &str) -> bool {
+    let text = spec.trim_end();
+    !text.contains(':') && [".tgz", ".tar.gz"].iter().any(|end| text.ends_with(end))
 }
 
 const HOME: &str = "~/";
