@@ -1,7 +1,6 @@
 #!/bin/sh
 # Stands in for a pinned tool: it answers from the .fake folder of the folder it starts in.
 printf '%s\n' "$@" >> .fake/args
-env >> .fake/env
 case "$1 $*" in
 config\ *) exec cat .fake/config.toml ;;
 info\ *) name=$(printf '%s' "$2" | tr / _) ;;

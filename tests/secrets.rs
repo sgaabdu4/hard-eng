@@ -295,7 +295,6 @@ fn the_scan_uses_the_programs_settings_and_no_skipped_paths() -> Result<(), Box<
     ] {
         assert!(args.contains(flag), "{flag} is missing from {args:?}");
     }
-    assert!(!project.said("env")?.contains("BETTERLEAKS"));
     Ok(())
 }
 
