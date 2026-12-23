@@ -4,52 +4,55 @@ Status: Ready
 
 ## Outcome + scope
 
-When no file changed in the checkout of a session, the Stop hook names that folder and says that no check ran there. It does not call the turn planning. A waiting plan that the session did not change adds one short count, not its question. Non-goals: which turns are held, which turns run a check, and a check of files in another clone.
+"No change" means: Hard Eng finds no file in the checkout that differs from the state it recorded for the session; edits from before the session do not count. Then the Stop hook names the folder and says that it saw no change there, so no check runs. It does not call the turn planning. Waiting plans that the session did not change add one short count with paths, not their questions. Non-goals: which turns are held, which turns run a check, and a check of files in another clone.
 Journeys: N/A — no person uses a screen here; the text goes to an agent and its session log.
 
 ## Sources + coverage
 
 Sources: issue #1790, read in full; the owner's handover of 23 Dec 2026, its rules and its row for #1790, read in full
-Reviewer: [TODO]
+Reviewer: a second reader read only the issue and this plan and gave 17 points. Repaired: the row that said "branch" where the change says "session" now states the difference and its lost case; the count now shows up to three paths, because one path could be of another task; the reason "saw no change" is in the rows; "no change" is defined; the exception for a plan that holds the turn has a row; the hook cost row says what is measured; unclear sentences.
 Deliverables: None
 
-- #1790 suggestion 1, name the folder and say that no check ran because Hard Eng saw no change there: In scope — a Stop with no changed file names the checkout, says that no check ran, and does not say "Planning-only"
-- #1790 suggestion 2, the `waiting for` line only for a changed plan, or one short line with the count of the others: In scope — waiting plans that the session did not change give one count with the first path, and no question text
-- #1790, "a plan that the branch changed": In scope — a plan that the session changed keeps its `waiting for` line and the words "Planning-only"
-- Handover, no hook gets slower: In scope — the hook cost comparison shows no more work than the base for each hook entry
+- #1790 suggestion 1, name the folder and say that no check ran because Hard Eng saw no change there: In scope — a Stop with no change says that it saw none in the named checkout, so no check runs, and does not say "Planning-only"
+- #1790 suggestion 2, the `waiting for` line only for a changed plan, or one short line with the count of the others: In scope — waiting plans that the session did not change give one count with up to three paths, and no question text
+- #1790 says "only when the branch changed that plan"; this change goes by the session, see the first Decision: In scope — a plan that the session changed keeps its `waiting for` line and the words "Planning-only"
+- #1790, "the open points of every plan": the exception for a Draft plan with faults: In scope — a Draft plan that holds the turn keeps its full notice and still holds it
+- Handover, no hook gets slower: In scope — The hook cost comparison shows no more work than the base for each hook entry
 
 ## Repository context
 
 Owners: `.hooks/agent_hooks.py` (`unchanged_notice`, `checked_session`: the words of a Stop that runs no check); `.hooks/plans.py` (`planning_feedback`: the notice of the Draft plans)
-Same cause: N/A — no earlier fix of these words. #999 (a branch judged by plans that it did not touch) has its own change; it holds back a check and does not change these two functions.
-Single source: the text of a Stop with no change has one owner, `unchanged_notice`; the second place in `checked_session` that printed "Planning-only" for an empty change now uses it. Paths searched for other copies: `.hooks`, `.agents`, `docs`, `tests`, `README.md`.
+Same cause: no earlier fix of these words was found. The same words stood in a second place, the branch of `checked_session` for a session with no record; this change covers both. #999 (a branch judged by plans that it did not touch) has its own change; it changes other functions of these files.
+Single source: the text of a Stop with no change has one owner, `unchanged_notice`; the second place in `checked_session` that printed "Planning-only" for an empty change uses it too. Paths searched for other copies: `.hooks`, `.agents`, `docs`, `tests`, `README.md`.
 
 ## Decisions + authorization
 
 Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner's handover of 23 Dec 2026 orders the fix of #1790, its review and its merge into `develop`, and says "Decide design questions yourself".
-Decision: the count is about the session and not about the branch. To know what the branch changed takes four more Git starts at each Stop, and no hook may get slower. The count gives the path of the first waiting plan, so the question of the branch's own plan stays one step away.
-Decision: a Draft plan that holds the turn keeps its full notice, also when the session did not change it. That text says what to repair.
+Decision: the count is about the session and not about the branch. To know what the branch changed takes four more Git starts at each Stop, and no hook may get slower. The lost case: a new session on a branch whose plan already waits gets the path of that plan and not its question. To read the question, open the plan.
+Decision: a Draft plan that holds the turn keeps its full notice, also when the session did not change it. That text says what to repair, and the turn is blocked, so the words about no change do not apply. A Draft plan with faults that a remote base holds and the branch did not change stays silent, as before.
 
 ## Acceptance + steps
 
-- [ ] Regression: in a session that changed nothing in its checkout and edited a second clone, the Stop text names the checkout and says that no check ran → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`; fixed files `.hooks/agent_hooks.py` and `.hooks/plans.py`
-- [ ] Logic: a Stop with no changed file names the checkout, says that no check ran, and does not say "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
-- [ ] Logic: waiting plans that the session did not change give one count with the first path, and no question text (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
+- [ ] Regression: in a session that changed nothing in its checkout and edited a second clone, the Stop text says that it saw no change in the named checkout, so no check runs → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`; fixed files `.hooks/agent_hooks.py` and `.hooks/plans.py`
+- [ ] Logic: a Stop with no change says that it saw none in the named checkout, so no check runs, and does not say "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
+- [ ] Logic: waiting plans that the session did not change give one count with up to three paths, and no question text (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
 - [ ] Logic: a plan that the session changed keeps its `waiting for` line and the words "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_plan_that_the_session_changed_keeps_its_question`
-- [ ] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite
+- [ ] Logic: a Draft plan that holds the turn keeps its full notice and still holds it → `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`
+- [ ] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite: Git starts, file reads and CPU time of the stop, pre-push, session and guard entries against `origin/develop`; the new code starts no process and opens no file
 
 ## Baseline + execution
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On `adc93c13c` the plan and Stop tests pass, but for `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before`. It counts 22 Git starts and not 6 on this cloud machine, with and without the change.
 Execution: One builder. Order: this plan, the red test, the fix, the record of the results. A new session with no context reviews through `challenge`. This change lands after the change for #999, which edits the same two files in other functions.
 
 ## Risks + recovery
 
-- No turn is held less: `unfinished` is computed as before, and a check runs in the same cases as before.
-- Existing tests: one expected value changes, the row `unchanged-question` of `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`. The session there did not change the plan, so it gets the count.
+- Every turn that was held before is still held, and a check runs in the same cases as before. The existing tests of `tests/test_plans.py`, `tests/test_planning_handoffs.py` and `tests/test_stop_checks.py` prove it.
+- When the session changed one plan, other waiting plans stay out of the text, as before.
+- Existing tests: two expected values change: the row `unchanged-question` of `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`, and `tests/test_planning_handoffs.py::test_unchanged_draft_session_gets_a_freshness_note_without_blocking`. The session there did not change the plan, so it gets the count.
 - Shared reach: `planning_feedback` has one caller, `checked_session`.
 - Recovery: revert the fix commit. No stored file changes its form.
 
