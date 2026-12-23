@@ -397,6 +397,21 @@ def gitlab_open_mrs(
     ]
 
 
+def gitlab_merged_heads(root: Path, source_branch: str) -> list[str]:
+    """The head of each merged MR of this project from its own `source_branch`."""
+    host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
+    endpoint = (
+        f"projects/{project_api_path(project)}/merge_requests?state=merged"
+        f"&source_branch={quote(source_branch, safe='')}"
+    )
+    rows = glab_api_items(root, endpoint, "merged MR query", hostname=host)
+    return [
+        str(row.get("sha")).lower()
+        for row in rows
+        if row.get("state") == "merged" and _own_project(row)
+    ]
+
+
 def gitlab_blocked_mr(
     root: Path, task: str, base: str, update_branch: str
 ) -> tuple[str, str, dict[str, JsonValue]] | None:

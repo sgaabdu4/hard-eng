@@ -271,12 +271,13 @@ def holds_alone(root: Path, tip: str) -> bool:
 
 def held_alone(root: Path, tip: str, kept: list[str]) -> bool:
     """The update branch alone holds a person's commits, so an update refuses to replace it; the base lacks the `kept` ones."""
+    from update_carriers import landed_elsewhere
     from update_pr import generated_update, local_update_commits
 
     return (
         bool(kept)
         and not generated_update(local_update_commits(root, tip))
-        and not landed_on_default(root, update_bases(root)[1])
+        and not landed_elsewhere(root, update_bases(root)[1], UPDATE_REF)
     )
 
 
