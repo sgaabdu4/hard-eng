@@ -1,6 +1,6 @@
 # Pins move: a daily pull request for official copies (#1203) and a notice for a project's own action pins (#1708)
 
-Status: Ready
+Status: Draft
 
 ## Outcome + scope
 
@@ -9,8 +9,8 @@ Journeys: N/A — no person uses a screen here; a daily job and a CI check print
 
 ## Sources + coverage
 
-Sources: issue #1203 with its status comment, read in full; issue #1708 with its status comment, read in full; the batch note, read in full; the coordinator's task and shared rules of 23 Dec 2026, read in full; the GitHub documentation pages "GITHUB_TOKEN", "Trigger a workflow", "Approve runs from forks" and "Managing GitHub Actions settings for a repository", the parts on tokens, approvals and pull requests
-Reviewer: N/A — the coordinator runs the independent review after this build; this builder starts no subagent.
+Sources: issue #1203 with its status comment, read in full; issue #1708 with its status comment, read in full; the batch note, read in full; the coordinator's task and shared rules of 23 Dec 2026, read in full; the GitHub documentation pages "GITHUB_TOKEN", "Trigger a workflow", "Approve runs from forks" and "Managing GitHub Actions settings for a repository", read in full
+Reviewer: Pending
 Deliverables: None
 
 - #1203, "The daily tool update moves the pinned commit, as for the other official skills.": In scope — the bump job moves each due pin of an official copy
@@ -21,7 +21,7 @@ Deliverables: None
 - Task, "ask for no new secret and no personal token; give each job only the permissions it needs; never merge by itself; pin each action by commit": In scope — the workflow has two jobs with their own permissions
 - Task, "The scheduled job only runs in this repository and is never installed into projects.": In scope — the two jobs run only in this repository
 - Task, "say plainly what is missing": In scope — a refused pull request prints what a person can do
-- #1203, a moved copy that passes the plan rule with no person: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); 23 Dec 2026: a move of more than 20 lines of `SOURCE.json` needs a plan, and an exemption makes a check weaker
+- #1203, a moved copy that passes the plan rule with no person: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); 23 Dec 2026: a move that the size rule does not call small needs a plan, and an exemption makes a check weaker
 - #1708, suggestions 1 and 2: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); 23 Dec 2026: they landed on `develop` before this batch
 - #1708, suggestion 3, "a freshness finding for the action pins of a project's own workflow files.": In scope — an action pin of a project gets the result of the closed table
 - Task, "a notice, never a failure": In scope — the notice never changes the result of the check
@@ -37,8 +37,8 @@ Single source: the due target of a pin stays in `source_stale` of `.hooks/source
 
 ## Decisions + authorization
 
-Blockers: None
-Handoff: Approval
+Blockers: Reviewer: Pending — the second reader of the sources and this plan has not run, because the shared rules forbid this builder to start one. The coordinator starts it, writes its result on the `Reviewer:` line and sets the plan to Ready.
+Handoff: Clarification
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026, as the coordinator's shared rules record. Scope: local commits and checks on this branch; the coordinator owns review, push and delivery.
 
 - Decision: the GitHub documentation settles the first question. A pull request that a workflow opens with its own token creates check runs that wait for approval. A person with write access starts them with "Approve workflows to run". Only a GitHub App token or a personal token avoids that step. So the job opens a pull request, and one click starts its checks.
@@ -92,7 +92,7 @@ Execution: One builder. The plan, then for each part a test commit that is red a
 
 - Risk: a person does not approve the runs. GitHub ends them after 30 days, and the freshness check of other branches still names the pin.
 - Limit: while one pull request is open, later moves wait for it.
-- Limit: a move that changes more than 20 lines of `SOURCE.json` needs a plan. A person adds it to the branch.
+- Limit: a move needs a plan when it changes more than 20 lines of `SOURCE.json`, or adds or deletes a file that the size rule counts. The move of the web guidance of 14 Dec 2026 is such a move. A person adds the plan to the branch.
 - Limit: an action pin with a tag, or with a comment of one or two numbers, is not read. A pin that a project adds to a file that Hard Eng installs is not read.
 - Recovery: revert the change commits and delete the branch `pins/official-copies`. A closed pull request opens again the next day while its pin is due; a dated hold on the `source-freshness` gate stops that.
 
@@ -103,7 +103,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the focused tests, the checks and a trial of the two steps on local repositories.
+Evidence: Before the fixes, 11 of 11 cases of `tests/test_pins_pr.py` and 7 of 13 of `tests/test_action_notice.py` failed. After them, the thirteen test files that call the owners gave 301 passed, and the freshness files passed again with the variables of a GitHub run.
+Trial: the command of the first job started Bun, mise, uv and the bump on this machine, and stopped because GitHub refused the compare call without a token. The rebuild of all three copies from another real upstream commit took 5 seconds.
+Count: on this repository and its two skill submodules, the reader finds 8 pins at 5 actions, and each is at the newest release tag, so the notice would name none. The count on installed private projects is owed.
+Workflow checks: `actionlint` and `zizmor` (offline, auditor persona) find nothing.
 E2E: N/A — no user journey; the tests run the two steps on real local Git repositories.
 Real service: N/A — the job runs only on GitHub after the merge; this machine has no approved account to open a pull request, and the coordinator starts the first run by hand.
 AI calls: N/A — none.
