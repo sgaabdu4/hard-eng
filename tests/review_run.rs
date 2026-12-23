@@ -459,6 +459,33 @@ fn a_decline_after_a_new_commit_is_no_clean_result_for_it() -> Tested {
     lab.review(&["--decline", "1", "--reason", "Not reachable."])?
         .is(1, "new round needed");
     lab.review(&[])?.is_brief(2);
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    let said = lab.review_on("HEAD~1", &["--decline", "2", "--reason", "Not reachable."])?;
+    said.is(1, "new round needed");
+    assert!(said.out.contains("\nThe last round read another diff."));
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn only_the_last_round_is_asked_for_the_head() -> Tested {
+    let lab = Lab::new("review-last-round")?;
+    let older = lab.head()?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["reset", "-q", "--hard", &older])?;
+    lab.review(&[])?.is_brief(3);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_left_the_change_gives_no_change_of_approach() -> Tested {
+    let lab = Lab::new("review-left")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["rm", "-q", "a.txt"])?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     Ok(())
 }
 
