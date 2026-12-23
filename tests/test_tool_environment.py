@@ -987,6 +987,7 @@ def test_capture_and_measure_on_a_python_with_no_yaml_restart_with_it_before_the
     monkeypatch.setattr(browser, "ensure_tool", tool)
     monkeypatch.setattr(browser, "USERNS_LIMIT", tmp_path / "no-userns-limit")
     monkeypatch.setenv(tool_setup.RESTARTED, "")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "empty-cache"))
     with pytest.raises(Restarted):
         browser.browser_command(tmp_path, argv)
     assert calls == [["uv", "run", "--no-project", "--with", "pyyaml"]]
