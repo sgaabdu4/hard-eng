@@ -55,7 +55,7 @@ from agent_actions import (
 )
 from agent_browser import FEATURE_MAP, PROMPT, judge_browser, prepare_browser_app
 from agent_clients import CLIENTS, Access, Client
-from agent_compare import judge_grader, parse_options, reused_runs, run_compare
+from agent_compare import cross_client_grader, parse_options, reused_runs, run_compare
 from agent_doc_cases import prepare_doc_audit, prepare_established_app, prepare_swift_ui
 from agent_doc_text import (
     AUDIT_CHANGES,
@@ -869,7 +869,7 @@ def execute(
         if isinstance(used, str) and options.model not in used:
             reason = f"ran model {used}, not the requested {options.model}"
             return Outcome("blocked", [reason], agent.settings)
-        grade, calibrated = judge_grader(
+        grade, calibrated = cross_client_grader(
             options,
             CLIENTS,
             SOURCE,

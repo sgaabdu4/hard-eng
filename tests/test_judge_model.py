@@ -145,7 +145,7 @@ def test_a_usage_limit_record_blocks_the_default_judge_only(
         effort="high",
         timeout=60,
     )
-    grade, _ = agent_compare.judge_grader(
+    grade, _ = agent_compare.cross_client_grader(
         options,
         {"claude": client},
         tmp_path,
@@ -231,7 +231,7 @@ def test_controls_are_kept_only_for_a_name_with_a_version(
         effort="high",
         timeout=60,
     )
-    _, calibrated = agent_compare.judge_grader(
+    _, calibrated = agent_compare.cross_client_grader(
         options,
         {"claude": Client("claude-default-1", _ready, never_run, "none")},
         tmp_path,
