@@ -1,0 +1,66 @@
+# A join of main judges only the commits that main lacks
+
+Status: Ready
+
+## Outcome + scope
+
+A branch that merges the default branch passes the commit order checks for each plan that it brings unchanged from there, with or without a `Hotfix:` line. Non-goals: the order rules, the size limits of a hotfix, the review of a join, and any rule for a branch without a merge.
+Journeys: N/A — Hard Eng has no app screens; the change is inside one check.
+
+## Sources + coverage
+
+Sources: issue #1807, read in full
+Reviewer: N/A — one short source.
+Deliverables: None
+
+- A landed plan that the join brings unchanged is judged only on commits that the default branch lacks: In scope — A join passes for an ordinary landed plan
+- The branch's own commits are judged as before: In scope — The branch's own late work still fails
+- A branch with no merge and no `Hotfix:` plan does no extra default-branch lookups: In scope — An ordinary branch asks Git nothing about the default branch
+
+## Repository context
+
+Owners: `.hooks/plan_order.py` (`_landed`, the hook run), `.hooks/plan_order_full.py` (the full check, which calls the same `_landed`), `.hooks/plan_hotfix.py` (`carried`, which says that a plan came in unchanged).
+Same cause: the exemption was made for `Hotfix:` plans only, in the work on joins of #1200 and #1359; it helped those joins and left ordinary plans out. Searched `.hooks/` for `_landed(`, `carried(`, `unlanded_commits(` and `is_hotfix_text(`: both order checks read the one `_landed`. The size check of a hotfix has its own rule for a landed hotfix and is right for its use.
+Single source: "this plan came in unchanged from the default branch" has one owner, `carried` in `.hooks/plan_hotfix.py`. Searched `.hooks/` for `held_text(`: no copy.
+
+## Decisions + authorization
+
+Blockers: None
+Authority: Autonomous — "Every fix: plan commit first, then a failing test, then the fix" and "Find the cause before any repair" (the owner's handover, 23 December 2026). The merge has its own yes.
+
+- Decision: the commits on the default branch each passed a pull request of their own, so their order is not judged again. This is the reason that the `Hotfix:` exemption already has.
+- Decision: a branch without a merge commit and without a `Hotfix:` plan keeps its verdict and asks Git one question more, only after a finding.
+
+## Acceptance + steps
+
+- [ ] Regression: a join failed "regression first" for a plan with no `Hotfix:` line → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`. The fix changes `.hooks/plan_order.py`, `.hooks/plan_order_full.py`, `.hooks/plan_hotfix.py`.
+- [ ] Logic: A join passes for an ordinary landed plan in the hook run and in the full check, when two landed changes touch one file, and for a plan row whose test came before the plan → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`
+- [ ] Logic: The branch's own late work still fails after a join, for a new plan and for a changed landed plan → `tests/test_plan_order_join.py::test_own_late_work_after_a_join_of_an_ordinary_plan_is_still_judged`
+- [ ] Logic: An ordinary branch asks Git nothing about the default branch → `tests/test_plan_order_join.py::test_an_ordinary_late_test_branch_skips_hotfix_git_lookups`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `uv run --no-sync pytest tests/test_plan_order_join.py` on `adc93c13c` passed before the change.
+Execution: One builder. Order: this plan, the failing tests, the fix. The code review runs through `challenge`.
+
+## Risks + recovery
+
+- Risk: work reaches `develop` unjudged through a merge. Only commits that the remote default branch holds are left out, and that branch takes pull requests only.
+- Limit: a pull request straight from a default branch that has no merge commit at all is judged as before.
+- Recovery: revert the fix commit; no state is stored.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — a check with no user journey.
+Real service: N/A — no outside service is called.
+AI calls: N/A — none.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
