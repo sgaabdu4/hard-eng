@@ -2,6 +2,7 @@
 
 import getpass
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -51,8 +52,8 @@ def owned_command(command: list[str], temporary: Path) -> tuple[list[str], Path 
     return [*command, f"--basetemp={folder}"], folder
 
 
-def automatic_count(arguments: list[str]) -> bool:
-    """The last pytest-xdist count of `arguments`, in each spelling that pytest takes, is `auto` or `logical`."""
+def worker_count(arguments: list[str]) -> str | None:
+    """The last pytest-xdist count of `arguments`, in each spelling that pytest takes; None when they hold none."""
     count = None
     for index, word in enumerate(arguments):
         if word in ("-n", "--numprocesses"):
@@ -60,7 +61,7 @@ def automatic_count(arguments: list[str]) -> bool:
         elif word.startswith(("-n", "--numprocesses=")):
             count = word.removeprefix("--numprocesses=").removeprefix("-n")
             count = count.removeprefix("=")
-    return count in AUTOMATIC
+    return count
 
 
 def own_launcher(words: list[str]) -> bool:
@@ -78,45 +79,70 @@ def own_launcher(words: list[str]) -> bool:
     return False
 
 
-def read_in_full(
-    launcher: list[str],
-    arguments: list[str],
-    environment: dict[str, str],
-    directory: Path,
-) -> bool:
-    """Hard Eng reads every place where this pytest run can take a worker limit: its own launcher, no settings move or override, and no limit in its words, its environment or its settings file."""
-    if not own_launcher(launcher) or not automatic_count(arguments):
-        return False
-    if (
-        environment.get("PYTEST_ADDOPTS")
-        or "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment
-    ):
-        return False
+def settings_options(words: list[str], directory: Path) -> list[str] | None:
+    """The addopts of the settings file that a pytest run with these words reads; None when Hard Eng cannot tell which file that is."""
     from shard_discovery import (
         _addopts_from_table,
         override_given,
+        pytest_addopts,
         pytest_config_for_paths,
     )
     from zone_rerun import _moves_pytest_config, pytest_word_indexes
 
-    found, rejected = pytest_word_indexes(arguments, directory)
+    found, rejected = pytest_word_indexes(words, directory)
     if (
         rejected
-        or _moves_pytest_config(arguments)
-        or any(word.startswith("--maxprocesses") for word in arguments)
-        or any(override_given(arguments, index) for index in range(len(arguments)))
+        or _moves_pytest_config(words)
+        or any(override_given(words, index) for index in range(len(words)))
     ):
-        return False
-    paths = [directory / arguments[index].split("::")[0] for index in sorted(found)]
+        return None
+    if not found:
+        return pytest_addopts(directory)[1]
+    paths = [directory / words[index].split("::")[0] for index in sorted(found)]
     _, name, table = pytest_config_for_paths(directory, paths)
     if not name and len(paths) > 1:
         # pytest then takes the first settings file that each named path finds.
+        return None
+    return _addopts_from_table(table)
+
+
+def read_in_full(
+    command: list[str], environment: dict[str, str], directory: Path
+) -> bool:
+    """The worker count of this pytest run is automatic, and Hard Eng reads every place where the run can take a worker limit: its own launcher, no settings move or override, and no limit in its words, its environment or its settings file. A count in the words takes no added options, so `PYTEST_ADDOPTS` then stops the read."""
+    from shard_discovery import runner_arguments
+
+    arguments = runner_arguments(command)
+    launcher = command[: len(command) - len(arguments) - 1]
+    added = environment.get("PYTEST_ADDOPTS", "")
+    counted = worker_count(arguments) is not None
+    if (
+        not own_launcher(launcher)
+        or "PYTEST_XDIST_AUTO_NUM_WORKERS" in environment
+        or (counted and added)
+    ):
         return False
     try:
-        settings = _addopts_from_table(table)
+        words = [*shlex.split(added), *arguments]
+        if worker_count(words) not in (None, *AUTOMATIC) or limited(words):
+            return False
+        settings = settings_options(words, directory)
     except ValueError:
         return False
-    return not any(word.startswith("--maxprocesses") for word in settings)
+    if settings is None or limited(settings):
+        return False
+    if counted:
+        return True
+    from zone_rerun import pytest_word_indexes
+
+    return (
+        worker_count([*settings, *words]) in AUTOMATIC
+        and not pytest_word_indexes(settings, directory)[1]
+    )
+
+
+def limited(words: list[str]) -> bool:
+    return any(word.startswith("--maxprocesses") for word in words)
 
 
 def capped_command(
@@ -126,7 +152,15 @@ def capped_command(
     import process_group
 
     process_group.TRACKING.cap = None
-    if role not in CAP_ROLES or "pytest" not in command or not automatic_count(command):
+    count = worker_count(command)
+    if (
+        role not in CAP_ROLES
+        or "pytest" not in command
+        or count not in (None, *AUTOMATIC)
+    ):
+        return command
+    run = (command, environment, directory)
+    if count is None and not read_in_full(*run):
         return command
     from gate_memory import worker_cap
     from gate_schedule import available_memory_bytes
@@ -136,16 +170,13 @@ def capped_command(
     if memory is None or cpus is None:
         return command
     cap = worker_cap(memory)
-    if cap >= cpus:
+    if cap >= cpus or (count is not None and not read_in_full(*run)):
         return command
     from shard_discovery import runner_arguments
 
     arguments = runner_arguments(command)
-    start = len(command) - len(arguments)
-    if not read_in_full(command[: start - 1], arguments, environment, directory):
-        return command
     process_group.TRACKING.cap = cap
-    return [*command[:start], f"--maxprocesses={cap}", *arguments]
+    return [*command[: -len(arguments) or None], f"--maxprocesses={cap}", *arguments]
 
 
 def run_measured(
