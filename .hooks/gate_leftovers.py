@@ -6,8 +6,7 @@ import subprocess
 from contextlib import suppress
 from pathlib import Path
 
-from gitleaks_scan import GATE_RUN
-from process_group import Process, process_table
+from process_group import GATE_RUN, Process, process_table
 
 ROUNDS = 3
 

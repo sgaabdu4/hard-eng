@@ -107,6 +107,18 @@ def plain_output(
         return past_limit(process, stopped)
 
 
+GATE_RUN = "HARD_ENG_GATE_RUN"
+
+
+def marked(env: dict[str, str] | None, mark: str | None) -> dict[str, str] | None:
+    """The environment with the folder of one gate run in it; a check that runs inside a gate keeps the outer gate's mark beside its own."""
+    if mark is None:
+        return env
+    known = dict(os.environ) if env is None else env
+    outer = [known[GATE_RUN]] if GATE_RUN in known else []
+    return {**known, GATE_RUN: os.pathsep.join([*outer, mark])}
+
+
 def run_in_group(
     command: list[str],
     *,
@@ -121,8 +133,9 @@ def run_in_group(
     every: float = 1.0,
     errors: str | None = None,
     gate: bool = False,
+    mark: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True. `gate` is for `plain_output`."""
+    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True. `gate` is for `plain_output`. `mark` is the folder that proves which processes a gate started."""
     process: subprocess.Popen[str] | None = None
     try:
         with STARTING:
@@ -136,7 +149,7 @@ def run_in_group(
                 process = subprocess.Popen(
                     command,
                     cwd=cwd,
-                    env=env,
+                    env=marked(env, mark),
                     stdin=subprocess.PIPE if input is not None else stdin,
                     stdout=stdout,
                     stderr=stderr,
