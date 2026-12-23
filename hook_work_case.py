@@ -1,5 +1,6 @@
 """The case that a `hook-work` run measures: the standard case it builds when none is named, and each clone of a case with the hooks under test installed."""
 
+import argparse
 import compileall
 import contextlib
 import json
@@ -52,6 +53,153 @@ DOCS = {
 OpenPath = tuple[str, str]
 OpenCounts = Counter[OpenPath]
 MAX_OPEN_LINES = 20
+COUNTER = """import sys
+
+_names = set()
+_opened = []
+_state = {
+    "calls": 0, "opens": 0, "sampler_reads": 0, "sampler_scans": 0,
+    "starts": 0, "git": 0, "regex": 0, "gates": 0,
+}
+_live = [True]
+_sampler_name = "resident_by_session"
+_sampler_file = "/gate_memory.py"
+
+
+def _chain():
+    here = __file__.rsplit("/", 1)[0]
+    for entry in sys.path:
+        if not entry or entry.rstrip("/") == here:
+            continue
+        path = entry + "/sitecustomize.py"
+        try:
+            with open(path) as handle:
+                source = handle.read()
+        except OSError:
+            continue
+        exec(compile(source, path, "exec"), {"__name__": "sitecustomize", "__file__": path})
+        return
+
+
+def _program(event, args):
+    if event == "subprocess.Popen":
+        command = args[1]
+        return command if isinstance(command, str) else command[0]
+    return args[0]
+
+
+def _sampler_read(path):
+    if isinstance(path, bytes):
+        path = bytes.decode(path, "utf-8", "surrogateescape")
+    if not isinstance(path, str) or not path.endswith("/stat"):
+        return False
+    root, _, pid = path[:-5].rpartition("/")
+    if root != "/proc" or not pid.isascii() or not pid.isdecimal():
+        return False
+    frame = sys._getframe().f_back.f_back
+    while frame is not None:
+        code = frame.f_code
+        if code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _audit(event, args):
+    if not _live[0]:
+        return
+    if event == "import":
+        _names.add(args[0])
+    elif event == "open":
+        if args and _sampler_read(args[0]):
+            _state["sampler_reads"] += 1
+            return
+        _state["opens"] += 1
+        if args and isinstance(args[0], (str, bytes)):
+            writing = len(args) > 2 and bool(args[2] & (_posix.O_WRONLY | _posix.O_RDWR))
+            name = args[0]
+            if writing and args[1] is None and isinstance(name, str):
+                frame = sys._getframe().f_back
+                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
+                    name = name.rsplit("/", 1)[0] + "/<probe>"
+            _opened.append((name, writing))
+        else:
+            _opened.append(None)
+    elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
+        _state["starts"] += 1
+        if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
+            _state["git"] += 1
+        if event == "os.exec":
+            _flush(False)
+            _reset()
+    elif event.startswith("_thread.start"):
+        threading = sys.modules.get("threading")
+        if threading is not None:
+            threading.setprofile(_profile)
+
+
+def _profile(frame, event, argument):
+    if event != "call" and event != "c_call":
+        return
+    code = frame.f_code
+    if code.co_filename.startswith("<frozen importlib"):
+        return
+    _state["calls"] += 1
+    if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
+        _state["regex"] += 1
+    elif event == "call":
+        if code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
+            _state["gates"] += 1
+        elif code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            _state["sampler_scans"] += 1
+
+
+def _reset():
+    _names.clear()
+    _opened.clear()
+    for key in _state:
+        _state[key] = 0
+    _live[0] = True
+
+
+def _flush(last=True):
+    _live[0] = False
+    posix = sys.modules["posix"]
+    path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
+    line = "%d %d %d %d %d %d %d %d %d\\n" % (
+        _state["calls"], len(_names), _state["opens"], _state["sampler_reads"], _state["sampler_scans"],
+        _state["starts"], _state["git"], _state["regex"], _state["gates"],
+    )
+    with open(path, "a") as out:
+        out.write(line)
+        for opened in _opened:
+            if opened is None:
+                out.write("unnamed\\n")
+            else:
+                name, writing = opened
+                if isinstance(name, bytes):
+                    kind, raw = "b", bytes.hex(name)
+                else:
+                    kind, raw = "s", str.encode(name, "utf-8", "surrogatepass").hex()
+                out.write(f"{kind} {int(writing)} {raw}\\n")
+    if last:
+        posix.unlink(path + ".live")
+
+
+_chain()
+_posix = sys.modules["posix"]
+if b"HOOK_WORK_OUT" in _posix.environ:
+    open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
+    import atexit
+
+    atexit.register(_flush)
+    del sys.modules["atexit"]
+    del atexit
+    sys.addaudithook(_audit)
+    sys.setprofile(_profile)
+"""
+
+
 PUSH_COPY = re.compile(r"^(/hard-eng-pushes-[0-9]+/hard-eng-push-)[a-z0-9_]{8}(?=/|$)")
 SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
@@ -198,6 +346,50 @@ def stops_exit() -> Generator[None]:
     finally:
         for number, handler in held.items():
             signal.signal(number, handler)
+
+
+def parser(entries: list[str]) -> argparse.ArgumentParser:
+    command = argparse.ArgumentParser(
+        prog="hook_work.py",
+        description="Run the real command line of a hook entry with the hook code of a base ref and a head ref, each installed in its own clone of the case. Count calls, imports, file opens, process starts and regex compiles in every Python process, then time both beside a control copy of the base.",
+    )
+    command.add_argument(
+        "--base", required=True, help="Git ref of the hook code to compare against"
+    )
+    command.add_argument(
+        "--head", default="HEAD", help="Git ref of the hook code under test"
+    )
+    command.add_argument(
+        "--source",
+        type=Path,
+        default=SOURCE,
+        help="Repository that holds the hook code (default: this one)",
+    )
+    command.add_argument(
+        "--case",
+        type=Path,
+        help="Repository the entries run on: its HEAD, over its --case-base branch (default: a small project that this checkout's setup installs, with a one-line change that a real Stop and pre-push accept)",
+    )
+    command.add_argument(
+        "--case-base",
+        help="Branch of the case that the change is measured from (default: develop, main or master)",
+    )
+    command.add_argument(
+        "--entry",
+        action="append",
+        choices=entries,
+        help="Entry to run; repeat for more (default: all)",
+    )
+    command.add_argument(
+        "--samples",
+        type=int,
+        help="Timed runs for each side in one pass (default: 3 for stop and pre-push, 40 for the others)",
+    )
+    command.add_argument("--runs", type=int, default=2, help="Passes of timed runs")
+    command.add_argument(
+        "--count-runs", type=int, default=5, help="Counted runs for each side"
+    )
+    return command
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
