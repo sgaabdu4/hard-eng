@@ -99,8 +99,8 @@ struct Repository {
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
 
-/// Git's own answer about the repository of `root`, with the settings that decide if Git trusts it.
-fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitError> {
+/// Git with the settings of the person and the machine, but with no hook and no file monitor.
+fn person_git(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(root)
@@ -113,14 +113,19 @@ fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitE
             "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
-        ])
-        .arg("rev-parse")
-        .args(questions);
+        ]);
     for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
+    command
+}
+
+/// Git's own answer about the repository of `root`, with the settings that decide if Git trusts it.
+fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitError> {
+    let mut command = person_git(program, root);
+    command.arg("rev-parse").args(questions);
     command.output().map_err(cannot_start)
 }
 
@@ -431,6 +436,25 @@ pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, St
         });
     }
     Ok((found.into_iter().collect(), identity))
+}
+
+/// The files that `git status` of the person reports, in the plain path form.
+pub(crate) fn uncommitted(root: &Path) -> Result<Vec<String>, GitError> {
+    let program = trusted_git(root)?;
+    accepted(&program, root)?;
+    let mut command = person_git(&program, root);
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    let out = finished(command, &["status", "--porcelain", "-z", "--no-renames"])?;
+    let records = out.split(|byte| *byte == 0).filter(|part| !part.is_empty());
+    records
+        .map(|record| match record {
+            [_, _, b' ', name @ ..] => Ok(plain_path(name)),
+            _ => Err(GitError(format!(
+                "git status printed a record that cannot be read: {}",
+                record.escape_ascii()
+            ))),
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

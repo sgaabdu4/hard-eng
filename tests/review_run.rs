@@ -20,6 +20,8 @@ struct Lab {
     root: PathBuf,
     data: PathBuf,
     replies: PathBuf,
+    /// The settings file of the person who starts the program.
+    person: PathBuf,
 }
 
 /// The code, the output and the error text of one start.
@@ -65,7 +67,10 @@ impl Lab {
             root: top.join("project"),
             data: top.join("data"),
             replies: top.join("replies"),
+            person: top.join("person"),
         };
+        fs::create_dir_all(&top)?;
+        fs::write(&lab.person, "")?;
         fs::create_dir_all(&lab.root)?;
         fs::create_dir_all(&lab.replies)?;
         lab.git(&["init", "-q", "-b", "main"])?;
@@ -107,6 +112,10 @@ impl Lab {
         let out: Output = command::program()?
             .args(args)
             .env("XDG_DATA_HOME", &self.data)
+            .env_remove("XDG_CONFIG_HOME")
+            .env("HOME", "/absent/home")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &self.person)
             .current_dir(&self.root)
             .output()?;
         Ok(Said {
@@ -314,6 +323,65 @@ fn a_name_that_is_not_utf8_stops_no_brief_and_is_named_when_it_is_hidden() -> Te
         assert!(ran.success(), "{step}");
         lab.review(&[])?.is_brief(1);
     }
+    Ok(())
+}
+
+#[test]
+fn the_dirty_check_is_the_answer_of_git_with_the_settings_of_the_person() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-person")?;
+    lab.commit("upper.txt", "BIG\n")?;
+    let beside = |name: &str| lab.replies.join(name);
+    let word = |name: &str| hard_eng::git::path_text(&beside(name)).map(str::to_owned);
+    write(&lab.replies, "ignore", "*.log\n")?;
+    write(&lab.replies, "attributes", "upper.txt filter=up\n")?;
+    let script = format!("#!/bin/sh\necho > '{}'\n", word("ran")?);
+    write(&lab.replies, "monitor", &script)?;
+    fs::set_permissions(beside("monitor"), fs::Permissions::from_mode(0o755))?;
+    let settings = format!(
+        "[core]\nautocrlf = true\nexcludesFile = {}\nattributesFile = {}\nfsmonitor = {}\n[filter \"up\"]\nclean = tr a-z A-Z\n",
+        word("ignore")?,
+        word("attributes")?,
+        word("monitor")?
+    );
+    fs::write(&lab.person, &settings)?;
+    fs::remove_file(lab.root.join("a.txt"))?;
+    let checkout = own_git(&lab.root)
+        .env("GIT_CONFIG_GLOBAL", &lab.person)
+        .args(["checkout", "-q", "--", "a.txt"])
+        .status()?;
+    assert!(checkout.success());
+    fs::remove_file(beside("ran"))?;
+    assert_eq!(fs::read(lab.root.join("a.txt"))?, b"first\r\n");
+    let touched = fs::File::options()
+        .write(true)
+        .open(lab.root.join("a.txt"))?;
+    touched.set_modified(std::time::UNIX_EPOCH)?;
+    write(&lab.root, "upper.txt", "big\n")?;
+    write(&lab.root, "seen.log", "x\n")?;
+    let index = fs::read(lab.root.join(".git/index"))?;
+    fs::write(&lab.person, "")?;
+    let closed = lab.review(&[])?;
+    for name in ["a.txt", "upper.txt", "seen.log"] {
+        closed.refuses(name);
+    }
+    fs::write(&lab.person, &settings)?;
+    lab.review(&[])?.is_brief(1);
+    assert_eq!(fs::read(lab.root.join(".git/index"))?, index);
+    assert!(!beside("ran").try_exists()?);
+    write(&lab.root, "upper.txt", "bigger\n")?;
+    lab.review(&[])?.refuses("commits: upper.txt. ");
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_new_file_whose_name_is_not_utf8_is_named() -> Tested {
+    use std::os::unix::ffi::OsStrExt;
+    let lab = Lab::new("review-new-bytes")?;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+    fs::write(lab.root.join(name), "x\n")?;
+    lab.review(&[])?.refuses("commits: caf%E9.txt. ");
     Ok(())
 }
 
