@@ -32,6 +32,7 @@ Authority: Autonomous — "Do not wait for anybody's answer in the middle; decid
 - Decision: an `endless` name with a finite count is judged by one cycle, because more is already approved.
 - Decision: front matter that is not valid YAML is an error only when it holds `approved-motion`; other files are read as before.
 - Decision: a layout shift during the few frames of the reduced-motion test is not counted, because the tool causes it.
+- Decision: test job 15 stopped at its 600 second limit on `93b4b48` and `642abeb`, with no failed test. `tests/test_update_release_order.py` came to `main` with no recorded time, so the split gave that job too much work. `shard-times` wrote new times in `hard-eng.shard-times.json`, in a commit of its own; the limit stays.
 - Decision: a declared transition is not tested under reduced motion in a normal measure, because the request names animations only.
 
 ## Acceptance + steps
@@ -43,7 +44,7 @@ Authority: Autonomous — "Do not wait for anybody's answer in the middle; decid
 - [x] Logic: `all`, a layout property, a wildcard, a value with no unit and an unreadable value or group are errors → `tests/test_ui_motion_browser.py::test_an_unclear_declaration_is_an_error`
 - [x] Logic: a declared animation that still runs under reduced motion is a finding, and `motion-guard` works as before → `tests/test_ui_motion_browser.py::test_a_declared_animation_that_runs_under_reduced_motion_is_found`
 - [x] Logic: the reduced-motion test of one measure leaves no layout shift for the next measure of the same page → `tests/test_ui_motion_browser.py::test_the_reduced_motion_check_leaves_no_layout_shift`
-- [x] The files of the change are `.hooks/ui_measure.py`, `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
+- [x] The files of the change are `hard-eng.shard-times.json`, `.hooks/ui_measure.py`, `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
 
 ## Baseline + execution
 
@@ -68,7 +69,7 @@ N/A — no screen changes.
 Result: Passed
 Evidence: `tests/test_ui_motion_browser.py`: 38 passed with the review fixes; 5 cases failed before them. On `2e18e54`, which holds only the plan and the tests, 14 of the new cases failed and the case with no group passed. By hand on a made-up page: the picture has the same bytes with and without the group, the page gets its color scheme and motion setting back, a project with no group makes no extra browser call, and a value with no unit stops `measure` and `capture` with exit 1 and no image.
 CI: on `1aae783`, all 21 gates of the check job passed, `security` included. That job refused the old long lines of `browser.md`; `7f29c1a` breaks them and changes no word.
-Hook work: `hook_work.py --base origin/main` on `b4e46fe` ended with exit 0. In all five cases the hooks do no more work than on `main`. The review fixes came later and were not measured.
+Hook work: `hook_work.py --base origin/main` on `642abeb` ended with exit 0. In all five cases the hooks do no more work than on `main`.
 Review: a fresh reviewer, who did not see the work, found three real faults and three small ones on `93b4b48`: a wildcard without quotes gave no error; the reduced-motion test left a layout shift for the next measure; an animation in its delay was missed under reduced motion; an endless name with a finite count, a paused animation and three more layout properties were judged wrongly. All six are fixed with tests. `challenge` could not run here, because `source-freshness` reads other GitHub repositories and this session may not.
 Reader: one reader compared the changed rule text and named four unclear points; each is reworded.
 Not checked: the Claude and the Codex judge case for the rule text, because Codex is not installed where this was built and each judge needs the other client.
