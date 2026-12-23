@@ -691,6 +691,10 @@ def _late_regression(
     )
     if fixed is None or added is None or added < fixed or branch.before_update(fixed):
         return None
+    from plan_order_full import push_row_passes
+
+    if push_row_passes(branch, plan, test, files, added, fixed):
+        return None
     return (
         f"{plan}: regression first — `{path}::{name}` was added in "
         f"{branch.short(added)}, with or after the fix in {branch.short(fixed)}; "
