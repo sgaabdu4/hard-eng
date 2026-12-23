@@ -70,17 +70,28 @@ def row_references(rest: str) -> list[tuple[str, str, str]]:
     ]
 
 
+def _commit_id(word: str) -> bool:
+    return 7 <= len(word) <= 40 and set(word) <= set("0123456789abcdefABCDEF")
+
+
 def full_ordered_rows(
     sections: dict[str, str],
     label: str,
     keep_file: Callable[[str], str | None] | None = None,
     marks: list[bool] | None = None,
+    repo_file: Callable[[str], str | None] | None = None,
 ) -> OrderedRows:
-    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked."""
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked; a word in the form of a commit ID is a file only when `repo_file` finds it (#1735)."""
     found: list[OrderedRow] = []
     bad = False
     keep = keep_file or (
-        lambda w: _norm_path(w) if plain_path(w) and not w.isspace() else None
+        lambda w: (
+            repo_file(w)
+            if repo_file and _commit_id(w)
+            else _norm_path(w)
+            if plain_path(w) and not w.isspace()
+            else None
+        )
     )
     for match in plan_order.CHECKBOX_REST.finditer(
         sections.get("Acceptance + steps", "")
@@ -371,6 +382,10 @@ def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudge
     pin_rows: dict[str, OrderedRows] = {}
     texts: dict[str, str] = {}
     ticked = Ticked()
+
+    def repo_file(raw: str) -> str | None:
+        return _is_repo_file(root, changed, raw)
+
     for path in judged_plans(root, head):
         name = path.relative_to(root).as_posix()
         text = judged_text(root, name, head) if name in changed else ""
@@ -385,7 +400,9 @@ def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudge
         if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
             causes[name] = cause
             marks: list[bool] = []
-            fixes[name] = full_ordered_rows(sections, "Regression:", marks=marks)
+            fixes[name] = full_ordered_rows(
+                sections, "Regression:", marks=marks, repo_file=repo_file
+            )
             ticked.add(name, fixes[name][0], marks)
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
