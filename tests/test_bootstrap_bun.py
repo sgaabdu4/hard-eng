@@ -476,7 +476,7 @@ def config_of(*commands: list[str]) -> str:
 def test_an_update_that_moves_the_pinned_bun_says_which_gates_use_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """#1616: the line prints one time, in the update that moves the pin of a project whose tests gate starts Bun."""
+    """#1616: the text of the update that moves the pin of a project whose tests gate starts Bun holds the line one time, so a background update shows it too; nothing else prints it."""
     pin_file, gates_file = ".hooks/tool_setup.py", "hard-eng.gates.json"
 
     def pin(version: str) -> str:
@@ -501,24 +501,30 @@ def test_an_update_that_moves_the_pinned_bun_says_which_gates_use_it(
         monkeypatch.setattr(update, name, nothing)
     monkeypatch.setattr(update, "install_planned_hook", nothing)
 
-    def printed(gates: str, changes: dict[str, str | None]) -> str:
+    updated = (
+        "Updated Hard Eng to abc; created an isolated local commit without pushing."
+    )
+
+    def added(gates: str, changes: dict[str, str | None]) -> str:
         (tmp_path / gates_file).write_text(gates)
         planned.clear()
         planned.update(changes)
-        update.install_revision(tmp_path, tmp_path, tmp_path, "abc")
-        return capsys.readouterr().out
+        text = update.install_revision(tmp_path, tmp_path, tmp_path, "abc")
+        assert capsys.readouterr().out == ""
+        assert text.startswith(updated)
+        return text.removeprefix(updated)
 
     bun, other = ["bun", "test"], ["pytest"]
     line = (
-        "Hard Eng moves its pinned Bun from 1.4.3 to 1.4.5. It gives that Bun to "
-        "these tests gates: {}. Other gates use the Bun on PATH.\n"
+        "\nHard Eng moves its pinned Bun from 1.4.3 to 1.4.5. It gives that Bun to "
+        "these tests gates: {}. Other gates use the Bun on PATH."
     )
     moved: dict[str, str | None] = {pin_file: pin("1.4.5")}
     three = config_of(bun, other, ["sh", "-c", "bun test"])
-    assert printed(three, moved) == line.format("./t0, ./t2")
-    assert printed(three, {pin_file: pin("1.4.3")}) == ""
-    assert printed(three, {"a.txt": "x"}) == ""
-    assert printed(config_of(other), moved) == ""
-    assert printed(config_of(other), {**moved, gates_file: config_of(bun)}) == (
+    assert added(three, moved) == line.format("./t0, ./t2")
+    assert added(three, {pin_file: pin("1.4.3")}) == ""
+    assert added(three, {"a.txt": "x"}) == ""
+    assert added(config_of(other), moved) == ""
+    assert added(config_of(other), {**moved, gates_file: config_of(bun)}) == (
         line.format("./t0")
     )
