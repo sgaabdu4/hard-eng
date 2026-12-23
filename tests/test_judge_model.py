@@ -94,6 +94,12 @@ def _parse(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
     agent_compare.parse_options("Run", ["claude", "codex"], [])
 
 
+def _help(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> str:
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, "--help")
+    return " ".join(capsys.readouterr().out.split())
+
+
 def test_a_judge_model_without_judge_is_refused(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -105,9 +111,7 @@ def test_a_judge_model_without_judge_is_refused(
 def test_the_help_names_the_default_judge_model(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit):
-        _parse(monkeypatch, "--help")
-    shown = " ".join(capsys.readouterr().out.split())
+    shown = _help(monkeypatch, capsys)
     assert (
         "--judge-model JUDGE_MODEL the judge's model; default: the reasoning role "
         "of the judge's program in .agents/models.json"
@@ -177,6 +181,19 @@ def _key(
     return agent_results.run_key(options, "abc", False, ("1", "iso"))
 
 
+def _reused(tmp_path: Path, earlier: dict[str, object], now: dict[str, object]) -> bool:
+    """Whether a codex run at its usage limit takes the earlier run."""
+    folder = tmp_path / "earlier"
+    folder.mkdir()
+    document = {**earlier, "runs": [ROW]}
+    (folder / "results.json").write_text(json.dumps(document))
+    options = Namespace(client="codex", repeat=1, fallback_model=None)
+    found = agent_compare.reused_runs(
+        tmp_path, now, ["review-only"], options, "at its usage limit"
+    )
+    return bool(found)
+
+
 @pytest.mark.parametrize("earlier_client", ["codex", "claude"])
 @pytest.mark.parametrize(
     ("earlier", "now"),
@@ -185,15 +202,8 @@ def _key(
 def test_a_run_with_another_judge_model_is_not_reused(
     tmp_path: Path, earlier_client: str, earlier: str | None, now: str | None
 ) -> None:
-    folder = tmp_path / "earlier"
-    folder.mkdir()
-    document = {**_key(earlier_client, earlier), "runs": [ROW]}
-    (folder / "results.json").write_text(json.dumps(document))
-    options = Namespace(client="codex", repeat=1, fallback_model=None)
-    found = agent_compare.reused_runs(
-        tmp_path, _key("codex", now), ["review-only"], options, "at its usage limit"
-    )
-    assert bool(found) is (earlier == now)
+    found = _reused(tmp_path, _key(earlier_client, earlier), _key("codex", now))
+    assert found is (earlier == now)
 
 
 @pytest.mark.parametrize(("model", "kept"), [("claude-named-2", True), ("opus", False)])
@@ -319,9 +329,7 @@ def test_a_judge_program_without_judge_is_refused(
 def test_the_help_names_the_default_judge_program(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with pytest.raises(SystemExit):
-        _parse(monkeypatch, "--help")
-    shown = " ".join(capsys.readouterr().out.split())
+    shown = _help(monkeypatch, capsys)
     assert "--judge grade diagnoses with a judge run" in shown
     assert (
         "--judge-agent {claude,codex} the program that grades; default: "
@@ -335,20 +343,11 @@ def test_the_help_names_the_default_judge_program(
 def test_a_run_that_graded_itself_is_not_reused_across_programs(
     tmp_path: Path, earlier_client: str, earlier: str | None, now: str | None
 ) -> None:
-    folder = tmp_path / "earlier"
-    folder.mkdir()
-    document = {**_key(earlier_client, None, earlier), "runs": [ROW]}
-    (folder / "results.json").write_text(json.dumps(document))
-    options = Namespace(client="codex", repeat=1, fallback_model=None)
-    found = agent_compare.reused_runs(
-        tmp_path,
-        _key("codex", None, now),
-        ["review-only"],
-        options,
-        "at its usage limit",
+    found = _reused(
+        tmp_path, _key(earlier_client, None, earlier), _key("codex", None, now)
     )
     if earlier_client == "codex":
         reused = (earlier or "claude") == (now or "claude")
     else:
         reused = earlier in (None, "codex") and now in (None, "claude")
-    assert bool(found) is reused
+    assert found is reused
