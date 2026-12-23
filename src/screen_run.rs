@@ -18,6 +18,8 @@ const NOT_JUDGED: &str =
     "Nothing was judged, so no screen passed. Fix each line above and run the same command again.";
 const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
+/// Ends the browser of a run that was stopped before it could close it.
+const IDLE_TIME: &str = "2m";
 const WIDTHS: std::ops::RangeInclusive<u32> = 200..=4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -238,6 +240,7 @@ impl Browser<'_> {
         }
         let mut child = command
             .args(["--session", &self.session, "--json"])
+            .args(["--idle-timeout", IDLE_TIME])
             .args(words)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -366,13 +369,8 @@ pub fn run(plan: &Plan, tool: &Path) -> Result<Judged, Stopped> {
         missed.sort_unstable();
         return Err(Stopped::NotMeasured(missed));
     }
-    // No proof tells yet which parts the change edits, so each part counts as edited.
-    let edited = head
-        .iter()
-        .flat_map(|capture| capture.measured.keys().cloned())
-        .collect();
-    let screens = Screens::new(&Facts { head, base, edited })
-        .map_err(|refused| Stopped::Refused(refused.len()))?;
+    let screens =
+        Screens::new(&Facts { head, base }).map_err(|refused| Stopped::Refused(refused.len()))?;
     Ok(judge(&screens))
 }
 
@@ -413,10 +411,20 @@ fn cause_text(cause: Cause) -> &'static str {
         Cause::CleanAtBase => "the base does not have this fault",
         Cause::WorseThanBase => "it is worse than at the base",
         Cause::NotAtBase => "no base page shows this element",
-        Cause::EditedPart => {
-            "only another page shows it at the base, and no proof tells that the change leaves this part alone"
-        }
         Cause::PagesDisagree => "the other pages of the base do not agree",
+        Cause::EditedPart => {
+            "other pages have it at the base, but this part is not the same in both apps, so the change can have made it"
+        }
+        Cause::NoCommonPage => {
+            "other pages have it at the base, but no measured page of both apps shows this part; add a --route that shows it in both"
+        }
+        Cause::PageLook => {
+            "other pages have it at the base, but this part looks different on this page, so no proof covers it"
+        }
+        Cause::HiddenContent => {
+            "other pages have it at the base, but this part holds a frame or a canvas, so no proof tells that the change leaves it alone"
+        }
+        Cause::OwnContent => "it is in the content of this page, which no other page can prove old",
     }
 }
 

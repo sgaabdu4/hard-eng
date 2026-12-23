@@ -7,8 +7,6 @@ const CONTRAST_RANGE: std::ops::RangeInclusive<u32> = 100..=2100;
 pub struct Facts {
     pub head: Vec<CaptureFacts>,
     pub base: Vec<CaptureFacts>,
-    /// The parts whose source the change edits.
-    pub edited: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,8 +15,25 @@ pub struct CaptureFacts {
     pub state: Option<String>,
     pub width: u32,
     /// Every element that the capture measured, by its part.
-    pub measured: BTreeMap<String, BTreeSet<String>>,
+    pub measured: BTreeMap<String, Part>,
     pub findings: Vec<Finding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub print: Print,
+    pub elements: BTreeSet<String>,
+}
+
+/// What tells whether a part is the same in two captures of one page.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Print {
+    /// The digest of all that the page shows of the part: its elements, texts, styles and sizes.
+    Digest(String),
+    /// The part holds content that the page script cannot see, such as a frame.
+    Hidden,
+    /// The content of this page alone. No other page shares it.
+    OwnContent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +123,6 @@ pub enum Place {
         finding: usize,
         field: FindingField,
     },
-    EditedPart(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -117,6 +131,7 @@ pub enum Field {
     State,
     Width,
     MeasuredPart(usize),
+    MeasuredPrint(usize),
     MeasuredElement { part: usize, element: usize },
     Whole,
 }
@@ -160,14 +175,6 @@ impl Screens {
         for (side, captures) in [(Side::Head, &facts.head), (Side::Base, &facts.base)] {
             judge_captures(side, captures, &mut refused);
         }
-        for (at, part) in facts.edited.iter().enumerate() {
-            if !is_name(part) {
-                refused.push(Refused {
-                    place: Place::EditedPart(at),
-                    why: Why::Form,
-                });
-            }
-        }
         refused.sort_unstable();
         if refused.is_empty() {
             Ok(Self(facts.clone()))
@@ -207,12 +214,15 @@ fn judge_captures(side: Side, captures: &[CaptureFacts], refused: &mut Vec<Refus
             refuse(Field::Whole, Why::Repeated);
         }
         let mut are_measured_good = true;
-        for (at, (part, elements)) in facts.measured.iter().enumerate() {
-            if !is_name(part) {
+        for (at, (name, part)) in facts.measured.iter().enumerate() {
+            if !is_name(name) {
                 refuse(Field::MeasuredPart(at), Why::Form);
                 are_measured_good = false;
             }
-            for (element, name) in elements.iter().enumerate() {
+            if matches!(&part.print, Print::Digest(digest) if !is_digest(digest)) {
+                refuse(Field::MeasuredPrint(at), Why::Form);
+            }
+            for (element, name) in part.elements.iter().enumerate() {
                 if !is_name(name) {
                     refuse(Field::MeasuredElement { part: at, element }, Why::Form);
                     are_measured_good = false;
@@ -289,7 +299,7 @@ fn has_measured(capture: &CaptureFacts, finding: &Finding) -> bool {
     capture
         .measured
         .get(part)
-        .is_some_and(|elements| kind == Kind::ConsoleError || elements.contains(name))
+        .is_some_and(|part| kind == Kind::ConsoleError || part.elements.contains(name))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,10 +331,18 @@ pub enum Cause {
     WorseThanBase,
     /// No base capture that counts shows the element.
     NotAtBase,
-    /// Only other pages show the element at the base, and the change edits its part.
-    EditedPart,
     /// Only other pages show the element at the base, and they do not agree.
     PagesDisagree,
+    /// Other pages show the fault at the base, but a page of both apps shows the part changed.
+    EditedPart,
+    /// Other pages show the fault at the base, but no page of both apps shows the part.
+    NoCommonPage,
+    /// Other pages show the fault at the base, but no unchanged page shows the part with this look.
+    PageLook,
+    /// Other pages show the fault at the base, but the part holds content that no digest covers.
+    HiddenContent,
+    /// Other pages show the fault at the base, but in their own content.
+    OwnContent,
 }
 
 impl Judged {
@@ -383,6 +401,7 @@ impl<'a> Base<'a> {
 pub fn judge(screens: &Screens) -> Judged {
     let facts = &screens.0;
     let base: Vec<Base<'_>> = facts.base.iter().map(Base::new).collect();
+    let pairs = pairs(facts);
     let mut judged = Judged {
         new: Vec::new(),
         old: Vec::new(),
@@ -396,7 +415,8 @@ pub fn judge(screens: &Screens) -> Judged {
         for finding in &capture.findings {
             let cause = match near.and_then(|one| one.read(finding)) {
                 Some(reading) => cause_of(reading),
-                None => cause_elsewhere(&others, finding, facts.edited.contains(&finding.part)),
+                None => cause_elsewhere(&others, finding)
+                    .or_else(|| doubt(&pairs, capture, &finding.part)),
             };
             let seen = Seen {
                 route: capture.route.clone(),
@@ -429,16 +449,68 @@ fn cause_of(reading: Reading) -> Option<Cause> {
     }
 }
 
-fn cause_elsewhere(others: &[&Base<'_>], finding: &Finding, is_edited: bool) -> Option<Cause> {
+fn cause_elsewhere(others: &[&Base<'_>], finding: &Finding) -> Option<Cause> {
     let mut readings = others.iter().filter_map(|one| one.read(finding));
     let Some(first) = readings.next() else {
         return Some(Cause::NotAtBase);
     };
-    if is_edited {
-        Some(Cause::EditedPart)
-    } else if readings.any(|reading| reading != first) {
+    if readings.any(|reading| reading != first) {
         Some(Cause::PagesDisagree)
     } else {
         cause_of(first)
+    }
+}
+
+/// Each screen that both apps have: the head capture and the base capture.
+fn pairs(facts: &Facts) -> Vec<[&CaptureFacts; 2]> {
+    let base: BTreeMap<_, _> = facts.base.iter().map(|one| (screen(one), one)).collect();
+    facts
+        .head
+        .iter()
+        .filter_map(|head| base.get(&screen(head)).map(|base| [head, *base]))
+        .collect()
+}
+
+fn screen(capture: &CaptureFacts) -> (&str, Option<&str>, u32) {
+    (&capture.route, capture.state.as_deref(), capture.width)
+}
+
+/// Why the change can have made a fault of this part, and nothing when each page of both apps shows
+/// the part unchanged and one of them shows it with the same look.
+fn doubt(pairs: &[[&CaptureFacts; 2]], shown: &CaptureFacts, part: &str) -> Option<Cause> {
+    let look = match &shown.measured.get(part)?.print {
+        Print::OwnContent => return Some(Cause::OwnContent),
+        Print::Hidden => return Some(Cause::HiddenContent),
+        Print::Digest(look) => look,
+    };
+    let width = shown.width;
+    let mut unchanged = BTreeSet::new();
+    let mut doubts = BTreeSet::new();
+    for pair in pairs.iter().filter(|[head, _]| head.width == width) {
+        // A page that only gains or loses the part tells nothing about the part itself.
+        let [Some(head), Some(base)] = pair.map(|one| one.measured.get(part)) else {
+            continue;
+        };
+        match [&head.print, &base.print] {
+            [Print::OwnContent, _] | [_, Print::OwnContent] => {
+                doubts.insert(Cause::OwnContent);
+            }
+            [Print::Hidden, _] | [_, Print::Hidden] => {
+                doubts.insert(Cause::HiddenContent);
+            }
+            [Print::Digest(head), Print::Digest(base)] if head == base => {
+                unchanged.insert(head);
+            }
+            [Print::Digest(_), Print::Digest(_)] => {
+                doubts.insert(Cause::EditedPart);
+            }
+        }
+    }
+    if let Some(doubt) = doubts.pop_first() {
+        Some(doubt)
+    } else if unchanged.is_empty() {
+        Some(Cause::NoCommonPage)
+    } else {
+        (!unchanged.contains(look)).then_some(Cause::PageLook)
     }
 }
