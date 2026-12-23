@@ -193,6 +193,61 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
     Ok(())
 }
 
+#[test]
+fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_request()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("tls-bad-file")?;
+    let signer = authority("test proxy")?;
+    let proxy = Proxy::start(&signer, b"never sent")?;
+    let block =
+        |body: &str| format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n");
+    let not_a_certificate = block("bm90IGEgY2VydGlmaWNhdGU=");
+    let good = &signer.pem;
+    let files = [
+        ("empty.pem", String::new(), "holds no certificate"),
+        (
+            "text.pem",
+            "not a certificate\n".into(),
+            "holds no certificate",
+        ),
+        (
+            "cut.pem",
+            "-----BEGIN CERTIFICATE-----\nbm90\n".into(),
+            "not valid PEM",
+        ),
+        ("base64.pem", block("!!!!"), "not valid PEM"),
+        (
+            "der.pem",
+            not_a_certificate.clone(),
+            "certificate 1 in it cannot be read",
+        ),
+        (
+            "half.pem",
+            format!("{good}{not_a_certificate}"),
+            "certificate 2 in it cannot be read",
+        ),
+    ];
+    let mut cases = vec![
+        ("absent.pem", "(os error 2)"),
+        ("folder.pem", "(os error 21)"),
+    ];
+    fs::create_dir(root.join("folder.pem"))?;
+    for (name, content, reason) in files {
+        fs::write(root.join(name), content)?;
+        cases.push((name, reason));
+    }
+    for (name, reason) in cases {
+        let data = root.join("data");
+        let text = refusal(proxy.tools_install(&data, Some(&root.join(name)))?)?;
+        for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
+            assert!(text.contains(part), "{name} lacks {part:?}: {text}");
+        }
+        assert!(!data.join("hard-eng/tools").exists(), "{name}");
+    }
+    assert_eq!(proxy.seen()?, Vec::<String>::new());
+    Ok(())
+}
+
 const CHILD: &str = "TOOLS_TLS_CHILD";
 const ADDRESS: &str = "https://downloads.example/tool-1.0.0.zip";
 
