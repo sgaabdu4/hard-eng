@@ -1,6 +1,6 @@
 # Approved movement in DESIGN.md is judged against its own limit
 
-Status: Ready
+Status: Complete
 Hotfix: "use the hotfix way: branch `hotfix/approved-motion` from `main`, pull request to `main`" — the task of this session, 23 Dec 2026
 Follow-up: None — the change adds one declaration; the search under `Same cause:` found no other fixed movement limit that needs one
 
@@ -34,13 +34,13 @@ Authority: Autonomous — "Do not wait for anybody's answer in the middle; decid
 
 ## Acceptance + steps
 
-- [ ] Logic: with no group, each result is as before → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
-- [ ] Logic: a declared 1400 ms arrival, an endless drift and a 1600 ms scale transition pass → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
-- [ ] Logic: 1 ms over the declared time, an endless run of a name with no `endless`, and a repeated run over the time are findings that hold the declared limit → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
-- [ ] Logic: `transition: all`, a layout property and `ease-in` on an overlay stay findings when declared → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
-- [ ] Logic: `all`, a layout property, a wildcard, a value with no unit and an unreadable value or group are errors → `tests/test_ui_motion_browser.py::test_an_unclear_declaration_is_an_error`
-- [ ] Logic: a declared animation that still runs under reduced motion is a finding, and `motion-guard` works as before → `tests/test_ui_motion_browser.py::test_a_declared_animation_that_runs_under_reduced_motion_is_found`
-- [ ] The files of the change are `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
+- [x] Logic: with no group, each result is as before → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
+- [x] Logic: a declared 1400 ms arrival, an endless drift and a 1600 ms scale transition pass → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
+- [x] Logic: 1 ms over the declared time, an endless run of a name with no `endless`, and a repeated run over the time are findings that hold the declared limit → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
+- [x] Logic: `transition: all`, a layout property and `ease-in` on an overlay stay findings when declared → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
+- [x] Logic: `all`, a layout property, a wildcard, a value with no unit and an unreadable value or group are errors → `tests/test_ui_motion_browser.py::test_an_unclear_declaration_is_an_error`
+- [x] Logic: a declared animation that still runs under reduced motion is a finding, and `motion-guard` works as before → `tests/test_ui_motion_browser.py::test_a_declared_animation_that_runs_under_reduced_motion_is_found`
+- [x] The files of the change are `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
 
 ## Baseline + execution
 
@@ -62,11 +62,17 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
-E2E: Required — a made-up page in a real browser, run through `browser measure`, in `tests/test_ui_motion_browser.py`.
+Result: Passed
+Evidence: On `b4e46fe`, `tests/test_ui_motion_browser.py`: 34 passed. On `2e18e54`, which holds only the plan and the tests, 14 of the new cases failed and the case with no group passed. By hand on a made-up page: the picture has the same bytes with and without the group, the page gets its color scheme and motion setting back, a project with no group makes no extra browser call, and a value with no unit stops `measure` and `capture` with exit 1 and no image.
+CI: on `1aae783`, all 21 gates of the check job passed, `security` included. That job refused the old long lines of `browser.md`; `7f29c1a` breaks them and changes no word.
+Hook work: not finished when this plan was completed; the run of `hook_work.py --base origin/main` goes on, and its result goes into the pull request text.
+Review: independent review not finished when this plan was completed; the maintainer asked for the push first. Its result goes into the pull request text, and a real finding gets its own fix.
+Reader: one reader compared the changed rule text and named four unclear points; each is reworded.
+Not checked: the Claude and the Codex judge case for the rule text, because Codex is not installed where this was built and each judge needs the other client.
+E2E: Passed — a made-up page in a real browser through `browser measure`, in `tests/test_ui_motion_browser.py`: 34 passed.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
+Retro: The security scan found three patterns that were compiled at each call → the existing rule found them; they are compiled once now. `check` refused old long lines in a file that this change edits → HE-LEAN-RULE-FILES; the lines are broken. The import order failed the lint gate at the Stop check → the existing gate found it. No escaped bug.
 
 Delivery target: PR
 Delivery: Pending — the checks of the pull request.
