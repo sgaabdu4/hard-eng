@@ -268,15 +268,82 @@ def test_a_refused_pull_request_prints_what_a_person_can_do(
     )
 
 
-def test_a_patch_of_another_path_is_refused(
+def stage(root: Path, mode: str, name: str, text: str = "new\n") -> None:
+    """One entry of the index, of any mode; a submodule entry names a commit."""
+    (root / "blob.txt").write_text(text)
+    blob = git(root, "hash-object", "-w", "blob.txt")
+    value = TARGET if mode == "160000" else blob
+    git(root, "update-index", "--add", "--cacheinfo", f"{mode},{value},{name}")
+
+
+HOOK, SKILL = ".hooks/guard.py", ".agents/skill-sources/skill"
+CHANGES = [
+    pytest.param("160000", SKILL, True, id="submodule"),
+    pytest.param("160000", f"{COPY}/guide.md", False, id="submodule-in-a-copy"),
+    pytest.param("160000", "other", False, id="submodule-elsewhere"),
+    pytest.param("100644", SKILL, False, id="file-as-submodule"),
+    pytest.param("100644", f"{COPY}/guide.md", True, id="file"),
+    pytest.param("100644", ".agents/skills/backend/SKILL.md", False, id="skill-file"),
+    pytest.param("000000", SKILL, False, id="deleted-submodule"),
+    pytest.param("000000", f"{COPY}/guide.md", True, id="deleted-file"),
+    pytest.param("000000", HOOK, False, id="deleted-hook"),
+    pytest.param("100755", f"{COPY}/run.sh", False, id="executable"),
+    pytest.param("120000", f"{COPY}/link.md", False, id="symlink"),
+    pytest.param("120000", SKILL, False, id="symlink-as-submodule"),
+    pytest.param("rename", HOOK, False, id="rename-out-of-the-hooks"),
+]
+
+
+@pytest.mark.parametrize(("mode", "name", "pushed"), CHANGES)
+def test_a_change_outside_the_table_is_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    mode: str,
+    name: str,
+    pushed: bool,
+) -> None:
+    root, work, remote = ready_to_publish(tmp_path, monkeypatch, [])
+    long = "".join(f"line {number}\n" for number in range(40))
+    if mode in {"000000", "rename"}:
+        stage(root, "160000" if name == SKILL else "100644", name, long)
+        git(root, "commit", "-qm", "the path is there")
+    if mode == "rename":
+        stage(root, "100644", f"{COPY}/moved.md", long)
+    if mode in {"000000", "rename"}:
+        git(root, "update-index", "--force-remove", name)
+    else:
+        stage(root, mode, name)
+    patch = git(root, "diff", "--cached", "--binary", "--find-renames")
+    assert ("rename from" in patch) is (mode == "rename")
+    (work / "pins.patch").write_text(patch + "\n")
+    git(root, "reset", "-q")
+    before = git(remote, "rev-parse", official_skills.PINS_BRANCH)
+
+    assert official_skills.publish(root, work, "owner/name") == (0 if pushed else 1)
+
+    shown = "000000" if mode == "rename" else mode
+    refused = (
+        "Refused: the patch holds a change that is not a pin move or a plain file of "
+        f"an official copy: {name} (mode {shown})\n"
+    )
+    said = "https://github.com/owner/name/pull/9\n" if pushed else refused
+    assert capfd.readouterr().out == said
+    moved = git(remote, "rev-parse", official_skills.PINS_BRANCH) != before
+    assert moved is pushed
+    assert ("pr create" in (tmp_path / "asked.txt").read_text()) is pushed
+
+
+def test_text_that_ends_its_code_block_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    name = ".agents/skills/backend/SKILL.md"
-    root, work, remote = ready_to_publish(tmp_path, monkeypatch, [], changed=name)
+    root, work, remote = ready_to_publish(tmp_path, monkeypatch, [])
     before = git(remote, "rev-parse", official_skills.PINS_BRANCH)
+    (work / "steps.txt").write_text(".: python3 official_skills.py\n```\n# Title\n")
     assert official_skills.publish(root, work, "owner/name") == 1
     assert capfd.readouterr().out == (
-        f"Refused: the patch changes a path that is not a pin or an official copy: {name}\n"
+        "Refused: the text for the pull request has three backticks, "
+        "which can end its code block.\n"
     )
     assert git(remote, "rev-parse", official_skills.PINS_BRANCH) == before
     assert "pr create" not in (tmp_path / "asked.txt").read_text()
