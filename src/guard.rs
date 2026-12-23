@@ -38,8 +38,7 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         texts.extend(reading.quoted.iter().cloned());
         for call in &reading.calls {
             if let Some(refusal) = judge(call.clone(), base, &mut texts)
-                && !(matches!(refusal, Refusal::Hidden(_))
-                    && passes(call.clone(), &reading, 3, base, &mut texts))
+                && !passes(call.clone(), &reading, 3, base, &mut texts)
             {
                 return Some(refusal.text());
             }

@@ -70,7 +70,11 @@ impl Session {
         let mut program = program()?;
         program
             .arg("hook")
-            .current_dir(&self.cwd)
+            .current_dir(if self.cwd.exists() {
+                &self.cwd
+            } else {
+                &self.root
+            })
             .env("XDG_DATA_HOME", &self.data)
             .env_remove("CLAUDE_PROJECT_DIR");
         if self.client == Client::Claude {
@@ -393,7 +397,7 @@ fn a_fault_in_the_base_blocks_with_its_own_step() -> Tested {
     for (file, part) in [
         (
             "{\"schema_version\": 1, \"base_branch\": \"release\"}",
-            "run `git fetch origin +refs/heads/release:refs/remotes/origin/release`",
+            "run `git fetch origin +refs/heads/release:refs/remotes/origin/release`. If the remote has no branch `release`, correct `base_branch`",
         ),
         (
             "{\"schema_version\": 1, \"base_branch\": \"../x\"}",
@@ -606,6 +610,15 @@ fn claude_code_outside_the_repository_checks_the_named_project() -> Tested {
         session.cwd = cwd;
         assert!(session.blocked()?.contains("no package was found"));
     }
+    let mut session = Session::new(Client::Claude, &root, &data);
+    session.cwd = root.join("removed");
+    assert!(session.blocked()?.contains("no package was found"));
+
+    session.cwd = worktree(&root, "lost")?;
+    fs::remove_dir_all(root.join(".git/worktrees/lost"))?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("not a git repository: "), "{reason}");
+    assert!(reason.contains("Next step: "), "{reason}");
     Ok(())
 }
 
@@ -644,6 +657,10 @@ fn a_project_in_a_subfolder_is_found_in_another_worktree() -> Tested {
     session.cwd = other.join("mono/one/src");
     session.id = "no block at the top".into();
     assert!(session.blocked()?.contains("`origin/gone`"));
+
+    session.cwd = root.join("mono/one");
+    session.id = "the same checkout".into();
+    assert!(session.blocked()?.contains("No folder from"));
 
     fs::remove_dir_all(other.join("mono/one"))?;
     session.root = root.join("mono/one");
@@ -785,6 +802,16 @@ fn a_base_that_left_the_remote_and_a_split_history_have_steps_that_work() -> Tes
     follow(&root, &format!("Next step: {step}"), &[])?;
     let reasons = repaired(&session, &[("<branch>", "main")])?;
     assert_eq!(reasons.len(), 1, "{reasons:#?}");
+
+    let odd = "a;b$c";
+    git(&top.join("remote.git"), &["branch", odd, "main"])?;
+    let file = format!("{{\"schema_version\": 1, \"base_branch\": \"{odd}\"}}");
+    write(&root, "hard-eng.json", &file)?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(odd), "{reason}");
+    follow(&root, &reason, &[])?;
+    git(&root, &["rev-parse", &format!("refs/remotes/origin/{odd}")])?;
+    fs::remove_file(root.join("hard-eng.json"))?;
 
     git(&root, &["checkout", "-q", "--orphan", "alone"])?;
     git(&root, &["commit", "-q", "-m", "alone"])?;
@@ -959,6 +986,13 @@ fn a_broken_workspace_still_blocks() -> Tested {
         );
     }
     git(&root, &["checkout", "-q", "--", "."])?;
+
+    let (root, data) = plain("hook-broken-at-the-base")?;
+    write(&root, "package.json", "{")?;
+    git(&root, &["commit", "-q", "-a", "-m", "broken"])?;
+    name_the_base(&root)?;
+    write(&root, "note.txt", "a")?;
+    Session::new(Client::Codex, &root, &data).blocked()?;
 
     let (root, data) = plain("hook-dart")?;
     fs::remove_file(root.join("package.json"))?;

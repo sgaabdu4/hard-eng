@@ -448,6 +448,10 @@ mod tests {
             of("a.ts:4 TS1 (js-types)", true),
             of("a.ts:5 TS1 (js-types)", true)
         );
+        assert_eq!(
+            digest(&["a".into(), "Next step: one".into()], true),
+            digest(&["a".into(), "Next step: two".into()], true)
+        );
         assert_ne!(
             of("a tool is missing", false),
             of("a file is missing", false)
