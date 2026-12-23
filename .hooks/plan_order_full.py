@@ -37,7 +37,7 @@ class FullJudged(NamedTuple):
     fixes: dict[str, OrderedRows]
     causes: dict[str, str]
     pins: dict[str, OrderedRows]
-    hotfixes: dict[str, str]
+    texts: dict[str, str]
     ticked: Ticked | None
 
 
@@ -350,21 +350,18 @@ def pin_first(branch: Branch, pin_rows: dict[str, OrderedRows]) -> list[str]:
 
 
 def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudged:
-    from plan_hotfix import is_hotfix_text
-
     found: dict[str, list[tuple[str, str]]] = {}
     fixes: dict[str, OrderedRows] = {}
     causes: dict[str, str] = {}
     pin_rows: dict[str, OrderedRows] = {}
-    hotfixes: dict[str, str] = {}
+    texts: dict[str, str] = {}
     ticked = Ticked()
     for path in judged_plans(root, head):
         name = path.relative_to(root).as_posix()
         text = judged_text(root, name, head) if name in changed else ""
         if plan_order.plan_status(text) is None:
             continue
-        if is_hotfix_text(text):
-            hotfixes[name] = text
+        texts[name] = text
         sections, _ = _parse_sections(text, allow_placeholders=True)
         rows = plan_order.CHECKBOX_REST.findall(sections.get("Acceptance + steps", ""))
         found[name] = [
@@ -381,7 +378,7 @@ def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudge
         ):
             pin_rows[name] = pinned
     judged = ticked if _judges_rows(root) else None
-    return FullJudged(found, fixes, causes, pin_rows, hotfixes, judged)
+    return FullJudged(found, fixes, causes, pin_rows, texts, judged)
 
 
 def _judges_rows(root: Path) -> bool:
@@ -417,7 +414,7 @@ def _full_order_problems(
     mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return [], candidates
-    landed, unlanded = plan_order._landed(branch, found.hotfixes)
+    landed, unlanded = plan_order._landed(branch, found.texts)
     if unlanded is None:
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
     own = [c for c in branch.commits if c.sha in unlanded]

@@ -246,10 +246,12 @@ def unlanded_commits(
 
 
 def carried(root: Path, point: str, merged: str, plan: str, text: str) -> bool:
-    """The branch brings, unchanged, a hotfix plan that the merged default-branch commit holds and its branch point lacks."""
+    """The branch brings, unchanged, a plan that the merged default-branch commit holds and its branch point lacks; a plan that became a hotfix since then counts as lacking."""
     from plans import held_text
 
-    return not _holds(root, point, plan) and held_text(root, merged, plan) == text
+    before = held_text(root, point, plan)
+    landed = before is not None and (is_hotfix_text(before) or not is_hotfix_text(text))
+    return not landed and held_text(root, merged, plan) == text
 
 
 def _is_hotfix(path: Path) -> bool:

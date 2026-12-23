@@ -16,6 +16,7 @@ from plans import (
     CHECKBOX_LABEL,
     CHECKBOX_REST,
     PLACEHOLDERS,
+    _git_output,
     acceptance_references,
     judged_text,
     line_references,
@@ -637,19 +638,16 @@ def _judged(
     dict[str, list[Regression]],
     dict[str, str],
 ]:
-    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and any changed Hotfix plan text."""
-    from plan_hotfix import is_hotfix_text
-
+    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and its text."""
     found: dict[str, list[tuple[str, str]]] = {}
     fixes: dict[str, list[Regression]] = {}
-    hotfixes: dict[str, str] = {}
+    texts: dict[str, str] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
         if plan_status(text) is None:
             continue
-        if is_hotfix_text(text):
-            hotfixes[name] = text
+        texts[name] = text
         try:
             sections = plan_sections(text, allow_placeholders=True)
         except (ValueError, KeyError):
@@ -658,7 +656,7 @@ def _judged(
         found[name] = acceptance_references(sections)
         if (rows := regressions(sections)) is not None:
             fixes[name] = rows
-    return found, fixes, hotfixes
+    return found, fixes, texts
 
 
 def _late_regression(
@@ -815,13 +813,19 @@ def _parents(
     return found
 
 
+def _merges(branch: Branch) -> bool:
+    span = f"{branch.point}..{branch.head}"
+    return bool(_git_output(branch.root, "rev-list", "--merges", "-n", "1", span))
+
+
 def _landed(
     branch: Branch,
-    hotfixes: dict[str, str],
+    texts: dict[str, str],
 ) -> tuple[set[str], set[str] | None]:
-    from plan_hotfix import carried, unlanded_commits
+    """The plans that the branch brings unchanged from the default branch, and the commits that the default branch lacks; None when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
+    from plan_hotfix import carried, is_hotfix_text, unlanded_commits
 
-    if not hotfixes:
+    if not any(map(is_hotfix_text, texts.values())) and not _merges(branch):
         return set(), None
     found_base = unlanded_commits(branch.root, branch.point, branch.head)
     if found_base is None:
@@ -831,7 +835,7 @@ def _landed(
         return set(), None
     found = {
         name
-        for name, text in hotfixes.items()
+        for name, text in texts.items()
         if carried(branch.root, branch.point, merged, name, text)
         and not any(c.sha in unlanded and name in c.files for c in branch.commits)
     }
@@ -865,7 +869,7 @@ def _order_problems(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     fixes: dict[str, list[Regression]],
-    hotfixes: dict[str, str],
+    texts: dict[str, str],
     mocks: list[str],
     patterns: list[str],
     screens: set[str],
@@ -875,7 +879,7 @@ def _order_problems(
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or mock_issues):
         return []
-    landed, unlanded = _landed(branch, hotfixes)
+    landed, unlanded = _landed(branch, texts)
     if unlanded is None:
         return plan_issues + fix_issues + mock_issues
     extra = Branch(
@@ -902,7 +906,7 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
         full_order_problem(root, point, head)
         return
     changed = changed_files(root, point) or set()
-    plans, fixes, hotfixes = _judged(root, changed)
+    plans, fixes, texts = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -930,7 +934,7 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
     paths = {p for p in mocks | tests | screens | features | fixed if plain_path(p)}
     branch = Branch(root, point, read_history(root, point, paths))
     problems = _order_problems(
-        branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
+        branch, plans, fixes, texts, sorted(mocks), patterns, screens
     )
     if features:
         problems += unplanned_features(branch, sorted(mocks), features, patterns)
