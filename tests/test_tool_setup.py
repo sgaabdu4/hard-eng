@@ -760,11 +760,11 @@ def test_checkouts_on_different_revisions_keep_their_own_shims(
 
 def test_a_running_check_never_reads_a_partly_written_file(tmp_path: Path) -> None:
 
-    import tool_setup
+    import project_files
 
     target = tmp_path / "node"
     scripts = ["#!/bin/sh\n" + "a" * 50000, "#!/bin/sh\n" + "b" * 50000]
-    tool_setup.replace_file(target, scripts[0], 0o755)
+    project_files.replace_file(target, scripts[0], 0o755)
     seen: set[str] = set()
     done = threading.Event()
 
@@ -775,7 +775,7 @@ def test_a_running_check_never_reads_a_partly_written_file(tmp_path: Path) -> No
     reader = threading.Thread(target=read)
     reader.start()
     for index in range(400):
-        tool_setup.replace_file(target, scripts[index % 2], 0o755)
+        project_files.replace_file(target, scripts[index % 2], 0o755)
     done.set()
     reader.join()
     assert seen <= set(scripts)
