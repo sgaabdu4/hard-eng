@@ -4,12 +4,12 @@ Status: Complete
 
 ## Outcome + scope
 
-The full check refuses each test file that no CI file and no gate runs, and names the nearest suite that can take it. Non-goals: the quick Stop check, a new command, a switch, an exception list, Git hooks or other CI systems as a runner, and test files of Swift, Rust or Go.
+The full check refuses each test file that no CI file and no gate runs, and names the nearest suite that can take it. A second small change stands in the same pull request: the types gate of this repository reads the dot folders that it names. Non-goals: the quick Stop check, a new command, a switch, an exception list, Git hooks or other CI systems as a runner, and test files of Swift, Rust or Go.
 Journeys: N/A — Hard Eng has no app screens; the change is a rule of the full check.
 
 ## Sources + coverage
 
-Sources: issue #1799 — read in full; the request of this session — read in full
+Sources: issue #1799 — read in full; the request of this session — read in full; the later message of the user in this session, `Do this task here: “Make the types gate read the .hooks folder”` — read in full
 Reviewer: One second reader read only the two sources and this plan. It found no row for the kinds of file, for the read-only rule and for the message text; rows that promised less than their source for the debt, for "not known" and for `testIgnore` and projects; and a "Later" row for the three real projects that no source decides. Each is repaired. It also named the work order of the request (failing tests first, rebase, title of the pull request); that is not a behavior and stands in Execution and Verification.
 Deliverables: None
 
@@ -28,6 +28,7 @@ Deliverables: None
 - `testDir`, `testMatch`, `testIgnore` and projects: In scope — Each runner selects the files that the real tool selects
 - The message names the suite, or says to delete the file: In scope — A spec of a second Playwright config that nothing starts is refused with its suite
 - Reads text only and starts nothing: In scope — The rule reads text only and starts nothing
+- The types gate reads `.hooks`: In scope — The types gate finds a type fault in each folder that it names, those with a leading dot included
 
 ## Repository context
 
@@ -47,6 +48,7 @@ Authority: Autonomous — "Build the rule of issue #1799 in this repository" and
 - Decision: a Git hook is not a runner, because the request starts at the CI files and the gate file.
 - Decision: a tool that the reader does not know counts as a possible test run only when its name, a task word, a test folder or the name of its script speaks of tests. Without that limit, one build command would hide each unrun file.
 - Decision: a gate with the role `tests` that selects nothing in the text is not known, because its role says that it runs tests.
+- Decision: the types gate keeps its command. One documented Pyrefly setting in `pyproject.toml` ends the default excludes, which dropped each dot folder. The change stands in this pull request in its own commits, because the user asked for it here.
 - Decision: a filter by test name (`--grep`, `-k`, `-t`) makes its files not known, because the text cannot show which tests it picks.
 
 ## Acceptance + steps
@@ -67,6 +69,7 @@ Authority: Autonomous — "Build the rule of issue #1799 in this repository" and
 - [x] Logic: A test file is known by its name and by a test inside it, for JavaScript, TypeScript, Python and Dart → `tests/test_unrun_ways.py::test_names_of_other_runners_are_test_files_too`
 - [x] Stated: The rule runs on real projects, and every hit is judged → N/A — a run by hand on 40 public packages; the numbers stand in Verification
 - [x] Stated: The rule reads text only and starts nothing → N/A — the new modules import no process and no network module; the diff shows it
+- [x] Logic: The types gate finds a type fault in each folder that it names, those with a leading dot included → `tests/test_types_gate.py::test_the_types_gate_finds_a_fault_in_each_folder_that_it_names`
 - [x] Logic: The rule HE-TEST-RUNS has one definition and one proof → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`
 
 ## Baseline + execution
@@ -88,19 +91,21 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: on `f5808428a`, which holds only the plan and the tests, the cases of the issue failed. The later cases of `tests/test_unrun_ways.py` failed on the code of their time: 60 of 68 after round one of the review, 17 after round two. `tests/test_unrun_tests.py` and `tests/test_unrun_ways.py`: 148 passed. The 33 test files that use the changed parts, with the plan and requirement tests: 1,959 passed. All lint, type, dead-code, duplicate and Semgrep checks of the changed files: no finding. The full suite is left to CI.
+Types gate: the new test failed first for `.hooks` and three folders of `.agents`. The gate then found 4 faults in the scripts of two skills; each is fixed. It finds nothing now, in 3.5 seconds. A planted file showed that the dead-code, duplicate, annotation and dependency gates did read `.hooks`.
 Real tools: the files that the reader selects were compared with the files that the real tool lists or runs. Playwright 32 of 32, Vitest 24 of 25, Jest 20 of 20, Bun 13 of 13, Node 5 of 5, Deno 9 of 9, pytest 17 of 17, unittest 6 of 6. In the one difference the reader takes more files, which gives no false alarm. Shell forms against real `bash`: 83 of 85 agree, no false alarm.
 Real projects: 40 public packages with CI files and tests, about 1,590 test files: 247 reached, 1,342 not known, 2 refused; both hits are true. Most are not known because the tests start through `tox`, `nox`, `hatch` or a workflow of another repository.
-This repository: 636 test files, all reached, no finding and no doubt, in 0.2 seconds.
-Time: 2,000 test files: the rule takes 0.07 to 0.11 seconds and the whole pass 0.74 to 0.96 seconds.
+This repository: 638 test files, all reached, no finding and no doubt, in 0.2 seconds.
+Time: 2,000 test files: the rule takes 0.08 to 0.12 seconds and the whole pass 0.78 to 1.07 seconds.
 Hook work: `hook_work.py --base origin/main` runs on the final code; its result stands in the text of the pull request.
 Review: a fresh reviewer, who did not see the work, tried to break it in two rounds. Round one gave twelve classes of fault, round two eight: false alarms, hidden files, crashes and slow forms. Each is repaired with a test or stands in the limits below. `challenge` could not run here, because `source-freshness` reads other GitHub repositories and this session may not.
 Reader: one reader checked the changed rule text; each unclear point is reworded.
 Limits: `!(...)` globs, and Swift, Rust and Go test files.
+Known gap: a project that installs Hard Eng runs `pyrefly check` with no folder, so Pyrefly drops its dot folders there too. That is a change for each project and is not part of this work.
 Not checked: the private projects of the maintainer; the real Flutter and Dart tools; the Claude and the Codex judge case for the rule text, because Codex is not installed here.
 E2E: Passed — `hard-eng.py check` in a made-up Python project refused `e2e/pay.spec.ts` with exit 1 and no other failure. With a scheduled GitLab job that runs it, the same command ended with exit 0.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: 38 made-up projects of the E2E tests held test files that nothing ran → HE-TEST-RUNS found them; each now has a gate that runs them. The rewrite after round one brought two new false alarms → `tests/test_unrun_ways.py` holds both forms. No escaped bug.
+Retro: 38 made-up projects of the E2E tests held test files that nothing ran → HE-TEST-RUNS found them; each now has a gate that runs them. The rewrite after round one brought two new false alarms → `tests/test_unrun_ways.py` holds both forms. The first CI run found 10 patterns and caches that the security gate refuses, because my own scan command left out the rules of this repository → step: run `check --gate ./security` before the push. It also found four more made-up projects with test files that nothing ran; each is repaired or counted as debt. Escaped bug: the types gate read no dot folder → `tests/test_types_gate.py`.
 
 Delivery target: PR
 Delivery: Pending — the checks of the pull request.
