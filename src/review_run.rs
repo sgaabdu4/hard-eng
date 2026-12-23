@@ -397,7 +397,7 @@ impl Shelf {
         }
     }
 
-    fn load(&self, branch: &str) -> Result<Record, Refusal> {
+    fn load(&self, branch: &str, again: &str) -> Result<Record, Refusal> {
         let read = match fs::read(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(Record {
@@ -421,7 +421,7 @@ impl Shelf {
                     "the stored review rounds of this branch cannot be read: {}",
                     shown(&self.file)
                 ),
-                "remove that file, and then run `hard-eng review` again; it starts at round 1.",
+                &format!("remove that file, and then run `{again}`; it starts at round 1."),
             ),
         }
     }
@@ -450,13 +450,13 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     }
     change.refuse_empty()?;
     let shelf = Shelf::open(&change)?;
-    let mut record = shelf.load(&change.branch)?;
+    let again = again(args);
+    let mut record = shelf.load(&change.branch, &again)?;
     let (place, ended) = match change.current(&record.lives) {
         Ok(place) => (place, None),
         Err(ended) => (record.lives.len(), ended),
     };
     let life = record.lives.get(place).cloned();
-    let again = again(args);
     match &args.act {
         Act::Show => match &life {
             Some(life) if life.has_read(&change) => decision(life, &change, &again),
