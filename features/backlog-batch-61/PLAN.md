@@ -139,7 +139,7 @@ Rule Z, the same-job form: one job runs `check --shard rest`, or the whole check
 - GitLab documentation, page `ci/yaml/script`, "Ignore non-zero exit codes": "When script commands return an exit code other than zero, the job fails and further commands do not execute."
 - GitHub documentation, reference page on expressions, status check functions: "A default status check of `success()` is applied unless you include one of these functions." The functions are `success()`, `always()`, `cancelled()` and `failure()`.
 
-So a step condition with none of the four functions does not let the step run after a failed step. A condition with one of them is refused. This is the closed test for "an expression that the code cannot read". Both sentences came through a page reader and not from the page itself.
+So a step condition with none of the four functions does not let the step run after a failed step. A condition with one of them is refused. This is the closed test for "an expression that the code cannot read". Both sentences were read on the pages themselves on 23 Dec 2026. The GitHub page also says that `success()` "is automatically applied to `if` conditions that don't contain a status check function". So this closed test stays.
 
 GitHub, 324 cells: 5 `rest` steps, 3 orders, 4 conditions of the merge step, 4 steps between, 3 heads of the job.
 
@@ -164,6 +164,7 @@ Changed cells, from accepted on `develop` to refused: GitHub 84 with `local` and
 ### Stated limits
 
 - A same-job form in another order, or with both checks in one step or line, is refused although a failed `rest` check fails that job too. The closed form is one order, and the repair is to move one step.
+- A same-job form is refused when the merge step, or a step between the `rest` step and the merge step, has a condition that names `success()`, `always()`, `cancelled()` or `failure()`. This holds also for an upload with `if: always()` between them, although the failed `rest` step fails that job too. The check does not read such a condition. The repair is to remove the condition, or to move that step to a place after the merge step. A step before the `rest` step, or after the merge step, can have each condition.
 
 - With `local`, only `hard-eng.yml` and `.gitlab-ci.yml` are read. A GitHub workflow of another name with an unsafe join is not refused (R8).
 - A `rest` job in a called workflow does not count as a `rest` job (R9). The refusal then asks for a job in the same file.
@@ -232,7 +233,7 @@ A missing `!cancelled()` or a condition on the `rest` step keeps the sentence on
 | Fault | Edit |
 |---|---|
 | GitHub, the `rest` step is not before the merge step | move `check --shard rest` to a step before the `check --shard merge` step of job `join` |
-| GitHub, a step can run after a failed one | remove the condition `if: always()` from step 2 of job `join`, because that step can run after a failed step |
+| GitHub, a step has a condition with a status check function | remove the condition `if: always()` from step 2 of job `join`, because Hard Eng cannot prove that this step is skipped after a failed step |
 | GitHub, the job can be skipped | set `if: ${{ !cancelled() }}` on job `join`, because a join that GitHub skips after a failed job `parts` counts as passed |
 | GitLab, the `rest` line is not before the merge line | move `check --shard rest` to a `script` line before the `check --shard merge` line of job `join` |
 | GitLab, the job runs after any result | set `when: on_success` in job `join`, so that it does not run when a job that it waits for failed |
