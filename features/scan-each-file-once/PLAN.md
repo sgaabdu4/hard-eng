@@ -1,6 +1,6 @@
 # Read each file once in the whole-project scan
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -32,18 +32,18 @@ Authority: Autonomous — "Give each file text one token scan that all rules sha
 
 ## Acceptance + steps
 
-- [ ] Logic: each file text goes through one token scan for all rules, for 15 files and for 90 files → `tests/performance/test_scan_once.py::test_each_text_is_scanned_one_time`
-- [ ] Logic: the full check prints the time of each rule, the slowest first → `tests/performance/test_scan_once.py::test_the_full_check_prints_the_time_of_each_rule`
-- [ ] Logic: a full store changes no finding, and the store is empty after the scan → `tests/performance/test_scan_once.py::test_a_full_store_changes_no_finding_and_keeps_nothing_after_the_scan`
-- [ ] Logic: the store keeps no more text than its limit → `tests/performance/test_scan_once.py::test_the_store_holds_no_more_text_than_its_limit`
-- [ ] Logic: a form that switches a check off is found in a whole file as before → `tests/test_full_check_keeps_added_cases.py::test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcode_cases`
-- [ ] The benchmark is at least five times faster, and its findings are byte for byte the same → N/A — a time depends on the machine, so no test holds a limit; `tests/scan_project.py` repeats the measure and prints the checksum of the findings.
+- [x] Logic: each file text goes through one token scan for all rules, for 15 files and for 90 files → `tests/performance/test_scan_once.py::test_each_text_is_scanned_one_time`
+- [x] Logic: the full check prints the time of each rule, the slowest first → `tests/performance/test_scan_once.py::test_the_full_check_prints_the_time_of_each_rule`
+- [x] Logic: a full store changes no finding, and the store is empty after the scan → `tests/performance/test_scan_once.py::test_a_full_store_changes_no_finding_and_keeps_nothing_after_the_scan`
+- [x] Logic: the store keeps no more text than its limit → `tests/performance/test_scan_once.py::test_the_store_holds_no_more_text_than_its_limit`
+- [x] Logic: a form that switches a check off is found in a whole file as before → `tests/test_full_check_keeps_added_cases.py::test_full_check_matches_location_and_pattern_of_switch_offs_retries_and_xcode_cases`
+- [x] The benchmark is at least five times faster, and its findings are byte for byte the same → N/A — a time depends on the machine, so no test holds a limit; `tests/scan_project.py` repeats the measure and prints the checksum of the findings.
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: Every CI check of `0ca6c4a` passed. With the code of that commit, the scan of the project that `tests/scan_project.py` writes (2,000 source files and 1,000 test files) finds 1,447 lines and takes 11.2 s on an idle machine with 4 cores.
-Execution: One builder. Order: this plan, the failing tests, the change, the record of the results.
+Execution: One builder. Order: this plan, the failing tests, the timer alone, the shared scan, the record of the results. The code review was planned through `challenge`; the Review line says what ran.
 
 ## Risks + recovery
 
@@ -57,11 +57,17 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On an idle machine with 4 cores, five runs of the old and the new code in turns on the benchmark: median 10.24 s before and 1.88 s after, 5.4 times faster. The findings have the same bytes: 1,447 lines, sha256 `a90f66727184`. On `0588ae0`, which holds only the plan and the tests, all five new cases failed; on `c21b1fd`, which adds only the timer, the case of the times passed. After the change all five pass.
+Equal findings: old and new code gave the same bytes on the benchmark, on this repository (whole, and with three sets of changed files), and on 22 generated projects with 36,300 files made from the texts of the test suite. The old and the new scanner gave the same spans on random texts and on the files of this repository. The rule results of 2,079 tests are the same, 2,936 results in all; the forms file got two new forms, and the old code gives the same result for them too.
+Word lists: 1,500 made-up matches of each pattern hold a word of its list, for 46 pairs of pattern and list. With one word less, the cases of `tests/test_full_check_keeps_added_cases.py` fail, for each word of the switch-off lists.
+Memory: the peak on the benchmark goes from 63 MiB to 80 MiB.
+Review: `challenge` could not start here, because two freshness checks that it needs first could not pass in this container. No separate review ran; the owner reads the pull request.
+Not checked: the time on a real large web project, and the time on a machine other than this one. The recorded run of 2,079 tests is older than three small later edits; CI runs every test on the last commit.
 E2E: N/A — no user journey; the scan runs whole in `tests/performance/test_scan_once.py`.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
+Retro: the timer line was first printed by the scan function, and three tests that read its output failed → `tests/test_ui_single_source.py::test_no_ui_project_skips_every_ui_check`. Two functions passed the complexity limit, a copied parameter list was refused, two new function caches were refused by `hot-paths`, and three type marks were refused by HE-NO-SWITCH-OFF; each check found its case before the push → None — the existing checks caught them. The freshness checks failed on a new release and on the network of this container → None — outside cause.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
