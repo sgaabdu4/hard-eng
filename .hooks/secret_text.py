@@ -381,34 +381,45 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
+PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
+DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
 
 
-def home_paths(name: str, lines: Iterable[tuple[int, str]]) -> list[str]:
+def home_paths(
+    name: str, lines: Iterable[tuple[int, str]], placeholders: bool = False
+) -> list[str]:
+    """The refusal of each line that holds a home-folder path; `placeholders` passes a path whose account is a placeholder name."""
     global HOME_PATH_RE
     if HOME_PATH_RE is None:
         from source_scan import HOME_ROOTS
 
         roots = "|".join(map(re.escape, HOME_ROOTS))
         HOME_PATH_RE = re.compile(
-            rf"(?<![\w.~-])(?:{roots})[A-Za-z0-9_][A-Za-z0-9._-]*"
+            rf"(?<![\w.~-])(?:{roots})([A-Za-z0-9_][A-Za-z0-9._-]*)"
         )
     return [
         f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
         for number, line in lines
-        if HOME_PATH_RE.search(line)
+        if any(
+            not (placeholders and found[1].rstrip(".") in PLACEHOLDER_ACCOUNTS)
+            for found in HOME_PATH_RE.finditer(line)
+        )
     ]
 
 
-def plan_home_paths(
+def private_text(
     added: dict[str, list[tuple[int, str]]], candidates: set[str]
 ) -> list[str]:
+    """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line."""
     if not candidates:
         return []
     from plans import is_plan_path
+    from project_files import UNOWNED
 
-    return [
-        problem
-        for name in sorted(candidates)
-        if is_plan_path(Path(name))
-        for problem in home_paths(name, added[name])
-    ]
+    problems: list[str] = []
+    for name in sorted(candidates):
+        if is_plan_path(Path(name)):
+            problems += home_paths(name, added[name])
+        elif name.lower().endswith(DOCUMENT_SUFFIXES) and not name.startswith(UNOWNED):
+            problems += home_paths(name, added[name], True)
+    return problems
