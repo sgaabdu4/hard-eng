@@ -21,6 +21,7 @@ pub struct Config {
 pub struct Outcome {
     pub decision: Decision,
     pub head: String,
+    pub base: String,
     pub jobs: Vec<String>,
 }
 
@@ -30,10 +31,11 @@ impl From<host::HostError> for CheckError {
     }
 }
 
-fn early(reason: Reason, head: &str) -> Outcome {
+fn early(reason: Reason, head: &str, base: &str) -> Outcome {
     Outcome {
         decision: Decision::Refuse(vec![Refusal { job: None, reason }]),
         head: head.to_owned(),
+        base: base.to_owned(),
         jobs: Vec::new(),
     }
 }
@@ -41,7 +43,7 @@ fn early(reason: Reason, head: &str) -> Outcome {
 pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let first = host.pull(&config.repo, config.pull)?;
     if let Some(reason) = decision::pull_gate(&config.repo, &first) {
-        return Ok(early(reason, &first.head.sha));
+        return Ok(early(reason, &first.head.sha, &first.base.sha));
     }
     let head = git::resolve(&config.root, &first.head.sha).map_err(|error| {
         CheckError(format!(
@@ -53,7 +55,11 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let head_tree = git::tree_of(&config.root, &head)?;
     let changed_workflows = git::changed_between(&config.root, &base, &head, WORKFLOW_FOLDER)?;
     if !changed_workflows.is_empty() {
-        return Ok(early(Reason::WorkflowChanged(changed_workflows), &head));
+        return Ok(early(
+            Reason::WorkflowChanged(changed_workflows),
+            &head,
+            &base,
+        ));
     }
     let expected = expected_jobs(config, &head, &base)?;
 
@@ -74,6 +80,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
         return Ok(Outcome {
             decision: decision::decide(&facts),
             head,
+            base,
             jobs: expected,
         });
     }
@@ -114,6 +121,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     Ok(Outcome {
         decision: decision::decide(&facts),
         head,
+        base,
         jobs: expected,
     })
 }
