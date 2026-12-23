@@ -63,6 +63,12 @@ def releases(ages: dict[str, float], asked: list[str]) -> Callable[[str], object
     return fetch
 
 
+def in_actions(monkeypatch: pytest.MonkeyPatch, holds: list[JsonObject]) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", holds)
+
+
 def checked(root: Path, ages: dict[str, float], runs: int = 1) -> list[str]:
     """The addresses that the freshness gates of one check ask for."""
     asked: list[str] = []
@@ -73,13 +79,6 @@ def checked(root: Path, ages: dict[str, float], runs: int = 1) -> list[str]:
                 root / "listing.txt", GATE, releases(ages, asked), NOW, directory=root
             )
     return asked
-
-
-@pytest.fixture(autouse=True)
-def in_actions(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setenv("GH_TOKEN", "test-token")
-    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", [])
 
 
 PATCHED = {CURRENT: 30.0, PATCH: 3.0}
@@ -148,14 +147,15 @@ def test_a_project_pin_gets_the_result_of_the_table(
             "until": "2026-12-12",
         }
     ]
-    monkeypatch.setattr(tool_pins, "TOOL_HOLDS", held if hold else [])
+    in_actions(monkeypatch, held if hold else [])
     checked(installed(tmp_path, files), ages)
     assert capsys.readouterr().out == PASSED + said
 
 
 def test_the_notice_prints_its_words_and_the_check_passes(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    in_actions(monkeypatch, [])
     root = installed(tmp_path, {OWN: uses()})
     (root / ".github/workflows/broken.yml").write_bytes(b"\xff\xfe" + uses().encode())
     (root / ".github/workflows/gone.yml").symlink_to("nowhere.yml")
@@ -175,6 +175,7 @@ def test_the_notice_prints_its_words_and_the_check_passes(
 def test_only_a_ci_run_of_an_installed_project_reads_action_pins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    in_actions(monkeypatch, [])
     root = installed(tmp_path, {OWN: uses()})
     monkeypatch.delitem(sys.modules, "action_pins", raising=False)
     (root / SOURCE_FILE).unlink()
