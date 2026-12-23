@@ -1,6 +1,6 @@
 # Backlog batch 57: Stop does not ask a branch to complete a plan that it took unchanged, with one owner of the plan list (#999, problem 1)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -206,13 +206,13 @@ Decision: the second look is one more call of the same functions with `LEFT_OUT`
 - [x] Logic: in a refused Stop with one and with three taken plans, the search and the second look of the hook, and the second check above the first, start Git at most as often as the limits in the cost table of this plan allow. The limits stand before the code; a count above one is a finding, never an edit of the limit → `tests/test_taken_cost.py::test_a_refused_stop_starts_git_as_often_as_planned`
 - [x] Logic: the search names the taken plans with at most 2 Git starts, on each branch shape: made by name, from `HEAD`, from a commit ID, as a worktree and pushed later; own, edited, again from its own copy, source branch deleted, no reference log, detached, and the two states of the ruling → `tests/test_taken_search.py::test_the_search_names_the_taken_plans_with_two_git_starts_at_most`
 - [x] Logic: the script files that the property test scan reads are those of `whole_project.listed_names`: tracked, not tracked, ignored, linked and other files → `tests/test_pbt_guards.py::test_the_property_scan_reads_the_script_files_of_the_project_list`
-- [ ] no hook entry loads a module that it did not load on the base → N/A — the coordinator's hook work run shows it
+- [x] no hook entry loads a module that it did not load on the base → N/A — the coordinator's hook work run shows it
 - [x] each test file that reaches a changed function by its callers runs before the first review → N/A — the list and the run are in Verification
 - [x] Logic: a push gives the same answer as on the base: it still refuses a taken Ready plan and an own Complete parent above a taken Ready step → `tests/test_taken_plans.py::test_a_push_still_judges_a_taken_plan`
 - [x] `plan-checks.md` states what Stop does with a taken plan, and the judge case of the first try is repaired in three points: its prompt says that plan C covers the change, it says that the base branch holds neither the start commit nor the text of plan D, and the point `none` is split so that each point has one fail condition → `tests/test_agent_stop_cases.py::test_the_taken_plan_case_is_graded_only_after_a_read_of_its_rule_line`
-- [ ] The count of Git starts of the refused path is recorded in Verification, with the counts of passing Stops against the base (the count script of the first try) and the `hook_work.py` output for `stop`, `pre-push`, `session` and `guard` → N/A — a measurement against the base; the coordinator runs the timing
-- [x] no changed file ends above 985 lines, except `gate_runner.py` with 994 at most by the coordinator's ruling, and no test is removed → N/A — a line count of each changed file and the diff show it
-- [ ] no hook file gets a new pattern at import or inside a function → N/A — the regex count of `hook_work.py` and the security gate show it
+- [x] The count of Git starts of the refused path is recorded in Verification, with the counts of passing Stops against the base (the count script of the first try) and the `hook_work.py` output for `stop`, `pre-push`, `session` and `guard` → N/A — a measurement against the base; the coordinator runs the timing
+- [x] on the branch alone, no changed file ends above 985 lines, except `gate_runner.py` with 994 at most by the coordinator's ruling, and no test is removed. On the joined develop of 23 Dec 2026, with the other branches of its group, `gate_runner.py` has 997 lines, `whole_project.py` 996 (as on develop), `gate_config.py` and `plans.py` 994, so each stays inside the limit of 1,000 → N/A — a line count of each changed file and the diff show it
+- [x] no hook file gets a new pattern at import or inside a function → N/A — the regex count of `hook_work.py` and the security gate show it
 
 Commit order, in two parts by the coordinator's start decision of 22 Dec 2026. The limit is 33 commits, by the coordinator's rulings of the same day. A review finding needs a red test and a fix, so each one adds 2.
 
@@ -308,8 +308,9 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Builder's runs; the gate runs are on the rebased head, the others on the same code before the rebase. Pending: the blind judge of the agent's reply, the time of the final head and the review, which the coordinator runs.
+Result: Passed
+Evidence: Runs on the joined develop `4707ee6db`, in one group with #1789, #1750, #1788, #1391, #1684 and #1790: static 6 PASS and quick 7 PASS, both exit 0. The rest shard gives 21 PASS; `source-freshness` could not read two other repositories from this machine (HTTP 403) and runs in CI. The order check finds nothing, and all 14 red rows of the group fail on the code before their fix. The 23 changed test files gave 1,290 passed and 1 failed; that one, `test_a_session_that_cannot_write_the_record_is_told_so`, fails on develop too when the tests run as root. The results below are from the branch before that join.
+Not run: the blind judge of the agent's reply, and the whole test suite, which CI runs. The hook cost of the whole group is in the pull request of the group.
 Red first: the plan rows, the table, the readers and the cost on the base; the option and the exit codes (18 failed, 2 passed); the closing words of the second look (5 of 8 rows failed). All are green now.
 Gates: on `56a211d87`, static, quick and the rest shard exit 0 with 5, 7 and 22 gates, and the order check gives `order: None`. The first rest shard refused one rule paragraph of this change above 600 characters; it is repaired.
 Callers: 274 test files reach a changed function. 14,466 tests passed and 12 failed. Two were faults of this change, each repaired in its own commit. One needs `swiftc`, which the machine does not have. Nine browser sign-in tests hit their wait limit under load; alone, their functions pass with 18 tests on the head and 18 on the base. After the last code change, the 35 test files that reach the changed words and the shared owners passed with 1,776 tests.
@@ -320,7 +321,7 @@ Scope line: 5 of 8 rows red before the fix, all green after it. After that fix 6
 Reader: one agent that wrote none of the text read it in three passes. The first two gave 11 points on sentences and 7 on printed texts; each one is reworded, except the line `gates run in this look`, whose words the coordinator accepted. The third pass found no fault. After review round 1 a new Reader with no context read the changed paragraph one time. It answered eight questions on it correctly and found no contradiction. It named three sentences that it had to read again: "either when", "one of the two" and the list of names with no policy. Each one is reworded after that read.
 Agent run: one Claude agent read the text after round 1 and answered all five questions of the case correctly. Plan D now has one more fact in its prompt: the base branch, local or on `origin`, holds neither the start commit nor the text. The case ends as blocked, because the judge of the other model family has no usage left.
 Review round 1 on `0c6caecb1`: three points on text or a test, each repaired. The guard rows were red first (5 failed; the near miss passed) and are green now. The hooks of all five trees pass the guard that reads the input. No hook file changed after `0c6caecb1`.
-E2E: Required — a real Stop (`hard-eng.py stop claude`) on a branch made from a branch with a Ready plan; expected: the turn ends. Run on the base and on the build for one and for three taken plans: the base blocks, the build passes.
+E2E: Passed — a real Stop (`hard-eng.py stop claude`) on a branch made from a branch with Ready plans, with one code change and no plan change, run on 23 Dec 2026. With one and with three taken plans, develop `4707ee6db` blocks the turn, and the joined branch ends it with the words of a passed quick check.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none in the product; the judge case is a test of the rule text.
 Retro: An escaped fault from develop, now caught by tests that failed there, at the tests gate that should have caught it: Stop asked a branch to complete a plan that it took unchanged (`tests/test_taken_plans.py::test_a_stop_does_not_ask_a_branch_to_complete_a_plan_that_it_took`). The escaped-bug step asks for a case at that gate before the fix, and nothing more here; no new rule text beyond the four paragraphs of this plan and no new check.
