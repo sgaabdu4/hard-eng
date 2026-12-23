@@ -18,14 +18,14 @@ Deliverables: None
 - #1435, the same loss with `--again` on a record with steps: In scope — a retake of a record with steps is refused in the same way, and a retake or a URL with no steps is not
 - #1435, "A session without them behaves exactly as today": In scope — a capture of a session without route start scripts makes the same tool calls as on the base
 - #1435 narrow case, a close that returns 0 while the list after it fails: In scope — Risks states what the narrow case can still do
-- #1435 choice 2, keep the scripts and record their hashes: Later — coordinator — Coordinator ruling, 23 Dec 2026: "choice 1 of the issue is decided"
+- #1435 choice 2, keep the scripts and record their hashes: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: "choice 1 of the issue is decided"
 - #1043 suggestion 5, "check `role=dialog` is visible before the shot": In scope — a dialog that was open at the first width and is not open at a later width fails the capture and names the width
 - #1043, `role=alertdialog` and an open `<dialog>`, visible only: In scope — each of the three dialog forms is read, and a hidden one does not count
 - #1043, a page whose dialog closes at each width the same way, or that has none at the first width: In scope — a page with no open dialog at the first width passes as on the base
 - #1043, "count added browser calls and add none for pages with no click steps": In scope — a page without click steps gets no added browser call, and a page with click steps gets one at the first width and one at a later width only after an open dialog
-- #1043 suggestions 1 to 4: Later — coordinator — Coordinator ruling, 23 Dec 2026: "only suggestion 5 is open here"
+- #1043 suggestions 1 to 4: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: "only suggestion 5 is open here"
 - #1043 suggestion 6, "No retry loop, load check or queue": In scope — The dialog check adds no retry and no wait
-- #1043 comment, the build ID: Later — coordinator — Coordinator ruling, 23 Dec 2026: "The build ID is #1517"
+- #1043 comment, the build ID: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: "The build ID is #1517"
 - #1328, rename the name, the file, both, on the full and the push path: In scope — an old fix plan that a branch only repoints to a renamed test is not judged, for a new test name, a new test file and both, on the full and on the push path
 - #1328, a new fix plan as control: In scope — a new fix plan with no `Regression:` row is refused after the same rename
 - #1560, one row for `&` and one row for `|` directly after the value: In scope — `&` and `|` directly after a flag value each have a row that fails without its character
@@ -125,6 +125,8 @@ Green: the test files that reach the changed functions gave 282 passed. All sign
 #1560: with `&` or with `|` taken out of the allowed list, exactly its own row failed. The table has 87 rows and no row repeats.
 #1736: with each click made 1.5 s late by hand, the six tests of the file that click failed on the base and all 18 tests passed after the change.
 #1781: with about 100 busy processes, `test_signin_refuses_unsupported_indexeddb[blob]` failed as in the issue. No tool step failed; `auth login` took about 10 s of its 25 s waits. A second run with the limits cut to a quarter printed that the settle limit ended on the sign-in page. With the two settle limits cut to 5 ms and 1 ms and 32 busy processes, 3 of 9 tests failed before the change and 9 of 9 passed after it.
+Known failure, also on the branch point: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` counts 22 Git starts here, on the branch point and on this branch. The other tests of that file, `tests/test_gitlab_ci.py` and the two hook text tests pass.
+Checks: `check --quick --plan-stage Ready` passes, and so do format, lint, complexity, annotations, types, dead-code, duplicates and declarations.
 Not checked: the other nine tests of #1781 were not seen to fail in the same way one by one; macOS; the static security scan, the `rest` shard, the hook cost comparison and the independent review, which the coordinator runs.
 E2E: N/A — no user journey; real browser runs are in the named tests.
 Real service: N/A — no outside service is called.
