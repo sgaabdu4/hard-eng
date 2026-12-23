@@ -29,6 +29,7 @@ WIDE_HISTORY = (
 EVERY_REF = "Secret history scan covers every commit of every ref."
 
 BIOME_CONFIG = "BIOME_CONFIG_PATH"
+GATE_RUN = "HARD_ENG_GATE_RUN"
 TOOL_VARIABLES = re.compile(
     r"GITLEAKS_CONFIG(?:_TOML)?|FALLOW_\w+|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|SHELLCHECK_OPTS"
     r"|CARGO_HOME|RUFF_(?!CACHE_DIR\b|NO_CACHE\b)\w+"
@@ -482,6 +483,9 @@ def run_gate_command(
 
     parent = gate_parent(role, command, environment)
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-", dir=parent) as temporary:
+        # A check that runs inside a gate keeps the outer gate's mark beside its own.
+        outer = [environment[GATE_RUN]] if GATE_RUN in environment else []
+        environment[GATE_RUN] = os.pathsep.join([*outer, temporary])
         if role == "ci-security":
             from update import github_token
 
@@ -496,26 +500,32 @@ def run_gate_command(
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
         command = capped_command(role, command, environment, directory)
-        result = subprocess.CompletedProcess(
-            command,
-            run_measured(
+        try:
+            result = subprocess.CompletedProcess(
                 command,
-                Path(temporary),
-                space,
-                lambda words: (
-                    run_in_group(
-                        words,
-                        cwd=directory,
-                        timeout=timeout,
-                        env=environment,
-                        stdout=stdout,
-                        stderr=stderr,
-                        gate=True,
-                    ).returncode
+                run_measured(
+                    command,
+                    Path(temporary),
+                    space,
+                    lambda words: (
+                        run_in_group(
+                            words,
+                            cwd=directory,
+                            timeout=timeout,
+                            env=environment,
+                            stdout=stdout,
+                            stderr=stderr,
+                            gate=True,
+                        ).returncode
+                    ),
+                    stderr,
                 ),
-                stderr,
-            ),
-        )
+            )
+        except subprocess.TimeoutExpired:
+            from gate_leftovers import leftovers_note
+
+            stderr.write(leftovers_note(temporary))
+            raise
     stderr.write(killed_line(role, command, result.returncode))
     if role == "ci-security" and result.returncode == 3:
         from gate_config import has_workflows, repository_files
