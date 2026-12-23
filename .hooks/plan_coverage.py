@@ -112,6 +112,16 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
     return None
 
 
+def real_place(answer: str) -> bool:
+    """False when the place of the answer is a placeholder or says that the answer is still to come."""
+    from decision_lines import NOT_GIVEN, normal
+
+    place = answer.partition(",")[2]
+    return not (
+        "<" in place or "todo" in normal(place).split() or NOT_GIVEN.search(place)
+    )
+
+
 def records_yes(sections: dict[str, str], name: str) -> bool:
     """A `Proposal` row that names `name` and holds a person's yes."""
     for line in sections.get(SECTION, "").splitlines():
@@ -123,6 +133,7 @@ def records_yes(sections: dict[str, str], name: str) -> bool:
                 mark
                 and proposal.strip()
                 and decided(answer)
+                and real_place(answer)
                 and name in row[:at] + proposal
             ):
                 return True

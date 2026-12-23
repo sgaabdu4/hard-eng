@@ -17,7 +17,6 @@ from plans import (
     NOT_APPLICABLE_WITH_REASON,
     _parse_sections,
     default_branch_point,
-    is_plan_path,
     plan_status,
 )
 from plans import _is_test as is_test_path
@@ -46,9 +45,14 @@ def folder_question(names: list[str]) -> str:
     return f"Add the folder {names[0]} to the library?" if len(names) == 1 else ""
 
 
-def yes_line(names: list[str], question: str) -> str:
+def design_question(names: list[str]) -> str:
+    """The one question that asks for a change to the design source."""
+    return f"Change {names[0]}?" if len(names) == 1 else ""
+
+
+def yes_line(names: list[str], question: str, verb: str = "add") -> str:
     quoted = ", ".join(f'"{name}"' for name in names)
-    return f'`Decision: add {quoted} — asked "{question}", the owner said "yes" <YYYY-MM-DD>`'
+    return f'`Decision: {verb} {quoted} — asked "{question}", the owner said "yes" <YYYY-MM-DD>`'
 
 
 TWO, THREE = ["<part A>", "<part B>"], ["<part A>", "<part B>", "<part C>"]
@@ -88,7 +92,7 @@ FOLDER_STEP = (
     f"{yes_line(['<entry>'], folder_question(['<entry>']))}"
 )
 YES_FORM = re.compile(
-    r'Decision: add (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
+    r'Decision: (?P<verb>add|change) (?P<names>"[^"]+"(?:, "[^"]+")*) — asked "(?P<question>[^"]+)", '
     r'the owner said "[^"]+" (?P<day>\d{4}-\d{2}-\d{2})(?: \(session [^()\s]+\))?'
 )
 
@@ -141,7 +145,7 @@ def added_parts(
     return [(name, part) for name, part in added if name not in skipped]
 
 
-def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
+def changed_plans(root: Path, point: str | None, names: set[str]) -> dict[str, str]:
     """The text, by name, of each plan that a person edited on the branch and whose `ux_reference` section the plan check judges before the branch can ship. A Draft beside another plan is not judged; with only Drafts the branch cannot ship, so they count."""
     texts = {
         name: path.read_text()
@@ -150,7 +154,8 @@ def changed_plans(root: Path, point: str, names: set[str]) -> dict[str, str]:
     }
     drafts = {name for name, text in texts.items() if plan_status(text) == "Draft"}
     riding = drafts if len(drafts) < len(texts) else set()
-    before = batch_git_texts(root, [f"{point}:{name}" for name in texts])
+    specs = [f"{point}:{name}" for name in texts] if point else []
+    before = batch_git_texts(root, specs)
     return {
         name: text
         for name, text in texts.items()
@@ -180,13 +185,20 @@ def landed_parents(root: Path, point: str, steps: Iterable[str]) -> list[str]:
     return found
 
 
-def asked_names(texts: list[str], question: Callable[[list[str]], str]) -> set[str]:
-    """The names, exact, that a person agreed to add in the one form of a yes (see `yes_line`), in answer to the question that `question` builds from the names of the line."""
+def asked_names(
+    texts: list[str], question: Callable[[list[str]], str], verb: str = "add"
+) -> set[str]:
+    """The names, exact, that a person agreed to `verb` in the one form of a yes (see `yes_line`), in answer to the question that `question` builds from the names of the line."""
     agreed: set[str] = set()
     for text in texts:
         for _, line, decision in scan_decisions(text):
             form = YES_FORM.fullmatch(line)
-            if form is None or decision is None or not has_real_day(form["day"]):
+            if (
+                form is None
+                or decision is None
+                or form["verb"] != verb
+                or not has_real_day(form["day"])
+            ):
                 continue
             names = form["names"][1:-1].split('", "')
             answers, questions = owner_quotes(decision.approval)
@@ -286,13 +298,16 @@ EDIT_REFUSAL = (
     "HE-UI-SOURCE: this change edits DESIGN.md, the source of the fonts, colours and sizes of the screens. "
     "Drop the edit when it changes no token, value or rule: labels and screen text live in the code. "
     "Or use a value that DESIGN.md already holds. "
-    "Or ask the person, then record their yes in a row of Sources + coverage in a plan of this branch: "
-    "`- <item>: Proposal — <the change to DESIGN.md>; yes — user, <place of the answer>`"
+    "Or ask the person, then record their yes. With no person to answer, drop the edit. "
+    "Show the person the change to DESIGN.md. "
+    "Ask the question in the form below, word for word. "
+    f"{ANSWER_STEP}"
+    f"{yes_line(['DESIGN.md'], design_question(['DESIGN.md']), 'change')}"
 )
 
 
 def edit_refusals(root: Path, changed: set[str]) -> list[str]:
-    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a plan changed in the same branch records the person's yes; a push judges the range since the last push, so the plans are read over the whole branch."""
+    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a judged plan of the branch records the person's yes (see `changed_plans`); a push judges the range since the last push, so the plans are read over the whole branch."""
     from plan_coverage import records_yes
     from shipping import ShippingError, load_policy
 
@@ -303,12 +318,14 @@ def edit_refusals(root: Path, changed: set[str]) -> list[str]:
     if policy is None or not policy["ui_paths"]:
         return []
     point = default_branch_point(root)
-    for name in sorted(changed | ((point and changed_files(root, point)) or set())):
-        path = root / name
-        if is_plan_path(Path(name)) and path.is_file():
-            sections, _ = _parse_sections(
-                path.read_text(errors="replace"), allow_placeholders=True
-            )
-            if records_yes(sections, "DESIGN.md"):
-                return []
+    names = changed | ((point and changed_files(root, point)) or set())
+    try:
+        texts = list(changed_plans(root, point, names).values())
+    except ValueError:
+        return [EDIT_REFUSAL]
+    if "DESIGN.md" in asked_names(texts, design_question, "change") or any(
+        records_yes(_parse_sections(text, allow_placeholders=True)[0], "DESIGN.md")
+        for text in texts
+    ):
+        return []
     return [EDIT_REFUSAL]
