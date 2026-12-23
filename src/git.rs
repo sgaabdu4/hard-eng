@@ -1471,8 +1471,99 @@ fn changed_entries(
     parse_entries(words.collect::<Result<_, _>>()?)
 }
 
+/// The commits that `head` has and `base` lacks, each with its parents, oldest first.
+pub(crate) fn history(
+    root: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<(String, Vec<String>)>, GitError> {
+    let out = git(
+        root,
+        &[
+            "rev-list",
+            "--topo-order",
+            "--reverse",
+            "--parents",
+            "--end-of-options",
+            head,
+            &format!("^{base}"),
+            "--",
+        ],
+        None,
+    )?;
+    let commit = |line: &str| {
+        let mut ids = line.split(' ').map(str::to_owned);
+        ids.next().map(|id| (id, ids.collect()))
+    };
+    Ok(utf8(&out)?.lines().filter_map(commit).collect())
+}
+
+/// `path` starts at `root`.
+pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, GitError> {
+    git(
+        root,
+        &["cat-file", "blob", &format!("{rev}:./{path}")],
+        None,
+    )
+}
+
+/// The files under `root` whose bytes at `rev` hold one of the words, in the names that Git gives from `root`.
+pub(crate) fn files_holding<'a>(
+    root: &Path,
+    rev: &str,
+    words: impl Iterator<Item = &'a str>,
+) -> Result<Vec<String>, GitError> {
+    let mut args = vec![
+        "grep",
+        "-l",
+        "-z",
+        "-a",
+        "-F",
+        "--no-full-name",
+        "--no-color",
+    ];
+    for word in words {
+        args.extend(["-e", word]);
+    }
+    args.extend(["--end-of-options", rev, "--"]);
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    let from = format!("{rev}:");
+    split_nul(&succeeded(&args, output)?)?
+        .iter()
+        .map(|name| {
+            name.strip_prefix(&from).map(str::to_owned).ok_or_else(|| {
+                GitError("git grep printed a name that does not start with the commit".into())
+            })
+        })
+        .collect()
+}
+
+/// The name that `plain_path` wrote as `text`.
+pub(crate) fn name_of(text: &str) -> Option<String> {
+    let mut parts = text.split('%');
+    let mut bytes = parts.next()?.as_bytes().to_vec();
+    for part in parts {
+        bytes.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        bytes.extend_from_slice(part.get(2..)?.as_bytes());
+    }
+    String::from_utf8(bytes).ok()
+}
+
+#[test]
+fn a_plain_path_gives_its_file_name_back() {
+    for name in ["a/b.test.ts", " a% b /ü\t.ts", "[id]/100%25.ts"] {
+        assert_eq!(name_of(&plain_path(name.as_bytes())).as_deref(), Some(name));
+    }
+    for text in ["a%", "a%2", "a%ZZ", "a%FF"] {
+        assert_eq!(name_of(text), None, "{text}");
+    }
+}
+
 /// A byte outside the plain path set, a percent sign and a space at the edge of a part become `%XX`.
-fn plain_path(name: &[u8]) -> String {
+pub(crate) fn plain_path(name: &[u8]) -> String {
     let part = |part: &[u8]| -> String {
         let last = part.len().saturating_sub(1);
         part.iter()

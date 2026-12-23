@@ -1,0 +1,341 @@
+use crate::booking::{self, Booking};
+use crate::git;
+use crate::graph;
+use crate::jobs;
+use crate::prepared::Prepared;
+use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
+use crate::report::{self, CaseEnd};
+use crate::test_calls::{self, Calls};
+use crate::verify::is_test_file;
+use crate::work::{self, CheckError, Tool, has_modules_folder};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+/// For each test name, the files that hold a test of it.
+type Holders = BTreeMap<String, BTreeSet<String>>;
+
+struct Commit {
+    id: String,
+    parents: Vec<String>,
+    changes: BTreeSet<String>,
+    holders: Holders,
+}
+
+/// The commits from the base to the head, with the files that hold each named test.
+pub(crate) struct History {
+    base: String,
+    before: Holders,
+    commits: Vec<Commit>,
+}
+
+impl History {
+    pub(crate) fn read(
+        root: &Path,
+        base: &str,
+        head: &str,
+        names: &BTreeSet<&str>,
+    ) -> Result<History, CheckError> {
+        let under = match git::plain_path(git::prefix(root)?.trim_end_matches('/').as_bytes()) {
+            folder if folder.is_empty() => folder,
+            folder => format!("{folder}/"),
+        };
+        let before = holders_at(root, base, names)?;
+        let mut commits: Vec<Commit> = Vec::new();
+        for (id, parents) in git::history(root, base, head)? {
+            let (changes, holders) = match parents.first() {
+                None => (
+                    plain(git::files_at(root, &id, ".")?),
+                    holders_at(root, &id, names)?,
+                ),
+                Some(parent) => {
+                    let changes: BTreeSet<String> = git::paths_between(root, parent, &id)?
+                        .iter()
+                        .filter_map(|path| path.strip_prefix(&under).map(str::to_owned))
+                        .collect();
+                    let known = if parent == base {
+                        Some(&before)
+                    } else {
+                        let is_parent = |commit: &&Commit| commit.id == *parent;
+                        commits.iter().rev().find(is_parent).map(|c| &c.holders)
+                    };
+                    let holders = match known {
+                        Some(known) => holders_after(root, &id, names, known, &changes)?,
+                        None => holders_at(root, &id, names)?,
+                    };
+                    (changes, holders)
+                }
+            };
+            commits.push(Commit {
+                id,
+                parents,
+                changes,
+                holders,
+            });
+        }
+        Ok(History {
+            base: base.to_owned(),
+            before,
+            commits,
+        })
+    }
+
+    pub(crate) fn of(&self, name: &str) -> (BaseFacts, Vec<CommitFacts>) {
+        let held = |holders: &Holders| holders.get(name).cloned().unwrap_or_default();
+        let base = BaseFacts {
+            id: self.base.clone(),
+            holders: held(&self.before),
+        };
+        let commits = self.commits.iter().map(|commit| CommitFacts {
+            id: commit.id.clone(),
+            parents: commit.parents.clone(),
+            changes: commit.changes.clone(),
+            holders: held(&commit.holders),
+        });
+        (base, commits.collect())
+    }
+}
+
+pub(crate) fn plain(paths: Vec<String>) -> BTreeSet<String> {
+    paths
+        .iter()
+        .map(|path| git::plain_path(path.as_bytes()))
+        .collect()
+}
+
+fn holders_at(root: &Path, rev: &str, names: &BTreeSet<&str>) -> Result<Holders, CheckError> {
+    let mut holders = Holders::new();
+    if names.is_empty() {
+        return Ok(holders);
+    }
+    for file in git::files_holding(root, rev, names.iter().copied())? {
+        add_holder(root, rev, names, &file, &mut holders)?;
+    }
+    Ok(holders)
+}
+
+fn holders_after(
+    root: &Path,
+    rev: &str,
+    names: &BTreeSet<&str>,
+    before: &Holders,
+    changes: &BTreeSet<String>,
+) -> Result<Holders, CheckError> {
+    let mut holders = before.clone();
+    for files in holders.values_mut() {
+        files.retain(|file| !changes.contains(file));
+    }
+    let tests: Vec<String> = changes
+        .iter()
+        .filter(|path| is_test_file(path))
+        .filter_map(|path| git::name_of(path))
+        .collect();
+    if tests.is_empty() || names.is_empty() {
+        return Ok(holders);
+    }
+    let held: BTreeSet<String> = git::files_holding(root, rev, names.iter().copied())?
+        .into_iter()
+        .collect();
+    for file in tests.iter().filter(|file| held.contains(*file)) {
+        add_holder(root, rev, names, file, &mut holders)?;
+    }
+    Ok(holders)
+}
+
+fn add_holder(
+    root: &Path,
+    rev: &str,
+    names: &BTreeSet<&str>,
+    file: &str,
+    holders: &mut Holders,
+) -> Result<(), CheckError> {
+    if !is_test_file(file) || has_modules_folder(file) {
+        return Ok(());
+    }
+    let path = git::plain_path(file.as_bytes());
+    let source = String::from_utf8(git::blob_at(root, rev, file)?).map_err(|_| {
+        CheckError(format!(
+            "{path} at the commit {rev} is not UTF-8 text, so its tests are not known. Next step: write that commit again with the file as UTF-8."
+        ))
+    })?;
+    for name in names {
+        let calls = test_calls::named(file, &source, name).map_err(|_| CheckError(format!(
+            "{path} does not parse at the commit {rev}, so its tests are not known. Next step: write that commit again so that the file parses, or join it with the commit that repairs the file."
+        )))?;
+        if calls != Calls::None {
+            let files = holders.entry((*name).to_owned()).or_default();
+            files.insert(path.clone());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ask {
+    pub(crate) commit: String,
+    pub(crate) name: String,
+    pub(crate) replay_file: String,
+    pub(crate) head_file: String,
+}
+
+/// `cause` says why a run gave no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Answer {
+    pub(crate) state: State,
+    pub(crate) causes: Vec<String>,
+}
+
+type Seen = Result<Vec<(String, CaseEnd)>, Stop>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Stop {
+    NoReport,
+    NotRun(String),
+}
+
+/// Runs each named test on the old code and on the head, in the memory of one test booking.
+pub(crate) fn run(
+    root: &Path,
+    head: &str,
+    bun: &Tool,
+    asks: &[Ask],
+) -> Result<Vec<Answer>, CheckError> {
+    let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
+    booking::run(root, jobs::TEST, units.iter(), |lease| {
+        lease.partial();
+        let mut old: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for ask in asks {
+            let files = old.entry(&ask.commit).or_default();
+            files.insert(&ask.replay_file);
+        }
+        let mut replays = BTreeMap::new();
+        for (commit, files) in old {
+            let program = bun.fresh_path()?;
+            let start = |command| lease.output(command);
+            let seen = match Prepared::new(root, commit, &program, start) {
+                Ok(prepared) => run_files(prepared.root(), commit, bun, lease, &files)?,
+                Err(error) => files
+                    .iter()
+                    .map(|file| (*file, Err(Stop::NotRun(error.0.clone()))))
+                    .collect(),
+            };
+            replays.insert(commit, seen);
+        }
+        let now = run_files(root, head, bun, lease, &units)?;
+        Ok(asks
+            .iter()
+            .map(|ask| {
+                let old = replays
+                    .get(ask.commit.as_str())
+                    .and_then(|seen| seen.get(ask.replay_file.as_str()));
+                answer(&ask.name, old, now.get(ask.head_file.as_str()))
+            })
+            .collect())
+    })
+}
+
+fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
+    let mut causes = Vec::new();
+    let mut read = |seen: Option<&Seen>| match seen {
+        None => Run::NotRun,
+        Some(Err(Stop::NoReport)) => Run::DidNotStart,
+        Some(Err(Stop::NotRun(cause))) => {
+            causes.push(cause.clone());
+            Run::NotRun
+        }
+        Some(Ok(cases)) => run_of(name, cases).unwrap_or_else(|cause| {
+            causes.push(cause);
+            Run::NotRun
+        }),
+    };
+    let state = prove(Runs {
+        replay: read(replay),
+        head: read(head),
+    });
+    Answer { state, causes }
+}
+
+fn run_of(name: &str, cases: &[(String, CaseEnd)]) -> Result<Run, String> {
+    let ends: Vec<&CaseEnd> = cases
+        .iter()
+        .filter(|(case, _)| case == name)
+        .map(|(_, end)| end)
+        .collect();
+    let failed = |end: &CaseEnd| matches!(end, CaseEnd::Failed(_));
+    match ends.as_slice() {
+        [] if cases.iter().any(|(_, end)| failed(end)) => Ok(Run::DidNotStart),
+        [] => Ok(Run::NotListed),
+        [CaseEnd::Passed] => Ok(Run::Passed),
+        [CaseEnd::Skipped] => Ok(Run::Skipped),
+        [CaseEnd::Failed(kind)] => Ok(match kind.as_deref() {
+            Some("AssertionError") => Run::FailedByTest,
+            Some("TimeoutError") => Run::TimedOut,
+            _ => Run::DidNotStart,
+        }),
+        several => Err(format!(
+            "the test report names this test {} times, so its result is not known. Next step: give each test of the file a name of its own.",
+            several.len()
+        )),
+    }
+}
+
+fn run_files<'a>(
+    root: &Path,
+    commit: &str,
+    bun: &Tool,
+    lease: &Booking<'_>,
+    files: &BTreeSet<&'a str>,
+) -> Result<BTreeMap<&'a str, Seen>, CheckError> {
+    let loaded = match work::load(root, commit) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            let stop = |file: &&'a str| {
+                let cause = format!("the commit {commit} cannot be tested: {}", error.0);
+                (*file, Err(Stop::NotRun(cause)))
+            };
+            return Ok(files.iter().map(stop).collect());
+        }
+    };
+    let mut seen = BTreeMap::new();
+    for file in files {
+        let name = git::name_of(file).ok_or_else(|| {
+            CheckError(format!("{file} is not a file name that the program wrote"))
+        })?;
+        let own_settings = graph::owner(loaded.head_packages.iter(), &name)
+            .filter(|package| loaded.bunfigs.contains(&format!("{package}/bunfig.toml")));
+        let (folder, inner) = match own_settings {
+            Some(package) => (
+                loaded.root.join(package),
+                name.strip_prefix(&format!("{package}/")).unwrap_or(&name),
+            ),
+            None => (loaded.root.clone(), name.as_str()),
+        };
+        seen.insert(*file, run_file(&folder, inner, bun, lease)?);
+    }
+    Ok(seen)
+}
+
+fn run_file(
+    folder: &Path,
+    file: &str,
+    bun: &Tool,
+    lease: &Booking<'_>,
+) -> Result<Seen, CheckError> {
+    let out = work::TempFolder::create("hard-eng-replay")?;
+    let report = out.path().join("junit.xml");
+    let mut command = work::tool_command(&bun.fresh_path()?, folder);
+    command
+        .envs(work::TEST_ENV)
+        .args(["test", "--no-install", "--reporter=junit"])
+        .arg(format!("--reporter-outfile={}", git::path_text(&report)?))
+        .args(work::path_args(&[format!("./{file}")]));
+    lease.output(command).map_err(work::bun_error)?;
+    let text = match fs::read_to_string(&report) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Err(Stop::NoReport));
+        }
+        Err(error) => return Err(work::io(error)),
+    };
+    Ok(report::junit_cases(&text).map_err(|_| Stop::NoReport))
+}

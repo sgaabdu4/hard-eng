@@ -1,0 +1,191 @@
+use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
+use crate::regression::{self, Run, Side, State};
+use crate::test_calls::Calls;
+
+fn field(field: &Field) -> String {
+    match field.item {
+        None => field.name.to_owned(),
+        Some(item) => format!("{} item {}", field.name, item + 1),
+    }
+}
+
+pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
+    let place = match &fault.place {
+        Place::File => "the file".to_owned(),
+        Place::Row => "the row".to_owned(),
+        Place::Field(at) => field(at),
+        Place::Entry { object, index } => format!("key {} of the {object}", index + 1),
+    };
+    let what = match &fault.reason {
+        Reason::NotJson { line, column } => {
+            format!("is not JSON (line {line}, column {column}). Next step: fix the text there.")
+        }
+        Reason::NotObject => "is not a JSON object. Next step: write it as an object.".into(),
+        Reason::UnknownVersion => "is not 1. Next step: write \"schema_version\": 1.".into(),
+        Reason::UnknownField => {
+            "is not a key of the form. Next step: fix its spelling, or remove it.".into()
+        }
+        Reason::MissingField => "is missing. Next step: add it.".into(),
+        Reason::RepeatedField => "is there more than one time. Next step: keep one.".into(),
+        Reason::Empty => "is empty. Next step: fill it in.".into(),
+        Reason::StrayControl => {
+            "holds a control character. Next step: remove it; only a tab and a line end may stay."
+                .into()
+        }
+        Reason::NotText => "is not text. Next step: write it as a JSON string.".into(),
+        Reason::NotList => "is not a list. Next step: write it as a JSON list.".into(),
+        Reason::NotTextOrList => {
+            "is not text and not a list. Next step: list the other places of the same cause, or write the search that found none.".into()
+        }
+        Reason::UnsupportedKind => {
+            "is not a known kind. Next step: use test, journey, regression, rule or pin.".into()
+        }
+        Reason::SharedId { first_row } => format!(
+            "is also the ID of row {}. Next step: give each row an ID of its own.",
+            first_row + 1
+        ),
+        Reason::NotName => {
+            "is not in the form of an ID. Next step: use at most 128 letters, digits and . _ - / + @ # =, with a letter or a digit first.".into()
+        }
+        Reason::NotTestName => {
+            "is not in the form of a test name. Next step: give the test a name of at most 512 printable ASCII characters, with a letter or a digit in it and no space at an end.".into()
+        }
+        Reason::NotRuleId => {
+            "is not in the form of a rule ID. Next step: write the ID of a rule that the program holds.".into()
+        }
+        Reason::UnknownRule(rule) => format!(
+            "names the rule {rule}, which the program does not hold. Next step: name a rule that it holds, or prove the row with a test."
+        ),
+        Reason::NotPlainPath => {
+            "is not a plain path. Next step: write the path from the project root, with / between its parts, no . or .. part, and each special byte as %XX.".into()
+        }
+        Reason::NotInBase(path) => format!(
+            "names {path}, which the base does not hold, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."
+        ),
+        Reason::NotInHead(path) => format!(
+            "names {path}, which this tree does not hold. Next step: add the file, or name the right one."
+        ),
+        Reason::NotInEitherTree(path) => format!(
+            "names {path}, which neither the base nor this tree holds. Next step: name a file that the fix changes."
+        ),
+    };
+    format!("{place} {what}")
+}
+
+pub(crate) fn missing(missing: &Missing) -> String {
+    let tree = match missing.not_in {
+        NotIn::Head => "this tree does not hold it yet",
+        NotIn::EitherTree => "neither the base nor this tree holds it yet",
+    };
+    format!("{} names {}; {tree}", field(&missing.field), missing.path)
+}
+
+/// `None`: exactly one plain test has the name.
+pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
+    let what = match calls {
+        Calls::One => return None,
+        Calls::None => {
+            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text, with no name of a describe block)."
+        }
+        Calls::Failing => {
+            "marks this test with failing, so a pass of it means a fault. Next step: write it as a plain test."
+        }
+        Calls::Several => {
+            "holds this test name more than one time. Next step: give each test a name of its own."
+        }
+    };
+    Some(format!("{file} {what}"))
+}
+
+pub(crate) fn language_fault(file: &str) -> String {
+    format!(
+        "{file} is not a test file that this command can read. Next step: name a file that ends in .test or .spec and then .js, .jsx, .ts or .tsx."
+    )
+}
+
+pub(crate) fn regression_fault(fault: &regression::Fault) -> String {
+    use regression::Fault;
+    match fault {
+        Fault::FixNeverChanged(files) => format!(
+            "no commit since the base changes {}. Next step: list only the files that the fix changes in proof.fixes.",
+            files.join(", ")
+        ),
+        Fault::TestNotInHead => {
+            "the head does not hold the test. Next step: add the test, or name the right one.".into()
+        }
+        Fault::TestNotNew => {
+            "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code.".into()
+        }
+        Fault::NoFixAfterStart => {
+            "no commit after the one that adds the test changes a file of proof.fixes, so the test never ran on the old code. Next step: commit the test first and the fix after it.".into()
+        }
+        Fault::NotOneParent(commits) => format!(
+            "the history since the base is not one line: {}. Next step: rebase the branch onto the base, so that each commit has one parent.",
+            commits.join(", ")
+        ),
+        Fault::OtherParent(commits) => format!(
+            "the parent of {} is not the commit before it in the history since the base. Next step: rebase the branch onto the base, or give the commit where the branch starts as --base.",
+            commits.join(", ")
+        ),
+        Fault::SourceNotKnown(files) => format!(
+            "one commit moves the test out of more than one file ({}), so its first commit is not known. Next step: move the test in a commit of its own.",
+            files.join(", ")
+        ),
+        Fault::NoFixPath => {
+            "proof.fixes names no file. Next step: list the files that the fix changes.".into()
+        }
+        Fault::Refused(places) => format!(
+            "{} facts of the row are not in the form that the proof needs. Next step: report this as a fault of hard-eng.",
+            places.len()
+        ),
+    }
+}
+
+pub(crate) fn run_lines(state: &State, commit: &str) -> Vec<String> {
+    let sides = match state {
+        State::Proved => return Vec::new(),
+        State::Failed(wrong) => wrong.clone(),
+        State::Owed(sides) => sides.iter().map(|side| (*side, Run::NotRun)).collect(),
+    };
+    sides
+        .iter()
+        .map(|(side, run)| match side {
+            Side::Replay => format!("on the old code (commit {commit}) {}", replayed(*run)),
+            Side::Head => format!("on the head {}", now(*run)),
+        })
+        .collect()
+}
+
+fn replayed(run: Run) -> &'static str {
+    match run {
+        Run::Passed => {
+            "the test passes, so it does not catch the fault. Next step: change the test so that it fails there, in a commit before the fix."
+        }
+        Run::DidNotStart => {
+            "the test stops on an error before its own check fails, so the fault is not shown. Next step: make the test reach an expect that fails there."
+        }
+        Run::Skipped => "the test is skipped. Next step: let it run, in a commit before the fix.",
+        Run::NotListed => {
+            "the test report does not name the test. Next step: write its title as one plain text."
+        }
+        Run::TimedOut => {
+            "the test runs out of time, which does not show the fault. Next step: make the test fail by an expect."
+        }
+        Run::FailedByTest | Run::NotRun => "the test has no result.",
+    }
+}
+
+fn now(run: Run) -> &'static str {
+    match run {
+        Run::FailedByTest => "the test fails. Next step: finish the fix.",
+        Run::DidNotStart => {
+            "the test stops on an error before its check ends. Next step: run the file with bun test to see the error, then fix it."
+        }
+        Run::Skipped => "the test is skipped. Next step: let it run.",
+        Run::NotListed => {
+            "the test report does not name the test. Next step: write its title as one plain text."
+        }
+        Run::TimedOut => "the test runs out of time. Next step: make it end in its time limit.",
+        Run::Passed | Run::NotRun => "the test has no result.",
+    }
+}

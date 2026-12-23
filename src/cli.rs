@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | install [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | install [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -30,6 +30,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
+        ["plan", rest @ ..] => crate::plan_run::command(rest, pinned_bun),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
@@ -134,7 +135,7 @@ fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
     })
 }
 
-fn usage_of(command: &str) -> &'static str {
+pub(crate) fn usage_of(command: &str) -> &'static str {
     USAGE
         .split(" | ")
         .find(|form| form.split(' ').next() == Some(command))
@@ -262,6 +263,10 @@ fn installed() -> Result<Rc<Installed>, String> {
 
 fn owner_keys(project: &Path, base: &str) -> Result<check::Keys, String> {
     check::keys(project, base, &bun_tools(&installed()?).bun).map_err(|error| error.to_string())
+}
+
+fn pinned_bun() -> Result<work::Tool, String> {
+    Ok(bun_tools(&installed()?).bun)
 }
 
 fn prepare_job<T>(
