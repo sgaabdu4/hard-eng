@@ -8,7 +8,7 @@ from types import ModuleType
 import pytest
 from conftest import pytest_sessionfinish
 from test_browser import page
-from ui_capture import CLEAR_PATH, capture, shared_session
+from ui_capture import CLEAR_PATH, WIDTHS, capture, shared_session
 
 READ_STATE = (
     "JSON.stringify([document.cookie, localStorage.length, sessionStorage.length])"
@@ -137,3 +137,16 @@ def test_a_failed_clear_closes_the_shared_browser(
     capture(browser, tmp_path, site, "plain")
     monkeypatch.setattr(browser, "run_tool", run)
     assert not shared_open(browser, tmp_path)
+
+
+def test_a_page_that_breaks_after_its_load_still_gets_the_full_quiet_time(
+    browser: ModuleType, tmp_path: Path, site: str
+) -> None:
+    wide = "document.body.insertAdjacentHTML('beforeend', '<div style=\"width:3000px\">Wide</div>')"
+    page(
+        tmp_path,
+        "late.html",
+        f"<p>Late</p><script>setTimeout(() => {{ {wide} }}, 400)</script>",
+    )
+    found = capture(browser, tmp_path, site, "late")
+    assert all(found[width] for width in WIDTHS)
