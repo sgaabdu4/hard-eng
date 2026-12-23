@@ -18,6 +18,7 @@ from typing import IO
 from bun_reach import (
     bun_node,
     bun_tests_batch,
+    install_launcher,
     link_bun_outside_mise,
     without_store_bun,
 )
@@ -947,39 +948,6 @@ def mise_launcher(
                     install_launcher(installation, environment, timeout)
                 prune_launchers(launchers, version)
         yield installation / MISE_BINARY
-
-
-def install_launcher(
-    installation: Path, environment: dict[str, str], timeout: float
-) -> None:
-    staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=installation.parent))
-    try:
-        (staging / "package.json").write_text('{"private": true}\n')
-        package = f"{MISE_PACKAGE}@{installation.name}"
-        result = subprocess.run(
-            ["bun", "add", "--minimum-release-age=0", package],
-            cwd=staging,
-            env=environment,
-            text=True,
-            timeout=timeout,
-            capture_output=True,
-            check=False,
-        )
-        print(result.stderr, file=sys.stderr, end="")
-        result.check_returncode()
-        reported = subprocess.run(
-            [str(staging / MISE_BINARY), "--version"],
-            text=True,
-            timeout=timeout,
-            capture_output=True,
-            check=False,
-        ).stdout.split()
-        if reported[:1] != [installation.name]:
-            raise ValueError(f"mise {installation.name} failed its installation check")
-        staging.rename(installation)
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
 
 
 def prune_launchers(launchers: Path, current: str) -> None:
