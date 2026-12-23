@@ -61,6 +61,9 @@ pub enum Cause {
     OldLock {
         path: String,
     },
+    LinkedPackage {
+        path: String,
+    },
     UnsupportedPreload {
         file: String,
         place: String,
