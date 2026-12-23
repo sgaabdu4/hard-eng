@@ -929,13 +929,7 @@ def checked_review(
     cover: str | None = None,
     diff: tuple[list[str], list[str]] | None = None,
 ) -> str | dict[str, str] | None:
-    from challenge_tree import (
-        join_verdict,
-        review_at,
-        review_cover,
-        review_tree,
-        stored_review,
-    )
+    from challenge_tree import join_verdict, review_at, review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
     covers = cover or review_cover(root, revision, branch_start)
@@ -948,7 +942,9 @@ def checked_review(
     if small:
         return None
     path = store(root, revision)
-    record = review_at(root, path, covers) or stored_review(path)
+    record = review_at(root, path, covers)
+    if not record and (stored := path.with_suffix(".json")).is_file():
+        record = json.loads(stored.read_text())
     if not record:
         raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
