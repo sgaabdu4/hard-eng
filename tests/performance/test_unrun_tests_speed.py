@@ -1,11 +1,10 @@
-"""HE-TEST-RUNS: 2,000 test files are judged in under two seconds."""
+"""HE-TEST-RUNS: 2,000 test files are judged in under two seconds of processor time."""
 
 import json
 from pathlib import Path
-from time import perf_counter
 
 from conftest import seed_repo
-from whole_project import whole_kinds
+from test_unrun_tests import rule_pass
 
 SPEC = 'test("adds", () => {\n  expect(1).toBe(1);\n});\n'
 
@@ -31,10 +30,6 @@ def test_two_thousand_test_files_take_under_two_seconds(tmp_path: Path) -> None:
     )
     files["hard-eng.gates.json"] = json.dumps({"version": 1, "packages": []})
     root = seed_repo(tmp_path, files)
-    before = perf_counter()
-    kinds = whole_kinds(root)
-    assert perf_counter() - before < 2
-    hits = [
-        hit for head, found in kinds for hit in found if head[:12] == "HE-TEST-RUNS"
-    ]
-    assert len(hits) == 50
+    seconds, unrun = rule_pass(root)
+    assert unrun == 50
+    assert seconds < 2

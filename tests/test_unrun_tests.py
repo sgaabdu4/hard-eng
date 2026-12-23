@@ -1,12 +1,14 @@
 """HE-TEST-RUNS: the full check refuses a test file that no workflow and no gate runs."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import debt
 import pytest
 from comments import diff_lines
-from conftest import commit, seed_repo
+from conftest import SOURCE, commit, seed_repo
 from whole_project import whole_blocks, whole_kinds
 
 SPEC = 'test("adds", () => {\n  expect(1).toBe(1);\n});\n'
@@ -41,6 +43,23 @@ def gates(*commands: list[str], path: str = ".") -> str:
     ]
     package = {"name": "app", "path": path, "checks": checks}
     return json.dumps({"version": 1, "shared": [], "packages": [package]})
+
+
+RULE_PASS = """
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from whole_project import whole_kinds
+kinds = whole_kinds(Path(sys.argv[2]))
+hits = [hit for head, found in kinds for hit in found if head[:12] == "HE-TEST-RUNS"]
+print(json.dumps([sum(os.times()[:4]), len(hits)]))
+"""
+
+
+def rule_pass(root: Path) -> list[float]:
+    """The processor seconds of the full rule pass in its own process, with no coverage tracing, and the count of its unrun files."""
+    command = [sys.executable, "-c", RULE_PASS, str(SOURCE / ".hooks"), str(root)]
+    return json.loads(subprocess.check_output(command, text=True))
 
 
 def blocks(root: Path) -> list[tuple[str, list[str]]]:

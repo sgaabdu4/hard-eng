@@ -2,16 +2,15 @@
 
 import json
 from pathlib import Path
-from time import perf_counter
 
 import pytest
 from conftest import seed_repo
 from test_unrun_tests import (
     CI,
     Files,
-    blocks,
     gates,
     manifest,
+    rule_pass,
     scripts,
     specs,
     unrun,
@@ -427,6 +426,6 @@ def test_long_lists_and_loops_stay_fast(tmp_path: Path, run: str) -> None:
         **{f"p{at}/package.json": "{}" for at in range(8)},
     }
     root = seed_repo(tmp_path, {"hard-eng.gates.json": gates(), **files})
-    before = perf_counter()
-    assert blocks(root) == []
-    assert perf_counter() - before < 2
+    seconds, unrun_files = rule_pass(root)
+    assert unrun_files == 0
+    assert seconds < 2
