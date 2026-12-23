@@ -13,6 +13,7 @@ DELIVER_COMMANDS = frozenset(
         "bug-audit",
         "candidate",
         "challenge",
+        "decisions",
         "env-config",
         "local-stack",
         "ship",
@@ -114,6 +115,10 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "shard-times",
         help="Rewrite hard-eng.shard-times.json from the JUnit files or folders of CI runs",
     ).add_argument("runs", nargs="*", type=Path)
+    add_parser(
+        "decisions",
+        help="Print each Decision line of the plans that holds every given word",
+    ).add_argument("words", nargs="*")
     add_parser(
         "hot-paths",
         help="List known slow patterns in the named files, else the whole repository",
@@ -272,6 +277,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
         from hot_paths import scan_all
 
         return scan_all(root, paths=args.paths)
+    if args.command == "decisions":
+        from decision_lines import print_decisions
+
+        return print_decisions(root, args.words)
     if args.command == "ui-library":
         from ui_library import write_index
 
