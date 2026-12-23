@@ -1,4 +1,4 @@
-"""`--judge-model` names the model of the judge; without it the judge takes the default model of its program."""
+"""`--judge-agent` names the program that grades and `--judge-model` its model; without them the other program grades with its default model."""
 
 import json
 import sys
@@ -134,7 +134,12 @@ def test_a_usage_limit_record_blocks_the_default_judge_only(
 
     client = Client("claude-default-1", _ready, never_run, "none")
     options = Namespace(
-        client="codex", judge=True, judge_model=named, effort="high", timeout=60
+        client="codex",
+        judge=True,
+        judge_agent=None,
+        judge_model=named,
+        effort="high",
+        timeout=60,
     )
     grade, _ = agent_compare.cross_client_grader(
         options,
@@ -154,7 +159,9 @@ def test_a_usage_limit_record_blocks_the_default_judge_only(
             grade("prompt", "report")
 
 
-def _key(client: str, judge_model: str | None) -> dict[str, object]:
+def _key(
+    client: str, judge_model: str | None, judge_agent: str | None = None
+) -> dict[str, object]:
     options = Namespace(
         client=client,
         model="m",
@@ -164,6 +171,7 @@ def _key(client: str, judge_model: str | None) -> dict[str, object]:
         bare=False,
         feature_map=False,
         judge=True,
+        judge_agent=judge_agent,
         judge_model=judge_model,
     )
     return agent_results.run_key(options, "abc", False, ("1", "iso"))
@@ -206,7 +214,12 @@ def test_controls_are_kept_only_for_a_name_with_a_version(
         return None
 
     options = Namespace(
-        client="codex", judge=True, judge_model=model, effort="high", timeout=60
+        client="codex",
+        judge=True,
+        judge_agent=None,
+        judge_model=model,
+        effort="high",
+        timeout=60,
     )
     _, calibrated = agent_compare.cross_client_grader(
         options,
@@ -230,3 +243,112 @@ def test_the_claude_default_follows_the_settings(
     (local / "models.json").write_text(json.dumps({"hosts": profile}))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert CLIENTS["claude"].model == "claude-made-up-7"
+
+
+@pytest.mark.parametrize(
+    "compare", [[], ["--compare", "HEAD", "--prune", "1", "--repeat", "2"]]
+)
+@pytest.mark.parametrize("chosen", [None, "codex", "claude"])
+@pytest.mark.parametrize("client", ["codex", "claude"])
+def test_the_chosen_program_grades_each_arm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    client: str,
+    chosen: str | None,
+    compare: list[str],
+) -> None:
+    """A program with no quota takes no part when the other one runs the case and grades it."""
+    judge = chosen or agent_results.other_client(client)
+    project = _stand_ins(tmp_path, monkeypatch, [])
+    preflights: set[str] = set()
+    graded: set[tuple[str, str, str]] = set()
+    for name in ("codex", "claude"):
+        stand_in = agent_checks.CLIENTS[name]
+
+        def preflight(name: str = name) -> Ready:
+            preflights.add(name)
+            return _ready()
+
+        def run(
+            root: Path,
+            evidence: Path,
+            options: Namespace,
+            prompt: str,
+            access: Access,
+            name: str = name,
+            stand_in: Client = stand_in,
+        ) -> Agent:
+            if access == "grader":
+                graded.add((name, options.model, evidence.name))
+            return stand_in.run(root, evidence, options, prompt, access)
+
+        monkeypatch.setitem(
+            agent_checks.CLIENTS,
+            name,
+            stand_in._replace(preflight=preflight, run=run),
+        )
+    option = ["--judge-agent", chosen] if chosen else []
+    argv = ["agent_checks.py", "--client", client, "--case", "review-only", "--judge"]
+    monkeypatch.setattr(sys, "argv", [*argv, *option, *compare])
+    assert main() == 0
+    assert graded == {
+        (judge, f"{judge}-default-1", control)
+        for control in ("correct", "denial", "report")
+    }
+    assert preflights == {client, judge}
+    [results] = (project / "coverage/agent-checks").glob("*/results.json")
+    assert json.loads(results.read_text())["client"]["judge_client"] == judge
+    said = f"  agent and judge are both {client}" if judge == client else ""
+    rows = [
+        f"PASS     {arm}review-only #{n}  {said}"
+        for arm in (("baseline ", "candidate ") if compare else ("",))
+        for n in ((1, 2) if compare else (1,))
+    ]
+    assert capsys.readouterr().out.splitlines()[:-1] == rows
+
+
+def test_a_judge_program_without_judge_is_refused(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, "--judge-agent", "codex")
+    assert capsys.readouterr().err.endswith("error: --judge-agent requires --judge\n")
+
+
+def test_the_help_names_the_default_judge_program(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit):
+        _parse(monkeypatch, "--help")
+    shown = " ".join(capsys.readouterr().out.split())
+    assert "--judge grade diagnoses with a judge run" in shown
+    assert (
+        "--judge-agent {claude,codex} the program that grades; default: "
+        "the other program than --client"
+    ) in shown
+
+
+@pytest.mark.parametrize("now", [None, "codex", "claude"])
+@pytest.mark.parametrize("earlier", [None, "codex", "claude"])
+@pytest.mark.parametrize("earlier_client", ["codex", "claude"])
+def test_a_run_that_graded_itself_is_not_reused_across_programs(
+    tmp_path: Path, earlier_client: str, earlier: str | None, now: str | None
+) -> None:
+    folder = tmp_path / "earlier"
+    folder.mkdir()
+    document = {**_key(earlier_client, None, earlier), "runs": [ROW]}
+    (folder / "results.json").write_text(json.dumps(document))
+    options = Namespace(client="codex", repeat=1, fallback_model=None)
+    found = agent_compare.reused_runs(
+        tmp_path,
+        _key("codex", None, now),
+        ["review-only"],
+        options,
+        "at its usage limit",
+    )
+    if earlier_client == "codex":
+        reused = (earlier or "claude") == (now or "claude")
+    else:
+        reused = earlier in (None, "codex") and now in (None, "claude")
+    assert bool(found) is reused
