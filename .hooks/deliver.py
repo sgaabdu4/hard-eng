@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, spec-run, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 import sys
 import time
@@ -21,6 +21,7 @@ DELIVER_COMMANDS = frozenset(
         "hot-paths",
         "live-change",
         "real-service",
+        "spec-run",
         "reuse",
         "tool-pins",
         "shard-times",
@@ -73,6 +74,19 @@ def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
     joining.add_argument(
         "members", nargs="+", help="Branch or commit names, in landing order"
     )
+
+
+def add_spec_run_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] in (["spec-run"], ["-h"], ["--help"]):
+        running = add_parser(
+            "spec-run",
+            help="Run browser specs that no gate runs; a run that exits 0 is recorded for the head",
+        )
+        running.add_argument(
+            "words",
+            nargs=REMAINDER,
+            help="The spec files; after --, the command that runs them, when it is not the runner of their package",
+        )
 
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
@@ -200,6 +214,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         service.add_argument(
             "words", nargs=REMAINDER, help="After --: the command to run"
         )
+    add_spec_run_command(add_parser)
     if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
         reusing = add_parser(
             "reuse",
@@ -281,6 +296,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from real_service import command
 
         return command(args)
+    if args.command == "spec-run":
+        from unrun_tests import spec_run_command
+
+        return spec_run_command(args.words)
     if args.command == "local-stack":
         from local_stack_setup import local_stack_command
 

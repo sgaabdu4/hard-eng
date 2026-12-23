@@ -864,16 +864,20 @@ def judged_stage(
 def deferred_stage(
     root: Path, base: str | None, stage: str | None, quick: bool, verify: bool
 ) -> tuple[str | None, list[str]]:
-    """#1028: the stage that the plans reach; a plan refusal waits until the gates have run, so their faults show in the same run, and the run still fails. Only a full check asked for Complete reads the real-service run records."""
+    """#1028: the stage that the plans reach; a plan refusal waits until the gates have run, so their faults show in the same run, and the run still fails. A full check reads the spec run records, and one asked for Complete the real-service run records."""
     if not verify:
         return stage, []
     from plans import ScopeError
 
     records: list[str] = []
-    if stage == "Complete" and not quick:
-        from real_service import record_problems
+    if not quick:
+        from unrun_tests import spec_run_problems
 
-        records = record_problems(root, base)
+        records = spec_run_problems(root, base)
+        if stage == "Complete":
+            from real_service import record_problems
+
+            records += record_problems(root, base)
     try:
         return judged_stage(root, base, stage, quick=quick), records
     except ScopeError:
