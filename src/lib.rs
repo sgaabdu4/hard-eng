@@ -30,6 +30,7 @@ pub mod limits;
 pub mod merge;
 pub mod origin;
 pub mod owed;
+pub mod packages;
 mod plain;
 pub mod plan_run;
 mod plan_text;

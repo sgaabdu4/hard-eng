@@ -1,0 +1,143 @@
+{
+ "results": [
+  {
+   "source": {
+    "path": "bun.lock",
+    "type": "lockfile"
+   },
+   "packages": [
+    {
+     "package": {
+      "name": "@rec/own",
+      "version": "workspace:packages/own",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/%40rec/own@workspace:packages%2Fown"
+     }
+    },
+    {
+     "package": {
+      "name": "flatmap-stream",
+      "version": "0.1.1",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/flatmap-stream@0.1.1"
+     },
+     "groups": [
+      {
+       "ids": [
+        "MAL-2025-20690"
+       ],
+       "aliases": [
+        "MAL-2025-20690"
+       ],
+       "max_severity": ""
+      },
+      {
+       "ids": [
+        "GHSA-9x64-5r7x-2q53"
+       ],
+       "aliases": [
+        "GHSA-9x64-5r7x-2q53"
+       ],
+       "max_severity": "9.8"
+      },
+      {
+       "ids": [
+        "GHSA-mh6f-8j2x-4483"
+       ],
+       "aliases": [
+        "GHSA-mh6f-8j2x-4483"
+       ],
+       "max_severity": "9.8"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "database_specific": {},
+       "id": "MAL-2025-20690",
+       "schema_version": "1.7.3",
+       "summary": "Malicious code in flatmap-stream (npm)"
+      },
+      {
+       "database_specific": {
+        "severity": "CRITICAL"
+       },
+       "id": "GHSA-9x64-5r7x-2q53",
+       "schema_version": "1.9.0",
+       "summary": "Malicious Package in flatmap-stream"
+      },
+      {
+       "database_specific": {
+        "severity": "CRITICAL"
+       },
+       "id": "GHSA-mh6f-8j2x-4483",
+       "schema_version": "1.9.0",
+       "summary": "Critical severity vulnerability that affects event-stream and flatmap-stream"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "minimist",
+      "version": "1.2.0",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/minimist@1.2.0"
+     },
+     "groups": [
+      {
+       "ids": [
+        "GHSA-vh95-rmgr-6w4m"
+       ],
+       "aliases": [
+        "CVE-2020-7598",
+        "GHSA-vh95-rmgr-6w4m"
+       ],
+       "max_severity": "5.6"
+      },
+      {
+       "ids": [
+        "GHSA-xvch-5gv4-984h"
+       ],
+       "aliases": [
+        "CVE-2021-44906",
+        "GHSA-xvch-5gv4-984h"
+       ],
+       "max_severity": "9.8"
+      }
+     ],
+     "vulnerabilities": [
+      {
+       "database_specific": {
+        "severity": "MODERATE"
+       },
+       "id": "GHSA-vh95-rmgr-6w4m",
+       "schema_version": "1.9.0",
+       "summary": "Prototype Pollution in minimist"
+      },
+      {
+       "database_specific": {
+        "severity": "CRITICAL"
+       },
+       "id": "GHSA-xvch-5gv4-984h",
+       "schema_version": "1.9.0",
+       "summary": "Prototype Pollution in minimist"
+      }
+     ]
+    },
+    {
+     "package": {
+      "name": "wrappy",
+      "version": "1.0.1",
+      "ecosystem": "npm",
+      "purl": "pkg:npm/wrappy@1.0.1"
+     }
+    }
+   ]
+  }
+ ],
+ "experimental_config": {
+  "licenses": {
+   "summary": false,
+   "allowlist": null
+  }
+ }
+}
