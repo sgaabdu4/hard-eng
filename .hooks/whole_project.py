@@ -654,15 +654,19 @@ def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
     return hits
 
 
-def workflow_kinds(
-    root: Path, texts: dict[str, str], skipped: set[str]
-) -> list[tuple[str, list[str]]]:
-    """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
-    workflows = {
+def workflow_texts(texts: dict[str, str]) -> dict[str, str]:
+    return {
         name: text
         for name, text in texts.items()
         if name.startswith(".github/workflows/") and is_workflow(name)
     }
+
+
+def pipeline_kinds(
+    texts: dict[str, str], skipped: set[str]
+) -> list[tuple[str, list[str]]]:
+    """The findings that one pipeline file's text decides."""
+    workflows = workflow_texts(texts)
     kinds: list[tuple[str, list[str]]] = []
     if mise_hits := workflow_mise_token_hits(workflows, skipped):
         from ci_cache import MISE_TOKEN_HEADER
@@ -681,6 +685,15 @@ def workflow_kinds(
         from reuse_rules import REUSE_HEADER
 
         kinds.append((REUSE_HEADER, reuse_hits))
+    return kinds
+
+
+def workflow_kinds(
+    root: Path, texts: dict[str, str], skipped: set[str]
+) -> list[tuple[str, list[str]]]:
+    """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
+    workflows = workflow_texts(texts)
+    kinds = pipeline_kinds(texts, skipped)
     kinds += e2e_project_kinds(root, texts)
     ci = {
         name: text.lower()
@@ -772,6 +785,29 @@ def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
     )
 
 
+def ai_retry_kinds(
+    texts: dict[str, str], sources: list[str]
+) -> list[tuple[str, list[str]]]:
+    candidates = [
+        name
+        for name in sources
+        if not name.startswith(UNOWNED)
+        and not is_test_path(PurePosixPath(name))
+        and (
+            name.endswith(".py")
+            or PurePosixPath(name).suffix
+            in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+        )
+        and ("openai" in texts[name] or "anthropic" in texts[name])
+    ]
+    if not candidates:
+        return []
+    from ai_retries import AI_RETRY_HEADER, ai_retry_hits
+
+    hits = ai_retry_hits(texts, candidates)
+    return [(AI_RETRY_HEADER, hits)] if hits else []
+
+
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,
@@ -845,23 +881,7 @@ def whole_kinds(
         ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
-    ai_candidates = [
-        name
-        for name in sources
-        if not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
-        and (
-            name.endswith(".py")
-            or PurePosixPath(name).suffix
-            in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
-        )
-        and ("openai" in texts[name] or "anthropic" in texts[name])
-    ]
-    if ai_candidates:
-        from ai_retries import AI_RETRY_HEADER, ai_retry_hits
-
-        if retry_hits := ai_retry_hits(texts, ai_candidates):
-            kinds.append((AI_RETRY_HEADER, retry_hits))
+    kinds += ai_retry_kinds(texts, sources)
     from source_scan import reply_candidates
 
     scanned = (
