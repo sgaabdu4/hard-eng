@@ -33,6 +33,10 @@ LOST_PAGES = {
         f"{OPEN} {WIDE} {{ {SHUT} }}",
     ),
     "fades-out-at-the-later-width": (BOX, f"{OPEN} {WIDE} {{ {FADE} }}"),
+    "opened-below-the-first-screen": (
+        f"<div style='height:2000px'></div>{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
     "no-line-of-its-own": (
         "<div id=box role=dialog hidden><button>Close</button></div><p>Close</p>",
         f"{OPEN} {WIDE} {{ {SHUT} }}",
@@ -125,7 +129,11 @@ FINE = {
         f"{OPEN} document.onclick = (at) => {{ box.hidden = at.target !== show }};",
     ),
     "hidden-from-readers-at-the-first-width": (
-        BOX.replace("role=dialog", "role=dialog aria-hidden=true"),
+        f"<div aria-hidden=true>{BOX}</div>",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "inert-at-the-first-width": (
+        f"<div inert>{BOX}</div>",
         f"{OPEN} {WIDE} {{ {SHUT} }}",
     ),
 }
