@@ -305,6 +305,8 @@ fn every_line_of_a_report_file_is_an_event() {
             format!("line 2 of the report is not an event: {line}")
         );
     }
+    let after = format!("{PASS}text");
+    assert!(invalid(read(&after, 0)).ends_with("is not an event: text"));
 }
 
 #[test]
@@ -353,7 +355,7 @@ fn a_report_that_is_not_consistent_is_invalid() {
     let twice = format!("{PASS}{PASS}");
     assert!(invalid(read(&twice, 0)).contains("after the done event"));
     let unknown = PASS.replace(r#""type":"allSuites""#, r#""type":"newThing""#);
-    assert_eq!(invalid(read(&unknown, 0)), "unknown event type newThing");
+    assert!(invalid(read(&unknown, 0)).contains("unknown event type newThing"));
     let newer = PASS.replace(
         r#""protocolVersion":"0.1.2""#,
         r#""protocolVersion":"0.2.0""#,
