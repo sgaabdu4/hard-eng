@@ -55,6 +55,9 @@ fn sides(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
         }
         for dir in ["vendor/v", "packages/shared/vendor/v"] {
             write(side, &format!("{dir}/package.json"), r#"{"name":"v"}"#)?;
+            for end in ["tgz", "tar.gz"] {
+                write(side, &format!("{dir}.{end}"), "")?;
+            }
         }
         std::os::unix::fs::symlink("../there", side.join("leaves"))?;
     }
@@ -129,7 +132,7 @@ fn judge(table: &str, rows: &[Row]) -> Fine {
     Ok(())
 }
 
-const ROOT_VALUES: [(&str, &str, Reach); 51] = [
+const ROOT_VALUES: [(&str, &str, Reach); 55] = [
     (NAME, "workspace:*", Shared),
     (NAME, " workspace:^", Shared),
     (NAME, "*", Shared),
@@ -158,6 +161,14 @@ const ROOT_VALUES: [(&str, &str, Reach); 51] = [
     ("left", "workspace:vendor/v", Every),
     ("plain", "file:./vendor/v", Every),
     ("left", "./archive.tgz", Every),
+    ("left", "archive.tgz", Every),
+    ("left", "packages/shared/vendor/v.tgz", Shared),
+    ("left", "packages/shared/vendor/v.tar.gz", Shared),
+    (
+        "left",
+        "http://example.invalid/packages/shared/vendor/v.tgz",
+        Nothing,
+    ),
     ("left", "file:./gone", Every),
     ("left", "file:./leaves", Nothing),
     ("left", "workspace:*", Every),
@@ -321,6 +332,8 @@ fn a_dependency_of_an_installed_package_links_each_package() -> Fine {
         ("file:packages/shared", Shared),
         ("file:packages/shared/vendor/v", Shared),
         ("file:packages/shared/gone.tgz", Every),
+        ("packages/shared/vendor/v.tgz", Shared),
+        ("vendor/v.tar.gz", Every),
         ("link:packages/shared", Shared),
         ("link:packages/shared/vendor/v", Every),
         ("file:packages", Every),
@@ -663,8 +676,35 @@ fn a_package_folder_that_is_a_link_is_refused_by_name() -> Fine {
         let expected = Cause::LinkedPackage {
             path: folder.to_owned(),
         };
-        assert_eq!(found.causes(), [expected], "{name}");
+        assert_eq!(found.causes(), std::slice::from_ref(&expected), "{name}");
+        let uses = json!({"dependencies": {"z": "workspace:*"}});
+        let mut lock: Value = serde_json::from_str(&lock_with(&dirs, &json!({})))?;
+        lock["workspaces"][APP] = manifest("app", &uses);
+        write(&head, "bun.lock", &lock.to_string())?;
+        let own = manifest("app", &uses).to_string();
+        for side in [&base, &head] {
+            write(side, "packages/app/package.json", &own)?;
+        }
+        let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        assert!(found.causes().contains(&expected), "{name}: {found:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn an_old_lock_is_refused_beside_a_dependency_that_names_no_package() -> Fine {
+    let (base, head) = sides("reached-old-unmapped")?;
+    let more = json!({"dependencies": {"left": "1.0.0", "v": "file:./v"}});
+    for side in [&base, &head] {
+        let root = json!({"name": "r", "workspaces": ["packages/*"]});
+        write(side, "package.json", &root.to_string())?;
+        let own = manifest("app", &more).to_string();
+        write(side, "packages/app/package.json", &own)?;
+    }
+    write(&head, "bun.lock", &lock_of(&json!({})))?;
+    let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+    let expected = old("packages/app/package.json");
+    assert!(found.causes().contains(&expected), "{found:?}");
     Ok(())
 }
 
