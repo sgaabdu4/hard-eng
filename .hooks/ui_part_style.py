@@ -40,7 +40,7 @@ ATTRIBUTE = re.compile(
 CLASS_NAME = re.compile(r"\.((?:\\.|[\w-])+)")
 ROOT = re.compile(r"(?:html|body|:root)(?![\w-])")
 THEME_WORD = re.compile(
-    r"(?<![a-z])(?:dark|light|contrast|dir|rtl|ltr|lang|locale)(?![a-z])", re.IGNORECASE
+    r"dark|light|contrast|(?<![a-z])(?:dir|rtl|ltr|lang|locale)(?![a-z])", re.IGNORECASE
 )
 ROOT_TAG = re.compile(r"<(?:html|body)\b")
 ROOT_SCRIPT = re.compile(r"\b(?:documentElement|document\.body)\b([^;\n]*)")
