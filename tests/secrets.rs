@@ -1,25 +1,31 @@
 mod scratch;
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
 use hard_eng::secrets::{File, read, scan};
 use scratch::scratch;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{Cursor, Write};
+use std::path::PathBuf;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
-const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.json");
+const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
 );
-const APP_BYTES: u64 = 93;
-const KEY_BYTES: u64 = 334;
+const APP_COPY: u64 = 135;
+const KEY_COPY: u64 = 137;
+const PAT: &str = "betterleaks.github-pat";
+const KEY: &str = "betterleaks.private-key";
 
 fn planted() -> String {
-    ["AK", "IA", "Q7ZT3MNV5XWJ2KPR"].concat()
+    ["gh", "p_", "x7Kq2mVb9TzR4wLc8NpJ3fHs6DgY1aQe5XuM"].concat()
 }
 
 fn changed(path: &str, size: u64, lines: &[u32]) -> File {
@@ -32,8 +38,8 @@ fn changed(path: &str, size: u64, lines: &[u32]) -> File {
 
 fn files(app: &[u32], key: &[u32]) -> Vec<File> {
     vec![
-        changed("src/app.ts", APP_BYTES, app),
-        changed("src/key.pem", KEY_BYTES, key),
+        changed("src/app.ts", APP_COPY, app),
+        changed("src/key.pem", KEY_COPY, key),
     ]
 }
 
@@ -58,24 +64,52 @@ fn report(change: impl FnOnce(&mut Value)) -> Result<String, Box<dyn Error>> {
     Ok(report.to_string())
 }
 
+fn audit(report: &mut Value) -> &mut Value {
+    &mut report["runs"][0]["properties"]["repository_audit"]
+}
+
+fn uri(result: &Value) -> String {
+    result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn keep(report: &mut Value, wanted: impl Fn(&str) -> bool) {
+    let mut counts = [0, 0];
+    if let Some(results) = report["runs"][0]["results"].as_array_mut() {
+        results.retain(|result| wanted(&uri(result)));
+        for result in results.iter() {
+            counts[usize::from(uri(result).starts_with("./p/"))] += 1;
+        }
+    }
+    for (place, count) in counts.into_iter().enumerate() {
+        audit(report)["repositories"][place]["stats"]["findings"] = json!(count);
+    }
+}
+
+fn clean() -> Result<String, Box<dyn Error>> {
+    report(|report| keep(report, |_| false))
+}
+
 #[test]
 fn a_secret_on_a_changed_line_is_named_by_file_line_and_rule() {
     assert_eq!(
-        read(FOUND, Some(10), &files(&[3], &[])),
-        found(vec![at("src/app.ts", Some(3), "aws-access-token")])
+        read(FOUND, Some(200), &files(&[3], &[])),
+        found(vec![at("src/app.ts", Some(3), PAT)])
     );
 }
 
 #[test]
 fn secrets_on_unchanged_lines_are_not_findings_of_this_change() {
-    assert_eq!(read(FOUND, Some(10), &files(&[2], &[])), Outcome::Pass);
+    assert_eq!(read(FOUND, Some(200), &files(&[2], &[1])), Outcome::Pass);
 }
 
 #[test]
 fn a_secret_of_several_lines_counts_when_one_of_them_changed() {
     assert_eq!(
-        read(FOUND, Some(10), &files(&[], &[4, 5])),
-        found(vec![at("src/key.pem", Some(4), "private-key")])
+        read(FOUND, Some(200), &files(&[], &[3, 4])),
+        found(vec![at("src/key.pem", Some(3), KEY)])
     );
 }
 
@@ -86,40 +120,47 @@ fn a_file_with_no_line_information_keeps_every_finding() {
         file.added = None;
     }
     assert_eq!(
-        read(FOUND, Some(10), &whole),
+        read(FOUND, Some(200), &whole),
         found(vec![
-            at("src/app.ts", None, "aws-access-token"),
-            at("src/key.pem", None, "private-key"),
+            at("src/app.ts", None, PAT),
+            at("src/key.pem", None, KEY),
         ])
     );
 }
 
 #[test]
-fn a_finding_inside_an_archive_is_named_by_the_archive() -> Result<(), Box<dyn Error>> {
-    let inside = report(|report| {
-        report["findings"][0]["location"]["path"] = json!("./src/app.ts!inner/a.env");
-    })?;
-    let mut whole = files(&[], &[]);
-    for file in &mut whole {
-        file.added = None;
+fn a_finding_of_only_one_of_the_two_copies_counts() -> Result<(), Box<dyn Error>> {
+    for copy in ["./n/", "./p/"] {
+        let one = report(|report| keep(report, |uri| uri.starts_with(copy)))?;
+        assert_eq!(
+            read(&one, Some(200), &files(&[3], &[4])),
+            found(vec![
+                at("src/app.ts", Some(3), PAT),
+                at("src/key.pem", Some(4), KEY),
+            ]),
+            "{copy}"
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn a_finding_with_no_line_counts_for_the_file() -> Result<(), Box<dyn Error>> {
+    let unknown = report(|report| {
+        keep(report, |uri| uri == "./n/1");
+        let region = &mut report["runs"][0]["results"][0]["locations"][0]["physicalLocation"];
+        region["region"] = json!({ "startLine": 0, "endLine": 0 });
+    })?;
     assert_eq!(
-        read(&inside, Some(10), &whole),
-        found(vec![
-            at("src/app.ts", None, "aws-access-token"),
-            at("src/key.pem", None, "private-key"),
-        ])
+        read(&unknown, Some(200), &files(&[1], &[1])),
+        found(vec![at("src/key.pem", None, KEY)])
     );
     Ok(())
 }
 
 #[test]
 fn a_report_with_no_finding_and_every_byte_read_passes() -> Result<(), Box<dyn Error>> {
-    let clean = report(|report| {
-        report["findings"] = json!([]);
-        report["scan"]["num_findings"] = json!(0);
-    })?;
-    assert_eq!(read(&clean, Some(0), &files(&[1], &[1])), Outcome::Pass);
+    assert_eq!(read(&clean()?, Some(0), &files(&[1], &[1])), Outcome::Pass);
     Ok(())
 }
 
@@ -134,30 +175,65 @@ fn not_proved(text: &str, exit: Option<i32>, files: &[File], needle: &str) {
 #[test]
 fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Error>> {
     let all = files(&[2], &[]);
-    let clean = report(|report| {
-        report["findings"] = json!([]);
-        report["scan"]["num_findings"] = json!(0);
-    })?;
+    let clean = clean()?;
     not_proved(&clean, Some(1), &all, "exit code 1");
+    not_proved(&clean, Some(205), &all, "exit code 205");
     not_proved(&clean, None, &all, "no exit code");
-    not_proved(&clean, Some(10), &all, "disagree");
+    not_proved(&clean, Some(200), &all, "disagree");
     not_proved(FOUND, Some(0), &all, "disagree");
-    not_proved("", Some(0), &all, "expected JSON");
-    not_proved(&clean.replace('}', ""), Some(0), &all, "expected JSON");
-    let other = report(|report| report["schema_version"] = json!("2"))?;
-    not_proved(&other, Some(10), &all, "schema");
-    let stopped = report(|report| report["scan"]["state"] = json!("partial"))?;
-    not_proved(&stopped, Some(10), &all, "did not complete");
-    let miscounted = report(|report| report["scan"]["num_findings"] = json!(4))?;
-    not_proved(&miscounted, Some(10), &all, "count");
-    let short = report(|report| report["scan"]["bytes_scanned"] = json!(APP_BYTES))?;
-    not_proved(&short, Some(10), &all, "93 of 427 bytes");
-    not_proved(
-        FOUND,
-        Some(10),
-        &[changed("src/app.ts", 427, &[1])],
-        "not given",
-    );
+    not_proved("", Some(0), &all, "expected SARIF");
+    not_proved(&clean.replace('}', ""), Some(0), &all, "expected SARIF");
+    type Change = fn(&mut Value);
+    let changes: [(Change, &str); 11] = [
+        (|report| report["version"] = json!("2.0.0"), "version"),
+        (|report| report["runs"] = json!([]), "one run"),
+        (
+            |report| audit(report)["schema"] = json!("kingfisher.repository-audit.v2"),
+            "audit",
+        ),
+        (
+            |report| audit(report)["summary"]["scan_partial"] = json!(1),
+            "did not complete",
+        ),
+        (
+            |report| audit(report)["summary"]["scan_failed"] = json!(1),
+            "did not complete",
+        ),
+        (
+            |report| audit(report)["summary"]["pending"] = json!(1),
+            "did not complete",
+        ),
+        (
+            |report| audit(report)["repositories"][1]["scan"]["status"] = json!("failed"),
+            "did not complete",
+        ),
+        (
+            |report| audit(report)["repositories"][0]["stats"]["findings"] = json!(4),
+            "count",
+        ),
+        (
+            |report| audit(report)["repositories"][0]["stats"]["blobs_scanned"] = json!(1),
+            "272 of 272 bytes in 1 of 2 files",
+        ),
+        (
+            |report| audit(report)["repositories"][0]["stats"]["bytes_scanned"] = json!(135),
+            "135 of 272 bytes in 2 of 2 files",
+        ),
+        (
+            |report| audit(report)["repositories"][0]["repository"] = json!("/tmp/scan/x"),
+            "did not read its copies",
+        ),
+    ];
+    for (change, needle) in changes {
+        not_proved(&report(change)?, Some(200), &all, needle);
+    }
+    for unknown in ["./n/2", "./p/src/other.ts", "./x"] {
+        let other = report(|report| {
+            report["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
+                ["uri"] = json!(unknown);
+        })?;
+        not_proved(&other, Some(200), &all, "not given");
+    }
     Ok(())
 }
 
@@ -165,50 +241,26 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
 fn the_secret_is_in_no_outcome() -> Result<(), Box<dyn Error>> {
     let secret = planted();
     let leaky = report(|report| {
-        for finding in report["findings"].as_array_mut().into_iter().flatten() {
-            finding["match"]["value"] = json!(secret);
-            finding["match"]["full"] = json!(format!("key = {secret}"));
-            finding["description"] = json!(secret);
+        for result in report["runs"][0]["results"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            result["locations"][0]["physicalLocation"]["region"]["snippet"]["text"] = json!(secret);
+            result["message"]["text"] = json!(secret);
+            result["properties"]["validate_command"] = json!(secret);
         }
     })?;
-    let outcome = read(&leaky, Some(10), &files(&[1, 3], &[1]));
+    let outcome = read(&leaky, Some(200), &files(&[1, 3], &[2]));
     assert!(matches!(outcome, Outcome::Findings { count: 3, .. }));
     assert!(!format!("{outcome:?}").contains(&secret));
 
-    let wrong_type = report(|report| report["scan"]["bytes_scanned"] = json!(secret))?;
-    let outcome = read(&wrong_type, Some(10), &files(&[3], &[]));
+    let wrong_type = report(|report| {
+        audit(report)["repositories"][0]["stats"]["bytes_scanned"] = json!(secret);
+    })?;
+    let outcome = read(&wrong_type, Some(200), &files(&[3], &[]));
     assert!(matches!(outcome, Outcome::Invalid(_)));
     assert!(!format!("{outcome:?}").contains(&secret));
-    Ok(())
-}
-
-#[test]
-fn a_path_that_the_scanner_redacted_is_still_reported() -> Result<(), Box<dyn Error>> {
-    let one = [changed("src/password.ts", APP_BYTES + KEY_BYTES, &[3])];
-    let only = report(|report| {
-        for finding in report["findings"].as_array_mut().into_iter().flatten() {
-            finding["location"]["path"] = json!("./src/REDACTED.ts");
-        }
-    })?;
-    assert_eq!(
-        read(&only, Some(10), &one),
-        found(vec![
-            at("src/password.ts", Some(3), "aws-access-token"),
-            at("src/password.ts", Some(3), "private-key"),
-        ])
-    );
-    let two = [
-        changed("src/password.ts", APP_BYTES, &[3]),
-        changed("src/passwd.ts", KEY_BYTES, &[]),
-    ];
-    assert_eq!(
-        read(&only, Some(10), &two),
-        found(vec![
-            at("src/REDACTED.ts", Some(1), "aws-access-token"),
-            at("src/REDACTED.ts", Some(1), "private-key"),
-            at("src/REDACTED.ts", Some(3), "aws-access-token"),
-        ])
-    );
     Ok(())
 }
 
@@ -216,44 +268,65 @@ struct Project {
     root: PathBuf,
 }
 
+/// A report that the stand-in gives back for the copies that it was handed.
+fn answer(findings: &[(&str, u32)], copies: &[u64]) -> String {
+    let results: Vec<Value> = findings
+        .iter()
+        .map(|(uri, line)| {
+            json!({ "ruleId": PAT, "locations": [{ "physicalLocation": {
+                "artifactLocation": { "uri": uri },
+                "region": { "startLine": line, "endLine": line },
+            } }] })
+        })
+        .collect();
+    let repository = |name: &str, blobs: usize, bytes: u64, findings: usize| {
+        json!({
+            "repository": format!("/somewhere/{name}"),
+            "scan": { "status": "completed" },
+            "stats": { "findings": findings, "blobs_scanned": blobs, "bytes_scanned": bytes },
+        })
+    };
+    json!({ "version": "2.1.0", "runs": [{
+        "results": results,
+        "properties": { "repository_audit": {
+            "schema": "kingfisher.repository-audit.v1",
+            "summary": { "discovered": 1, "scan_succeeded": 1, "scan_partial": 0,
+                "scan_failed": 0, "pending": 0 },
+            "repositories": [repository("n", copies.len(), copies.iter().sum(), findings.len())],
+        } },
+    }] })
+    .to_string()
+}
+
+// The copy is a line end, the content and, for an odd length, one more line end.
+fn copy_size(content: &[u8]) -> u64 {
+    let size = content.len() as u64 + 1;
+    size + u64::from(size.is_multiple_of(2))
+}
+
 impl Project {
     fn new(name: &str) -> Result<Project, Box<dyn Error>> {
         let root = scratch(name)?;
         fs::create_dir_all(root.join("src"))?;
         fs::create_dir_all(root.join(".fake"))?;
-        let secret = planted();
-        fs::write(
-            root.join("src/app.ts"),
-            format!("const old = \"{secret}\";\nexport const one = 1;\nconst id = \"{secret}\";\n"),
-        )?;
-        let project = Project { root };
-        project.answer(
-            "config.toml",
-            "title = \"stand-in\"\nprefilter = '''\nmatchesAny(attributes[\"path\"], [`bun\\.lock$`])\n'''\nfilter = 'false'\n",
-        )?;
-        project.answer("report.exit", "10")?;
-        project.answer(
-            "report.json",
-            &report(|report| {
-                let findings = report["findings"].as_array_mut();
-                findings.into_iter().for_each(|list| list.truncate(2));
-                report["scan"]["num_findings"] = json!(2);
-                report["scan"]["bytes_scanned"] = json!(APP_BYTES);
-            })?,
-        )?;
-        Ok(project)
+        std::os::unix::fs::symlink(STAND_IN, root.join(".fake/scanner"))?;
+        Ok(Project { root })
+    }
+
+    fn write(&self, path: &str, content: &[u8]) -> Result<(), Box<dyn Error>> {
+        Ok(fs::write(self.root.join(path), content)?)
     }
 
     fn answer(&self, name: &str, text: &str) -> Result<(), Box<dyn Error>> {
-        Ok(fs::write(self.root.join(".fake").join(name), text)?)
+        self.write(&format!(".fake/{name}"), text.as_bytes())
     }
 
-    fn said(&self, name: &str) -> Result<String, Box<dyn Error>> {
-        Ok(fs::read_to_string(self.root.join(".fake").join(name))?)
+    fn given(&self, path: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+        Ok(fs::read(self.root.join(".fake").join(path))?)
     }
 
     fn scan(&self, added: &Added) -> Outcome {
-        scan(Path::new(STAND_IN), &self.root, added)
+        scan(&self.root.join(".fake/scanner"), &self.root, added)
     }
 }
 
@@ -271,56 +344,150 @@ fn added(lines: &[(&str, u32)], unknown: &[&str]) -> Added {
     }
 }
 
+fn says(outcome: &Outcome, needle: &str) {
+    assert!(
+        matches!(outcome, Outcome::Invalid(why) if why.contains(needle)),
+        "{outcome:?} does not say {needle}"
+    );
+}
+
 #[test]
-fn the_scan_uses_the_programs_settings_and_no_skipped_paths() -> Result<(), Box<dyn Error>> {
+fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags()
+-> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-start")?;
+    let source = b"one\ntwo\n";
+    project.write("src/app.ts", source)?;
+    project.write("bun.lock", b"{}\n")?;
+    project.write("kingfisher.yaml", b"filters:\n  exclude: ['**']\n")?;
+    let change = added(&[("src/app.ts", 2), ("bun.lock", 1)], &[]);
+    let sizes = [copy_size(b"{}\n"), copy_size(source)];
+    project.answer("report.json", &answer(&[], &sizes))?;
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    assert_eq!(project.given("n/0")?, b"\n{}\n\n");
+    assert_eq!(project.given("n/1")?, b"\none\ntwo\n");
+    assert_eq!(project.given("p/src/app.ts")?, source);
+    assert_eq!(project.given("p/bun.lock")?, b"{}\n");
+    let args = String::from_utf8(project.given("args")?)?;
     assert_eq!(
-        project.scan(&added(&[("src/app.ts", 3)], &[])),
-        found(vec![at("src/app.ts", Some(3), "aws-access-token")])
+        args.lines().collect::<Vec<_>>(),
+        [
+            "scan",
+            "--no-validate",
+            "--no-update-check",
+            "--git-history=none",
+            "--no-ignore",
+            "--no-safe-list",
+            "--no-limits",
+            "--no-dedup",
+            "--no-extract-archives",
+            "--confidence=low",
+            "--redact",
+            "--format=sarif",
+            "--output=report.sarif",
+            "./n",
+            "./p",
+        ]
     );
+
+    project.answer("report.json", &answer(&[("./n/1", 3)], &sizes))?;
+    project.answer("report.exit", "200")?;
     assert_eq!(
-        project.said("used-config")?,
-        "title = \"stand-in\"\n\nfilter = 'false'\n"
+        project.scan(&change),
+        found(vec![at("src/app.ts", Some(2), PAT)])
     );
-    let args = project.said("args")?;
-    let args: BTreeSet<&str> = args.lines().collect();
-    for flag in [
-        "filesystem",
-        "--redact",
-        "--validate=false",
-        "--no-allow-signatures",
-        "--exit-code=10",
-        "--max-archive-depth=0",
-        "./src/app.ts",
-    ] {
-        assert!(args.contains(flag), "{flag} is missing from {args:?}");
+    Ok(())
+}
+
+fn zipped(members: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in members {
+        zip.start_file(*name, SimpleFileOptions::default())?;
+        zip.write_all(content)?;
     }
+    Ok(zip.finish()?.into_inner())
+}
+
+fn gzipped(content: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
+    gzip.write_all(content)?;
+    Ok(gzip.finish()?)
+}
+
+#[test]
+fn a_zip_and_a_gzip_file_are_opened_at_each_depth() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-packed")?;
+    let text = b"a = 1\n";
+    let inner = gzipped(text)?;
+    let outer = zipped(&[("node_modules/x.gz", &inner)])?;
+    project.write("bundle.bin", &outer)?;
+    let change = added(&[], &["bundle.bin"]);
+    let sizes = [copy_size(&outer), copy_size(&inner), copy_size(text)];
+    project.answer("report.json", &answer(&[("./n/2", 2)], &sizes))?;
+    project.answer("report.exit", "200")?;
+    assert_eq!(
+        project.scan(&change),
+        found(vec![at("bundle.bin", None, PAT)])
+    );
+    assert_eq!(project.given("n/2")?, b"\na = 1\n");
+    let args = String::from_utf8(project.given("args")?)?;
+    assert!(!args.contains("./p"), "{args}");
     Ok(())
 }
 
 #[test]
-fn a_binary_file_gets_its_own_run_with_archives_opened() -> Result<(), Box<dyn Error>> {
-    let project = Project::new("secrets-binary")?;
-    fs::write(project.root.join("logo.bin"), [0xff, 0x00, 0x01])?;
-    let whole = report(|report| {
-        report["findings"] = json!([report["findings"][0].clone()]);
-        report["findings"][0]["location"]["path"] = json!("./logo.bin");
-        report["scan"]["num_findings"] = json!(1);
-    })?;
-    project.answer("whole.json", &whole)?;
-    project.answer("whole.exit", "10")?;
-    assert_eq!(
-        project.scan(&added(&[("src/app.ts", 3)], &["logo.bin"])),
-        found(vec![
-            at("logo.bin", None, "aws-access-token"),
-            at("src/app.ts", Some(3), "aws-access-token"),
-        ])
-    );
-    project.answer("whole.exit", "2")?;
-    assert!(matches!(
-        project.scan(&added(&[("src/app.ts", 3)], &["logo.bin"])),
-        Outcome::Invalid(_)
-    ));
+fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-closed")?;
+    let mut cut = zipped(&[("a", b"a = 1\n")])?;
+    cut.truncate(cut.len() - 8);
+    let mut cut_gzip = gzipped(b"a = 1\n")?;
+    cut_gzip.truncate(12);
+    let mut deep = b"a".to_vec();
+    for _ in 0..10 {
+        deep = gzipped(&deep)?;
+    }
+    for (name, content) in [
+        ("a.bz2", b"BZh91AY&SY rest".to_vec()),
+        ("a.xz", b"\xfd7zXZ\x00rest".to_vec()),
+        ("a.zst", b"\x28\xb5\x2f\xfdrest".to_vec()),
+        ("cut.zip", cut),
+        ("cut.gz", cut_gzip),
+        ("deep.gz", deep),
+    ] {
+        project.write(name, &content)?;
+        says(&project.scan(&added(&[], &[name])), name);
+    }
+    assert!(project.given("args").is_err(), "the scanner started");
+    Ok(())
+}
+
+#[test]
+fn a_marked_utf16_file_is_read_as_its_text() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-utf16")?;
+    let text = "a = 1\n";
+    let units = |order: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        std::iter::once(0xfeff)
+            .chain(text.encode_utf16())
+            .flat_map(order)
+            .collect()
+    };
+    for (name, content) in [
+        ("little.env", units(u16::to_le_bytes)),
+        ("big.env", units(u16::to_be_bytes)),
+    ] {
+        project.write(name, &content)?;
+        project.answer("report.json", &answer(&[], &[copy_size(text.as_bytes())]))?;
+        assert_eq!(project.scan(&added(&[], &[name])), Outcome::Pass, "{name}");
+        assert_eq!(project.given("n/0")?, b"\na = 1\n", "{name}");
+    }
+    for (name, content) in [
+        ("odd.env", vec![0xff, 0xfe, b'a', 0, b'b']),
+        ("lone.env", vec![0xff, 0xfe, 0x00, 0xd8]),
+        ("wide.env", vec![0xff, 0xfe, 0, 0, b'a', 0, 0, 0]),
+        ("wide-big.env", vec![0, 0, 0xfe, 0xff, 0, 0, 0, b'a']),
+    ] {
+        project.write(name, &content)?;
+        says(&project.scan(&added(&[], &[name])), name);
+    }
     Ok(())
 }
 
@@ -343,31 +510,19 @@ fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error
 fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
 -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-failed")?;
-    let change = added(&[("src/app.ts", 3)], &[]);
+    project.write("src/app.ts", b"one\n")?;
+    let change = added(&[("src/app.ts", 1)], &[]);
+    says(&project.scan(&change), "expected SARIF");
     project.answer("report.exit", "1")?;
     project.answer("stderr", &planted())?;
     let failed = project.scan(&change);
-    assert!(
-        matches!(&failed, Outcome::Invalid(why) if why.contains("exit code 1")),
-        "{failed:?}"
-    );
+    says(&failed, "exit code 1");
     assert!(!format!("{failed:?}").contains(&planted()));
     let absent = scan(&project.root.join("no-scanner"), &project.root, &change);
-    assert!(
-        matches!(&absent, Outcome::Invalid(why) if why.contains("cannot start")),
-        "{absent:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn text_that_the_scanner_cannot_read_is_named() -> Result<(), Box<dyn Error>> {
-    let project = Project::new("secrets-utf16")?;
-    fs::write(project.root.join("wide.env"), [0xff, 0xfe, b'a', 0x00])?;
-    let outcome = project.scan(&added(&[], &["wide.env"]));
-    assert!(
-        matches!(&outcome, Outcome::Invalid(why) if why.contains("wide.env") && why.contains("UTF-16")),
-        "{outcome:?}"
+    says(&absent, "cannot start");
+    says(
+        &project.scan(&added(&[("src/gone.ts", 1)], &[])),
+        "src/gone.ts",
     );
     Ok(())
 }
