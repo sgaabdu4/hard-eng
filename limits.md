@@ -247,3 +247,17 @@
 - The review brief shows no content of a binary file, and Git takes a file as binary when it has a NUL byte near its start. For a submodule it shows only the two commit ids.
 - An escape in the review brief, such as `\u{1b}`, looks the same as a file that holds these characters as text.
 - `hard-eng review` takes the answer of `git status` with the settings of the repository, the person and the machine. A new file that an ignore file or `status.showUntrackedFiles` hides there, and a submodule change that an `ignore` setting hides there, does not stop the brief, and the reviewer does not see it.
+
+## Agent hooks
+
+- The guard does not see a command in text that is built at run time and then run (`eval "$x"`, `bash -c "$x"`), text piped into a shell, a script file, an alias, or a function from another file. It does not look into a command that another program starts from its arguments, such as `find -exec`, `git rebase --exec`, `git submodule foreach`, `ssh`, `make` or a language with its own way to start a program.
+- The guard knows `git`, `gh` and `glab`. It does not judge a direct request to the host with `curl`, the tools of an MCP server, `git send-pack`, a hook manager that is switched off by its own variable, or a file in the hooks folder that is changed or removed.
+- `gh api graphql` with its text in a file or in a variable passes, because the guard does not read the file. `gh api "$url"` without a write option passes too.
+- `git config core.hooksPath <folder>` passes for a folder inside the repository. The guard does not check that the folder exists or holds a hook. `git -c core.hooksPath=…` passes for a subcommand that starts no hook which checks a change, such as `git worktree add` or `git log`.
+- When the base branch is not known, or `hard-eng.json` cannot be read, the guard protects only `main` and `master`.
+- Both clients let the action go on when the hook does not answer in time, ends with another code than 0 or 2, or is not found. So nothing is checked when `hard-eng` is not on the `PATH` of the client.
+- Codex skips the hooks until the person trusts them, and again after each change of a hook. `[features] hooks = false` in its settings turns them off, and in a worktree it can read them from the main checkout. Claude Code runs project hooks only in a folder that the person trusts. Install reads `disableAllHooks` only in `.claude/settings.json`, not in the local file or in the settings of the user.
+- Claude Code ends the turn after 8 blocks in a row with no tool call between them (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` changes that). The Codex page gives no such number. Codex gives the model about 2,500 tokens of a reason and puts the rest in a file.
+- `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
+- The turn end needs a remote with the name `origin`. In a project of a kind that `check` does not know, it blocks once for each new state of the files, with the words of `check`.
+- When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
