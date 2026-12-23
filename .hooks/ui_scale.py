@@ -60,6 +60,7 @@ def spacing_steps(group: object) -> dict[str, list[float]]:
 def design_scale(root: Path) -> dict[str, list[float]]:
     """The spacing and rounded lengths of the DESIGN.md front matter in px, for the page rules, and the movement that the owner approved; a missing or empty group gives an empty list."""
     import yaml
+
     from ui_motion import approved_motion
 
     try:

@@ -79,8 +79,7 @@ const runsOf = (s) => {
   const counts = s.animationIterationCount.split(",").map((c) => c.trim());
   return s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: durations[i % durations.length], count: counts[i % counts.length] })).filter((run) => run.name !== "none" && run.ms > 0);
 };
-const reduced = {
-  scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+const reduced = { scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
   runs: async () => {
     await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
     return JSON.stringify([...document.querySelectorAll("*")].filter((el) => shown(el) && !frameBox(el) && !inBusy(el)).flatMap((el) => runsOf(getComputedStyle(el))
