@@ -1,0 +1,459 @@
+use crate::covered::in_folder;
+use crate::report::{Location, Outcome};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use url::Url;
+
+const KINDS: [&str; 10] = [
+    "start",
+    "allSuites",
+    "suite",
+    "debug",
+    "group",
+    "testStart",
+    "print",
+    "error",
+    "testDone",
+    "done",
+];
+const CUT: &str = "the report has no final done event, so the run did not finish";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Case {
+    pub file: String,
+    pub line: Option<u32>,
+    pub name: String,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Tally {
+    pub passed: Vec<Case>,
+    pub failed: Vec<Case>,
+    pub skipped: Vec<Case>,
+    pub errored: Vec<Case>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub tally: Tally,
+    pub outcome: Outcome,
+}
+
+pub fn is_test_file(in_package: &str) -> bool {
+    in_package.starts_with("test/") && in_package.ends_with("_test.dart")
+}
+
+pub fn read(
+    root: &Path,
+    folder: &str,
+    report: &[u8],
+    code: Option<i32>,
+    needed: &BTreeSet<String>,
+) -> Report {
+    let mut tally = Tally::default();
+    let outcome = Run::parse(report)
+        .and_then(|run| {
+            let package = Package {
+                dir: root.join(folder),
+                folder,
+            };
+            judge(&run, &package, code, needed, &mut tally)
+        })
+        .unwrap_or_else(Outcome::Invalid);
+    Report { tally, outcome }
+}
+
+#[derive(Deserialize)]
+struct Suite {
+    id: u64,
+    path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Group {
+    id: u64,
+    #[serde(rename = "suiteID")]
+    suite_id: u64,
+    test_count: usize,
+}
+
+#[derive(Deserialize)]
+struct Test {
+    id: u64,
+    name: String,
+    #[serde(rename = "suiteID")]
+    suite_id: u64,
+    #[serde(rename = "groupIDs")]
+    group_ids: Vec<u64>,
+    url: Option<String>,
+    line: Option<u32>,
+    root_url: Option<String>,
+    root_line: Option<u32>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum Verdict {
+    Success,
+    Failure,
+    Error,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Event {
+    Start {
+        #[serde(rename = "protocolVersion")]
+        protocol: String,
+    },
+    AllSuites {
+        count: usize,
+    },
+    Suite {
+        suite: Suite,
+    },
+    Group {
+        group: Group,
+    },
+    TestStart {
+        test: Test,
+    },
+    Error {
+        #[serde(rename = "testID")]
+        id: u64,
+        error: String,
+        #[serde(rename = "isFailure")]
+        failure: bool,
+    },
+    TestDone {
+        #[serde(rename = "testID")]
+        id: u64,
+        result: Verdict,
+        hidden: bool,
+        skipped: bool,
+        #[serde(default)]
+        retried: bool,
+    },
+    Done {
+        success: Option<bool>,
+    },
+    Debug {},
+    Print {},
+}
+
+struct End {
+    result: Verdict,
+    hidden: bool,
+    skipped: bool,
+    retried: bool,
+}
+
+struct Entry {
+    test: Test,
+    end: Option<End>,
+    error: Option<String>,
+    late: Option<Verdict>,
+}
+
+#[derive(Default)]
+struct Run {
+    started: bool,
+    suites: BTreeMap<u64, String>,
+    announced: Option<usize>,
+    groups: BTreeMap<u64, Group>,
+    tests: BTreeMap<u64, Entry>,
+    done: Option<Option<bool>>,
+}
+
+fn event(line: &str) -> Result<Option<Event>, String> {
+    let Ok(value) = serde_json::from_str::<Value>(line) else {
+        return Ok(None);
+    };
+    let Some(kind) = value.get("type").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    if !value.get("time").is_some_and(Value::is_u64) {
+        return Ok(None);
+    }
+    if !KINDS.contains(&kind) {
+        return Err(format!("unknown event type {kind}"));
+    }
+    let kind = kind.to_owned();
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|error| format!("a {kind} event cannot be read: {error}"))
+}
+
+impl Run {
+    fn parse(report: &[u8]) -> Result<Run, String> {
+        let text = std::str::from_utf8(report).map_err(|_| "the report is not UTF-8 text")?;
+        let mut run = Run::default();
+        for line in text.lines() {
+            if let Some(event) = event(line)? {
+                run.take(event)?;
+            }
+        }
+        if !run.started {
+            return Err("the report holds no start event".into());
+        }
+        let open = run.tests.values().find(|entry| entry.end.is_none());
+        let open = open.map(|entry| format!("{} has no result", entry.test.name));
+        match (run.done, open) {
+            (None, Some(open)) => Err(format!("{CUT}; {open}")),
+            (None, None) => Err(CUT.into()),
+            (Some(_), Some(open)) => Err(open),
+            (Some(_), None) => Ok(run),
+        }
+    }
+
+    fn take(&mut self, event: Event) -> Result<(), String> {
+        if self.done.is_some() {
+            return Err("the report holds an event after the done event".into());
+        }
+        if self.started == matches!(event, Event::Start { .. }) {
+            return Err("the report does not hold one start event, first".into());
+        }
+        match event {
+            Event::Start { protocol } => {
+                if !protocol.starts_with("0.1.") {
+                    return Err(format!("protocol version {protocol} is not supported"));
+                }
+                self.started = true;
+            }
+            Event::AllSuites { count } => self.announced = Some(count),
+            Event::Suite { suite } => {
+                if self.suites.insert(suite.id, suite.path).is_some() {
+                    return Err(format!("suite {} is listed twice", suite.id));
+                }
+            }
+            Event::Group { group } => {
+                self.groups.insert(group.id, group);
+            }
+            Event::TestStart { test } => {
+                if !self.suites.contains_key(&test.suite_id) {
+                    return Err(format!(
+                        "a test names suite {}, which the report does not list",
+                        test.suite_id
+                    ));
+                }
+                let id = test.id;
+                let entry = Entry {
+                    test,
+                    end: None,
+                    error: None,
+                    late: None,
+                };
+                if self.tests.insert(id, entry).is_some() {
+                    return Err(format!("test {id} starts twice"));
+                }
+            }
+            Event::Error { id, error, failure } => {
+                let entry = self.entry(id)?;
+                if entry.end.is_some() && entry.late != Some(Verdict::Error) {
+                    entry.late = Some(if failure {
+                        Verdict::Failure
+                    } else {
+                        Verdict::Error
+                    });
+                }
+                entry.error.get_or_insert(error);
+            }
+            Event::TestDone {
+                id,
+                result,
+                hidden,
+                skipped,
+                retried,
+            } => {
+                let entry = self.entry(id)?;
+                let end = End {
+                    result,
+                    hidden,
+                    skipped,
+                    retried,
+                };
+                if entry.end.replace(end).is_some() {
+                    return Err(format!("{} has two results", entry.test.name));
+                }
+            }
+            Event::Done { success } => self.done = Some(success),
+            Event::Debug {} | Event::Print {} => {}
+        }
+        Ok(())
+    }
+
+    fn entry(&mut self, id: u64) -> Result<&mut Entry, String> {
+        self.tests
+            .get_mut(&id)
+            .ok_or_else(|| format!("an event names test {id}, which did not start"))
+    }
+}
+
+struct Package<'a> {
+    dir: PathBuf,
+    folder: &'a str,
+}
+
+impl Package<'_> {
+    fn project(&self, path: &Path) -> Option<String> {
+        let inside = path.strip_prefix(&self.dir).ok()?.to_str()?;
+        Some(in_folder(self.folder, inside))
+    }
+
+    fn suite(&self, path: &str) -> Result<String, String> {
+        if path.starts_with('/') {
+            self.project(Path::new(path))
+                .ok_or_else(|| format!("the test file {path} is outside the package"))
+        } else {
+            Ok(in_folder(
+                self.folder,
+                path.strip_prefix("./").unwrap_or(path),
+            ))
+        }
+    }
+
+    fn url(&self, url: Option<&str>) -> Option<String> {
+        self.project(&Url::parse(url?).ok()?.to_file_path().ok()?)
+    }
+
+    fn case(&self, test: &Test, suite: &str) -> Case {
+        let (file, line) = self
+            .url(test.url.as_deref())
+            .map(|file| (file, test.line))
+            .or_else(|| {
+                self.url(test.root_url.as_deref())
+                    .map(|file| (file, test.root_line))
+            })
+            .unwrap_or_else(|| (suite.to_owned(), None));
+        Case {
+            file,
+            line,
+            name: test.name.clone(),
+        }
+    }
+}
+
+fn judge(
+    run: &Run,
+    package: &Package<'_>,
+    code: Option<i32>,
+    needed: &BTreeSet<String>,
+    tally: &mut Tally,
+) -> Result<Outcome, String> {
+    let mut suites = BTreeMap::new();
+    for (id, path) in &run.suites {
+        suites.insert(*id, package.suite(path)?);
+    }
+    let mut unloaded = None;
+    let mut disagreed = None;
+    let mut seen = BTreeSet::new();
+    let mut ran: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut findings = Vec::new();
+    for entry in run.tests.values() {
+        let (Some(end), Some(suite)) = (&entry.end, suites.get(&entry.test.suite_id)) else {
+            continue;
+        };
+        let verdict = entry.late.unwrap_or(end.result);
+        let case = package.case(&entry.test, suite);
+        let error = entry.error.as_deref();
+        if entry.test.group_ids.is_empty()
+            && entry.test.url.is_none()
+            && verdict != Verdict::Success
+        {
+            let first: Vec<&str> = error.unwrap_or_default().lines().take(2).collect();
+            unloaded
+                .get_or_insert_with(|| format!("{suite} cannot be loaded: {}", first.join(" ")));
+        }
+        let (list, word) = match verdict {
+            Verdict::Failure => (&mut tally.failed, Some("failed")),
+            Verdict::Error => (&mut tally.errored, Some("errored")),
+            Verdict::Success if end.skipped => (&mut tally.skipped, Some("skipped")),
+            Verdict::Success => {
+                if error.is_some() && !end.retried {
+                    disagreed.get_or_insert_with(|| {
+                        format!("{} has an error and a success result", case.name)
+                    });
+                }
+                if end.hidden {
+                    continue;
+                }
+                (&mut tally.passed, None)
+            }
+        };
+        if let Some(word) = word {
+            findings.push(Location {
+                file: case.file.clone(),
+                line: case.line,
+                rule: Some(format!("test {word}: {}", case.name)),
+            });
+        }
+        if !end.hidden {
+            for group in &entry.test.group_ids {
+                *ran.entry(*group).or_default() += 1;
+            }
+        }
+        seen.insert(suite.clone());
+        list.push(case);
+    }
+    if let Some(why) = unloaded {
+        return Err(why);
+    }
+    let Some(Some(success)) = run.done else {
+        return Err("the test runner closed before all tests finished".into());
+    };
+    if run.announced != Some(run.suites.len()) {
+        return Err(format!(
+            "the report says {} suites and lists {}",
+            run.announced.unwrap_or_default(),
+            run.suites.len()
+        ));
+    }
+    if let Some(why) = disagreed {
+        return Err(why);
+    }
+    let broken = !tally.failed.is_empty() || !tally.errored.is_empty();
+    if success && broken {
+        return Err("the done event says success and a test failed".into());
+    }
+    if !success && !broken {
+        return Err("the done event says the run failed and no test failed".into());
+    }
+    if tally.passed.is_empty() && tally.skipped.is_empty() && !broken {
+        return Err("the report holds no test".into());
+    }
+    if let Some(file) = needed.iter().find(|file| !seen.contains(*file)) {
+        return Err(format!("{file} has no test case in the report"));
+    }
+    if !broken {
+        for group in run.groups.values() {
+            let got = ran.get(&group.id).copied().unwrap_or_default();
+            if got < group.test_count {
+                let suite = suites
+                    .get(&group.suite_id)
+                    .map_or("a suite", String::as_str);
+                return Err(format!(
+                    "{suite} lists {} tests in one group and the report has {got}",
+                    group.test_count
+                ));
+            }
+        }
+    }
+    let Some(code) = code else {
+        return Err("the test run ended with no exit code".into());
+    };
+    if !findings.is_empty() {
+        return Ok(Outcome::Findings {
+            count: findings.len(),
+            locations: findings,
+        });
+    }
+    if code != 0 {
+        return Err(format!(
+            "the test run exited with code {code} and the report shows no finding"
+        ));
+    }
+    Ok(Outcome::Pass)
+}

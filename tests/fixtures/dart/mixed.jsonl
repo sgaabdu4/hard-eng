@@ -1,0 +1,18 @@
+{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":20688,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/mixed_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading test/mixed_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":7}
+{"count":1,"time":33,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"retried":false,"type":"testDone","time":1008}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":4,"line":null,"column":null,"url":null},"type":"group","time":1012}
+{"test":{"id":3,"name":"passes","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":4,"column":3,"url":"file:///work/app/test/mixed_test.dart"},"type":"testStart","time":1013}
+{"testID":3,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1042}
+{"test":{"id":4,"name":"wrong","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":5,"column":3,"url":"file:///work/app/test/mixed_test.dart"},"type":"testStart","time":1043}
+{"testID":4,"error":"Expected: <3>\n  Actual: <2>\n","stackTrace":"package:matcher            expect\ntest/mixed_test.dart 5:23  main.<fn>\n","isFailure":true,"type":"error","time":1072}
+{"testID":4,"result":"failure","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1076}
+{"test":{"id":5,"name":"throws","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":6,"column":3,"url":"file:///work/app/test/mixed_test.dart"},"type":"testStart","time":1077}
+{"testID":5,"error":"Bad state: boom","stackTrace":"test/mixed_test.dart 6:24  main.<fn>\n","isFailure":false,"type":"error","time":1083}
+{"testID":5,"result":"error","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1083}
+{"test":{"id":6,"name":"skipped","suiteID":0,"groupIDs":[2],"metadata":{"skip":true,"skipReason":"not yet"},"line":7,"column":3,"url":"file:///work/app/test/mixed_test.dart"},"type":"testStart","time":1086}
+{"testID":6,"messageType":"skip","message":"Skip: not yet","type":"print","time":1087}
+{"testID":6,"result":"success","skipped":true,"hidden":false,"retried":false,"type":"testDone","time":1088}
+{"success":false,"type":"done","time":1110}

@@ -1,0 +1,9 @@
+{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":17386,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/exit_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading test/exit_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":3}
+{"count":1,"time":15,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"retried":false,"type":"testDone","time":948}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":2,"line":null,"column":null,"url":null},"type":"group","time":956}
+{"test":{"id":3,"name":"first","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":4,"column":3,"url":"file:///work/app/test/exit_test.dart"},"type":"testStart","time":956}
+{"testID":3,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":987}
+{"test":{"id":4,"name":"stop","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":5,"column":3,"url":"file:///work/app/test/exit_test.dart"},"type":"testStart","time":988}
