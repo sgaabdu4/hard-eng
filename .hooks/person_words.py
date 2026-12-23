@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from gate_config import JsonObject
@@ -158,12 +158,10 @@ def merge_refused(data: bytes) -> bool:
     return False
 
 
-def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
-    """The start time of the tool's last call in a Claude Code log that has a result, and whether that result is no error; None when no call has one. Only the harness's call and result blocks count, never text."""
-    started: dict[object, str] = {}
-    found = None
+def tool_blocks(data: bytes, mark: bytes) -> Iterator[tuple[JsonObject, JsonObject]]:
+    """Each content block, with its row, of the log rows that hold `mark` or a tool result."""
     for raw in data.splitlines():
-        if tool.encode() not in raw and b"tool_result" not in raw:
+        if mark not in raw and b"tool_result" not in raw:
             continue
         try:
             entry = json.loads(raw.decode(errors="replace"))
@@ -172,14 +170,23 @@ def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
         message = entry.get("message") if isinstance(entry, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            kind = (entry.get("type"), block.get("type"))
-            if kind == ("assistant", "tool_use") and block.get("name") == tool:
-                started[block.get("id")] = str(entry.get("timestamp", ""))
-            elif kind == ("user", "tool_result"):
-                if (at := started.get(block.get("tool_use_id"))) is not None:
-                    found = at, block.get("is_error") in (None, False)
+            if isinstance(block, dict):
+                yield entry, block
+
+
+def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
+    """The start time of the tool's last call in a Claude Code log that has a result, and whether the host did not mark that result as an error; None when no call has one. Only the harness's call and result blocks count, never text."""
+    started: dict[object, str] = {}
+    found = None
+    for entry, block in tool_blocks(data, tool.encode()):
+        kind = (entry.get("type"), block.get("type"))
+        if kind == ("assistant", "tool_use") and block.get("name") == tool:
+            started[block.get("id")] = str(entry.get("timestamp", ""))
+        elif (
+            kind == ("user", "tool_result")
+            and (at := started.get(block.get("tool_use_id"))) is not None
+        ):
+            found = at, block.get("is_error") in (None, False)
     return found
 
 

@@ -4,7 +4,7 @@ import json
 import re
 
 from gate_config import JsonObject
-from person_words import _codex_text, folded, typed_text
+from person_words import _codex_text, folded, tool_blocks, typed_text
 
 SENTENCE_END = re.compile(r"(?<!\.[A-Za-z])[.!]\s|\n[ \t]*\n")
 
@@ -13,24 +13,13 @@ def asked_answers(data: bytes) -> list[tuple[str, str]]:
     """Each question of a question dialog (a Claude Code tool whose name ends in AskUserQuestion) with the folded answer that its result gives for it: the row's `toolUseResult.answers` entry, else the `"<question>"="<answer>"` pair of the result text. The answer is what the person chose or typed; an option that the person did not choose is not in the result."""
     questions: dict[str, list[str]] = {}
     results: list[tuple[str, str, dict[str, str]]] = []
-    for raw in data.splitlines():
-        if b"AskUserQuestion" not in raw and b"tool_result" not in raw:
-            continue
-        try:
-            entry = json.loads(raw.decode(errors="replace"))
-        except ValueError:
-            continue
-        message = entry.get("message") if isinstance(entry, dict) else None
-        content = message.get("content") if isinstance(message, dict) else None
-        for block in content if isinstance(content, list) else []:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use" and str(block.get("name", "")).endswith(
-                "AskUserQuestion"
-            ):
-                questions[str(block.get("id"))] = _dialog_questions(block)
-            elif block.get("type") == "tool_result" and entry.get("type") == "user":
-                results.append(_dialog_result(entry, block))
+    for entry, block in tool_blocks(data, b"AskUserQuestion"):
+        if block.get("type") == "tool_use" and str(block.get("name", "")).endswith(
+            "AskUserQuestion"
+        ):
+            questions[str(block.get("id"))] = _dialog_questions(block)
+        elif block.get("type") == "tool_result" and entry.get("type") == "user":
+            results.append(_dialog_result(entry, block))
     return [
         (asked, answer)
         for tool, text, chosen in results

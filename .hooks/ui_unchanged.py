@@ -1,9 +1,10 @@
 """The plan's `N/A — unchanged:` pair: equal captures of the base and the head at every width."""
 
+import fnmatch
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from ui_proof import (
@@ -191,8 +192,10 @@ def _picture_blob(root: Path, commit: str, link: str) -> str:
     return entry[2] if entry[:1] and entry[0].startswith("100") else ""
 
 
-def _native_project(root: Path, visible: Sequence[str], commits: tuple[str, str]) -> bool:
-    """Whether the changed screens are native and neither commit holds web code."""
+def _native_project(
+    root: Path, visible: Sequence[str], commits: tuple[str, ...]
+) -> bool:
+    """Whether the changed screens are native and no named commit holds web code."""
     from native_ui import _origin_is_native
 
     return bool(visible) and all(
@@ -201,12 +204,107 @@ def _native_project(root: Path, visible: Sequence[str], commits: tuple[str, str]
     )
 
 
+def _tree(root: Path, commit: str) -> dict[str, tuple[str, str]]:
+    """The mode and blob of each path that the commit holds."""
+    rows = _git(root, "ls-tree", "-r", "-z", commit).split("\0")
+    found = (row.split("\t", 1) for row in rows if row)
+    return {path: (meta.split()[0], meta.split()[2]) for meta, path in found}
+
+
+def _unshown_pictures(
+    root: Path, names: Sequence[str], base: str, head: str
+) -> set[str]:
+    """The named pictures that no screen shows: those that neither commit holds, such as a removed older After, and new ones with the bytes of a file at the base, such as the After of another pair. A file under `ui_paths` can be an asset that the app picks by its path, so it counts only in a test folder, where golden pictures are."""
+    import plans
+    from capture_fresh import ui_patterns
+
+    patterns = ui_patterns(root)
+    pictures = [
+        name
+        for name in names
+        if name.lower().endswith(PICTURES)
+        and (
+            plans._is_test(PurePosixPath(name))
+            or not any(fnmatch.fnmatchcase(name, item) for item in patterns)
+        )
+    ]
+    if not pictures:
+        return set()
+    old, new = _tree(root, base), _tree(root, head)
+    blobs = {blob for _, blob in old.values()}
+    return {
+        name
+        for name in pictures
+        if name not in old
+        and (
+            name not in new
+            or (new[name][0].startswith("100") and new[name][1] in blobs)
+        )
+    }
+
+
+def _after_write(
+    root: Path, after: str, blob: str, base: str, head: str
+) -> tuple[str, int, bool]:
+    """The newest commit of the branch that wrote the content of the After picture, and its author time; with no such commit, whether one changed its file mode. Git lists a merge commit here only when its picture differs from each parent, and prints no row for it. The `--no-` options keep the person's log settings out."""
+    log = _git(
+        root,
+        "log",
+        "--no-follow",
+        "--no-show-signature",
+        "--format=%x00%H %at",
+        "--raw",
+        "--no-abbrev",
+        f"{base}..{head}",
+        "--",
+        f":(literal){after}",
+    )
+    mode_only = False
+    for entry in log.split("\0")[1:]:
+        # a --raw row holds the old mode, the new mode, the old blob and the new blob
+        commit, at, *row = entry.split()
+        if row and row[2] == row[3]:
+            mode_only = True
+        elif row or _picture_blob(root, f"{commit}^", after) != blob:
+            return commit, int(at), False
+    return "", 0, mode_only
+
+
+def _after_history_problem(
+    root: Path, after: str, blob: str, head: str, base: str
+) -> str | None:
+    """Why the branch history does not show that the After picture was made from the head's screen."""
+    from capture_fresh import carry_changes
+
+    again = "render it from the head into a new file, commit it alone after the last code change and link it"
+    commit, at, mode_only = _after_write(root, after, blob, base, head)
+    if not commit:
+        why = ", where only its file mode changed" if mode_only else ""
+        return f"the After picture {after} was not written on this branch{why}; {again}"
+    # the first parent, which for a merge commit is the branch that took the merge
+    if not (start := _git(root, "rev-parse", "--verify", "-q", f"{commit}^")):
+        written = f"the commit that wrote the After picture {after} has no parent"
+        if _git(root, "rev-parse", "--is-shallow-repository") == "true":
+            return f"{written} here, as in a shallow clone; run `git fetch --unshallow`, then check again"
+        return f"{written}, so no earlier screen can be compared with it; {again}"
+    if at < int(_git(root, "log", "-1", "--no-show-signature", "--format=%ct", start)):
+        return f"the After picture {after} is older than the commit before it, so the history was rewritten after the picture was made; {again}"
+    changed = carry_changes(root, {"commit": start}, head)
+    others = [name for name in changed or [] if name != after]
+    unshown = _unshown_pictures(root, others, base, head)
+    others = [name for name in others if name not in unshown]
+    if changed is None or others:
+        named = ", ".join(others[:3])
+        return f"the After picture {after} was committed with or before a change of files that can change the screen ({named}); {again}"
+    return None
+
+
 def _tracked_pair_problem(
     root: Path, before: str, after: str, head: str, base: str, *, dirty: bool
 ) -> str | None:
-    """A native project's pair: Git blobs of the Before at the base and the After at the head. A golden that nobody rendered again is equal too, so a commit of this branch must have written the After after the last screen change."""
-    from capture_fresh import carry_changes
-
+    """A native project's pair: Git blobs of the Before at the base and the After at the head. A golden that nobody rendered again is equal too, so a commit of this branch must have written the After after the last screen change, and that commit changes no screen file itself. A commit whose author time is before its parent's committer time was moved onto that parent after the picture was made; a rebase or reset that only drops the commits just before the After is not seen."""
+    # git names a path without a leading ./
+    after = PurePosixPath(after).as_posix()
     blobs = []
     for side, link, commit in (("Before", before, base), ("After", after, head)):
         if not (blob := _picture_blob(root, commit, link)):
@@ -217,14 +315,7 @@ def _tracked_pair_problem(
         return "the unchanged pair differs; the screen changed, so write a real ux_reference"
     if dirty:
         return "the unchanged pair cannot show uncommitted screen edits; commit them, then render the After picture again"
-    written = _git(root, "log", "-1", "--format=%H", f"{base}..{head}", "--", after)
-    again = "render it from the head into a new file, commit that file and link it"
-    if not written:
-        return f"the After picture {after} was not written on this branch; {again}"
-    if (later := carry_changes(root, {"commit": written}, head)) != []:
-        named = ", ".join((later or [])[:3])
-        return f"the After picture {after} was committed before files that can change the screen changed ({named}); {again}"
-    return None
+    return _after_history_problem(root, after, blobs[1], head, base)
 
 
 def unchanged_problem(
@@ -249,6 +340,8 @@ def unchanged_problem(
     stems, wrong = pair_stems(source, found)
     if not wrong and stems[0] == stems[1]:
         return "the unchanged pair needs separate Before and After captures"
+    if wrong and not base and _native_project(root, visible, (head,)):
+        return "the unchanged pair cannot be compared: the merge base of this branch is missing here, as in a shallow clone; run `git fetch --unshallow`, then check again"
     if wrong and _native_project(root, visible, (base, head)):
         return _tracked_pair_problem(
             root, found[1], found[2], head, base, dirty=allow_dirty_after
