@@ -40,6 +40,7 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 - Decision, a join, a closed table. (1) An open pull request of this repository into the shipping base holds the tip of the default branch and the tip of the shipping base, adds no commit of its own, holds the `.hooks` folder of the default branch unchanged, that folder has the release that `ship` misses or the newest one, each required check has a result, and one check failed → the repair ships first. (2) Its checks run or passed → refused: a passing join is the update, so it merges first. (3) Any other join → refused.
 - Decision: a pull request whose head is the default branch itself never holds the tip of the shipping base, so it opens no way out. A side branch that joins both does.
 - Decision: "the pull request is merged" is asked of the forge only right before a refusal. Proof is a merged pull request of this repository from `hard-eng/update` whose head is the tip of the branch or holds it. A commit made after the merge is on no such head, so it still stops the updater.
+- Decision: an update on its way asks the forge nothing. Such a branch holds a release that the shipping base lacks and only commits of the update and of its debt record; `update-pr` publishes it, so the old text is true. `tests/test_update_run_cost.py` counts each process of that run.
 
 - Each stop that must still stop, with its proof, is the second list below.
 
@@ -65,19 +66,23 @@ Stops that must still stop:
 - [ ] Logic: a join that is healthy, that has work of its own, an edited `.hooks` folder or another release, that is behind a branch, that comes from a fork, or that lacks a check result → `tests/test_update_join_carrier.py::test_a_join_that_is_no_failing_carrier_still_refuses`
 - [ ] Logic: the review and each gate of the task still run after the note → `tests/test_update_carriers.py::test_the_review_still_runs_after_the_note`
 - [ ] Logic: an update branch with a commit after the merge, a closed pull request, a merged one of a fork, and a forge that gives no answer → `tests/test_update_merged_request.py::test_an_update_that_no_merged_request_holds_is_still_unfinished`
+- [ ] Logic: an open update that closed or got another head after it was listed → `tests/test_update_carriers.py::test_an_update_that_closed_or_moved_since_the_list_still_refuses`
+- [ ] Logic: an MR that is closed or comes from another project → `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
+- [ ] Logic: an update on its way starts no added process and no request → `tests/test_update_merged_request.py::test_an_update_on_its_way_asks_the_forge_nothing_about_a_merge`, `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`
 - [ ] Logic: an edit in the worktree of a merged update stays → `tests/test_update_merged_request.py::test_an_edit_in_the_worktree_of_a_merged_update_is_kept`
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: on the starting code `check --static` ends with exit 0, and `tests/test_base_blocked.py`, `tests/test_base_blocked_guards.py`, `tests/test_ship_freshness.py`, `tests/test_update_base.py` and `tests/test_update_freshness.py` pass (171 tests).
-Execution: one builder. Order: this plan, then for each fault its failing test and its fix, then the rule text.
+Execution: one builder. Order: this plan, then the three failing tests, then the three fixes, because the fixes share one new module, then the rule text.
 
 ## Risks + recovery
 
 - Existing tests: no expected value changes. `tests/test_base_blocked.py` and `tests/test_base_blocked_guards.py` hold the repair-first rule, which stays as it is.
 - Cost: every new read runs only after `ship` or the updater would have refused. No Stop, pre-push, session or guard entry runs one of them.
 - Limit: when the open update holds a release between the missed one and the newest one, `ship` still refuses; one run of `update-pr` renews it.
+- Limit: an update that a third branch took by squash, with no commit of a person on it, keeps the old text; its step, `update-pr`, opens it into the shipping base.
 - Limit: a join gets no way out while its checks run again.
 - Recovery: revert the fix commit; no stored state changes.
 
