@@ -334,6 +334,11 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
                     "the folder {path} ({side:?}) cannot be read, so the packages are not known. Next step: make the folder readable, or list the package folders in the workspaces field."
                 )));
             }
+            Cause::OldLock { path } => {
+                return Err(CheckError(format!(
+                    "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
+                )));
+            }
             _ => {}
         }
     }
