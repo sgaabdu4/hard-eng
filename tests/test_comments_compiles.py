@@ -5,7 +5,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+from comments import comment_blocks
 from source_scan import may_hold_block
+from whole_project import OPEN_COMMENT
 
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
 COUNTED = """
@@ -58,7 +61,7 @@ def test_the_comment_block_prescan_makes_no_extra_calls_per_line() -> None:
     def calls(lines: int) -> int:
         text = "x = 1\n" * lines + "# why\n# this matters\n"
         profile = cProfile.Profile()
-        assert profile.runcall(may_hold_block, "app.py", text)
+        assert profile.runcall(may_hold_block, "app.py", text, OPEN_COMMENT)
         return sum(entry.callcount for entry in profile.getstats())
 
     assert calls(1_000) == calls(1)
@@ -67,3 +70,35 @@ def test_the_comment_block_prescan_makes_no_extra_calls_per_line() -> None:
 def test_loading_the_scanner_compiles_no_more_patterns() -> None:
     (count,) = probed("import source_scan\nprint(len(compiled))\n")
     assert int(count) <= 12, "each hook process that loads the scanner pays"
+
+
+def test_the_open_comment_pattern_compiles_in_few_calls() -> None:
+    (count,) = probed(
+        "import whole_project\n"
+        "count = 0\n"
+        "def called(frame, event, value):\n"
+        "    global count\n"
+        "    count += event in ('call', 'c_call')\n"
+        "sys.setprofile(called)\n"
+        "real(whole_project.OPEN_COMMENT.pattern)\n"
+        "sys.setprofile(None)\n"
+        "print(count)\n"
+    )
+    assert int(count) <= 256, "each Stop check loads this pattern"
+
+
+@pytest.mark.parametrize(
+    ("text", "held"),
+    [
+        ("/* why */\n/* this matters */\n", True),
+        ("/* why */\n// this matters\n", True),
+        ("/* why\nthis matters */\n", True),
+        ("/*/ why\nthis matters */\n", True),
+        ("/** why */\nexport const x = 1;\n", False),
+    ],
+)
+def test_the_prescan_of_a_script_passes_each_form_of_a_comment_block(
+    text: str, held: bool
+) -> None:
+    assert bool(comment_blocks(Path("app.ts"), text)) == held
+    assert may_hold_block("app.ts", text, OPEN_COMMENT) == held
