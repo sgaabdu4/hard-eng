@@ -24,8 +24,23 @@ ARTIFACT_LINE = re.compile(
 
 def action_pins(root: Path) -> list[tuple[str, str]]:
     """Each action and version that a file of the closed list pins."""
-    texts = [(root / name).read_text() for name in ACTION_PIN_FILES]
+    return pins_in([(root / name).read_text() for name in ACTION_PIN_FILES])
+
+
+def pins_in(texts: list[str]) -> list[tuple[str, str]]:
     return sorted({pin for text in texts for pin in ACTION_PIN.findall(text)})
+
+
+def project_action_pins(root: Path) -> list[tuple[str, str]]:
+    """Each action and version that a workflow file of the project itself pins; a file that Hard Eng installs is not the project's own."""
+    from update import INSTALLED_FILES
+
+    files = [
+        path
+        for path in sorted((root / ".github/workflows").glob("*.y*ml"))
+        if path.is_file() and path.relative_to(root).as_posix() not in INSTALLED_FILES
+    ]
+    return pins_in([path.read_text(errors="replace") for path in files])
 
 
 def other_artifact_pins(written: str, found: str) -> dict[str, str]:
