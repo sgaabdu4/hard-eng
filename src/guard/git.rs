@@ -260,8 +260,6 @@ fn push(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
         } else if is("--prune", "--pru") {
             delete = true;
             every = Some(name);
-        } else if is("--all", "--al") || is("--branches", "--b") {
-            every = Some(name);
         }
     }
     let refs = operands.get(1..).unwrap_or_default();
@@ -368,7 +366,7 @@ fn config(words: &[Word]) -> Option<Refusal> {
                 if name == full || name.len() > 5 && full.starts_with(&**name) && full != "--get")
         })
     };
-    let reads = ["get", "list", "edit"].contains(&action)
+    let reads = ["list", "edit"].contains(&action)
         || [
             "--get",
             "--get-all",
@@ -405,7 +403,7 @@ fn config(words: &[Word]) -> Option<Refusal> {
             .then(refused)
             .flatten();
     }
-    let removes = action == "unset" || has("--unset") || has("--unset-all");
+    let removes = action == "unset" || has("--unset-all");
     let value = words.get(at + 1);
     if !removes && value.is_none() && action != "set" {
         return None;
