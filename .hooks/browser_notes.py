@@ -34,6 +34,7 @@ FIND_LOCATORS = frozenset(
     {"role", "text", "label", "placeholder", "alt", "title", "testid", "first", "last"}
 )
 MAX_ACTIONS = 500
+OPENED = "opened "
 VALUE_OPTIONS = frozenset(
     [
         "--profile",
@@ -188,7 +189,7 @@ def actions_file(folder: Path, session: str) -> Path:
     return folder / f"actions-{session}.log"
 
 
-def _opened_route(url: str) -> str:
+def opened_route(url: str) -> str:
     from urllib.parse import urlsplit
 
     from route_privacy import capture_location
@@ -228,8 +229,9 @@ def _note_position(
             ready = exists and path.stat().st_size == 0
             if (reused or exists) and not ready:
                 note_navigation(folder, session, "navigation")
+                note_navigation(folder, session, f"{OPENED}{stamp}")
             else:
-                path.write_text(f"{stamp} {_opened_route(operands[0])}\n")
+                path.write_text(f"{stamp} {opened_route(operands[0])}\n")
         case ["tab", operation, *_] if operation != "list":
             note_navigation(folder, session, "tab")
         case ["reload" | "back" | "forward", *_]:
@@ -396,10 +398,32 @@ def session_position(
         lines.append("init-script")
     stamp, _, route = lines[0].partition(" ")
     markers = lines[1:] if stamp.isdigit() else lines
-    context = list(dict.fromkeys(markers))
+    context = [step for step in dict.fromkeys(markers) if not step.startswith(OPENED)]
     if not stamp.isdigit() or int(stamp) >= loaded_at:
         return "", 0, context
     return route, int(stamp), context
+
+
+def _opened_after(folder: Path, session: str, loaded_at: float) -> bool:
+    """Whether a later `open` of the session loaded no page, such as one that changes only the part after the `#`."""
+    try:
+        lines = position_file(folder, session).read_text().splitlines()
+    except OSError:
+        return False
+    stamps = [line.removeprefix(OPENED) for line in lines if line.startswith(OPENED)]
+    return any(stamp.isdigit() and int(stamp) > loaded_at for stamp in stamps)
+
+
+def loaded_address(loaded: str, measured: str) -> str:
+    """The address of the last load without each part that the page took out of its own address since, such as a sign-in code."""
+    from urllib.parse import urlsplit
+
+    before, now = urlsplit(loaded), urlsplit(measured)
+    kept = set(before.query.split("&")) <= set(now.query.split("&"))
+    part = before.fragment
+    if part != now.fragment:
+        part = part.partition("?")[0] if part.startswith(("/", "!/")) else ""
+    return before._replace(query=before.query if kept else "", fragment=part).geturl()
 
 
 def route_file(folder: Path, session: str) -> Path:
@@ -417,17 +441,18 @@ def route_scripts(folder: Path, session: str) -> list[str]:
 
 
 def measure_start(
-    folder: Path, session: str, loaded_at: float, manual: bool
-) -> tuple[str | None, int, list[str], list[str] | None]:
-    """Where a hand session opened, when, its noted context and the hashes of its start scripts; a capture has none of them."""
+    folder: Path, session: str, loaded_at: float, manual: bool, loaded: object
+) -> tuple[str | None, int, list[str], list[str] | None, str]:
+    """Where a hand session opened, when, its noted context, the hashes of its start scripts and the address of its last load, empty when a later `open` loaded nothing; a capture has none of them."""
     if not manual:
-        return None, 0, [], None
+        return None, 0, [], None, ""
     route, opened_at, context = session_position(folder, session, loaded_at)
     return (
         route,
         opened_at,
         context,
         start_script_hashes(route_scripts(folder, session)),
+        "" if _opened_after(folder, session, loaded_at) else str(loaded or ""),
     )
 
 
