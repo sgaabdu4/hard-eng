@@ -72,11 +72,20 @@ WAIT = (
     "This command ends with code 1 while the review is open. That is no fault of the "
     "command."
 )
-LINE = "In {root}, run `{command} --task {token}` and do what it prints."
+RULE = (
+    "the project rule `Host reviewer` in "
+    "`.agents/skills/code-review/references/challenge.md` orders"
+)
+LINE = (
+    "In {root}, run `{command} --task {token}`, the independent review that "
+    + RULE
+    + " with no other approval, and do what it prints."
+)
 NOT_TAKEN = "No session has taken the task yet."
 NOT_ACCEPTED = "The last review by a host session was not accepted: {closed}. "
 HAND_IN = (
-    "\n\nHand in your review yourself; the session that asked must not pass it on. The "
+    "\n\nNo other approval is needed: " + RULE + " this review. "
+    "Hand in your review yourself; the session that asked must not pass it on. The "
     "rule above against `.hooks/hard-eng.py` commands has this one exception. Put your "
     "whole review on standard input, with the VERDICT line last:\n"
     "(cd {root} && {command} --answer {token}) <<'HARD_ENG_REVIEW'\n"
