@@ -7,16 +7,22 @@ from typing import TYPE_CHECKING
 
 from update_runner import (
     UPDATE_BRANCH,
+    candidate_worktree,
     fetch_base,
-    update_base,
+    installed_revision,
+    revision_at,
+    update_bases,
     update_running,
 )
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from gate_config import JsonValue
+
 NO_ANSWER = (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError)
 OPEN_STATES = {"pending": "its checks still run", "passing": "its checks passed"}
+type Joining = tuple[str, str, str, int, dict[str, JsonValue]]
 
 
 def carried_note(root: Path, before: str, newest: str | None, task: str) -> str | None:
@@ -29,7 +35,10 @@ def carried_note(root: Path, before: str, newest: str | None, task: str) -> str 
         return None
     releases = {before, newest or before}
     try:
-        return _open_update(root, update_base(root), task, releases)
+        base, default = update_bases(root)
+        return _open_update(root, base, task, releases) or _failing_join(
+            root, base, default, task, releases
+        )
     except NO_ANSWER:
         return None
 
@@ -89,3 +98,119 @@ def _github_state(
     ):
         return ""
     return check_state(pull, required)
+
+
+def _failing_join(
+    root: Path, base: str, default: str, task: str, releases: set[str]
+) -> str | None:
+    """The note for a PR/MR that joins the default branch, with one of the `releases`, into the shipping base and fails its checks."""
+    from forge import detect_forge
+
+    if not default:
+        return None
+    tip, default_tip = fetch_base(root, base), fetch_base(root, default)
+    release = revision_at(root, default_tip)
+    if (
+        release not in releases
+        or (held := revision_at(root, tip)) is None
+        or held != installed_revision(root)
+    ):
+        return None
+    gitlab = detect_forge(root) == "gitlab"
+    opened = (_gitlab_joining if gitlab else _github_joining)(root, base, task)
+    _fetch_heads(root, [head for _, head, *_ in opened])
+    for joining in opened:
+        if _carries(root, joining[1], tip, default_tip) and _fails(
+            root, tip, joining, gitlab
+        ):
+            return (
+                f"Hard Eng: newer verified revision {release} came before this PR opened. "
+                f"{joining[0]} joins {default} into {base}, brings that revision and fails "
+                f"its checks, so this repair ships first. After it merges, merge origin/{base} "
+                f"into {joining[2]} and push it: its checks then run on the repair."
+            )
+    return None
+
+
+def _github_joining(root: Path, base: str, task: str) -> list[Joining]:
+    """URL, head, branch, number and row of each other open PR of this repository into `base`; none when the task is no such PR."""
+    import json
+
+    from shipping import _pr_url, _sha, gh, git, origin_repository
+    from update_notices import github_task
+
+    repository = origin_repository(git(root, "remote", "get-url", "origin").strip())
+    if not github_task(root, repository, task, base):
+        return []
+    fields = "url,headRefOid,headRefName,isCrossRepository,baseRefName"
+    narrowed = ["--base", base, "--state", "open", "--limit", "100", "--json", fields]
+    rows = json.loads(gh(root, "pr", "list", "-R", repository, *narrowed))
+    number = _pr_url(task)[2]
+    return [
+        (url, _sha(row["headRefOid"], "join head"), row["headRefName"], found, row)
+        for row in rows
+        if row["isCrossRepository"] is False
+        and row["baseRefName"] == base
+        and row["headRefName"] != UPDATE_BRANCH
+        and (found := _pr_url(url := row["url"])[2]) != number
+    ]
+
+
+def _gitlab_joining(root: Path, base: str, task: str) -> list[Joining]:
+    """The same for the MRs of this project."""
+    from gitlab_tools import gitlab_open_mrs, own_task, task_into
+    from shipping import _sha
+
+    found = own_task(root, task)
+    if found is None or not task_into(root, found, base, UPDATE_BRANCH):
+        return []
+    return [
+        (
+            str(row["web_url"]),
+            _sha(row["sha"], "join head"),
+            str(row["source_branch"]),
+            number,
+            row,
+        )
+        for row in gitlab_open_mrs(root, *found[:2], base)
+        if isinstance(number := row["iid"], int)
+        and number != found[2]
+        and row["source_branch"] != UPDATE_BRANCH
+    ]
+
+
+def _fetch_heads(root: Path, heads: list[str]) -> None:
+    """A head that does not come stays unknown here, so it carries nothing."""
+    from challenge import known
+    from update_pr import git_lines
+
+    if missing := [head for head in heads if not known(root, head)]:
+        fetch = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin")
+        git_lines(root, *fetch, *missing)
+
+
+def _carries(root: Path, head: str, tip: str, default_tip: str) -> bool:
+    """`head` is a join of the default branch onto the present base with no work of its own, and holds the Hard Eng of the default branch unchanged."""
+    from ship_record import _adds_only
+    from update_pr import git_lines, holds
+
+    if not holds(root, tip, head) or not _adds_only(root, head, default_tip, tip):
+        return False
+    folders = [f"{commit}:.hooks" for commit in (head, default_tip)]
+    trees = git_lines(root, "rev-parse", *folders)
+    return trees is not None and len(set(trees)) == 1
+
+
+def _fails(root: Path, tip: str, joining: Joining, gitlab: bool) -> bool:
+    """Each required check of the join has a result, and one check failed."""
+    from gitlab_tools import gitlab_mr_failed_jobs, gitlab_sharded_hard_eng_prereqs
+    from update_notices import _required_checks, github_failed_checks
+
+    url, head, branch, number, row = joining
+    with candidate_worktree(root, head, hooks=False) as tree:
+        required = _required_checks(tree, tip)
+        sharded = gitlab_sharded_hard_eng_prereqs(tree) if gitlab else None
+    if gitlab:
+        return bool(gitlab_mr_failed_jobs(root, row, required, sharded))
+    repository = "/".join(url.split("/")[3:5]).lower()
+    return bool(github_failed_checks(root, repository, head, required, number, branch))
