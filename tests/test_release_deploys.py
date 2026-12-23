@@ -312,9 +312,13 @@ def gates(base: str) -> str:
 
 MOVE = (
     f"{WORKFLOW}: job `ship` deploys to production, and `shipping.base` is `main`, "
-    "so each merge releases. Move to the release flow: 1. create the branch `develop` from `main` "
+    "so each merge releases. Move to the release flow: "
+    "merge a waiting Hard Eng update PR first, if one is open, and run this check again; "
+    "1. create the branch `develop` from `main` "
     "on the forge, on its web page or with its API, as a local push runs this check; "
-    "2. on a branch `hotfix/release-flow` from `main`, "
+    "2. on a branch `hotfix/release-flow` from `main`, which may owe a cut of the recorded "
+    "findings in hard-eng.debt.json (HE-DEBT-SHRINK-ONLY; after the change, "
+    "`python3 .hooks/hard-eng.py check --base origin/main` on that branch prints the exact number), "
     "set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `main`, "
     "make every check named in `shipping.checks` run on `develop` pushes "
     "(workflow push branches and job conditions), "
@@ -333,19 +337,6 @@ def test_a_production_project_based_on_its_default_branch_fails(
 
 
 TWENTY_FIVE = {"gate": Counter({"a finding": 25})}
-
-
-def owed_steps(cut: int) -> str:
-    return MOVE.replace(
-        "Move to the release flow: 1.",
-        "Move to the release flow: merge a waiting Hard Eng update PR first, "
-        "as it owes no cut, and run this check again; 1.",
-    ).replace(
-        "2. on a branch `hotfix/release-flow` from `main`, ",
-        f"2. on a branch `hotfix/<slug>` from `main` that also fixes the {cut} recorded "
-        "findings the next PR into `main` must cut from hard-eng.debt.json "
-        "(HE-DEBT-SHRINK-ONLY), ",
-    )
 
 
 def task_branch(root: Path, base: Record, task: Record) -> Path:
@@ -382,7 +373,7 @@ def test_a_project_with_no_readable_debt_record_gets_the_present_steps(
 def test_a_project_with_no_release_base_ref_gets_the_present_steps(
     released: Path,
 ) -> None:
-    """#1428: with no `origin/<release>` the debt check cannot judge the PR, so the steps name no cut."""
+    """With no `origin/<release>` the debt check cannot judge the PR; the steps stay the same."""
     project = task_branch(
         released, Record(TWENTY_FIVE, {}, [(25, 0)]), Record(TWENTY_FIVE, {}, [(25, 1)])
     )
@@ -391,37 +382,34 @@ def test_a_project_with_no_release_base_ref_gets_the_present_steps(
 
 
 @pytest.mark.parametrize(
-    ("base", "task", "asked", "steps"),
+    ("base", "task", "asked"),
     [
         (
             Record(TWENTY_FIVE, {}, [(25, 0)]),
             Record(TWENTY_FIVE, {}, [(25, 0)]),
             ["Fix 2 more recorded findings"],
-            owed_steps(2),
         ),
         (
             Record(TWENTY_FIVE, {}, [(25, 0)]),
             Record(TWENTY_FIVE, {}, [(25, 1)]),
             ["Fix 2 more recorded findings"],
-            owed_steps(2),
         ),
         (
             Record(TWENTY_FIVE, {}, [(25, 0)], "an update"),
             Record(TWENTY_FIVE, {}, [(25, 0)]),
             [],
-            MOVE,
         ),
     ],
     ids=["before-adopt", "after-adopt", "waiting-mark-on-the-release-base"],
 )
-def test_the_move_steps_name_the_cut_the_next_pr_owes(
-    released: Path, base: Record, task: Record, asked: list[str], steps: str
+def test_the_move_steps_print_no_count(
+    released: Path, base: Record, task: Record, asked: list[str]
 ) -> None:
-    """#1428: the steps ask the cut that HE-DEBT-SHRINK-ONLY asks of a PR into the release branch: adopt already counts this PR, and the PR that records a waiting update owes none (debt.waiting_problems)."""
+    """#1745: the present branch cannot tell what a new branch from the release branch owes, so the steps name no number; the debt check on that branch, which the steps name, asks it."""
     project = task_branch(released, base, task)
     answer = "\n".join(shrink_problems(project, "origin/main", True))
     assert re.findall(r"Fix \d+ more recorded findings", answer) == asked
-    assert move_steps_of(project) == steps
+    assert move_steps_of(project) == MOVE
 
 
 def test_a_staging_only_project_keeps_its_base_branch(released: Path) -> None:
