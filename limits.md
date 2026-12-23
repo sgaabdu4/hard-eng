@@ -185,3 +185,16 @@
 - The delivery target of a project (stop at an open pull request, or merge) is not read yet. Who runs `merge` decides it.
 - `merge` reads no approval of a person and no open review thread. A branch rule of the host must ask for them.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.
+
+## Plan limits
+
+- Only JavaScript and TypeScript tests of the pinned Bun can be named. A test file of another language or another runner is refused by name.
+- A test title must be one literal text with no escape. A title from `test.each`, a joined text or a renamed `test` function is not found. The name of a `describe` block is not part of the title, so two tests of one file with the same title are refused.
+- The report gives the type of an error, not its origin. Project code or a `beforeEach` hook that throws an error with the name `AssertionError` counts as a failed check of the test.
+- An error of another type on the old code is no proof, also when it is the fault itself. Write such a test with an `expect` around the call.
+- The old commit gets no install script and no file that Git ignores. A test that needs one of them can fail there for that reason; only an assertion counts as proof.
+- The install of the old commit reads the package cache of the person, and the network for a package that the cache does not hold.
+- A `test`, `journey` or `pin` row is proved to name a test that is there, not that the test passes. `verify` runs it. A `pin` row does not check that the base holds a test of that name, only the file.
+- The base row is read from the same path. When a criteria file moves, its old regression rows are no longer settled and are told as tests that the base already holds.
+- The history from the base to HEAD must be one line of commits that each have one parent.
+- `plan` writes no record, so no later command reads its answer yet.
