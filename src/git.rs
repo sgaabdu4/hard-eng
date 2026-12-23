@@ -1526,6 +1526,18 @@ impl Drop for IndexCopy {
     }
 }
 
+/// The branch that `origin/HEAD` names in the clone.
+pub fn origin_default(root: &Path) -> Result<Option<String>, GitError> {
+    let args = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) {
+        return Ok(None);
+    }
+    let named = succeeded(&args, output)?;
+    let branch = utf8(&named)?.trim().strip_prefix("refs/remotes/origin/");
+    Ok(branch.map(str::to_owned))
+}
+
 pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "tree")
 }
