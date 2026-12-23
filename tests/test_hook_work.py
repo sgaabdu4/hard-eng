@@ -737,6 +737,9 @@ def test_each_run_is_one_fresh_process_and_the_sides_take_turns(
         *second,
         *first,
         *second,
+        *hook_work.SIDES,
+        *first,
+        *second,
     ], sides
 
 

@@ -635,7 +635,7 @@ def test_a_gate_entry_with_no_sample_count_takes_three_timed_runs_on_each_side(
     words += ["--head", head, "--runs", "1", "--count-runs", "1", "--entry", entry]
     assert hook_work.main(words) == 0
     assert verdicts(capsys.readouterr().out.splitlines()).keys() == {entry}
-    assert log.read_text().splitlines().count(entry) == 3 * (1 + 1 + 3)
+    assert log.read_text().splitlines().count(entry) == 3 * (1 + 1 + 3 + 1 + 1)
 
 
 def test_a_gate_that_fails_on_one_side_is_named(
