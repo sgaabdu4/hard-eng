@@ -7,21 +7,21 @@ import json
 import os
 import re
 import shutil
-import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Buffer, Callable, Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType, ModuleType, SimpleNamespace
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 from unittest import mock
 
 import pytest
+from local_sockets import block_remote_hosts
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group
@@ -247,23 +247,7 @@ def load_module(name: str, path: Path) -> ModuleType:
     return module
 
 
-LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
-
-
-class LocalSocket(socket.socket):
-    """A test must never reach a real host; local hosts and Unix sockets stay open."""
-
-    @override
-    def connect(self, address: object, /) -> None:
-        if isinstance(address, tuple):
-            if address[0] not in LOCAL_HOSTS:
-                pytest.fail(f"a test opened a connection to {address[0]}")
-            super().connect(address)
-        elif isinstance(address, str | Buffer):
-            super().connect(address)
-
-
-socket.socket = LocalSocket
+block_remote_hosts()
 
 
 def git(root: Path, *arguments: str) -> str:
