@@ -170,6 +170,22 @@ fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     Ok(found)
 }
 
+const HOOK_FILES: [&str; 2] = [".claude/settings.json", ".codex/hooks.json"];
+
+/// The tree without the two hook files, and without a folder that holds only its hook file.
+fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
+    let mut found = tree(root)?;
+    for name in HOOK_FILES {
+        let path = Path::new(name);
+        found.remove(path);
+        let folder = path.parent().ok_or("a hook file has a folder")?;
+        if !found.keys().any(|at| at.parent() == Some(folder)) {
+            found.remove(folder);
+        }
+    }
+    Ok(found)
+}
+
 fn install(root: &Path) -> Result<Output, Box<dyn Error>> {
     Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root"])
@@ -275,7 +291,10 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     let root = scratch::scratch("install-new")?;
     let said = installed(&root)?;
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
-    assert_eq!(said.trim(), "hard-eng install: wrote AGENTS.md");
+    assert_eq!(
+        said,
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+    );
     let here = scratch::scratch("install-new-here")?;
     let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
         .arg("install")
@@ -338,7 +357,7 @@ fn a_second_install_writes_nothing() -> Tested {
 }
 
 #[test]
-fn install_changes_no_file_but_the_two_rule_files() -> Tested {
+fn install_changes_no_file_but_the_two_rule_files_and_the_two_hook_files() -> Tested {
     let root = scratch::scratch("install-nothing-else")?;
     for (name, text) in [
         ("AGENTS.md", "own line\n"),
@@ -355,7 +374,10 @@ fn install_changes_no_file_but_the_two_rule_files() -> Tested {
     let mut before = tree(&root)?;
     installed(&root)?;
     let mut after = tree(&root)?;
-    for name in ["AGENTS.md", "AGENTS.override.md"] {
+    for name in ["AGENTS.md", "AGENTS.override.md"]
+        .iter()
+        .chain(&HOOK_FILES)
+    {
         assert_ne!(
             before.remove(Path::new(name)),
             after.remove(Path::new(name))
@@ -507,7 +529,7 @@ fn a_claude_pointer_file_passes_and_stays() -> Tested {
     support::write(&root, ".claude/CLAUDE.md", "@../AGENTS.md\n")?;
     let before = tree(&root)?;
     installed(&root)?;
-    let mut after = tree(&root)?;
+    let mut after = tree_beside_hooks(&root)?;
     assert!(after.remove(Path::new("AGENTS.md")).is_some());
     assert_eq!(after, before);
     Ok(())
@@ -904,14 +926,14 @@ fn a_root_reached_through_a_link_installs_into_the_real_folder() -> Tested {
 }
 
 #[test]
-fn a_linked_claude_folder_is_read_only_to_check_its_file() -> Tested {
+fn a_linked_claude_folder_is_refused_and_its_file_stays() -> Tested {
     let base = scratch::scratch("install-linked-claude-folder")?;
-    support::write(&base, "shared/CLAUDE.md", "# Shared rules\n")?;
+    support::write(&base, "shared/CLAUDE.md", "@../AGENTS.md\n")?;
     fs::create_dir(base.join("project"))?;
     symlink("../shared", base.join("project/.claude"))?;
     let before = tree(&base)?;
     let said = refused(&base.join("project"), "a linked .claude folder")?;
-    assert!(said.contains(".claude/CLAUDE.md"), "{said}");
+    assert!(said.contains(".claude is a symbolic link."), "{said}");
     assert_eq!(tree(&base)?, before);
     let rule_link = scratch::scratch("install-rule-link-words")?;
     symlink("elsewhere.md", rule_link.join("AGENTS.md"))?;
@@ -1171,9 +1193,9 @@ fn follow_row(
 ) -> Result<String, Box<dyn Error>> {
     let said = refused_at(given, root, case)?;
     repair()?;
-    let mut before = tree(root)?;
+    let mut before = tree_beside_hooks(root)?;
     follow(&said, given)?;
-    let mut after = tree(root)?;
+    let mut after = tree_beside_hooks(root)?;
     for name in ["AGENTS.md", "AGENTS.override.md"] {
         let kept = before.remove(Path::new(name));
         let now = after.remove(Path::new(name));
@@ -1313,6 +1335,229 @@ fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
             |root| Ok(symlink("missing.md", root.join("CLAUDE.local.md"))?),
             |root| Ok(fs::remove_file(root.join("CLAUDE.local.md"))?),
         ),
+        (
+            ".claude/settings.json with a comment",
+            |root| plant(root, ".claude/settings.json", b"{\n  // mine\n}\n"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with a comma after the last item",
+            |root| plant(root, ".claude/settings.json", b"{\"a\": 1,}"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with one name twice",
+            |root| plant(root, ".claude/settings.json", b"{\"a\": 1, \"a\": 2}"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json that is a list",
+            |root| plant(root, ".claude/settings.json", b"[]"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with only a space",
+            |root| plant(root, ".claude/settings.json", b" "),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with a byte order mark",
+            |root| plant(root, ".claude/settings.json", "\u{feff}{}".as_bytes()),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json is not UTF-8",
+            |root| plant(root, ".claude/settings.json", b"{\"a\": \"\xff\"}"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with hooks as a list",
+            |root| plant(root, ".claude/settings.json", b"{\"hooks\": []}"),
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with an event as an object",
+            |root| {
+                plant(
+                    root,
+                    ".claude/settings.json",
+                    b"{\"hooks\": {\"Stop\": {}}}",
+                )
+            },
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with a group without handlers",
+            |root| {
+                plant(
+                    root,
+                    ".claude/settings.json",
+                    b"{\"hooks\": {\"Start\": [{\"command\": \"x\"}]}}",
+                )
+            },
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json with a handler as text",
+            |root| {
+                plant(
+                    root,
+                    ".claude/settings.json",
+                    b"{\"hooks\": {\"Stop\": [{\"hooks\": [\"x\"]}]}}",
+                )
+            },
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json that runs the older program",
+            |root| {
+                plant(root, ".claude/settings.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.hooks/hard-eng.py\" stop claude"}]}]}}"#)
+            },
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json that runs another file of the older program",
+            |root| {
+                plant(root, ".claude/settings.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ".hooks/polling.py"}]}]}}"#)
+            },
+            |root| plant(root, ".claude/settings.json", b"{}\n"),
+        ),
+        (
+            ".claude/settings.json as a link",
+            |root| {
+                plant(root, "kept.json", b"{}")?;
+                fs::create_dir_all(root.join(".claude"))?;
+                Ok(symlink("../kept.json", root.join(".claude/settings.json"))?)
+            },
+            |root| Ok(fs::remove_file(root.join(".claude/settings.json"))?),
+        ),
+        (
+            ".claude as a file",
+            |root| plant(root, ".claude", b"own\n"),
+            |root| Ok(fs::rename(root.join(".claude"), root.join("moved-away"))?),
+        ),
+        (
+            ".claude as a dangling link",
+            |root| Ok(symlink("missing", root.join(".claude"))?),
+            |root| Ok(fs::remove_file(root.join(".claude"))?),
+        ),
+        (
+            ".codex/hooks.json with a comment",
+            |root| plant(root, ".codex/hooks.json", b"{\n  // mine\n}\n"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with a comma after the last item",
+            |root| plant(root, ".codex/hooks.json", b"{\"a\": 1,}"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with one name twice",
+            |root| plant(root, ".codex/hooks.json", b"{\"a\": 1, \"a\": 2}"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json that is a list",
+            |root| plant(root, ".codex/hooks.json", b"[]"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with only a space",
+            |root| plant(root, ".codex/hooks.json", b" "),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with a byte order mark",
+            |root| plant(root, ".codex/hooks.json", "\u{feff}{}".as_bytes()),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json is not UTF-8",
+            |root| plant(root, ".codex/hooks.json", b"{\"a\": \"\xff\"}"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with hooks as a list",
+            |root| plant(root, ".codex/hooks.json", b"{\"hooks\": []}"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with an event as an object",
+            |root| plant(root, ".codex/hooks.json", b"{\"hooks\": {\"Stop\": {}}}"),
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with a group without handlers",
+            |root| {
+                plant(
+                    root,
+                    ".codex/hooks.json",
+                    b"{\"hooks\": {\"Start\": [{\"command\": \"x\"}]}}",
+                )
+            },
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json with a handler as text",
+            |root| {
+                plant(
+                    root,
+                    ".codex/hooks.json",
+                    b"{\"hooks\": {\"Stop\": [{\"hooks\": [\"x\"]}]}}",
+                )
+            },
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json that runs the older program",
+            |root| {
+                plant(root, ".codex/hooks.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.hooks/hard-eng.py\" stop claude"}]}]}}"#)
+            },
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json that runs another file of the older program",
+            |root| {
+                plant(root, ".codex/hooks.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ".hooks/polling.py"}]}]}}"#)
+            },
+            |root| plant(root, ".codex/hooks.json", b"{}\n"),
+        ),
+        (
+            ".codex/hooks.json as a link",
+            |root| {
+                plant(root, "kept.json", b"{}")?;
+                fs::create_dir_all(root.join(".codex"))?;
+                Ok(symlink("../kept.json", root.join(".codex/hooks.json"))?)
+            },
+            |root| Ok(fs::remove_file(root.join(".codex/hooks.json"))?),
+        ),
+        (
+            ".codex as a file",
+            |root| plant(root, ".codex", b"own\n"),
+            |root| Ok(fs::rename(root.join(".codex"), root.join("moved-away"))?),
+        ),
+        (
+            ".codex as a dangling link",
+            |root| Ok(symlink("missing", root.join(".codex"))?),
+            |root| Ok(fs::remove_file(root.join(".codex"))?),
+        ),
+        (
+            "disableAllHooks in .claude/settings.json",
+            |root| {
+                plant(
+                    root,
+                    ".claude/settings.json",
+                    b"{\"disableAllHooks\": true}",
+                )
+            },
+            |root| {
+                plant(
+                    root,
+                    ".claude/settings.json",
+                    b"{\"disableAllHooks\": false}",
+                )
+            },
+        ),
     ];
     for (case, setup, repair) in rows {
         let root = scratch::scratch("install-table-other")?;
@@ -1410,6 +1655,234 @@ fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
     );
     follow(&said, &root)?;
     assert!(read(&root, "AGENTS.md")?.ends_with("\nown line\nappended during install\n"));
+    Ok(())
+}
+
+const NEW_HOOKS: &str = r#"{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+#[test]
+fn install_writes_the_same_hooks_for_both_clients_and_a_second_run_writes_nothing() -> Tested {
+    let root = scratch::scratch("install-hooks-new")?;
+    installed(&root)?;
+    let mut first = Vec::new();
+    for name in HOOK_FILES {
+        assert_eq!(read(&root, name)?, NEW_HOOKS, "{name}");
+        first.push(fs::metadata(root.join(name))?.ino());
+    }
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    for (name, before) in HOOK_FILES.iter().zip(first) {
+        assert_eq!(fs::metadata(root.join(name))?.ino(), before, "{name}");
+    }
+    support::write(&root, ".codex/hooks.json", "")?;
+    installed(&root)?;
+    assert_eq!(read(&root, ".codex/hooks.json")?, NEW_HOOKS);
+    fs::remove_file(root.join(".claude/settings.json"))?;
+    assert_eq!(
+        installed(&root)?,
+        "hard-eng install: wrote .claude/settings.json\n",
+        "the words on Codex come only with its file"
+    );
+    Ok(())
+}
+
+const OWN_GUARD: &str = r#"            {
+                "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 10
+                    }
+                ]
+            }"#;
+const OWN_STOP: &str = r#"            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 600
+                    }
+                ]
+            }"#;
+
+fn settings(guards: &[&str], stops: &[&str]) -> String {
+    format!(
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [{{\"hooks\": []}}]\n    }},\n    \"limit\": 1.50\n}}",
+        guards.join(",\n"),
+        stops.join(",\n"),
+    )
+}
+
+#[test]
+fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own() -> Tested {
+    let mine = r#"            {"matcher": "Write|Bash", "hooks": [{"type": "command",  "command": "./mine.sh"}]}"#;
+    let other = r#"            {"hooks": [{"type": "command", "command": "echo hard-eng hook"}]}"#;
+    let path = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "/opt/tools/hard-eng hook"}]}"#;
+    let quoted = r#"            {"matcher": "*", "hooks": [{"type": "command", "command": "\"hard-eng\" hook"}]}"#;
+    let old = r#"            {"hooks": [{"type": "command", "command": "hard-eng hook", "timeout": 60}]}"#;
+    let mixed = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}, {"type": "command", "command": "hard-eng hook"}]}"#;
+    let left = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}]}"#;
+    let rows = [
+        (
+            "no group",
+            vec![mine],
+            vec![other],
+            vec![mine, OWN_GUARD],
+            vec![other, OWN_STOP],
+        ),
+        (
+            "an old group",
+            vec![path, mine],
+            vec![old, other],
+            vec![OWN_GUARD, mine],
+            vec![OWN_STOP, other],
+        ),
+        (
+            "two groups",
+            vec![mine, path, quoted],
+            vec![old, old],
+            vec![mine, OWN_GUARD],
+            vec![OWN_STOP],
+        ),
+        (
+            "an old one and the present one",
+            vec![path, mine, OWN_GUARD],
+            vec![OWN_STOP, old],
+            vec![mine, OWN_GUARD],
+            vec![OWN_STOP],
+        ),
+        (
+            "a shared group",
+            vec![mixed],
+            vec![other, OWN_STOP],
+            vec![left, OWN_GUARD],
+            vec![other, OWN_STOP],
+        ),
+    ];
+    let root = scratch::scratch("install-hooks-kept")?;
+    for (case, guards, stops, wanted_guards, wanted_stops) in rows {
+        for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
+            support::write(&root, name, &settings(&guards, &stops).replace('\n', line))?;
+        }
+        installed(&root)?;
+        let wanted = settings(&wanted_guards, &wanted_stops);
+        for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
+            assert_eq!(
+                read(&root, name)?,
+                wanted.replace('\n', line),
+                "{case}: {name}"
+            );
+        }
+        assert_eq!(installed(&root)?, "hard-eng install: unchanged\n", "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_hook_file_that_only_names_the_folder_of_the_older_program_passes() -> Tested {
+    let root = scratch::scratch("install-hooks-near")?;
+    for command in [
+        "echo .hooks",
+        "my.hooks/run.sh",
+        "ls .hooks-old/",
+        ".githooks/pre-push",
+    ] {
+        let text = serde_json::json!({ "note": ".hooks/hard-eng.py", "hooks": { "Stop": [
+            { "hooks": [{ "type": "command", "command": command }] }
+        ]}});
+        support::write(&root, ".claude/settings.json", &text.to_string())?;
+        installed(&root)?;
+        assert!(read(&root, ".claude/settings.json")?.contains(command));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rewritten_hook_file_keeps_its_mode_and_a_failed_write_removes_a_new_folder() -> Tested {
+    let root = scratch::scratch("install-hooks-fails")?;
+    let large = format!("{{\"note\": \"{}\"}}\n", "x".repeat(1 << 20));
+    support::write(&root, ".codex/hooks.json", &large)?;
+    let codex = root.join(".codex/hooks.json");
+    fs::set_permissions(&codex, fs::Permissions::from_mode(0o600))?;
+    let before = tree(&root)?;
+    let out = under_size_limit(&root, true)?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("cannot write .codex/hooks.json"), "{said}");
+    assert_eq!(tree(&root)?, before, "{said}");
+    follow(&said, &root)?;
+    assert_eq!(fs::metadata(&codex)?.mode() & 0o777, 0o600);
+    Ok(())
+}
+
+#[test]
+fn an_edit_to_a_hook_file_while_install_runs_is_kept_and_install_refuses() -> Tested {
+    let root = scratch::scratch("install-hooks-changed-midway")?;
+    support::write(&root, "AGENTS.override.md", &"own text\n".repeat(1 << 21))?;
+    support::write(&root, ".claude/settings.json", "{}\n")?;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["install", "--root"])
+        .arg(&root)
+        .stderr(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()?;
+    let mut edited = false;
+    while !edited && child.try_wait()?.is_none() {
+        edited = fs::read_dir(&root)?.filter_map(Result::ok).any(|entry| {
+            let name = entry.file_name();
+            name.as_encoded_bytes().starts_with(b".AGENTS.md.hard-eng-")
+        });
+    }
+    support::write(&root, ".claude/settings.json", "{\"model\": \"own\"}\n")?;
+    let out = child.wait_with_output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert!(edited, "install ended before its temporary file was seen");
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(".claude/settings.json changed while install ran, so install did not write it. AGENTS.md, AGENTS.override.md is already written"),
+        "{said}"
+    );
+    assert_eq!(
+        read(&root, ".claude/settings.json")?,
+        "{\"model\": \"own\"}\n"
+    );
+    let left: Vec<PathBuf> = tree(&root)?.into_keys().collect();
+    let wanted = [
+        ".claude",
+        ".claude/settings.json",
+        "AGENTS.md",
+        "AGENTS.override.md",
+    ];
+    assert_eq!(left, wanted.map(PathBuf::from));
+    follow(&said, &root)?;
+    assert!(read(&root, ".claude/settings.json")?.contains("\"model\": \"own\""));
     Ok(())
 }
 
@@ -1774,8 +2247,8 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
     if out.status.code() != Some(0) || !said.is_empty() {
         return Err(fault.into());
     }
-    let left: Vec<PathBuf> = tree(root)?.into_keys().collect();
-    let right = out.stdout == b"hard-eng install: wrote AGENTS.md, AGENTS.override.md\n"
+    let left: Vec<PathBuf> = tree_beside_hooks(root)?.into_keys().collect();
+    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json\n")
         && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
         && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
         && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];
