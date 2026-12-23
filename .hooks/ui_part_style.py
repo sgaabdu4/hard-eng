@@ -74,8 +74,9 @@ class Block:
 class Parts:
     """The library parts of one package: the classes that each part file holds, and the parts by name and file."""
 
-    named: dict[str, str]
-    classes: dict[str, set[str]]
+    named: dict[str, str] = field(default_factory=dict)
+    classes: dict[str, set[str]] = field(default_factory=dict)
+    texts: list[str] = field(default_factory=list)
 
 
 def nested(outer: list[str], head: str) -> list[str]:
@@ -141,7 +142,7 @@ def string_words(text: str) -> set[str]:
     return {word for hit in STRING_TOKEN.finditer(text) for word in words(hit[2])}
 
 
-def own_classes(head: str) -> set[str]:
+def own_classes(head: str) -> frozenset[str]:
     """The literal class names that an opening tag itself carries, not those of a tag inside one of its values."""
     depth = 0
     for token in TAG_TOKEN.finditer(head):
@@ -150,8 +151,8 @@ def own_classes(head: str) -> set[str]:
             hit = CLASS_STRING.match(head, token.start("class"))
             if hit is None and (brace := OPEN_BRACE.match(head, token.end())):
                 hit = CLASS_STRING.match(head, brace.end())
-            return words(hit[2]) if hit else set()
-    return set()
+            return frozenset(words(hit[2])) if hit else frozenset()
+    return frozenset()
 
 
 def package_parts(
@@ -173,7 +174,8 @@ def package_parts(
         for name in held if language == "web" else ():
             holders.setdefault(name, []).append(part)
     for name, text in files.items():
-        parts = found.setdefault(package_dir(root, name), Parts({}, {}))
+        parts = found.setdefault(package_dir(root, name), Parts())
+        parts.texts.append(text)
         parts.named[name] = ", ".join(holders.get(name, []))
         if name in holders:
             code = without_block_comments(text)
@@ -186,6 +188,10 @@ def imported_parts(name: str, text: str, parts: Parts) -> dict[str, tuple[str, s
     """Each local tag name that an import of this file binds to a library part, with the part and its file."""
     found: dict[str, tuple[str, str]] = {}
     known: dict[str, set[str]] = {file: set() for file in parts.named}
+    files_of: dict[str, list[str]] = {}
+    for file, held in parts.named.items():
+        for part in held.split(", "):
+            files_of.setdefault(part, []).append(file)
     for hit in IMPORT_CLAUSE.finditer(text):
         target = (
             _resolve_relative(name, hit[3], known)
@@ -201,9 +207,7 @@ def imported_parts(name: str, text: str, parts: Parts) -> dict[str, tuple[str, s
             single = target.endswith(FILE_PARTS)
             bound[local] = parts.named[target] if single else local
         for local, part in bound.items():
-            holders = [
-                file for file, held in parts.named.items() if part in held.split(", ")
-            ]
+            holders = files_of.get(part, [])
             if target in holders:
                 found[local] = (part, target)
             elif len(holders) == 1:
@@ -222,7 +226,7 @@ def given_classes(
         if (part := imported.get(tag[1])) and (
             given := own_classes(_toggle_span(code, tag.end())[0])
         ):
-            found.setdefault(part, set()).add(frozenset(given))
+            found.setdefault(part, set()).add(given)
     return found
 
 
@@ -234,11 +238,11 @@ def root_names(texts: list[str]) -> set[str]:
             for tag in ROOT_TAG.finditer(text):
                 head = _toggle_span(text, tag.end())[0]
                 found |= {f".{word}" for word in own_classes(head)}
-                found |= set(DATA_NAME.findall(head))
+                found.update(DATA_NAME.findall(head))
         if "documentElement" in text or "document.body" in text:
             for hit in ROOT_SCRIPT.finditer(text):
                 found |= {f"data-{kebab(key)}" for key in DATASET.findall(hit[1])}
-                found |= set(DATA_NAME.findall(hit[1]))
+                found.update(DATA_NAME.findall(hit[1]))
                 if "class" in hit[1]:
                     found |= {f".{word}" for word in string_words(hit[1])}
     return found
@@ -344,6 +348,29 @@ def switch_findings(
     ]
 
 
+def package_findings(
+    sheets: dict[str, list[Block]],
+    page_sheets: list[str],
+    screens: dict[str, str],
+    no_screens: set[str],
+    parts: Parts,
+    styled: set[str],
+) -> list[str]:
+    """The findings of one package. `styled` holds the classes of the library stylesheets, and `no_screens` the files that no page stylesheet reaches."""
+    used = {word for text in screens.values() for word in string_words(text)}
+    given: dict[tuple[str, str], set[frozenset[str]]] = {}
+    for name, text in screens.items():
+        for part, tags in (
+            {} if name in no_screens else given_classes(name, text, parts)
+        ).items():
+            given.setdefault(part, set()).update(tags)
+    found: list[str] = []
+    for name in page_sheets:
+        found += page_findings(name, sheets[name], parts, given, styled - used)
+    on_root = root_names([*screens.values(), *parts.texts])
+    return found + switch_findings(sheets, on_root, parts, used)
+
+
 def part_style_findings(
     root: Path,
     texts: dict[str, str],
@@ -354,30 +381,28 @@ def part_style_findings(
 ) -> list[str]:
     """The page styles that change a library part, and the root switches that paint over the parts, for each package of the judged web files. `ui-source.md` holds what is not read."""
     sheets: dict[Path, dict[str, list[Block]]] = {}
-    for name in names:
-        if name.endswith(STYLE_SUFFIXES) and ".module." not in name:
-            rules = style_rules(name, texts[name])
+    screens: dict[Path, dict[str, str]] = {}
+    for name in sorted(names):
+        if not name.endswith(STYLE_SUFFIXES):
+            if not inside(name, library):
+                screens.setdefault(package_dir(root, name), {})[name] = texts[name]
+        elif ".module." not in name and (rules := style_rules(name, texts[name])):
             sheets.setdefault(package_dir(root, name), {})[name] = rules
-    if not any(rules for by_name in sheets.values() for rules in by_name.values()):
+    if not sheets:
         return []
-    screens: dict[Path, list[str]] = {}
-    for name in names:
-        if not name.endswith(STYLE_SUFFIXES) and not inside(name, library):
-            screens.setdefault(package_dir(root, name), []).append(name)
     plain = {name: texts[name] for name in names if ".module." not in name}
     styled = exposed_layout_classes(plain, library)
-    found: list[str] = []
-    for package, parts in package_parts(root, texts, names, library, styled).items():
-        by_name = sheets.get(package, {})
-        pages = {name: texts[name] for name in screens.get(package, [])}
-        used = {word for text in pages.values() for word in string_words(text)}
-        given: dict[tuple[str, str], set[frozenset[str]]] = {}
-        for name in pages.keys() - exempt_files:
-            for part, tags in given_classes(name, texts[name], parts).items():
-                given.setdefault(part, set()).update(tags)
-        for name in sorted(by_name):
-            if not inside(name, library) and name not in token_files:
-                found += page_findings(name, by_name[name], parts, given, styled - used)
-        web = [*pages.values(), *(texts[name] for name in parts.named)]
-        found += switch_findings(by_name, root_names(web), parts, used)
-    return found
+    parts_of = package_parts(root, texts, names, library, styled)
+    return [
+        line
+        for package, by_name in sheets.items()
+        if package in parts_of
+        for line in package_findings(
+            by_name,
+            [n for n in by_name if not inside(n, library) and n not in token_files],
+            screens.get(package, {}),
+            exempt_files,
+            parts_of[package],
+            styled,
+        )
+    ]
