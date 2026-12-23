@@ -1,9 +1,14 @@
 use crate::covered::in_folder;
+use crate::dart_format::resolved;
 use crate::report::{Location, Outcome};
+use crate::work::{self, CheckError, io};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use url::Url;
 
 const KINDS: [&str; 10] = [
@@ -19,6 +24,118 @@ const KINDS: [&str; 10] = [
     "done",
 ];
 const CUT: &str = "the report has no final done event, so the run did not finish";
+pub const REPORT: &str = "dart-test.report.jsonl";
+pub const LCOV: &str = "dart-test.lcov.info";
+pub const LOG: &str = "dart-test.output.txt";
+
+pub enum Runner<'a> {
+    Dart(&'a Path),
+    Flutter(&'a Path),
+}
+
+pub struct Start<'a> {
+    pub runner: Runner<'a>,
+    pub package: &'a Path,
+    pub out: &'a Path,
+    pub workers: u64,
+}
+
+pub struct Ran {
+    pub code: Option<i32>,
+    pub report: Vec<u8>,
+    pub lcov: Option<Vec<u8>>,
+}
+
+pub fn uses_flutter(package: &Path) -> Result<bool, CheckError> {
+    let file = package.join("pubspec.yaml");
+    let unread = |why: String| {
+        CheckError(format!(
+            "{} cannot be read: {why}",
+            crate::git::shown(&file)
+        ))
+    };
+    let bytes = fs::read(&file).map_err(|error| unread(error.to_string()))?;
+    let spec: Value = yaml_serde::from_slice(&bytes).map_err(|error| unread(error.to_string()))?;
+    Ok(["dependencies", "dev_dependencies"].iter().any(|section| {
+        ["flutter", "flutter_test"]
+            .iter()
+            .any(|name| spec[section][name]["sdk"] == "flutter")
+    }))
+}
+
+fn joined(flag: &str, path: &Path) -> OsString {
+    let mut argument = OsString::from(flag);
+    argument.push(path);
+    argument
+}
+
+fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
+    let (program, flutter) = match start.runner {
+        Runner::Dart(program) => (program, false),
+        Runner::Flutter(program) => (program, true),
+    };
+    let mut command = work::tool_command(program, start.package);
+    command
+        .envs(work::TEST_ENV)
+        .env("DART_SUPPRESS_ANALYTICS", "true");
+    if let Some(cache) = std::env::var_os("PUB_CACHE") {
+        command.env("PUB_CACHE", cache);
+    }
+    if flutter {
+        command.args(["--suppress-analytics", "--no-version-check"]);
+        command.args(["test", "--no-pub", "--machine", "--coverage"]);
+    } else {
+        command.args(["test", "--reporter=expanded"]);
+        command.arg(joined("--file-reporter=json:", report));
+    }
+    command
+        .arg(joined("--coverage-path=", lcov))
+        .arg(format!("--concurrency={}", start.workers));
+    command
+}
+
+fn read_if_written(path: &Path) -> Result<Option<Vec<u8>>, CheckError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(io(error)),
+    }
+}
+
+pub fn run(
+    start: &Start<'_>,
+    output: impl FnOnce(Command) -> std::io::Result<Output>,
+) -> Result<Ran, CheckError> {
+    if !resolved(start.package) {
+        return Err(CheckError(format!(
+            "{} has no resolved packages. Next step: run dart pub get or flutter pub get.",
+            crate::git::shown(start.package)
+        )));
+    }
+    let out = work::absolute(start.out)?;
+    fs::create_dir_all(&out).map_err(io)?;
+    let (report, lcov) = (out.join(REPORT), out.join(LCOV));
+    for stale in [&report, &lcov] {
+        if let Err(error) = fs::remove_file(stale)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(io(error));
+        }
+    }
+    let done = output(command(start, &report, &lcov))
+        .map_err(|error| CheckError(format!("dart test cannot start: {error}")))?;
+    if matches!(start.runner, Runner::Flutter(_)) {
+        fs::write(&report, &done.stdout).map_err(io)?;
+    }
+    let mut log = done.stdout;
+    log.extend_from_slice(&done.stderr);
+    fs::write(out.join(LOG), log).map_err(io)?;
+    Ok(Ran {
+        code: done.status.code(),
+        report: read_if_written(&report)?.unwrap_or_default(),
+        lcov: read_if_written(&lcov)?,
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Case {
