@@ -21,6 +21,7 @@ from bun_reach import (
     cached_yaml,
     install_launcher,
     link_bun_outside_mise,
+    shared_lock,
     unmark_tools,
     without_store_bun,
 )
@@ -642,8 +643,7 @@ def held_launcher(launchers: Path) -> Generator[Path | None]:
             yield None
             return
         launchers.mkdir(parents=True, exist_ok=True)
-        with (launchers / f"{launcher.name}.lock").open("a") as lock:
-            _flock(lock)
+        with shared_lock(launchers / f"{launcher.name}.lock"):
             if (launcher / MISE_BINARY).is_file():
                 yield launcher
                 return
@@ -967,8 +967,7 @@ def mise_launcher(
     launchers.mkdir(parents=True, exist_ok=True)
     version = TOOL_VERSIONS["mise"]
     installation = launchers / version
-    with (launchers / f"{version}.lock").open("a") as use:
-        _flock(use)
+    with shared_lock(launchers / f"{version}.lock"):
         with (launchers / "install.lock").open("a") as install:
             if _flock(install, True, (installation / MISE_BINARY).is_file()):
                 if not (installation / MISE_BINARY).is_file():
@@ -991,3 +990,4 @@ def prune_launchers(launchers: Path, current: str) -> None:
             if not _flock(lock, exclusive=True, nonblock=True):
                 continue
             shutil.rmtree(path, ignore_errors=True)
+            (launchers / f"{path.name}.lock").unlink()

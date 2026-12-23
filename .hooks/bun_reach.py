@@ -10,7 +10,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from gate_config import Group
@@ -206,6 +206,21 @@ def unmark_tools(data: str, folders: Iterable[str]) -> None:
     for folder in folders:
         with suppress(OSError):
             os.unlink(os.path.join(installs, folder, UNNAMED_TOOL_MARK))
+
+
+def shared_lock(path: Path) -> IO[str]:
+    """Share-lock the file that the path names once the lock is held: a prune may have removed the one first opened, and a lock on it holds nothing."""
+    import fcntl
+
+    while True:
+        handle = path.open("a")
+        fcntl.flock(handle, fcntl.LOCK_SH)
+        try:
+            if os.fstat(handle.fileno()).st_ino == os.stat(path).st_ino:
+                return handle
+        except FileNotFoundError:
+            pass
+        handle.close()
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
