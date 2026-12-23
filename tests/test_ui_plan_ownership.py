@@ -156,3 +156,33 @@ def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
     plans["features/b/PLAN.md"] += "Surface: src/pages/\n"
     both = str(plans_reference_problem(plans, [BUTTON, "src/pages/Home.tsx"]))
     assert "on `Owners: src/components/` and `Surface: src/pages/`" in both
+
+
+OTHER = "src/screens/other.tsx"
+
+
+@pytest.mark.parametrize(
+    ("written", "owned"),
+    [
+        ("`src/screens/{one,two}.tsx`", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        ("src/screens/{one, two}.tsx", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        ("src/{screens,parts}/{one,two}.tsx", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        ("(src/screens/{one,two}.tsx).", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        ("src/screens/{one,{two}}.tsx", []),
+        ("src/screens/{one,two", []),
+        ("src/screens/one,two}.tsx", []),
+        ("src/screens/{}", []),
+        ("src/screens/{one,}.tsx", []),
+        ("src/screens/{id}", []),
+        ("src/screens/{one two,three}", []),
+        ("src/screens/{one,two}/", []),
+        ("src/screens/{one, and src/screens/other.tsx", [OTHER]),
+    ],
+)
+def test_a_brace_form_names_its_paths_and_never_its_folder(
+    written: str, owned: list[str]
+) -> None:
+    from ui_plan_owner import owner_lines
+
+    files = ["src/screens/one.tsx", "src/screens/two.tsx", OTHER]
+    assert list(owner_lines(f"Owners: {written}\n", files)) == owned
