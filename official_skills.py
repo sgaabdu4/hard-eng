@@ -1,6 +1,7 @@
 """Rebuild each embedded official skill folder exactly from the upstream commit its SOURCE.json records, and open the daily pull request that moves the due pins."""
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -13,6 +14,10 @@ import tarfile
 import tempfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from gate_config import Gate, Group
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
@@ -46,7 +51,7 @@ PINS_BODY = """## Summary
 - Each official skill copy or skill submodule here trailed its source past the two-day cutoff.
 - This change moves those pins and rebuilds the copies. It changes nothing else.
 - The daily job opened this branch. It never merges it.
-
+{left}
 If GitHub holds the checks, select **Approve workflows to run** in the merge box.
 If the check asks for a plan, add one to this branch.
 
@@ -72,6 +77,12 @@ flowchart LR
 Undo: revert the commit of this pull request.
 
 Not checked: whether the new upstream text is right for agents; read the diff before the merge.
+"""
+LEFT = """
+This change does not move these pins. A person must look at each one:
+
+```text
+{left}```
 """
 LOOKUP = re.compile(r' ?\(via `(?:npx|pnpx) [^`]*? retrieve "([^"]+)"`\)')
 
@@ -326,27 +337,60 @@ def sync(
     formatter(record)
 
 
-def move_due(root: Path, work: Path) -> int:
-    """Move each source pin that the freshness check calls due, and write the change to `pins.patch`; no patch when nothing moved or a pin needs a person."""
-    from dependency_bump import apply_repairs, due_repairs
+def pin_gates(root: Path) -> list[tuple[str, "Group"]]:
+    """The path of each listed pin file or skill submodule, with the freshness gate that reads this path alone."""
     from gate_config import load_groups
 
-    groups = load_groups(root)
-    for group in groups:
-        group["checks"] = [
-            gate for gate in group["checks"] if gate["name"] == "source-freshness"
-        ]
-    repairs, manual = due_repairs(root, groups)
-    if code := apply_repairs(root, repairs, manual, work / "steps.txt"):
-        return code
-    git(root, "add", "--all", "--", ".agents")
+    found: list[tuple[str, Group]] = []
+    for group in load_groups(root):
+        for gate in group["checks"]:
+            if gate["name"] != "source-freshness":
+                continue
+            for line in git(root, *gate["command"][1:]).decode().splitlines():
+                path = line.split("\t", 1)[1]
+                alone = ["git", "ls-files", "--stage", "--", f":(literal){path}"]
+                checks: list[Gate] = [{**gate, "command": alone}]
+                found.append((path, {**group, "checks": checks}))
+    return found
+
+
+def move_due(root: Path, work: Path) -> int:
+    """Move each source pin that the freshness check calls due, one by one, and write the change to `pins.patch`; a pin that needs a person is named and holds back no other."""
+    from dependency_bump import apply_repairs, due_repairs
+
+    listed = work / "steps.txt"
+    steps: list[str] = []
+    left: list[str] = []
+    for path, group in pin_gates(root):
+        # The gate's own words speak of every pin, but it reads one here.
+        with contextlib.redirect_stdout(io.StringIO()):
+            repairs, manual = due_repairs(root, [group])
+        left += manual
+        if not repairs:
+            continue
+        pinned = path.removesuffix("/SOURCE.json")
+        try:
+            apply_repairs(root, repairs, [], listed)
+        except subprocess.SubprocessError as error:
+            git(root, "checkout", "--quiet", "--", pinned)
+            left.append(f"{path}: the move failed: {error}")
+            continue
+        steps += listed.read_text().splitlines()
+        git(root, "add", "--all", "--", pinned)
+    if not steps and not left:
+        return apply_repairs(root, [], [], listed)
+    listed.write_text("".join(f"{line}\n" for line in dict.fromkeys(steps)))
+    (work / "left.txt").write_text("".join(f"{line}\n" for line in left))
+    if left:
+        print("Not moved; a person must look at each of these:\n" + "\n".join(left))
     if patch := git(root, "diff", "--cached", "--binary"):
         (work / "pins.patch").write_bytes(patch)
-    return 0
+        return 0
+    return int(bool(left))
 
 
-def pins_body(steps: str) -> str:
-    return PINS_BODY.format(steps=steps)
+def pins_body(steps: str, left: str = "") -> str:
+    return PINS_BODY.format(steps=steps, left=LEFT.format(left=left) if left else "")
 
 
 def own_pull(repository: str) -> str | None:
@@ -399,8 +443,8 @@ def publish(root: Path, work: Path, repository: str) -> int:
         )
         return 0
     git(root, "apply", "--cached", str(work / "pins.patch"))
-    steps = (work / "steps.txt").read_text()
-    if reason := refusal(root, steps):
+    steps, left = ((work / name).read_text() for name in ("steps.txt", "left.txt"))
+    if reason := refusal(root, steps + left):
         print(f"Refused: {reason}")
         return 1
     git(root, *PINS_BOT, "commit", "--quiet", "--message", PINS_TITLE)
@@ -412,7 +456,7 @@ def publish(root: Path, work: Path, repository: str) -> int:
         check=True,
     )
     body = work / "body.md"
-    body.write_text(pins_body(steps))
+    body.write_text(pins_body(steps, left))
     opened = subprocess.run(
         ["gh", "pr", "create", "--repo", repository, "--base", PINS_BASE]
         + ["--head", PINS_BRANCH, "--title", PINS_TITLE, "--body-file", str(body)],
