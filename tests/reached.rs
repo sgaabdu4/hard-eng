@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::graph::{Cause, Side, pick, with_dependencies};
+use hard_eng::graph::{Cause, pick, with_dependencies};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -593,7 +593,6 @@ fn a_lock_that_does_not_match_a_manifest_is_refused_with_the_file_named() -> Fin
 
 fn old(path: &str) -> Cause {
     Cause::OldLock {
-        side: Side::Head,
         path: path.to_owned(),
     }
 }

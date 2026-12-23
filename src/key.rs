@@ -49,7 +49,6 @@ pub(crate) enum Repair {
     Read,
     Records,
     Install,
-    Lock,
     Repository,
     Retry,
     Ancestor,
@@ -79,7 +78,6 @@ impl Repair {
         match self {
             Self::Records => "Move the store and records folders outside the project.",
             Self::Install => "Install the project packages.",
-            Self::Lock => "Run bun install, so that bun.lock matches each package.json.",
             Self::Repository => "Run from a project inside the repository.",
             Self::Retry => "Retry with the project files available and unchanged.",
             Self::Ancestor => "Move the project out from under that Bun input.",
@@ -452,9 +450,6 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
             ),
             Repair::Graph,
         ),
-        Some(graph::Cause::OldLock { path, .. }) => {
-            (format!(": bun.lock does not match {path}"), Repair::Lock)
-        }
         Some(graph::Cause::DuplicateName { name, .. }) => (
             format!(": two packages have the name {name}"),
             Repair::Graph,
@@ -484,7 +479,6 @@ fn settings_fault(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Un
             cause,
             graph::Cause::UnreadableManifest { side, .. }
             | graph::Cause::UnknownWorkspaceDependency { side, .. }
-            | graph::Cause::OldLock { side, .. }
             | graph::Cause::DuplicateName { side, .. } if *side == graph::Side::Head
         )
     };

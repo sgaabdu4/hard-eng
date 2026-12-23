@@ -59,7 +59,6 @@ pub enum Cause {
         name: String,
     },
     OldLock {
-        side: Side,
         path: String,
     },
     UnsupportedPreload {
@@ -400,7 +399,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         let path = lock.and_then(|lock| lock.differs(&every));
         state
             .problems
-            .extend(path.map(|path| Cause::OldLock { side, path }));
+            .extend(path.map(|path| Cause::OldLock { path }));
     }
     state
 }
