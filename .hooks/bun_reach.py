@@ -30,7 +30,7 @@ INCOMPLETE_PIN = (
 
 
 BUN_MOVED = (
-    "Hard Eng moves its pinned Bun from {old} to {new}. It gives that Bun to these "
+    "\nHard Eng moves its pinned Bun from {old} to {new}. It gives that Bun to these "
     "tests gates: {gates}. Other gates use the Bun on PATH."
 )
 
@@ -92,7 +92,7 @@ def starts_bun_tests(role: object, command: list[str]) -> bool:
 
 
 def bun_move_note(root: Path, changes: Mapping[str, str | None]) -> str:
-    """The line of an update that moves the pinned Bun of a project whose tests gates start Bun; `changes` are not written yet."""
+    """The line that an update adds to its text when it moves the pinned Bun of a project whose tests gates start Bun, else an empty string; `changes` are not written yet."""
     from update_gates import PIN_FILE, gate_table, pins
 
     planned = changes.get(PIN_FILE)
