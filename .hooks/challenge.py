@@ -436,10 +436,18 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
+def _blocks(said: str) -> bool:
+    if "worth fixing" not in said or "must fix" not in said:
+        return "worth fixing" not in said
+    from challenge_label import must_fix_counts
+
+    return must_fix_counts(said)
+
+
 def finding_lines(text: str) -> list[tuple[str, str, bool]]:
-    """Each finding line of a review with its file:line and whether it blocks: only a line that says `worth fixing` and not `must fix` does not block."""
+    """Each finding line of a review with its file:line and whether it blocks: a line that says `worth fixing` does not, unless it also says `must fix` as a label."""
     return [
-        (hit[1], line, "worth fixing" not in (low := line.lower()) or "must fix" in low)
+        (hit[1], line, _blocks(line[hit.end() :].lower()))
         for line in text.splitlines()
         if (hit := FINDING_START.match(line))
     ]
