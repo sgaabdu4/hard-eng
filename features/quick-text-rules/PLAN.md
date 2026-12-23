@@ -1,6 +1,6 @@
 # Run the quick text rules on changed files at the Stop check
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -28,6 +28,7 @@ Authority: Autonomous — "push the branch and open a PR to `main` as a hotfix" 
 - Decision: a changed Python file brings its folders' `conftest.py` files, so a shared fake clock counts as in the full check.
 - Decision: recorded debt is read with the same function as the full check. The quick check does not report fixed record lines.
 - Decision: the freshness gate found a newer `types-pyyaml` release on the unchanged base. Its bump is a commit of its own in this PR, because this task opens one PR and merges none.
+- Decision: Git is asked about generated files only after a hit, so a clean Stop check starts no more Git processes than before.
 - Decision: the constraint-phrase rule joins too: it needs one file's text and its added lines.
 
 ## Acceptance + steps
@@ -51,7 +52,7 @@ Execution: One builder. Order: the failing tests, the change, the related tests,
 
 - Limit: a change of a `conftest.py` can uncover a clock read in an unchanged test; only the full check finds it.
 - Limit: the comment block rule of the quick check still refuses a recorded old block in a changed file, as before this change.
-- Cost: about 0.05 s of processor time with 1 changed file and 0.08 s with 200 changed files.
+- Cost: about 0.01 s of processor time with 1 and with 200 changed files that hold no fault.
 - Recovery: revert the change commit.
 
 ## ux_reference
@@ -60,12 +61,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the full check.
+Result: Passed
+Evidence: `tests/test_quick_text_rules.py`, `tests/test_gate_speed.py` and `tests/test_backend_queries.py`: 85 passed. `check --full` on this Mac before the last fix: each gate passed but `tests`, which stopped at its time limit, and `security`, where Semgrep printed no summary; CI runs both. The first CI run failed on the Git process count of the Stop check, which the last fix repairs.
 E2E: Passed — the quick check on a made-up project, in `tests/test_quick_text_rules.py`.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: A rule added to the full check had no path to the quick check → the new tests hold both checks to the same lines.
+Retro: A rule added to the full check had no path to the quick check → the new tests hold both checks to the same lines. The first version started two more Git processes → the existing test `test_stop_after_a_source_edit_starts_few_git_processes` found it in CI; Git is now asked only after a hit.
 
 Delivery target: PR
 Delivery: Pending — the checks of the pull request.
