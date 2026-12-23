@@ -3,6 +3,7 @@
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ui_proof import (
     CAPTURE_NAME,
@@ -13,6 +14,9 @@ from ui_proof import (
     off_surface,
     problem_text,
 )
+
+if TYPE_CHECKING:
+    from capture_fresh import Edits
 
 
 def _before_recovery(
@@ -42,9 +46,14 @@ def _unchanged_width_problem(
     *,
     routes: Sequence[str],
     allow_dirty_after: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
 ) -> str | Problem | None:
-    from capture_fresh import base_capture_counts, capture_current
+    from capture_fresh import (
+        base_capture_counts,
+        capture_current,
+        predates_edit,
+        recovery,
+    )
 
     before_entry = by_image.get(f"{stems[0]}-{width}.png")
     after_entry = by_image.get(f"{stems[1]}-{width}.png")
@@ -85,10 +94,16 @@ def _unchanged_width_problem(
             f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
             "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
         )
-    if before.get("dirty") or (not allow_dirty_after and after.get("dirty")):
-        return f"the unchanged pair was taken with uncommitted changes at {width} px; commit and capture again"
-    if min_mtime_ns and after_path.stat().st_mtime_ns < min_mtime_ns:
-        return f"the unchanged pair predates the latest UI edit at {width} px; capture again"
+    uncommitted = after.get("dirty") and after.get("commit") == head
+    if before.get("dirty") or (not allow_dirty_after and uncommitted):
+        step = (
+            "commit and capture again"
+            if before.get("dirty")
+            else recovery(root, after, head)
+        )
+        return f"the unchanged pair was taken with uncommitted changes at {width} px; {step}"
+    if (since := predates_edit(root, after, after_path, edits)) is not None:
+        return f"the unchanged pair predates the latest UI edit{since} at {width} px; capture again"
     return _unchanged_findings_problem(before, after, width, commits)
 
 
@@ -165,7 +180,7 @@ def unchanged_problem(
     *,
     routes: Sequence[str] = (),
     allow_dirty_after: bool = False,
-    min_mtime_ns: int = 0,
+    edits: "Edits | None" = None,
     evidence: Path | None = None,
 ) -> str | None:
     """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
@@ -199,7 +214,7 @@ def unchanged_problem(
                 base,
                 routes=routes,
                 allow_dirty_after=allow_dirty_after,
-                min_mtime_ns=min_mtime_ns,
+                edits=edits,
             )
         )
     ]

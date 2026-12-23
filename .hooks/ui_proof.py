@@ -30,6 +30,7 @@ from project_files import json_record, keep, keeping, parallel_map
 from ui_rules import COMMENT_LINE, is_theme_path
 
 if TYPE_CHECKING:
+    from capture_fresh import Edits
     from dart_imports import DartPending
 
 NewFindings = Callable[[Mapping[str, object]], str | None]
@@ -383,12 +384,12 @@ def _set_problems(
     hashes: set[str],
     *,
     allow_dirty: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
     new_findings: NewFindings,
     own_only: bool,
 ) -> Iterator[Problem]:
     from browser import WIDTHS
-    from capture_fresh import capture_current, not_current_reason
+    from capture_fresh import capture_current, predates_edit, recovery
 
     seen = False
     pending: Problems = []
@@ -417,13 +418,16 @@ def _set_problems(
         if not capture_current(root, peer, head, allow_dirty=allow_dirty):
             yield Problem(
                 label,
-                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; commit, then capture again"
-                + not_current_reason(root, peer, head),
+                f"the After capture {peer['image']} was not taken at the head ({head[:12]}) from a clean tree; "
+                + recovery(root, peer, head),
             )
-        if allow_dirty and min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
+        if (
+            allow_dirty
+            and (since := predates_edit(root, peer, path, edits)) is not None
+        ):
             yield Problem(
                 label,
-                f"the measured capture {peer['image']} predates the latest UI edit; run `browser capture` again",
+                f"the measured capture {peer['image']} predates the latest UI edit{since}; run `browser capture` again",
             )
         if peer.get("findings") and (step := new_findings(peer)):
             yield Problem(
@@ -442,7 +446,7 @@ def capture_set_problem(
     routes: Sequence[str],
     *,
     allow_dirty: bool = False,
-    min_mtime_ns: int = 0,
+    edits: "Edits | None" = None,
     new_findings: NewFindings,
     own_only: bool = False,
     collect: bool = True,
@@ -457,7 +461,7 @@ def capture_set_problem(
         routes,
         hashes,
         allow_dirty=allow_dirty,
-        min_mtime_ns=min_mtime_ns,
+        edits=edits,
         new_findings=new_findings,
         own_only=own_only,
     )
@@ -472,7 +476,7 @@ def measured_digest_problem(
     routes: Sequence[str] = (),
     *,
     allow_dirty: bool = False,
-    min_mtime_ns: int = 0,
+    edits: "Edits | None" = None,
     evidence: Path | None = None,
     new_findings: NewFindings,
 ) -> str | None:
@@ -506,7 +510,7 @@ def measured_digest_problem(
             head,
             routes,
             allow_dirty=allow_dirty,
-            min_mtime_ns=min_mtime_ns,
+            edits=edits,
             new_findings=new_findings,
         )
         if lines:
