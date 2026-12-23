@@ -411,6 +411,34 @@ supabase migration up
 )
 MCP_LAUNCH = 'APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@'
 MCP_PIN = re.compile(rf"(?m)^([ \t]*{re.escape(MCP_LAUNCH)}){EXACT}$")
+CALL_REASON = """
+import json, os, pathlib, sys
+name, status, jar = sys.argv[1:]
+body = sys.stdin.buffer.read().decode(errors="replace")
+try:
+    text, limit = str(json.loads(body)["message"]), None
+except (ValueError, KeyError, TypeError):
+    text, limit = body, 200
+hidden = [os.environ["console_secret"]]
+if pathlib.Path(jar).is_file():
+    hidden += [line.split("\\t")[-1] for line in pathlib.Path(jar).read_text().splitlines() if "\\t" in line]
+for value in filter(None, hidden):
+    text = text.replace(value, "***")
+text = " ".join(text.split())[:limit] or "no message"
+sys.stdout.buffer.write(f"{name}: HTTP {status}: {text}".encode(errors="replace"))
+"""
+KEY_SECRET = """
+import json, sys
+try:
+    answer = json.load(sys.stdin)
+except ValueError:
+    answer = {}
+answer = answer if isinstance(answer, dict) else {}
+if not answer.get("secret"):
+    fields = " ".join(", ".join(answer).split()) or "none"
+    sys.exit(f"key: a good answer with no secret; its fields: {fields}")
+print(answer["secret"])
+"""
 APPWRITE_START = (
     NAME_LINES
     + """export COMPOSE_PROJECT_NAME="$LOCAL_STACK_NAME"
@@ -439,11 +467,37 @@ until curl -fsS "$endpoint/health/version" > /dev/null 2>&1; do
 done
 jar=.local-stack/console-session
 console() {{ curl -sS -b "$jar" -c "$jar" -H "X-Appwrite-Project: console" -H "content-type: application/json" "$@"; }}
-console -o /dev/null -d "{{\\"userId\\":\\"unique()\\",\\"email\\":\\"local@example.com\\",\\"password\\":\\"$console_secret\\"}}" "$endpoint/account"
-console -o /dev/null -d "{{\\"email\\":\\"local@example.com\\",\\"password\\":\\"$console_secret\\"}}" "$endpoint/account/sessions/email"
-console -o /dev/null -d '{{"teamId":"local","name":"Local"}}' "$endpoint/teams"
-console -o /dev/null -d "{{\\"projectId\\":\\"$project\\",\\"name\\":\\"$project\\",\\"teamId\\":\\"local\\",\\"region\\":\\"default\\"}}" "$endpoint/projects"
-key=$(console -d '{{"keyId":"unique()","name":"local-stack","scopes":{scopes}}}' "$endpoint/projects/$project/keys" | python3 -c 'import json, sys; print(json.load(sys.stdin)["secret"])')
+rm -f "$jar"
+failed=
+setup_call() {{
+  reply=$(console -w '\\n%{{http_code}}' -d "$3" "$endpoint/$2") || :
+  status=$(printf '%s\\n' "$reply" | tail -n 1)
+  reply=${{reply%"$status"}}
+  case "$status" in 2[0-9][0-9]) return 0 ;; esac
+  failed="$failed$(printf '%s' "$reply" | console_secret="$console_secret" python3 -c '{reason}' "$1" "$status" "$jar")
+"
+  return 1
+}}
+refuse() {{
+  printf '%s' "$failed" >&2
+  exit 1
+}}
+for wait in 2 4 8 16 30 30 30 none; do
+  before=$failed
+  failed=
+  setup_call account account "{{\\"userId\\":\\"unique()\\",\\"email\\":\\"local@example.com\\",\\"password\\":\\"$console_secret\\"}}" || :
+  if setup_call session account/sessions/email "{{\\"email\\":\\"local@example.com\\",\\"password\\":\\"$console_secret\\"}}"; then break; fi
+  if [ "$status" = 429 ]; then
+    failed=$before$failed
+    refuse
+  fi
+  [ "$wait" != none ] || refuse
+  sleep "$wait"
+done
+setup_call team teams '{{"teamId":"local","name":"Local"}}' || :
+setup_call project projects "{{\\"projectId\\":\\"$project\\",\\"name\\":\\"$project\\",\\"teamId\\":\\"local\\",\\"region\\":\\"default\\"}}" || :
+setup_call key "projects/$project/keys" '{{"keyId":"unique()","name":"local-stack","scopes":{scopes}}}' || refuse
+key=$(printf '%s' "$reply" | python3 -c '{secret}') || refuse
 rm -f .local-stack/appwrite-key
 (umask 077 && printf '%s\\n' "$key" > .local-stack/appwrite-key)
 appwrite() {{ HOME="$PWD/.local-stack" bun x appwrite-cli@{cli} "$@"; }}
@@ -629,6 +683,8 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             config=config,
             scopes=json.dumps(APPWRITE_SCOPES, separators=(",", ":")),
             cli=cli_version(root, "Appwrite"),
+            reason=CALL_REASON,
+            secret=KEY_SECRET,
             launch=MCP_LAUNCH,
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,

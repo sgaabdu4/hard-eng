@@ -401,7 +401,7 @@ def test_the_start_script_serves_a_nested_app_from_its_checkout_when_cdpath_name
 
 FAKE_APPWRITE_TOOLS = {
     "docker": "#!/bin/sh\nexit 0\n",
-    "curl": '#!/bin/sh\necho \'{"secret":"zzkey"}\'\n',
+    "curl": '#!/bin/sh\necho \'{"secret":"zzkey"}\'\necho 201\n',
     "openssl": "#!/bin/sh\necho 0123\n",
     "flutter": "#!/bin/sh\nexit 0\n",
     "bun": (
