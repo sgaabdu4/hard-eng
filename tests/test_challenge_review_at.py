@@ -11,7 +11,6 @@ from test_challenge import big, record_of
 from test_challenge_host import ASKER, session
 from test_challenge_one_answer import (
     LOCAL,
-    PLAIN,
     answers,
     moved_to,
     records,

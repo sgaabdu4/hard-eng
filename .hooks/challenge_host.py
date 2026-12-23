@@ -23,7 +23,7 @@ from challenge import (
     say_fix,
     store,
 )
-from challenge_carry import carried, carry_note
+from challenge_carry import carry_note
 from challenge_label import announce
 from plans import default_branch_point
 from project_files import keeping
@@ -308,21 +308,6 @@ def request_for(
     return token, "", note
 
 
-def finished(root: Path, revision: str, *, local: bool = False) -> dict[str, str]:
-    """The completed review of this revision that covers the whole branch, or nothing; a `--local` run also gets nothing for a same-model result of a big change that a run of the local agent programs made or showed."""
-    done = store(root, revision).with_suffix(".json")
-    if not done.is_file():
-        return {}
-    from challenge_tree import review_cover
-
-    record = json.loads(done.read_text())
-    point = review_cover(root, revision, default_branch_point(root))
-    whole = point is None or record.get("covers") == point
-    complete = record and not record["outcome"].startswith("not done")
-    spent = local and record.get("seen") and record.get("once")
-    return record if complete and whole and not spent else {}
-
-
 def reviews_here(root: Path, revision: str) -> bool:
     """Whether this session took the open request for this revision, so it asks for no review of it."""
     path = request_file(root, revision)
@@ -347,12 +332,16 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
 
 def shown(root: Path, revision: str, *, local: bool = False) -> int | None:
     """Print the completed review and return its exit code, or None if none was shown."""
-    record = finished(root, revision, local=local) or carried(root, revision)
+    from challenge_tree import review_at, review_cover
+
+    path = store(root, revision)
+    cover = review_cover(root, revision, default_branch_point(root))
+    record = review_at(root, path, cover, local=local)
     if record:
         announce(revision, record)
         if local and not record.get("seen") and record.get("once"):
-            path = store(root, revision).with_suffix(".json")
-            path.write_text(json.dumps({**record, "seen": "yes"}))
+            seen = json.dumps({**record, "seen": "yes"})
+            path.with_suffix(".json").write_text(seen)
         if note := carry_note(record):
             print(note)
         return say_fix(root, revision, record)

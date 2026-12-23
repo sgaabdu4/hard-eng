@@ -929,8 +929,13 @@ def checked_review(
     cover: str | None = None,
     diff: tuple[list[str], list[str]] | None = None,
 ) -> str | dict[str, str] | None:
-    from challenge_carry import carried
-    from challenge_tree import join_verdict, review_cover, review_tree
+    from challenge_tree import (
+        join_verdict,
+        review_at,
+        review_cover,
+        review_tree,
+        stored_review,
+    )
 
     branch_start = default_branch_point(root) if point is None else point
     covers = cover or review_cover(root, revision, branch_start)
@@ -942,15 +947,13 @@ def checked_review(
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
-    path = store(root, revision).with_suffix(".json")
-    if not path.is_file() and not (
-        path.parent.is_dir() and carried(root, revision, covers=covers)
-    ):
+    path = store(root, revision)
+    record = review_at(root, path, covers) or stored_review(path)
+    if not record:
         raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
-    record = json.loads(path.read_text())
     if record.get("revision") != revision or record.get("covers") != covers:
         scope = "the join's edits" if tree else f"the whole branch from {branch_start}"
         raise ValueError(
