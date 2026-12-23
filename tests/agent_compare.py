@@ -98,7 +98,7 @@ def parse_options(
     return options
 
 
-def judge_grader(
+def cross_client_grader(
     options: argparse.Namespace,
     clients: dict[str, Client],
     source: Path,
