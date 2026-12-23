@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Mapping
 from contextlib import suppress
 from itertools import pairwise
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from dependency_graph import child_groups
 from gate_config import Gate, Group, require_roles
@@ -410,10 +410,49 @@ def validate_pyrefly(directory: Path, root: Path) -> Mapping[str, object] | None
     return options
 
 
-def dot_folder_files(root: Path, group: Group, groups: list[Group]) -> set[Path]:
-    """The project's own Python files in dot folders of a package: no installed file, no file that Git ignores and none of a virtual environment."""
+def own_excludes(options: Mapping[str, object]) -> list[str] | None:
+    """The project's own Pyrefly excludes as plain globs, in which `*` also stands for `/`; None when one of them is not read with certainty."""
+    listed = options.get("project-excludes", options.get("project_excludes", []))
+    if not isinstance(listed, list):
+        return None
+    globs: list[str] = []
+    for pattern in map(str, listed):
+        parts = PurePosixPath(pattern).parts
+        if (
+            not parts
+            or pattern.startswith("/")
+            or ".." in parts
+            or any(mark in pattern for mark in ("[", "\\", "***"))
+        ):
+            return None
+        forms = [""]
+        for part in parts[:-1]:
+            deeper = [f"{form}*/" for form in forms]
+            forms = (
+                [*forms, *deeper]
+                if part == "**"
+                else [f"{form}{part}/" for form in forms]
+            )
+        globs += [form + parts[-1] for form in forms]
+    return globs
+
+
+def dot_folder_files(
+    root: Path, group: Group, groups: list[Group], options: Mapping[str, object]
+) -> set[Path]:
+    """The project's own Python files in dot folders of a package: no installed file, no file that Git or the project's own settings leave out and none of a virtual environment."""
+    from fnmatch import fnmatchcase
+
     from deno_setup import without_child_packages
     from gate_config import repository_files
+
+    excludes = own_excludes(options)
+    if excludes is None:
+        return set()
+
+    def left_out(name: PurePosixPath) -> bool:
+        places = [str(place) for place in (name, *name.parents[:-1])]
+        return any(fnmatchcase(place, glob) for place in places for glob in excludes)
 
     base = (root / group["path"]).resolve()
     listed = [path.resolve() for path in repository_files(root)]
@@ -425,6 +464,7 @@ def dot_folder_files(root: Path, group: Group, groups: list[Group]) -> set[Path]
         and path.is_relative_to(base)
         and any(part[0] == "." for part in path.relative_to(base).parts[:-1])
         and not any(path.is_relative_to(place) for place in environments)
+        and not left_out(PurePosixPath(path.relative_to(base).as_posix()))
     }
     return without_child_packages(root, base, group, groups, files, include_tests=True)
 
@@ -442,7 +482,7 @@ def types_command(
     directory = owner[0] / owner[1]["path"]
     native = (directory / "pyrefly.toml").exists()
     if options is not None and options.get(DOT_FOLDERS) is True:
-        files = files | dot_folder_files(*owner)
+        files = files | dot_folder_files(*owner, options)
     return [
         *command,
         "--config",
