@@ -1,0 +1,10 @@
+{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":24065,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/skipfile_test.dart"},"type":"suite","time":1}
+{"test":{"id":1,"name":"loading test/skipfile_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":3}
+{"count":1,"time":29,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"retried":false,"type":"testDone","time":48}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":true,"skipReason":"whole file"},"testCount":1,"line":null,"column":null,"url":null},"type":"group","time":53}
+{"test":{"id":3,"name":"(suite)","suiteID":0,"groupIDs":[2],"metadata":{"skip":true,"skipReason":"whole file"},"line":null,"column":null,"url":null},"type":"testStart","time":53}
+{"testID":3,"messageType":"skip","message":"Skip: whole file","type":"print","time":56}
+{"testID":3,"result":"success","skipped":true,"hidden":false,"retried":false,"type":"testDone","time":57}
+{"success":true,"type":"done","time":75}
