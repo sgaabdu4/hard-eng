@@ -20,6 +20,7 @@ from shipping import (
     _graphql_pull,
     _json,
     _object,
+    _PullRequest,
     _text,
     newest_run,
 )
@@ -326,26 +327,82 @@ def head_checks_problem(
     return None if unpassed is None else f"a check has not passed: {unpassed}"
 
 
+def merge_bypass(
+    root: Path,
+    identity: tuple[str, str, int],
+    pull: _PullRequest,
+    policy: ShippingPolicy,
+) -> bool:
+    """False for a clean PR, True when only a review nobody but its author could give blocks it; any other state is refused."""
+    if pull.mergeable is True and pull.mergeable_state == "clean":
+        return False
+    shipping._checks(root, "/".join(identity[:2]), pull.head_sha, policy, True)
+    if pull.mergeable is not True or pull.mergeable_state != "blocked":
+        raise ShippingError(f"PR mergeability is not clean: {pull.mergeable_state}")
+    base = (pull.base_ref, pull.stack)
+    problem = bypass_problem(root, *identity, pull.head_sha, base)
+    if problem is not None:
+        raise ShippingError(f"PR mergeability is not clean: blocked: {problem}")
+    return True
+
+
 def bypass_problem(
-    root: Path, owner: str, name: str, number: int, head_sha: str
+    root: Path,
+    owner: str,
+    name: str,
+    number: int,
+    head_sha: str,
+    base: tuple[JsonValue, JsonValue] = (None, None),
 ) -> str | None:
-    """Why a blocked PR is not blocked solely by a review only its author could give."""
+    """Why a blocked PR is not blocked solely by a review only its author could give; `base` holds the PR's base branch and its `stack` field."""
     data, pull = _graphql_pull(root, owner, name, number, _REVIEW_QUERY)
     viewer = _text(_object(data.get("viewer"), "viewer"), "login", "viewer")
-    commit = _head_commit(pull)
+    running = _running_check(_head_commit(pull), head_sha)
+    if pull.get("viewerDidAuthor") is True and running is not None:
+        return f"a head check still runs: {running}; wait for it, then run this stage again"
+    problem = _unmet(root, (owner, name), pull, viewer, head_sha)
+    stacked = _dict(_dict(base[1]).get("base")).get("ref")
+    if problem is None or not isinstance(stacked, str) or stacked in ("", base[0]):
+        return problem
+    return (
+        f"the PR is in a stack with base {stacked}, not {base[0]}, so the rules of "
+        f"{stacked} apply to it too: {problem}; take it out of the stack with "
+        f"`gh api --method POST repos/{owner}/{name}/stacks/<stack number>/unstack`, "
+        "then run this stage again; if the PR is still not clean, push a new head commit"
+    )
+
+
+def _unmet(
+    root: Path,
+    repository: tuple[str, str],
+    pull: dict[str, JsonValue],
+    viewer: str,
+    head_sha: str,
+) -> str | None:
+    """The first requirement besides a review only the author could give that a blocked PR lacks; a review is named only while one is outstanding."""
     if pull.get("viewerDidAuthor") is not True:
         return "the viewer did not author the PR"
-    if (running := _running_check(commit, head_sha)) is not None:
-        return f"a head check still runs: {running}; wait for it, then run this stage again"
-    if pull.get("viewerCanMergeAsAdmin") is not True:
+    decision = pull.get("reviewDecision")
+    outstanding = decision not in (None, "APPROVED")
+    if outstanding and pull.get("viewerCanMergeAsAdmin") is not True:
         return "the author cannot bypass the review requirement"
-    if pull.get("reviewDecision") != "REVIEW_REQUIRED":
+    if outstanding and decision != "REVIEW_REQUIRED":
         return "the block is not an outstanding required review"
-    refusal, rollup = _head_check_problem(commit, head_sha)
-    if refusal:
-        return refusal
-    if problem := _other_merge_requirement(pull, rollup):
+    refusal, rollup = _head_check_problem(_head_commit(pull), head_sha)
+    if problem := refusal or _other_merge_requirement(pull, rollup):
         return problem
+    if not outstanding:
+        return (
+            "the block is not an outstanding required review, and GitHub reports no "
+            "other unmet requirement that this command reads"
+        )
+    return _other_reviewer(root, repository, pull, viewer)
+
+
+def _other_reviewer(
+    root: Path, repository: tuple[str, str], pull: dict[str, JsonValue], viewer: str
+) -> str | None:
+    owner, name = repository
     collaborators = _api_items(
         root,
         f"repos/{owner}/{name}/collaborators?per_page=100",
@@ -418,4 +475,5 @@ def author_only_review_block(root: Path, url: str, head_sha: str) -> str | None:
     )
     if threads is None or any(node.get("isResolved") is not True for node in threads):
         return "a review conversation is unresolved or uncounted"
-    return bypass_problem(root, owner, name, number, head_sha)
+    base = (_dict(pull.get("base")).get("ref"), pull.get("stack"))
+    return bypass_problem(root, owner, name, number, head_sha, base)
