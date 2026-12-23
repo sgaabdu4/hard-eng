@@ -448,7 +448,7 @@ def test_shard_weights_balance_by_committed_times_and_weigh_unknown_files(
     assert weighted["tests/test_small_slow.py"] == 9500
     assert weighted["tests/test_big_fast.py"] == 500
     assert weighted["tests/test_new.py"] == 9500
-    parts = shards.split(weighted, 2)
+    parts = shards.split_runs(weighted, 2)[0]
     assert parts == [
         ["tests/test_big_fast.py", "tests/test_new.py"],
         ["tests/test_small_slow.py"],
@@ -553,9 +553,9 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
         for number in range(1, count + 1)
         if any(
             _ast_uses_dart(base / name)
-            for name in shards.split(
+            for name in shards.split_runs(
                 shards.shard_weights(SOURCE, pkg, base, discovered), count
-            )[number - 1]
+            )[0][number - 1]
         )
     ]
     assert dart_shards == expected_dart_shards
@@ -917,7 +917,8 @@ def test_the_shards_that_ci_runs_split_evenly() -> None:
     assert left_out and len(sizes) < len(found)
     weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
     loads = [
-        sum(weights[name] for name in part) for part in shards.split(weights, count)
+        sum(weights[name] for name in part)
+        for part in shards.split_runs(weights, count)[0]
     ]
     mean = sum(loads) / count
     assert max(loads) < 1.1 * mean, (
