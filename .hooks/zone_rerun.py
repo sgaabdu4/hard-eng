@@ -398,7 +398,10 @@ def failed_rerun(
         name: part and other_shard(root, group, gate, f"{group['path']}/{name}", part)
         for name in files
     }
-    first = "; ".join(f"{name} first ran in job {job}" for name, job in found.items())
+    first = "; ".join(
+        f"{name} first ran in {f'job {job}' if job else 'this job'}"
+        for name, job in found.items()
+    )
     step = (
         "Pin the clock and the zone in the test, or use UTC "
         f"(zone rerun elapsed {elapsed:.3f}s)"

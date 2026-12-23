@@ -125,15 +125,10 @@ UNSPLIT_NOTE = (
 )
 
 
-def split(sizes: dict[str, int], count: int) -> list[list[str]]:
-    """Largest file first, each to the lightest shard; a tie goes to the lowest shard."""
-    return split_runs(sizes, count)[0]
-
-
 def split_runs(
     sizes: dict[str, int], count: int, again: frozenset[str] = frozenset()
 ) -> tuple[list[list[str]], list[list[str]]]:
-    """The files of each shard, and the files that each shard runs a second time. A second run goes to the lightest shard but its own, so a file slower than its weight costs two shards one time each. A shard with no first run runs no tests, so it takes one for a second run, or gives its second runs back."""
+    """The files of each shard, and the files that each shard runs a second time. The largest goes first, each to the lightest shard; a tie goes to the lowest. A second run never goes to the shard of its first run, so a file slower than its weight costs two shards one time each. A shard with no first run runs no tests: it takes the first run of one of its own second runs, else the smallest file of a shard with files to spare, and only when no shard has one it gives its second runs back."""
     parts: list[list[str]] = [[] for _ in range(count)]
     seconds: list[list[str]] = [[] for _ in range(count)]
     loads = [0] * count
@@ -150,13 +145,19 @@ def split_runs(
     for number in range(count):
         if parts[number] or not seconds[number]:
             continue
-        given = [path for path in seconds[number] if len(parts[home[path]]) > 1]
-        for path in given[:1] or seconds[number]:
-            seconds[home[path]].append(path)
-        if given:
-            parts[home[given[0]]].remove(given[0])
-            parts[number].append(given[0])
-        seconds[number] = [p for p in seconds[number] if given and p != given[0]]
+        spare = [path for path in home if len(parts[home[path]]) > 1]
+        if not spare:
+            for path in seconds[number]:
+                seconds[home[path]].append(path)
+            seconds[number] = []
+            continue
+        given = min(spare, key=lambda path: (path not in seconds[number], sizes[path]))
+        if given in seconds[number]:
+            seconds[number].remove(given)
+            seconds[home[given]].append(given)
+        parts[home[given]].remove(given)
+        parts[number].append(given)
+        home[given] = number
     return [sorted(part) for part in parts], [sorted(part) for part in seconds]
 
 

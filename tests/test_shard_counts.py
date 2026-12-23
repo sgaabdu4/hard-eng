@@ -33,7 +33,9 @@ def test_each_count_works_at_every_reader(count: int) -> None:
     config, group, _ = own_config(count)
     groups = config_groups(config)
     base, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
-    parts = shards.split(shards.shard_weights(SOURCE, group, base, sizes), count)
+    parts = shards.split_runs(shards.shard_weights(SOURCE, group, base, sizes), count)[
+        0
+    ]
     assert len(parts) == count
     assert all(parts)
     assert sorted(name for part in parts for name in part) == sorted(sizes)
