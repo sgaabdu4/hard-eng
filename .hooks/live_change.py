@@ -215,30 +215,30 @@ def _option_values(words: list[str], option: str) -> list[str]:
     ]
 
 
-def _git(root: Path, *arguments: str, env: dict[str, str] | None = None) -> str:
-    command = ("git", *arguments)
-    protected_diff = env is not None and arguments[0] == "diff"
-    if env is not None:
-        from project_files import GIT_LISTING
-        from worktree_guard import guarded_diff_command
-
-        command = (
-            (*guarded_diff_command(), *arguments[1:])
-            if protected_diff
-            else (*GIT_LISTING, *arguments)
+def _git(
+    root: Path,
+    *arguments: str,
+    env: dict[str, str] | None = None,
+    answers: tuple[int, ...] = (0,),
+) -> str:
+    """Git's output in `root`, empty on a failed exit; a guarded check (`env`) starts it through the guarded runner, which refuses an exit not in `answers`."""
+    if env is None:
+        done = subprocess.run(
+            ("git", *arguments), cwd=root, capture_output=True, text=True, check=False
         )
-    done = subprocess.run(
-        command,
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        errors="surrogateescape" if env is not None else None,
+        return done.stdout.strip() if done.returncode == 0 else ""
+    from project_files import GIT_LISTING
+    from worktree_guard import guarded_diff_command, guarded_run
+
+    command = (
+        (*guarded_diff_command(), *arguments[1:])
+        if arguments[0] == "diff"
+        else (*GIT_LISTING, *arguments)
     )
-    if protected_diff and done.returncode:
-        raise ValueError(done.stderr.strip() or "Git could not compare the checkout")
-    return done.stdout.strip() if done.returncode == 0 else ""
+    code, out, _ = guarded_run(
+        command, root, env, answers=answers, errors="surrogateescape"
+    )
+    return out.strip() if code == 0 else ""
 
 
 def _base(root: Path, env: dict[str, str] | None = None) -> str | None:
@@ -248,12 +248,37 @@ def _base(root: Path, env: dict[str, str] | None = None) -> str | None:
     return next(
         (
             ref
-            for ref in release_references(root)
+            for ref in release_references(root, env=env)
             if (not remotes or ref.partition("/")[0] in remotes)
-            and _git(root, "rev-parse", "-q", "--verify", f"{ref}^{{commit}}", env=env)
+            and _git(
+                root,
+                "rev-parse",
+                "-q",
+                "--verify",
+                f"{ref}^{{commit}}",
+                env=env,
+                answers=(0, 1),
+            )
         ),
         None,
     )
+
+
+def _tracked_edits(
+    root: Path, point: str, staged_too: bool, env: dict[str, str] | None
+) -> str:
+    """The tracked files that differ from `point`, each ended by a null; with `staged_too`, the staged ones when the work tree shows none."""
+    output, diff_env = ("--name-only",), None
+    if env is not None:
+        from worktree_guard import guarded_diff_env
+
+        output, diff_env = ("--numstat", "--no-renames"), guarded_diff_env(root, env)
+    tracked = _git(root, "diff", "-z", *output, point, env=diff_env)
+    if staged_too and not tracked:
+        tracked = _git(root, "diff", "--cached", "-z", *output, point, env=diff_env)
+    if diff_env is None:
+        return tracked
+    return "\0".join(entry.split("\t", 2)[-1] for entry in tracked.split("\0"))
 
 
 def _checkout_problem(
@@ -267,7 +292,11 @@ def _checkout_problem(
     """The checkout must hold no commit that the base lacks, no tracked edit and no untracked code file, except in plan files, where the `Live data:` line is written."""
     from plans import is_plan_path
 
-    point = base if base == "HEAD" else _git(root, "merge-base", base, "HEAD", env=env)
+    point = (
+        base
+        if base == "HEAD"
+        else _git(root, "merge-base", base, "HEAD", env=env, answers=(0, 1))
+    )
     if not point:
         return f"the checkout shares no history with {base}"
     untracked = (
@@ -276,24 +305,13 @@ def _checkout_problem(
         else ""
     )
     try:
-        if env is not None:
-            from worktree_guard import guarded_diff_env
-
-            diff_env = guarded_diff_env(root)
-        else:
-            diff_env = None
         modules = _submodule_modes(root, env) if env is not None else {}
-        output = (
-            ("--numstat", "--no-renames") if diff_env is not None else ("--name-only",)
-        )
-        tracked = _git(root, "diff", "-z", *output, point, env=diff_env)
-        if base == "HEAD" and not (tracked or untracked):
-            tracked = _git(root, "diff", "--cached", "-z", *output, point, env=diff_env)
-        if diff_env is not None:
-            tracked = "\0".join(
-                entry.split("\t", 2)[-1] for entry in tracked.split("\0")
-            )
+        tracked = _tracked_edits(root, point, base == "HEAD" and not untracked, env)
     except (OSError, ValueError) as error:
+        if env is not None:
+            from worktree_guard import pass_refusal
+
+            pass_refusal(error)
         return f"the checkout could not be compared ({error})"
     changed = [
         name
@@ -324,6 +342,10 @@ def _checkout_problem(
             _submodule_checkout_problem(root, env, modules) if env is not None else None
         )
     except (OSError, ValueError) as error:
+        if env is not None:
+            from worktree_guard import pass_refusal
+
+            pass_refusal(error)
         return f"the checkout could not be compared ({error})"
 
 
@@ -337,17 +359,25 @@ def _submodule_modes(root: Path, env: dict[str, str]) -> dict[str, str]:
     ]
     if not gitlinks:
         return {}
-    names = submodule_names(root, env) if (root / ".gitmodules").is_file() else {}
-    default = _git(root, "config", "--get", "diff.ignoreSubmodules", env=env)
+    names = (
+        submodule_names(root, env, guarded=True)
+        if (root / ".gitmodules").is_file()
+        else {}
+    )
+    default = _setting(root, env, "--get", "diff.ignoreSubmodules")
     modes: dict[str, str] = {}
     for name in gitlinks:
         key = f"submodule.{names.get(name, name)}.ignore"
         modes[name] = (
-            _git(root, "config", "--get", key, env=env)
-            or _git(root, "config", "--file", ".gitmodules", "--get", key, env=env)
+            _setting(root, env, "--get", key)
+            or _setting(root, env, "--file", ".gitmodules", "--get", key)
             or default
         )
     return modes
+
+
+def _setting(root: Path, env: dict[str, str], *arguments: str) -> str:
+    return _git(root, "config", *arguments, env=env, answers=(0, 1))
 
 
 def _submodule_checkout_problem(
@@ -537,7 +567,7 @@ def _inspects_only(command: str, segments: list[list[str]]) -> bool:
 def _inspects(words: list[str]) -> bool:
     """The program only reads: `sort` without an output option, `uniq` without an output file and `xargs` with no program count too."""
     run = _run_words(words)
-    name, arguments = (run[0].rsplit("/", 1)[-1], run[1:]) if run else ("", [])
+    name, arguments = (run[0].rsplit("/", 1)[-1], run[1:]) if run else ("", list[str]())
     if name == "sort":
         return not any(
             w.startswith("--o") or (w[:1] == "-" and w[1:2] != "-" and "o" in w)
@@ -736,7 +766,7 @@ def _plan_problem(text: str, cwd: Path, runs: list[list[str]]) -> str | None:
         return "no base branch ref is found (with a remote, only its refs count: run `git fetch`)"
     if problem := _checkout_problem(root, base, env):
         return problem
-    usable, other = _plan_items(root)
+    usable, other = _plan_items(root, env)
     places = (os.path.realpath(root).lower(), os.path.realpath(cwd).lower())
     named = _named(usable, production_tokens(text), places)
     if not named and (wrong := _named(other, production_tokens(text), places)):
@@ -757,7 +787,15 @@ def _plan_problem(text: str, cwd: Path, runs: list[list[str]]) -> str | None:
             item
             for item in named
             if "/" in item
-            and not _git(root, "rev-parse", "-q", "--verify", f"{base}:{item}", env=env)
+            and not _git(
+                root,
+                "rev-parse",
+                "-q",
+                "--verify",
+                f"{base}:{item}",
+                env=env,
+                answers=(0, 1),
+            )
         ),
         None,
     ):
@@ -785,12 +823,14 @@ def _named(items: list[str], tokens: list[str], places: tuple[str, str]) -> list
     return found
 
 
-def _plan_items(root: Path) -> tuple[list[str], list[str]]:
+def _plan_items(
+    root: Path, env: dict[str, str] | None = None
+) -> tuple[list[str], list[str]]:
     """The items that Ready plans name with a write line, or with a read-only line when no Ready plan names them in another form; and the other named items."""
     from plans import header_status, plan_files
 
     kinds: dict[str, set[str]] = {}
-    for path in plan_files(root):
+    for path in plan_files(root, env):
         try:
             content = path.read_text()
             ready = header_status(content) == "Ready"

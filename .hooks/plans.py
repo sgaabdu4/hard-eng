@@ -87,15 +87,19 @@ def is_plan_path(path: Path) -> bool:
 CAPTURES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".mp4", ".mov", ".webm"}
 
 
-def plan_files(root: Path) -> list[Path]:
-    return list(keep("listings", ("plan_files", str(root)), lambda: _plan_files(root)))
+def plan_files(root: Path, env: dict[str, str] | None = None) -> list[Path]:
+    key = ("plan_files", str(root))
+    return list(keep("listings", key, lambda: _plan_files(root, env)))
 
 
-def _plan_files(root: Path) -> list[Path]:
+def _plan_files(root: Path, env: dict[str, str] | None) -> list[Path]:
     listing = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--")
     places = (":(icase)plan.md", ":(icase,glob)features/**/plan.md", *left_out())
-    command = [*GIT_LISTING, *listing, *places]
-    names = subprocess.check_output(command, cwd=root, text=True)
+    if env is None:
+        command = [*GIT_LISTING, *listing, *places]
+        names = subprocess.check_output(command, cwd=root, text=True)
+    else:
+        names = _git_output(root, *GIT_LISTING[1:], *listing, *places, env=env)
     return [
         root / name
         for name in sorted(set(names.split("\0")) - {""})
@@ -637,11 +641,21 @@ def _is_test(path: PurePosixPath) -> bool:
     return bool(TEST_FOLDERS.intersection(path.parts[:-1])) or is_test_name(path)
 
 
-def _git_output(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
+def _git_output(
+    root: Path,
+    *args: str,
+    env: dict[str, str] | None = None,
+    answers: tuple[int, ...] = (0,),
+) -> str:
+    """Git's output in `root`; through the guarded runner when `env` is given, where an exit in `answers` other than 0 raises `CalledProcessError`."""
     if args[0] == "diff" and args[-1] == "--":
         args = (*args, *left_out())
+    if env is not None:
+        from worktree_guard import guarded_output
+
+        return guarded_output(["git", *args], root, env, answers)
     return subprocess.check_output(
-        ["git", *args], cwd=root, env=env, text=True, stderr=subprocess.DEVNULL
+        ["git", *args], cwd=root, text=True, stderr=subprocess.DEVNULL
     )
 
 
@@ -651,14 +665,10 @@ def held_text(
     try:
         if env is None:
             return _git_output(root, "show", f"{reference}:{name}")
-        if not _git_output(
-            root, "ls-tree", "-z", "--full-tree", reference, "--", name, env=env
-        ):
-            return None
-        return _git_output(root, "show", f"{reference}:{name}", env=env)
-    except (subprocess.CalledProcessError, OSError) as error:
-        if env is not None:
-            raise ValueError(f"Cannot read {name} at {reference}: {error}") from error
+        from worktree_guard import guarded_text
+
+        return guarded_text(root, reference, name, env)
+    except (subprocess.CalledProcessError, OSError):
         return None
 
 
@@ -669,29 +679,27 @@ def judged_text(root: Path, name: str, head: str = "HEAD") -> str:
     return read_plan(root / name)
 
 
-def origin_default(root: Path) -> str:
+def origin_default(root: Path, env: dict[str, str] | None = None) -> str:
     """The remote's default branch as this clone last saw it, with no network call; empty when it saw none."""
-    seen = subprocess.run(
-        ["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
+    name = ("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    try:
+        seen = _git_output(root, *name, env=env, answers=(0, 1)).strip()
+    except (subprocess.CalledProcessError, OSError):
+        seen = ""
     return seen.removeprefix("origin/")
 
 
 def release_references(
-    root: Path, *, shipping_base: str | None = None
+    root: Path, *, shipping_base: str | None = None, env: dict[str, str] | None = None
 ) -> tuple[str, ...]:
     if shipping_base is not None:
         return f"origin/{shipping_base}", shipping_base
-    return keep(
-        "references", ("release_references", str(root)), lambda: _references(root)
-    )
+    given = [] if env is None else [env]  # A released judge takes no `env` here.
+    key = ("release_references", str(root))
+    return keep("references", key, lambda: _references(root, *given))
 
 
-def _references(root: Path) -> tuple[str, ...]:
+def _references(root: Path, env: dict[str, str] | None = None) -> tuple[str, ...]:
     from shipping import ShippingError, load_policy
 
     try:
@@ -701,7 +709,9 @@ def _references(root: Path) -> tuple[str, ...]:
     if policy:
         return f"origin/{policy['base']}", policy["base"]
     try:
-        local = _git_output(root, "config", "--get", "init.defaultBranch").strip()
+        local = _git_output(
+            root, "config", "--get", "init.defaultBranch", env=env, answers=(0, 1)
+        ).strip()
     except (subprocess.CalledProcessError, OSError):
         local = "master"  # Git's own default when init.defaultBranch is unset.
     return "origin/main", "main", "origin/HEAD", local
@@ -723,9 +733,11 @@ def point_and_reference(root: Path) -> tuple[str | None, str]:
 def _point(
     root: Path, env: dict[str, str] | None = None, shipping_base: str | None = None
 ) -> tuple[str | None, str]:
-    for reference in release_references(root, shipping_base=shipping_base):
+    for reference in release_references(root, shipping_base=shipping_base, env=env):
         try:
-            point = _git_output(root, "merge-base", "HEAD", reference, env=env)
+            point = _git_output(
+                root, "merge-base", "HEAD", reference, env=env, answers=(0, 1, 128)
+            )
             return point.strip(), reference
         except (subprocess.CalledProcessError, OSError):
             continue

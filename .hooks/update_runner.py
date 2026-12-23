@@ -689,9 +689,8 @@ def candidate_worktree(
     revision: str,
     claim: bool = False,
     hooks: bool = True,
-    env: dict[str, str] | None = None,
 ) -> Generator[Path]:
-    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner, and without `hooks` no post-checkout hook prepares it; `env` is the Git environment of every command here. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
+    """A detached worktree of the revision in its own temporary folder; `claim` locks it with this process as its owner, and without `hooks` no post-checkout hook prepares it. A git hook may leave a child that still writes there, so whatever runs inside is stopped before the worktree is removed."""
     import tempfile
     from functools import partial
 
@@ -699,7 +698,7 @@ def candidate_worktree(
 
     owner = f"hard-eng-update {os.getpid()}"
     off = [] if hooks else ["-c", "core.hooksPath=/dev/null"]
-    run = partial(subprocess.run, cwd=root, env=env)
+    run = partial(subprocess.run, cwd=root)
     with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as temporary:
         candidate = Path(temporary) / "candidate"
         try:

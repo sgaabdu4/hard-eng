@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from collections.abc import Callable
 from types import TracebackType
 
@@ -47,6 +48,7 @@ TIME_LIMIT = 3.5
 LONG_COMMAND = 2000
 CLOCK = {"runs": False, "set": False}
 ELSEWHERE: "list[tuple[dict[str, object], str, str, bool] | None]" = [None]
+STARTED: "float | None" = None
 
 
 class OutOfTimeError(BaseException):
@@ -669,7 +671,17 @@ def production_refusal(
 ) -> "dict[str, object] | None":
     from production_scan import production_problem
 
-    problem = production_problem(command, bare_lower, cwd)
+    try:
+        problem = production_problem(command, bare_lower, cwd)
+    except ValueError as error:
+        from worktree_guard import GuardedGitError
+
+        if isinstance(error, UnicodeDecodeError):
+            problem = "Git named a file or a text that is not UTF-8, so the plans were not read; rename that file, then run the command again"
+        elif isinstance(error, GuardedGitError):
+            problem = str(error)
+        else:
+            raise
     return deny(f"Production data change refused: {problem}", agy) if problem else None
 
 
@@ -740,6 +752,8 @@ def judge_elsewhere(
 
 
 def respond(decide: "Callable[[object], dict[str, object] | None]") -> int:
+    global STARTED
+    STARTED = time.monotonic()
     payload = json.load(sys.stdin)
     CLOCK["runs"] = True
     output = decide(payload)
