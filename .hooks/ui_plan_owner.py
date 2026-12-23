@@ -15,11 +15,54 @@ SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
 
 
 def _names(line: str, name: str) -> bool:
-    return name in line or any(
+    if name in line:
+        return True
+    written = _written_out(line)
+    return name in written or any(
         (token.endswith("/") and name.startswith(token))
         or fnmatch.fnmatchcase(name, token)
-        for token in PLAN_PATH_TOKEN.findall(line)
+        for token in PLAN_PATH_TOKEN.findall(written)
     )
+
+
+def _written_out(line: str) -> str:
+    """`line` with each brace form written out as its paths; a form that cannot be read is left out, so its folder is never named."""
+    done, word, i = "", "", 0
+    while i < len(line):
+        if line[i] == "{" and (end := _brace_end(line, i)):
+            word, i = word + line[i:end], end
+            continue
+        if line[i] == "`" or line[i].isspace():
+            done, word = done + _brace_paths(word) + line[i], ""
+        else:
+            word += line[i]
+        i += 1
+    return done + _brace_paths(word)
+
+
+def _brace_end(line: str, start: int) -> int:
+    """The index after the `}` that closes the `{` at `start`, or 0 when none does before a backtick or the end."""
+    depth = 0
+    for i in range(start, len(line)):
+        if line[i] == "`":
+            break
+        depth += (line[i] == "{") - (line[i] == "}")
+        if not depth:
+            return i + 1
+    return 0
+
+
+def _brace_paths(word: str) -> str:
+    if "{" not in word and "}" not in word:
+        return word
+    head, _, rest = word.partition("{")
+    body, closed, tail = rest.partition("}")
+    parts = [part.strip() for part in body.split(",")]
+    if not closed or "}" in head or "{" in body or len(parts) < 2:
+        return ""
+    if any(len(part.split()) != 1 for part in parts):
+        return ""
+    return " ".join(_brace_paths(head + part + tail) for part in parts)
 
 
 def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
