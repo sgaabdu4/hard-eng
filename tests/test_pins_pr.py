@@ -302,6 +302,7 @@ def ready_to_publish(
     (work / "pins.patch").write_text(git(root, "diff", "--binary") + "\n")
     git(root, "checkout", "-q", "--", ".")
     (work / "steps.txt").write_text(".: python3 official_skills.py\n")
+    (work / "left.txt").write_text("")
     saved_gh(tmp_path, monkeypatch, pulls, refusal)
     return root, work, remote
 
@@ -461,12 +462,16 @@ def test_a_change_outside_the_table_is_refused(
     assert ("pr create" in (tmp_path / "asked.txt").read_text()) is pushed
 
 
+@pytest.mark.parametrize("name", ["steps.txt", "left.txt"])
 def test_text_that_ends_its_code_block_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
 ) -> None:
     root, work, remote = ready_to_publish(tmp_path, monkeypatch, [])
     before = git(remote, "rev-parse", official_skills.PINS_BRANCH)
-    (work / "steps.txt").write_text(".: python3 official_skills.py\n```\n# Title\n")
+    (work / name).write_text(".: python3 official_skills.py\n```\n# Title\n")
     assert official_skills.publish(root, work, "owner/name") == 1
     assert capfd.readouterr().out == (
         "Refused: the text for the pull request has three backticks, "
