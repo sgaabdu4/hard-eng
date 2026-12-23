@@ -52,6 +52,7 @@ jobs:
         id: move
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
           MISE_NPM_PACKAGE_MANAGER: bun
         run: |
           mkdir "$RUNNER_TEMP/pins"
