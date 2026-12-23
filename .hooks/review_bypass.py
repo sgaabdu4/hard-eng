@@ -49,6 +49,10 @@ _RULE_QUERY = (
     "...on RequiredStatusChecksParameters{requiredStatusChecks{context}}}}}}}}}"
 )
 _PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+_NO_KNOWN_CAUSE = (
+    "the block is not an outstanding required review, and GitHub reports no other "
+    "unmet requirement that this command reads"
+)
 _CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
 _BYPASSABLE_RULES = {
     "PULL_REQUEST",
@@ -364,11 +368,19 @@ def bypass_problem(
     stacked = _dict(_dict(base[1]).get("base")).get("ref")
     if problem is None or not isinstance(stacked, str) or stacked in ("", base[0]):
         return problem
-    return (
-        f"the PR is in a stack with base {stacked}, not {base[0]}, so the rules of "
-        f"{stacked} apply to it too: {problem}; take it out of the stack with "
+    unstack = (
+        "take it out of the stack with "
         f"`gh api --method POST repos/{owner}/{name}/stacks/<stack number>/unstack`, "
         "then run this stage again; if the PR is still not clean, push a new head commit"
+    )
+    if problem == _NO_KNOWN_CAUSE:
+        return (
+            f"the PR is in a stack with base {stacked}, not {base[0]}, and GitHub "
+            f"reports no other unmet requirement that this command reads: {unstack}"
+        )
+    return (
+        f"{problem}; the PR is also in a stack with base {stacked}, not {base[0]}: "
+        f"if the block comes from the rules of {stacked}, {unstack}"
     )
 
 
@@ -392,10 +404,7 @@ def _unmet(
     if problem := refusal or _other_merge_requirement(pull, rollup):
         return problem
     if not outstanding:
-        return (
-            "the block is not an outstanding required review, and GitHub reports no "
-            "other unmet requirement that this command reads"
-        )
+        return _NO_KNOWN_CAUSE
     return _other_reviewer(root, repository, pull, viewer)
 
 
