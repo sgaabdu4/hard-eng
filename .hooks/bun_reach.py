@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,8 @@ SETS_UP = frozenset({"install", "i", "add", "remove", "update", "pm"}) | frozens
     {"--version", "-v", "--revision"}
 )
 MAKES, STARTS = "makes coverage only with", "starts Bun through a shell and needs"
+# The prune of the shared tool folder writes it in a tool folder that it may remove later.
+UNNAMED_TOOL_MARK = ".hard-eng-unnamed"
 MISSING_PIN = (
     "The tests gate {does} the pinned Bun {pin}, and the tool store "
     "has no bun of it; the gate's own {name} is Bun {found}. Run "
@@ -193,6 +196,16 @@ def pinned_test_command(
     except OSError:
         found = "none"
     raise ValueError(MISSING_PIN.format(does=does, pin=pin, name=name, found=found))
+
+
+def unmark_tools(data: str, folders: Iterable[str]) -> None:
+    """A tool that a revision names or provisions is in use, so its folder loses the age mark. The installs folder holds a mark of its own while any tool folder has one, so a check with none looks at one file only."""
+    installs = f"{data}{os.sep}installs"
+    if not os.path.lexists(f"{installs}{os.sep}{UNNAMED_TOOL_MARK}"):
+        return
+    for folder in folders:
+        with suppress(OSError):
+            os.unlink(os.path.join(installs, folder, UNNAMED_TOOL_MARK))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
