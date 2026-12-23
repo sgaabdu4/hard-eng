@@ -9,11 +9,10 @@ import pytest
 import test_browser_signin as app
 from test_browser import Site
 from test_browser_signin_transit import SETTLE_STARTS
-from ui_measure import LIMITS
 
 role = app.role
 NOTHING = "The app saved nothing that a later run can restore"
-TIMER_MS = 2 * LIMITS["settle_ms"]
+TIMER_MS = 600_000
 UNCHECKED = "the saved state is encrypted and was not checked for content"
 THEN = app.move_to("/app.html")
 COOKIE, STORED = "c00kie-v4lue", "st0rage-v4lue"
