@@ -349,13 +349,20 @@ fn certificates_in(path: &Path) -> Result<Vec<Certificate<'static>>, ToolsError>
     let mut checked = RootCertStore::empty();
     let mut found = Vec::new();
     for (number, block) in (1..).zip(CertificateDer::pem_slice_iter(&bytes)) {
-        let der = block.map_err(|error| refused(format!("it is not valid PEM: {error}")))?;
+        let der = block.map_err(|_| refused("it is not valid PEM".into()))?;
         checked.add(der.clone()).map_err(|error| {
             refused(format!(
                 "certificate {number} in it cannot be read: {error}"
             ))
         })?;
         found.push(Certificate::from_der(&der).to_owned());
+    }
+    let begun = bytes
+        .split(|byte| matches!(byte, b'\n' | b'\r'))
+        .filter(|line| line.starts_with(b"-----BEGIN CERTIFICATE-----"))
+        .count();
+    if begun > found.len() {
+        return Err(refused("a certificate block in it has no end".into()));
     }
     if found.is_empty() {
         return Err(refused("it holds no certificate in PEM form".into()));
