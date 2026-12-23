@@ -29,7 +29,6 @@ Authority: Autonomous — "Give each file text one token scan that all rules sha
 - Decision: the times are one line on the standard output of the full check, next to its other `elapsed` lines. The scan function itself prints nothing, because some callers read its output.
 - Decision: the times belong to the rule that needs a shared result first. A later rule that uses the same result shows a smaller time.
 - Decision: no processes and no threads, as the request says.
-- Decision: the freshness check asks for a newer `types-pyyaml`. The same commit is also in the open pull request of `hotfix/quick-text-rules`, so the two branches join with no conflict there.
 
 ## Acceptance + steps
 
@@ -60,8 +59,8 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: On an idle machine with 4 cores, five runs of the old and the new code in turns on the benchmark: median 10.24 s before and 1.88 s after, 5.4 times faster. The findings have the same bytes: 1,447 lines, sha256 `a90f66727184`. On `0588ae0`, which holds only the plan and the tests, all five new cases failed; on `c21b1fd`, which adds only the timer, the case of the times passed. After the change all five pass.
-Equal findings: old and new code gave the same bytes on the benchmark, on this repository (whole, and with three sets of changed files), and on 22 generated projects with 36,300 files made from the texts of the test suite. The old and the new scanner gave the same spans on random texts and on the files of this repository. The rule results of 2,079 tests are the same, 2,936 results in all; the forms file got two new forms, and the old code gives the same result for them too.
+Evidence: On an idle machine with 4 cores, five runs of the old and the new code in turns on the benchmark: median 10.33 s before and 1.88 s after, 5.5 times faster. The findings have the same bytes: 1,447 lines, sha256 `a90f66727184`. On `3b96658`, which holds only the plan and the tests, all five new cases failed; on `04987db`, which adds only the timer, the case of the times passed. After the change all five pass.
+Equal findings: after the rebase on the merged quick text rules, the benchmark, this repository, the three sets of changed files and 24 runs of the quick text rules on random sets of files gave the same bytes again. The other comparisons in this list ran before the rebase. Old and new code gave the same bytes on the benchmark, on this repository (whole, and with three sets of changed files), and on 22 generated projects with 36,300 files made from the texts of the test suite. The old and the new scanner gave the same spans on random texts and on the files of this repository. The rule results of 2,079 tests are the same, 2,936 results in all; the forms file got two new forms, and the old code gives the same result for them too.
 Word lists: 1,500 made-up matches of each pattern hold a word of its list, for 46 pairs of pattern and list. With one word less, the cases of `tests/test_full_check_keeps_added_cases.py` fail, for each word of the switch-off lists.
 Memory: the peak on the benchmark goes from 63 MiB to 80 MiB.
 Review: `challenge` could not start here, because two freshness checks that it needs first could not pass in this container. No separate review ran; the owner reads the pull request.
@@ -69,7 +68,7 @@ Not checked: the time on a real large web project, and the time on a machine oth
 E2E: N/A — no user journey; the scan runs whole in `tests/performance/test_scan_once.py`.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: the timer line was first printed by the scan function, and three tests that read its output failed → `tests/test_ui_single_source.py::test_no_ui_project_skips_every_ui_check`. Two functions passed the complexity limit, a copied parameter list was refused, two new function caches were refused by `hot-paths`, and three type marks were refused by HE-NO-SWITCH-OFF; each check found its case before the push → None — the existing checks caught them. The freshness checks failed on a new release and on the network of this container → None — outside cause.
+Retro: CI refused the plan because it had no `Regression:` row, and a pattern that was compiled inside a function; the full local check would have found both, but `freshness` and `source-freshness` could not pass here → None — the existing checks caught them. The timer line was first printed by the scan function, and three tests that read its output failed → `tests/test_ui_single_source.py::test_no_ui_project_skips_every_ui_check`. Two functions passed the complexity limit, a copied parameter list was refused, two new function caches were refused by `hot-paths`, and three type marks were refused by HE-NO-SWITCH-OFF; each check found its case before the push → None — the existing checks caught them. The freshness checks failed on a new release and on the network of this container → None — outside cause.
 
 Delivery target: PR
 Delivery: Pending — required remote proof.
