@@ -598,3 +598,379 @@ def test_press_and_svg_have_one_stylesheet_rule_walk() -> None:
 
     assert "sheet.cssRules" in PRESS_STYLE_JS
     assert ".cssRules" not in SVG_PAINT_JS
+
+
+FLASHES = ("blank-main", "frame-remount", "page-loading")
+
+
+def flash_only(found: list[tuple[object, object]]) -> list[tuple[object, object]]:
+    return [item for item in found if item[0] in FLASHES]
+
+
+SIDE = "<aside id=side><a href=#a>Units</a></aside>"
+TABS = "<div role=tablist id=views><button role=tab>Open</button></div>"
+REMOUNT = (
+    "const part = document.querySelector('SELECTOR'); const home = part.parentElement; "
+    "const next = part.nextSibling; document.getElementById('go').onclick = () => { "
+    "part.remove(); setTimeout(() => { home.insertBefore(part, next); window.done = 1; }, 150); };"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "selector", "head", "inside", "expected"),
+    [
+        ("side", "aside", SIDE, "", [("frame-remount", "aside#side")]),
+        ("tabs", "[role=tablist]", "", TABS, [("frame-remount", "tablist#views")]),
+        ("note", "aside", "", SIDE, []),
+        ("sheet", "[role=tablist]", f"<div role=dialog>{TABS}</div>", "", []),
+    ],
+    ids=["side-bar", "tab-list", "aside-in-main", "tab-list-in-a-dialog"],
+)
+def test_a_side_bar_or_a_tab_list_that_goes_away_and_comes_back_is_a_frame_remount(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    selector: str,
+    head: str,
+    inside: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    script = f"app.insertAdjacentHTML('beforeend', '{inside}'); " if inside else ""
+    spa(tmp_path, name, script + REMOUNT.replace("SELECTOR", selector), head=head)
+    assert flash_only(flashes(tmp_path, site, browser, name)) == expected
+
+
+def test_a_side_bar_closed_and_opened_again_by_two_presses_passes(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    spa(
+        tmp_path,
+        "drawer",
+        "const part = document.querySelector('aside'); let n = 0; "
+        "document.getElementById('go').onclick = () => { n++; "
+        "if (n === 1) part.remove(); else document.body.prepend(part); window.done = n; };",
+        head=SIDE,
+    )
+    assert flash_only(flashes(tmp_path, site, browser, "drawer", "go", "go")) == []
+
+
+BLOCK = "".join(
+    f"<p>Notice {n}: the office is open on each week day</p>" for n in range(30)
+)
+ROWS_OF = (
+    "Array.from({ length: 4 }, (_, n) => `<p>Lease ${n} ends in May</p>`).join('')"
+)
+SECTION = (
+    f"const rows = {ROWS_OF}; const bones = '{BONES}'; "
+    "app.insertAdjacentHTML('afterbegin', '<section><h2>Leases</h2><div id=list></div></section>'); "
+    "const list = document.getElementById('list'); list.innerHTML = rows; "
+    "let n = 0; document.getElementById('go').onclick = () => { n++; CHANGE };"
+)
+LATER = "setTimeout(() => { list.innerHTML = rows; window.done = n; }, 300);"
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "expected"),
+    [
+        (
+            "paged",
+            f"list.innerHTML = bones; {LATER}",
+            [("page-loading", "/paged.html")],
+        ),
+        (
+            "kept-rows",
+            "list.insertAdjacentHTML('afterbegin', '<progress></progress>'); " + LATER,
+            [],
+        ),
+        ("emptied", "list.innerHTML = '<p>None</p>'; window.done = n;", []),
+        (
+            "later-change",
+            "setTimeout(() => { list.innerHTML = bones; " + LATER + " }, 1500);",
+            [],
+        ),
+        (
+            "next-part",
+            f"history.pushState({{}}, '', '/next-part/2'); list.innerHTML = bones; {LATER}",
+            [],
+        ),
+    ],
+)
+def test_a_section_that_shows_a_placeholder_inside_a_long_main_is_a_page_loading(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    change: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    script = SECTION.replace("CHANGE", change).replace(
+        "<div id=list></div>",
+        "<div id=list></div><button onclick=\"document.getElementById(\\'go\\').click()\">Next</button>",
+    )
+    spa(
+        tmp_path,
+        name,
+        script + f"app.insertAdjacentHTML('beforeend', '{BLOCK}');",
+    )
+    page = session()
+    open_board(tmp_path, site, page, name)
+    try:
+        settled(tmp_path, page)
+        plain_step(tmp_path, page, "click", "section button")
+        until(tmp_path, page, "window.done === 1")
+        assert flash_only(measured(tmp_path, browser, page)) == expected
+    finally:
+        plain_step(tmp_path, page, "close")
+
+
+TAB_PAGE = (
+    (
+        "const rows = ROWS; const bones = 'BONES'; "
+        "app.innerHTML = '<div role=tablist><button role=tab id=a aria-controls=pa aria-selected=true>Leases</button>"
+        "<button role=tab id=b aria-controls=pb aria-selected=false>Repairs</button></div>"
+        "<div id=slot><div role=tabpanel id=pa></div></div>BLOCK'; "
+        "const slot = document.getElementById('slot'); slot.firstChild.innerHTML = rows; "
+        "const made = (id) => { const p = document.createElement('div'); p.role = 'tabpanel'; p.id = id; p.innerHTML = rows; return p; }; "
+        "const kept = { pa: slot.firstChild, pb: made('pb') }; "
+        "let n = 0; const choose = (tab) => { n++; const id = tab.getAttribute('aria-controls'); "
+        "for (const t of document.querySelectorAll('[role=tab]')) t.setAttribute('aria-selected', t === tab); CHANGE }; "
+        "for (const t of document.querySelectorAll('[role=tab]')) t.onclick = () => choose(t);"
+    )
+    .replace("ROWS", ROWS_OF)
+    .replace("BONES", BONES)
+    .replace("BLOCK", BLOCK)
+)
+REMADE = "slot.replaceChildren(made(id)); window.done = n;"
+MOVED = "slot.replaceChildren(kept[id]); window.done = n;"
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "presses", "expected"),
+    [
+        (
+            "bones-in-a-tab",
+            (
+                "slot.innerHTML = bones; "
+                "setTimeout(() => { slot.replaceChildren(made(id)); window.done = n; }, 300);"
+            ),
+            ("b",),
+            [("page-loading", "/bones-in-a-tab.html")],
+        ),
+        (
+            "made-again",
+            REMADE,
+            ("b", "a"),
+            [("frame-remount", "tabpanel#pa")],
+        ),
+        (
+            "icon-in-a-tab",
+            (
+                "slot.innerHTML = '<svg width=24 height=24><circle cx=12 cy=12 r=9 /></svg>'; "
+                "setTimeout(() => { slot.replaceChildren(made(id)); window.done = n; }, 300);"
+            ),
+            ("b",),
+            [("page-loading", "/icon-in-a-tab.html")],
+        ),
+        ("first-visit", REMADE, ("b",), []),
+        (
+            "kept-hidden",
+            (
+                "if (!kept[id].isConnected) slot.append(kept[id]); "
+                "for (const p of slot.children) p.hidden = p !== kept[id]; window.done = n;"
+            ),
+            ("b", "a"),
+            [],
+        ),
+        (
+            "one-panel",
+            "slot.firstChild.id = id; slot.firstChild.innerHTML = rows; window.done = n;",
+            ("b", "a"),
+            [],
+        ),
+        ("kept-detached", MOVED, ("b", "a"), []),
+        (
+            "kept-detached-late",
+            f"setTimeout(() => {{ {MOVED} }}, 200);",
+            ("b", "a"),
+            [],
+        ),
+        (
+            "made-again-late",
+            f"setTimeout(() => {{ {REMADE} }}, 200);",
+            ("b", "a"),
+            [("frame-remount", "tabpanel#pa")],
+        ),
+        (
+            "fade-in",
+            (
+                "const p = made(id); p.style.opacity = 0; slot.replaceChildren(p); "
+                "setTimeout(() => { p.style.opacity = 1; window.done = n; }, 300);"
+            ),
+            ("b",),
+            [],
+        ),
+    ],
+    ids=[
+        "placeholder",
+        "made-again",
+        "icon-placeholder",
+        "first-visit",
+        "kept-hidden",
+        "one-panel",
+        "kept-detached",
+        "kept-detached-late",
+        "made-again-late",
+        "fade-in",
+    ],
+)
+def test_a_tab_panel_is_judged_on_its_own_and_kept_on_the_way_back(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    change: str,
+    presses: tuple[str, ...],
+    expected: list[tuple[str, str]],
+) -> None:
+    spa(tmp_path, name, TAB_PAGE.replace("CHANGE", change))
+    assert flash_only(flashes(tmp_path, site, browser, name, *presses)) == expected
+
+
+UNIT_TABS = "<div role=tablist id=views><button role=tab>Overview</button></div>"
+
+
+@pytest.mark.parametrize(
+    ("name", "wait"), [("next-unit", 0), ("next-unit-late", 100)], ids=["now", "late"]
+)
+def test_a_tab_list_of_another_path_is_no_frame_remount(
+    tmp_path: Path, site: str, browser: ModuleType, name: str, wait: int
+) -> None:
+    spa(
+        tmp_path,
+        name,
+        f"const list = '{UNIT_TABS}'; const home = app.innerHTML; "
+        "app.insertAdjacentHTML('beforeend', list); "
+        "document.getElementById('go').onclick = () => { history.pushState({}, '', '/unit/2'); "
+        "setTimeout(() => { document.getElementById('views').remove(); "
+        "setTimeout(() => { app.insertAdjacentHTML('beforeend', list); window.done = 1; }, 150); "
+        f"}}, {wait}); }};",
+    )
+    assert flash_only(flashes(tmp_path, site, browser, name)) == []
+
+
+FORM = (
+    "<section><h2>Contact</h2><div id=form><p>We reply within two working days "
+    "to each message that you send to the office of this building.</p></div>"
+    "<button id=send>Send</button></section>"
+)
+ARTICLE = "<article><p>Lease of flat one ends in May of this year</p><button id=send>Dismiss</button></article>"
+NEXT_ARTICLE = "<article><p>Lease of flat two ends in June of this year</p></article>"
+
+
+@pytest.mark.parametrize(
+    ("name", "inside", "change", "expected"),
+    [
+        (
+            "sent",
+            FORM,
+            (
+                "const f = document.getElementById('form'); const held = f.innerHTML; "
+                "f.innerHTML = '<p>Message sent</p>'; "
+                "setTimeout(() => { f.innerHTML = held; window.done = 1; }, 300);"
+            ),
+            [],
+        ),
+        (
+            "sent-over-main",
+            "<button id=send>Send</button>",
+            (
+                "const held = app.innerHTML; app.innerHTML = '<h1>Board</h1><p>Message sent</p>'; "
+                "setTimeout(() => { app.innerHTML = held; window.done = 1; }, 300);"
+            ),
+            [],
+        ),
+        (
+            "dismissed",
+            f"<div id=list>{ARTICLE}</div>",
+            (
+                "const list = document.getElementById('list'); list.querySelector('article').remove(); "
+                f"setTimeout(() => {{ list.innerHTML = '{NEXT_ARTICLE}'; window.done = 1; }}, 300);"
+            ),
+            [],
+        ),
+        (
+            "spoken-loading",
+            FORM,
+            (
+                "const f = document.getElementById('form'); const held = f.innerHTML; "
+                f"f.innerHTML = '{BONES}<span>Loading</span>'; "
+                "setTimeout(() => { f.innerHTML = held; window.done = 1; }, 300);"
+            ),
+            [("page-loading", "/spoken-loading.html")],
+        ),
+        (
+            "article-bones",
+            (
+                "<article><p>Lease of flat one</p><div id=form><p>The rent is due on the first "
+                "day of each month and is paid in full by bank transfer to the office.</p></div>"
+                "<button id=send>Next</button></article>"
+            ),
+            (
+                "const f = document.getElementById('form'); const held = f.innerHTML; "
+                f"f.innerHTML = '{BONES}'; "
+                "setTimeout(() => { f.innerHTML = held; window.done = 1; }, 300);"
+            ),
+            [("page-loading", "/article-bones.html")],
+        ),
+    ],
+)
+def test_a_drop_that_shows_new_words_or_removes_its_article_is_no_placeholder(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    inside: str,
+    change: str,
+    expected: list[tuple[str, str]],
+) -> None:
+    block = "" if name == "sent-over-main" else BLOCK
+    spa(
+        tmp_path,
+        name,
+        f"app.insertAdjacentHTML('beforeend', `{inside}{block}`); "
+        f"document.getElementById('send').onclick = () => {{ {change} }};",
+    )
+    assert flash_only(flashes(tmp_path, site, browser, name, "send")) == expected
+
+
+PATHS = (
+    f"const rows = {ROWS_OF}; const bones = '{BONES}'; "
+    "app.insertAdjacentHTML('beforeend', `<section><button id=x>B</button><button id=y>A</button>"
+    f"<div id=list></div></section>{BLOCK}`); "
+    "const list = document.getElementById('list'); list.innerHTML = rows; let n = 0; "
+    "history.replaceState({}, '', '/p/a'); "
+    "const show = (path) => { n++; history.pushState({}, '', path); list.innerHTML = bones; "
+    "setTimeout(() => { list.innerHTML = rows; window.done = n; }, 300); }; "
+    "document.getElementById('x').onclick = () => show('/p/b'); "
+    "document.getElementById('y').onclick = () => show('/p/a');"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "presses", "expected"),
+    [
+        ("first-part", ("x",), []),
+        ("revisited-part", ("x", "y"), [("page-loading", "/p/a")]),
+    ],
+)
+def test_a_section_placeholder_on_a_path_seen_before_is_a_page_loading(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    name: str,
+    presses: tuple[str, ...],
+    expected: list[tuple[str, str]],
+) -> None:
+    spa(tmp_path, name, PATHS)
+    assert flash_only(flashes(tmp_path, site, browser, name, *presses)) == expected
