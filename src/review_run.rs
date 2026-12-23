@@ -805,25 +805,39 @@ fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<(), R
     let Change {
         top, head, start, ..
     } = change;
-    let held = git::commits_outside(top, &change.base, &[head])?.contains(&newest.head);
-    if !held || newest.start != *start {
-        line(
-            out,
-            &format!(
-                "The branch was rebased, amended or joined with the base since the last read head {}, so no commit range holds only the new work. Read the whole diff.\n",
-                newest.head
-            ),
-        );
+    let read = &newest.head;
+    let holds = |tip: &str, commit: &str| {
+        git::commits_outside(top, tip, &[commit]).map(|outside| !outside.contains(commit))
+    };
+    let why = if !holds(head, read)? {
+        Some(if holds(read, head)? {
+            format!("HEAD went back to a commit before the last read head {read}")
+        } else {
+            format!(
+                "HEAD does not hold the last read head {read}, as after a rebase, an amend or a reset"
+            )
+        })
+    } else if newest.start == *start {
+        None
+    } else if holds(read, start)? {
+        Some(format!(
+            "The last round read a diff for another base, from {}",
+            newest.start
+        ))
+    } else {
+        Some(format!(
+            "The branch was joined with the base since the last read head {read}"
+        ))
+    };
+    if let Some(why) = why {
+        line(out, &format!("{why}, so read the whole diff.\n"));
         return Ok(());
     }
     line(
         out,
-        &format!(
-            "Focus on the commits since the last read head, {}..{head}. They change:",
-            newest.head
-        ),
+        &format!("Focus on the commits since the last read head, {read}..{head}. They change:"),
     );
-    let paths = git::paths_between(top, &newest.head, head)?;
+    let paths = git::paths_between(top, read, head)?;
     if paths.is_empty() {
         out.push_str("  no file\n");
     }
