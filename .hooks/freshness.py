@@ -741,13 +741,31 @@ def validate_freshness(
 
 
 def tell_action_pins(fetch: Fetch, now: datetime) -> None:
-    """The action notice of an installed project, one time for each check; only a CI run calls it, never a hook."""
-    root, _ = keep("references", ("freshness base",), lambda: (Path(), ""))
-    if (root / SOURCE_FILE).exists():
-        from tool_pins import action_notice
+    """The action notice of an installed project, one time for each check; only a CI run calls it, never a hook. An error in it changes no result, and the lint refuses `except Exception`, so each class that a lookup, a file, a hold or a thread can raise is named."""
+    from http.client import HTTPException
 
-        keep(
-            "references",
-            ("action notice",),
-            lambda: action_notice(root, fetch, now),
-        )
+    root, _ = keep("references", ("freshness base",), lambda: (Path(), ""))
+
+    def tell() -> None:
+        try:
+            if (root / SOURCE_FILE).exists():
+                from tool_pins import action_notice
+
+                action_notice(root, fetch, now)
+        except (
+            ArithmeticError,
+            AttributeError,
+            HTTPException,
+            ImportError,
+            LookupError,
+            OSError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as error:
+            print(
+                f"The action pin notice stopped: {error!r}. "
+                "It changes no result of this check."
+            )
+
+    keep("references", ("action notice",), tell)
