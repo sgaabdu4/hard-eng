@@ -127,7 +127,7 @@ def test_without_a_cache_every_control_is_asked(tmp_path: Path) -> None:
 
 def test_codex_judge_uses_the_reasoning_model() -> None:
     assert CLIENTS["codex"].model == role_config("codex", "reasoning")["model"]
-    assert CLIENTS["claude"].model == "claude-opus-5-5"
+    assert CLIENTS["claude"].model == role_config("claude", "reasoning")["model"]
 
 
 def test_the_cache_keys_on_the_model_the_run_reports() -> None:
