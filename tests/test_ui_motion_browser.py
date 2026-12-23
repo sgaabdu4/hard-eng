@@ -1,5 +1,6 @@
 """Motion rules of `browser measure`, and the share of empty space on the first screen."""
 
+import json
 import re
 from pathlib import Path
 from types import ModuleType
@@ -7,6 +8,7 @@ from typing import cast
 
 import pytest
 from measure_pages import SCALE, found, measure_html
+from test_browser import plain_step, session
 from ui_scale import design_scale
 
 
@@ -365,6 +367,7 @@ APPROVED = SCALE.replace("---\n# Design", GROUP)
 MOVES = "@keyframes section-rise{from{opacity:0}}@keyframes hero-drift{to{transform:scale(1.1)}}@keyframes grow{from{width:0}}@keyframes swell{from{font-size:8px}}"
 CALM = "@media (prefers-reduced-motion:reduce){*{animation:none!important}}"
 RISE_DRIFT_ZOOM = "<p style='animation:section-rise 1400ms'>Rise</p><p style='animation:hero-drift 26s infinite'>Drift</p><p style='transition:scale 1600ms'>Zoom</p>"
+THRICE = "<p style='animation:hero-drift 26s 3'>Thrice</p>"
 PAST_LIMIT = "<p style='animation:section-rise 1401ms'>Late</p><p style='animation:section-rise 1400ms 2'>Twice</p><p style='animation:section-rise 1s infinite'>Loop</p><p style='animation:hero-drift 26001ms infinite'>Slow</p><p style='animation:other 501ms'>Other</p><p style='transition:scale 1601ms,rotate 501ms'>Zoom</p>"
 NEVER = "<p style='transition:all 300ms'>Any</p><p style='animation:grow 2s'>Grow</p><p style='animation:swell 2s'>Swell</p><div role=status style='transition:opacity 1600ms ease-in'>Sheet</div>"
 PLAIN = "Rise duration 1400 -, Drift endless - -, Zoom duration 1600 -"
@@ -385,6 +388,7 @@ def told(record: dict[str, object]) -> str:
     [
         pytest.param((SCALE, RISE_DRIFT_ZOOM, PLAIN), id="no-group-as-before"),
         pytest.param((APPROVED, RISE_DRIFT_ZOOM, ""), id="declared-passes"),
+        pytest.param((APPROVED, THRICE, ""), id="endless-may-also-end"),
         pytest.param((APPROVED, PAST_LIMIT, LATE), id="past-its-limit"),
         pytest.param((APPROVED, NEVER, KEPT), id="never-allowed"),
     ],
@@ -402,6 +406,8 @@ def test_movement_is_judged_against_its_declaration(
     [
         ("transitions: {all: 1s}", ".transitions.all:"),
         ("transitions: {max-width: 1s}", ".transitions.max-width:"),
+        ("transitions: {vertical-align: 1s}", ".transitions.vertical-align:"),
+        ("transitions:\n    *: 1s", " is not readable"),
         ("transitions: {scale: 2s endless}", ".transitions.scale:"),
         ("animations: {'hero-*': 1s}", ".animations.hero-*:"),
         ("animations: {on: 1s}", ".animations.True:"),
@@ -431,3 +437,31 @@ def test_a_declared_animation_that_runs_under_reduced_motion_is_found(
     calm = [("set", "media", "dark", "reduced-motion")]
     record = measure_html(*page, beaten, design=APPROVED, steps=calm)
     assert told(record) == PLAIN
+    media = "@media (prefers-reduced-motion:reduce)"
+    for rule, finding in (
+        ("animation:section-rise 1400ms 200ms both", "Swap reduced-motion 1400 -"),
+        ("animation-play-state:paused", ""),
+    ):
+        css = f"{MOVES}p{{animation:hero-drift 26s infinite}}{media}{{p{{{rule}}}}}"
+        swap = measure_html(*page[:3], "<p>Swap</p>", css, design=APPROVED)
+        assert told(swap) == finding
+
+
+def test_the_reduced_motion_check_leaves_no_layout_shift(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    css = f"{MOVES}.s{{display:flex;overflow:hidden;animation:hero-drift 26s infinite}}.s b{{flex:0 0 400px;height:160px}}@media (prefers-reduced-motion:reduce){{.s{{animation:none;flex-wrap:wrap}}}}"
+    body = f"<div class=s>{'<b>Item</b>' * 6}</div><h2>Below</h2><p>Text</p>"
+    page = f"<!doctype html><html lang=en><title>T</title><style>{css}</style><body><main>{body}</main></body>"
+    (tmp_path / "pages/strip.html").write_text(page)
+    (tmp_path / "DESIGN.md").write_text(APPROVED)
+    tab = session()
+    plain_step(tmp_path, tab, "open", f"{site}/strip.html")
+    try:
+        for name in ("first", "second"):
+            command = ["measure", "--session", tab, "--name", name]
+            assert browser.browser_command(tmp_path, command) == 0
+            (file,) = (tmp_path / ".hard-eng/browser").glob(f"{name}-*.json")
+            assert found(json.loads(file.read_text()), "layout-shift") == []
+    finally:
+        plain_step(tmp_path, tab, "close")
