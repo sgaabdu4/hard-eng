@@ -18,6 +18,8 @@ from typing import NamedTuple, TypedDict
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
+from hook_work_case import DEAD_PORT, PROXIES, stops_exit
+
 DEFAULT_TIMEOUT = 3600.0
 ROWS = ("not run", "new failure", "new pass", "text only", "same")
 STUBS = ("gh", "codex", "claude", "agy", "glab")
@@ -27,7 +29,6 @@ def _parts(text: str, sep: str | None = None) -> tuple[str, ...]:
     return tuple(text.split(sep))
 
 
-PROXIES = _parts("HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy")
 STRIPPED_GIT_VARS = frozenset(
     _parts(
         "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY "
@@ -45,7 +46,6 @@ STRIPPED_ENV = _parts(
     "UV_PROJECT_ENVIRONMENT VIRTUAL_ENV POETRY_ACTIVE NO_PROXY no_proxy "
     "HE_COMPARE_FORGE_HOST HE_COMPARE_SCANNER_UV_CACHE HE_COMPARE_SDK_UV"
 )
-DEAD_PORT = "http://127.0.0.1:9"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
 DEBT_FILE = "hard-eng.debt.json"
 GITLINK_MODE = "160000"
@@ -930,12 +930,11 @@ def parser() -> argparse.ArgumentParser:
     return cmd
 
 
+@stops_exit()
 def main(
     argv: list[str], *, source: Path = SOURCE, timeout: float = DEFAULT_TIMEOUT
 ) -> int:
     args = parser().parse_args(argv)
-    for sig_name in ("SIGTERM", "SIGHUP", "SIGALRM"):
-        signal.signal(getattr(signal, sig_name), lambda n, _f: sys.exit(128 + n))
     repo = source.resolve()
     try:
         if timeout <= 0:
