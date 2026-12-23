@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
@@ -21,6 +22,15 @@ OWNED = (".hooks", ".agents")
 SKILLS = ".agents/skills"
 GITLINK = "160000"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
+PROXIES = (
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+)
+DEAD_PORT = "http://127.0.0.1:9"
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
 CASE_BASE = "develop"
 SHIPPING: dict[str, object] = {
@@ -170,6 +180,24 @@ def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
     if rest := paths[MAX_OPEN_LINES:]:
         lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
     return lines
+
+
+def _stop_as_exit(number: int, _frame: object) -> None:
+    raise SystemExit(128 + number)
+
+
+@contextlib.contextmanager
+def stops_exit() -> Generator[None]:
+    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers come back after."""
+    held = {
+        number: signal.signal(number, _stop_as_exit)
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
+    }
+    try:
+        yield
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
@@ -537,9 +565,12 @@ def lookups_too_long(_signal: int, _frame: object) -> None:
 @contextlib.contextmanager
 def time_limit(seconds: float) -> Generator[None]:
     """One total time limit for the lookups inside, below the limit of their CI job."""
-    signal.signal(signal.SIGALRM, lookups_too_long)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
+    held = signal.signal(signal.SIGALRM, lookups_too_long)
+    outer, again = signal.setitimer(signal.ITIMER_REAL, seconds)
+    began = time.monotonic()
     try:
         yield
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        left = max(outer - (time.monotonic() - began), 0.001) if outer else 0
+        signal.signal(signal.SIGALRM, held)
+        signal.setitimer(signal.ITIMER_REAL, left, again)

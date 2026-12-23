@@ -7,7 +7,6 @@ import os
 import re
 import resource
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -16,10 +15,11 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from fractions import Fraction
 from pathlib import Path
-from types import FrameType
 from typing import NamedTuple
 
 from hook_work_case import (
+    DEAD_PORT,
+    PROXIES,
     SKILLS,
     SOURCE_MARKER,
     OpenCounts,
@@ -38,6 +38,7 @@ from hook_work_case import (
     resolve,
     share_tool_store,
     standard_case,
+    stops_exit,
 )
 
 INSTALLED = (".hooks", SKILLS)
@@ -50,15 +51,6 @@ CRASH = "Traceback (most recent call last):"
 FAILED_GATE = re.compile(r"^Failed gates: (.+)$", re.MULTILINE)
 FOOTER = re.compile(r"^(Pre-push verification: )\d+(?:\.\d+)?s$")
 GATE_RESULT = re.compile(r"^(?:PASS|FAIL) ([^\s:(]+)(?:.* @ (\S+))?$", re.MULTILINE)
-PROXIES = (
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "ALL_PROXY",
-    "https_proxy",
-    "http_proxy",
-    "all_proxy",
-)
-DEAD_PORT = "http://127.0.0.1:9"
 
 
 def prepare_trees(
@@ -867,15 +859,9 @@ def scratch_folder() -> Generator[Path]:
             time.sleep(0.25)
 
 
-def stop_with_cleanup(number: int, _frame: FrameType | None) -> None:
-    """A timeout, a hang-up or a kill that the process can catch ends the run through the exit path that removes its folder."""
-    raise SystemExit(128 + number)
-
-
+@stops_exit()
 def main(argv: list[str]) -> int:
     args = parser().parse_args(argv)
-    for name in ("SIGTERM", "SIGHUP", "SIGALRM"):
-        signal.signal(getattr(signal, name), stop_with_cleanup)
     source = args.source.resolve()
     names = args.entry or list(ENTRIES)
     try:
