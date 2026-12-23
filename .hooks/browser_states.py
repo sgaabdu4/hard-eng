@@ -318,13 +318,14 @@ def refuse_route_scripts(folder: Path, session: str) -> None:
     from browser import INIT_SCRIPTS
     from browser_notes import ROUTE_FLAG, route_scripts
 
-    if route_scripts(folder, session):
+    if scripts := route_scripts(folder, session):
+        from shlex import quote
+
         raise ValueError(
             f"session {session} holds start scripts from {ROUTE_FLAG}. This capture closes "
             "the session between pages or widths, and the first close ends them, so nothing "
-            "was captured. Name the script files, with commas between them, in "
-            f"{INIT_SCRIPTS} and capture with another session name; then they run at every "
-            "width and page."
+            f"was captured. Set {INIT_SCRIPTS}={quote(','.join(scripts))} and capture with "
+            "another session name; then they run at every width and page."
         )
 
 
@@ -357,7 +358,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
         args.state = CaptureState(str(Path(args.state).resolve()))
     tool, folder = ensure_tool(), output_folder(root)
     args.reused = limit_sessions(tool, folder, args.session)
-    if args.states or pages[0].steps:
+    if len(pages) > 1 or pages[0].steps:
         refuse_route_scripts(folder, args.session)
     found = False
     try:
