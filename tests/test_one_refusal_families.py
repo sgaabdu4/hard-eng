@@ -150,7 +150,7 @@ def test_the_unchanged_plans_name_every_failing_pair(tmp_path: Path) -> None:
     write_pair(root, head, head, after_bytes=b"another-screen")
     gone = UNCHANGED_UX.replace("before-", "gone-").replace("after-", "none-")
     pairs = local_ui_proof._unchanged_plans_problem(
-        root, root, [("a", UNCHANGED_UX, []), ("b", gone, [])], head, "main", False, 0
+        root, root, [("a", UNCHANGED_UX, []), ("b", gone, [])], head, "main", None
     )
     problem = ui_needs._plans_text(pairs, None)
     assert problem.startswith("2 problems with the plans:")
@@ -182,8 +182,7 @@ def test_two_unchanged_pairs_with_the_same_sentences_are_both_named(
         [("a/PLAN.md", first, []), ("b/PLAN.md", second, [])],
         head,
         "main",
-        False,
-        0,
+        None,
     )
     problem = ui_needs._plans_text(pairs, None)
     assert "none-390.png: a/PLAN.md: " in problem
