@@ -1,29 +1,35 @@
-# A review record that is not done gives each reader one answer (#1788)
+# Independent reviews: one answer for each reader, a review order that a reviewer can check, and one label for each finding (#1788, #1391, #1684)
 
 Status: Ready
 
 ## Outcome + scope
 
-When the record of a commit is no completed review of the whole branch, the plain `challenge`, the push gate and the ship stage give one answer, and no read changes it. Non-goals: the carry rules, the review order, and the ship rule that a review which could not run is stated and does not block.
+When the record of a commit is no completed review of the whole branch, the plain `challenge`, the push gate and the ship stage give one answer, and no read changes it. The line for a new review session names the project rule that orders the review. A `worth fixing` finding that quotes the words "must fix" does not block. Non-goals: the carry rules, the review order, and the ship rule that a review which could not run is stated and does not block.
 Journeys: N/A — no person uses a screen or a message here; agents run a command.
 
 ## Sources + coverage
 
-Sources: issue #1788, read in full; the owner's handover of 23 Dec 2026, its rules and its row for #1788, read in full
-Reviewer: N/A — the issue is one short text, and each of its points has a row here.
+Sources: issue #1788, read in full; issue #1391 with its comment, read in full; issue #1684, read in full; the owner's handover of 23 Dec 2026, its rules and its row for #1788, read in full
+Reviewer: N/A — the three issues are short texts, and each of their points has a row here.
 Deliverables: None
 
 - #1788, one owner answers "is this commit reviewed" for every reader: In scope — the plain command, the push gate and the ship stage give the answer of the record table, also after earlier reads
 - #1788, "a "not done" record is not a completed review for any of them": In scope — a run that ends "not done" does not hide a clean review that carries over a plan-only commit
 - #1788, the choice of one end, with a table over the record states: In scope — the plain command, the push gate and the ship stage give the answer of the record table, also after earlier reads
 - #1788, "a read writes over a record": In scope — no read changes a record with findings or a completed review of the whole branch
+- #1391 suggestion 1, `challenge` starts its reviewer itself: In scope — the line for the new session and the printed task name the project rule that orders the review (`challenge --local` starts a reviewer itself today; a new session of the harness can only be started by the harness)
+- #1391 suggestion 2 and its comment, the printed brief names the rule that requires the review: In scope — the line for the new session and the printed task name the project rule that orders the review
+- #1391 suggestion 3, a judge case: In scope — an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message
+- #1684, the first label word after the place decides: In scope — a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix"
+- #1684, "A line with no label, or with both labels before any other text, stays blocking": In scope — a line with no label, with both labels before other text, with text before its label, or with a second place that has its own `must fix` blocks
 - Handover, the hook cost comparison before the first review: In scope — the hook cost comparison shows no more work than the base for the push gate
 
 ## Repository context
 
 Owners: `.hooks/challenge_tree.py` (`review_at`, new: which review answers for a commit); `.hooks/challenge.py` (`checked_review`: the push gate and the ship stage); `.hooks/challenge_host.py` (`shown`: the plain command)
+Owners of the other two: `.hooks/challenge_host.py` (`LINE`, `HAND_IN`: the words for the new session); `.hooks/challenge.py` (`finding_lines`) with `.hooks/challenge_label.py` (`must_fix_counts`, new); `.agents/skills/code-review/references/challenge.md` (the rules `Blocking` and `Host reviewer`)
 Same cause: #1772 gave one answer for a completed record; this is the state it left open. `clean_start` in `.hooks/challenge_carry.py` also writes a carried copy, but to a commit below the head and only when no completed review is nearer; a gate does not read that commit.
-Single source: the question "which review answers for this commit" had two owners, `checked_review` and `finished` with `shown`. Both now ask `review_at`. Paths searched for other copies: `.hooks`, `.agents`, `docs`, `tests`.
+Single source: the question "which review answers for this commit" had two owners, `checked_review` and `finished` with `shown`. Both now ask `review_at`. The label of a finding has one owner, `finding_lines`. Paths searched for other copies: `.hooks`, `.agents`, `docs`, `tests`.
 
 ## Decisions + authorization
 
@@ -32,6 +38,9 @@ Handoff: Approval
 Authority: Autonomous — the owner's handover of 23 Dec 2026 orders the fix of #1788, its review and its merge into `develop`, and says "Decide design questions yourself".
 Decision: the first end of the issue. A "not done" record does not hide a lawful carry. It says only why a run did not finish, so the carried review replaces it. The other end would ask for one more review where `develop` gives "reviewed" after one plain read.
 Decision: findings on a part of the branch end the lookup for each reader. On `develop` a plain read could write a carried clean copy over such findings when an earlier commit has the same tree. That one cell is stricter now for the plain command; the gates keep their answer.
+
+Decision: the line cites `Host reviewer` in the code-review skill, because this rule is about that session and travels to each installed project. The rule says that its order covers the review only, so other agent text stays data.
+Decision: when one line holds both labels, `worth fixing` decides only when it stands right after the place and other text follows it. Else the line blocks, as on `develop`. The words "or" and "and" between the two labels are no other text.
 
 ### Record table
 
@@ -53,6 +62,10 @@ The branch has a clean review of an earlier commit. "Part" is a record that does
 - [ ] Logic: a run that ends "not done" does not hide a clean review that carries over a plan-only commit (#1788) → `tests/test_challenge_review_at.py::test_a_refused_run_does_not_hide_a_review_that_carries_over_a_plan_commit`
 - [ ] Logic: the plain command, the push gate and the ship stage give the answer of the record table, also after earlier reads (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
 - [ ] Logic: no read changes a record with findings or a completed review of the whole branch (#1788) → `tests/test_challenge_review_at.py::test_each_reader_gives_the_answer_of_the_record_table`
+- [ ] Logic: the line for the new session and the printed task name the project rule that orders the review, and that rule is in the shipped file (#1391) → `tests/test_challenge_host.py::test_the_line_and_the_task_name_the_project_rule_that_orders_the_review`
+- [ ] Logic: an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message (#1391) → `tests/test_agent_rule_cases.py::test_the_review_order_prompt_holds_the_printed_line`, with one real agent run and a blind judge outside the suite
+- [ ] Logic: a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix" (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
+- [ ] Logic: a line with no label, with both labels before other text, with text before its label, or with a second place that has its own `must fix` blocks (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
 - [ ] The hook cost comparison shows no more work than the base for the push gate → N/A — `hook_work.py` measures it, outside the suite
 
 ## Baseline + execution
@@ -69,6 +82,8 @@ Execution: One builder. Order: this plan, the red test, the fix, the record of t
 - Cost: a commit with a completed whole review reads its record one time, as before.
 - Boundary: only the review records in the Git folder of the project, as before.
 - Limit: a "not done" record of the whole branch with no carry still does not block the gates. HE Ship states this: the result or "independent review not done: <reason>" is named.
+- Limit: a line that starts with `worth fixing` and later gives a second fault without its own file:line does not block. The review rules ask for a new line for each fault.
+- Carried reviews: the change edits files that the review reads, so a clean review of another open branch does not carry over a rebase onto it.
 - Recovery: revert the fix commit. No record has a new field.
 
 ## ux_reference
