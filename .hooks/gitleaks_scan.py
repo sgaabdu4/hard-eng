@@ -6,6 +6,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 
@@ -456,6 +458,18 @@ def with_pinned_bun(
     return pinned_test_command(command, directory, environment)
 
 
+@contextmanager
+def nothing_left_at_limit(folder: str, stderr: IO[str]) -> Generator[None]:
+    """A gate that stops at its limit also stops the processes that carry the mark of its folder."""
+    try:
+        yield
+    except subprocess.TimeoutExpired:
+        from gate_leftovers import leftovers_note
+
+        stderr.write(leftovers_note(folder))
+        raise
+
+
 def run_gate_command(
     role: object,
     command: list[str],
@@ -496,7 +510,7 @@ def run_gate_command(
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
         command = capped_command(role, command, environment, directory)
-        try:
+        with nothing_left_at_limit(temporary, stderr):
             result = subprocess.CompletedProcess(
                 command,
                 run_measured(
@@ -518,11 +532,6 @@ def run_gate_command(
                     stderr,
                 ),
             )
-        except subprocess.TimeoutExpired:
-            from gate_leftovers import leftovers_note
-
-            stderr.write(leftovers_note(temporary))
-            raise
     stderr.write(killed_line(role, command, result.returncode))
     if role == "ci-security" and result.returncode == 3:
         from gate_config import has_workflows, repository_files
