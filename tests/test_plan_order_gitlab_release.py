@@ -6,7 +6,16 @@ from pathlib import Path
 import pytest
 from conftest import commit, default_policy, git
 from test_plan_order import FIX, PLAN, TEST, fix_plan, plan, write
-from test_plan_order_release import TAX, last_release, late, verdicts
+from test_plan_order_release import (
+    RULES,
+    TAX,
+    covered,
+    landed,
+    last_release,
+    late,
+    uncovered,
+    verdicts,
+)
 
 HOST = "code.example.org"
 PROJECT = "base/example"
@@ -194,3 +203,32 @@ def test_the_gitlab_policy_comes_from_the_event_not_the_range_base(
     gitlab_push(monkeypatch, "main", main)
     found.append([text == "" for text in verdicts(repository, point, monkeypatch)])
     assert found == [[True, True], [True, True]]
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_gitlab_release_request_does_not_judge_again_a_landed_test_or_screen(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    main, _ = landed(repository, ORIGIN, rule)
+    gitlab_request(monkeypatch)
+    found = [verdicts(repository, main, monkeypatch)]
+    covered(repository, rule)
+    found.append(verdicts(repository, main, monkeypatch))
+    gitlab_push(monkeypatch, "main", main)
+    found.append(verdicts(repository, main, monkeypatch))
+    assert found == [["", ""]] * 3
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_gitlab_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    main, made = landed(repository, ORIGIN, rule, mock=False)
+    gitlab_request(monkeypatch, "develop")
+    task = verdicts(repository, main, monkeypatch)
+    gitlab_request(monkeypatch)
+    own = uncovered(repository, rule)
+    release = verdicts(repository, main, monkeypatch)
+    found = [rule in text and made[0][:12] in text for text in task]
+    found += [rule in text and own[:12] in text for text in release]
+    assert found == [True] * 4
