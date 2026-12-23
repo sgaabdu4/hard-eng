@@ -129,7 +129,7 @@ fn judge(table: &str, rows: &[Row]) -> Fine {
     Ok(())
 }
 
-const ROOT_VALUES: [(&str, &str, Reach); 48] = [
+const ROOT_VALUES: [(&str, &str, Reach); 51] = [
     (NAME, "workspace:*", Shared),
     (NAME, " workspace:^", Shared),
     (NAME, "*", Shared),
@@ -152,6 +152,8 @@ const ROOT_VALUES: [(&str, &str, Reach); 48] = [
     ("left", "file:./packages", Every),
     ("left", "file:./vendor/v", Every),
     ("left", "link:./vendor/v", Every),
+    ("left", "link:./packages/shared/vendor/v", Every),
+    ("left", "link:../there", Nothing),
     ("left", "./vendor/v", Every),
     ("left", "workspace:vendor/v", Every),
     ("plain", "file:./vendor/v", Every),
@@ -163,6 +165,7 @@ const ROOT_VALUES: [(&str, &str, Reach); 48] = [
     ("left", "file:", Every),
     ("left", "file:.", Every),
     ("left", "file:ROOT", Every),
+    ("left", "file:ROOT/gone", Every),
     ("left", "file:../head", Every),
     ("left", "file:..", Every),
     ("left", "/", Every),
@@ -306,8 +309,6 @@ fn a_dependency_of_an_installed_package_links_each_package() -> Fine {
     }
     let info = json!({"dependencies": {NAME: "^1.0.0"}});
     for (name, held) in [
-        ("a folder", json!(["ext@file:vendor/v", info])),
-        ("an archive", json!(["ext@./a.tgz", info, "sha512-x"])),
         (
             "Git",
             json!(["ext@github:owner/name#1", info, "owner-name-1"]),
@@ -316,9 +317,24 @@ fn a_dependency_of_an_installed_package_links_each_package() -> Fine {
     ] {
         add(name.into(), json!({"ext": held}), Shared);
     }
+    for (source, reach) in [
+        ("file:packages/shared", Shared),
+        ("file:packages/shared/vendor/v", Shared),
+        ("file:packages/shared/a.tgz", Shared),
+        ("link:packages/shared", Shared),
+        ("link:packages/shared/vendor/v", Every),
+        ("file:packages", Every),
+        ("file:vendor/v", Every),
+        ("link:./vendor/v", Every),
+        ("./a.tgz", Every),
+        ("root:", Every),
+        ("file:../there", Nothing),
+        ("link:../there", Nothing),
+    ] {
+        let two = json!({"a": ["a@1.0.0", "", {}, ""], "a/ext": [format!("ext@{source}"), {}]});
+        add(format!("a source {source}"), two, reach);
+    }
     for (name, held) in [
-        ("a link", json!(["ext@link:./vendor/v", {}])),
-        ("the root", json!(["r@root:", {}])),
         (
             "a workspace package",
             json!(["app@workspace:packages/app", info]),
@@ -526,6 +542,24 @@ fn a_lock_that_does_not_match_a_manifest_is_refused_with_the_file_named() -> Fin
         ),
         ("another version", held.clone(), manifest("", &held), None),
         (
+            "a peer that only the meta field names",
+            json!({"peerDependencies": {"left": "*"}, "optionalPeers": ["left"]}),
+            json!({"peerDependenciesMeta": {"left": {"optional": true}, "ext": {"optional": false}}}),
+            None,
+        ),
+        (
+            "a peer that both fields name",
+            json!({"peerDependencies": {"left": "^1.0.0"}, "optionalPeers": ["left"]}),
+            json!({"peerDependencies": {"left": "^1.0.0"}, "peerDependenciesMeta": {"left": {"optional": true}}}),
+            None,
+        ),
+        (
+            "a new peer that only the meta field names",
+            plain.clone(),
+            json!({"peerDependenciesMeta": {"left": {"optional": true}}}),
+            Some(()),
+        ),
+        (
             "a script",
             held.clone(),
             with("scripts", json!({"test": "bun test"})),
@@ -588,6 +622,49 @@ fn a_lock_that_does_not_match_a_manifest_is_refused_with_the_file_named() -> Fin
         wrong.len(),
         wrong.join("\n")
     );
+    Ok(())
+}
+
+#[test]
+fn a_peer_that_only_the_meta_field_of_a_package_names_is_a_link() -> Fine {
+    for (is_optional, expected) in [(true, true), (false, false)] {
+        let (base, head) = sides(&format!("reached-meta-{is_optional}"))?;
+        for side in [&base, &head] {
+            let root = json!({"name": "r", "workspaces": ["packages/*"]});
+            write(side, "package.json", &root.to_string())?;
+            let meta = json!({"peerDependenciesMeta": {NAME: {"optional": is_optional}}});
+            let own = manifest("app", &meta).to_string();
+            write(side, "packages/app/package.json", &own)?;
+        }
+        let found = pick(&base, &head, &[], &[format!("{SHARED}/index.js")]);
+        assert!(!found.is_all(), "{found:?}");
+        assert_eq!(found.packages().contains(APP), expected, "{found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_folder_that_is_a_link_is_refused_by_name() -> Fine {
+    for (name, folder, target) in [
+        ("folder", "packages/z", "../real/z"),
+        ("above", "more/z", "real"),
+    ] {
+        let (base, head) = sides(&format!("reached-link-{name}"))?;
+        for side in [&base, &head] {
+            let root = json!({"name": "r", "workspaces": ["packages/*", "more/*"]});
+            write(side, "package.json", &root.to_string())?;
+            write(side, "real/z/package.json", r#"{"name":"z"}"#)?;
+            let link = if name == "above" { "more" } else { folder };
+            std::os::unix::fs::symlink(target, side.join(link))?;
+        }
+        let dirs = [&PACKAGES[..], &[(folder, "z")]].concat();
+        write(&head, "bun.lock", &lock_with(&dirs, &json!({})))?;
+        let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        let expected = Cause::LinkedPackage {
+            path: folder.to_owned(),
+        };
+        assert_eq!(found.causes(), [expected], "{name}");
+    }
     Ok(())
 }
 
