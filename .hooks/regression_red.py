@@ -707,8 +707,6 @@ def _run_one_target(
 
 
 def _no_command(item: Target) -> str:
-    if item.quick:
-        raise NoResult(run_recap.NO_RUN, started=False)
     return (
         f"`{item.path}::{item.name}` could not build a pre-fix red test command "
         f"at `{item.pre_fix[:12]}`"

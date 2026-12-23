@@ -37,7 +37,13 @@ from plan_order import (
     read_history,
     same_cause,
 )
-from plan_order_full import OrderedRow, _added, full_ordered_rows, row_first_change
+from plan_order_full import (
+    OrderedRow,
+    _added,
+    full_ordered_rows,
+    open_row_fault,
+    row_first_change,
+)
 from plan_parent import fault_entries
 from plans import _parse_sections, default_branch_point, is_plan_path
 from process_group import INSTALLS, STOPPED, install_key
@@ -627,12 +633,12 @@ def _with_heads(root: Path, found: list[FixedRow]) -> list[FixedRow]:
 
 
 def _searched(root: Path, point: str, rows: list[OrderedRow]) -> Search:
-    """The order faults of the branch and each row with its fix, from the history."""
+    """The order faults of the branch and each row with its fix, from the history. A row whose test no commit of the branch adds is still open, so only the full check judges it."""
     faults: list[str] = []
     try:
         order_problem(root, point)
     except ValueError as error:
-        faults = fault_entries(error)
+        faults = [text for text in fault_entries(error) if not open_row_fault(text)]
     commits = branch_blobs(root, point)
     places = {sha: at for at, (sha, _) in enumerate(commits)}
     fixed = [
@@ -733,6 +739,9 @@ def _unproved(
         return judged, True
     if reason:
         tally.owe(str(reason), RegressionCandidate(*row[:5]))
+    else:
+        tally.ran += 1
+        tally.kept += 1
     fresh = {**entry, **_record(root, made, entry["heads"])}
     if any(entry.get(name) != fresh[name] for name in ("place", DERIVED)):
         write_entry(path, fresh)
@@ -789,7 +798,6 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
         if judged:
             facts[cand := RegressionCandidate(*row[:5])] = judged
             moved |= {cand} if head_only else set()
-    kept = len(changed) - len(facts) - sum(map(len, tally.owed.values()))
     proved: list[RegressionCandidate] = []
     problems: list[str] = []
     if facts:
@@ -799,8 +807,6 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
             owed = _owed_rows(root, facts, tally, start)
             ended = [(facts[cand], {}) for cand in proved]
             _keep_rows(root, folder, gates, noted, [*ended, *owed])
-    tally.ran += kept
-    tally.kept += kept
     tally.report(len(problems))
     return [*faults, *problems]
 

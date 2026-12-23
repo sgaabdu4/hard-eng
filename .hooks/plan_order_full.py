@@ -110,6 +110,20 @@ def pins(sections: dict[str, str], root: Path, changed: set[str]) -> OrderedRows
     return (rows, bad) if rows or bad else None
 
 
+# The ends of each fault of a row whose test no commit of the branch adds; every other row fault ends with its repair step.
+OPEN_ROW_ENDS = (
+    "that cannot be resolved from history; use static values or explicit ids",
+    "placeholder, not a runnable test",
+)
+
+
+def open_row_fault(fault: str) -> bool:
+    """Whether `unresolved_param_problem` gave this fault, so its row has a test that no commit of the branch adds."""
+    return fault.endswith(OPEN_ROW_ENDS) or (
+        fault.endswith("`") and "` is not defined in `" in fault
+    )
+
+
 def unresolved_param_problem(
     root: Path, plan: str, kind: str, path: str, node: str
 ) -> str | None:
@@ -122,7 +136,7 @@ def unresolved_param_problem(
         if "[" in node and py_case_unresolvable(text, node):
             return (
                 f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
-                "that cannot be resolved from history; use static values or explicit ids"
+                f"{OPEN_ROW_ENDS[0]}"
             )
         if not has_py_test(text, node):
             return f"{plan}: {kind} first — `{path}::{node}` is not defined in `{path}`"
@@ -135,7 +149,7 @@ def unresolved_param_problem(
     ):
         return (
             f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo`/`test.skip` "
-            "placeholder, not a runnable test"
+            f"{OPEN_ROW_ENDS[1]}"
         )
     return None
 
