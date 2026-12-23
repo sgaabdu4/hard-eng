@@ -49,15 +49,19 @@ RULE_PASS = """
 import json, os, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
-from whole_project import whole_kinds
-kinds = whole_kinds(Path(sys.argv[2]))
-hits = [hit for head, found in kinds for hit in found if head[:12] == "HE-TEST-RUNS"]
-print(json.dumps([sum(os.times()[:4]), len(hits)]))
+from unrun_tests import unrun_kinds
+from whole_project import listed_names, project_names, text_files
+root = Path(sys.argv[2])
+texts = text_files(root, project_names(root, listed_names(root), legacy_hooks=False))
+before = sum(os.times()[:4])
+kinds = unrun_kinds(root, texts, None)
+seconds = sum(os.times()[:4]) - before
+print(json.dumps([seconds, sum(len(found) for _, found in kinds)]))
 """
 
 
 def rule_pass(root: Path) -> list[float]:
-    """The processor seconds of the full rule pass in its own process, with no coverage tracing, and the count of its unrun files."""
+    """The processor seconds of this rule in its own process, with no coverage tracing, and the count of its unrun files."""
     command = [sys.executable, "-c", RULE_PASS, str(SOURCE / ".hooks"), str(root)]
     return json.loads(subprocess.check_output(command, text=True))
 

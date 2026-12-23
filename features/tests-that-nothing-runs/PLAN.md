@@ -95,7 +95,7 @@ Types gate: the new test failed first for `.hooks` and three folders of `.agents
 Real tools: the files that the reader selects were compared with the files that the real tool lists or runs. Playwright 32 of 32, Vitest 24 of 25, Jest 20 of 20, Bun 13 of 13, Node 5 of 5, Deno 9 of 9, pytest 17 of 17, unittest 6 of 6. In the one difference the reader takes more files, which gives no false alarm. Shell forms against real `bash`: 83 of 85 agree, no false alarm.
 Real projects: 40 public packages with CI files and tests, about 1,590 test files: 247 reached, 1,342 not known, 2 refused; both hits are true. Most are not known because the tests start through `tox`, `nox`, `hatch` or a workflow of another repository.
 This repository: 638 test files, all reached, no finding and no doubt, in 0.2 seconds.
-Time: 2,000 test files: the rule takes 0.08 to 0.12 seconds and the whole pass 0.78 to 1.07 seconds.
+Time: 2,000 test files, measured by hand on a quiet machine; the test measures the rule alone, because a busy CI machine doubles each time: the rule takes 0.08 to 0.12 seconds and the whole pass 0.78 to 1.07 seconds.
 Hook work: `hook_work.py --base origin/main` runs on the final code; its result stands in the text of the pull request.
 Review: a fresh reviewer, who did not see the work, tried to break it in two rounds. Round one gave twelve classes of fault, round two eight: false alarms, hidden files, crashes and slow forms. Each is repaired with a test or stands in the limits below. `challenge` could not run here, because `source-freshness` reads other GitHub repositories and this session may not.
 Reader: one reader checked the changed rule text; each unclear point is reworded.
