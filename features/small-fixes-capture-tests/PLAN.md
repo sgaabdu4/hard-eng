@@ -72,25 +72,25 @@ Dialog check after the click steps, all else exactly as on the base:
 
 ## Acceptance + steps
 
-- [ ] Regression: a states capture of a session with route start scripts is refused before anything opens or closes, and the message names `AGENT_BROWSER_INIT_SCRIPTS` (#1435 suggestion 1) → `tests/test_browser_init_scripts.py::test_a_capture_that_closes_its_session_refuses_route_start_scripts`; fixed file `.hooks/browser_states.py`
-- [ ] Regression: a dialog that was open at the first width and is not open at a later width fails the capture and names the width (#1043 suggestion 5) → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture`; fixed file `.hooks/browser_states.py`
-- [ ] Logic: start scripts from `AGENT_BROWSER_INIT_SCRIPTS` run at each width of each page of a states capture (#1435 suggestion 1) → `tests/test_browser_init_scripts.py::test_start_scripts_of_the_environment_run_at_each_width_and_page`
-- [ ] Logic: a retake of a record with steps is refused in the same way, and a retake or a URL with no steps is not (#1435) → `tests/test_browser_init_scripts.py::test_a_capture_that_closes_its_session_refuses_route_start_scripts` and `tests/test_browser_init_scripts.py::test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on`
-- [ ] Logic: a capture of a session without route start scripts makes the same tool calls as on the base (brief) → `tests/test_browser_init_scripts.py::test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on`
-- [ ] Risks states what the narrow case can still do → N/A — a stated limit
-- [ ] Logic: each of the three dialog forms is read, and a hidden one does not count (brief) → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture` and `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
-- [ ] Logic: a page with no open dialog at the first width passes as on the base (brief) → `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
-- [ ] Logic: a page without click steps gets no added browser call, and a page with click steps gets one at the first width and one at a later width only after an open dialog (brief) → `tests/test_browser_capture_dialogs.py::test_the_dialog_check_adds_only_the_calls_it_needs`
-- [ ] The dialog check adds no retry and no wait → N/A — the diff shows it
-- [ ] Logic: an old fix plan that a branch only repoints to a renamed test is not judged, for a new test name, a new test file and both, on the full and on the push path (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
-- [ ] Logic: a new fix plan with no `Regression:` row is refused after the same rename (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
-- [ ] Logic: `&` and `|` directly after a flag value each have a row that fails without its character (#1560) → `tests/test_e2e_recording.py::test_the_trace_check_reads_each_shell_form_of_the_suite_run`
-- [ ] No row of the table repeats another row (#1560) → N/A — a count over the table, recorded in Verification
-- [ ] Logic: the click tests of the page request file pass when a click reaches the page later than the reaction limit (#1736) → `tests/test_ui_request_keys.py::test_two_requests_at_once_for_one_address_are_no_poll` and `tests/test_ui_request_keys.py::test_a_tab_opened_again_after_another_tab_is_measured_as_its_own_step`
-- [ ] Repository context names the wait that ends first in a loaded run (#1781) → N/A — a finding, not a behavior
-- [ ] Logic: the sign-in result tests use settle limits that a loaded machine can meet (#1781) → `tests/test_browser_signin.py::test_signin_refuses_unsupported_indexeddb`
-- [ ] Logic: a sign-in whose tool limit is passed prints the wait limit message (#1781) → `tests/test_browser_signin_limits.py::test_a_sign_in_past_the_tool_limit_names_the_wait_limit`
-- [ ] No hook file changes for the four test faults → N/A — the diff shows it
+- [x] Regression: a states capture of a session with route start scripts is refused before anything opens or closes, and the message names `AGENT_BROWSER_INIT_SCRIPTS` (#1435 suggestion 1) → `tests/test_browser_init_scripts.py::test_a_capture_that_closes_its_session_refuses_route_start_scripts`; fixed file `.hooks/browser_states.py`
+- [x] Regression: a dialog that was open at the first width and is not open at a later width fails the capture and names the width (#1043 suggestion 5) → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture`; fixed file `.hooks/browser_states.py`
+- [x] Logic: start scripts from `AGENT_BROWSER_INIT_SCRIPTS` run at each width of each page of a states capture (#1435 suggestion 1) → `tests/test_browser_init_scripts.py::test_start_scripts_of_the_environment_run_at_each_width_and_page`
+- [x] Logic: a retake of a record with steps is refused in the same way, and a retake or a URL with no steps is not (#1435) → `tests/test_browser_init_scripts.py::test_a_capture_that_closes_its_session_refuses_route_start_scripts` and `tests/test_browser_init_scripts.py::test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on`
+- [x] Logic: a capture of a session without route start scripts makes the same tool calls as on the base (brief) → `tests/test_browser_init_scripts.py::test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on`
+- [x] Risks states what the narrow case can still do → N/A — a stated limit
+- [x] Logic: each of the three dialog forms is read, and a hidden one does not count (brief) → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture` and `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
+- [x] Logic: a page with no open dialog at the first width passes as on the base (brief) → `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
+- [x] Logic: a page without click steps gets no added browser call, and a page with click steps gets one at the first width and one at a later width only after an open dialog (brief) → `tests/test_browser_capture_dialogs.py::test_the_dialog_check_adds_only_the_calls_it_needs`
+- [x] The dialog check adds no retry and no wait → N/A — the diff shows it
+- [x] Logic: an old fix plan that a branch only repoints to a renamed test is not judged, for a new test name, a new test file and both, on the full and on the push path (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
+- [x] Logic: a new fix plan with no `Regression:` row is refused after the same rename (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
+- [x] Logic: `&` and `|` directly after a flag value each have a row that fails without its character (#1560) → `tests/test_e2e_recording.py::test_the_trace_check_reads_each_shell_form_of_the_suite_run`
+- [x] No row of the table repeats another row (#1560) → N/A — a count over the table, recorded in Verification
+- [x] Logic: the click tests of the page request file pass when a click reaches the page later than the reaction limit (#1736) → `tests/test_ui_request_keys.py::test_two_requests_at_once_for_one_address_are_no_poll` and `tests/test_ui_request_keys.py::test_a_tab_opened_again_after_another_tab_is_measured_as_its_own_step`
+- [x] Repository context names the wait that ends first in a loaded run (#1781) → N/A — a finding, not a behavior
+- [x] Logic: the sign-in result tests use settle limits that a loaded machine can meet (#1781) → `tests/test_browser_signin.py::test_signin_refuses_unsupported_indexeddb`
+- [x] Logic: a sign-in whose tool limit is passed prints the wait limit message (#1781) → `tests/test_browser_signin_limits.py::test_a_sign_in_past_the_tool_limit_names_the_wait_limit`
+- [x] No hook file changes for the four test faults → N/A — the diff shows it
 
 ## Baseline + execution
 
@@ -106,6 +106,7 @@ Execution: One builder and one second reader. Order: this plan, the two failing 
 - Boundary: the page script returns one number. No page text leaves the page.
 - Narrow case of #1435: a close returns 0 and the list read after it fails, so the script list stays. A states capture can no longer start with such a list, so its records are true. What stays: the next plain `open` of that session name runs the old scripts again when the next list read fails too, and a states capture is then refused although the session is closed.
 - Limit: a URL capture still loses route scripts when it closes the session itself, which is after a "no reply" error of the tool or with `--state`. The issue speaks of states captures only.
+- Limit: after a sign-in, the product itself can still judge a slow page still while its IndexedDB read runs, because the check that reopens the page does not count IndexedDB work. This change leaves the hooks alone; it is a finding for a separate issue.
 - Limit: a dialog in a shadow root or a frame is not read, and a dialog that is replaced by another one is not seen. Both pass as on the base.
 - Limit: a page that shows a dialog on a phone and the same content in place on a wide screen is now refused after its click steps, by the rule of the brief.
 - Recovery: revert the fix commits; no stored state changes.
@@ -117,11 +118,18 @@ N/A — no screen changes; the change is a command message and tests.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Local runs by the builder on Linux with 4 processors:
+Red: before the fixes 8 cases failed. The route script cases gave exit 0 and a close in place of a refusal; the dialog cases gave no message. The red replay of both `Regression:` tests ends `bad: 0`.
+Green: the test files that reach the changed functions gave 282 passed. All sign-in and IndexedDB files gave 119 passed and 1 failed; that one test refused an import that the first dialog fix added, the import is gone, and the file passes.
+#1328: with the exemption for old fix plans taken out by hand, the 6 repointed cases failed and the 6 controls passed.
+#1560: with `&` or with `|` taken out of the allowed list, exactly its own row failed. The table has 87 rows and no row repeats.
+#1736: with each click made 1.5 s late by hand, the six tests of the file that click failed on the base and all 18 tests passed after the change.
+#1781: with about 100 busy processes, `test_signin_refuses_unsupported_indexeddb[blob]` failed as in the issue. No tool step failed; `auth login` took about 10 s of its 25 s waits. A second run with the limits cut to a quarter printed that the settle limit ended on the sign-in page. With the two settle limits cut to 5 ms and 1 ms and 32 busy processes, 3 of 9 tests failed before the change and 9 of 9 passed after it.
+Not checked: the other nine tests of #1781 were not seen to fail in the same way one by one; macOS; the static security scan, the `rest` shard, the hook cost comparison and the independent review, which the coordinator runs.
 E2E: N/A — no user journey; real browser runs are in the named tests.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Pending — written when the coordinator sets the plan Complete.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
