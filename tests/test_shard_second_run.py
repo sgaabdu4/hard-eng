@@ -23,7 +23,9 @@ SLOW = "tests/test_slow.py"
 STEADY = {f"tests/test_{job}{number}.py": 20 for job in "ab" for number in range(10)}
 
 
-def jobs(root: Path, count: int = 3) -> dict[str, tuple[set[str], set[str]]]:
+def jobs(
+    root: Path, count: int = 3, command: list[str] = COMMAND
+) -> dict[str, tuple[set[str], set[str]]]:
     """The test files of the first and of the second run in each job."""
     from zone_rerun import rerun_behind_utc
 
@@ -34,10 +36,10 @@ def jobs(root: Path, count: int = 3) -> dict[str, tuple[set[str], set[str]]]:
             ran.clear()
             chosen = shards.shard_groups([pytest_group(".", [shard_gate(count)])], part)
             group, gate = chosen[0], chosen[0]["checks"][0]
-            command, _ = shards.part_command(root, group, gate, COMMAND, None, 300)
-            if command:
-                rerun_behind_utc(root, group, gate, command, (300, "main"))
-            lists = [command, [word for words in ran for word in words]]
+            words, _ = shards.part_command(root, group, gate, command, None, 300)
+            if words:
+                rerun_behind_utc(root, group, gate, words, (300, "main"))
+            lists = [words, [word for words in ran for word in words]]
             first, second = (
                 {Path(word).name for word in words if word.endswith(".py")}
                 for words in lists
@@ -56,6 +58,19 @@ def test_the_second_run_of_a_slow_changed_file_is_in_another_job(
         "2": ({"test_gamma.py"}, {"test_beta.py"}),
         "3": ({"test_beta.py", "test_delta.py", "test_epsilon.py"}, set()),
     }
+
+
+def test_a_command_that_cannot_take_the_files_says_so_in_the_job_of_the_first_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    build(tmp_path, SIZES, TIMES)
+    for name in SIZES:
+        (tmp_path / file_name(name)).write_text("def test_one() -> None: ...\n")
+    judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
+    ran = jobs(tmp_path, command=[*COMMAND, "--rootdir=."])
+    assert sum("test_beta.py" in first for first, _ in ran.values()) == 1
+    assert not any(second for _, second in ran.values())
+    assert capsys.readouterr().out.count("ZONE-RERUN skipped for ./tests") == 1
 
 
 def test_a_second_run_does_not_stand_alone_in_a_job(
