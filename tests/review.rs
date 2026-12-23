@@ -527,6 +527,24 @@ fn a_decline_settles_an_open_must_fix_only_with_a_readable_reason() {
 }
 
 #[test]
+fn a_history_gives_each_decline_with_the_newest_words_of_its_point() -> Result<(), Fault> {
+    let history = recorded(&[
+        read(&[must("src/a.rs", 1, "a"), must("src/b.rs", 1, "old")]),
+        read(&[named(2, must("src/b.rs", 2, "new"))]),
+        decline(2, "not reachable"),
+        read(&[must("src/c.rs", 1, "c")]),
+    ])?;
+    let told: Vec<_> = history
+        .declines()
+        .into_iter()
+        .map(|(finding, decline)| (decline.point().get(), finding.claim(), decline.reason()))
+        .collect();
+    assert_eq!(told, [(2, "new", "not reachable")]);
+    assert!(recorded(&[read(&[])])?.declines().is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_good_text_is_kept_as_it_was_given() -> Result<(), Box<dyn Error>> {
     for (name, text, _) in TEXTS.iter().filter(|(_, _, good)| *good) {
         let json = serde_json::json!(text);
