@@ -19,7 +19,8 @@ from ci_jobs import (
     migrate_tool_pins,
     project_workflows,
 )
-from gate_config import GateConfig, Group, json_file
+from gate_config import GateConfig, Group
+from gates_layout import gates_text
 from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
@@ -897,7 +898,7 @@ def without_workflow_gates(root: Path, changes: dict[str, str | None]) -> str | 
         for gate in config["shared"]
         if gate.get("role") not in {"workflows", "ci-security"} or gate["name"] in held
     ]
-    return json_file(root, config)
+    return gates_text(root, planned, config)
 
 
 def add_workflow_checks(config: GateConfig) -> None:
