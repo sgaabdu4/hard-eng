@@ -43,6 +43,8 @@ pub(super) struct Reading {
     pub kept: Vec<Word>,
     /// Words in the parts that the grammar cannot read.
     pub unread: Vec<String>,
+    /// Commands in backticks that the grammar leaves in the text of a here-document.
+    pub quoted: Vec<String>,
 }
 
 const LITERALS: [&str; 16] = [
@@ -111,6 +113,7 @@ impl Reader<'_> {
                     self.reading.kept.push(word);
                 }
             }
+            "heredoc_redirect" => self.backticks(node),
             _ if node.is_error() => self.unread(node),
             _ => {}
         }
@@ -174,6 +177,48 @@ impl Reader<'_> {
             last = next;
         }
         self.added.insert(last.id(), added);
+    }
+
+    fn backticks(&mut self, node: Node<'_>) {
+        let parts = children(node);
+        let find = |kind: &str| parts.iter().find(|part| part.kind() == kind);
+        let (Some(start), Some(body)) = (find("heredoc_start"), find("heredoc_body")) else {
+            return;
+        };
+        if self
+            .slice(start.start_byte(), start.end_byte())
+            .contains(['\'', '"', '\\'])
+        {
+            return;
+        }
+        let mut text = String::new();
+        let mut at = body.start_byte();
+        for part in children(*body) {
+            if part.kind() == "command_substitution" {
+                text.push_str(self.slice(at, part.start_byte()));
+                text.push_str("$_");
+                at = part.end_byte();
+            }
+        }
+        text.push_str(self.slice(at, body.end_byte()));
+        let mut found: Option<String> = None;
+        let mut rest = text.chars();
+        while let Some(c) = rest.next() {
+            match (c, &mut found) {
+                ('`', None) => found = Some(String::new()),
+                ('`', Some(_)) => self.reading.quoted.extend(found.take()),
+                ('\\', None) => drop(rest.next()),
+                ('\\', Some(command)) => {
+                    let next = rest.next().unwrap_or_default();
+                    if !matches!(next, '`' | '$' | '\\') {
+                        command.push(c);
+                    }
+                    command.push(next);
+                }
+                (_, Some(command)) => command.push(c),
+                (_, None) => {}
+            }
+        }
     }
 
     /// The grammar loses a lone `-` before a here-document.
