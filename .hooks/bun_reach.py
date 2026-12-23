@@ -4,15 +4,17 @@ import os
 import shlex
 import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from gate_config import Group
 
 TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
 BUN_NAMES = frozenset({"bun", "bunx"})
+SHELLS = frozenset({"sh", "bash"})
+PASSED_OVER = frozenset({"exec", "command", "env", "time"})
 MISSING_PIN = (
     "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
     "has no bun of it; the gate's own {name} is Bun {found}. Run "
@@ -21,14 +23,94 @@ MISSING_PIN = (
 )
 INCOMPLETE_PIN = (
     "The tests gate makes coverage only with the pinned Bun {pin}, and the tool "
-    "store's Bun {pin} is incomplete: its bun is absent or cannot run. Remove "
+    "store's Bun {pin} is incomplete: its {name} is absent or cannot run. Remove "
     "the folder `{folder}`, then run `python3 .hooks/hard-eng.py check --full` once "
     "with a network connection to install the pinned tools."
 )
 
 
+BUN_MOVED = (
+    "Hard Eng moves its pinned Bun from {old} to {new}. It gives that Bun to these "
+    "tests gates: {gates}. Other gates use the Bun on PATH."
+)
+
+
+class BunStart(NamedTuple):
+    """How a command starts Bun: its name, the command that asks the gate's own Bun for its version, and Bun's own words, or None when a shell starts it."""
+
+    name: str
+    version: list[str]
+    words: list[str] | None
+
+
+def script_bun(script: str) -> str | None:
+    """The first command of a shell script that is `bun` or `bunx` without a path."""
+    if "bun" not in script:
+        return None
+    from workflow_shell import (
+        ENV_ASSIGN,
+        SHELL_KEYWORDS,
+        logical_shell_lines,
+        split_shell_segments,
+    )
+
+    for _, line, _ in logical_shell_lines(script):
+        for segment in split_shell_segments(line):
+            for word in segment.tokens:
+                if word in BUN_NAMES:
+                    return word
+                if not (
+                    word in SHELL_KEYWORDS
+                    or word in PASSED_OVER
+                    or ENV_ASSIGN.match(word)
+                ):
+                    break
+    return None
+
+
+def bun_start(command: list[str]) -> BunStart | None:
+    first, program = command[0], Path(command[0]).name
+    if program in BUN_NAMES:
+        return BunStart(program, [first, "--version"], command[1:])
+    if program == "npx":
+        at = 2 if command[1:2] in (["--yes"], ["-y"]) else 1
+        if command[at : at + 1] == ["bun"]:
+            # npx runs its own copy of the npm package and does not read PATH.
+            version = [first, "--no", "--offline", "bun", "--version"]
+            return BunStart("bun", version, command[at + 1 :])
+    elif program in SHELLS and len(command) > 2:
+        flags = command[1]
+        if flags[:1] == "-" and flags[1:].isalpha() and flags[-1] == "c":
+            name = script_bun(command[2])
+            if name is not None:
+                return BunStart(name, [first, flags, f"{name} --version"], None)
+    return None
+
+
 def starts_bun_tests(role: object, command: list[str]) -> bool:
-    return role in TEST_ROLES and bool(command) and Path(command[0]).name in BUN_NAMES
+    return role in TEST_ROLES and bool(command) and bun_start(command) is not None
+
+
+def bun_move_note(root: Path, changes: Mapping[str, str | None]) -> str:
+    """The line of an update that moves the pinned Bun of a project whose tests gates start Bun; `changes` are not written yet."""
+    from update_gates import PIN_FILE, gate_table, pins
+
+    planned = changes.get(PIN_FILE)
+    if planned is None:
+        return ""
+    old, new = pins((root / PIN_FILE).read_text()).get("bun"), pins(planned).get("bun")
+    if not old or not new or old == new:
+        return ""
+    table = changes.get("hard-eng.gates.json")
+    gates = gate_table(table or (root / "hard-eng.gates.json").read_text())
+    names = [
+        key
+        for key, (_, gate) in gates.items()
+        if starts_bun_tests(gate.get("role"), gate["command"])
+    ]
+    if not names:
+        return ""
+    return BUN_MOVED.format(old=old, new=new, gates=", ".join(names))
 
 
 def pinned_bun() -> tuple[str, Path]:
@@ -62,17 +144,26 @@ def without_store_bun(paths: list[str]) -> list[str]:
 def pinned_test_command(
     command: list[str], directory: Path, environment: dict[str, str]
 ) -> list[str]:
-    """A tests gate that starts Bun runs the store's `bun`, `bunx` as `bun x`, with the store first on PATH for its children, as CI does."""
+    """A tests gate that starts Bun runs the store's `bun`, `bunx` as `bun x`, with the store first on PATH for its children, as CI does; a shell keeps its command and finds the store's Bun on PATH."""
+    start = bun_start(command)
+    if start is None:
+        return command
     pin, folder = pinned_bun()
-    program, name = folder / "bun", Path(command[0]).name
+    name, version, words = start
+    needed = "bun" if words is not None else name
+    program = folder / needed
     if program.is_file() and os.access(program, os.X_OK):
         environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
-        return [str(program), *(["x"] if name == "bunx" else []), *command[1:]]
+        if words is None:
+            return command
+        return [str(program), *(["x"] if name == "bunx" else []), *words]
     if folder.parent.is_dir():
-        raise ValueError(INCOMPLETE_PIN.format(pin=pin, folder=folder.parent))
+        raise ValueError(
+            INCOMPLETE_PIN.format(pin=pin, name=needed, folder=folder.parent)
+        )
     try:
         answer = subprocess.run(
-            [command[0], "--version"],
+            version,
             cwd=directory,
             env=environment,
             capture_output=True,
