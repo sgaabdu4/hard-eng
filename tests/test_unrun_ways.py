@@ -299,6 +299,24 @@ RUNS |= {
     },
     "publish script": {CI: workflow("npm publish"), **ONE}
     | {"package.json": manifest(prepublishOnly=E2E)},
+    "script that a step writes": {
+        CI: workflow("cat > run.sh <<'EOF'\nnpx playwright test\nEOF\nbash run.sh"),
+        **ONE,
+    },
+    "script that an earlier step writes": {
+        CI: workflow(
+            "echo npx playwright test | tee run.sh", "chmod +x run.sh", "./run.sh"
+        ),
+        **ONE,
+    },
+    "bun with one exact file": {
+        CI: workflow("bun test ./src/__tests__/a.ts"),
+        "src/__tests__/a.ts": 'test("adds", () => {});\n',
+    },
+    "function called twice": {
+        CI: workflow("go() { (cd $1; npm run test:e2e); }\ngo web\ngo api\ngo web"),
+        **TWO,
+    },
     "default task": {CI: workflow("npx gulp"), **ONE},
     "wheel builder": {
         CI: "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: pypa/cibuildwheel@v2\n",
@@ -359,6 +377,12 @@ def test_an_exec_in_one_package_hides_no_file_of_another(tmp_path: Path) -> None
     files = {CI: workflow("pnpm --filter web exec playwright test"), **TWO}
     files |= {"web/package.json": '{"name": "web"}', "package.json": "{}"}
     assert unrun(tmp_path, files) == ["api/e2e/b.spec.ts"]
+
+
+def test_a_runner_that_takes_files_runs_only_those(tmp_path: Path) -> None:
+    """HE-TEST-RUNS: file names behind `borp` or `tape` are the files that run."""
+    files = {CI: workflow("npx borp e2e/a.spec.ts", "npx tape 'e2e/a.*'"), **ONE}
+    assert unrun(tmp_path, files) == ["e2e/b.spec.ts"]
 
 
 def test_names_of_other_runners_are_test_files_too(tmp_path: Path) -> None:

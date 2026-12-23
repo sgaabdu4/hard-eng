@@ -644,6 +644,7 @@ def bun(run: Run) -> Picked:
     table = toml_table(run.project, join(run.cwd, "bunfig.toml"), "test")
     root = table.get("root")
     folder = placed(run.cwd, root) if isinstance(root, str) else run.cwd
+    exact = {placed(run.cwd, word) for word in free if word.startswith((".", "/"))}
     ignored = [
         *listed(table.get("pathIgnorePatterns")),
         *options.get("--path-ignore-patterns", []),
@@ -653,7 +654,7 @@ def bun(run: Run) -> Picked:
             {
                 name
                 for name in shown(run.project.below(JS, folder), folder)
-                if BUN_NAME.search(name)
+                if BUN_NAME.search(name) or name in exact
             }
         ),
         ignored,
@@ -915,8 +916,6 @@ RUNNERS: dict[str, tuple[str, Callable[[Run], Picked]]] = {
     **{
         name: (JS, anything(JS))
         for name in (
-            "borp",
-            "tape",
             "uvu",
             "qunit",
             "testem",

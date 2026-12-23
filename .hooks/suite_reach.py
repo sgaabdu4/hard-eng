@@ -108,6 +108,7 @@ LIFECYCLE = {
     "pack": PUBLISHES[1:4],
     "version": ("preversion", "version", "postversion"),
 }
+WRITTEN = re.compile(r"(?:>|\btee\s+(?:-a\s+)?)\s*[\"']?([\w./-]+)")
 ONLY_TELLS = word_set("--version --help -h --clearCache --init --markers --fixtures")
 PATH_RUNNERS = word_set(
     "playwright vitest jest node deno flutter dart pytest py.test"
@@ -143,6 +144,7 @@ class Walk:
     selections: int = 0
     done: set[tuple[object, ...]] = field(default_factory=set)
     forks: int = 1
+    written: set[str] = field(default_factory=set)
 
     def take(self, picked: Picked, place: Place) -> None:
         picked = picked.doubted() if self.doubtful or place.cwd is None else picked
@@ -174,6 +176,7 @@ class Walk:
 
     def script_text(self, text: str, place: Place, *, named: bool = True) -> Place:
         """Follow each command of a shell text, with its folder and its variables; the result is the place after it."""
+        self.written |= {one.rpartition("/")[2] for one in WRITTEN.findall(text)}
         return self.segments(shell_segments(text), place, (), named=named)
 
     def segments(
@@ -605,7 +608,9 @@ class Walk:
         name = placed(place.cwd or "", word)
         text = self.project.texts.get(name)
         if text is None:
-            return False
+            if made := word.rpartition("/")[2] in self.written:
+                self.doubt(place, folder=place.cwd)
+            return made
         if any(name in names for names in self.project.tests.values()):
             self.take(Picked({name}), place)
             return True
