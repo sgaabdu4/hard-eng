@@ -54,27 +54,27 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: an update did not count a script gate whose tool moved → `tests/test_update_script_gates.py::test_a_script_that_hard_eng_runs_as_a_pinned_tool_is_changed_when_that_pin_moved`. The fix changes `.hooks/command_words.py`, `.hooks/project_setup.py` and `.hooks/update_gates.py`.
-- [ ] Regression: a gate passed with an old Fallow copy, and a missing tool was not named → `tests/test_tool_copies.py::test_a_fallow_copy_of_another_version_is_refused_with_both_versions_and_its_path`, `tests/test_tool_copies.py::test_a_missing_tool_is_called_missing_with_its_step_and_is_never_recorded`. The fix changes `.hooks/tool_copies.py`, `.hooks/scan_findings.py`, `.hooks/semgrep_report.py`, `.hooks/debt.py`, `.hooks/tool_setup.py` and `.hooks/process_group.py`.
-- [ ] Regression: an Apple gate started while Xcode waited for its first-launch step → `tests/test_first_launch.py::test_an_apple_gate_stops_the_check_with_the_step_before_any_gate_runs`. The fix changes `.hooks/swift_setup.py` and `.hooks/gate_runner.py`.
-- [ ] Regression: a daemon outlived a gate that stopped at its limit → `tests/test_gate_leftovers.py::test_a_gate_stopped_at_its_limit_leaves_no_daemon_and_no_browser`. The fix changes `.hooks/gate_leftovers.py`, `.hooks/gitleaks_scan.py` and `.hooks/process_group.py`.
-- [ ] Logic: a package script that Hard Eng runs as its own pinned tool is changed when that pin moved → `tests/test_update_script_gates.py::test_a_script_that_hard_eng_runs_as_a_pinned_tool_is_changed_when_that_pin_moved`
-- [ ] Logic: a script whose tool pin did not move is not changed → `tests/test_update_script_gates.py::test_a_script_whose_tool_pin_did_not_move_is_not_changed`
-- [ ] Logic: each other script form keeps the result of the gate's own words → `tests/test_update_script_gates.py::test_each_form_outside_the_accepted_list_keeps_the_result_of_the_gate_words`
-- [ ] Logic: a script or a package file that does not exist is not changed and does not raise → `tests/test_update_script_gates.py::test_a_script_that_does_not_exist_is_not_changed_and_does_not_raise`, `tests/test_update_script_gates.py::test_a_folder_with_no_package_file_is_not_changed_and_does_not_raise`
-- [ ] Logic: each package file is read one time for all its script gates → `tests/test_update_script_gates.py::test_each_package_file_is_read_one_time_for_all_its_script_gates`
-- [ ] Logic: the full check prints the version and the path of each native tool that it prepared → `tests/test_tool_copies.py::test_a_check_prints_the_version_and_the_path_of_each_tool_it_prepared`
-- [ ] Logic: a Fallow report that another version wrote is refused with both versions and the path → `tests/test_tool_copies.py::test_a_fallow_copy_of_another_version_is_refused_with_both_versions_and_its_path`, `tests/test_tool_copies.py::test_a_copy_outside_the_folders_of_the_gate_is_said_to_be_unseen`
-- [ ] Logic: a report of the pinned version, of no version or that cannot be read keeps its result → `tests/test_tool_copies.py::test_a_fallow_report_of_the_pinned_version_or_of_no_version_passes`, `tests/test_tool_copies.py::test_a_report_that_cannot_be_read_keeps_its_own_error`
-- [ ] Logic: a gate that ends with exit 127 because a program is missing says so, with the install step → `tests/test_tool_copies.py::test_a_missing_tool_is_called_missing_with_its_step_and_is_never_recorded`, `tests/test_tool_copies.py::test_a_missing_program_that_hard_eng_does_not_pin_gets_the_install_step`
-- [ ] Logic: the missing program is read from the words of real shells, and no other line names one → `tests/test_tool_copies.py::test_the_missing_program_is_read_from_the_words_of_each_real_shell`, `tests/test_tool_copies.py::test_only_the_words_of_a_missing_program_name_one`
-- [ ] Logic: a run with an Apple gate asks Xcode one time before its first gate → `tests/test_first_launch.py::test_a_ready_xcode_is_asked_one_time_and_the_gates_run`
-- [ ] Logic: an Xcode that is not ready, or gives no answer, stops the run with the step for the user → `tests/test_first_launch.py::test_an_apple_gate_stops_the_check_with_the_step_before_any_gate_runs`, `tests/test_first_launch.py::test_an_xcode_that_does_not_answer_stops_the_check`, `tests/test_first_launch.py::test_a_recording_stops_too_and_records_no_apple_finding`
-- [ ] Logic: a run with no Apple gate does not ask Xcode, and a machine with no Xcode keeps the error of the gate → `tests/test_first_launch.py::test_a_check_with_no_apple_gate_does_not_ask_xcode`, `tests/test_first_launch.py::test_a_machine_with_no_xcode_keeps_the_error_of_the_gate`
-- [ ] Logic: a gate that stops at its limit leaves no daemon and no browser that it started → `tests/test_gate_leftovers.py::test_a_gate_stopped_at_its_limit_leaves_no_daemon_and_no_browser`
-- [ ] Logic: the same holds for a real agent-browser session with its real browser → `tests/test_gate_leftovers.py::test_a_real_browser_session_does_not_outlive_its_gate`
-- [ ] Logic: a process without the mark of this gate run is never stopped, also when its command line names the gate's folder → `tests/test_gate_leftovers.py::test_only_a_process_that_carries_the_mark_of_the_gate_is_stopped`, `tests/test_gate_leftovers.py::test_the_mac_list_counts_only_what_follows_the_command`
-- [ ] Logic: a stopped gate with no process left prints nothing new → `tests/test_gate_leftovers.py::test_a_gate_with_no_process_left_says_nothing`
+- [x] Regression: an update did not count a script gate whose tool moved → `tests/test_update_script_gates.py::test_a_script_that_hard_eng_runs_as_a_pinned_tool_is_changed_when_that_pin_moved`. The fix changes `.hooks/command_words.py`, `.hooks/project_setup.py` and `.hooks/update_gates.py`.
+- [x] Regression: a gate passed with an old Fallow copy, and a missing tool was not named → `tests/test_tool_copies.py::test_a_fallow_copy_of_another_version_is_refused_with_both_versions_and_its_path`, `tests/test_tool_copies.py::test_a_missing_tool_is_called_missing_with_its_step_and_is_never_recorded`. The fix changes `.hooks/tool_copies.py`, `.hooks/scan_findings.py`, `.hooks/semgrep_report.py`, `.hooks/debt.py`, `.hooks/tool_setup.py` and `.hooks/process_group.py`.
+- [x] Regression: an Apple gate started while Xcode waited for its first-launch step → `tests/test_first_launch.py::test_an_apple_gate_stops_the_check_with_the_step_before_any_gate_runs`. The fix changes `.hooks/swift_setup.py` and `.hooks/gate_runner.py`.
+- [x] Regression: a daemon outlived a gate that stopped at its limit → `tests/test_gate_leftovers.py::test_a_gate_stopped_at_its_limit_leaves_no_daemon_and_no_browser`. The fix changes `.hooks/gate_leftovers.py`, `.hooks/gitleaks_scan.py` and `.hooks/process_group.py`.
+- [x] Logic: a package script that Hard Eng runs as its own pinned tool is changed when that pin moved → `tests/test_update_script_gates.py::test_a_script_that_hard_eng_runs_as_a_pinned_tool_is_changed_when_that_pin_moved`
+- [x] Logic: a script whose tool pin did not move is not changed → `tests/test_update_script_gates.py::test_a_script_whose_tool_pin_did_not_move_is_not_changed`
+- [x] Logic: each other script form keeps the result of the gate's own words → `tests/test_update_script_gates.py::test_each_form_outside_the_accepted_list_keeps_the_result_of_the_gate_words`
+- [x] Logic: a script or a package file that does not exist is not changed and does not raise → `tests/test_update_script_gates.py::test_a_script_that_does_not_exist_is_not_changed_and_does_not_raise`, `tests/test_update_script_gates.py::test_a_folder_with_no_package_file_is_not_changed_and_does_not_raise`
+- [x] Logic: each package file is read one time for all its script gates → `tests/test_update_script_gates.py::test_each_package_file_is_read_one_time_for_all_its_script_gates`
+- [x] Logic: the full check prints the version and the path of each native tool that it prepared → `tests/test_tool_copies.py::test_a_check_prints_the_version_and_the_path_of_each_tool_it_prepared`
+- [x] Logic: a Fallow report that another version wrote is refused with both versions and the path → `tests/test_tool_copies.py::test_a_fallow_copy_of_another_version_is_refused_with_both_versions_and_its_path`, `tests/test_tool_copies.py::test_a_copy_outside_the_folders_of_the_gate_is_said_to_be_unseen`
+- [x] Logic: a report of the pinned version, of no version or that cannot be read keeps its result → `tests/test_tool_copies.py::test_a_fallow_report_of_the_pinned_version_or_of_no_version_passes`, `tests/test_tool_copies.py::test_a_report_that_cannot_be_read_keeps_its_own_error`
+- [x] Logic: a gate that ends with exit 127 because a program is missing says so, with the install step → `tests/test_tool_copies.py::test_a_missing_tool_is_called_missing_with_its_step_and_is_never_recorded`, `tests/test_tool_copies.py::test_a_missing_program_that_hard_eng_does_not_pin_gets_the_install_step`
+- [x] Logic: the missing program is read from the words of real shells, and no other line names one → `tests/test_tool_copies.py::test_the_missing_program_is_read_from_the_words_of_each_real_shell`, `tests/test_tool_copies.py::test_only_the_words_of_a_missing_program_name_one`
+- [x] Logic: a run with an Apple gate asks Xcode one time before its first gate → `tests/test_first_launch.py::test_a_ready_xcode_is_asked_one_time_and_the_gates_run`
+- [x] Logic: an Xcode that is not ready, or gives no answer, stops the run with the step for the user → `tests/test_first_launch.py::test_an_apple_gate_stops_the_check_with_the_step_before_any_gate_runs`, `tests/test_first_launch.py::test_an_xcode_that_does_not_answer_stops_the_check`, `tests/test_first_launch.py::test_a_recording_stops_too_and_records_no_apple_finding`
+- [x] Logic: a run with no Apple gate does not ask Xcode, and a machine with no Xcode keeps the error of the gate → `tests/test_first_launch.py::test_a_check_with_no_apple_gate_does_not_ask_xcode`, `tests/test_first_launch.py::test_a_machine_with_no_xcode_keeps_the_error_of_the_gate`
+- [x] Logic: a gate that stops at its limit leaves no daemon and no browser that it started → `tests/test_gate_leftovers.py::test_a_gate_stopped_at_its_limit_leaves_no_daemon_and_no_browser`
+- [x] Logic: the same holds for a real agent-browser session with its real browser → `tests/test_gate_leftovers.py::test_a_real_browser_session_does_not_outlive_its_gate`
+- [x] Logic: a process without the mark of this gate run is never stopped, also when its command line names the gate's folder → `tests/test_gate_leftovers.py::test_only_a_process_that_carries_the_mark_of_the_gate_is_stopped`, `tests/test_gate_leftovers.py::test_the_mac_list_counts_only_what_follows_the_command`
+- [x] Logic: a stopped gate with no process left prints nothing new → `tests/test_gate_leftovers.py::test_a_gate_with_no_process_left_says_nothing`
 
 ## Baseline + execution
 
@@ -100,11 +100,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: the four new test files pass, 56 tests. Each Regression row fails on the code before its fix. The focused files of the changed functions pass, except tests that also fail on the starting code. `check --static` passes. `check --quick` passes each gate and still stops at the commit order, which it measures over the whole local join of unlanded branches; measured from the start of this branch the order is clean. `hook_work.py`: Stop, session and guard do no more work; pre-push has one more import and four more file opens for the tool line, no more process starts, and its CPU time is inside the control band. Still owed: the second reader, the comparison on real projects and `challenge`.
 E2E: N/A — no user journey; runs of the check, of a gate and of a real browser session prove the changes in the test files above.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: the first fix of #1412 put a random value into the environment that a gate gets, and a test of another owner that compares two such environments failed; the mark is now set where the process starts. The focused tests of a shared function found it, so no new rule is needed.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
