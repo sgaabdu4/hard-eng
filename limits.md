@@ -94,13 +94,12 @@
 - LCOV has a terminator per source and no whole-stream footer. A caller without an expected source list cannot detect removal of an entire final record from LCOV alone. Changed-line cover treats an unlisted changed source as unloaded. A build can prove it has no code only for the ordinary rule. Files with a lone CR, U+2028 or U+2029 always need line data.
 - A run that calls a workflow by a branch or a tag does not cover; the job runs again.
 - For a job that depends on the tree alone, a run on the same tree can cover when a matching open request is present and both scopes hold the job scope, also when it ran for a closed request with another base branch or base commit. A job that depends on the diff refuses.
-- A whole older review history that carries its own digest reads as valid, because the stored form does not name the commit that it belongs to; the code that stores a history must bind it to its head.
+- An older whole copy of a stored review file, put back in its place, reads as valid. A result in it counts only for the exact head and diff start that it names, but the rounds and declines after it are lost.
 - The digest of a stored review history shows damage but does not prove who wrote it, so a writer can store another valid history with a new digest.
 - A direct `serde_json::from_str` of a review value returns the library's error type, and for text after the JSON value it gives the library's own message, so a reader must use `from_json`.
 - `BadShape`, `BadPath`, `BadText` and `HistoryDamaged` each mean that a stored review history cannot be used, so a reader that handles only `HistoryDamaged` misses the other three.
 - `BadShape` does not name the field that is wrong, and `BadPath` does not name the file.
-- The stored review history has no version, so a later change of a stored field makes each older stored history unreadable.
-- A review file name with a character outside the closed path set is refused, and one such name among the changed files stops the whole decision, until a reader encodes the name; no code does that yet.
+- The review brief and the changed files of a round give each file name in the closed path form, with `%XX` for a byte outside it. A reply that names a file in another spelling is refused, and the refusal does not name the file.
 - A claim, a trigger, a remedy or a reason with no ASCII letter or digit is refused, so a finding written only in another script cannot be recorded.
 - The review decision trusts the file states and the changed lines that its caller gives; a file wrongly marked as left is not counted as a repeated file, and its findings with a line count as base.
 - A row with a source that is not known and a fix path that never changed does not report `FixNeverChanged`. It shows in the next run, after the source is known.
@@ -147,7 +146,7 @@
 - While `causes` or `left` of a blocked record, or the type or kind of a cause, or the flag of a left job cannot be read, only the form of `next` is checked. A difference from the causes shows on the next call.
 - While a provider name in the causes of a blocked record has a bad form, the order of the causes is not checked. While the approved list or the job list of now has a bad name, no name is looked up in that list.
 - Ten of the 100 removals of the last repair of `src/blocked.rs` are caught by no test. None of them can change a result, because the form fault already gives the same word or, in a build, the typed list can always be read.
-- The review decision counts a finding with a line in a file of `RoundLines::unknown` as base, because no code gives it that list yet.
+- The review decision counts a finding with a line in a file of `RoundLines::unknown` as base. The review command says so for each open must-fix point in such a file.
 - `git::merge_base` and `git::added_between` check only the form of an id, so an id of a tag or a tree passes; the caller checks that it names a commit, as `round_lines` does.
 - Among equal lines, the compare of the merge base with the newest read head picks which line is the first change: in 102,829 lines of 11 real pairs of read heads, 45 lines of the first change showed as base and 70 base lines showed as first change. No repair line was lost by this.
 - Which one of two equal lines next to each other is the repair is the choice of the compare; the count is right.
@@ -230,3 +229,16 @@
 - A project with no workspace package gets no run, because the settings of its tests are not known.
 - The history from the base to HEAD must be one line of commits that each have one parent, for each row that is not at both ends with its test.
 - `plan` writes no record, so no later command reads its answer yet.
+
+- `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
+- Nothing calls `hard-eng review` by itself, and `decide` does not read its result, so a merge does not wait for a clean review yet.
+- A review reply is recorded once for a head and a diff start, and no form takes it back. A wrong reply is answered with a decline or with the round of the next commit.
+- A clean review counts for the given base. A base that is too new gives a smaller diff, and the program cannot know that; the output names the diff.
+- Review rounds count for a branch while HEAD holds the last read head outside the base, or while the log that Git keeps of the branch holds it with no point since then where the branch had no commit of its own. With no such log (switched off, expired, or lost with a deleted branch), a rebased or amended branch starts at round 1. So does a branch that was set back to the base and committed again, a branch with a new name, and a branch with a read head that the clone lost or that Git cannot compare with the base.
+- When a branch name is set to another branch with commits outside the base, and not to the base, the old rounds still count for it. So do the rounds of a merged branch while the given base is older than that merge. The old points then show in the brief and can give `change approach`, but never a clean result for a head that no round read.
+- A review reply does not have to name each open point: a point that it leaves out counts as repaired.
+- The review does not check that a file or a line of a reply exists.
+- The review brief holds the whole diff, whatever its size, and splits nothing. A diff that is larger than the reviewer can read needs a smaller change.
+- The review brief shows no content of a binary file, and Git takes a file as binary when it has a NUL byte near its start. For a submodule it shows only the two commit ids.
+- An escape in the review brief, such as `\u{1b}`, looks the same as a file that holds these characters as text.
+- `hard-eng review` reads no ignore file of the person or the machine, so a file that only such an ignore file hides stops the brief as a file in no commit.
