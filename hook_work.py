@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from hook_work_case import (
     SOURCE_MARKER,
     OpenCounts,
     OpenPath,
+    Record,
     build_clone,
     case_branch,
     copy_tree,
@@ -33,12 +35,16 @@ from hook_work_case import (
     git,
     grouped_open_name,
     link_submodules,
+    load_record,
     open_groups,
     open_lines,
     open_name,
     open_roots,
+    outside_names,
     parser,
+    record_path,
     resolve,
+    save_record,
     share_tool_store,
     standard_case,
     stops_exit,
@@ -383,6 +389,7 @@ class Clone(NamedTuple):
 
 
 SIDES = ("base", "head", "control")
+BASES = ("base", "control")
 STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
 # Equal trees differ by some tens of Python calls in two million.
 CALL_SHARE = 20_000
@@ -405,6 +412,7 @@ class Measured(NamedTuple):
     opened: dict[str, OpenCounts]
     timed: str | None = None
     linked: "Measured | None" = None
+    stored: bool = False
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -517,14 +525,14 @@ def verdict(
 
 
 def counted_runs(
-    clones: dict[str, Clone], count_runs: int
+    clones: dict[str, Clone], count_runs: int, sides: tuple[str, ...] = SIDES
 ) -> tuple[Counted, dict[str, str], dict[str, OpenCounts]]:
     """The counts in turn order, last lines of unusual outcomes and named opens from each lowest file-open count."""
     counted: Counted = {side: [] for side in SIDES}
     last_lines: dict[str, str] = {}
     opened: dict[str, OpenCounts] = {}
     for round_number in range(count_runs):
-        for side in turn(round_number):
+        for side in filter(sides.__contains__, turn(round_number)):
             done = clones[side].once(count=True)
             if not counted[side] or done.work[FILE_OPENS] < min(
                 values(counted, side, FILE_OPENS)
@@ -557,24 +565,69 @@ def unlike_ends(counted: Counted) -> tuple[str, str] | None:
     return None
 
 
-def count_form(clones: dict[str, Clone], count_runs: int) -> Measured:
-    """One unmeasured run of each side of one form of checkout, then its counted runs; no timing."""
-    for side in SIDES:
-        clones[side].once(count=False)
-    counted, last_lines, opened = counted_runs(clones, count_runs)
-    if not blocker(counted, clones["base"].entry.gates) and (
-        unlike := unlike_ends(counted)
-    ):
-        side, why = unlike
-        last_lines[side] = str(counted[side][-1]["last line"])
-        return Measured(counted, None, last_lines, opened, why)
+def stored_holds(
+    clones: dict[str, Clone],
+    counted: Counted,
+    opened: dict[str, OpenCounts],
+    source: Path,
+) -> bool:
+    """A stored base judges head only where head raises no doubt: it passes and loads the same outside files."""
+    return (
+        not blocker(counted, clones["base"].entry.gates)
+        and not unlike_ends(counted)
+        and counts_fit(counted)
+        and not sampler_excess(counted)
+        and outside_names(opened["head"], source)
+        == outside_names(opened["base"], source)
+    )
+
+
+def count_form(
+    clones: dict[str, Clone],
+    count_runs: int,
+    record: Path | None = None,
+    source: Path = SOURCE,
+) -> Measured:
+    """One unmeasured run of each side of one form of checkout, then its counted runs; no timing. A stored record of the base and control takes the place of their counted runs, unless in doubt."""
+    warm = {side: clones[side].once(count=False).ending for side in SIDES}
+    held = load_record(record, count_runs, (*COUNTS, "ending")) if record else None
+    if held and any(warm[side] != held.counted[side][0]["ending"] for side in BASES):
+        held = None
+    if held:
+        counted, last_lines, opened = counted_runs(clones, count_runs, ("head",))
+        counted.update(held.counted)
+        opened.update(held.opened)
+        if stored_holds(clones, counted, opened, source):
+            return Measured(counted, None, last_lines, opened, stored=True)
+        again, lines, names = counted_runs(clones, count_runs, BASES)
+        counted.update({side: again[side] for side in BASES})
+        last_lines.update(lines)
+        opened.update(names)
+    else:
+        counted, last_lines, opened = counted_runs(clones, count_runs)
+    if not blocker(counted, clones["base"].entry.gates):
+        if unlike := unlike_ends(counted):
+            side, why = unlike
+            last_lines[side] = str(counted[side][-1]["last line"])
+            return Measured(counted, None, last_lines, opened, why)
+        if record:
+            kept = Record(
+                {side: counted[side] for side in BASES},
+                {side: opened[side] for side in BASES},
+            )
+            save_record(record, kept)
     return Measured(counted, None, last_lines, opened)
 
 
 def measure(
-    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
+    clones: dict[str, Clone],
+    samples: int,
+    repeats: int,
+    count_runs: int,
+    record: Path | None = None,
+    source: Path = SOURCE,
 ) -> Measured:
-    form = count_form(clones, count_runs)
+    form = count_form(clones, count_runs, record, source)
     counted, _, last_lines, opened = form[:4]
     if form.timed or blocker(counted, clones["base"].entry.gates):
         return form
@@ -596,7 +649,7 @@ def measure(
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return Measured(counted, Timings(bests, band), last_lines, opened)
+    return form._replace(timing=Timings(bests, band))
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
@@ -613,6 +666,8 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
         ),
         f"  {'count':<16}{'base':>12}{'head':>12}{'control':>12}{'noise':>10}",
     ]
+    if measured.stored:
+        lines.insert(1, "  base and control counts: stored by an earlier run")
     for count in COUNTS:
         low = lows(counted, count)
         lines.append(
@@ -727,14 +782,22 @@ def in_worktree(case: Path, clone: Clone) -> Clone:
 
 
 def measure_entry(
-    name: str, case: Path, clones: dict[str, Clone], args: argparse.Namespace
+    name: str,
+    case: Path,
+    clones: dict[str, Clone],
+    args: argparse.Namespace,
+    record: Callable[[Path, list[str]], Path],
 ) -> Measured:
     """The entry in the plain clones and, for the entries that agents run in worktrees, the counts in linked ones too."""
     samples = timed_samples(args.samples, name)
-    done = measure(clones, samples, args.runs, args.count_runs)
+    kept = record(clones["base"].path, [name, "plain", str(args.count_runs)])
+    source = args.source.resolve()
+    done = measure(clones, samples, args.runs, args.count_runs, kept, source)
     if name in LINKED and done.timing:
         beside = {side: in_worktree(case, clone) for side, clone in clones.items()}
-        linked = count_form(beside, min(args.count_runs, LINKED_RUNS))
+        runs = min(args.count_runs, LINKED_RUNS)
+        kept = record(beside["base"].path, [name, "linked", str(runs)])
+        linked = count_form(beside, runs, kept, source)
         done = done._replace(linked=linked)
     return done
 
@@ -763,6 +826,8 @@ def main(argv: list[str]) -> int:
             )
             branch = case_branch(case, args.case_base)
             case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
+            case_ids = [case_base, case_head] if args.case else []
+            record = functools.partial(record_path, source, case_ids)
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
@@ -777,7 +842,7 @@ def main(argv: list[str]) -> int:
                     and not (clones["base"].path / SOURCE_MARKER).exists()
                 ):
                     unmeasured.add(name)
-                measured[name] = measure_entry(name, case, clones, args)
+                measured[name] = measure_entry(name, case, clones, args, record)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1

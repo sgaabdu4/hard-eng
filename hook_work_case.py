@@ -3,8 +3,10 @@
 import argparse
 import compileall
 import contextlib
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -16,6 +18,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
@@ -390,6 +393,99 @@ def parser(entries: list[str]) -> argparse.ArgumentParser:
         "--count-runs", type=int, default=5, help="Counted runs for each side"
     )
     return command
+
+
+KEPT_RECORDS = 40
+TOOLS = ("git", "uv", "uvx", "mise", "node", "npm", "npx", "bun", "gitleaks")
+# The shell and the temp folder change these between two equal runs.
+PASSING_NAMES = ("PWD", "OLDPWD", "SHLVL", "_", "TMPDIR", "TMP", "TEMP")
+
+
+def tool_versions() -> list[str]:
+    """The tools on the path, by file, and the entries of the folder that holds the installed ones."""
+    from tool_setup import shared_tool_folder
+
+    found: list[str] = []
+    for name in TOOLS:
+        if path := shutil.which(name):
+            real = os.path.realpath(path)
+            facts = os.stat(real)
+            found.append(f"{name} {real} {facts.st_size} {facts.st_mtime_ns}")
+    store = shared_tool_folder()
+    return found + (sorted(os.listdir(store)) if store.is_dir() else [])
+
+
+def record_path(source: Path, case_ids: list[str], clone: Path, run: list[str]) -> Path:
+    """Where the base counts of one entry are kept, under the common git folder of `source`; the name holds all that can change them."""
+    parts = {
+        "run": run,
+        "case": case_ids,
+        "refs": git(clone, "for-each-ref", "--format=%(refname) %(tree) %(*tree)"),
+        "history": git(clone, "log", "--format=%T%n%B", "HEAD"),
+        "python": [sys.version, sys.executable, platform.platform(), os.cpu_count()],
+        "tool": [
+            (SOURCE / name).read_text()
+            for name in ("hook_work.py", "hook_work_case.py")
+        ],
+        "tools": tool_versions(),
+        "environment": {
+            name: "" if "SESSION" in name else value
+            for name, value in os.environ.items()
+            if name not in PASSING_NAMES
+        },
+    }
+    digest = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+    common = git(source, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common) / "hard-eng/hook-work" / f"{digest}.json"
+
+
+class Record(NamedTuple):
+    """The counted runs and the named opens of the base and the control."""
+
+    counted: dict[str, list[dict[str, int | str | bool]]]
+    opened: dict[str, OpenCounts]
+
+
+def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None:
+    """The stored record, or None when there is none or any part of it is not whole."""
+    try:
+        held = json.loads(path.read_text())
+        counted = {side: held["counted"][side] for side in ("base", "control")}
+        needed = set(fields)
+        for side in counted.values():
+            if len(side) != runs or any(needed - run.keys() for run in side):
+                return None
+        opened = {
+            side: Counter(
+                {(scope, name): count for scope, name, count in held["opened"][side]}
+            )
+            for side in counted
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return Record(counted, opened)
+
+
+def save_record(path: Path, record: Record) -> None:
+    """Write the record whole, and keep only the newest ones; a store that cannot be written costs a later run its saving only."""
+    opened = {
+        side: [[scope, name, count] for (scope, name), count in counts.items()]
+        for side, counts in record.opened.items()
+    }
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(f".{os.getpid()}")
+        partial.write_text(json.dumps({"counted": record.counted, "opened": opened}))
+        partial.replace(path)
+        held = sorted(path.parent.glob("*.json"), key=os.path.getmtime, reverse=True)
+        for old in held[KEPT_RECORDS:]:
+            old.unlink(missing_ok=True)
+
+
+def outside_names(opened: OpenCounts, source: Path) -> set[OpenPath]:
+    """The files a run opened outside its own clone and temp folders; they name the versions of what it loaded."""
+    grouped = open_groups(opened, source)
+    return {path for path in grouped if path[0] not in ("clone ", "temp ")}
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
