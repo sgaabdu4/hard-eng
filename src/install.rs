@@ -1,3 +1,5 @@
+mod hooks;
+
 use crate::git::shown;
 use crate::tools::sha256_hex;
 use crate::work::unique;
@@ -65,15 +67,13 @@ impl fmt::Display for Outcome {
         if self.written.is_empty() {
             write!(f, "hard-eng install: unchanged")
         } else {
-            write!(f, "hard-eng install: wrote {}", self.written.join(", "))
+            write!(f, "hard-eng install: wrote {}", self.written.join(", "))?;
+            if self.written.contains(&hooks::CODEX) {
+                write!(f, "\n{}", hooks::TRUST)?;
+            }
+            Ok(())
         }
     }
-}
-
-struct Change {
-    name: &'static str,
-    old: Option<Existing>,
-    new: String,
 }
 
 pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
@@ -100,75 +100,112 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
+    let mut prepared = Prepared::default();
+    for folder in [".claude", ".codex"] {
+        if !is_folder(root, folder)? {
+            prepared.missing.push(root.join(folder));
+        }
+    }
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
     }
-    let mut changes = Vec::new();
-    let agents = read(root, "AGENTS.md")?;
-    let override_file = read(root, "AGENTS.override.md")?;
-    let first_read = [
-        ("AGENTS.md", agents.as_ref().map(|old| old.text.clone())),
-        (
-            "AGENTS.override.md",
-            override_file.as_ref().map(|old| old.text.clone()),
-        ),
-    ];
-    let new = place(
+    let mut files = Vec::new();
+    for name in [
         "AGENTS.md",
-        &marked_block(),
-        agents.as_ref().map(|old| old.text.as_str()),
-    )?;
-    changes.push(Change {
-        name: "AGENTS.md",
-        old: agents,
-        new,
-    });
-    if let Some(old) = override_file {
-        let block = wrap(OVERRIDE_BODY);
-        let new = place("AGENTS.override.md", &block, Some(&old.text))?;
-        changes.push(Change {
-            name: "AGENTS.override.md",
-            old: Some(old),
-            new,
-        });
+        "AGENTS.override.md",
+        hooks::CLAUDE,
+        hooks::CODEX,
+    ] {
+        files.push((name, read(root, name)?));
     }
-    let mut ready: Vec<(&'static str, PathBuf)> = Vec::new();
-    for change in changes {
-        if change.old.as_ref().map(|old| old.text.as_str()) == Some(change.new.as_str()) {
-            continue;
+    let mut changes = Vec::new();
+    for (name, old) in &files {
+        let text = old.as_ref().map(|old| old.text.as_str());
+        let new = match *name {
+            "AGENTS.md" => place(name, &marked_block(), text)?,
+            "AGENTS.override.md" if text.is_none() => continue,
+            "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
+            _ => hooks::place(name, text)?,
+        };
+        if text != Some(new.as_str()) {
+            changes.push((*name, new, old.as_ref().map(|old| old.permissions.clone())));
         }
-        let mode = change.old.map(|old| old.permissions);
-        match prepare(root, change.name, &change.new, mode) {
-            Ok(temp) => ready.push((change.name, temp)),
-            Err(error) => {
-                remove_all(&ready);
-                return Err(write_failed(change.name, &error, &[]));
-            }
-        }
+    }
+    if changes.is_empty() {
+        return Ok(Outcome { written: vec![] });
+    }
+    for (name, new, mode) in changes {
+        prepared
+            .add(root, name, &new, mode)
+            .map_err(|error| write_failed(name, &error, &[]))?;
     }
     let mut written = Vec::new();
-    for (name, text) in first_read.iter().filter(|_| !ready.is_empty()) {
-        let now = match read(root, name) {
-            Ok(now) => now.map(|now| now.text),
-            Err(error) => {
-                remove_all(&ready);
-                return Err(error);
-            }
-        };
-        if now != *text {
-            remove_all(&ready);
+    for (name, old) in &files {
+        let now = read(root, name)?.map(|now| now.text);
+        if now != old.as_ref().map(|old| old.text.clone()) {
             return Err(changed(name, &written));
         }
-        let Some((_, temp)) = ready.iter().find(|(ready_name, _)| ready_name == name) else {
+        let Some((_, temp)) = prepared.temps.iter().find(|(ready, _)| ready == name) else {
             continue;
         };
-        if let Err(error) = fs::rename(temp, root.join(name)) {
-            remove_all(&ready);
-            return Err(write_failed(name, &error, &written));
-        }
+        fs::rename(temp, root.join(name)).map_err(|error| write_failed(name, &error, &written))?;
         written.push(*name);
     }
     Ok(Outcome { written })
+}
+
+/// The new files beside their places. What was not moved into place goes away with it.
+#[derive(Default)]
+struct Prepared {
+    missing: Vec<PathBuf>,
+    created: Vec<PathBuf>,
+    temps: Vec<(&'static str, PathBuf)>,
+}
+
+impl Prepared {
+    fn add(
+        &mut self,
+        root: &Path,
+        name: &'static str,
+        text: &str,
+        mode: Option<fs::Permissions>,
+    ) -> io::Result<()> {
+        let path = root.join(name);
+        let folder = path.parent().unwrap_or(root);
+        if let Some(at) = self.missing.iter().position(|missing| missing == folder) {
+            fs::create_dir(folder)?;
+            self.created.push(self.missing.remove(at));
+        }
+        self.temps.push((name, prepare(folder, name, text, mode)?));
+        Ok(())
+    }
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        for (_, temp) in &self.temps {
+            fs::remove_file(temp).ok();
+        }
+        for folder in &self.created {
+            fs::remove_dir(folder).ok();
+        }
+    }
+}
+
+fn is_folder(root: &Path, name: &str) -> Result<bool, InstallError> {
+    let kind = match fs::symlink_metadata(root.join(name)) {
+        Ok(found) if found.is_dir() => return Ok(true),
+        Ok(found) if found.file_type().is_symlink() => {
+            "a symbolic link. Install never writes through a link"
+        }
+        Ok(_) => "not a folder",
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(unreadable(name, &error)),
+    };
+    Err(InstallError::new(
+        format!("{name} is {kind}."),
+        "move it away or remove it, or put a plain folder in its place".into(),
+    ))
 }
 
 fn changed(name: &str, written: &[&str]) -> InstallError {
@@ -193,12 +230,6 @@ fn write_failed(name: &str, error: &io::Error, written: &[&str]) -> InstallError
         format!("cannot write {name}: {error}.{done}"),
         "repair that fault".into(),
     )
-}
-
-fn remove_all(ready: &[(&str, PathBuf)]) {
-    for (_, temp) in ready {
-        fs::remove_file(temp).ok();
-    }
 }
 
 struct Existing {
@@ -397,12 +428,13 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
 }
 
 fn prepare(
-    root: &Path,
+    folder: &Path,
     name: &str,
     text: &str,
     mode: Option<fs::Permissions>,
 ) -> io::Result<PathBuf> {
-    let temp = root.join(format!(
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let temp = folder.join(format!(
         ".{name}.hard-eng-{}-{}",
         std::process::id(),
         unique()
