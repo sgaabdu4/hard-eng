@@ -336,6 +336,36 @@ def test_own_workflow_is_the_generated_shard_form() -> None:
     assert list(yaml.safe_load(expected)["jobs"]) == ["checks", "tests", "hard-eng"]
 
 
+LIMIT = re.compile(r"(?m)^    timeout-minutes: (\d+)$")
+
+
+@pytest.mark.parametrize(
+    ("minutes", "after"),
+    [(5, 10), (10, 10), (4, 4), (45, 45)],
+    ids=["old number", "new number", "shorter", "longer"],
+)
+@pytest.mark.parametrize("form", ["one job", "split", "apple"])
+def test_an_update_replaces_only_the_old_generated_job_limit(
+    tmp_path: Path, form: str, minutes: int, after: int
+) -> None:
+    config = suite_config(2 if form == "split" else None, 300)
+    if form == "apple":
+        config["packages"].append(
+            {"path": "ios", "language": "swift", "sources": ["App.swift"], "checks": []}
+        )
+    made = generated(tmp_path, SOURCE, config)
+    jobs = LIMIT.findall(made)
+    assert {"5", "10"} == set(jobs) | {"5"}
+    workflow = tmp_path / "project" / OLD_PATH
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    workflow.write_text(made.replace("minutes: 10\n", f"minutes: {minutes}\n"))
+    changes: dict[str, str] = {}
+    configure_ci(tmp_path / "project", SOURCE, config, changes)
+    expected = [str(after) if number == "10" else number for number in jobs]
+    text = changes.get(OLD_PATH, workflow.read_text())
+    assert LIMIT.findall(text) == expected
+
+
 def test_an_edit_under_github_selects_the_package_checks(repository: Path) -> None:
     config = json.loads(OWN_GATES.read_text())
     groups: list[Group] = [
