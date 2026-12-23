@@ -35,6 +35,8 @@ branch = true
 [tool.pyrefly]
 preset = "strict"
 check-unannotated-defs = true
+# The default excludes drop each dot folder, so the gate read no file of .hooks and .agents.
+disable-project-excludes-heuristics = true
 search-path = [".hooks", "tests", ".agents/skills/trello-coordinator/scripts", ".agents/skills/client-report/scripts", ".agents/starters/python"]
 
 [tool.deptry]

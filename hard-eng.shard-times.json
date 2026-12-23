@@ -520,6 +520,7 @@
   "tests/test_trello_report.py": 2329,
   "tests/test_trello_toggle.py": 27,
   "tests/test_turn_text.py": 1640,
+  "tests/test_types_gate.py": 600,
   "tests/test_typescript_sources.py": 160,
   "tests/test_typing_gate_migration.py": 44877,
   "tests/test_ui_accent_block.py": 225851,
