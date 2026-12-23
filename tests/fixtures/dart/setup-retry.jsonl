@@ -1,0 +1,15 @@
+{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":24376,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/setup_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading test/setup_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":1}
+{"count":1,"time":11,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"retried":false,"type":"testDone","time":1044}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":1,"line":null,"column":null,"url":null},"type":"group","time":1047}
+{"test":{"id":3,"name":"(setUpAll)","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":8,"column":3,"url":"file:///work/app/test/setup_test.dart"},"type":"testStart","time":1047}
+{"testID":3,"error":"Expected: <2>\n  Actual: <1>\n","stackTrace":"package:matcher            expect\ntest/setup_test.dart 8:18  main.<fn>\n","isFailure":true,"type":"error","time":1101}
+{"testID":3,"messageType":"print","message":"Retry: (setUpAll)","type":"print","time":1102}
+{"testID":3,"result":"success","skipped":false,"hidden":true,"retried":true,"type":"testDone","time":1106}
+{"test":{"id":4,"name":"a","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":9,"column":3,"url":"file:///work/app/test/setup_test.dart"},"type":"testStart","time":1107}
+{"testID":4,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1111}
+{"test":{"id":5,"name":"(tearDownAll)","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":1112}
+{"testID":5,"result":"success","skipped":false,"hidden":true,"retried":false,"type":"testDone","time":1118}
+{"success":true,"type":"done","time":1135}

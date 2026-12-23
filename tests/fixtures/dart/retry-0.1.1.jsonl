@@ -1,0 +1,11 @@
+{"protocolVersion":"0.1.1","runnerVersion":"1.32.0","pid":22634,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/retry_test.dart"},"type":"suite","time":1}
+{"test":{"id":1,"name":"loading test/retry_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":4}
+{"count":1,"time":18,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"type":"testDone","time":2489}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":1,"line":null,"column":null,"url":null},"type":"group","time":2492}
+{"test":{"id":3,"name":"flaky","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":4,"column":3,"url":"file:///work/app/test/retry_test.dart"},"type":"testStart","time":2493}
+{"testID":3,"error":"Expected: <2>\n  Actual: <1>\n","stackTrace":"package:matcher         expect\ntest/retry_test.dart 4:23  main.<fn>\n","isFailure":true,"type":"error","time":2525}
+{"testID":3,"messageType":"print","message":"Retry: flaky","type":"print","time":2526}
+{"testID":3,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":2526}
+{"success":true,"type":"done","time":2666}

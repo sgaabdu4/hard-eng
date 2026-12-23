@@ -40,9 +40,16 @@ pub struct Start<'a> {
     pub workers: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lines {
+    Events,
+    EventsAndText,
+}
+
 pub struct Ran {
     pub code: Option<i32>,
     pub report: Vec<u8>,
+    pub lines: Lines,
     pub lcov: Option<Vec<u8>>,
 }
 
@@ -122,7 +129,11 @@ pub fn run(
     }
     let done = output(command(start, &report, &lcov))
         .map_err(|error| CheckError(format!("dart test cannot start: {error}")))?;
-    if matches!(start.runner, Runner::Flutter(_)) {
+    let lines = match start.runner {
+        Runner::Dart(_) => Lines::Events,
+        Runner::Flutter(_) => Lines::EventsAndText,
+    };
+    if lines == Lines::EventsAndText {
         fs::write(&report, &done.stdout).map_err(io)?;
     }
     let mut log = done.stdout;
@@ -131,6 +142,7 @@ pub fn run(
     Ok(Ran {
         code: done.status.code(),
         report: read_if_written(&report)?.unwrap_or_default(),
+        lines,
         lcov: read_if_written(&lcov)?,
     })
 }
@@ -163,12 +175,12 @@ pub fn is_test_file(in_package: &str) -> bool {
 pub fn read(
     root: &Path,
     folder: &str,
-    report: &[u8],
+    report: (&[u8], Lines),
     code: Option<i32>,
     needed: &BTreeSet<String>,
 ) -> Report {
     let mut tally = Tally::default();
-    let outcome = Run::parse(report)
+    let outcome = Run::parse(report.0, report.1)
         .and_then(|run| {
             let package = Package {
                 dir: root.join(folder),
@@ -283,9 +295,11 @@ struct Run {
     done: Option<Option<bool>>,
 }
 
-fn event(line: &str) -> Result<Option<Event>, String> {
+fn event(line: &str, lines: Lines) -> Result<Option<Event>, String> {
     let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return Ok(None);
+        return match lines {
+            Lines::Events | Lines::EventsAndText => Ok(None),
+        };
     };
     let Some(kind) = value.get("type").and_then(Value::as_str) else {
         return Ok(None);
@@ -303,11 +317,11 @@ fn event(line: &str) -> Result<Option<Event>, String> {
 }
 
 impl Run {
-    fn parse(report: &[u8]) -> Result<Run, String> {
+    fn parse(report: &[u8], lines: Lines) -> Result<Run, String> {
         let text = std::str::from_utf8(report).map_err(|_| "the report is not UTF-8 text")?;
         let mut run = Run::default();
         for line in text.lines() {
-            if let Some(event) = event(line)? {
+            if let Some(event) = event(line, lines)? {
                 run.take(event)?;
             }
         }

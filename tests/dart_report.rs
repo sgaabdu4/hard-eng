@@ -1,4 +1,4 @@
-use hard_eng::dart_test::{self, Report};
+use hard_eng::dart_test::{self, Lines, Report};
 use hard_eng::report::{Location, Outcome};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -14,6 +14,9 @@ const BROKEN: &str = include_str!("fixtures/dart/broken.jsonl");
 const SETUP_ALL: &str = include_str!("fixtures/dart/setupall.jsonl");
 const LATE: &str = include_str!("fixtures/dart/late.jsonl");
 const RETRY: &str = include_str!("fixtures/dart/retry.jsonl");
+const OLD_RETRY: &str = include_str!("fixtures/dart/retry-0.1.1.jsonl");
+const OLD_SETUP: &str = include_str!("fixtures/dart/setup-retry-0.1.1.jsonl");
+const SETUP: &str = include_str!("fixtures/dart/setup-retry.jsonl");
 const SHARED: &str = include_str!("fixtures/dart/shared.jsonl");
 const PRINTS: &str = include_str!("fixtures/dart/print.jsonl");
 
@@ -21,12 +24,23 @@ fn read(report: &str, code: i32) -> Report {
     read_needing(report, code, &[])
 }
 
+fn read_output(report: &str, needed: &[&str]) -> Report {
+    let needed: BTreeSet<String> = needed.iter().map(|file| (*file).to_owned()).collect();
+    dart_test::read(
+        Path::new("/work/app"),
+        "",
+        (report.as_bytes(), Lines::EventsAndText),
+        Some(0),
+        &needed,
+    )
+}
+
 fn read_needing(report: &str, code: i32, needed: &[&str]) -> Report {
     let needed: BTreeSet<String> = needed.iter().map(|file| (*file).to_owned()).collect();
     dart_test::read(
         Path::new("/work/app"),
         "",
-        report.as_bytes(),
+        (report.as_bytes(), Lines::Events),
         Some(code),
         &needed,
     )
@@ -143,7 +157,7 @@ fn an_empty_or_foreign_report_is_invalid() {
     let binary = dart_test::read(
         Path::new("/work/app"),
         "",
-        b"\xff\n",
+        (b"\xff\n", Lines::Events),
         Some(0),
         &BTreeSet::new(),
     );
@@ -170,7 +184,7 @@ fn an_exit_code_that_disagrees_with_the_report_is_never_a_pass() {
     let none = dart_test::read(
         Path::new("/work/app"),
         "",
-        PASS.as_bytes(),
+        (PASS.as_bytes(), Lines::Events),
         None,
         &BTreeSet::new(),
     );
@@ -225,6 +239,35 @@ fn a_retried_test_that_then_passes_is_passed_and_an_unretried_one_with_an_error_
 }
 
 #[test]
+fn a_retry_is_read_by_the_rules_of_the_protocol_version() {
+    let old = read(OLD_RETRY, 0);
+    assert_eq!(old.outcome, Outcome::Pass);
+    assert_eq!(names(&old.tally.passed), ["flaky"]);
+    assert_eq!(
+        invalid(read(&without(OLD_RETRY, "Retry: flaky"), 0)),
+        "flaky has an error and a success result, and the report shows no retry"
+    );
+    assert_eq!(
+        invalid(read(&RETRY.replace(r#","retried":true"#, ""), 0)),
+        "a testDone event of protocol 0.1.2 does not say if the test was retried"
+    );
+    let stated = RETRY.replace(r#""retried":true"#, r#""retried":false"#);
+    assert_eq!(
+        invalid(read(&stated, 0)),
+        "flaky has an error and a success result, and the report shows no retry"
+    );
+}
+
+#[test]
+fn a_set_up_that_passes_on_a_retry_is_no_test() {
+    for report in [SETUP, OLD_SETUP] {
+        let read = read(report, 0);
+        assert_eq!(read.outcome, Outcome::Pass);
+        assert_eq!(names(&read.tally.passed), ["a"]);
+    }
+}
+
+#[test]
 fn a_place_is_the_file_that_holds_the_test() {
     let report = read_needing(SHARED, 0, &["test/shared_test.dart"]);
     assert_eq!(
@@ -244,7 +287,65 @@ fn a_place_is_the_file_that_holds_the_test() {
 fn printed_text_is_not_an_event() {
     assert_eq!(read(PRINTS, 0).outcome, Outcome::Pass);
     let raw = PASS.replacen('\n', "\nraw text {\n{\"level\":1}\n[1]\n", 1);
-    assert_eq!(read(&raw, 0).outcome, Outcome::Pass);
+    assert_eq!(read_output(&raw, &[]).outcome, Outcome::Pass);
+}
+
+#[test]
+fn every_line_of_a_report_file_is_an_event() {
+    for line in [
+        "raw text {",
+        "{\"level\":1}",
+        "[1]",
+        "{\"type\":\"print\"}",
+        "",
+    ] {
+        let raw = PASS.replacen('\n', &format!("\n{line}\n"), 1);
+        assert_eq!(
+            invalid(read(&raw, 0)),
+            format!("line 2 of the report is not an event: {line}")
+        );
+    }
+}
+
+#[test]
+fn a_group_event_that_is_lost_or_damaged_is_never_a_pass() {
+    let named = "adds names group 2, which the report does not list";
+    let lost = without(PASS, r#""group":{"id":2,"#);
+    assert_eq!(invalid(read(&lost, 0)), named);
+    let damaged = PASS.replace(r#"{"group":{"id":2,"#, r#"text{"group":{"id":2,"#);
+    assert!(invalid(read(&damaged, 0)).starts_with("line 6 of the report is not an event"));
+    assert_eq!(invalid(read_output(&damaged, &[])), named);
+}
+
+#[test]
+fn a_group_count_that_disagrees_with_the_tests_is_never_a_pass() {
+    let more = PASS.replace(r#""testCount":2"#, r#""testCount":1"#);
+    let why = "test/pass_test.dart lists 1 tests in one group and the report has 2";
+    assert_eq!(invalid(read(&more, 0)), why);
+    let group = PASS
+        .lines()
+        .find(|line| line.contains(r#""group":{"id":2,"#));
+    let twice = PASS.replacen('\n', &format!("\n{}\n", group.unwrap_or_default()), 1);
+    assert_eq!(invalid(read(&twice, 0)), "group 2 is listed twice");
+    let hidden = PASS.replace(
+        r#""testID":5,"result":"success","skipped":false,"hidden":false"#,
+        r#""testID":5,"result":"success","skipped":false,"hidden":true"#,
+    );
+    assert!(invalid(read(&hidden, 0)).contains("in one group and the report has"));
+}
+
+#[test]
+fn a_suite_a_test_or_a_result_that_comes_twice_is_invalid() {
+    for (part, why) in [
+        (r#""type":"suite""#, "suite 0 is listed twice"),
+        (r#""test":{"id":3,"#, "test 3 starts twice"),
+        (r#"{"testID":3,"#, "adds has two results"),
+    ] {
+        let line = PASS.lines().find(|line| line.contains(part));
+        let line = line.unwrap_or_default();
+        let twice = PASS.replace(line, &format!("{line}\n{line}"));
+        assert_eq!(invalid(read(&twice, 0)), why);
+    }
 }
 
 #[test]
@@ -278,7 +379,7 @@ fn a_report_in_the_documented_flutter_form_is_read() {
             "\"url\":\"package:flutter_test/src/widget_tester.dart\"",
         )
         .replacen('\n', &format!("\n{daemon}\n"), 1);
-    let report = read_needing(&flutter, 0, &["test/shared_test.dart"]);
+    let report = read_output(&flutter, &["test/shared_test.dart"]);
     assert_eq!(
         report.outcome,
         Outcome::Findings {
@@ -291,7 +392,7 @@ fn a_report_in_the_documented_flutter_form_is_read() {
         }
     );
     let outside = flutter.replace("\"path\":\"/work/app/", "\"path\":\"/other/");
-    assert!(invalid(read(&outside, 0)).contains("outside the package"));
+    assert!(invalid(read_output(&outside, &[])).contains("outside the package"));
 }
 
 #[test]
@@ -300,12 +401,18 @@ fn a_package_folder_prefixes_every_path() {
     let report = dart_test::read(
         Path::new("/work"),
         "app",
-        PASS.as_bytes(),
+        (PASS.as_bytes(), Lines::Events),
         Some(0),
         &BTreeSet::from(["app/test/pass_test.dart".to_owned()]),
     );
     assert_eq!(report.outcome, Outcome::Pass);
-    let wrong = dart_test::read(Path::new("/work"), "app", PASS.as_bytes(), Some(0), &needed);
+    let wrong = dart_test::read(
+        Path::new("/work"),
+        "app",
+        (PASS.as_bytes(), Lines::Events),
+        Some(0),
+        &needed,
+    );
     assert!(invalid(wrong).contains("packages/a/test/pass_test.dart"));
 }
 

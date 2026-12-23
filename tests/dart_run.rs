@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::dart_test::{self, Ran, Runner, Start};
+use hard_eng::dart_test::{self, Lines, Ran, Runner, Start};
 use hard_eng::report::Outcome;
 use scratch::scratch;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,7 +72,14 @@ fn run(
 
 fn outcome(ran: &Ran) -> Outcome {
     let root = Path::new("/work");
-    dart_test::read(root, "app", &ran.report, ran.code, &BTreeSet::new()).outcome
+    dart_test::read(
+        root,
+        "app",
+        (&ran.report, ran.lines),
+        ran.code,
+        &BTreeSet::new(),
+    )
+    .outcome
 }
 
 #[test]
@@ -104,6 +111,7 @@ fn dart_writes_the_report_and_the_coverage_to_the_records_folder() -> Fine {
     assert_eq!(env.get("CI").map(String::as_str), Some("true"));
     assert_eq!(folder, Some(app));
     assert_eq!(outcome(&ran), Outcome::Pass);
+    assert_eq!(ran.lines, Lines::Events);
     assert_eq!(
         ran.lcov.as_deref(),
         Some(b"SF:/work/app/lib/a.dart\n".as_slice())
@@ -150,6 +158,7 @@ fn flutter_prints_the_report_and_is_started_without_a_package_fetch() -> Fine {
         ]
     );
     assert_eq!(outcome(&ran), Outcome::Pass);
+    assert_eq!(ran.lines, Lines::EventsAndText);
     Ok(())
 }
 
