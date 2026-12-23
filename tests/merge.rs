@@ -145,6 +145,7 @@ struct World {
     conclusion: &'static str,
     draft: Value,
     tip: Value,
+    tip_elsewhere: bool,
     put: (u16, Value),
     cut: bool,
     after: (u16, Value),
@@ -160,6 +161,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         conclusion: "success",
         draft: json!(false),
         tip: tip(BRANCH, &case.base),
+        tip_elsewhere: false,
         put: (200, json!({"merged": true, "sha": landed, "message": "ok"})),
         cut: false,
         after: (200, json!({"merged": true, "merge_commit_sha": landed})),
@@ -219,6 +221,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
         asked.store(true, Ordering::SeqCst);
         return Reply {
             short: world.cut,
+            location: (world.put.0 == 307).then(|| call.target.clone()),
             ..reply(&world.put)
         };
     }
@@ -242,7 +245,10 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
     match rest {
         "/pulls/7" if asked.load(Ordering::SeqCst) => after(world),
         "/pulls/7" => Reply::json(&pull(world)),
-        "/git/ref/heads/release/next" => Reply::json(&world.tip),
+        "/git/ref/heads/release/next" if world.tip_elsewhere => Reply::redirect(format!(
+            "http://127.0.0.1:{port}/repos/owner/name/elsewhere"
+        )),
+        "/git/ref/heads/release/next" | "/elsewhere" => Reply::json(&world.tip),
         "/actions/runs" => Reply::json(&json!({"total_count": 1, "workflow_runs": [run]})),
         "/actions/runs/100/attempts/1/jobs" => {
             Reply::json(&json!({"total_count": 2, "jobs": [job("check"), job("verify")]}))
@@ -397,6 +403,11 @@ fn a_base_branch_that_moved_after_the_checks_is_not_merged_into() -> Tested {
         ..standard(&case)?
     };
     ask(&case, other)?.stopped("GET /repos/", 0);
+    let elsewhere = World {
+        tip_elsewhere: true,
+        ..standard(&case)?
+    };
+    ask(&case, elsewhere)?.stopped("GET /repos/", 0);
     Ok(())
 }
 
@@ -474,6 +485,7 @@ fn unclear(case: &Case) -> Result<Vec<World>, Box<dyn Error>> {
         (502, json!({"message": "Bad gateway"})),
         (408, json!({"message": "Slow"})),
         (202, json!({})),
+        (307, json!({})),
         (200, json!({"merged": false, "sha": commit_id('e')})),
         (200, json!({"merged": true, "sha": "short"})),
         (200, json!([])),
@@ -502,6 +514,10 @@ fn an_unclear_answer_is_settled_by_the_pull_request_and_never_by_a_second_try() 
         (
             (200, json!({"merged": true, "merge_commit_sha": null})),
             "The merge happened",
+        ),
+        (
+            (200, json!({"merged": true, "merge_commit_sha": "../x"})),
+            "names no merged commit",
         ),
     ] {
         for world in unclear(&case)? {
