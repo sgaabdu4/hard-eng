@@ -34,6 +34,7 @@ pub mod stage;
 pub mod stage_host;
 pub mod stage_run;
 pub mod store;
+pub mod test_calls;
 pub mod tools;
 pub mod tsc;
 pub mod verify;
