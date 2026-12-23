@@ -277,10 +277,6 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
         from hot_paths import scan_all
 
         return scan_all(root, paths=args.paths)
-    if args.command == "decisions":
-        from decision_lines import print_decisions
-
-        return print_decisions(root, args.words)
     if args.command == "ui-library":
         from ui_library import write_index
 
@@ -297,6 +293,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
 
 
 def _deliver_service(root: Path, args: Namespace) -> int | None:
+    if args.command == "decisions":
+        from decision_lines import print_decisions
+
+        return print_decisions(root, args.words)
     if args.command == "live-change":
         from live_change import live_change_command
 
