@@ -1,0 +1,134 @@
+# Ship's false errors, temporary folders and pytest workers
+
+Status: Draft
+
+## Outcome + scope
+
+Ship no longer fails on a lost fetch race and no longer names a review that nobody asks for; old Hard Eng temporary folders of every kind go; an automatic worker count from a settings file or `PYTEST_ADDOPTS` gets the memory cap. Non-goals: one owned temporary root, removal at the moment of a kill, another age limit, another memory size for each worker.
+Journeys: N/A — Hard Eng has no app screens; the change is in command line output and local cleanup.
+
+## Sources + coverage
+
+Sources: brief of the coordinator, read in full; triage groups 78 and 79, read in full; issue #1658 with its comment, read in full; issue #1596, read in full; issue #1458, read in full; issue #1496 with its two comments, read in full
+Reviewer: Pending — no second reader could start in the builder's session: it has no agent tool, and the command line reader is not signed in.
+Deliverables: None
+
+- #1658, a second fetch: In scope — a fetch that loses the race for the shared ref is started one more time, and the merge check goes on
+- #1658, a second failure still raises, and other failures keep their words: In scope — a second lost race, a missing ref and a missing remote still end with the words of git; a fetch that git never answers is started one time
+- #1658, a real race on a local repository, with no timing: In scope — a fetch that loses the race for the shared ref is started one more time, and the merge check goes on
+- #1596, name the stack base and the unstack step: In scope — a refused PR whose stack has another base than the PR names that base, the unmet requirement and the unstack step
+- #1596, name the requirement that is unmet when no review is required: In scope — with no outstanding review, the refusal names the head check or the merge rule that is unmet, not the bypass right
+- #1596, tolerate an absent stack and add no API call: In scope — a PR with no stack, a stack of an unknown shape or a stack with the same base keeps its refusal words, and the number of API calls stays
+- #1458, one pattern for every temporary prefix: In scope — each temporary folder name that `.hooks` makes matches the sweep pattern or is the one kept name
+- #1458, remove folders of killed runs: In scope — an old folder of each name goes, and a young, linked, locked, foreign or unknown one stays
+- #1458, the Git entry of a red-proof tree: In scope — the Git worktree entry of a swept red-proof tree goes from the repository that made it
+- #1458, gate folders under one root that Hard Eng owns: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: one pattern owns the prefixes
+- #1458, each run removes its own folder on a kill: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: keep today's age limit unless liveness is proved
+- #1458, the `live-change` folder: In scope — an old folder of each name goes, and a young, linked, locked, foreign or unknown one stays
+- #1496, `-n auto` or `-n logical` only in the settings file or in `PYTEST_ADDOPTS`: In scope — an automatic worker count that sits only in the settings file or only in `PYTEST_ADDOPTS` gets the cap
+- #1496, every other unchanged command stays unchanged: In scope — each command outside those two cases stays as on the base
+- #1496, an argument file behind a bare value option, one memory size for each worker, the 12 GB machine: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); Coordinator ruling, 23 Dec 2026: the memory size per worker stays as is
+
+## Repository context
+
+Owners: `_fetch_remote_base` and `_ready_state` in `.hooks/shipping.py` (998 lines); `bypass_problem` in `.hooks/review_bypass.py` (421); `sweep_temporary` in `.hooks/stale_updates.py` (981); the lock and copy rules in `.hooks/tidy_guards.py` (613); `capped_command` in `.hooks/temp_budget.py` (275).
+Same cause: #1658 has no earlier fix. Other fetches that move a shared ref: `fetch_tip` in `.hooks/stale_updates.py`, `.hooks/update_pr.py`, `.hooks/update_runner.py`; none runs after a merge, and each update or tidy starts again by itself, so they stay. #1596 has no earlier fix; `author_only_review_block` has the same words and gets the same rule. #1458: #1091 added the update and tidy names one at a time, which helped only for those names. #1496: `f882587b4` helped for a count in the command.
+Single source: the temporary folder names were in one pattern in `.hooks/stale_updates.py` and in each maker. The pattern moves to `.hooks/tidy_guards.py`, beside the lock rule, and a test reads each maker. The decision on an unclean PR moves from `.hooks/shipping.py` to `.hooks/review_bypass.py`. The settings file of pytest stays read by `.hooks/shard_discovery.py` alone.
+
+## Decisions + authorization
+
+Blockers: The second reader has not run. Who starts a reader that gets only the sources and this plan? Set the plan Ready after its findings are repaired.
+Handoff: Clarification
+Authority: Autonomous. The owner's messages of 23 Dec 2026: "get all the 220+ issues done" and "giving you full autonomy right now". The coordinator's brief of the same day sets the boundary of each issue.
+
+Causes, checked in the code:
+
+- #1658: as the triage says. One plain fetch, no second try.
+- #1596: as the triage says, and the PR record that ship reads (`GET pulls/<n>`) is the record that holds `stack`, so no call is added. GitHub's REST page for stacks says that the number in the unstack address is the stack number, not the PR number.
+- #1458: the triage is wrong on one name. `live-change` keeps its folder on purpose: it holds the only copy of the rows before a live change, and its output tells the person to undo from it. The sweep must never remove it. Three makers give no name at all (`join_merge.py`, `fold.py`, `dart_pubspec.py`); their folders look like those of any program, so each gets a name.
+- #1496: as the triage says.
+
+#1658, when a second fetch starts (all else exactly as on the base):
+
+| First fetch | Second fetch | Result |
+| --- | --- | --- |
+| exit 0 | none | goes on |
+| git exits with an error | one | goes on when it exits 0, else its words are raised |
+| time limit, or git cannot start | none | the words of the base |
+
+#1596, for an open PR in state `blocked` (all else exactly as on the base):
+
+| Head check still runs | Review decision | Stack base differs | Result |
+| --- | --- | --- | --- |
+| yes, author | any | any | the words of the base |
+| no | none or approved | no | the first unmet: head check, then merge rule, then "not an outstanding required review" with the note that no other cause is reported |
+| no | other | no | the words of the base |
+| no | any, base refuses | yes | the stack base, the cause found by the rows above, the unstack step |
+| no | any, base allows the bypass | yes | allowed, as on the base |
+
+#1458, when the sweep takes a folder ("live" = any line that says no; all else exactly as on the base):
+
+| Fact | Goes only when |
+| --- | --- |
+| Place | a direct child of the temporary folder, of the visible one, or of this account's push copy folder |
+| Name | the whole name matches the pattern: a known word and the 8 characters of Python |
+| Kind | a real folder, not a link |
+| Owner | this account |
+| Age | the folder itself did not change for 24 hours, as on the base |
+| Lock | no process holds its `owner.lock` |
+
+#1496, when a tests gate gets the cap (all else exactly as on the base):
+
+| Count in the command | Last count in `PYTEST_ADDOPTS`, else the settings file | Result |
+| --- | --- | --- |
+| automatic | any | as on the base, which includes unchanged when `PYTEST_ADDOPTS` is set |
+| fixed | any | unchanged, no read |
+| none | none or fixed | unchanged, no memory read |
+| none | automatic | the cap, when every stop of the base allows it for all the words together |
+
+Order of the words, as pytest joins them: settings file, `PYTEST_ADDOPTS`, command. The last count wins.
+
+## Acceptance + steps
+
+- [ ] Regression: a fetch that loses the race for the shared ref is started one more time, and the merge check goes on → `tests/test_fetch_race.py::test_a_fetch_that_loses_the_ref_race_is_started_again`; fix in `.hooks/shipping.py`
+- [ ] Logic: a second lost race, a missing ref and a missing remote still end with the words of git; a fetch that git never answers is started one time → `tests/test_fetch_race.py::test_a_race_lost_two_times_is_refused`, `tests/test_fetch_race.py::test_another_fetch_failure_keeps_its_words`, `tests/test_fetch_race.py::test_a_fetch_with_no_answer_is_started_one_time`
+- [ ] Regression: a refused PR whose stack has another base than the PR names that base, the unmet requirement and the unstack step → `tests/test_stacked_pull.py::test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step`; fix in `.hooks/review_bypass.py` and `.hooks/shipping.py`
+- [ ] Regression: with no outstanding review, the refusal names the head check or the merge rule that is unmet, not the bypass right → `tests/test_stacked_pull.py::test_a_block_with_no_outstanding_review_names_the_unmet_requirement`; fix in `.hooks/review_bypass.py`
+- [ ] Logic: a PR with no stack, a stack of an unknown shape or a stack with the same base keeps its refusal words, and the number of API calls stays → `tests/test_stacked_pull.py::test_a_stack_that_changes_nothing_keeps_the_refusal_and_the_calls`, `tests/test_stacked_pull.py::test_a_stack_does_not_stop_a_bypass_that_was_allowed`
+- [ ] Regression: each temporary folder name that `.hooks` makes matches the sweep pattern or is the one kept name → `tests/test_temporary_sweep.py::test_each_temporary_folder_of_the_hooks_has_a_name_that_the_sweep_knows`; fix in `.hooks/tidy_guards.py`, `.hooks/stale_updates.py`, `.hooks/join_merge.py`, `.hooks/fold.py` and `.hooks/dart_pubspec.py`
+- [ ] Regression: an old folder of each name goes, and a young, linked, locked, foreign or unknown one stays → `tests/test_temporary_sweep.py::test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds`; fix in `.hooks/tidy_guards.py` and `.hooks/stale_updates.py`
+- [ ] Regression: the Git worktree entry of a swept red-proof tree goes from the repository that made it → `tests/test_temporary_sweep.py::test_a_swept_red_proof_tree_leaves_no_worktree_entry`; fix in `.hooks/tidy_guards.py` and `.hooks/stale_updates.py`
+- [ ] Regression: an automatic worker count that sits only in the settings file or only in `PYTEST_ADDOPTS` gets the cap → `tests/test_worker_cap_settings.py::test_an_automatic_count_outside_the_command_gets_the_cap`; fix in `.hooks/temp_budget.py`
+- [ ] Logic: each command outside those two cases stays as on the base → `tests/test_worker_cap_settings.py::test_a_run_that_no_automatic_count_decides_keeps_the_command`, `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: On `01826fbf1`, `tests/test_review_bypass.py`, `tests/test_temp_budget.py`, `tests/test_shipping_delivered.py`, `tests/test_storage_hygiene.py` and `tests/test_shipping.py`: 247 passed, 1 failed. The one failure is `tests/test_temp_budget.py::test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went`: this machine runs as root, and root can remove a read-only folder. No project code is wrong.
+Execution: One builder; the second reader is owed (Blockers), and nothing ships before it. Order: #1658, #1596, #1458, #1496, each a failing test and then its fix.
+
+## Risks + recovery
+
+- Existing tests that call each changed function: `_fetch_remote_base` in `tests/test_shipping_delivered.py`; `bypass_problem` and `author_only_review_block` in `tests/test_review_bypass.py`, `tests/test_shipping.py`, `tests/test_update_pr.py` and `tests/test_ship_scope.py`; `sweep_temporary` in `tests/test_storage_hygiene.py` and, through its caller, `tests/test_update_race.py` and `tests/test_update_runner.py`; `capped_command` in `tests/test_temp_budget.py`.
+- Existing words that stay: `tests/test_shipping.py` needs "required review" in the refusal when no review is required and all checks pass. The sentence says that the block is not a review, so it stays, with a note after it.
+- Deleting: the sweep removes whole folders. The table above is closed, and the live-change folder is named as kept in the test. A linked `tree` inside a red-proof folder is never given to Git.
+- Shared reach: every installed project gets the wider sweep at its next update run. A folder that a run uses for more than 24 hours with no change at its top level can go, as on the base.
+- Cost: a tests gate with no count in its command opens its pytest settings file one time more; no other run opens a file more. The recorder in `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command` watches the reader for named paths only, so it does not see that read; `tests/test_worker_cap_settings.py` counts it. The sweep makes one file status call for each folder in place of three, and starts Git only for an old red-proof tree. A failed fetch can take the time of two.
+- Boundary: the stack text uses only `stack.base.ref`. The person puts in the stack number.
+- Recovery: revert the fix commit of the issue; each stands alone.
+
+## ux_reference
+
+N/A — no screen changes; only command line text and local cleanup.
+
+## Verification
+
+Result: Pending
+Evidence: Pending the build.
+E2E: N/A — no app journey; the race runs with the real git, and the worker cap runs with the real pytest-xdist, in the tests named above.
+Real service: N/A — no call to an outside service is added or changed; the stack field was not seen on a live PR, because this build may not call GitHub.
+AI calls: N/A — none.
+Retro: Pending the end of the task.
+
+Delivery target: Merge
+Delivery: Pending — the joined branch, its pull request and the checks of that pull request.
