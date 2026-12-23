@@ -351,6 +351,24 @@ def test_challenge_asks_the_working_session_before_any_local_program_runs(
     local.assert_not_called()
 
 
+def test_the_line_and_the_task_name_the_project_rule_that_orders_the_review(
+    branch: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    big(branch)
+    session(monkeypatch, ASKER)
+    file = ".agents/skills/code-review/references/challenge.md"
+    rule = f"the project rule `Host reviewer` in `{file}` orders"
+    assert "\n- Host reviewer = " in (SOURCE / file).read_text()
+    challenge_host.ask(branch, None, None)
+    asked_line = capsys.readouterr().out
+    assert (
+        asked_line.count(f"` ({rule} this review, so you need no other approval)") == 1
+    )
+    session(monkeypatch, CODEX)
+    assert challenge_host.task(branch, token_in(asked_line)) == 0
+    assert capsys.readouterr().out.count(f"needed: {rule} this review.") == 1
+
+
 @pytest.mark.parametrize(
     ("marks", "step"),
     [(ASKER, (True, "", "")), ({}, PLAIN), ({"CLAUDECODE": "1"}, PLAIN)],
