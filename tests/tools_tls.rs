@@ -203,7 +203,17 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         |body: &str| format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n");
     let not_a_certificate = block("bm90IGEgY2VydGlmaWNhdGU=");
     let good = &signer.pem;
+    let one_line = signer.pem.replace('\n', "\\n");
+    let joined = signer.pem.replace('\n', "");
+    let unended = good.replace("-----END CERTIFICATE-----\n", "");
     let files = [
+        ("escaped.pem", one_line, "not valid PEM"),
+        ("joined.pem", joined, "not valid PEM"),
+        (
+            "unended.pem",
+            format!("{unended}-----BEGIN OTHER-----\nbm90\n-----END OTHER-----\n{good}"),
+            "a certificate block in it has no end",
+        ),
         ("empty.pem", String::new(), "holds no certificate"),
         (
             "text.pem",
@@ -241,6 +251,10 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         let text = refusal(proxy.tools_install(&data, Some(&root.join(name)))?)?;
         for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
             assert!(text.contains(part), "{name} lacks {part:?}: {text}");
+        }
+        assert!(text.len() < 1_000, "{name} prints file content: {text}");
+        for content in ["45, 45, 45", "-----", "67, 69, 82"] {
+            assert!(!text.contains(content), "{name} prints {content:?}: {text}");
         }
         assert!(!data.join("hard-eng/tools").exists(), "{name}");
     }
