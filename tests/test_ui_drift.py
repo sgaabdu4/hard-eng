@@ -768,6 +768,7 @@ def git_asks(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         text: bool,
         check: bool,
         input: str | None = None,
+        errors: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         asked.append(command[:2])
         return real_run(
@@ -777,6 +778,7 @@ def git_asks(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
             text=text,
             check=check,
             input=input,
+            errors=errors,
         )
 
     monkeypatch.setattr(
