@@ -94,20 +94,20 @@ All else is exactly as on the base.
 
 ## Acceptance + steps
 
-- [ ] Regression: a Regression row that came into the plan after the first change of its files is judged against the first change after its test, and is replayed on the parent of that commit (#1614) → `tests/test_plan_order_repairs.py::test_a_repair_row_is_judged_against_the_first_change_after_its_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/plan_order.py`
-- [ ] Logic: a late row with no later change of its files is refused with the same words as on the base (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
-- [ ] Logic: a row that the plan held at or before the first change keeps the rule of the base, also when the row is ticked, edited, or removed and added again (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
-- [ ] Logic: the replay refuses a fix, then a test with its row, then a trivial touch of the file (brief, #1614) → `tests/test_plan_order_repairs.py::test_the_replay_refuses_a_fix_that_came_before_its_repair_row`
-- [ ] Regression: a test that moved to another file with the same body, with the old path in the plan at the branch point, is no new test: no replay, no late refusal and no refusal for a file that the branch does not change (#1586) → `tests/test_plan_order_repairs.py::test_a_moved_test_is_no_new_test`; fixed files `.hooks/plan_order_full.py`, `.hooks/test_boundaries.py` and `.hooks/py_test_boundaries.py`
-- [ ] Logic: a test whose body changed, that the old path did not hold, or that the old plan did not name stays a new test and is replayed (brief, #1586) → `tests/test_plan_order_repairs.py::test_a_test_that_did_not_only_move_is_a_new_test`
-- [ ] Regression: a release request on GitHub is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_release.py::test_a_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
-- [ ] Regression: a release request on GitLab is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
-- [ ] Logic: on each forge, a late test or a screen change that the shipping base lacks is still refused (brief, #1549) → `tests/test_plan_order_release.py::test_a_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks` and `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks`
-- [ ] Regression: a word of 7 to 40 hex digits that names no repository file is no file of a Regression row; every other word stays as on the base (brief, #1735) → `tests/test_plan_order_repairs.py::test_a_commit_id_on_a_regression_row_is_no_file`; fixed file `.hooks/plan_order_full.py`
-- [ ] Regression: `fold` keeps the fix of a repair row apart, so a branch with a repair still folds (found in this batch, #1614) → `tests/test_fold.py::test_a_fold_keeps_the_fix_of_a_repair_row_apart`; fixed file `.hooks/fold.py`
-- [ ] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
-- [ ] `.hooks/plan_order.py` holds only the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
-- [ ] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base trial-join` measures it
+- [x] Regression: a Regression row that came into the plan after the first change of its files is judged against the first change after its test, and is replayed on the parent of that commit (#1614) → `tests/test_plan_order_repairs.py::test_a_repair_row_is_judged_against_the_first_change_after_its_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/plan_order.py`
+- [x] Logic: a late row with no later change of its files is refused with the same words as on the base (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
+- [x] Logic: a row that the plan held at or before the first change keeps the rule of the base, also when the row is ticked, edited, or removed and added again (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
+- [x] Logic: the replay refuses a fix, then a test with its row, then a trivial touch of the file (brief, #1614) → `tests/test_plan_order_repairs.py::test_the_replay_refuses_a_fix_that_came_before_its_repair_row`
+- [x] Regression: a test that moved to another file with the same body, with the old path in the plan at the branch point, is no new test: no replay, no late refusal and no refusal for a file that the branch does not change (#1586) → `tests/test_plan_order_repairs.py::test_a_moved_test_is_no_new_test`; fixed files `.hooks/plan_order_full.py`, `.hooks/test_boundaries.py` and `.hooks/py_test_boundaries.py`
+- [x] Logic: a test whose body changed, that the old path did not hold, or that the old plan did not name stays a new test and is replayed (brief, #1586) → `tests/test_plan_order_repairs.py::test_a_test_that_did_not_only_move_is_a_new_test`
+- [x] Regression: a release request on GitHub is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_release.py::test_a_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
+- [x] Regression: a release request on GitLab is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
+- [x] Logic: on each forge, a late test or a screen change that the shipping base lacks is still refused (brief, #1549) → `tests/test_plan_order_release.py::test_a_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks` and `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks`
+- [x] Regression: a word of 7 to 40 hex digits that names no repository file is no file of a Regression row; every other word stays as on the base (brief, #1735) → `tests/test_plan_order_repairs.py::test_a_commit_id_on_a_regression_row_is_no_file`; fixed file `.hooks/plan_order_full.py`
+- [x] Regression: `fold` keeps the fix of a repair row apart, so a branch with a repair still folds (found in this batch, #1614) → `tests/test_fold.py::test_a_fold_keeps_the_fix_of_a_repair_row_apart`; fixed file `.hooks/fold.py`
+- [x] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
+- [x] `.hooks/plan_order.py` holds only the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
+- [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base trial-join` measures it
 - [ ] Text: the rule text of Regression first says the new rule, and a Reader reads it → N/A — a fresh reader judges words; no test can
 - [ ] End: static, quick, the rest shard, the gate commands that `check` skips and the red proof give the results that the report lists → N/A — the commands are the proof
 
@@ -122,7 +122,7 @@ Execution: One builder. Order: this plan, all red tests, then one fix commit for
 - Existing tests: `tests/test_plan_order.py`, `tests/test_plan_order_pin.py`, `tests/test_plan_order_join.py`, `tests/test_plan_order_release.py`, `tests/test_plan_order_gitlab_release.py`, `tests/test_independent_failures.py`, `tests/test_row_rule_invariants.py`, `tests/test_format_only_ui.py`, `tests/test_fold.py` and the `tests/test_regression_red*.py` files reach the changed functions. No expected value changes.
 - Other callers: `fold` calls `row_first_change`, `first_test_commit` and `_added`. A run showed that it joined the fix of a repair row with a neighbour and then refused its own result. So `fold` also keeps the first change after each test apart.
 - Cost: the new reads run only after a refusal. The moved-test rule reads the old plan text, which plan first already read and kept.
-- Size: before the change `.hooks/plan_order.py` has 982 lines, `.hooks/plan_order_full.py` 497, `.hooks/test_boundaries.py` 894 and `.hooks/py_test_boundaries.py` 696.
+- Size: after the change `.hooks/plan_order.py` has 999 lines, so a rebase on #1807 may need lines moved out. Before the change it has 982 lines, `.hooks/plan_order_full.py` 497, `.hooks/test_boundaries.py` 894 and `.hooks/py_test_boundaries.py` 696.
 - Shared reach: the work on #1807 changes `.hooks/plan_order.py` and `.hooks/plan_order_full.py` too and lands first. The edits stay local.
 - Paths outside the project: none.
 - Limit: when a language has no replay on the machine that checks, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
@@ -136,7 +136,12 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the results come with the fixes.
+Evidence: On `3ca470807`: static passed 6 gates and quick 7, each with exit 0. The rest shard passed all gates but `source-freshness`, which gets HTTP 403 on this machine; its one rule finding, two long lines in the rule text, is repaired after it. The tests by caller gave 1,611 passed before the `fold` repair, and the `fold` tests gave 108 passed after it.
+Red first: the red proof gave order None, 6 RED and 0 bad.
+Compare: each of the 49 tracked plans was judged alone on its own commits, with the hooks of the base and of the head. All 49 pass on both, the 99 replays are the same, and no plan has a commit ID as a file.
+Cost: `hook_work.py` on `3ca470807` says for stop, pre-push, session and both guard entries: counts not above the base, CPU inside the band. Imports, file opens, process starts and regex compiles are equal.
+Known: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` fails here with 22 git starts; the base fails with the same number.
+Owed: the second reader of this plan, the Reader of the rule text and one judged agent case.
 E2E: N/A — no user journey; the tests run the real order check on real Git histories.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI or paid-media call.
