@@ -58,6 +58,7 @@ fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory 
         version: version.to_owned(),
         id: id.to_owned(),
         severity: severity.to_owned(),
+        fixed: package == "minimist",
     }
 }
 
@@ -81,6 +82,7 @@ impl Project {
     fn new(name: &str) -> Result<Project, Box<dyn Error>> {
         let root = scratch(name)?;
         fs::create_dir_all(root.join(".fake"))?;
+        std::os::unix::fs::symlink(STAND_IN, root.join(".fake/scanner"))?;
         Ok(Project { root })
     }
 
@@ -92,12 +94,8 @@ impl Project {
         Ok(fs::read_to_string(self.root.join(".fake").join(name))?)
     }
 
-    fn program(&self) -> Result<PathBuf, Box<dyn Error>> {
-        let link = self.root.join(".fake/scanner");
-        if !link.exists() {
-            std::os::unix::fs::symlink(STAND_IN, &link)?;
-        }
-        Ok(link)
+    fn program(&self) -> PathBuf {
+        self.root.join(".fake/scanner")
     }
 
     fn list(&self) -> PathBuf {
@@ -115,7 +113,7 @@ impl Project {
     }
 
     fn refresh(&self, now: u64) -> Result<(), Box<dyn Error>> {
-        let program = self.program()?;
+        let program = self.program();
         let scanner = Scanner {
             program: &program,
             list: &self.list(),
@@ -124,7 +122,7 @@ impl Project {
     }
 
     fn scanned(&self, now: u64) -> Result<Checked<Advisory>, Box<dyn Error>> {
-        let program = self.program()?;
+        let program = self.program();
         let scanner = Scanner {
             program: &program,
             list: &self.list(),
@@ -142,7 +140,12 @@ impl Project {
     }
 
     fn young(&self, base: Option<&str>, now: SystemTime) -> Checked<Young> {
-        young(Path::new(STAND_IN), &self.root, base, now)
+        let (program, list) = (self.program(), self.list());
+        let scanner = Scanner {
+            program: &program,
+            list: &list,
+        };
+        young(Path::new(STAND_IN), &scanner, &self.root, base, now)
     }
 }
 
@@ -690,7 +693,8 @@ fn only_added_and_updated_packages_are_held_to_the_age() -> Result<(), Box<dyn E
     let young = project.young(Some(&base()), after(DAY));
     let names: Vec<&str> = young.found.iter().map(|one| one.package.as_str()).collect();
     assert_eq!(names, ["@s/new", "moved", "trusted"]);
-    assert!(young.unproved.is_empty(), "{young:?}");
+    says(&young, "no local advisory list");
+    assert_eq!(young.unproved.len(), 1);
     Ok(())
 }
 
@@ -708,8 +712,13 @@ fn a_registry_that_gives_no_answer_is_no_pass() -> Result<(), Box<dyn Error>> {
 fn a_change_with_no_new_package_needs_no_setting_and_no_registry() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-age-same")?;
     project.write("bun.lock", &base())?;
+    let scanner = Scanner {
+        program: &project.root.join("no-scanner"),
+        list: &project.list(),
+    };
     let same = young(
         &project.root.join("no-bun"),
+        &scanner,
         &project.root,
         Some(&base()),
         UNIX_EPOCH,
@@ -777,7 +786,6 @@ fn a_setting_can_ask_for_more_than_three_days_and_never_for_less() -> Result<(),
     settings(7 * DAY)?;
     let young = project.young(Some(&base()), after(3 * DAY));
     assert_eq!(held(&young), [("@s/new", 7 * DAY), ("moved", 7 * DAY)]);
-    assert!(young.unproved.is_empty(), "{young:?}");
     let old = project.young(Some(&base()), after(7 * DAY));
     assert!(old.passed(), "{old:?}");
     Ok(())
@@ -806,6 +814,222 @@ fn a_base_lock_that_cannot_be_read_holds_every_package_to_the_age() -> Result<()
     project.write(".fake/kept@1.0.0.json", &info("kept", "1.0.0", PUBLISHED))?;
     let checked = project.young(Some("not a lock"), after(DAY));
     assert_eq!(checked.found.len(), 4, "{checked:?}");
+    Ok(())
+}
+
+const OUTSIDE: &str = "\"git\": [\"git@github:owner/git#abc1234\", {}, \"x\"],";
+
+/// The recorded lock as the base, and a head that updates one of its packages.
+fn update(name: &str, key: &str, package: &str, version: &str) -> Result<Project, Box<dyn Error>> {
+    let project = Project::new(name)?;
+    let mut entries = vec![
+        entry("bad", "minimist", "1.2.0"),
+        entry("flatmap-stream", "flatmap-stream", "0.1.1"),
+        entry("wrappy", "wrappy", "1.0.1"),
+        OUTSIDE.to_owned(),
+    ];
+    for one in entries
+        .iter_mut()
+        .filter(|one| one.starts_with(&format!("\"{key}\"")))
+    {
+        *one = entry(key, package, version);
+    }
+    project.write("bun.lock", &lock_of(&entries))?;
+    project.write(
+        &format!(".fake/{package}@{version}.json"),
+        &info(package, version, PUBLISHED),
+    )?;
+    project.serve("the list")?;
+    project.refresh(PUBLISHED_SECONDS + DAY)?;
+    let mut head = serde_json::from_str::<Value>(FOUND)?;
+    let fixed = report_of(&mut head, package).ok_or("not in the report")?;
+    fixed["package"]["version"] = json!(version);
+    forget(fixed);
+    project.head_report(&head)?;
+    Ok(project)
+}
+
+fn report_of<'a>(report: &'a mut Value, package: &str) -> Option<&'a mut Value> {
+    report["results"][0]["packages"]
+        .as_array_mut()?
+        .iter_mut()
+        .find(|one| one["package"]["name"] == package)
+}
+
+fn forget(scanned: &mut Value) {
+    if let Some(fields) = scanned.as_object_mut() {
+        fields.remove("vulnerabilities");
+        fields.remove("groups");
+    }
+}
+
+fn old_base() -> String {
+    let base = recorded_lock();
+    base.replace("\n }\n}", &format!("\n{OUTSIDE}\n }}\n}}"))
+}
+
+impl Project {
+    fn head_report(&self, report: &Value) -> Result<(), Box<dyn Error>> {
+        self.write(".fake/report.json", &report.to_string())?;
+        self.write(".fake/report.exit", "1")
+    }
+
+    fn base_report(&self, report: &Value) -> Result<(), Box<dyn Error>> {
+        self.write(".fake/elsewhere.json", &report.to_string())
+    }
+
+    fn updated(&self) -> Checked<Young> {
+        self.young(Some(&old_base()), after(DAY))
+    }
+}
+
+fn stays_young(project: &Project, case: &str) {
+    let checked = project.updated();
+    assert_eq!(checked.found.len(), 1, "{case}: {checked:?}");
+    assert!(checked.unproved.is_empty(), "{case}: {checked:?}");
+}
+
+/// The recorded report with a change to each affected range of the advisories of minimist.
+fn ranges(change: impl Fn(&mut Value)) -> Result<Value, Box<dyn Error>> {
+    let mut report = serde_json::from_str::<Value>(FOUND)?;
+    let minimist = report_of(&mut report, "minimist").ok_or("no minimist")?;
+    for advisory in minimist["vulnerabilities"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        for affected in advisory["affected"].as_array_mut().into_iter().flatten() {
+            for range in affected["ranges"].as_array_mut().into_iter().flatten() {
+                change(range);
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[test]
+fn a_young_version_that_leaves_a_known_fault_behind_passes() -> Result<(), Box<dyn Error>> {
+    let project = update("packages-fix", "bad", "minimist", "1.2.8")?;
+    let checked = project.updated();
+    assert!(checked.passed(), "{checked:?}");
+    project.base_report(&ranges(|range| {
+        range["events"] = json!([{ "introduced": "0" }, { "last_affected": "1.2.5" }]);
+    })?)?;
+    let checked = project.updated();
+    assert!(checked.passed(), "{checked:?}");
+    Ok(())
+}
+
+#[test]
+fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Error>> {
+    let project = update("packages-no-fix", "bad", "minimist", "1.2.8")?;
+    let base: Value = serde_json::from_str(FOUND)?;
+
+    let mut same = base.clone();
+    let kept = report_of(&mut same, "minimist").ok_or("no minimist")?;
+    kept["package"]["version"] = json!("1.2.8");
+    project.head_report(&same)?;
+    stays_young(&project, "the new version has the same advisories");
+
+    let mut other = base.clone();
+    let new = report_of(&mut other, "minimist").ok_or("no minimist")?;
+    new["package"]["version"] = json!("1.2.8");
+    new["vulnerabilities"] = json!([{ "id": "GHSA-new" }]);
+    project.head_report(&other)?;
+    stays_young(&project, "the new version has a fault of its own");
+
+    let project = update("packages-no-fix-base", "bad", "minimist", "1.2.8")?;
+    project.base_report(&ranges(|range| {
+        range["events"] = json!([{ "introduced": "0" }]);
+    })?)?;
+    stays_young(&project, "no advisory states a fix");
+
+    let mut clean_base = base.clone();
+    forget(report_of(&mut clean_base, "minimist").ok_or("no minimist")?);
+    project.base_report(&clean_base)?;
+    stays_young(&project, "the old version had no advisory");
+
+    let mut malware = base;
+    let bad = report_of(&mut malware, "minimist").ok_or("no minimist")?;
+    bad["vulnerabilities"]
+        .as_array_mut()
+        .ok_or("no advisories")?
+        .push(json!({ "id": "MAL-2026-1" }));
+    project.base_report(&malware)?;
+    stays_young(&project, "the old version held malware");
+
+    let project = update(
+        "packages-no-fix-other",
+        "flatmap-stream",
+        "flatmap-stream",
+        "0.1.2",
+    )?;
+    let mut unbounded: Value = serde_json::from_str(FOUND)?;
+    let flatmap = report_of(&mut unbounded, "flatmap-stream").ok_or("no flatmap-stream")?;
+    flatmap["vulnerabilities"]
+        .as_array_mut()
+        .ok_or("no advisories")?
+        .retain(|one| one["id"] == "GHSA-mh6f-8j2x-4483");
+    project.base_report(&unbounded)?;
+    stays_young(&project, "the fix is for another package");
+
+    let project = update("packages-no-fix-kept", "wrappy", "wrappy", "1.0.2")?;
+    stays_young(&project, "the old version had no fault");
+    project.write(
+        "bun.lock",
+        &lock_of(&[
+            entry("bad", "minimist", "1.2.0"),
+            entry("new", "minimist", "1.2.8"),
+            OUTSIDE.to_owned(),
+        ]),
+    )?;
+    project.write(
+        ".fake/minimist@1.2.8.json",
+        &info("minimist", "1.2.8", PUBLISHED),
+    )?;
+    let mut both: Value = serde_json::from_str(FOUND)?;
+    let mut added = report_of(&mut both, "minimist")
+        .ok_or("no minimist")?
+        .clone();
+    added["package"]["version"] = json!("1.2.8");
+    forget(&mut added);
+    both["results"][0]["packages"]
+        .as_array_mut()
+        .ok_or("no packages")?
+        .push(added);
+    project.head_report(&both)?;
+    stays_young(&project, "the faulty version is still in the lock");
+    Ok(())
+}
+
+#[test]
+fn a_fix_that_cannot_be_checked_is_not_proved() -> Result<(), Box<dyn Error>> {
+    let unproved = |project: &Project, needle: &str| {
+        let checked = project.updated();
+        says(&checked, needle);
+        assert_eq!(checked.found.len(), 1, "{checked:?}");
+    };
+    let project = update("packages-fix-unproved", "bad", "minimist", "1.2.8")?;
+    project.write(".fake/report.exit", "127")?;
+    unproved(&project, "exit code 127");
+    project.write(".fake/report.exit", "1")?;
+    project.write(".fake/elsewhere.exit", "127")?;
+    unproved(&project, "exit code 127");
+    project.write(".fake/elsewhere.exit", "1")?;
+    project.head_report(&serde_json::from_str(FOUND)?)?;
+    unproved(&project, "does not cover 1 of 3 packages: minimist@1.2.8");
+    fs::remove_file(project.list().join("npm.json"))?;
+    unproved(&project, "no local advisory list");
+    Ok(())
+}
+
+#[test]
+fn a_young_package_that_replaces_nothing_needs_no_advisory_list() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-fix-none")?;
+    project.write("bun.lock", &lock_of(&[entry("@s/new", "@s/new", "1.0.0")]))?;
+    let checked = project.young(Some(&base()), after(DAY));
+    assert_eq!(checked.found.len(), 1, "{checked:?}");
+    assert!(checked.unproved.is_empty(), "{checked:?}");
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use crate::git::{self, Between};
 use crate::plain;
 use crate::tools::sha256_hex;
-use crate::work;
+use crate::work::{self, TempFolder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -203,6 +203,8 @@ pub struct Advisory {
     pub version: String,
     pub id: String,
     pub severity: String,
+    /// The advisory names where the affected versions of the package end.
+    pub fixed: bool,
 }
 
 impl fmt::Display for Advisory {
@@ -212,6 +214,7 @@ impl fmt::Display for Advisory {
             version,
             id,
             severity,
+            fixed: _,
         } = self;
         write!(out, "{package}@{version}: {id} ({severity})")
     }
@@ -257,6 +260,38 @@ struct Vulnerability {
     id: String,
     #[serde(default)]
     database_specific: Value,
+    #[serde(default)]
+    affected: Vec<Affected>,
+}
+
+#[derive(Deserialize)]
+struct Affected {
+    package: Option<Named>,
+    #[serde(default)]
+    ranges: Vec<Range>,
+}
+
+#[derive(Deserialize)]
+struct Range {
+    #[serde(default)]
+    events: Vec<BTreeMap<String, Value>>,
+}
+
+fn states_a_fix(vulnerability: &Vulnerability, name: &str) -> bool {
+    let mut ranges = vulnerability
+        .affected
+        .iter()
+        .filter(|affected| {
+            let package = affected.package.as_ref();
+            package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
+        })
+        .flat_map(|affected| &affected.ranges)
+        .peekable();
+    ranges.peek().is_some()
+        && ranges.all(|range| {
+            let mut ends = range.events.iter().flat_map(BTreeMap::keys);
+            ends.any(|event| event == "fixed" || event == "last_affected")
+        })
 }
 
 fn severity(vulnerability: &Vulnerability, groups: &[Group]) -> String {
@@ -318,6 +353,7 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
                 version: version.clone(),
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
+                fixed: states_a_fix(vulnerability, &name),
             });
         }
         if ecosystem == "npm" {
@@ -401,6 +437,19 @@ impl Scanner<'_> {
         let run = self.run(folder, list, &["--offline"])?;
         let report = String::from_utf8(run.stdout).unwrap_or_default();
         Ok(read_advisories(&report, run.status.code(), lock))
+    }
+
+    // A package from outside a registry is in no list, so it does not make the scan short.
+    fn complete(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Vec<Advisory>, String> {
+        let published = Lock {
+            published: lock.published.clone(),
+            other: BTreeSet::new(),
+        };
+        let checked = self.read(folder, list, &published)?;
+        if !checked.unproved.is_empty() {
+            return Err(checked.unproved.join("; "));
+        }
+        Ok(checked.found)
     }
 
     fn list_folder(&self) -> PathBuf {
@@ -739,8 +788,67 @@ fn release(
     read_release(&report, run.status.code(), package, required, now)
 }
 
-/// Holds each package that the change adds to `bun.lock` to a release age.
-pub fn young(bun: &Path, root: &Path, base_lock: Option<&str>, now: SystemTime) -> Checked<Young> {
+// The versions of the package that the change took out of the lock.
+fn gone<'a>(base: &'a Lock, head: &Lock, name: &str) -> Vec<&'a Package> {
+    let kept = |old: &Package| {
+        let mut new = head.published.iter();
+        new.any(|new| new.name == old.name && new.version == old.version)
+    };
+    let of_name = base.published.iter().filter(|old| old.name == name);
+    of_name.filter(|old| !kept(old)).collect()
+}
+
+fn is_fix(old: &[&Advisory], new: &[&Advisory]) -> bool {
+    let listed = |list: &[&Advisory], id: &str| list.iter().any(|one| one.id == id);
+    // After a takeover the next releases are the most suspect, and no list holds them yet.
+    !old.iter().any(|one| one.id.starts_with("MAL-"))
+        && new.iter().all(|one| listed(old, &one.id))
+        && old.iter().any(|one| one.fixed && !listed(new, &one.id))
+}
+
+// A young version that leaves a known fault behind, by the advisories of both locks.
+fn fixes(
+    scanner: &Scanner,
+    root: &Path,
+    (base_text, base): (&str, &Lock),
+    head: &Lock,
+    now: SystemTime,
+) -> Result<BTreeSet<(String, String)>, String> {
+    let list = scanner.list_folder();
+    usable(&list, now)?;
+    let folder = TempFolder::create("base-lock").map_err(|error| error.0)?;
+    fs::write(folder.path().join(LOCK), base_text)
+        .map_err(|error| format!("the base lock cannot be stored: {error}"))?;
+    let before = scanner.complete(folder.path(), &list, base)?;
+    let after = scanner.complete(root, &list, head)?;
+    let mut fixes = BTreeSet::new();
+    for new in &head.published {
+        let gone = gone(base, head, &new.name);
+        let old: Vec<&Advisory> = before
+            .iter()
+            .filter(|one| one.package == new.name)
+            .filter(|one| gone.iter().any(|old| old.version == one.version))
+            .collect();
+        let brought: Vec<&Advisory> = after
+            .iter()
+            .filter(|one| one.package == new.name && one.version == new.version)
+            .collect();
+        if is_fix(&old, &brought) {
+            fixes.insert((new.name.clone(), new.version.clone()));
+        }
+    }
+    Ok(fixes)
+}
+
+/// Holds each package that the change adds to `bun.lock` to a release age. A version that fixes
+/// a known fault is not held to it.
+pub fn young(
+    bun: &Path,
+    scanner: &Scanner,
+    root: &Path,
+    base_lock: Option<&str>,
+    now: SystemTime,
+) -> Checked<Young> {
     let head = match head_lock(root) {
         Ok(Some(text)) => lock(root, &text),
         Ok(None) => return Checked::none(),
@@ -774,6 +882,18 @@ pub fn young(bun: &Path, root: &Path, base_lock: Option<&str>, now: SystemTime) 
         checked.unproved.push(format!(
             "{name}@{source} is not from a package registry, so no publish time is known for it"
         ));
+    }
+    let replaces = |young: &Young| !gone(&base, &head, &young.package).is_empty();
+    if checked.found.iter().any(replaces) {
+        let before = (base_lock.unwrap_or_default(), &base);
+        match fixes(scanner, root, before, &head, now) {
+            Ok(fixes) => checked
+                .found
+                .retain(|one| !fixes.contains(&(one.package.clone(), one.version.clone()))),
+            Err(why) => checked.unproved.push(format!(
+                "whether a young version fixes a known fault is not known: {why}"
+            )),
+        }
     }
     checked
 }
