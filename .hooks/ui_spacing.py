@@ -88,7 +88,7 @@ if (SCALE.spacing.length || SCALE.spacing_em.length) {
   const STEP = rootPx / 4;
   const flagSpace = (el, part, v, extra) => {
     const fix = !UNIT && Math.abs(v / STEP - Math.round(v / STEP)) < 0.01 ? { fix: 'declare unit: "0.25rem" in DESIGN.md spacing if the project uses Tailwind steps' } : {};
-    report({ rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing, ...fix });
+    report(markSpot(el, { rule: "off-scale-space", at: gist(el), part, px: px1(v), ...extra, scale: SCALE.spacing, ...fix }));
   };
   for (const [parent, own] of kids) {
     if (own.length < 2) continue;

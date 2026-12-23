@@ -72,10 +72,10 @@ const animProps = (el, name) => {
   return frameProps.get(name) || new Set();
 };
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
-const layoutMove = (el, property, ms, bar) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest(bar)) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
+const layoutMove = (el, property, ms, bar) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest(bar)) report(markSpot(el, { rule: "motion-limits", at: gist(el), why: property, ms })); };
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, declared = new Map(Object.entries(window.__heDesign || {}));
 const approval = (kind, name) => (calm ? undefined : declared.get(`${kind} ${name}`));
-const judgeTime = (el, ms, yes) => { if (ms > (yes ? yes[0] + 0.001 : MO.max_ms)) report({ rule: "motion-limits", at: gist(el), why: "duration", ms, ...(yes && { limit_ms: yes[0] }) }); };
+const judgeTime = (el, ms, yes) => { if (ms > (yes ? yes[0] + 0.001 : MO.max_ms)) report(markSpot(el, { rule: "motion-limits", at: gist(el), why: "duration", ms, ...(yes && { limit_ms: yes[0] }) })); };
 const inBusy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
 const bone = (el, name) => !(el instanceof SVGElement) && !el.textContent.trim() && Boolean(el.closest("[data-slot=skeleton],[class*=skeleton i],[class*=shimmer i]") || (el.getBoundingClientRect().width >= MO.bone_px && (el.matches(".animate-pulse") || /skeleton|shimmer/i.test(name))));
 const SKELETON_FIX = { skeleton: true, fix: "a skeleton: put it inside the loading region that has role=status" };
@@ -113,7 +113,7 @@ for (const el of els) {
     if (inBusy(el)) continue;
     const yes = props.length && !props.some((p) => FLOW.test(p)) ? approval("animations", name) : undefined;
     if (yes) window.__heReduced = reduced;
-    if (count === "infinite" && !(yes && yes[1])) report({ rule: "motion-limits", at: gist(el), why: "endless", ...(yes && { limit_ms: yes[0] }), ...(bone(el, name) && SKELETON_FIX) });
+    if (count === "infinite" && !(yes && yes[1])) report(markSpot(el, { rule: "motion-limits", at: gist(el), why: "endless", ...(yes && { limit_ms: yes[0] }), ...(bone(el, name) && SKELETON_FIX) }));
     else judgeTime(el, yes && !yes[1] ? ms * Math.max(1, count) : ms, yes);
   }
   if (s.transitionDuration === "0s") continue;
@@ -125,10 +125,10 @@ for (const el of els) {
     if (!ms) return;
     const timing = timings[i % timings.length];
     animated = true;
-    if (property === "all") report({ rule: "motion-limits", at: gist(el), why: "all", ms });
+    if (property === "all") report(markSpot(el, { rule: "motion-limits", at: gist(el), why: "all", ms }));
     layoutMove(el, property, ms, "[role=progressbar]");
     judgeTime(el, ms, approval("transitions", property));
-    if (timing === "ease-in" && (el.matches(ENTERS) || s.position === "fixed")) report({ rule: "motion-limits", at: gist(el), why: "ease-in", ms });
+    if (timing === "ease-in" && (el.matches(ENTERS) || s.position === "fixed")) report(markSpot(el, { rule: "motion-limits", at: gist(el), why: "ease-in", ms }));
   });
 }
 const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-motion/.test(r.media.mediaText)) || (r.cssRules && guarded(r.cssRules)));
