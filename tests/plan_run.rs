@@ -389,7 +389,7 @@ fn a_history_with_a_merge_is_refused_by_its_commit() -> Tested {
     project.plan("verify")?.says(
         1,
         &[&format!(
-            "the history since the base is not one line: {merge}. Next step: rebase"
+            "the history since the base is not one line: {merge}. Next step: fetch the whole history"
         )],
     );
     Ok(())
@@ -700,6 +700,67 @@ fn a_base_that_cannot_be_read_as_text_or_paths_stops_no_good_branch() -> Tested 
         &["row 1: proof.fixes item 1 names packages/sum/part, which neither"],
     );
     told.lacks(&["report this as a fault of hard-eng"]);
+    Ok(())
+}
+
+#[test]
+fn a_folder_of_a_landed_fix_that_became_a_file_is_a_fault_of_the_row() -> Tested {
+    let project = Project::new("plan-folder-to-file")?;
+    let part = "packages/sum/part/x.ts";
+    let row = regression_row("total-is-kept", TEST, NAME, part);
+    project.commit(&[(CRITERIA, &criteria(&[row])), (TEST, &plain_test())])?;
+    project.commit(&[(part, "export {};\n"), (FIX, FIXED)])?;
+    project
+        .plan("verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    fs::remove_dir_all(project.root.join("packages/sum/part"))?;
+    let landed = project.commit(&[("packages/sum/part", "part\n")])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(
+        1,
+        &["row 1: proof.fixes item 1 names packages/sum/part/x.ts"],
+    );
+    told.lacks(&["report this as a fault of hard-eng"]);
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_stays_settled_when_a_commit_breaks_its_test_and_the_next_repairs_it() -> Tested {
+    let project = Project::new("plan-broken-between")?;
+    let first = project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    let landed = project.commit(&[(FIX, FIXED)])?;
+    project.commit(&[(TEST, "test(\n")])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(1, &["holds no test of this name"]);
+    told.lacks(&["settled"]);
+    project.commit(&[(TEST, &plain_test())])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): settled"]);
+    let before = git(&project.root, &["rev-parse", &format!("{first}^")])?;
+    project
+        .plan_from(&before, "verify")?
+        .says(1, &["join it with the commit that puts the test back"]);
+    Ok(())
+}
+
+#[test]
+fn a_clone_without_the_whole_history_is_told_to_fetch_it() -> Tested {
+    let project = Project::new("plan-shallow")?;
+    let base = git(&project.root, &["rev-parse", "HEAD"])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    let head = git(&project.root, &["rev-parse", "HEAD"])?;
+    let cut = git(&project.root, &["rev-parse", "HEAD^"])?;
+    let shallow = project.root.join(".git/shallow");
+    for commit in [head, cut] {
+        fs::write(&shallow, format!("{commit}\n"))?;
+        project
+            .plan_from(&base, "verify")?
+            .says(1, &["git fetch --unshallow"]);
+    }
+    fs::remove_file(shallow)?;
+    project.plan_from(&base, "verify")?.says(0, &["proved"]);
     Ok(())
 }
 

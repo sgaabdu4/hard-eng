@@ -310,8 +310,14 @@ impl Verifying<'_> {
             })
             .collect();
         let changed = regression_run::changed(self.root, self.base, head)?;
-        for ((name, id, test, fixes), line) in regressions.iter().zip(regression::lines(&facts)) {
-            match line.choice {
+        let choices = facts.iter().zip(regression::lines(&facts));
+        for ((name, id, test, fixes), (facts, line)) in regressions.iter().zip(choices) {
+            let choice = if is_landed(facts) {
+                Choice::Settled
+            } else {
+                line.choice
+            };
+            match choice {
                 Choice::Replay {
                     commit,
                     name: title,
@@ -425,6 +431,16 @@ impl Verifying<'_> {
         }
         Ok(proved)
     }
+}
+
+/// The same row and its test are at both ends, so what the commits between them did is no matter.
+fn is_landed(row: &Facts) -> bool {
+    let head = row.commits.last().map_or(&row.base.holders, |c| &c.holders);
+    row.base_row
+        .as_ref()
+        .is_some_and(|old| old.test == row.test && old.fixes == row.fixes)
+        && row.base.holders.contains(&row.test.file)
+        && head.contains(&row.test.file)
 }
 
 fn test_fixes(fixes: &[String]) -> Vec<String> {
