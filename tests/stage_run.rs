@@ -2222,6 +2222,24 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         .collect();
     assert_eq!(key_lines(&lines), want, "{lines:#?}");
     assert_eq!(asked.get(), 1);
+    let unhashed = hard_eng::check::keys(&project, &before, &PathBuf::from("/absent/bun").into())?;
+    let hashed: Vec<(&str, bool)> = unhashed
+        .jobs
+        .iter()
+        .map(|(job, key)| (job.as_str(), key.is_ok()))
+        .collect();
+    assert_eq!(
+        (unhashed.refused, hashed),
+        (
+            None,
+            vec![
+                ("js-format", false),
+                ("js-lint", false),
+                ("js-types", false),
+                ("switch-offs-added", true)
+            ]
+        )
+    );
     Ok(())
 }
 
