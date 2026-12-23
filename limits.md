@@ -174,3 +174,13 @@
 - An archive whose end record has a comment, a field marked for zip64 or a disk number other than 0 is unreadable. The program has no rule of its own for the zip64 fields or the disk number of one entry in the file list. The zip library reads the zip64 field of an entry. It reads only the two sizes and the header place, each only when the file list marks it, and skips the rest, so it never reads a disk number there. A field too short for the marked values, or one that states more bytes than its extra block holds, makes the archive `not a zip archive`. A longer field is read. A marked header place where no local header starts makes the archive unreadable.
 - The stage print gives one key line for each check job of the list, after the verdict lines. It only prints and changes no verdict. The owner key comes from the work tree of the stage job. When that tree is not the pushed tree, when the owner makes no key for the job, or when the project has no installed packages, the line says `not computed` and the cause. The stage job installs no packages until a later slice, so a real push with a record prints `not computed` today.
 - The Git of the tests (`tests/sealed/mod.rs`) runs with a fixed time zone (`TZ=UTC0`), a fixed protocol agent and its own identity as config entries. A trace of the five test targets that use it (Linux, glibc, Git 2.53.0) shows no read of `/etc/localtime`, `/etc/mailname` or `/etc/passwd` and no `uname` call by that Git. The C library still looks up `/usr/share/zoneinfo/UTC0` when a Git process needs the local time; the file is absent, and the C library reads `UTC0` as UTC. macOS is not traced. The Git that the program itself starts is not sealed this way.
+
+## Merge limits
+
+- The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.
+- The tree of the merged commit is compared, not its commits. A squash or a rebase makes new commits, and no check reads their text.
+- A request that ended with no clear answer can still be finished by the host after the program read the pull request. The line `merge-not-seen` says so.
+- An exit of 1 covers a merge that did not happen, one that happened with another tree and one with an unknown result. Only the text tells them apart.
+- The program does not use a merge queue. When the host refuses the merge for a queue or a branch rule, the program prints the host's words.
+- `merge` reads no approval of a person and no open review thread. A branch rule of the host must ask for them.
+- One call to the host can take up to 120 seconds, and no test covers such a wait.

@@ -216,6 +216,18 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
 
+## Merging
+
+`hard-eng merge --repo <owner>/<name> --pr <number> --method rebase|merge|squash [--root <dir>] [--wait <seconds>]` merges one pull request that the decision above allows. It exits 0 only when the pull request is merged and the merged commit holds the tree that the checks judged.
+
+- It makes the decision of `hard-eng decide` first. On a refusal it prints the same lines. A pull request with no expected check job is not merged either, because no check judged it: `no-check`.
+- Before the merge it reads the pull request and the tip of its base branch. A draft is refused (`draft`). A base branch that is no longer at the commit of the records is refused (`base-moved`). A head that does not hold that commit is refused (`behind`), because the merge would then make a tree that no check judged.
+- It asks the host for the merge one time, with the head commit that was judged as the expected head and with the given method. It never asks a second time and follows no redirect.
+- When the host gives no clear answer, the program reads the pull request again to see if it was merged. If that read fails too, it says that the result is not known.
+- After the merge it reads the tree of the merged commit. If that tree is not the judged one, it says that the merge happened and that the base branch holds a tree that no check judged.
+
+The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
+
 ## Stage job list
 
 `src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, and an older attempt never covers. A zero attempt in any observation of a run makes every observation of that run unusable. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.
