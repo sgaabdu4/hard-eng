@@ -32,6 +32,9 @@ SCRIPT_SUFFIXES = (".tsx", ".jsx", ".js", ".dart")
 QUICK = re.compile(
     r"[Ll]oading|[Pp]ending|Suspense|#await|ConnectionState|Skeleton|Shimmer|animate-pulse"
 )
+QUICK_WORDS = ("oading", "ending", "Suspense", "#await", "ConnectionState") + (
+    ("Skeleton", "Shimmer", "animate-pulse")
+)
 TEXT_QUICK = re.compile(r"[\"'`>]\s*Loading\b|[Ll]oading(?:\.\.\.|…|&hellip;)")
 SKELETON_MARK = re.compile(r"[Ss]keleton|[Ss]himmer|animate-pulse")
 TAG = re.compile(r"<([A-Za-z][\w.-]*)")
@@ -477,6 +480,8 @@ def definitions(name: str, text: str, every: bool) -> list[tuple[int, str]]:
         pattern = DART_DEFINITION
     else:
         pattern = WEB_DEFINITION if every else WEB_EXPORT
+        if not every and "export" not in text:
+            return []
     return [(hit.start(), hit[1]) for hit in pattern.finditer(text)]
 
 
@@ -570,6 +575,8 @@ def frame_findings(name: str, code: str, bare: str) -> list[str]:
 def file_findings(name: str, parts: Parts) -> list[str]:
     code = parts.texts[name]
     route_fallback = bool(NEXT_LOADING.search(name))
+    if not route_fallback and not any(word in code for word in QUICK_WORDS):
+        return []
     if not route_fallback and not QUICK.search(code):
         return []
     found = text_findings(name, blanked(code)) if TEXT_QUICK.search(code) else []

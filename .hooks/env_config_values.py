@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from env_config_names import ENV_DIR, PRODUCTION
+from project_files import is_link, name_path
 from secret_text import (
     SCHEME_RE,
     KeyPath,
@@ -101,14 +102,8 @@ def escape_unsafe_chars(text: str) -> str:
 
 def has_symlink_component(root: Path, name: str) -> bool:
     """True when `name` or any parent directory under `root` is a symlink."""
-    current = root
-    for part in PurePosixPath(name).parts:
-        if part in {"", "."}:
-            continue
-        current = current / part
-        if current.is_symlink():
-            return True
-    return False
+    parts = [part for part in name_path(name).parts if part != "."]
+    return any(is_link(root, "/".join(parts[:end])) for end in range(1, len(parts) + 1))
 
 
 def _reject_json_constant(constant: str) -> object:

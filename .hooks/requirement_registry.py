@@ -132,6 +132,10 @@ RULE_PROOFS = {
         ".hooks/temp_budget.py::space_problem",
         "tests/test_rule_proofs.py::full_temp_folder",
     ),
+    "HE-TEST-RUNS": (
+        ".hooks/whole_project.py::validate_whole_project",
+        "tests/test_rule_proofs.py::unrun_test",
+    ),
     "HE-ENV-CONFIG": (
         ".hooks/env_config.py::env_config_findings",
         "tests/test_rule_proofs.py::undeclared_environment",

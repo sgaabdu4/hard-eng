@@ -4,8 +4,10 @@ import io
 import re
 import tokenize
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple, cast
 
 CONTROL_KEYWORD_BEFORE = re.compile(r"(?<![.$])\b(if|while|for|with)\s*$")
 JAVASCRIPT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"}
@@ -19,7 +21,7 @@ NOT_NEWLINE = re.compile(r"[^\n]")
 NOT_LINE_BREAK = re.compile(r"[^\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 RAW = {".rs": re.compile(r'b?r(#*)"'), ".dart": re.compile(r"r('''|\"\"\"|'|\")")}
 INTERPOLATION_STOP = re.compile(r"[{}'\"]|/[/*]")
-SCAN_STOP = re.compile(r"[\n/'\"`{}]|b?r#*['\"]")
+STRING_STOP = re.compile(r"[\\'\"`$\n]")
 QUOTE = re.compile(r"'''|\"\"\"|['\"]")
 QUOTE_MARKS = ("'", '"', "`")
 KEYWORD_BEFORE = r"(?<![.$])\b(return|typeof|case|default|do|else|in|of|new|delete|void|throw|yield|await)"
@@ -27,7 +29,59 @@ REGEX_BEFORE = re.compile(
     rf"(^|[(,=:\[!&|?{{}};+\-*%<>~^]|\.\.\.|{KEYWORD_BEFORE})\s*$"
 )
 PREFIX_NOT = re.compile(rf"{KEYWORD_BEFORE}!$")
-REGEX = re.compile(r"/(?![/*])(\\.|\[(\\.|[^\]\\\n])*\]|[^/\\\[\n])+/")
+REGEX_BODY = r"(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\\[\n])+/"
+REGEX = re.compile(rf"/(?![/*]){REGEX_BODY}")
+
+KEPT_CHARACTERS = 128_000_000
+KEPT: dict[tuple[str, str], object] = {}
+ROOM = [0]
+
+
+@contextmanager
+def keeping_scans() -> Generator[None]:
+    """Until the block ends, each text is scanned one time for every rule; a text that no longer fits in KEPT_CHARACTERS is scanned at each use."""
+    outer = ROOM[0]
+    ROOM[0] = outer or KEPT_CHARACTERS
+    try:
+        yield
+    finally:
+        if not outer:
+            ROOM[0] = 0
+            KEPT.clear()
+
+
+def once[T](kind: str, text: str, make: Callable[[], T]) -> T:
+    """What make() reads from the text, made one time while keeping_scans is open."""
+    key = (kind, text)
+    if key in KEPT:
+        return cast(T, KEPT[key])
+    made = make()
+    if len(text) < ROOM[0]:
+        KEPT[key] = made
+        ROOM[0] -= len(text)
+    return made
+
+
+def lacks(text: str, words: Iterable[str]) -> bool:
+    """Whether the text holds none of the lower-case words in any letter case, also not with one of the four letters outside ASCII that a pattern without case reads as ASCII."""
+    lowered = text.lower()
+    return not any(word in lowered for word in words) and (
+        text.isascii()
+        or not any(letter in text for letter in "\u0130\u0131\u017f\u212a")
+    )
+
+
+def token_start(suffix: str, inside: bool) -> re.Pattern[str]:
+    """Where a comment or literal of the language can start, with each plain one-line string, and each comment of JavaScript, taken whole; inside a `${...}` of JavaScript a brace counts too."""
+    quoted = "|".join(
+        rf"{q}(?!{q}{q})(?:[^{q}\\\n$]+|\\.|\$(?!\{{))*+{q}" for q in "'\""
+    )
+    if suffix in JAVASCRIPT:
+        comment = r"//[^\n]*|/\*(?:.*?\*/|.*)"
+        opens = rf"{comment}|/(?={REGEX_BODY})|['\"`{'{}' if inside else ''}]"
+        return re.compile(f"{quoted}|{opens}", re.DOTALL)
+    raw = r"/(?=[/*])|['\"]|b?r#*['\"]"
+    return re.compile(raw if suffix == ".rs" else f"{quoted}|{raw}", re.DOTALL)
 
 
 def interpolation_end(text: str, index: int, found: list[tuple[int, int]]) -> int:
@@ -64,7 +118,8 @@ def string_end(
     found: list[tuple[int, int]] | None = None,
 ) -> int:
     """Index just past the string that opens at index with quote; a line string stops at a newline, and an interpolated Dart string skips its `${...}` expressions."""
-    while index < len(text):
+    while stop := STRING_STOP.search(text, index):
+        index = stop.start()
         if text[index] == "\\" and not raw:
             index += 2
         elif found is not None and text.startswith("${", index):
@@ -118,7 +173,8 @@ def regex_allowed(text: str, index: int) -> bool:
 
 def template_end(text: str, index: int) -> tuple[int, bool]:
     """Index just past a template's text, and whether a ${ expression opened there."""
-    while index < len(text):
+    while stop := STRING_STOP.search(text, index):
+        index = stop.start()
         if text[index] == "\\":
             index += 2
         elif text[index] == "`":
@@ -158,11 +214,14 @@ def comment_end(text: str, index: int, suffix: str) -> int:
     if text[index + 1] == "/":
         close = text.find("\n", index + 2)
         return len(text) if close < 0 else close
+    if suffix not in NESTED_BLOCKS:
+        close = text.find("*/", index + 2)
+        return len(text) if close < 0 else close + 2
     depth, at = 1, index + 2
     while depth and at < len(text):
         if text.startswith("*/", at):
             depth, at = depth - 1, at + 2
-        elif suffix in NESTED_BLOCKS and text.startswith("/*", at):
+        elif text.startswith("/*", at):
             depth, at = depth + 1, at + 2
         else:
             at += 1
@@ -170,50 +229,73 @@ def comment_end(text: str, index: int, suffix: str) -> int:
 
 
 def scanned_spans(text: str, suffix: str) -> tuple[tuple[bool, int, int, bool], ...]:
-    """(whether a comment, start, end, whether only blanks precede it on its line) of each comment and literal."""
-    return tuple(scan(text, suffix))
+    """(whether a comment, start, end, whether it is a comment that only blanks precede on its line) of each comment and literal."""
+    return once(f"spans {suffix}", text, lambda: tuple(scan(text, suffix)))
+
+
+def leads(text: str, last: int, start: int) -> bool:
+    """Whether only blanks lie between start and its line's start, given the end of the last comment or literal before it."""
+    line = text.rfind("\n", last, start) + 1
+    return bool(line or not last) and not text[line:start].strip(" \t\r")
 
 
 def scan(text: str, suffix: str) -> Iterator[tuple[bool, int, int, bool]]:
-    index, blank = 0, True
+    index, last = 0, 0
     depths: list[int] = []
     found: list[tuple[int, int]] = []
-    while index < len(text):
-        stop = SCAN_STOP.search(text, index)
-        if stop is None:
-            break
-        if stop.start() > index:
-            blank = blank and not text[index : stop.start()].strip(" \t\r")
-            index = stop.start()
+    starts = token_start(suffix, False), token_start(suffix, True)
+    while stop := starts[bool(depths)].search(text, index):
+        index, close = stop.span()
         character = text[index]
-        if character == "\n":
-            index, blank = index + 1, True
-        elif character in " \t\r":
-            index += 1
+        if character in "'\"" and close > index + 1:
+            yield False, index, close, False
         elif text.startswith(("//", "/*"), index) and not (
             suffix == ".dart" and text[index - 1 : index] == "~"
         ):
-            close = comment_end(text, index, suffix)
-            yield True, index, close, blank
-            index, blank = close, False
-        elif (close := code_step(text, index, suffix, depths, found)) is not None:
+            if suffix not in JAVASCRIPT:
+                close = comment_end(text, index, suffix)
+            yield True, index, close, leads(text, last, index)
+        elif (end := code_step(text, index, suffix, depths, found)) is not None:
+            close = end
             if character not in "{}" or close > index + 1:
-                yield False, index, close, blank
+                yield False, index, close, False
             yield from ((True, start, end, False) for start, end in found)
             found.clear()
-            index, blank = close, False
         else:
             literal = CHARACTER.match(text, index) if character == "'" else None
-            index, blank = (literal.end() if literal else index + 1), False
+            index = literal.end() if literal else index + 1
+            last = index if literal else last
+            continue
+        index = last = close
 
 
 def comment_spans(text: str, suffix: str) -> Iterator[tuple[int, int, bool]]:
     """(start, end, whether only blanks precede it on its line) of each comment outside literals."""
+    opened = "//" in text or "/*" in text
     return (
         (start, close, blank)
-        for comment, start, close, blank in scanned_spans(text, suffix)
+        for comment, start, close, blank in (
+            scanned_spans(text, suffix) if opened else ()
+        )
         if comment
     )
+
+
+def may_hold_block(name: str, text: str, open_comment: re.Pattern[str]) -> bool:
+    """Whether two comment lines may follow each other; most files hold no such sign and need no scan."""
+    suffix = PurePosixPath(name).suffix
+    slash = suffix in SLASH
+    starred = slash and "/*" in text
+    if starred and (suffix not in JAVASCRIPT or open_comment.search(text)):
+        return True
+    token = "//" if slash else "#"
+    previous_marked = False
+    for line in text.split("\n") if starred else text.splitlines():
+        marked = token in line or (starred and "/*" in line)
+        if previous_marked and marked:
+            return True
+        previous_marked = marked
+    return False
 
 
 def blank_spans(
@@ -223,15 +305,22 @@ def blank_spans(
     parts: list[str] = []
     last = 0
     for start, close in spans:
-        parts += [text[last:start], kept.sub(" ", text[start:close])]
+        span = text[start:close]
+        one_line = len(f"{span}.".splitlines()) == 1
+        blank = " " * len(span) if one_line else kept.sub(" ", span)
+        parts += [text[last:start], blank]
         last = close
     return "".join([*parts, text[last:]])
 
 
 def code_without_comments(text: str, suffix: str) -> str:
     """The text with each comment turned to spaces, line breaks kept."""
-    return blank_spans(
-        text, ((start, close) for start, close, _ in comment_spans(text, suffix))
+    return once(
+        f"code {suffix}",
+        text,
+        lambda: blank_spans(
+            text, [(start, close) for start, close, _ in comment_spans(text, suffix)]
+        ),
     )
 
 
@@ -266,24 +355,52 @@ def line_starts(text: str) -> list[int]:
     return starts
 
 
-def python_literal_spans(text: str) -> list[tuple[int, int]]:
+class PythonMark(NamedTuple):
+    """A comment or literal token of Python: its offsets, its line, its text and whether only blanks precede it on its line."""
+
+    kind: int
+    start: int
+    close: int
+    line: int
+    string: str
+    alone: bool
+
+
+def python_marks(text: str) -> tuple[list[PythonMark], bool]:
+    """The comments and literals of Python source up to the first token that cannot be read, and whether every token was read."""
+    return once("python marks", text, lambda: _python_marks(text))
+
+
+def _python_marks(text: str) -> tuple[list[PythonMark], bool]:
     starts = line_starts(text)
+    marks: list[PythonMark] = []
     try:
-        return [
-            (
-                starts[token.start[0] - 1] + token.start[1],
-                starts[token.end[0] - 1] + token.end[1],
-            )
-            for token in tokenize.generate_tokens(io.StringIO(text).readline)
-            if token.type in PYTHON_LITERALS
-        ]
+        for kind, string, (row, column), (
+            end_row,
+            end,
+        ), line in tokenize.generate_tokens(io.StringIO(text).readline):
+            if kind == tokenize.COMMENT or kind in PYTHON_LITERALS:
+                start, close = starts[row - 1] + column, starts[end_row - 1] + end
+                alone = kind == tokenize.COMMENT and line.strip().startswith("#")
+                marks.append(PythonMark(kind, start, close, row, string, alone))
     except (tokenize.TokenError, SyntaxError):
-        return []
+        return marks, False
+    return marks, True
+
+
+def python_literal_spans(text: str) -> list[tuple[int, int]]:
+    marks, whole = python_marks(text)
+    literals = [mark for mark in marks if mark.kind in PYTHON_LITERALS]
+    return [(mark.start, mark.close) for mark in literals] if whole else []
 
 
 def without_literals(name: str, text: str) -> str:
     """The text with the inside of each string and regex literal turned to spaces, its first and last character and every line break kept, so a form that names the opening quote still matches."""
     suffix = PurePosixPath(name).suffix
+    return once(f"masked {suffix}", text, lambda: _without_literals(suffix, text))
+
+
+def _without_literals(suffix: str, text: str) -> str:
     if suffix in SLASH:
         scanned = scanned_spans(text, suffix)
         comments = [(start, close) for comment, start, close, _ in scanned if comment]
@@ -302,7 +419,7 @@ def without_literals(name: str, text: str) -> str:
 
 
 UNMASKED = {".js", ".jsx", ".tsx", ".swift"}
-LITERAL_HINT = re.compile(r"['\"`/]")
+LITERAL_SIGNS = frozenset("'\"`/")
 MULTI_LINE_OPENERS = {
     ".py": ("'''", '"""', "\\\n"),
     ".pyi": ("'''", '"""', "\\\n"),
@@ -330,7 +447,7 @@ def literal_free_lines(root: Path, name: str) -> Callable[[int, str, str | None]
             raw = raw.replace("\r\n", "\n").replace("\r", "\n")
             read.append((raw, raw.splitlines(), any(o in raw for o in openers)))
         raw, lines, multi = read[0]
-        if before is not None and not multi and not LITERAL_HINT.search(before):
+        if before is not None and not multi and LITERAL_SIGNS.isdisjoint(before):
             return text
         if not blanked:
             code = code_without_comments(raw, suffix) if suffix == ".rs" else raw
@@ -405,6 +522,10 @@ def unescape_js_string(raw: str) -> str:
 
 def newline_offsets(text: str) -> list[int]:
     """Byte/char offsets of each newline in text for O(log N) line lookup."""
+    return once("newlines", text, lambda: _newline_offsets(text))
+
+
+def _newline_offsets(text: str) -> list[int]:
     offsets: list[int] = []
     pos = text.find("\n")
     while pos != -1:

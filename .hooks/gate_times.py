@@ -1,4 +1,4 @@
-"""Recent passing times of each gate, so a hung gate stops early."""
+"""Recent passing times of each gate, so a hung gate stops early, and the time of each rule of one whole-project scan."""
 
 import fcntl
 import json
@@ -327,3 +327,24 @@ def check_lock(root: Path, update: bool = False) -> Generator[typing.IO[str]]:
                     f"held it for {limit:.0f} seconds. Stop or finish that run, then run again."
                 )
         yield lock
+
+
+class RuleTimes:
+    """The seconds that each rule of the pass took; `lap` ends a rule and starts the next one."""
+
+    def __init__(self) -> None:
+        self.seconds: dict[str, float] = {}
+        self.last = time.perf_counter()
+
+    def lap(self, header: str, hits: list[str]) -> tuple[str, list[str]]:
+        now, rule = time.perf_counter(), header.partition(":")[0]
+        self.seconds[rule] = self.seconds.get(rule, 0.0) + now - self.last
+        self.last = now
+        return header, hits
+
+    def line(self) -> str:
+        slowest = sorted(self.seconds.items(), key=lambda item: -item[1])
+        rules = ", ".join(f"{rule} {seconds:.3f}s" for rule, seconds in slowest)
+        return (
+            f"Whole-project rules; elapsed {sum(self.seconds.values()):.3f}s: {rules}"
+        )

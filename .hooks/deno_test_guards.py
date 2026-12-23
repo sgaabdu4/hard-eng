@@ -172,8 +172,17 @@ def _scan_opt_calls(
 
 
 def _in_deno_package(root: Path, target: Path) -> bool:
-    root_res = root.resolve()
-    folder = target.resolve().parent
+    from project_files import keep
+
+    folder, top = target.resolve().parent, root.resolve()
+    return keep(
+        "folders",
+        ("deno", str(top), str(folder)),
+        lambda: _deno_folder(top, folder),
+    )
+
+
+def _deno_folder(root_res: Path, folder: Path) -> bool:
     while True:
         if (folder / "package.json").is_file():
             return False

@@ -298,9 +298,10 @@ def health_report(
             config, snapshot, now, lambda: merged_pulls(root), open_items
         )
     except (TrelloError, OSError, ValueError, subprocess.TimeoutExpired) as error:
-        merged, unread = [], True
+        merged, unread = list[Obj](), True
         not_checked.append(f"Merged cards in Doing: {error}")
     errors: list[Json] = []
+    unresolved = 0
     tracker = config.error_tracker
     if not tracker:
         not_checked.append("Error tracker: trello.json names none")
@@ -315,12 +316,12 @@ def health_report(
             unread = True
             not_checked.append(f"Error tracker: {error}")
         else:
+            unresolved = count
             name = f"{tracker['organization']}/{tracker['project']}"
             errors.append({"project": name, "unresolved": count, "issues": issues})
     if key_gaps := missing_key_files(root, config.key_files, gates):
         unread = True
         not_checked.extend(key_gaps)
-    unresolved = sum(int(obj(row).get("unresolved") or 0) for row in errors)
     quiet = not merged and not unread and unresolved == 0
     return {
         "mergedInDoing": list[Json](merged),

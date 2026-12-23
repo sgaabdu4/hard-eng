@@ -169,13 +169,14 @@ def screen_style_findings(
     exempt_files: set[str],
 ) -> list[str]:
     """Screens inside `ui_paths` and outside `ui_library` hold no styling of their own."""
-    from ui_raw import STYLE_SUFFIXES
+    from ui_raw import CLASS_WORDS, STYLE_SUFFIXES, holds_word
     from ui_whole import (
         code_lines,
         held_class_findings,
         imported_class_strings,
         inside,
         library_class_exports,
+        without_block_comments,
     )
 
     allowed_classes = exposed_layout_classes(texts, library)
@@ -191,8 +192,10 @@ def screen_style_findings(
         ):
             continue
         lines = code_lines(texts[name])
+        classes = holds_word(without_block_comments(texts[name]), CLASS_WORDS)
         for line_no, line in lines:
-            for match in STYLESHEET_IMPORT.finditer(line):
+            sheets = "css" in line or ".less" in line
+            for match in STYLESHEET_IMPORT.finditer(line) if sheets else ():
                 target = match[2]
                 resolved = (
                     _resolve_relative(name, target, known)
@@ -204,7 +207,7 @@ def screen_style_findings(
                 found.append(
                     f"{name}:{line_no}: a screen imports a stylesheet ({target}); move styling into the library"
                 )
-            for match in CLASS_STRING.finditer(line):
+            for match in CLASS_STRING.finditer(line) if classes else ():
                 bad = [
                     tok
                     for tok in match[2].split()
@@ -215,7 +218,7 @@ def screen_style_findings(
                     found.append(
                         f"{name}:{line_no}: a screen uses utility classes ({sample}); compose library parts instead"
                     )
-            if STYLE_PROP.search(line):
+            if "style" in line and STYLE_PROP.search(line):
                 found.append(
                     f"{name}:{line_no}: a screen sets a style prop; pass library part props instead"
                 )
@@ -397,12 +400,14 @@ def _toggle_span(text: str, at: int) -> tuple[str, str]:
 
 def disclosure_hits(text: str) -> list[tuple[int, str]]:
     """Each `<details>` element, and each `aria-expanded` toggle with a chevron icon that opens no popup, with its line."""
-    from ui_whole import BLOCK_COMMENT, LINE_COMMENT_START, blank_comment
+    from ui_whole import LINE_COMMENT_START, without_block_comments
 
     styled = STYLE_BLOCK.sub(lambda hit: "\n" * hit[0].count("\n"), text)
+    blocks = without_block_comments(styled)
+    if "<details" not in blocks and "aria-expanded" not in blocks:
+        return []
     code = "\n".join(
-        "" if LINE_COMMENT_START.match(line) else line
-        for line in BLOCK_COMMENT.sub(blank_comment, styled).split("\n")
+        "" if LINE_COMMENT_START.match(line) else line for line in blocks.split("\n")
     )
     found = [(match.start(), "<details>") for match in DETAILS_TAG.finditer(code)]
     for match in EXPANDED.finditer(code):
@@ -709,22 +714,20 @@ def _collect_css_line(
 
 
 def _style_object_blocks(
-    lines: list[tuple[int, str]],
+    lines: list[tuple[int, str]], code: str
 ) -> list[tuple[int, str, dict[str, str]]]:
-    from ui_raw import DECLARATION, STYLE_OPEN, kebab, object_depth, used_style_objects
+    from ui_raw import DECLARATION, kebab, object_depth, style_opening
 
     blocks: list[tuple[int, str, dict[str, str]]] = []
-    used = used_style_objects(lines)
+    opening = style_opening(lines, code)
+    if opening is None:
+        return blocks
     depth = 0
     start_line = 0
     header = ""
     props: dict[str, str] = {}
     for number, line in lines:
-        opened = (
-            (STYLE_OPEN.search(line) or (used and used.search(line)))
-            if depth <= 0
-            else None
-        )
+        opened = opening(line) if depth <= 0 else None
         if opened:
             start_line = number
             header = line[: opened.end()].strip()
@@ -812,8 +815,11 @@ def _script_box_findings(
     in_lib: bool,
     seen_looks: LookMap,
 ) -> list[str]:
+    from ui_raw import CLASS_WORDS, holds_word
+
     found: list[str] = []
-    for line_no, header, props in _style_object_blocks(lines):
+    code = "\n".join(line for _, line in lines)
+    for line_no, header, props in _style_object_blocks(lines, code):
         raw_mw = props.get("max-width", "")
         width_label = (
             f"maxWidth: {raw_mw}"
@@ -832,9 +838,9 @@ def _script_box_findings(
             _declarations_look(props),
             width_label,
         )
-    for line_no, line in lines:
-        for pattern in (CLASS_ATTR, CLASS_HELPER):
-            for match in pattern.finditer(line):
+    for line_no, line in lines if holds_word(code, CLASS_WORDS) else ():
+        for word, pattern in (("class", CLASS_ATTR), ("(", CLASS_HELPER)):
+            for match in pattern.finditer(line) if word in line else ():
                 look, width_hit = _tailwind_scan(match[2])
                 _record_box_hit(
                     found,

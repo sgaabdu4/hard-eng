@@ -162,7 +162,7 @@ def lost_utility_whole(
         for name in names
         if name.endswith(MARKUP_TOKEN_SUFFIXES)
         for number, text in enumerate(texts[name].splitlines(), 1)
-        if (hits := lost_utilities(text))
+        if "class" in text and (hits := lost_utilities(text))
     }
     entries = [name for name in texts if name.endswith(".css")]
     rules: dict[Path, dict[str, list[tuple[str, set[tuple[str, str]]]]]] = {}

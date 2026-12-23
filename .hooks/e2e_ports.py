@@ -1,13 +1,12 @@
 """Local E2E server port and teardown checks: require env or free ports and own-process teardown."""
 
-import io
 import json
 import posixpath
 import re
 import tokenize
 from pathlib import PurePosixPath
 
-from project_files import UNOWNED
+from project_files import UNOWNED, name_path
 
 E2E_PORT_HEADER = "E2E-PORTS: Local E2E configs and scripts must take a server port from the environment or a free-port helper, and stop only the process they started:"
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx"})
@@ -173,25 +172,19 @@ SCRIPT_RUNNERS = frozenset(
 
 
 def _blank_python_comments(text: str) -> str:
-    from source_scan import blank_spans, line_starts
+    from source_scan import blank_spans, python_marks
 
-    starts = line_starts(text)
-    try:
-        spans = [
-            (
-                starts[tok.start[0] - 1] + tok.start[1],
-                starts[tok.end[0] - 1] + tok.end[1],
-            )
-            for tok in tokenize.generate_tokens(io.StringIO(text).readline)
-            if tok.type == tokenize.COMMENT
-        ]
-    except (tokenize.TokenError, SyntaxError):
+    marks, whole = python_marks(text)
+    spans = [
+        (mark.start, mark.close) for mark in marks if mark.kind == tokenize.COMMENT
+    ]
+    if not whole:
         return HASH_COMMENT.sub(lambda m: m[1] or (" " * len(m[2])), text)
     return blank_spans(text, spans) if spans else text
 
 
 def strip_comments(name: str, text: str) -> str:
-    suffix = PurePosixPath(name).suffix.lower()
+    suffix = name_path(name).suffix.lower()
     if suffix in JS_SUFFIXES:
         from source_scan import code_without_comments
 
@@ -617,6 +610,10 @@ def _direct_kill_hits(name: str, code: str, seen_lines: set[int]) -> list[str]:
 
 
 def _teardown_kill_hits(name: str, code: str) -> list[str]:
+    from source_scan import lacks
+
+    if lacks(code, ("kill", "fuser")):
+        return []
     seen_lines: set[int] = set()
     hits = _direct_kill_hits(name, code, seen_lines)
     tainted = _file_lookup_taints(code)
@@ -857,7 +854,7 @@ def _config_script_metadata(texts: dict[str, str]) -> _ConfigMeta:
     test_dirs: set[str] = set()
     test_matches: set[tuple[str, str]] = set()
     for name, text in texts.items():
-        if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
+        if not name.startswith(UNOWNED) and is_e2e_config(name_path(name)):
             _collect_one_config_meta(name, text, seeds, calls, test_dirs, test_matches)
     return seeds, calls, test_dirs, test_matches
 
@@ -934,7 +931,7 @@ def _file_targets(
 ) -> set[str]:
     if name.startswith(UNOWNED):
         return set()
-    path = PurePosixPath(name)
+    path = name_path(name)
     base = path.parent.as_posix()
     if path.name == "package.json":
         entries = _package_e2e_scripts(
@@ -955,7 +952,7 @@ def _file_port_and_teardown_hits(
 ) -> list[str]:
     if name.startswith(UNOWNED):
         return []
-    path = PurePosixPath(name)
+    path = name_path(name)
     if path.name == "package.json":
         base = path.parent.as_posix()
         entries = _package_e2e_scripts(

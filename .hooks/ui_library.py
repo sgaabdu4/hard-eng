@@ -4,7 +4,7 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from ui_exempt import COMMENT
+from ui_exempt import COMMENT, kept_string
 
 BASE_ELEMENTS = ("button", "input", "select", "textarea", "dialog")
 _NAMES = "|".join(BASE_ELEMENTS)
@@ -16,6 +16,7 @@ def base_element_hits(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
     return [
         (number, f"<{hit[1]}" if hit[1] else f"createElement('{hit[3]}')")
         for number, text in lines
+        if "<" in text or "createElement" in text
         for hit in BASE_ELEMENT.finditer(text)
     ]
 
@@ -96,7 +97,7 @@ def _declarations(name: str) -> re.Pattern[str] | None:
 
 def _code(text: str) -> str:
     return COMMENT.sub(
-        lambda hit: '""' if hit["string"] else "", MULTILINE_STRING.sub('""', text)
+        lambda hit: '""' if kept_string(hit) else "", MULTILINE_STRING.sub('""', text)
     )
 
 

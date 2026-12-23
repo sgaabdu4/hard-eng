@@ -1,6 +1,5 @@
 """Hosted E2E spec check: mutations to passwords, roles or sessions must restore state in an always-run block."""
 
-import io
 import posixpath
 import re
 import tokenize
@@ -20,7 +19,7 @@ from e2e_ports import (
     line_of,
     strip_comments,
 )
-from project_files import UNOWNED
+from project_files import UNOWNED, name_path
 
 HOSTED_URL_RE = re.compile(
     r"https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|/|\s|['\"`]|$))[^\s'\"`]+",
@@ -120,6 +119,15 @@ CY_OPT_URLS: dict[str, tuple[tuple[frozenset[str], re.Pattern[str]], ...]] = {
             ),
         ),
     ),
+}
+MUTATION_WORDS = {
+    "password": (("password",),),
+    "role": (
+        ("role", "permission", "label", "membership"),
+        ("update", "change", "set", "assign", "revoke", "grant", "promote", "demote")
+        + ("post", "put", "patch", "delete", "cy.request"),
+    ),
+    "session": (("session", "signout", "sign_out", "cy.request"),),
 }
 ACCOUNT_MUTATIONS: dict[str, re.Pattern[str]] = {
     "password": re.compile(
@@ -261,10 +269,10 @@ def _split_projects(name: str, text: str, code: str) -> tuple[str, list[str]]:
     suffix = PurePosixPath(name).suffix.lower()
     if "projects" not in code or suffix not in JS_SUFFIXES:
         return code, []
-    from source_scan import blank_spans, scan
+    from source_scan import blank_spans, scanned_spans
 
     flat = blank_spans(
-        text, ((start, close) for _, start, close, _ in scan(text, suffix))
+        text, ((start, close) for _, start, close, _ in scanned_spans(text, suffix))
     )
     found = PROJECTS_OPEN.search(flat)
     if found is None:
@@ -323,7 +331,7 @@ def hosted_config_scope(
     local_overrides: set[str] = set()
     configured_dirs: set[str] = set()
     for name, text in texts.items():
-        if not name.startswith(UNOWNED) and is_e2e_config(PurePosixPath(name)):
+        if not name.startswith(UNOWNED) and is_e2e_config(name_path(name)):
             flag, h_dirs, l_dirs, c_dirs = _config_scope_entry(name, text)
             hosted_all = hosted_all or flag
             hosted_dirs |= h_dirs
@@ -340,10 +348,12 @@ def _js_imports_playwright(name: str, text: str, code: str) -> bool:
     if "@playwright/test" not in code:
         return False
     from coverage_sources import PLAYWRIGHT_IMPORT
-    from source_scan import scan
+    from source_scan import scanned_spans
 
     suffix = PurePosixPath(name).suffix.lower()
-    literals = [(s, e) for is_comment, s, e, _ in scan(text, suffix) if not is_comment]
+    literals = [
+        (s, e) for is_comment, s, e, _ in scanned_spans(text, suffix) if not is_comment
+    ]
     return any(
         not any(s <= match.start() < e for s, e in literals)
         for match in PLAYWRIGHT_IMPORT.finditer(code)
@@ -353,7 +363,7 @@ def _js_imports_playwright(name: str, text: str, code: str) -> bool:
 def _is_e2e_spec(name: str, text: str, code: str, configured_dirs: set[str]) -> bool:
     if name.startswith(UNOWNED):
         return False
-    path = PurePosixPath(name)
+    path = name_path(name)
     suffix = path.suffix.lower()
     if suffix not in JS_SUFFIXES | {".py"}:
         return False
@@ -452,11 +462,11 @@ def _after_hook_pair(
 
 
 def _js_always_pairs(name: str, text: str, code: str) -> list[AlwaysPair]:
-    from source_scan import blank_spans, scan
+    from source_scan import blank_spans, scanned_spans
 
     suffix = PurePosixPath(name).suffix.lower()
     flat = blank_spans(
-        text, ((start, close) for _, start, close, _ in scan(text, suffix))
+        text, ((start, close) for _, start, close, _ in scanned_spans(text, suffix))
     )
     describes: list[Span] = []
     for match in DESCRIBE_CALL.finditer(flat):
@@ -540,30 +550,19 @@ def _statement_around(code: str, start: int, end: int) -> str:
 
 def _string_literal_spans(text: str, suffix: str) -> tuple[Span, ...]:
     if suffix in JS_SUFFIXES:
-        from source_scan import scan
+        from source_scan import scanned_spans
 
         spans: list[Span] = []
-        for is_comment, start, close, _ in scan(text, suffix):
+        for is_comment, start, close, _ in scanned_spans(text, suffix):
             if not is_comment:
                 spans.append((start, close))
         return tuple(spans)
     if suffix == ".py":
-        from source_scan import line_starts
+        from source_scan import python_marks
 
-        starts = line_starts(text)
-        py_spans: list[Span] = []
-        try:
-            for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-                if tok.type == tokenize.STRING:
-                    py_spans.append(
-                        (
-                            starts[tok.start[0] - 1] + tok.start[1],
-                            starts[tok.end[0] - 1] + tok.end[1],
-                        )
-                    )
-        except (tokenize.TokenError, SyntaxError):
-            return ()
-        return tuple(py_spans)
+        marks, whole = python_marks(text)
+        strings = [mark for mark in marks if mark.kind == tokenize.STRING]
+        return tuple((mark.start, mark.close) for mark in strings) if whole else ()
     return ()
 
 
@@ -668,19 +667,25 @@ def _cy_request_opt_positions(
     return found
 
 
+def _called_mutations(
+    code: str, kind: str, string_spans: tuple[Span, ...]
+) -> list[int]:
+    return [
+        match.start()
+        for match in ACCOUNT_MUTATIONS[kind].finditer(code)
+        if not _in_spans(match.start(), string_spans) or SQL_START.match(match[0])
+    ] + _cy_request_opt_positions(code, kind, string_spans)
+
+
 def _kind_mutation_positions(
     code: str, kind: str, string_spans: tuple[Span, ...] = ()
 ) -> list[int]:
-    positions: set[int] = set()
-    for match in ACCOUNT_MUTATIONS[kind].finditer(code):
-        if (
-            string_spans
-            and _in_spans(match.start(), string_spans)
-            and not SQL_START.match(match[0])
-        ):
-            continue
-        positions.add(match.start())
-    positions.update(_cy_request_opt_positions(code, kind, string_spans))
+    from source_scan import lacks
+
+    barren = any(lacks(code, words) for words in MUTATION_WORDS[kind])
+    if barren and (kind != "session" or lacks(code, ("out",))):
+        return []
+    positions = set(() if barren else _called_mutations(code, kind, string_spans))
     labels = list(UI_MUTATION_LABELS[kind].finditer(code))
     if not labels:
         return sorted(positions)
@@ -766,13 +771,10 @@ def _uncovered_kind_hits(
     code: str,
     kind: str,
     suffix: str,
-    string_spans: tuple[Span, ...],
+    positions: list[int],
     pairs: list[AlwaysPair],
     exempt_spans: tuple[Span, ...] = (),
 ) -> list[str]:
-    positions = _kind_mutation_positions(code, kind, string_spans)
-    if not positions:
-        return []
     uncovered: set[int] = set()
     for pos in positions:
         if exempt_spans and _in_spans(pos, exempt_spans):
@@ -799,7 +801,7 @@ def _spec_has_hosted_target(code: str) -> bool:
 def _maybe_spec_path(name: str) -> bool:
     if name.startswith(UNOWNED):
         return False
-    path = PurePosixPath(name)
+    path = name_path(name)
     if path.suffix.lower() not in JS_SUFFIXES | {".py"}:
         return False
     return bool(E2E_SPEC_EXT.search(path.name) or SPEC_NAME.search(path.name))
@@ -844,7 +846,7 @@ def _hosted_py_spec_mutations(
     hosted_py_files: set[str] = set()
     credited: dict[tuple[str, str], set[Span]] = {}
     for name, text in texts.items():
-        path = PurePosixPath(name)
+        path = name_path(name)
         if path.suffix.lower() != ".py" or path.name.lower() == "conftest.py":
             continue
         if not _maybe_spec_path(name):
@@ -883,7 +885,7 @@ def _spec_hits(
 ) -> list[str]:
     if not _maybe_spec_path(name):
         return []
-    path = PurePosixPath(name)
+    path = name_path(name)
     is_conftest = path.name.lower() == "conftest.py"
     code = strip_comments(name, text)
     if is_conftest:
@@ -904,9 +906,11 @@ def _spec_hits(
         return []
     suffix = path.suffix.lower()
     string_spans = _string_literal_spans(code, suffix)
-    if not any(
-        _kind_mutation_positions(code, kind, string_spans) for kind in ACCOUNT_MUTATIONS
-    ):
+    mutations = {
+        kind: _kind_mutation_positions(code, kind, string_spans)
+        for kind in ACCOUNT_MUTATIONS
+    }
+    if not any(mutations.values()):
         return []
     pairs = (
         py_always_pairs(name, text, code, texts)
@@ -914,10 +918,10 @@ def _spec_hits(
         else _js_always_pairs(name, text, code)
     )
     hits: list[str] = []
-    for kind in ACCOUNT_MUTATIONS:
+    for kind, positions in mutations.items():
         exempt = tuple(conftest_credited.get((name, kind), ())) if is_conftest else ()
         hits.extend(
-            _uncovered_kind_hits(name, code, kind, suffix, string_spans, pairs, exempt)
+            _uncovered_kind_hits(name, code, kind, suffix, positions, pairs, exempt)
         )
     return hits
 

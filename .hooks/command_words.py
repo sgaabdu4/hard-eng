@@ -5,6 +5,8 @@ import re
 import shlex
 from pathlib import Path, PurePosixPath
 
+from project_files import name_path
+
 ASSIGNING_SUFFIXES = (".yml", ".yaml", ".sh", ".bash", ".toml", ".json", ".mk")
 ASSIGNING_NAMES = {
     "Makefile",
@@ -19,9 +21,7 @@ ASSIGNING_NAMES = {
 
 def assigns_variables(name: str) -> bool:
     """A workflow, script or config file; prose and notes can name a variable without setting it."""
-    return (
-        name.endswith(ASSIGNING_SUFFIXES) or PurePosixPath(name).name in ASSIGNING_NAMES
-    )
+    return name.endswith(ASSIGNING_SUFFIXES) or name_path(name).name in ASSIGNING_NAMES
 
 
 JUDGED_TOOLS = {"ruff", "fallow", "gitleaks", "clippy", "cargo-clippy"}

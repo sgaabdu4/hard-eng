@@ -27,6 +27,8 @@ SWITCHES = [
     ("a.test.js", "it." + "skip('s', () => {});\n", "it." + "skip("),
     ("a.test.js", "x" + "it('s', () => {});\n", "x" + "it("),
     ("a.test.js", "f" + "describe('s', () => {});\n", "f" + "describe("),
+    ("a.test.js", "x" + "describe('s', () => {});\n", "x" + "describe("),
+    ("a.test.js", "f" + "it('s', () => {});\n", "f" + "it("),
     ("a.js", "/* istanbul " + "ignore next */\nf();\n", "/* istanbul " + "ignore"),
     ("a.js", "/* c8 " + "ignore next */\nf();\n", "/* c8 " + "ignore"),
     ("a.js", "/* v8 " + "ignore next */\nf();\n", "/* v8 " + "ignore"),
