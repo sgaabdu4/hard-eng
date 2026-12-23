@@ -380,7 +380,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         by_name: &by_name,
     };
     let mut forced = reader.forced();
-    forced.extend(reader.reached(lock.map(|lock| lock.stated.as_slice())));
+    forced.extend(reader.reached(lock));
     for (dir, deps) in &dependencies {
         let mut targets = forced.clone();
         for dependency in deps {
@@ -399,10 +399,15 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     if side == Side::Head && state.problems.is_empty() {
         let own = manifests.iter().map(|(dir, held)| (dir.as_str(), held));
         let every: Vec<_> = [("", &manifest)].into_iter().chain(own).collect();
-        let path = lock.and_then(|lock| lock.differs(&every));
-        state
-            .problems
-            .extend(path.map(|path| Cause::OldLock { path }));
+        let dir = lock.and_then(|lock| lock.differs(&every));
+        state.problems.extend(dir.map(|dir| {
+            let real = root.join(&dir).canonicalize();
+            if real.is_ok_and(|real| real != real_root.join(&dir)) {
+                return Cause::LinkedPackage { path: dir };
+            }
+            let path = join(&dir, "package.json");
+            Cause::OldLock { path }
+        }));
     }
     state
 }
@@ -540,7 +545,23 @@ fn collect_deps(manifest: &Value, out: &mut Vec<Dependency>) -> bool {
             Some(_) => return false,
         }
     }
+    out.extend(optional_peers(manifest).map(|name| Dependency {
+        name: name.clone(),
+        spec: "*".to_owned(),
+    }));
     true
+}
+
+fn optional_peers(manifest: &Value) -> impl Iterator<Item = &String> {
+    let peers = manifest.get("peerDependencies");
+    let meta = manifest
+        .get("peerDependenciesMeta")
+        .and_then(Value::as_object);
+    meta.into_iter()
+        .flatten()
+        .filter(|(_, one)| one.get("optional") == Some(&Value::Bool(true)))
+        .map(|(name, _)| name)
+        .filter(move |name| peers.and_then(|peers| peers.get(name)).is_none())
 }
 
 enum Failure {

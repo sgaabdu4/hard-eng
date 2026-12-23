@@ -339,6 +339,11 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
                     "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
                 )));
             }
+            Cause::LinkedPackage { path } => {
+                return Err(CheckError(format!(
+                    "bun.lock names the workspace package {path}, but that folder is a link or lies behind a link, so its files are not known. Next step: list the real folder in the workspaces field and remove the link, then run bun install."
+                )));
+            }
             _ => {}
         }
     }

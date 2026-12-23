@@ -1,6 +1,6 @@
-use super::{DEPENDENCY_SECTIONS, Dependency, collect_deps, join};
+use super::{DEPENDENCY_SECTIONS, Dependency, collect_deps, optional_peers};
 use crate::plain::Object;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -8,6 +8,7 @@ use std::path::Path;
 #[derive(Default)]
 pub(super) struct Lock {
     pub stated: Vec<Dependency>,
+    pub placed: Vec<Dependency>,
     workspaces: Option<Object>,
 }
 
@@ -26,13 +27,17 @@ impl Lock {
             })
         });
         let first = changed.map(|(dir, _)| *dir).chain(gone).next()?;
-        Some(join(first, "package.json"))
+        Some(first.to_owned())
     }
 }
 
-fn filled<'a>(manifest: &'a Value, section: &str) -> Option<&'a Object> {
-    let table = manifest.get(section)?.as_object()?;
-    (!table.is_empty()).then_some(table)
+fn filled(manifest: &Value, section: &str) -> Object {
+    let table = manifest.get(section).and_then(Value::as_object);
+    let mut found = table.cloned().unwrap_or_default();
+    if section == "peerDependencies" {
+        found.extend(optional_peers(manifest).map(|name| (name.clone(), json!("*"))));
+    }
+    found
 }
 
 pub(super) fn lock(root: &Path) -> Option<Lock> {
@@ -47,13 +52,18 @@ pub(super) fn lock(root: &Path) -> Option<Lock> {
         return None;
     }
     let workspaces = Some(lock.get("workspaces")?.as_object()?.clone());
-    let mut stated = Vec::new();
+    let (mut stated, mut placed) = (Vec::new(), Vec::new());
     for entry in lock.get("packages")?.as_object()?.values() {
         let (id, parts) = entry.as_array()?.split_first()?;
-        let (_, source) = id.as_str()?.get(1..)?.split_once('@')?;
+        let id = id.as_str()?;
+        let (_, source) = id.get(1..)?.split_once('@')?;
         if source.starts_with("workspace:") {
             continue;
         }
+        placed.push(Dependency {
+            name: id.to_owned(),
+            spec: source.replacen("root:", "file:.", 1),
+        });
         for part in parts {
             let is_read = part.is_string() || part.is_object() && collect_deps(part, &mut stated);
             if !is_read {
@@ -61,5 +71,9 @@ pub(super) fn lock(root: &Path) -> Option<Lock> {
             }
         }
     }
-    Some(Lock { stated, workspaces })
+    Some(Lock {
+        stated,
+        placed,
+        workspaces,
+    })
 }

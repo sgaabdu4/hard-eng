@@ -320,7 +320,7 @@ fn a_dependency_of_an_installed_package_links_each_package() -> Fine {
     for (source, reach) in [
         ("file:packages/shared", Shared),
         ("file:packages/shared/vendor/v", Shared),
-        ("file:packages/shared/a.tgz", Shared),
+        ("file:packages/shared/gone.tgz", Every),
         ("link:packages/shared", Shared),
         ("link:packages/shared/vendor/v", Every),
         ("file:packages", Every),
