@@ -29,9 +29,11 @@ Authority: Autonomous — "Give each file text one token scan that all rules sha
 - Decision: the times are one line on the standard output of the full check, next to its other `elapsed` lines. The scan function itself prints nothing, because some callers read its output.
 - Decision: the times belong to the rule that needs a shared result first. A later rule that uses the same result shows a smaller time.
 - Decision: no processes and no threads, as the request says.
+- Decision: the freshness check asks for a newer `types-pyyaml`. The same commit is also in the open pull request of `hotfix/quick-text-rules`, so the two branches join with no conflict there.
 
 ## Acceptance + steps
 
+- [x] Regression: the slow scan came from rules that each scanned the same text again → `tests/performance/test_scan_once.py::test_each_text_is_scanned_one_time`. The fix changes `.hooks/command_words.py`, `.hooks/comments.py`, `.hooks/deno_test_guards.py`, `.hooks/dependency_graph.py`, `.hooks/e2e_accounts.py`, `.hooks/e2e_ports.py`, `.hooks/e2e_workflow_scope.py`, `.hooks/e2e_writes.py`, `.hooks/env_config_reads.py`, `.hooks/env_config_scan.py`, `.hooks/env_config_values.py`, `.hooks/formal_gates.py`, `.hooks/local_stack.py`, `.hooks/local_stack_layout.py`, `.hooks/positional_selectors.py`, `.hooks/project_files.py`, `.hooks/python_dead_code_ast.py`, `.hooks/python_package_layout.py`, `.hooks/real_clock.py`, `.hooks/rule_files.py`, `.hooks/rule_times.py`, `.hooks/rust_settings.py`, `.hooks/source_scan.py`, `.hooks/ui_atomic.py`, `.hooks/ui_audit_rules.py`, `.hooks/ui_exempt.py`, `.hooks/ui_library.py`, `.hooks/ui_loading.py`, `.hooks/ui_lost_utility.py`, `.hooks/ui_raw.py`, `.hooks/ui_rules.py`, `.hooks/ui_whole.py`, `.hooks/whole_project.py`, `.hooks/workflow_blocking.py`.
 - [x] Logic: each file text goes through one token scan for all rules, for 15 files and for 90 files → `tests/performance/test_scan_once.py::test_each_text_is_scanned_one_time`
 - [x] Logic: the full check prints the time of each rule, the slowest first → `tests/performance/test_scan_once.py::test_the_full_check_prints_the_time_of_each_rule`
 - [x] Logic: a full store changes no finding, and the store is empty after the scan → `tests/performance/test_scan_once.py::test_a_full_store_changes_no_finding_and_keeps_nothing_after_the_scan`
