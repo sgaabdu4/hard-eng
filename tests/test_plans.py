@@ -408,10 +408,11 @@ def test_native_stop_reports_incomplete_visual_planning(
         assert response.get("decision") == "block"
         assert "requires Complete" in response["reason"]
         return
-    assert "Planning incomplete" in response["systemMessage"]
-    expected_notice = {"incomplete": "ux_reference", "template": "Handoff"}.get(
-        state, "waiting for: choose the target screen"
-    )
+    expected_notice = {
+        "incomplete": "Planning incomplete — PLAN.md: ux_reference",
+        "template": "Handoff",
+        "unchanged-question": "did not change: 1 (PLAN.md)",
+    }.get(state, "waiting for: choose the target screen")
     assert expected_notice in response["systemMessage"]
     assert (response.get("decision") == "block") is not question
     assert not (repository / "checked").exists()
