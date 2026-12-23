@@ -284,6 +284,10 @@ def remembered_output(
     """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
     log.seek(0)
     text = log.read()
+    if result and result.returncode == 127:
+        from tool_copies import missing_tool_note
+
+        text += missing_tool_note(text)
     from generated_marks import generated_files_note
 
     note = generated_files_note(command, result.returncode, text) if result else ""
