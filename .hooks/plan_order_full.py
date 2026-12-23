@@ -187,10 +187,11 @@ def first_change(
     path: str,
     files: frozenset[str],
     test_commits: dict[int, set[str]],
+    start: int = 0,
 ) -> int | None:
-    """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
+    """Index of the first commit from `start` changing any file in `files`, skipping inline-test-only commits to `path`."""
     other = files - {path}
-    for index, commit in enumerate(branch.commits):
+    for index, commit in enumerate(branch.commits[start:], start):
         if not other.isdisjoint(commit.files):
             return index
         if path in files and path in commit.files:
@@ -207,13 +208,72 @@ def row_first_change(
     path: str,
     files: frozenset[str],
     tests: dict[tuple[str, str], int | None],
+    start: int = 0,
 ) -> int | None:
     by_commit: dict[int, set[str]] = {}
     if path in files:
         for (where, item), idx in tests.items():
             if where == path and idx is not None:
                 by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
-    return first_change(branch, path, files, by_commit)
+    return first_change(branch, path, files, by_commit, start)
+
+
+def _regression_tests(text: str) -> set[tuple[str, str]]:
+    """The path and node of each test that a `Regression:` row of a plan text names."""
+    return {
+        (path, node)
+        for rest in plan_order.CHECKBOX_REST.findall(text)
+        if rest.strip().startswith("Regression:")
+        for path, _, node in row_references(rest)
+    }
+
+
+def repair_change(
+    branch: Branch,
+    plan: str,
+    row: OrderedRow,
+    tests: dict[tuple[str, str], int | None],
+    changed_at: int,
+) -> int | None:
+    """The first change of the row's files after its test, when the row came into the plan only after their first change (#1614). The path does not count, so a new path makes no old row new."""
+    path, _, node, files = row
+    if (added := tests[(path, node)]) is None:
+        return None
+    later = row_first_change(branch, path, files, tests, added + 1)
+    if later is None:
+        return None
+    commits = branch.commits[: changed_at + 1]
+    shas = {c.sha for c in commits if plan in c.files}
+    for sha in (branch.point, commits[-1].sha, *shas):
+        held = _regression_tests(plan_order._held(branch.root, sha, plan) or "")
+        if any(node == name for _, name in held):
+            return None
+    return later
+
+
+def push_row_passes(
+    branch: Branch,
+    plan: str,
+    test: tuple[str, str],
+    files: frozenset[str],
+    added: int,
+    changed_at: int,
+) -> bool:
+    """The push path's late row passes when each row of the plan with its test and files is a repair."""
+    sections, _ = _parse_sections(
+        judged_text(branch.root, plan, branch.head), allow_placeholders=True
+    )
+    where, named = _norm_path(test[0]), {_norm_path(name) for name in files}
+    rows = [
+        row
+        for row in full_ordered_rows(sections, "Regression:")[0]
+        if row[:2] == (where, test[1]) and row[3] <= named
+    ]
+    return bool(rows) and all(
+        repair_change(branch, plan, row, {(where, row[2]): added}, changed_at)
+        is not None
+        for row in rows
+    )
 
 
 def _late_ordered(
@@ -234,6 +294,10 @@ def _late_ordered(
         return None, changed_at if kind == "regression" else None
     if kind == "regression" and branch.before_update(changed_at):
         return None, None
+    if kind == "regression":
+        later = repair_change(branch, plan, row, tests, changed_at)
+        if later is not None:
+            return None, later
     action, wanted = (
         ("fix", "failing test") if kind == "regression" else ("refactor", "pin test")
     )
