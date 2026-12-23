@@ -18,7 +18,7 @@ ATTR_STEP = re.compile(
 )
 QUOTED_TEXT = re.compile(rf'"((?:{CSS_ESC}|[^"\\])*)"|\'((?:{CSS_ESC}|[^\'\\])*)\'')
 OPEN_DIALOGS_JS = """[...document.querySelectorAll("[role=dialog],[role=alertdialog],dialog[open]")]
-  .filter((dialog) => dialog.checkVisibility(VISIBLE)).length"""
+  .filter((dialog) => dialog.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).length"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
 
 
@@ -407,13 +407,12 @@ def refuse_lost_dialog(
 ) -> None:
     """Keep the number of dialogs open at the first width, and refuse a later width that shows fewer."""
     from browser import WIDTHS, require, run_tool
-    from ui_load_frames import VISIBLE
 
     first = width == WIDTHS[0]
     if not first and not args.dialogs:
         return
-    script = OPEN_DIALOGS_JS.replace("VISIBLE", VISIBLE)
-    shown = int(require(run_tool(tool, folder, args.session, "eval", script)))
+    reply = require(run_tool(tool, folder, args.session, "eval", OPEN_DIALOGS_JS))
+    shown = int(reply)
     if first:
         args.dialogs = shown
     elif shown < args.dialogs:
