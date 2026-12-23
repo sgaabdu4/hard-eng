@@ -753,13 +753,11 @@ def install_revision(
     note = bun_move_note(root, changes)
     local_settings(root)
     commit_update(root, changes, links, revision)
-    if note:
-        print(note, flush=True)
     retire_local_generation(root)
     if hook[0] not in changes:
         install_planned_hook(root, hook)
     return with_replaced_note(
-        f"Updated Hard Eng to {revision}; created an isolated local commit without pushing.",
+        f"Updated Hard Eng to {revision}; created an isolated local commit without pushing.{note}",
         replaced,
     )
 
