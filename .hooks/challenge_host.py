@@ -308,8 +308,8 @@ def request_for(
     return token, "", note
 
 
-def finished(root: Path, revision: str) -> dict[str, str]:
-    """The completed review of this revision that covers the whole branch, or nothing."""
+def finished(root: Path, revision: str, *, local: bool = False) -> dict[str, str]:
+    """The completed review of this revision that covers the whole branch, or nothing; a `--local` run also gets nothing for a same-model result of a big change that a run of the local agent programs made or showed."""
     done = store(root, revision).with_suffix(".json")
     if not done.is_file():
         return {}
@@ -319,7 +319,7 @@ def finished(root: Path, revision: str) -> dict[str, str]:
     point = review_cover(root, revision, default_branch_point(root))
     whole = point is None or record.get("covers") == point
     complete = record and not record["outcome"].startswith("not done")
-    spent = record.get("seen") and record.get("once")
+    spent = local and record.get("seen") and record.get("once")
     return record if complete and whole and not spent else {}
 
 
@@ -345,19 +345,12 @@ def asked_point(asked: dict[str, object]) -> tuple[str | None, str | None]:
     )
 
 
-def shown(root: Path, revision: str) -> int | None:
+def shown(root: Path, revision: str, *, local: bool = False) -> int | None:
     """Print the completed review and return its exit code, or None if none was shown."""
-    record = finished(root, revision) or carried(root, revision)
+    record = finished(root, revision, local=local) or carried(root, revision)
     if record:
-        announce(
-            record["reviewer"],
-            revision,
-            (record["outcome"], record["output"]),
-            record.get("fresh", ""),
-            record.get("via", ""),
-            record.get("model", ""),
-        )
-        if not record.get("seen") and record.get("once"):
+        announce(revision, record)
+        if local and not record.get("seen") and record.get("once"):
             path = store(root, revision).with_suffix(".json")
             path.write_text(json.dumps({**record, "seen": "yes"}))
         if note := carry_note(record):
@@ -601,7 +594,7 @@ def host_review(
         for path, asked in own_requests(root):
             checked |= asked.get("revision") == revision and not asked.get("closed")
             path.unlink()
-        if whole and (code := shown(root, revision)) is not None:
+        if whole and (code := shown(root, revision, local=local)) is not None:
             return code
         if git_text(root, "status", "--porcelain", "--untracked-files=no"):
             print(

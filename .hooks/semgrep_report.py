@@ -279,13 +279,19 @@ def semgrep_complete(
     return set(scanned), timeouts
 
 
-def scan_times(path: Path) -> dict[str, float]:
+def scan_times(path: Path, *, strict: bool = False) -> dict[str, float]:
     """The seconds that Semgrep spent on each file, from the timing targets of its report: a retry keeps the first scan's targets."""
-    return {
-        target["path"]: target["run_time"]
-        for target in json.loads(path.read_text())["time"]["targets"]
-        if isinstance(target.get("run_time"), int | float)
-    }
+    files: dict[str, float] = {}
+    # Semgrep lists a file one time for each pass over it.
+    for target in json.loads(path.read_text())["time"]["targets"]:
+        if isinstance(spent := target.get("run_time"), int | float):
+            try:
+                files[target["path"]] = files.get(target["path"], 0.0) + float(spent)
+            except OverflowError:
+                if strict:
+                    raise
+                files[target["path"]] = spent
+    return files
 
 
 def validate_semgrep(path: Path, directory: Path | None = None) -> None:
@@ -386,6 +392,79 @@ def complete_log(log: TextIO) -> bool:
     return True
 
 
+def runs_semgrep(command: list[str]) -> bool:
+    if command[:1] == ["uvx"]:
+        from sandbox_uv_cache import uvx_request
+
+        tool = uvx_request(command)[0] or ""
+    else:
+        from command_words import tool_name
+
+        tool = tool_name(command[0])
+    for program in ("semgrep", "pysemgrep"):
+        after = tool.removeprefix(program)
+        if after != tool and not (after[:1].isalnum() or after[:1] in ("_", "-")):
+            return True
+    return False
+
+
+def slowest(seconds: dict[str, float]) -> str:
+    ordered = sorted(seconds.items(), key=lambda item: item[1], reverse=True)
+    return ", ".join(f"{name} ({spent:.1f} s)" for name, spent in ordered[:10])
+
+
+def scan_costs(path: Path | None) -> tuple[dict[str, float], dict[str, float]]:
+    if path is None:
+        return {}, {}
+    rules: dict[str, float] = {}
+    try:
+        timing = json.loads(path.read_text())["time"]
+        for target in timing["targets"]:
+            for rule, matched in zip(timing["rules"], target.get("match_times", [])):
+                rules[rule] = rules.get(rule, 0.0) + matched
+        return scan_times(path, strict=True), rules
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        return {}, {}
+
+
+def name_the_slow(
+    error: BaseException, command: list[str], report_path: Path | None, log: TextIO
+) -> None:
+    """A stopped Semgrep writes no report, so only a complete scan before it has times."""
+    import subprocess
+
+    cause: BaseException | None = error
+    while cause is not None and not isinstance(cause, subprocess.TimeoutExpired):
+        cause = cause.__context__
+    if cause is None or (report_path is None and not runs_semgrep(command)):
+        return
+    from scan_findings import SEMGREP_STOPPED
+
+    log.seek(0)
+    output = log.read()
+    files, rules = scan_costs(report_path)
+    if files:
+        lines = [f"slowest files of the complete scan before it: {slowest(files)}"]
+        if rules:
+            lines.append(f"slowest rules of that scan: {slowest(rules)}")
+        lines = [f"{SEMGREP_STOPPED}; {line}" for line in lines]
+    else:
+        told = next(
+            (
+                f"; it was scanning {words[1]} {words[2]}"
+                for words in map(str.split, output.splitlines())
+                if words[:1] == ["Scanning"]
+                and words[2:3] in (["file"], ["files"])
+                and words[1].isdigit()
+            ),
+            " and no file count",
+        )
+        lines = [f"{SEMGREP_STOPPED} and gave no times{told}"]
+    if output and not output.endswith("\n"):
+        log.write("\n")
+    log.write("".join(f"{line}\n" for line in lines))
+
+
 def run_settled(
     owner: "tuple[Group, Gate]",
     command: list[str],
@@ -399,7 +478,11 @@ def run_settled(
     """Run the gate. A Semgrep scan that is complete but for named files that it ran out of time on runs again, up to three scans, with Semgrep's own `--include` for each left file added to the command before the gate store cut it, and each retry report folds into the first; a file fails only when no scan analysed it in full."""
     from hot_paths import pack_ids, semgrep_retry_command
 
-    result = run(*owner, command, directory, timeout, *streams)
+    try:
+        result = run(*owner, command, directory, timeout, *streams)
+    except BaseException as error:
+        name_the_slow(error, command, report_path, streams[1])
+        raise
     scan = 1
     while (
         report_path is not None
@@ -420,8 +503,9 @@ def run_settled(
         retry = semgrep_retry_command(uncut, left, directory)
         try:
             result = run(*owner, retry, directory, timeout, *streams)
-        except BaseException:
+        except BaseException as error:
             report_path.write_text(first)
+            name_the_slow(error, command, report_path, streams[1])
             raise
         clear = not result.returncode and complete_log(streams[1])
         merge_retry(report_path, first, left, clear)

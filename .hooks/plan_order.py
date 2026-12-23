@@ -112,8 +112,8 @@ def _commit(chunk: str) -> Commit:
 def read_history(
     root: Path, point: str, paths: set[str], head: str = "HEAD"
 ) -> list[Commit]:
-    """The branch's commits, oldest first, with what each did to these paths."""
-    return _path_history(root, f"{point}..{head}", paths)
+    """The branch's commits, oldest first, with what each did to these paths, and each merge that brought such a commit, with no files."""
+    return _path_history(root, f"{point}..{head}", paths, "--show-pulls")
 
 
 def _path_history(
@@ -247,6 +247,10 @@ class Branch:
                 held[("filtered", str(self.root))] = "\0".join(scope or ())
         return self.fresh[0]
 
+    def place(self, part: "Branch", index: int) -> int:
+        """The index here of a commit of `part`, which holds some of this range's commits."""
+        return index if part is self else self.commits.index(part.commits[index])
+
     def short(self, index: int | None) -> str:
         return (
             "no commit yet"
@@ -280,7 +284,6 @@ def _plan_first_problems(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     added: dict[str, int],
-    skip: set[str] | None = None,
 ) -> list[str]:
     naming = {
         plan: sorted(
@@ -303,10 +306,7 @@ def _plan_first_problems(
         for test in added
     }
     problems = []
-    skipped = skip or set()
     for plan, mark in rows.items():
-        if plan in skipped:
-            continue
         late = [
             (code, test)
             for code, test in naming[plan]
@@ -329,14 +329,15 @@ def _plan_first_problems(
 def plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
-    skip: set[str] | None = None,
+    own: Branch | None = None,
 ) -> list[str]:
-    """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added."""
+    """Each test is judged against the first plan whose rows name it: a later plan may name a test that an earlier plan's work added. With `own`, only the tests that its commits add are judged, and the rows count from the whole range."""
+    judged = own or branch
     added: dict[str, int] = {}
     for path, name in {ref for refs in plans.values() for ref in refs}:
-        if (index := first(branch.commits, path, _test_line(name))) is not None:
-            added[f"{path}::{name}"] = index
-    return _plan_first_problems(branch, plans, added, skip)
+        if (index := first(judged.commits, path, _test_line(name))) is not None:
+            added[f"{path}::{name}"] = branch.place(judged, index)
+    return _plan_first_problems(branch, plans, added)
 
 
 def _mocked(lines: list[str]) -> bool:
@@ -532,10 +533,15 @@ def mock_first(
     patterns: list[str],
     screens: set[str],
     landed: set[str],
+    unlanded: set[str] | None = None,
 ) -> str | None:
-    """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test."""
+    """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test. With `unlanded`, only the screen changes of those commits are judged."""
     touched = next(
-        (n for n, c in enumerate(branch.commits) if _screen_files(c, patterns)),
+        (
+            n
+            for n, c in enumerate(branch.commits)
+            if _screen_files(c, patterns, unlanded)
+        ),
         len(branch.commits),
     )
     mark, plan = len(branch.commits), ""
@@ -557,6 +563,7 @@ def mock_first(
                 (n, name)
                 for n, c in enumerate(branch.commits[: mark + 1])
                 if shown
+                and _screen_files(c, patterns, unlanded)
                 and (name := shown(c, formatted))
                 and not branch.before_update(n)
             ),
@@ -601,7 +608,11 @@ def mock_first(
     )
 
 
-def _screen_files(commit: Commit, patterns: list[str]) -> bool:
+def _screen_files(
+    commit: Commit, patterns: list[str], unlanded: set[str] | None
+) -> bool:
+    if unlanded is not None and commit.sha not in unlanded:
+        return False
     return any(fnmatchcase(name, item) for name in commit.files for item in patterns)
 
 
@@ -637,19 +648,16 @@ def _judged(
     dict[str, list[Regression]],
     dict[str, str],
 ]:
-    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and any changed Hotfix plan text."""
-    from plan_hotfix import is_hotfix_text
-
+    """Each changed plan with a Status, the `path::test` names of its rows, its Regression rows, and its text."""
     found: dict[str, list[tuple[str, str]]] = {}
     fixes: dict[str, list[Regression]] = {}
-    hotfixes: dict[str, str] = {}
+    texts: dict[str, str] = {}
     for path in plan_files(root):
         name = path.relative_to(root).as_posix()
         text = path.read_text() if name in changed else ""
         if plan_status(text) is None:
             continue
-        if is_hotfix_text(text):
-            hotfixes[name] = text
+        texts[name] = text
         try:
             sections = plan_sections(text, allow_placeholders=True)
         except (ValueError, KeyError):
@@ -658,7 +666,7 @@ def _judged(
         found[name] = acceptance_references(sections)
         if (rows := regressions(sections)) is not None:
             fixes[name] = rows
-    return found, fixes, hotfixes
+    return found, fixes, texts
 
 
 def _late_regression(
@@ -817,11 +825,14 @@ def _parents(
 
 def _landed(
     branch: Branch,
-    hotfixes: dict[str, str],
+    texts: dict[str, str],
 ) -> tuple[set[str], set[str] | None]:
-    from plan_hotfix import carried, unlanded_commits
+    """The plans that the branch brings unchanged from the default branch, and the commits that the default branch lacks; None when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
+    from plan_hotfix import carried, is_hotfix_text, unlanded_commits
 
-    if not hotfixes:
+    if not any(map(is_hotfix_text, texts.values())) and all(
+        c.files for c in branch.commits
+    ):
         return set(), None
     found_base = unlanded_commits(branch.root, branch.point, branch.head)
     if found_base is None:
@@ -831,8 +842,8 @@ def _landed(
         return set(), None
     found = {
         name
-        for name, text in hotfixes.items()
-        if carried(branch.root, branch.point, merged, name, text)
+        for name, text in texts.items()
+        if carried(branch.root, merged, name, text)
         and not any(c.sha in unlanded and name in c.files for c in branch.commits)
     }
     return found, unlanded
@@ -844,10 +855,11 @@ def _mock_issues(
     patterns: list[str],
     screens: set[str],
     landed: set[str],
+    unlanded: set[str] | None = None,
 ) -> list[str]:
     if not screens:
         return []
-    problem = mock_first(branch, mocks, patterns, screens, landed)
+    problem = mock_first(branch, mocks, patterns, screens, landed, unlanded)
     return [problem] if problem else []
 
 
@@ -865,7 +877,7 @@ def _order_problems(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
     fixes: dict[str, list[Regression]],
-    hotfixes: dict[str, str],
+    texts: dict[str, str],
     mocks: list[str],
     patterns: list[str],
     screens: set[str],
@@ -875,20 +887,17 @@ def _order_problems(
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or mock_issues):
         return []
-    landed, unlanded = _landed(branch, hotfixes)
+    landed, unlanded = _landed(branch, texts)
     if unlanded is None:
         return plan_issues + fix_issues + mock_issues
     extra = Branch(
         branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
     )
-    if landed and plan_issues:
-        landed_plans = {k: v for k, v in plans.items() if k in landed}
-        plan_issues = plan_first(branch, plans, skip=landed) + plan_first(
-            extra, landed_plans
-        )
+    if plan_issues:
+        plan_issues = plan_first(branch, plans, extra)
     fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
-    if landed and mock_issues:
-        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed)
+    if mock_issues:
+        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed, unlanded)
     return plan_issues + fix_issues + mock_issues
 
 
@@ -902,7 +911,7 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
         full_order_problem(root, point, head)
         return
     changed = changed_files(root, point) or set()
-    plans, fixes, hotfixes = _judged(root, changed)
+    plans, fixes, texts = _judged(root, changed)
     if not plans:
         return
     from capture_fresh import ui_patterns
@@ -930,10 +939,10 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
     paths = {p for p in mocks | tests | screens | features | fixed if plain_path(p)}
     branch = Branch(root, point, read_history(root, point, paths))
     problems = _order_problems(
-        branch, plans, fixes, hotfixes, sorted(mocks), patterns, screens
+        branch, plans, fixes, texts, sorted(mocks), patterns, screens
     )
     if features:
-        problems += unplanned_features(branch, sorted(mocks), features, patterns)
+        problems += unplanned_features(branch, sorted(mocks), features, patterns, texts)
     if problems:
         from plan_parent import PlanFaults
 
@@ -941,9 +950,13 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
 
 
 def unplanned_features(
-    branch: Branch, plans: list[str], features: set[str], patterns: list[str]
+    branch: Branch,
+    plans: list[str],
+    features: set[str],
+    patterns: list[str],
+    texts: dict[str, str],
 ) -> list[str]:
-    """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names."""
+    """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names; one that the default branch landed is not new."""
     from plan_features import routed_screens, rows_text, unplanned
 
     root = branch.root
@@ -966,7 +979,12 @@ def unplanned_features(
         for name in sorted(added)
         if name not in moved and not branch.before_update(added[name])
     ]
-    return unplanned(kept, text, root, routed)
+    problems = unplanned(kept, text, root, routed)
+    unlanded = _landed(branch, texts)[1] if problems else None
+    if unlanded is None:
+        return problems
+    own = [name for name in kept if branch.commits[added[name]].sha in unlanded]
+    return unplanned(own, text, root, routed)
 
 
 def _moved(root: Path, point: str, head: str = "HEAD") -> set[str]:

@@ -92,7 +92,15 @@ def fresh_review(reviewer: str) -> str:
     return f"review by a fresh {reviewer} session"
 
 
-def same_model_text(record: dict[str, str]) -> str:
+COUNTS_FOR = (
+    "This same-model result counts for this commit, and for a later commit when the only "
+    "files that differ between the two are plan files or plain Markdown docs (no rule, "
+    "design or requirements file). Any other difference, and a rebase onto a changed "
+    "base, needs a new review."
+)
+
+
+def same_model_text(record: dict[str, object] | dict[str, str]) -> str:
     """The label of a result by a session of the same agent as the working one, with the model that ran it."""
     model = record.get("model")
     return f"same model: {model}" if model else "same model"
@@ -133,16 +141,10 @@ def reviewed_by(record: dict[str, str]) -> str:
     return f"{fresh_review(reviewer).capitalize()} ({why}; {same_model_text(record)}){carried}"
 
 
-def announce(
-    reviewer: str,
-    revision: str,
-    result: tuple[str, str],
-    fresh: str,
-    via: str = "",
-    model: str = "",
-) -> None:
+def announce(revision: str, record: dict[str, object] | dict[str, str]) -> None:
     """Say who reviewed a revision, with what result and where the review is."""
-    outcome, output = result
+    reviewer, outcome = str(record["reviewer"]), record["outcome"]
+    fresh, via = record.get("fresh"), record.get("via")
     label = (
         fresh_review(reviewer).capitalize()
         if fresh
@@ -151,5 +153,11 @@ def announce(
     print(f"{label} at {revision}: {outcome}")
     if fresh:
         print(f"Fresh {reviewer} session reviewed, because: {fresh}")
-        print(f"Result label: {same_model_text({'model': model})}")
-    print(f"Reviewer output: {output}")
+        print(f"Result label: {same_model_text(record)}")
+        if record.get("once") and outcome == "clean":
+            from challenge_tree import review_tree
+
+            # No review of a join carries over a later commit.
+            if not review_tree(str(record.get("covers"))):
+                print(COUNTS_FOR)
+    print(f"Reviewer output: {record['output']}")

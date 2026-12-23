@@ -193,12 +193,13 @@ def test_a_same_model_result_on_a_small_change_still_carries_with_its_label(
     )
 
 
-def test_a_same_model_result_on_a_big_change_is_not_shown_again_for_the_same_head(
+def test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only(
     branch: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     big(branch)
     head = same_model_review(branch, tmp_path, monkeypatch)
-    assert challenge_host.finished(branch, head) == {}
+    assert challenge_host.finished(branch, head)["reviewer"] == "claude"
+    assert challenge_host.finished(branch, head, local=True) == {}
 
 
 def test_a_same_model_result_on_a_small_change_is_shown_again_for_the_same_head(

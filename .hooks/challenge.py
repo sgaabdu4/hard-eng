@@ -793,17 +793,15 @@ def save(
         "output": str(path.with_suffix(".txt")),
         **tree_field(root, revision),
     }
-    model = ""
     if fresh:
         record["fresh"] = fresh
         size = join_verdict(root, revision, covers) or size_verdict(root)
         if not size[0]:
             record["once"] = "yes"
         if not via:
-            model = role_config(
+            record["model"] = role_config(
                 reviewer, "reasoning", root, trusted_ref=trusted_base_ref(root)
             ).get("model", "")
-            record["model"] = model
             record["seen"] = "yes"
     if via:
         record["via"] = via
@@ -817,9 +815,7 @@ def save(
     path.with_suffix(".json").write_text(json.dumps(record))
     from challenge_label import announce
 
-    announce(
-        reviewer, revision, (outcome, str(path.with_suffix(".txt"))), fresh, via, model
-    )
+    announce(revision, record)
     if via:
         return 1 if outcome.startswith("not done") else 0
     return say_fix(root, revision, record, history)
