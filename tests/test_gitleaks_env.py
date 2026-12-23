@@ -576,22 +576,17 @@ def test_the_second_zone_run_selects_runner_test_names_outside_nested_packages(
     ]
 
 
-def test_the_second_zone_run_takes_only_the_shard_s_own_changed_files(
+def test_the_second_zone_run_of_a_shard_takes_the_changed_files_of_the_other_shard(
     runner: ModuleType, shard_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(
         KEPT, "references", {("freshness base",): (shard_project, "HEAD")}
     )
-    assert run_part(runner, "1") is False
-    assert (
-        sorted(line for line in log_lines(shard_project) if line.startswith("ran "))
-        == ["ran tests/test_a.py"] * 2
-    )
-    assert run_part(runner, "2") is False
-    assert (
-        sorted(line for line in log_lines(shard_project) if line.startswith("ran "))
-        == ["ran tests/check_c.py"] * 2 + ["ran tests/test_b.py"] * 2
-    )
+    every = ["ran tests/check_c.py", "ran tests/test_a.py", "ran tests/test_b.py"]
+    for part in ("1", "2"):
+        assert run_part(runner, part) is False
+        ran = [line for line in log_lines(shard_project) if line.startswith("ran ")]
+        assert sorted(ran) == every
 
 
 def test_the_entry_judge_scans_without_the_config_variables(
