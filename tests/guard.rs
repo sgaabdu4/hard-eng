@@ -57,7 +57,16 @@ fn codex(command: &str, cwd: &Path) -> Value {
 }
 
 fn answer(input: &Value, claude_root: Option<&Path>) -> Result<Option<String>, Box<dyn Error>> {
+    answer_with(input, claude_root, &[])
+}
+
+fn answer_with(
+    input: &Value,
+    claude_root: Option<&Path>,
+    env: &[(&str, &str)],
+) -> Result<Option<String>, Box<dyn Error>> {
     let mut program = command::program()?;
+    program.envs(env.iter().copied());
     program.arg("hook").env_remove("CLAUDE_PROJECT_DIR");
     if let Some(root) = claude_root {
         program.env("CLAUDE_PROJECT_DIR", root);
@@ -892,6 +901,34 @@ fn the_base_branch_of_the_project_is_guarded_too() -> Tested {
     assert!(refused("release", &root)?);
     assert!(!refused("develop", &root)?);
     assert!(refused("main", &root)?);
+    Ok(())
+}
+
+#[test]
+fn without_an_answer_of_git_only_the_two_usual_base_branches_are_guarded() -> Tested {
+    let root = project("guard-no-git")?;
+    support::write(
+        &root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"develop\"}",
+    )?;
+    let rows = [
+        ("git push --force origin develop", true, false),
+        ("git push origin --delete develop", true, false),
+        ("git push --force origin main", true, true),
+        ("git push --force-with-lease origin feature", false, false),
+        ("git push origin develop", false, false),
+    ];
+    for (command, answered, silent) in rows {
+        for (env, refused) in [
+            (&[][..], answered),
+            (&[("GIT_CONFIG_COUNT", "0")], silent),
+            (&[("PATH", "/nowhere")], silent),
+        ] {
+            let found = answer_with(&claude(command, &root), Some(&root), env)?;
+            assert_eq!(found.is_some(), refused, "{command} {env:?}: {found:?}");
+        }
+    }
     Ok(())
 }
 

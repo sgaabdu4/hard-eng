@@ -316,7 +316,7 @@ Both clients use the same fields and accept the same answers:
 
 Codex skips a new or changed project hook until the person trusts it in `/hooks`. Install says so when it writes the Codex file.
 
-**Project.** The search starts at `CLAUDE_PROJECT_DIR` when it is set, else at `cwd`. When `cwd` is another worktree of the same repository, it starts at `cwd`, because Claude Code keeps the variable at the first folder. It goes up to the top of the Git repository, to the nearest folder whose `AGENTS.md` starts with the install marker.
+**Project.** The search starts at `CLAUDE_PROJECT_DIR` when it is set, else at `cwd`. When `cwd` is in another worktree of the same repository, it starts at the same folder of that worktree, and then at `cwd`, because Claude Code keeps the variable at the first checkout. It goes up to the top of the Git repository, to the nearest folder whose `AGENTS.md` starts with the install marker.
 
 **Base branch.** The optional field `base_branch` in `hard-eng.json` names it, for example `{"schema_version": 1, "base_branch": "main"}`. Without the field it is the branch that `refs/remotes/origin/HEAD` names. The base commit is the merge base of `HEAD` and `origin/<base branch>`. When it is not known, the turn end blocks with the command that sets it. A file with only `base_branch` is no deploy map: `units` and `impact` still ask for one.
 
