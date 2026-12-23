@@ -11,8 +11,14 @@ from typing import IO
 
 from bun_reach import pinned_test_command, starts_bun_tests
 from gate_config import Gate, Group
-from process_group import run_in_group
-from project_files import GIT_LISTING, SANDBOX_UV_TOOLS
+from process_group import base_follows, run_in_group
+from project_files import (
+    GIT_LISTING,
+    PIN_TABLE,
+    SANDBOX_UV_TOOLS,
+    git_file,
+    runs_as_ci,
+)
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 PUSHABLE = "--log-opts=--remotes --tags HEAD"
@@ -359,6 +365,42 @@ def new_commits_command(command: list[str], base: str | None) -> list[str]:
     return [
         scope if argument == "--log-opts=--all" else argument for argument in command
     ]
+
+
+def branch_point(root: Path) -> str | None:
+    """The commit where HEAD left a remote-tracking shipping base, once Hard Eng is on it; older commits were scanned on entry. A local base branch proves nothing about the remote. An update that refuses nothing starts no Git call for this: it asks for the point and for this file anyway."""
+    from plans import point_and_reference, release_references
+
+    point, found = point_and_reference(root)
+    if point is None or git_file(root, point, PIN_TABLE) is None:
+        return None
+    if found.startswith("origin/") or any(
+        base_follows(root, point, f"refs/remotes/{name}")
+        for name in release_references(root)
+        if name.startswith("origin/")
+    ):
+        return point
+    return None
+
+
+def own_history(root: Path, groups: list[Group]) -> list[Group]:
+    """For a caller that has no base: its shared history scan reads only the commits since the branch point, so a secret on another task's branch or tag does not fail it (#1455). A push and a CI run keep the wide scan, and so does a clone where no point is found."""
+    wide = [
+        gate
+        for group in groups
+        if group["path"] == "."
+        for gate in group["checks"]
+        if gate.get("role") == "secrets-history" and PUSHABLE in gate["command"]
+    ]
+    if not wide or runs_as_ci() or os.environ.get("HARD_ENG_PUSH_REF"):
+        return groups
+    if point := branch_point(root):
+        for gate in wide:
+            gate["command"] = [
+                f"--log-opts={point}..HEAD" if word == PUSHABLE else word
+                for word in gate["command"]
+            ]
+    return groups
 
 
 def history_range(role: object, command: list[str], repository: Path) -> list[str]:

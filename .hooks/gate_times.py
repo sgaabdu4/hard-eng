@@ -97,12 +97,26 @@ def name_scope(groups: list[Group]) -> None:
 
 
 def owed(root: Path, base: str | None, groups: list[Group]) -> list[Group]:
-    """The groups with the gates that this check owes: after `passed` only those that the first check of the Stop did not select."""
+    """The groups with the gates that this check owes: after `passed` only those that the first check of the Stop did not select. With no base, its history scan starts at the branch point."""
+    if base is None:
+        from gitleaks_scan import own_history
+
+        groups = own_history(root, groups)
     if STOP_LOOK != ["passed"]:
         return groups
     from taken_plans import owed_gates
 
     return owed_gates(root, base, groups)
+
+
+def adopt_groups(root: Path, judged: str | None) -> list[Group]:
+    """Every gate group for `adopt`; with no update base to judge, the history scan starts at the branch point."""
+    groups = gate_config.load_groups(root, judged, all_groups=True)
+    if judged:
+        return groups
+    from gitleaks_scan import own_history
+
+    return own_history(root, groups)
 
 
 def note_run(groups: list[Group], failed: bool | None) -> bool | None:
