@@ -10,7 +10,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is a rule of the full 
 ## Sources + coverage
 
 Sources: issue #1799 — read in full; the request of this session — read in full
-Reviewer: N/A — two short sources, both read by the builder; the rows below hold each item of the acceptance list.
+Reviewer: One second reader read only the two sources and this plan. It found no row for the kinds of file, for the read-only rule and for the message text; rows that promised less than their source for the debt, for "not known" and for `testIgnore` and projects; and a "Later" row for the three real projects that no source decides. Each is repaired. It also named the work order of the request (failing tests first, rebase, title of the pull request); that is not a behavior and stands in Execution and Verification.
 Deliverables: None
 
 - Judge by test file, from CI commands and gates to the files that they select: In scope — A file that a folder, a pattern, a script that calls a script, a CI matrix, a shell script or a GitLab job reaches passes
@@ -18,12 +18,16 @@ Deliverables: None
 - A spec outside `testMatch`: In scope — A spec that the config leaves out is refused
 - A script that no workflow names: In scope — A test file whose script no workflow names is refused
 - A shell-expanded folder: In scope — A shell-expanded folder selects only its own files
-- Not known: In scope — A command with a variable or a shell expression refuses nothing and is named in one line
-- Old list as debt: In scope — An old list is recorded as debt, and a new file beside it is refused at once
+- Not known: In scope — A command with a variable or a shell expression is not known for the files that it may reach, refuses none of them and is named in one line
+- Old list as debt: In scope — An old list is recorded as debt that may only shrink, and a new file beside it is refused at once
 - A person or a live service: In scope — A test file that a manual or scheduled workflow runs passes
 - A plan line is no proof: In scope — A plan that cites a test file that nothing runs is refused
 - Time limit: In scope — A project with 2,000 test files takes less than two seconds
-- Three real projects: Later — user, the request of this session: the main session reads and merges this change, and this session can reach only this repository
+- Three real projects, each hit judged: In scope — The rule runs on real projects, and every hit is judged
+- Four kinds of test file: In scope — A test file is known by its name and by a test inside it, for JavaScript, TypeScript, Python and Dart
+- `testDir`, `testMatch`, `testIgnore` and projects: In scope — Each runner selects the files that the real tool selects
+- The message names the suite, or says to delete the file: In scope — A spec of a second Playwright config that nothing starts is refused with its suite
+- Reads text only and starts nothing: In scope — The rule reads text only and starts nothing
 
 ## Repository context
 
@@ -53,13 +57,16 @@ Authority: Autonomous — "Build the rule of issue #1799 in this repository" and
 - [x] Logic: A shell-expanded folder selects only its own files → `tests/test_unrun_tests.py::test_a_shell_expanded_folder_selects_only_its_files`
 - [x] Logic: A file that a folder, a pattern, a script that calls a script, a CI matrix, a shell script or a GitLab job reaches passes → `tests/test_unrun_tests.py::test_a_reached_file_passes`
 - [x] Logic: A test file that a manual or scheduled workflow runs passes → `tests/test_unrun_tests.py::test_a_manual_or_scheduled_workflow_is_a_runner`
-- [x] Logic: A command with a variable or a shell expression refuses nothing and is named in one line → `tests/test_unrun_tests.py::test_an_unclear_command_is_named_and_refuses_nothing`
+- [x] Logic: A command with a variable or a shell expression is not known for the files that it may reach, refuses none of them and is named in one line → `tests/test_unrun_tests.py::test_an_unclear_command_is_named_and_refuses_nothing`
 - [x] Logic: Each runner selects the files that the real tool selects → `tests/test_unrun_tests.py::test_each_runner_selects_its_own_files`
-- [x] Logic: An old list is recorded as debt, and a new file beside it is refused at once → `tests/test_unrun_tests.py::test_an_old_list_is_debt_and_a_new_file_is_refused`
+- [x] Logic: An old list is recorded as debt that may only shrink, and a new file beside it is refused at once → `tests/test_unrun_tests.py::test_an_old_list_is_debt_and_a_new_file_is_refused`
 - [x] Logic: A plan that cites a test file that nothing runs is refused → `tests/test_unrun_tests.py::test_a_plan_that_cites_an_unrun_test_is_refused`
 - [x] Logic: A project with 2,000 test files takes less than two seconds → `tests/performance/test_unrun_tests_speed.py::test_two_thousand_test_files_take_under_two_seconds`
 - [x] Logic: A real form of a CI file, a package tool or a task file gives no false alarm → `tests/test_unrun_ways.py::test_a_real_way_to_a_test_gives_no_false_alarm`
 - [x] Logic: An ordinary build or setup command does not hide a file that nothing runs → `tests/test_unrun_ways.py::test_an_ordinary_command_hides_no_unrun_file`
+- [x] Logic: A test file is known by its name and by a test inside it, for JavaScript, TypeScript, Python and Dart → `tests/test_unrun_ways.py::test_names_of_other_runners_are_test_files_too`
+- [x] Stated: The rule runs on real projects, and every hit is judged → N/A — a run by hand on 40 public packages; the numbers stand in Verification
+- [x] Stated: The rule reads text only and starts nothing → N/A — the new modules import no process and no network module; the diff shows it
 - [x] Logic: The rule HE-TEST-RUNS has one definition and one proof → `tests/test_rule_proofs.py::test_each_checked_rule_check_fails_its_fixture`
 
 ## Baseline + execution
