@@ -186,3 +186,36 @@ def test_a_run_with_another_judge_model_is_not_reused(
         tmp_path, _key("codex", now), ["review-only"], options, "at its usage limit"
     )
     assert bool(found) is (earlier == now)
+
+
+@pytest.mark.parametrize(("model", "kept"), [("claude-named-2", True), ("opus", False)])
+def test_controls_are_kept_only_for_a_name_with_a_version(
+    tmp_path: Path, model: str, kept: bool
+) -> None:
+    """An alias can move to a new model with the same name, so its controls are asked on each run."""
+
+    def never_run(*_: object) -> Agent:
+        raise AssertionError("only the calibration is read")
+
+    def no_quota(_root: Path, _who: str) -> str | None:
+        return None
+
+    def graded(
+        _client: Client, _options: Namespace, _evidence: Path, _prompt: str, _name: str
+    ) -> dict[str, object] | None:
+        return None
+
+    options = Namespace(
+        client="codex", judge=True, judge_model=model, effort="high", timeout=60
+    )
+    _, calibrated = agent_compare.cross_client_grader(
+        options,
+        {"claude": Client("claude-default-1", _ready, never_run, "none")},
+        tmp_path,
+        no_quota,
+        tmp_path,
+        graded,
+        agent_checks.calibration,
+        Ungraded,
+    )
+    assert (calibrated is not None) is kept
