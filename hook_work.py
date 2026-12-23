@@ -22,6 +22,8 @@ from typing import NamedTuple
 from hook_work_case import (
     SKILLS,
     SOURCE_MARKER,
+    OpenCounts,
+    OpenPath,
     build_clone,
     case_branch,
     copy_tree,
@@ -29,6 +31,10 @@ from hook_work_case import (
     extract_tree,
     git,
     grouped_open_name,
+    open_groups,
+    open_lines,
+    open_name,
+    open_roots,
     resolve,
     share_tool_store,
     standard_case,
@@ -252,10 +258,6 @@ def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...], bool]:
     )
 
 
-OpenPath = tuple[str, str]
-OpenCounts = Counter[OpenPath]
-
-
 class Once(NamedTuple):
     code: int
     outcome: str
@@ -362,13 +364,6 @@ def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
                 f"a process that the hook started did not end in {seconds:.0f} s"
             )
         time.sleep(0.02)
-
-
-def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
-    for scope, root in roots:
-        if path == root or path.startswith(root + "/"):
-            return scope, path[len(root) :]
-    return "", path
 
 
 def read_counts(
@@ -713,56 +708,6 @@ def measure(
         bests.append(best)
     band = control_band(control_readings, samples)
     return Measured(counted, Timings(bests, band), last_lines, opened)
-
-
-MAX_OPEN_LINES = 20
-
-
-def open_roots(source: Path) -> tuple[OpenPath, ...]:
-    home = Path.home()
-    temporary = {Path("/tmp"), Path(tempfile.gettempdir())}
-    if folder := os.environ.get("TMPDIR"):
-        temporary.add(Path(folder).absolute())
-    roots = [("~", str(home)), ("~", str(home.resolve()))]
-    for path in temporary:
-        roots.extend((("temp ", str(path)), ("temp ", str(path.resolve()))))
-    roots.sort(key=lambda item: len(item[1]), reverse=True)
-    return (("source ", str(source)), ("tool ", str(SOURCE)), *roots)
-
-
-def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
-    roots = open_roots(source)
-    grouped: OpenCounts = Counter()
-    for (scope, name), count in counts.items():
-        if not scope:
-            scope, name = open_name(name, roots)
-        grouped[scope, grouped_open_name(scope, name)] += count
-    return grouped
-
-
-def display_open(path: OpenPath) -> str:
-    scope, name = path
-    if scope == "unnamed":
-        return "opens without a path"
-    return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
-
-
-def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
-    return ", ".join(
-        f"{side} {sum(counts[path] for path in paths)}"
-        for side, counts in grouped.items()
-    )
-
-
-def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
-    paths = sorted(diffs, key=lambda path: (-diffs[path], path))
-    lines = [
-        f"    {display_open(path)}: {open_columns(grouped, [path])}"
-        for path in paths[:MAX_OPEN_LINES]
-    ]
-    if rest := paths[MAX_OPEN_LINES:]:
-        lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
-    return lines
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:

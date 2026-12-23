@@ -16,9 +16,7 @@ import sys
 import threading
 import time
 import tokenize
-from collections.abc import Generator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -33,6 +31,8 @@ class Unit(Protocol):
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
+from hook_work_case import time_limit
+
 UPSTREAM = "sgaabdu4/hard-eng"
 DICTIONARY = Path("/usr/share/dict/words")
 WORDS = frozenset(
@@ -751,21 +751,6 @@ def unproven(revision: str) -> list[str]:
 def ci_failures(revision: str) -> list[str]:
     """New projects without a passing public CI job for this revision or its merged PR head."""
     return unproven(proven_revision(revision))
-
-
-def lookups_too_long(_signal: int, _frame: object) -> None:
-    raise TimeoutError("the lookups passed their time limit")
-
-
-@contextmanager
-def time_limit(seconds: float) -> Generator[None]:
-    """One total time limit for the lookups inside, below the limit of their CI job."""
-    signal.signal(signal.SIGALRM, lookups_too_long)
-    signal.setitimer(signal.ITIMER_REAL, seconds)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def push_outputs(names: list[str], revision: str) -> str:
