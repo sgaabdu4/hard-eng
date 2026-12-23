@@ -261,6 +261,7 @@ def next_build_cache(worktree: Path) -> bool:
 
 
 DART_PLUGIN_DAYS = 7
+SHARED_CACHE_DAYS = 30
 CACHE_PRUNE_STAMP = "cache-pruned"
 
 
@@ -279,6 +280,11 @@ def _prune_uv_dir(cache_dir: Path, explicit: bool) -> bool:
     if done.returncode == 0:
         note(f"pruned uv cache {cache_dir}")
     return done.returncode == 0
+
+
+def _own(path: Path, root: Path) -> bool:
+    """Whether the path, with each link followed, is inside the shared tool folder."""
+    return path.resolve().is_relative_to(root.resolve())
 
 
 def _prune_user_uv(user_home: Path, shared_cache: Path) -> bool:
@@ -337,6 +343,54 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
         note(f"removed stale dart plugin cache {entry}")
 
 
+def _while_no_check_runs(storage: Path, prune: Callable[[], None]) -> bool:
+    """Each check, of an older revision too, holds the store's use lock, so an exclusive lock shows that none runs."""
+    storage.mkdir(parents=True, exist_ok=True)
+    with (storage / "use.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            note(f"kept {storage}: a check is using it")
+            return False
+        prune()
+    return True
+
+
+def _prune_bun_cache(cache: Path, cutoff: float) -> None:
+    """Bun keeps one folder for each release, below its scope folder for a scoped name, so a folder goes whole. Installed files are hard links or copies. `links` is Bun's own store and stays."""
+    scopes = [p for p in cache.glob("@*") if p.is_dir() and not p.is_symlink()]
+    for folder in (cache, *scopes):
+        for entry in folder.iterdir():
+            if entry in scopes or entry.name == "links" or entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry_stale(entry, cutoff):
+                    shutil.rmtree(entry, ignore_errors=True)
+            elif entry.stat().st_mtime < cutoff:
+                entry.unlink()
+
+
+def _prune_mise_cache(cache: Path, cutoff: float) -> None:
+    """Each mise cache file stands alone, so old files go one by one, and then the folders that they leave empty."""
+    for folder, _, files in os.walk(cache, topdown=False):
+        for name in files:
+            path = Path(folder, name)
+            if path.lstat().st_mtime < cutoff:
+                path.unlink()
+        if folder != str(cache):
+            with suppress(OSError):
+                os.rmdir(folder)
+
+
+def _prune_aged(
+    root: Path, storage: Path, cache: Path, prune: Callable[[Path, float], None]
+) -> bool:
+    if not cache.is_dir() or cache.is_symlink() or not _own(cache, root):
+        return False
+    cutoff = time.time() - SHARED_CACHE_DAYS * 86400
+    return _while_no_check_runs(storage, lambda: prune(cache, cutoff))
+
+
 def _prune_browser_namespaces(keep_checkouts: Iterable[Path]) -> None:
     from browser_engine import remove_stale_namespaces
 
@@ -351,12 +405,12 @@ def prune_shared_caches(
     keep_checkouts: Iterable[Path] | None = None,
     sweep_namespaces: bool = True,
 ) -> None:
-    """Each at most once a day: prune unlocked uv caches, then stale Dart analyzer plugin caches and stale browser namespaces."""
-    from tool_setup import shared_tool_folder
+    """Each at most once a day: prune unlocked uv caches, old entries of the shared Bun and mise caches, stale Dart analyzer plugin caches and stale browser namespaces."""
+    from tool_setup import shared_tool_folder, tool_storage
 
     root = shared_tool_folder() if shared is None else shared
     user_home = Path.home() if home is None else home
-    uv_cache = root / "uv-cache"
+    uv_cache, storage = root / "uv-cache", tool_storage(root)
 
     def sweep() -> bool:
         with suppress(*ITEM_ERRORS):
@@ -371,6 +425,14 @@ def prune_shared_caches(
     once_a_day(root / "uv-cache-pruned", lambda: _prune_uv_dir(uv_cache, True))
     once_a_day(
         root / "user-uv-cache-pruned", lambda: _prune_user_uv(user_home, uv_cache)
+    )
+    once_a_day(
+        root / "bun-cache-pruned",
+        lambda: _prune_aged(root, storage, root / "bun/cache", _prune_bun_cache),
+    )
+    once_a_day(
+        root / "mise-cache-pruned",
+        lambda: _prune_aged(root, storage, storage / "mise/cache", _prune_mise_cache),
     )
     once_a_day(root / CACHE_PRUNE_STAMP, sweep)
 
