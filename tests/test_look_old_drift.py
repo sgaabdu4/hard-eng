@@ -6,6 +6,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 import local_ui_proof
 import look
@@ -260,6 +261,38 @@ BASES: dict[str, Pages] = {
 }
 
 
+SETTLE = (
+    "a base capture of one of these pages is missing, and look knows no exact step to take it; "
+    "with clean base captures of both pages, a difference that both had there fails nothing"
+)
+SETTLED: dict[str, tuple[Pages, Pages, bool]] = {
+    **{name: (base, OLD, True) for name, base in BASES.items()},
+    "both base captures": (OLD, OLD | {"a": [button(30)]}, False),
+}
+
+
+@pytest.mark.parametrize(("base", "head", "said"), SETTLED.values(), ids=SETTLED)
+def test_look_says_what_would_settle_a_drift_with_no_base_capture(
+    tmp_path: Path,
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    base: Pages,
+    head: Pages,
+    said: bool,
+) -> None:
+    root, images = redrawn(tmp_path, monkeypatch, base, head)
+    point = git(root, "rev-parse", "origin/main").strip()
+    commit = git(root, "rev-parse", "HEAD").strip()
+    record = run_look(root, "codex", images)
+    shown = capsys.readouterr().out.splitlines()
+    rules = [str(rule) for rule in cast(list[object], record["rules"])]
+    assert drift_in("\n".join(shown))
+    assert (f"Hard Eng: look: {SETTLE}" in shown) is said
+    assert any(SETTLE in rule for rule in rules) is said
+    assert not look_skipped.drift_moved(root, commit, rules, set(), point)
+
+
 @pytest.mark.parametrize("base", BASES.values(), ids=BASES)
 def test_a_pair_with_a_missing_base_capture_prints_only_the_known_text(
     tmp_path: Path,
@@ -290,7 +323,7 @@ def test_a_pair_with_a_missing_base_capture_prints_only_the_known_text(
     assert run_look(root, "codex", images)["outcome"] == "findings"
     hashes = [hashlib.sha256(image.read_bytes()).hexdigest() for image in images]
     assert capsys.readouterr().out.splitlines() == [
-        *(f"Hard Eng: look: {line}" for line in drift),
+        *(f"Hard Eng: look: {line}" for line in [*drift, SETTLE]),
         "Hard Eng: look: sent 0 of 6 pictures to the reviewer; held back 0; 6 not sent because of measured findings",
         *(
             f"Hard Eng: look: {image.name} has measure findings, so the reviewer did not get it; "

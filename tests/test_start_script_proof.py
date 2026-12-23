@@ -111,7 +111,7 @@ def test_the_old_finder_accepts_equal_start_scripts(
     ) is old
 
 
-MEASURE_BASE = "set a fresh session to 1280 x 900, open /account, then run `python3 .hooks/hard-eng.py browser measure --session <name> --name after-base`"
+MEASURE_BASE = "run `python3 .hooks/hard-eng.py browser --session <fresh-name> set viewport 1280 900`, then `python3 .hooks/hard-eng.py browser --session <fresh-name> open '<url>/account'`, then `python3 .hooks/hard-eng.py browser measure --session <fresh-name> --name after-base`"
 STATES_BASE = "--session <fresh-name>` using a states file entry named after-base with the same starting route and steps, with `--state <file>`"
 SAME_SCRIPTS = "the same start scripts as the head capture"
 STATES_HEAD: dict[str, object] = {
@@ -145,7 +145,7 @@ PLAIN_HEAD: dict[str, object] = {
         (
             {"manual_start": "/account", "navigation_steps": ["init-script"]},
             True,
-            "--init-script <file>",
+            "--init-script '<file>'",
         ),
         ({"manual_start": "/account"}, False, MEASURE_BASE),
         (STATES_HEAD, True, "AGENT_BROWSER_INIT_SCRIPTS"),
