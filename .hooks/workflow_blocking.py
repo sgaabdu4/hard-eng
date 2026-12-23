@@ -589,6 +589,33 @@ def github_joins(jobs: dict[object, object]) -> dict[object, list[Choice]]:
     }
 
 
+def join_facts(job: dict[object, object]) -> tuple[list[set[str]], object, list[str]]:
+    """What each script line of the job checks, its `needs`, and each place that also runs it after a failed job."""
+    from gitlab_ci import (
+        _disjoint_from_mr,
+        _flatten_rules,
+        _flatten_script,
+        _script_check_scopes,
+    )
+
+    rules = job.get("rules")
+    late = any(
+        isinstance(rule, dict)
+        and rule.get("when") == "always"
+        and not _disjoint_from_mr(str(rule.get("if") or ""))
+        for rule in _flatten_rules(rules if isinstance(rules, list) else [])
+    )
+    scopes = [
+        _script_check_scopes([line])[0] for line in _flatten_script(job.get("script"))
+    ]
+    places = [""] if job.get("when") == "always" else []
+    return (
+        scopes,
+        job.get("needs"),
+        places + (["each merge request rule of "] if late else []),
+    )
+
+
 def _pipeline_choice(
     job: str,
     rest: str,
