@@ -1,4 +1,3 @@
-use hard_eng::screen::{Cause, Fault};
 use hard_eng::screen_page::Unread;
 use hard_eng::screen_run::{App, BadWord, NotMeasured, Plan, Stopped, Why, new_line, run};
 use hard_eng::work::TempFolder;
@@ -30,7 +29,7 @@ struct Tool {
 const STAND_IN: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = --executable-path ] && shift 2
-session=$2; shift 3
+session=$2; shift 5
 echo "$session $*" >> "$here/calls"
 ok='{"success":true,"data":{}}'
 case "$1 $2" in
@@ -55,6 +54,10 @@ impl Tool {
     }
 
     fn page(&self, name: &str, status: u16, overflow: &[(&str, u32)]) -> Fine {
+        self.printed_page(name, status, overflow, "e")
+    }
+
+    fn printed_page(&self, name: &str, status: u16, overflow: &[(&str, u32)], print: &str) -> Fine {
         let overflow: Vec<_> = overflow
             .iter()
             .map(|(element, pixels)| {
@@ -64,7 +67,7 @@ impl Tool {
         let path = name.split_once('-').map_or("", |(_, path)| path);
         let page = serde_json::json!({
             "status": status, "path": format!("/{path}"), "width": 390, "isBlank": false,
-            "measured": {"footer": ["a-1", "a-2"]}, "places": [], "overflow": overflow,
+            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow,
         });
         for (call, data) in [
             (
@@ -177,21 +180,28 @@ fn a_new_fault_of_the_head_blocks_and_an_old_one_does_not() -> Fine {
 }
 
 #[test]
-fn a_shared_part_is_not_called_old_without_a_proof() -> Fine {
+fn a_new_page_pays_for_a_shared_part_only_when_the_change_can_have_made_the_fault() -> Fine {
     let tool = Tool::new()?;
     tool.page("4100-a", 200, &[("a-1", 7)])?;
-    tool.page("4200-a", 200, &[("a-1", 7)])?;
     tool.page("4100-new", 404, &[])?;
     tool.page("4200-new", 200, &[("a-1", 7)])?;
-    let judged = run(&plan(&["/a", "/new"])?, &tool.path()).map_err(|why| format!("{why:?}"))?;
-    let found: Vec<_> = judged
-        .new_findings()
-        .iter()
-        .map(|new| (new.seen.route.as_str(), &new.seen.finding.fault, new.cause))
-        .collect();
-    let element = "a-1".into();
-    let fault = Fault::Overflow { element, pixels: 7 };
-    assert_eq!(found, vec![("/new", &fault, Cause::EditedPart)]);
+    let causes = |routes: &[&'static str]| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let judged = run(&plan(routes)?, &tool.path()).map_err(|why| format!("{why:?}"))?;
+        Ok(judged.new_findings().iter().map(new_line).collect())
+    };
+    tool.page("4200-a", 200, &[("a-1", 7)])?;
+    assert_eq!(causes(&["/a", "/new"])?, Vec::<String>::new());
+    tool.printed_page("4200-a", 200, &[("a-1", 7)], "f")?;
+    assert_eq!(
+        causes(&["/a", "/new"])?,
+        vec![
+            "/new at 390 px, footer: a-1 is 7 px too wide; other pages have it at the base, but this part is not the same in both apps, so the change can have made it"
+        ]
+    );
+    assert_eq!(
+        causes(&["/new"])?,
+        vec!["/new at 390 px, footer: a-1 is 7 px too wide; no base page shows this element"]
+    );
     Ok(())
 }
 
