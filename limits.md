@@ -193,17 +193,19 @@
 - The report gives the type of an error, not its origin. Project code or a `beforeEach` hook that throws an error with the name `AssertionError` counts as a failed check of the test.
 - An error of another type on the old code is no proof, also when it is the fault itself. Write such a test with an `expect` around the call.
 - Both runs are without install scripts, without the files that Git ignores and without the content of a submodule. A test that needs one of them fails on the head too, so its row is not proved.
-- Only the text of the test call is compared between the old commit and the head. A helper, a hook or a constant outside the call can change in between, and the review must read it.
+- Only the text of the test call is compared between the old commit and the head. A helper, a hook, a constant outside the call, a snapshot or another file that the test reads can change in between, and the review must read it. So a test that failed only because its stored snapshot was wrong can be told as proved.
 - The install of a commit reads the package cache of the person, and the network for a package that the cache does not hold.
 - A `test`, `journey` or `pin` row is proved to name a test that is there, not that the test passes. `verify` runs it. A `pin` row does not check that the base holds a test of that name, only the file.
 - The base row is read from the same path. When a criteria file moves, its old regression rows are no longer settled and are told as tests that the base already holds.
 - A test file that does not parse, or is not UTF-8 text, counts as a file with no test.
 - A test with a new title is a new test, also when only the title changed. Rename it in a commit of its own after the row has landed, or before the test must fail.
 - A fault that the branch itself made and repaired is seen only when each file of `fixes` ends as the base has it. Another edit in such a file hides it.
-- A landed row is no longer settled when the folder of a file of its `fixes` became a file or a link.
+- A landed row is no longer settled when the folder of a file of its `fixes` became a file or a link, or when such a file became a folder.
+- A landed row that names a file without its test at the base is told as a test that the base already holds, also when the branch corrects the name.
+- An interrupt can leave a checkout in the temporary folder that `git worktree list` still shows. Remove it with `git worktree remove --force <folder>`.
 - `--base` is taken as given. With HEAD as the base, every row that is already in the file is settled and nothing runs.
 - A test that never gives control back, such as an endless loop, has no time limit.
 - `expect.unreachable` gives an error of its own type, so it is no proof on the old code.
 - A project with no workspace package gets no run, because the settings of its tests are not known.
-- The history from the base to HEAD must be one line of commits that each have one parent.
+- The history from the base to HEAD must be one line of commits that each have one parent, for each row that is not at both ends with its test.
 - `plan` writes no record, so no later command reads its answer yet.

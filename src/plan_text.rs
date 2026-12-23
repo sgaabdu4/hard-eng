@@ -143,10 +143,10 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
             "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code.".into()
         }
         Fault::NoFixAfterStart => {
-            "no commit after the one that adds the test changes a file of proof.fixes, so the test never ran on the old code. Next step: commit the test first and the fix after it.".into()
+            "no commit after the one that adds the test changes a file of proof.fixes, so the test never ran on the old code. Next step: commit the test first and the fix after it. A commit in between without the test, or with a test file that does not parse, starts the count again: join it with the commit that puts the test back.".into()
         }
         Fault::NotOneParent(commits) => format!(
-            "the history since the base is not one line: {}. Next step: rebase the branch onto the base, so that each commit has one parent.",
+            "the history since the base is not one line: {}. Next step: fetch the whole history (git fetch --unshallow) when this clone does not hold it. Else rebase the branch onto the base, so that each commit has one parent.",
             commits.join(", ")
         ),
         Fault::OtherParent(commits) => format!(
