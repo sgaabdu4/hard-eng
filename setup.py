@@ -814,10 +814,9 @@ def plan_install(
     configure_workflows(root, config)
     configure_shellcheck(root, config, tuple(retired), changes, files)
     configure_deployment(root, config, files)
-    if "hard-eng.gates.json" in changes or config != json.loads(
-        (root / "hard-eng.gates.json").read_text()
-    ):
-        changes["hard-eng.gates.json"] = json_file(root, config)
+    from gates_layout import plan_gates
+
+    plan_gates(root, config, changes)
     from update_gates import BYTE_PLAN, plan_formatter_update
 
     plan_formatter_update(
