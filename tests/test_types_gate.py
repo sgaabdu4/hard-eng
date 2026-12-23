@@ -92,27 +92,23 @@ def found_by(command: list[str], root: Path) -> list[str]:
     return sorted(found)
 
 
-@pytest.fixture
-def this_python(monkeypatch: pytest.MonkeyPatch) -> None:
+def gate_command(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(
         project_setup, "python_interpreter", Mock(return_value=sys.executable)
     )
-
-
-def gate_command(runner: ModuleType) -> list[str]:
     group = template_group()
     command: list[str] = runner.prepare_command(group, group["checks"][0], 300, [group])
     return command
 
 
 def test_the_types_gate_of_a_new_project_reads_its_dot_folders(
-    runner: ModuleType, tmp_path: Path, this_python: None
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Regression #1804: a type fault in `.github/scripts` passed the full check of an installed project; a run by hand finds the same files as the gate."""
     root = made_up_project(tmp_path, "")
     (root / "pyproject.toml").write_text(set_up(root))
     wanted = [".claude/tools/own.py", OWN]
-    command = gate_command(runner)
+    command = gate_command(runner, monkeypatch)
     assert found_by(command, root) == wanted
     (root / ".env-3/lib/tool.py").unlink()
     by_hand = ["uvx", f"pyrefly@{TOOL_VERSIONS['pyrefly']}", "check"]
@@ -120,14 +116,14 @@ def test_the_types_gate_of_a_new_project_reads_its_dot_folders(
 
 
 def test_an_old_project_keeps_its_types_gate(
-    runner: ModuleType, tmp_path: Path, this_python: None
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1804: an update adds no finding to a project that has no dot folder setting."""
     root = made_up_project(tmp_path, STRICT)
     text = set_up(root)
     assert text.startswith(PROJECT + STRICT)
     assert "excludes" not in text
-    command = gate_command(runner)
+    command = gate_command(runner, monkeypatch)
     assert [word for word in command if word.endswith(".py")] == [
         str(root / "src/app.py")
     ]

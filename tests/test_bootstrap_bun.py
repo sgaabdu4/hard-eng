@@ -177,12 +177,9 @@ def test_a_tests_gate_that_does_not_start_bun_keeps_its_path(
     assert gate_output("performance", ["bun", "test"], tmp_path) == "1.0.0"
 
 
-def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
-    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del store
+def tool_batches(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The tools of each batch that a check asks for, with none installed."""
     batches: list[list[str]] = []
-    before = os.environ["PATH"]
 
     def batch(selected: list[str], timeout: float) -> None:
         del timeout
@@ -190,6 +187,15 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
 
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    return batches
+
+
+def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
+    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del store
+    batches = tool_batches(monkeypatch)
+    before = os.environ["PATH"]
     lint = {"name": "format-lint", "command": ["biome", "ci", "."]}
 
     def group(language: str, tests: list[str]) -> Group:
@@ -428,14 +434,7 @@ def test_a_command_that_only_names_bun_is_not_a_bun_tests_gate(
 def test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
 ) -> None:
-    batches: list[list[str]] = []
-
-    def batch(selected: list[str], timeout: float) -> None:
-        del timeout
-        batches.append(selected)
-
-    monkeypatch.setattr(tool_setup, "provision_batch", batch)
-    monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    batches = tool_batches(monkeypatch)
     gate: Gate = {"name": "tests", "role": "tests", "command": command}
     group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
     tool_setup.provision_tools(tmp_path, [group], 30)
