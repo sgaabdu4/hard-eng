@@ -1,3 +1,4 @@
+use crate::analyzer;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
@@ -254,12 +255,37 @@ fn is_time(word: &str) -> bool {
     number.is_some_and(|number| number.parse::<f64>().is_ok())
 }
 
-/// A failed turn end: what failed, and the state that a repeated block is compared by.
+/// A manifest that `check` picks packages from, or a broken one.
+fn is_workspace(manifest: &[u8]) -> bool {
+    let fields: Result<serde_json::Map<String, Value>, _> = serde_json::from_slice(manifest);
+    fields.map_or(true, |fields| fields.contains_key("workspaces"))
+}
+
+fn has_check(root: &Path) -> bool {
+    if fs::symlink_metadata(root.join("package.json")).is_err() {
+        return analyzer::app(root);
+    }
+    is_workspace(&git::read_project_file(root, "package.json").unwrap_or_default())
+}
+
+/// The answer at the base, so that a change that breaks the project is not a project of another kind.
+fn had_check(root: &Path, base: &str) -> Result<bool, GitError> {
+    if !git::files_at(root, base, "pubspec.yaml")?.is_empty() {
+        return Ok(true);
+    }
+    let manifest = git::file_at(root, base, "package.json")?;
+    Ok(manifest.is_some_and(|manifest| is_workspace(&manifest)))
+}
+
+const NO_CHECK: &str = "Hard Eng has no check for a project of this kind yet, so nothing was checked. Nothing has to be changed.";
+
+/// A turn end that does not pass, and the state that a repeated one is compared by.
 struct Failure {
     lines: Vec<String>,
     state: String,
     /// The state names the files.
     same_files: bool,
+    blocks: bool,
 }
 
 fn failure(
@@ -273,19 +299,33 @@ fn failure(
                 state: format!("no project {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
                 same_files: false,
+                blocks: true,
             });
         }
     };
     let tree = git::TreeHasher::new(&root)
         .hash()
         .unwrap_or_else(|_| "no tree".into());
-    let base = match base_commit(&root) {
+    let base = base_commit(&root);
+    let before = base
+        .as_ref()
+        .is_ok_and(|base| had_check(&root, base).unwrap_or(true));
+    if !before && !has_check(&root) {
+        return Some(Failure {
+            state: format!("no check {tree}"),
+            lines: vec![NO_CHECK.into()],
+            same_files: true,
+            blocks: false,
+        });
+    }
+    let base = match base {
         Ok(base) => base,
         Err(NoBase::NoOrigin) => {
             return Some(Failure {
                 state: "no origin".into(),
                 lines: vec![format!("Nothing was checked. {NO_ORIGIN}")],
                 same_files: false,
+                blocks: true,
             });
         }
         Err(NoBase::Because(why)) => {
@@ -293,6 +333,7 @@ fn failure(
                 state: format!("no base {tree} {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
                 same_files: true,
+                blocks: true,
             });
         }
     };
@@ -310,6 +351,7 @@ fn failure(
         lines,
         state: format!("{kind} {base} {tree} {found}"),
         same_files: true,
+        blocks: true,
     })
 }
 
@@ -324,6 +366,9 @@ fn turn_end(
     };
     let repeated = blocks.last().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
+    if !failure.blocks {
+        return (!repeated).then(|| json!({ "systemMessage": failure.lines.join("\n") }));
+    }
     if repeated || !kept && input.stop_hook_active {
         let first = failure.lines.first().map_or("", String::as_str);
         let same = if repeated && failure.same_files {
