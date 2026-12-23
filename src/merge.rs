@@ -1,6 +1,7 @@
 use crate::cli;
 use crate::decide;
 use crate::decision::Decision;
+use crate::forms::is_object_id;
 use crate::git;
 use crate::host::Host;
 use crate::host_write::{Put, WriteHost};
@@ -114,7 +115,7 @@ impl Landing<'_> {
             Ok(found) if !found.merged => Err(vec![format!(
                 "merge-not-seen: {unclear}, and the pull request says that it is not merged. The host can still finish a request that it took. Next step: open the pull request's page; if it is still open there, run the command again."
             )]),
-            Ok(found) => found.merge_commit_sha.ok_or_else(|| {
+            Ok(found) => found.merge_commit_sha.filter(|id| is_object_id(id)).ok_or_else(|| {
                 vec![format!(
                     "merged-not-read: The merge happened ({unclear}), and the host names no merged commit, so it is not known if the base branch holds the tree that the checks judged. {}",
                     look(self.head)
