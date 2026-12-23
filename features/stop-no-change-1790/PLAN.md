@@ -1,6 +1,6 @@
 # Stop hook: a session with no change is told that no check ran, and where (#1790)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -35,17 +35,17 @@ Decision: a Draft plan that holds the turn keeps its full notice, also when the 
 
 ## Acceptance + steps
 
-- [ ] Regression: in a session that changed nothing in its checkout and edited a second clone, the Stop text says that it saw no change in the named checkout, so no check runs → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`; fixed files `.hooks/agent_hooks.py` and `.hooks/plans.py`
-- [ ] Logic: a Stop with no change says that it saw none in the named checkout, so no check runs, and does not say "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
-- [ ] Logic: waiting plans that the session did not change give one count with up to three paths, and no question text (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
-- [ ] Logic: a plan that the session changed keeps its `waiting for` line and the words "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_plan_that_the_session_changed_keeps_its_question`
-- [ ] Logic: a Draft plan that holds the turn keeps its full notice and still holds it → `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`
-- [ ] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite: Git starts, file reads and CPU time of the stop, pre-push, session and guard entries against `origin/develop`; the new code starts no process and opens no file
+- [x] Regression: in a session that changed nothing in its checkout and edited a second clone, the Stop text says that it saw no change in the named checkout, so no check runs → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`; fixed files `.hooks/agent_hooks.py` and `.hooks/plans.py`
+- [x] Logic: a Stop with no change says that it saw none in the named checkout, so no check runs, and does not say "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
+- [x] Logic: waiting plans that the session did not change give one count with up to three paths, and no question text (#1790) → `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`
+- [x] Logic: a plan that the session changed keeps its `waiting for` line and the words "Planning-only" (#1790) → `tests/test_stop_no_change.py::test_a_plan_that_the_session_changed_keeps_its_question`
+- [x] Logic: a Draft plan that holds the turn keeps its full notice and still holds it → `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`
+- [x] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite: Git starts, file reads and CPU time of the stop, pre-push, session and guard entries against `origin/develop`; the new code starts no process and opens no file
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: On `adc93c13c` the plan and Stop tests pass, but for `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before`. It counts 22 Git starts and not 6 on this cloud machine, with and without the change.
+Evidence: On `adc93c13c`, `tests/test_plans.py`, `tests/test_planning_handoffs.py`, `tests/test_stop_checks.py` and `tests/test_gate_speed.py` gave 269 passed, 2 failed and 1 error. One failure, `test_stop_with_nothing_changed_starts_no_more_git_commands_than_before`, counts 22 Git starts and not 6 on this cloud machine, with and without the change. The other failure and the error came only in that bare copy, which had no submodules and no environment of its own; both tests pass on the branch.
 Execution: One builder. Order: this plan, the red test, the fix, the record of the results. A new session with no context reviews through `challenge`. This change lands after the change for #999, which edits the same two files in other functions.
 
 ## Risks + recovery
@@ -62,11 +62,13 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the build has not run.
+Result: Passed
+Evidence: On the branch over `adc93c13c`. The Regression test failed for both cases before the fix and passes after it; the local copy of the CI red-test proof gives the same. Seven related test files gave 704 passed and 4 failed: one is the Git count above, one expected the old text and was changed (see Risks), and two expected the words "no code checks run", which the text now keeps. After that repair the new test file and the three files with those tests gave 235 passed. `check --static`: no gate failed. `check --quick --base origin/develop`: no gate failed. `check --shard rest`: the gates passed but for three that this change does not reach: `source-freshness` (this machine may not read other repositories), `freshness` (a newer `types-pyyaml`, repaired in its own branch) and `secrets-history` (a commit of another branch in the same Git folder). The hook cost comparison with `origin/develop`: for stop, pre-push, session, guard and guard-sibling, the counts are not above the base and the CPU difference is inside the control band. A trial merge with the branch for #999 had no conflict.
+Not checked: the independent review through `challenge` is still owed; the full test suite runs in CI; the cost comparison has no case with waiting plans, where the new code only counts plans that the hook read before; the tests did not run on the trial merge with #999.
 E2E: N/A — no user journey; the test runs the Stop command in a real Git repository.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product calls no model.
+Retro: Escaped bug — `develop` called a turn planning when no file changed; prevention `tests/test_stop_no_change.py::test_a_stop_with_no_changed_file_names_the_folder_and_no_planning`. Two tests failed on a needless change of known words — the related tests found it and the words came back. A coverage row pointed to no acceptance line — HE-SOURCE-COVERAGE.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
