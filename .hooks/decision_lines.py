@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterable
 from datetime import date
+from pathlib import Path
 from typing import NamedTuple
 
 from plans import SECTION_HEADING
@@ -238,3 +239,20 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
             )
         found.append((f"{name}:{number}", line, decision.dated))
     return found
+
+
+def print_decisions(root: Path, words: list[str]) -> int:
+    """Print each readable `Decision:` line of the project's plans that holds every word, after its plan and line number, so an agent can cite the owner's earlier words."""
+    from plans import plan_files
+
+    wanted = [folded(word) for word in words]
+    found = False
+    for path in plan_files(root):
+        text = path.read_text(errors="replace")
+        for number, line, decision in scan_decisions(text):
+            if decision and all(word in folded(line) for word in wanted):
+                print(f"{path.relative_to(root).as_posix()}:{number}: {line}")
+                found = True
+    if not found:
+        print("No Decision line of a plan holds these words.")
+    return 0
