@@ -388,6 +388,12 @@ PLAN_MARKS = (
         r"(?<![\w.~-])(?:/private)?(?:/tmp|/var/folders)/[A-Za-z0-9_]",
         "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
     ),
+    (
+        r"(?i)(?<![a-z0-9])(?:(?:session|cse)_01[a-z0-9]{20,}|task_[a-z]_[0-9a-f]{32})"
+        r"|(?<![a-z])(?:task|thread|session)s?(?:[ _-]?id)?[\s:=#\"'`(\[/_-]{1,4}"
+        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+        "holds an agent task, thread or session ID; remove it, or name the work in words",
+    ),
 )
 
 
