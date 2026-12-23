@@ -523,6 +523,8 @@ class Clone(NamedTuple):
 
 SIDES = ("base", "head", "control")
 STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
+# Equal trees differ by some tens of Python calls in two million.
+CALL_SHARE = 20_000
 SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
@@ -618,7 +620,8 @@ def verdict(
         return f"{name}: no verdict, {reason}"
     assert timing is not None
     low = lows(counted, "calls")
-    fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
+    allowed = noise(counted, "calls") + low["base"] // CALL_SHARE
+    fewer = low["head"] <= low["base"] + allowed and all(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
