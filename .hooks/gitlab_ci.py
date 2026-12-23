@@ -832,26 +832,6 @@ def _parse_pipeline(*texts: str) -> dict[object, object]:
     return resolved
 
 
-def _join_facts(job: dict[object, object]) -> tuple[list[set[str]], object, list[str]]:
-    """What each script line of the job checks, its `needs`, and each place that also runs it after a failed job."""
-    rules = job.get("rules")
-    late = any(
-        isinstance(rule, dict)
-        and rule.get("when") == "always"
-        and not _disjoint_from_mr(str(rule.get("if") or ""))
-        for rule in _flatten_rules(rules if isinstance(rules, list) else [])
-    )
-    scopes = [
-        _script_check_scopes([line])[0] for line in _flatten_script(job.get("script"))
-    ]
-    places = [""] if job.get("when") == "always" else []
-    return (
-        scopes,
-        job.get("needs"),
-        places + (["each merge request rule of "] if late else []),
-    )
-
-
 def gitlab_workflow_hits(
     name: str,
     text: str,
@@ -900,9 +880,9 @@ def gitlab_workflow_hits(
     if not covered:
         found.append(f"{name}:1 holds no blocking Hard Eng check job: {FIX}")
     if not found and "--shard" in text and (require_sharded or config):
-        from workflow_blocking import pipeline_lines
+        from workflow_blocking import join_facts, pipeline_lines
 
-        facts = {key: _join_facts(job) for key, job in _gitlab_jobs(data).items()}
+        facts = {key: join_facts(job) for key, job in _gitlab_jobs(data).items()}
         found = pipeline_lines(name, facts, None if require_sharded else config)
     return found
 
