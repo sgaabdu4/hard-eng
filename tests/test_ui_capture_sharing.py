@@ -9,6 +9,7 @@ import pytest
 from conftest import pytest_sessionfinish
 from test_browser import page
 from ui_capture import CLEAR_PATH, WIDTHS, capture, shared_session
+from ui_measure import LIMITS
 
 READ_STATE = (
     "JSON.stringify([document.cookie, localStorage.length, sessionStorage.length])"
@@ -150,3 +151,34 @@ def test_a_page_that_breaks_after_its_load_still_gets_the_full_quiet_time(
     )
     found = capture(browser, tmp_path, site, "late")
     assert all(found[width] for width in WIDTHS)
+
+
+@pytest.mark.parametrize(
+    ("text", "waits"),
+    [
+        ("<style>p{background:image-set('a.png' 1x)}</style><p>One</p>", True),
+        ("<marquee>One</marquee>", True),
+        ('<table background="a.png"><tr><td>One</td></tr></table>', True),
+        ("<style>p{background:#fff}</style><p>One</p>", False),
+    ],
+)
+def test_the_helper_knows_each_page_form_that_can_change(
+    browser: ModuleType,
+    tmp_path: Path,
+    site: str,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+    waits: bool,
+) -> None:
+    waited: list[bool] = []
+    run = browser.browser_command
+
+    def seen(root: Path, words: list[str]) -> int:
+        waited.append(bool(LIMITS["action_quiet_ms"]))
+        return run(root, words)
+
+    monkeypatch.setattr(browser, "browser_command", seen)
+    page(tmp_path, "form.html", text)
+    capture(browser, tmp_path, site, "form")
+    assert waited == [waits]
+    assert LIMITS["action_quiet_ms"]
