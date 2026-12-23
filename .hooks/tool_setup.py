@@ -21,6 +21,7 @@ from bun_reach import (
     cached_yaml,
     install_launcher,
     link_bun_outside_mise,
+    unmark_tools,
     without_store_bun,
 )
 from fallow_report import native_scanner_command, partial_required_scan
@@ -474,6 +475,11 @@ def lost_scanner_note(output: str) -> str:
     return NOT_INSTALLED.format(error=f"{before.split()[-1]} is not in uv's cache")
 
 
+def install_folder(package: str) -> str:
+    """The folder that mise installs a tool in, below `installs`."""
+    return package.replace(":", "-").replace("/", "-").replace("@", "")
+
+
 def tool_name(tool: str) -> str:
     """The tool without its version, as mise names it."""
     return TOOL_VERSION_SUFFIX.sub("", tool)
@@ -504,6 +510,8 @@ def provision_batch(
     environment.setdefault("MISE_STATE_DIR", str(storage / "mise/state"))
     environment.setdefault("BUN_INSTALL_CACHE_DIR", str(shared / "bun/cache"))
     environment["MISE_DATA_DIR"] = str(native_data_dir(shared))
+    used = (install_folder(tool_name(spec)) for spec in batch)
+    unmark_tools(environment["MISE_DATA_DIR"], used)
     bun_node(storage, environment)
     if shutil.which("gh"):
         cmd = 'gh auth token --hostname "$MISE_CREDENTIAL_HOST"'
@@ -553,9 +561,17 @@ def checkout_storage(shared: Path) -> Path:
     return storage
 
 
-def prune_tool_versions(storage: Path) -> None:
+def _ours(tool: Path, storage: Path | None) -> bool:
+    """A link out of the store leads to files that are not Hard Eng's; a caller that names the folder has checked it."""
+    return not tool.is_symlink() and (
+        storage is None or tool.resolve().is_relative_to(storage.resolve())
+    )
+
+
+def prune_tool_versions(storage: Path, installs: Path | None = None) -> None:
     """Drop installed tool versions that the table no longer names when no check holds the shared store."""
-    installs = storage / "mise/data/installs"
+    bound = storage if installs is None else None
+    installs = installs or storage / "mise/data/installs"
     if not installs.is_dir():
         return
     pinned = set(TOOL_VERSIONS.values())
@@ -571,10 +587,11 @@ def prune_tool_versions(storage: Path) -> None:
             installed = [
                 entry for entry in entries if entry.is_dir() and not entry.is_symlink()
             ]
-            for entry in unneeded_versions(installed, pinned):
+            old = unneeded_versions(installed, pinned)
+            for entry in old if old and _ours(tool, bound) else ():
                 shutil.rmtree(entry, ignore_errors=True)
             for entry in entries:
-                if entry.is_symlink() and not entry.exists():
+                if entry.is_symlink() and not entry.exists() and _ours(tool, bound):
                     entry.unlink()
 
 
@@ -643,8 +660,7 @@ def _all_pinned_dirs_present(installs: Path, batch: list[str]) -> bool:
         name, sep, version = spec.rpartition("@")
         if not sep or not version or version == "latest":
             return False
-        slug = name.replace(":", "-").replace("/", "-").replace("@", "")
-        if not (installs / slug / version).is_dir():
+        if not (installs / install_folder(name) / version).is_dir():
             return False
     return True
 

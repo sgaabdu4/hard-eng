@@ -15,6 +15,8 @@ from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from bun_reach import UNNAMED_TOOL_MARK, unmark_tools
+
 
 def idle(stamp: float) -> bool:
     """Nothing touched the thing for a day."""
@@ -287,6 +289,13 @@ def _own(path: Path, root: Path) -> bool:
     return path.resolve().is_relative_to(root.resolve())
 
 
+def _data_folders(root: Path, storage: Path) -> set[Path]:
+    """The store's own mise data folder, and the one that checks use."""
+    from tool_setup import native_data_dir
+
+    return {storage / "mise/data", native_data_dir(root)}
+
+
 def _prune_user_uv(user_home: Path, shared_cache: Path) -> bool:
     """Prune uv's own cache of this account, unless it is the shared one."""
     if shutil.which("uv") is None:
@@ -391,6 +400,67 @@ def _prune_aged(
     return _while_no_check_runs(storage, lambda: prune(cache, cutoff))
 
 
+def _named_tools() -> set[str]:
+    from tool_setup import PACKAGES, install_folder
+
+    return {install_folder(package) for package in PACKAGES.values()} | {"bun"}
+
+
+def _old_contents(tool: Path, cutoff: float) -> bool:
+    """Nothing in the tool folder was written after the cutoff; the age mark does not count."""
+    return all(
+        entry_stale(entry, cutoff)
+        if entry.is_dir() and not entry.is_symlink()
+        else entry.lstat().st_mtime <= cutoff
+        for entry in tool.iterdir()
+        if entry.name != UNNAMED_TOOL_MARK
+    )
+
+
+def _prune_unnamed_tools(installs: Path) -> None:
+    """A tool folder that the table does not name goes 30 days after it was first seen so, when its contents are that old too. That gives a checkout on an older revision time to update; a check that provisions the tool, or a tidy that names it, takes the mark away."""
+    named = _named_tools()
+    cutoff = time.time() - SHARED_CACHE_DAYS * 86400
+    marked = False
+    for tool in installs.iterdir():
+        if tool.name in named or tool.is_symlink() or not tool.is_dir():
+            continue
+        mark = tool / UNNAMED_TOOL_MARK
+        marked = True
+        if not mark.exists():
+            mark.touch()
+        elif mark.stat().st_mtime < cutoff and _old_contents(tool, cutoff):
+            shutil.rmtree(tool, ignore_errors=True)
+            note(f"removed tool folder {tool}: no pinned tool is named so")
+    if marked:
+        (installs / UNNAMED_TOOL_MARK).touch()
+    else:
+        (installs / UNNAMED_TOOL_MARK).unlink(missing_ok=True)
+
+
+def _own_installs(root: Path, storage: Path) -> list[Path]:
+    """The installs folders that are inside the shared tool folder; a MISE_DATA_DIR outside it is the person's own mise store."""
+    found = [data / "installs" for data in _data_folders(root, storage)]
+    return [
+        installs for installs in found if installs.is_dir() and _own(installs, root)
+    ]
+
+
+def _prune_tools(root: Path, storage: Path) -> bool:
+    from tool_setup import prune_tool_versions
+
+    ran = []
+    storage.mkdir(parents=True, exist_ok=True)
+    for installs in _own_installs(root, storage):
+        prune_tool_versions(storage, installs)
+        ran.append(
+            _while_no_check_runs(
+                storage, lambda found=installs: _prune_unnamed_tools(found)
+            )
+        )
+    return bool(ran) and all(ran)
+
+
 def _prune_browser_namespaces(keep_checkouts: Iterable[Path]) -> None:
     from browser_engine import remove_stale_namespaces
 
@@ -405,7 +475,7 @@ def prune_shared_caches(
     keep_checkouts: Iterable[Path] | None = None,
     sweep_namespaces: bool = True,
 ) -> None:
-    """Each at most once a day: prune unlocked uv caches, old entries of the shared Bun and mise caches, stale Dart analyzer plugin caches and stale browser namespaces."""
+    """Each at most once a day: prune unlocked uv caches, old entries of the shared Bun and mise caches, old tool folders, stale Dart analyzer plugin caches and stale browser namespaces."""
     from tool_setup import shared_tool_folder, tool_storage
 
     root = shared_tool_folder() if shared is None else shared
@@ -422,6 +492,10 @@ def prune_shared_caches(
                 _prune_browser_namespaces(keep_checkouts)
         return True
 
+    # On each tidy: the day's stamp may be of a revision that does not name the tool.
+    with suppress(*ITEM_ERRORS):
+        for installs in _own_installs(root, storage):
+            unmark_tools(str(installs.parent), _named_tools())
     once_a_day(root / "uv-cache-pruned", lambda: _prune_uv_dir(uv_cache, True))
     once_a_day(
         root / "user-uv-cache-pruned", lambda: _prune_user_uv(user_home, uv_cache)
@@ -434,6 +508,7 @@ def prune_shared_caches(
         root / "mise-cache-pruned",
         lambda: _prune_aged(root, storage, storage / "mise/cache", _prune_mise_cache),
     )
+    once_a_day(root / "tools-pruned", lambda: _prune_tools(root, storage))
     once_a_day(root / CACHE_PRUNE_STAMP, sweep)
 
 
