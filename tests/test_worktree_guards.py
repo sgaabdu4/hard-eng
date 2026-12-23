@@ -301,16 +301,15 @@ def test_a_sibling_pr_is_checked_against_its_own_project_files(session: Path) ->
         "PR text refused: UI changes require distinct Before and After"
     )
     inspect = (
-        "import subprocess\n"
-        "_run = subprocess.run\n"
-        "def _checked(args, *rest, **kwargs):\n"
+        "import worktree_guard\n"
+        "_run = worktree_guard.guarded_run\n"
+        "def _checked(args, cwd, env, *rest, **kwargs):\n"
         "    if args[0] == 'git' and 'diff' in args and '--no-textconv' in args:\n"
-        "        env = kwargs.get('env') or {}\n"
         "        keys = dict((env[k], env.get(k.replace('_KEY_', '_VALUE_'))) for k in env if k.startswith('GIT_CONFIG_KEY_'))\n"
         "        protected = ('--submodule=short' in args, env.get('GIT_OPTIONAL_LOCKS'), keys.get('core.hooksPath'), keys.get('diff.autoRefreshIndex'))\n"
         "        sys.stderr.write(str(protected) + '\\n')\n"
-        "    return _run(args, *rest, **kwargs)\n"
-        "subprocess.run = _checked\n"
+        "    return _run(args, cwd, env, *rest, **kwargs)\n"
+        "worktree_guard.guarded_run = _checked\n"
     )
     checked = run_guard(session, command, sibling, inspect)
     assert set(checked.stderr.splitlines()) == {"(True, '0', '/dev/null', 'false')"}
@@ -457,20 +456,19 @@ def test_the_sibling_production_guard_uses_protected_git_reads(
                 git(edit.parent, "add", edit.name)
                 edit.write_text("Original content\n")
     inspect = (
-        "import subprocess\n"
-        "_run = subprocess.run\n"
-        "def _checked(args, *rest, **kwargs):\n"
+        "import worktree_guard\n"
+        "_run = worktree_guard.guarded_run\n"
+        "def _checked(args, cwd, env, *rest, **kwargs):\n"
         "    if 'merge-base' in args and list(args[-2:]) == ['HEAD', 'HEAD']:\n"
         "        sys.stderr.write('nested history query\\n')\n"
         f"    if {dirty_file == 'encoded-name'} and 'ls-files' in args and '--stage' in args:\n"
-        "        done = _run(args, *rest, **kwargs)\n"
-        "        done.stdout += b'100644 0\\tname-\\xff.txt\\0'.decode(errors=kwargs.get('errors') or 'strict')\n"
-        "        return done\n"
+        "        code, out, err = _run(args, cwd, env, *rest, **kwargs)\n"
+        "        return code, out + b'100644 0\\tname-\\xff.txt\\0'.decode(errors=kwargs.get('errors') or 'strict'), err\n"
         "    if args[0] == 'git' and 'diff' in args:\n"
-        "        protected = ('--no-ext-diff' in args, 'core.fsmonitor=' in args, (kwargs.get('env') or {}).get('GIT_ALLOW_PROTOCOL'))\n"
+        "        protected = ('--no-ext-diff' in args, 'core.fsmonitor=' in args, env.get('GIT_ALLOW_PROTOCOL'))\n"
         "        sys.stderr.write(str(protected) + '\\n')\n"
-        "    return _run(args, *rest, **kwargs)\n"
-        "subprocess.run = _checked\n"
+        "    return _run(args, cwd, env, *rest, **kwargs)\n"
+        "worktree_guard.guarded_run = _checked\n"
     )
     command, folder = (
         ("npm run report", sibling)

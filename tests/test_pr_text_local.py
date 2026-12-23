@@ -269,7 +269,7 @@ def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environm
     from test_format_only_ui import format_only_branch
 
     root, calls = format_only_branch(tmp_path, monkeypatch)
-    real_run = cast(Callable[..., object], subprocess.run)
+    real_start = cast(Callable[..., object], subprocess.Popen)
     real_judge = cast(Callable[..., object], local_ui_proof.without_format_only)
     inside = []
     started: list[tuple[str, dict[str, str] | None]] = []
@@ -278,7 +278,7 @@ def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environm
         if inside and command[0] == "git":
             env = cast(dict[str, str] | None, kwargs.get("env"))
             started.append((git_subcommand(command), env))
-        return real_run(command, *args, **kwargs)
+        return real_start(command, *args, **kwargs)
 
     def judged(*args: object, **kwargs: object) -> object:
         inside.append(True)
@@ -287,17 +287,13 @@ def test_every_git_command_the_guarded_retry_starts_carries_the_guarded_environm
         finally:
             inside.clear()
 
-    monkeypatch.setattr(subprocess, "run", spy)
+    monkeypatch.setattr(subprocess, "Popen", spy)
     monkeypatch.setattr(local_ui_proof, "without_format_only", judged)
 
     assert guarded_retry_check(root, calls) == []
-    assert {name for name, _ in started} >= {
-        "status",
-        "rev-parse",
-        "cat-file",
-        "ls-files",
-        "worktree",
-    }
+    names = {name for name, _ in started}
+    assert names >= {"status", "rev-parse", "cat-file", "ls-tree"}
+    assert "worktree" not in names
     assert [
         name for name, env in started if not env or env["GIT_OPTIONAL_LOCKS"] != "0"
     ] == []

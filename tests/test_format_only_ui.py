@@ -76,6 +76,13 @@ def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     script = folder / "biome"
     script.write_text(f"#!{sys.executable}\n{FAKE_BIOME}")
     script.chmod(0o755)
+    from tool_setup import TOOL_VERSIONS
+
+    store = tmp_path / "tool-store"
+    pinned = store / "installs/npm-biomejs-biome" / TOOL_VERSIONS["biome"]
+    pinned.mkdir(parents=True)
+    (pinned / "bin").symlink_to(folder)
+    monkeypatch.setenv("HARD_ENG_NATIVE_DATA_DIR", str(store))
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr("tool_setup.provision_batch", Mock())
     return folder / "calls.log"
@@ -364,7 +371,7 @@ def test_a_point_that_names_no_commit_finds_no_format_only_file(
 def test_a_file_unchanged_since_the_point_is_not_format_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from update_gates import format_only
+    from local_ui_proof import format_only
 
     root, _ = format_only_branch(tmp_path, monkeypatch)
     reformatted = git(root, "rev-parse", "HEAD")
