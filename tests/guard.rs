@@ -302,6 +302,8 @@ fn a_word_that_only_looks_like_a_hook_skip_passes() -> Tested {
             "git commit -F - <<EOF\nNever \\`git push --no-verify\\` on $(date)\nEOF",
             "cat <<EOF\n`date` git push --no-verify `date`\nEOF",
             "cat <<EOF\n$(echo '`git push --no-verify`')\nEOF",
+            "git commit -F - <<EOF\n\\`x\\` stands before --no-verify\nEOF",
+            "git commit -F - <<'EOF'\n\\`it's; (x) git push --no-verify\\`\nEOF",
             "cat <<EOF\nit's ` git push --no-verify\nEOF",
             "cat > run.sh <<EOF\n#!/bin/bash\ngit push --no-verify\nEOF",
             "python3 - <<'EOF'\nprint('git push --no-verify')\nEOF",

@@ -70,7 +70,23 @@ const LITERALS: [&str; 16] = [
     "extglob_pattern",
 ];
 
+/// The grammar loses a here-document that starts with a backslash, and a space before it changes no command.
+fn readable(source: &str) -> String {
+    let mut text = String::new();
+    let mut opens = false;
+    for line in source.split_inclusive('\n') {
+        if opens && line.starts_with('\\') {
+            text.push(' ');
+        }
+        text.push_str(line);
+        opens = line.contains("<<");
+    }
+    text
+}
+
 pub(super) fn read(source: &str) -> Result<Reading, String> {
+    let source = readable(source);
+    let source = source.as_str();
     let doc = StrDoc::try_new(source, SupportLang::Bash)?;
     let mut reader = Reader {
         source,
