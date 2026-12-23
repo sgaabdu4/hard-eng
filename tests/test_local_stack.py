@@ -569,7 +569,8 @@ SHELL_FORMS = [
     (f"log=$({RUN} --trace=retain-on-failure --output=test-results)", False),
     (f"{RUN} --trace=retain-on-failure --output=test-results && next", False),
     (f"{RUN} --trace=retain-on-failure --output=test-results | tee log", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results& wait $!", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results|tee log", False),
     (f'exec {RUN} --trace=retain-on-failure "--output=test-results"', False),
     (f"exec {RUN} --trace=retain-on-failure '--output=test-results'", False),
-    (f"exec {RUN} --trace=retain-on-failure --output=test-results", False),
 ]
