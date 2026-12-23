@@ -9,27 +9,27 @@ Journeys: N/A — Hard Eng is a command-line gate with no screens; the change is
 
 ## Sources + coverage
 
-Sources: issues #1480, #1044, #1722, #1261 and #1325 with their comments, read in full; the coordinator's brief for builder "a"; the hook, test and guide parts of the branch `fix/failure-not-shown-1261` and its plan.
+Sources: issue #1480 with its comments, read in full; issue #1044 with its comments, read in full; issue #1722, read in full; issue #1261, read in full; issue #1325, read in full; the coordinator's brief for builder "a", read in full; the plan of the branch `fix/failure-not-shown-1261`, read in full.
 Reviewer: Pending
 Deliverables: None
 
 - #1480 a reused capture session gives false findings: In scope — the frame before the code is read from a closed session at the first width
 - #1480 a `frame-after-code` result that changes between takes in new sessions: In scope — a frame part counts as after the code only when a second blocked read in a new session misses it too
-- #1480 the cause of the unstable result in new sessions: Later — coordinator — not reproduced on a real screen; the second read removes a result that does not come twice; Authority: "Smallest correct fix." (the coordinator's brief)
+- #1480 the cause of the unstable result in new sessions: Later — coordinator — Authority: "Smallest correct fix." (the coordinator's brief); not reproduced on a real screen, and the second read removes a result that does not come twice
 - #1044 whether a server that is slow on its first API answer gives a one-off `fetch-waterfall`: In scope — a server slow only on its first data reply gives no fetch-waterfall
 - #1044 one retry after a no-reply error: Proposal — nothing to build, it is in `.hooks/browser.py` `capture_widths`; yes — user, the coordinator's brief: "if it gives no finding, that test proves the issue is done"
 - #1722 form 1, the record names a later loading state that is not judged: In scope — a page that asks for data only after an earlier reply says so in its record
-- #1722 form 2, hold and judge each step of the chain: Later — coordinator — one more page load for each step needs a time measure first; Authority: "note in the record that data requests started only after an earlier reply" (the coordinator's brief)
+- #1722 form 2, hold and judge each step of the chain: Later — coordinator — Authority: "note in the record that data requests started only after an earlier reply" (the coordinator's brief); one more page load for each step needs a time measure first
 - #1261 a failed open that keeps the held loading view is a finding: In scope — a state that goes quiet in the held loading view records its not-shown fault
 - #1261 stop retrying, so the long wait goes: In scope — a state that goes quiet in the held loading view records its not-shown fault
 - #1261 a page that left the loading view, retries with backoff or never goes quiet: In scope — a page that is past the loading view, still loading or never quiet gets no not-shown fault
-- #1261 an emptied reply counts as done at its headers, and a 205 reply fails in the empty open: Later — coordinator — `.hooks/ui_requests.py` is not a file of this builder; the 5 s quiet time covers a shorter late body; Authority: "Touch only the files that your issues need." (the coordinator's brief)
+- #1261 an emptied reply counts as done at its headers, and a 205 reply fails in the empty open: Later — coordinator — Authority: "Touch only the files that your issues need." (the coordinator's brief); `.hooks/ui_requests.py` is not a file of this builder, and the 5 s quiet time covers a shorter late body
 - #1325 SVG skeleton shapes count as a loading view in the failed open: In scope — SVG skeleton shapes are a loading view and an SVG icon in an empty notice is not
-- #1325 a skeleton drawn with one SVG shape, or with shapes other than boxes: Later — coordinator — an icon would match too; Authority: "several box shapes" (the triage note that the coordinator's brief names)
+- #1325 a skeleton drawn with one SVG shape, or with shapes other than boxes: Later — coordinator — Authority: "several box shapes" (the triage note that the coordinator's brief names); an icon would match one shape
 
 ## Repository context
 
-Owners: `.hooks/ui_load_frames.py` owns the state opens; new `.hooks/ui_held_view.py` owns the reads of the held view, because `browser.py` is at the limit and the reads are one subject. `.hooks/ui_measure.py` `FINDING_RULES` names each rule's owner. `.agents/skills/e2e/references/browser.md` describes the state rules.
+Owners: `.hooks/ui_load_frames.py` owns the state opens; `.hooks/ui_shape.py` adds the two rule names to the table of `ui_measure.py`, which has no free line; new `.hooks/ui_held_view.py` owns the reads of the held view, because `browser.py` is at the limit and the reads are one subject.  `.agents/skills/e2e/references/browser.md` describes the state rules.
 Same cause: the empty open has the same wait as the failed open, so both get the same quiet stop. Click pages take no frame before the code and no state open.
 Single source: `QUIET_MS` and the two rule names live once. The busy mark selector stands in `.hooks/ui_held_view.py` and in the frame log of `.hooks/ui_flash.py`; one constant for both is Later, because that file is not a file of this builder.
 
