@@ -147,29 +147,24 @@ def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] 
 
 
 def _removed_check(
-    root: Path, point: str, names: list[str], *, revision: str | None = None
+    root: Path,
+    point: str,
+    losing: list[str],
+    names: set[str],
+    revision: str | None,
 ) -> str | None:
-    """The reason a test file loses more than import lines and empty lines, or None."""
-    from comments import DIFF, HASH, SLASH, changed_lines, import_or_empty
+    """The reason a test file among `losing` loses more than the change explains, or None."""
+    from comments import HASH, SLASH
+    from small_change import unfollowed_test
 
-    for name in names:
+    for name in losing:
         if Path(name).suffix not in HASH | SLASH:
             return f"it removes lines from the test file {name}"
-    target = [point, revision] if revision is not None else [point]
     try:
-        diff = subprocess.check_output(
-            [*DIFF, *target, "--", *(f":(literal){name}" for name in names)],
-            cwd=root,
-            text=True,
-            errors="replace",
-        )
+        found = unfollowed_test(root, point, revision, losing, names)
     except (subprocess.CalledProcessError, OSError):
         return "the change cannot be measured"
-    removed = changed_lines(diff)[1]
-    for name in names:
-        if not all(import_or_empty(text) for _, text in removed.get(name, [])):
-            return f"it removes lines from the test file {name}"
-    return None
+    return None if found is None else f"it removes lines from the test file {found}"
 
 
 def configured_packages(root: Path, *, revision: str | None = None) -> dict[str, Group]:
@@ -359,6 +354,21 @@ def dependency_bump_needs_no_plan(
     return True
 
 
+def _renames_left_out(
+    root: Path,
+    point: str,
+    revision: str | None,
+    names: set[str],
+    added: list[str],
+    counts: list[str],
+) -> tuple[set[str], list[str], int] | None:
+    if not added:
+        return names, counts, 0
+    from small_change import without_renames
+
+    return without_renames(root, point, revision, names, added, counts)
+
+
 def _verdict(
     root: Path,
     point: str,
@@ -392,8 +402,10 @@ def _verdict(
     )
     if SOURCE_FILE in added:
         return False, "this branch installs Hard Eng"
-    if added:
+    found = _renames_left_out(root, point, revision, names, added, counts)
+    if found is None:
         return False, f"it adds, deletes or renames the file {added[0]}"
+    names, counts, renames = found
     counted = _counted_lines(counts, names)
     if isinstance(counted, str):
         whole = {*status[1::2], *untracked}
@@ -411,10 +423,11 @@ def _verdict(
         return False, f"it changes {len(names)} files, more than {MAX_SMALL_FILES}"
     if total > MAX_SMALL_LINES:
         return False, f"it changes {total} lines, more than {MAX_SMALL_LINES}"
-    if losing and (reason := _removed_check(root, point, losing, revision=revision)):
+    if losing and (reason := _removed_check(root, point, losing, names, revision)):
         return False, reason
     plural = "file" if len(names) == 1 else "files"
-    return True, f"{len(names)} {plural}, {total} changed lines"
+    moved, other = (f"{renames} renamed, ", "other ") if renames else ("", "")
+    return True, f"{moved}{len(names)} {other}{plural}, {total} changed lines"
 
 
 def merge_point(root: Path) -> str | None:
