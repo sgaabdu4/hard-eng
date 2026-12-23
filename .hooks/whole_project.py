@@ -940,8 +940,9 @@ def whole_kinds(
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):
-        setup = ui[0].startswith("UI files found")
-        kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
+        from ui_whole import ui_kind
+
+        kinds.append(ui_kind(UI_HEADER, texts, ui))
     lap(UI_HEADER, ui)
     return kinds
 
