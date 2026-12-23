@@ -99,6 +99,22 @@ struct Repository {
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
 
+static NO_FETCH: OnceLock<()> = OnceLock::new();
+
+/// From now on no Git of this process gets a lost object from a remote.
+pub(crate) fn stop_fetches() {
+    let _ = NO_FETCH.set(());
+}
+
+/// An older Git does not know the first name; for it the second one closes each way to a remote.
+fn without_fetch(command: &mut Command) {
+    if NO_FETCH.get().is_some() {
+        command
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "");
+    }
+}
+
 /// Git with the settings of the person and the machine, but with no hook and no file monitor.
 fn person_git(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
@@ -119,6 +135,7 @@ fn person_git(program: &Path, root: &Path) -> Command {
             command.env(name, value);
         }
     }
+    without_fetch(&mut command);
     command
 }
 
@@ -245,6 +262,7 @@ fn closed_git(program: &Path, folder: &Path) -> Command {
             "core.fsmonitor=false",
         ])
         .args(["-c", "core.hooksPath=/dev/null"]);
+    without_fetch(&mut command);
     command
 }
 
@@ -1787,6 +1805,31 @@ impl ObjectGit {
 
     pub(crate) fn paths_between(&self, from: &str, to: &str) -> Result<Vec<String>, GitError> {
         Ok(paths_of(changed_entries(self.command(), from, to)?))
+    }
+
+    /// What the clone lacks of a change: the content of files, or a tree without which Git lists no file.
+    pub(crate) fn lacks(&self, from: &str, to: &str) -> Result<Option<String>, GitError> {
+        let Ok(entries) = changed_entries(self.command(), from, to) else {
+            return Ok(Some("folder lists".into()));
+        };
+        let sides = entries
+            .iter()
+            .flat_map(|(entry, sha)| [(&entry.src_mode, &entry.src_sha), (&entry.dst_mode, sha)]);
+        let ids: BTreeSet<&str> = sides
+            .filter(|(mode, sha)| *mode != GITLINK && sha.contains(|c| c != '0'))
+            .map(|(_, sha)| sha.as_str())
+            .collect();
+        let list = self.folder.path().join("asked-objects");
+        let words: String = ids.iter().map(|id| format!("{id}\n")).collect();
+        let list = fs::write(&list, words)
+            .and_then(|()| fs::File::open(&list))
+            .map_err(|error| GitError(format!("cannot list the objects to ask for: {error}")))?;
+        let mut command = self.command();
+        command.stdin(list);
+        let out = finished(command, &["cat-file", "--batch-check"])?;
+        let rows = out.split(|byte| *byte == b'\n');
+        let count = rows.filter(|row| row.ends_with(b" missing")).count();
+        Ok((count > 0).then(|| format!("{count} file contents")))
     }
 
     /// The whole text of a change. No attribute file can hide a text file as binary here.

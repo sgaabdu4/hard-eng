@@ -240,6 +240,7 @@
 - A review reply does not have to name each open point: a point that it leaves out counts as repaired.
 - The review does not check that a file or a line of a reply exists.
 - The review brief holds the whole diff, whatever its size, and splits nothing. A diff that is larger than the reviewer can read needs a smaller change.
+- `hard-eng review` takes no brief and no reply in a clone that lacks objects of the diff, such as a partial clone; the refusal names the `git diff` that gets them. When only an older read head lacks objects, its rounds do not count, and the brief says that Git cannot compare them.
 - The review brief shows no content of a binary file, and Git takes a file as binary when it has a NUL byte near its start. For a submodule it shows only the two commit ids.
 - An escape in the review brief, such as `\u{1b}`, looks the same as a file that holds these characters as text.
 - `hard-eng review` takes the answer of `git status` with the settings of the repository, the person and the machine. A new file that an ignore file or `status.showUntrackedFiles` hides there, and a submodule change that an `ignore` setting hides there, does not stop the brief, and the reviewer does not see it.
