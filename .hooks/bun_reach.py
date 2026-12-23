@@ -251,6 +251,25 @@ def install_launcher(
         raise
 
 
+def cached_yaml() -> str:
+    """The PyYAML release that uv's cache holds for this Python, stored since this uv was installed, so it needs no network; else empty."""
+    uv = shutil.which("uv")
+    if uv is None or os.environ.get("UV_NO_CACHE"):
+        return ""
+    cache = os.environ.get("UV_CACHE_DIR") or Path(
+        os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache", "uv"
+    )
+    mirror = os.environ.get("UV_DEFAULT_INDEX") or os.environ.get("UV_INDEX_URL")
+    index = "index/*" if mirror else "pypi"
+    build = f"{sys.implementation.cache_tag}{sys.abiflags}"
+    built = Path(cache).glob(f"wheels-v*/{index}/pyyaml/*/yaml/_yaml.{build}-*.so")
+    stored = {path.parents[1]: path.parents[1].lstat().st_ctime for path in built}
+    newest = max(stored, key=stored.__getitem__, default=None)
+    if newest is None or stored[newest] < os.stat(uv).st_ctime:
+        return ""
+    return f"pyyaml=={newest.name.partition('-')[0]}"
+
+
 def bun_node(storage: Path, environment: dict[str, str]) -> None:
     """Run `#!/usr/bin/env node` tools on Bun, so checks prove the Bun runtime."""
     bun = shutil.which("bun", path=environment.get("PATH"))
