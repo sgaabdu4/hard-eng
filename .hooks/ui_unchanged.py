@@ -1,6 +1,7 @@
 """The plan's `N/A — unchanged:` pair: equal captures of the base and the head at every width."""
 
 import re
+import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -172,6 +173,60 @@ def pair_stems(source: Path, found: re.Match[str]) -> tuple[list[str], str]:
     return stems, ""
 
 
+PICTURES = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _git(root: Path, *arguments: str) -> str:
+    done = subprocess.run(
+        ["git", *arguments], cwd=root, capture_output=True, text=True, check=False
+    )
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _picture_blob(root: Path, commit: str, link: str) -> str:
+    """The blob of the picture file that the commit holds at the link, or empty."""
+    if not link.lower().endswith(PICTURES):
+        return ""
+    entry = _git(root, "ls-tree", commit, "--", link).split()
+    return entry[2] if entry[:1] and entry[0].startswith("100") else ""
+
+
+def _native_project(root: Path, visible: Sequence[str], commits: tuple[str, str]) -> bool:
+    """Whether the changed screens are native and neither commit holds web code."""
+    from native_ui import _origin_is_native
+
+    return bool(visible) and all(
+        _origin_is_native(list(visible), root, commit, verify_native=True)
+        for commit in commits
+    )
+
+
+def _tracked_pair_problem(
+    root: Path, before: str, after: str, head: str, base: str, *, dirty: bool
+) -> str | None:
+    """A native project's pair: Git blobs of the Before at the base and the After at the head. A golden that nobody rendered again is equal too, so a commit of this branch must have written the After after the last screen change."""
+    from capture_fresh import carry_changes
+
+    blobs = []
+    for side, link, commit in (("Before", before, base), ("After", after, head)):
+        if not (blob := _picture_blob(root, commit, link)):
+            where = "base" if commit == base else "head"
+            return f"the unchanged {side} picture {link} must be a tracked picture that the {where} commit ({commit[:12]}) holds"
+        blobs.append(blob)
+    if blobs[0] != blobs[1]:
+        return "the unchanged pair differs; the screen changed, so write a real ux_reference"
+    if dirty:
+        return "the unchanged pair cannot show uncommitted screen edits; commit them, then render the After picture again"
+    written = _git(root, "log", "-1", "--format=%H", f"{base}..{head}", "--", after)
+    again = "render it from the head into a new file, commit that file and link it"
+    if not written:
+        return f"the After picture {after} was not written on this branch; {again}"
+    if (later := carry_changes(root, {"commit": written}, head)) != []:
+        named = ", ".join((later or [])[:3])
+        return f"the After picture {after} was committed before files that can change the screen changed ({named}); {again}"
+    return None
+
+
 def unchanged_problem(
     root: Path,
     reference: str,
@@ -182,8 +237,9 @@ def unchanged_problem(
     allow_dirty_after: bool = False,
     edits: "Edits | None" = None,
     evidence: Path | None = None,
+    visible: Sequence[str] = (),
 ) -> str | None:
-    """The plan's `N/A — unchanged:` pair: equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
+    """The plan's `N/A — unchanged:` pair: in a native project, two tracked pictures (see _tracked_pair_problem); else equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     from browser import WIDTHS
 
     found = UNCHANGED_LINE.match(reference)
@@ -193,6 +249,10 @@ def unchanged_problem(
     stems, wrong = pair_stems(source, found)
     if not wrong and stems[0] == stems[1]:
         return "the unchanged pair needs separate Before and After captures"
+    if wrong and _native_project(root, visible, (base, head)):
+        return _tracked_pair_problem(
+            root, found[1], found[2], head, base, dirty=allow_dirty_after
+        )
     if wrong:
         return (
             f"the unchanged pair must name captures in .hard-eng/browser, not {wrong}"
