@@ -1,5 +1,13 @@
 (async (targets) => {
-  const LANDMARK = "header, nav, main, footer, aside, dialog";
+  const FRAME_PARTS = {
+    header: "header, [role=banner]",
+    nav: "nav, [role=navigation]",
+    footer: "footer, [role=contentinfo]",
+    aside: "aside, [role=complementary]",
+  };
+  const MAIN = "main, [role=main], dialog, [role=dialog]";
+  const UNSEEN = "iframe, frame, object, embed, canvas, video, audio";
+  const BUILD_ATTRIBUTES = /^(class|style|nonce|integrity|data-.*)$/;
   const digest = (text) => {
     let hash = 0xcbf29ce484222325n;
     for (const byte of new TextEncoder().encode(text)) {
@@ -42,11 +50,23 @@
 
   const parts = new Map();
   const partCounts = new Map();
+  const isInMain = (element) => {
+    for (let at = above(element); at; at = above(at)) {
+      if (at.matches(MAIN)) return true;
+    }
+    return false;
+  };
+  const kindOf = (element) => {
+    if (element === document.body) return "page";
+    if (isInMain(element)) return null;
+    if (element.matches(MAIN)) return "main";
+    return Object.keys(FRAME_PARTS).find((name) => element.matches(FRAME_PARTS[name])) ?? null;
+  };
   const partOf = (element) => {
     for (let at = element; at; at = above(at)) {
       if (parts.has(at)) return parts.get(at);
-      if (at === document.body || at.matches(LANDMARK)) {
-        const kind = at === document.body ? "page" : at.localName;
+      const kind = kindOf(at);
+      if (kind) {
         const count = (partCounts.get(kind) ?? 0) + 1;
         partCounts.set(kind, count);
         parts.set(at, count === 1 ? kind : `${kind}-${count}`);
@@ -57,7 +77,7 @@
   };
   const places = new Map();
   const labelCounts = new Map();
-  const measured = {};
+  const members = new Map();
   for (const element of everyElement) {
     const part = partOf(element);
     const name = label(element);
@@ -66,7 +86,36 @@
     labelCounts.set(key, count);
     const place = { part, element: count === 1 ? name : `${name}-${count}` };
     places.set(element, place);
-    (measured[part] ??= []).push(place.element);
+    if (!members.has(part)) members.set(part, []);
+    members.get(part).push(element);
+  }
+
+  const styleOf = (element, pseudo) => {
+    const style = getComputedStyle(element, pseudo);
+    if (pseudo && ["none", "normal"].includes(style.content)) return "";
+    return [...style].map((name) => style.getPropertyValue(name)).join(";");
+  };
+  const look = (element, _, elements) => {
+    const box = element.getBoundingClientRect();
+    const attributes = [...element.attributes]
+      .filter(({ name }) => !BUILD_ATTRIBUTES.test(name))
+      .map(({ name, value }) => [name, value])
+      .sort();
+    const styles = [null, "::before", "::after"].map((pseudo) => styleOf(element, pseudo));
+    const size = [box.width, box.height];
+    return [element.localName, elements.indexOf(above(element)), attributes, ownText(element), size, styles];
+  };
+  const printOf = async (name, elements) => {
+    if (/^(page|main)(-|$)/.test(name)) return "ownContent";
+    if (elements.some((element) => element.matches(UNSEEN))) return "hidden";
+    const text = JSON.stringify(elements.map(look)).replaceAll(location.origin, "");
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return { digest: [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+  };
+  const partFacts = {};
+  for (const [name, elements] of members) {
+    const names = elements.map((element) => places.get(element).element);
+    partFacts[name] = { print: await printOf(name, elements), elements: names };
   }
 
   const find = (path) => {
@@ -128,7 +177,7 @@
     path: location.pathname + location.search,
     width: innerWidth,
     isBlank: !everyElement.some(isContent),
-    measured,
+    parts: partFacts,
     places: targets.map(place),
     overflow,
   });

@@ -1,5 +1,5 @@
 use crate::forms::is_name;
-use crate::screen::{CaptureFacts, Check, Fault, Finding};
+use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print};
 use crate::tools::sha256_hex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,8 +11,8 @@ pub const AUDIT_TAGS: &str = "wcag2aa,wcag22aa";
 const SCRIPT: &str = include_str!("screen_page.js");
 const CONTRAST_RULE: &str = "color-contrast";
 const TOUCH_RULE: &str = "target-size";
-/// The part of a console error: the browser does not tell the script of each one.
-const PAGE: &str = "page";
+/// The part of each console error: the browser does not tell the script of each one.
+const CONSOLE: &str = "console";
 
 /// Why a page cannot be measured. It never holds text of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -217,9 +217,38 @@ struct PageData {
     path: String,
     width: u32,
     is_blank: bool,
-    measured: BTreeMap<String, BTreeSet<String>>,
+    parts: BTreeMap<String, PartData>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartData {
+    print: PrintData,
+    elements: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum PrintData {
+    Digest(String),
+    Hidden,
+    OwnContent,
+}
+
+impl From<PartData> for Part {
+    fn from(told: PartData) -> Self {
+        let print = match told.print {
+            PrintData::Digest(digest) => Print::Digest(digest),
+            PrintData::Hidden => Print::Hidden,
+            PrintData::OwnContent => Print::OwnContent,
+        };
+        Self {
+            print,
+            elements: told.elements,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -291,7 +320,11 @@ pub fn capture(
         }
     };
     let mut unread = BTreeSet::from_iter(visit_faults(asked, &page));
-    let mut measured = page.measured;
+    let mut measured: BTreeMap<String, Part> = page
+        .parts
+        .into_iter()
+        .map(|(name, part)| (name, part.into()))
+        .collect();
     let mut findings = Vec::new();
     if page.places.len() != audit.0.len() {
         unread.insert(Unread::AnswerForm);
@@ -301,8 +334,11 @@ pub fn capture(
             unread.insert(Unread::ElementIsGone);
             continue;
         };
-        let elements = measured.entry(place.part.clone()).or_default();
-        elements.insert(place.element.clone());
+        let Some(part) = measured.get_mut(&place.part) else {
+            unread.insert(Unread::AnswerForm);
+            continue;
+        };
+        part.elements.insert(place.element.clone());
         findings.extend(measures.into_iter().map(|measure| Finding {
             part: place.part.clone(),
             fault: measure.fault(place.element.clone()),
@@ -315,14 +351,21 @@ pub fn capture(
             pixels: one.pixels,
         },
     }));
-    measured.entry(PAGE.into()).or_default();
+    let all: Vec<&str> = messages.iter().map(String::as_str).collect();
+    measured.insert(
+        CONSOLE.into(),
+        Part {
+            print: Print::Digest(sha256_hex(all.join("\n").as_bytes())),
+            elements: BTreeSet::new(),
+        },
+    );
     findings.extend(messages.into_iter().map(|digest| Finding {
-        part: PAGE.into(),
+        part: CONSOLE.into(),
         fault: Fault::ConsoleError { digest },
     }));
     if !measured
         .iter()
-        .flat_map(|(part, elements)| std::iter::once(part).chain(elements))
+        .flat_map(|(name, part)| std::iter::once(name).chain(&part.elements))
         .all(|name| is_name(name))
     {
         unread.insert(Unread::ElementName);
