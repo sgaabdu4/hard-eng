@@ -383,6 +383,12 @@ def one_piece_keys(
 HOME_PATH_RE: re.Pattern[str] | None = None
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
+PLAN_MARKS = (
+    (
+        r"(?<![\w.~-])(?:/private)?(?:/tmp|/var/folders)/[A-Za-z0-9_]",
+        "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
+    ),
+)
 
 
 def home_paths(
@@ -408,19 +414,32 @@ def home_paths(
     ]
 
 
+def plan_marks(name: str, lines: list[tuple[int, str]]) -> list[str]:
+    return [
+        f"{name}:{number} {words}"
+        for number, line in lines
+        for pattern, words in PLAN_MARKS
+        if re.search(pattern, line)
+    ]
+
+
 def private_text(
     added: dict[str, list[tuple[int, str]]], candidates: set[str]
 ) -> list[str]:
     """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line."""
-    if not candidates:
-        return []
     from plans import is_plan_path
     from project_files import UNOWNED
 
     problems: list[str] = []
-    for name in sorted(candidates):
+    for name, lines in sorted(added.items()):
         if is_plan_path(Path(name)):
-            problems += home_paths(name, added[name])
-        elif name.lower().endswith(DOCUMENT_SUFFIXES) and not name.startswith(UNOWNED):
-            problems += home_paths(name, added[name], True)
+            if name in candidates:
+                problems += home_paths(name, lines)
+            problems += plan_marks(name, lines)
+        elif (
+            name in candidates
+            and name.lower().endswith(DOCUMENT_SUFFIXES)
+            and not name.startswith(UNOWNED)
+        ):
+            problems += home_paths(name, lines, True)
     return problems
