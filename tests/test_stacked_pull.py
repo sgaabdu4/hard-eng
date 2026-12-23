@@ -24,6 +24,14 @@ UNSTACK = (
     "repos/acme/widget/stacks/<stack number>/unstack`, then run this stage again; "
     "if the PR is still not clean, push a new head commit"
 )
+ALSO_STACKED = (
+    "the PR is also in a stack with base release, not main: "
+    f"if the block comes from the rules of release, {UNSTACK}"
+)
+ONLY_STACKED = (
+    "the PR is in a stack with base release, not main, and GitHub reports "
+    f"no other unmet requirement that this command reads: {UNSTACK}"
+)
 NO_CAUSE = (
     "the block is not an outstanding required review, "
     "and GitHub reports no other unmet requirement that this command reads"
@@ -53,21 +61,34 @@ def refusal(
     return said, update, calls
 
 
+@pytest.mark.parametrize(
+    ("review", "problem"),
+    [
+        (
+            {
+                "viewerCanMergeAsAdmin": False,
+                "reviewDecision": None,
+                "rollup": "FAILURE",
+                "contexts": RELEASE_SOURCE,
+            },
+            f"not every head check succeeded: release source; {ALSO_STACKED}",
+        ),
+        (
+            {"viewerCanMergeAsAdmin": False},
+            f"the author cannot bypass the review requirement; {ALSO_STACKED}",
+        ),
+        ({"reviewDecision": None}, ONLY_STACKED),
+        ({"reviewDecision": "APPROVED"}, ONLY_STACKED),
+    ],
+)
 def test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    review: dict[str, object],
+    problem: str,
 ) -> None:
-    review: dict[str, object] = {
-        "viewerCanMergeAsAdmin": False,
-        "reviewDecision": None,
-        "rollup": "FAILURE",
-        "contexts": RELEASE_SOURCE,
-    }
     said, update, _ = refusal(
         _fixture(tmp_path), monkeypatch, {"stack": STACKED}, review
-    )
-    problem = (
-        "the PR is in a stack with base release, not main, so the rules of release "
-        f"apply to it too: not every head check succeeded: release source; {UNSTACK}"
     )
     assert said == f"PR mergeability is not clean: blocked: {problem}"
     assert update == problem
