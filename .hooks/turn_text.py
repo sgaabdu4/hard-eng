@@ -199,10 +199,23 @@ def passed_notice(
     return {"systemMessage": notice} if notice else completion_notice(agent, output)
 
 
+def matched_decisions(root: Path, names: list[str]) -> dict[str, str]:
+    """ADR path to its title and Decision text, for each Accepted ADR whose prefix a name starts with."""
+    from plans import DECISION_SECTION, accepted_decisions
+
+    matched = {}
+    for name, content, prefixes in accepted_decisions(root):
+        if any(file.startswith(prefix) for file in names for prefix in prefixes):
+            title = content.splitlines()[0].lstrip("# ")
+            decision = DECISION_SECTION.search(content)
+            matched[name] = (
+                f"{title} ({name})\n{decision[1].strip() if decision else ''}"
+            )
+    return matched
+
+
 def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
     """Accepted ADRs matching these files and not yet shown this session; records them as shown."""
-    from plans import matched_decisions
-
     if state is None or not state.exists():
         return ""
     saved = json.loads(state.read_text())

@@ -732,27 +732,24 @@ def default_branch_point(
 ) -> str | None:
     if protected is not None:
         shipping_base, env = protected
-        return _point(root, env, shipping_base)
+        return _point(root, env, shipping_base)[0]
+    return point_and_reference(root)[0]
+
+
+def point_and_reference(root: Path) -> tuple[str | None, str]:
     return keep("references", ("branch_point", str(root)), lambda: _point(root))
 
 
 def _point(
     root: Path, env: dict[str, str] | None = None, shipping_base: str | None = None
-) -> str | None:
+) -> tuple[str | None, str]:
     for reference in release_references(root, shipping_base=shipping_base):
         try:
-            return _git_output(root, "merge-base", "HEAD", reference, env=env).strip()
+            point = _git_output(root, "merge-base", "HEAD", reference, env=env)
+            return point.strip(), reference
         except (subprocess.CalledProcessError, OSError):
             continue
-    return None
-
-
-def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str]:
-    if empty or "DESIGN.md" not in changed:
-        return []
-    from design_change import edit_refusals
-
-    return edit_refusals(root, changed)
+    return None, ""
 
 
 def note_targets(root: Path, base: str | None, stage: str | None, quick: bool) -> None:
@@ -876,19 +873,6 @@ def accepted_decisions(root: Path) -> list[tuple[str, str, list[str]]]:
             if prefixes and decision_field(content, "Status") == "Accepted":
                 found.append((name, content, prefixes))
     return found
-
-
-def matched_decisions(root: Path, names: list[str]) -> dict[str, str]:
-    """ADR path to its title and Decision text, for each Accepted ADR whose prefix a name starts with."""
-    matched = {}
-    for name, content, prefixes in accepted_decisions(root):
-        if any(file.startswith(prefix) for file in names for prefix in prefixes):
-            title = content.splitlines()[0].lstrip("# ")
-            decision = DECISION_SECTION.search(content)
-            matched[name] = (
-                f"{title} ({name})\n{decision[1].strip() if decision else ''}"
-            )
-    return matched
 
 
 def validate_decisions(root: Path, base: str | None = None) -> None:

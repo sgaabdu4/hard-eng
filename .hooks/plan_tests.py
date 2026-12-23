@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+from typing import cast
 
 from plans import (
     CHECKBOX_REST,
@@ -266,7 +267,9 @@ def note_regression_rows(root: Path, judged: list[Path]) -> None:
 
     plans = [path for path in judged if "] Regression:" in plan_text(path)]
     if plans and (held := KEPT.get("references")) is not None:
-        asked = ("changed", str(root), str(held.get(("branch_point", str(root)))))
+        branch = held.get(("branch_point", str(root)), (None, ""))
+        point = cast(tuple[str | None, str], branch)[0]
+        asked = ("changed", str(root), str(point))
         names = KEPT.get("listings", {}).get(asked)
         held[("regression rows", str(root))] = (plans, names)
 

@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import RECORD, generated_sources, record_skip
 from plans import _is_test as is_test_path
-from plans import default_branch_point, design_edit_refusals
+from plans import default_branch_point
 from project_files import GIT_LISTING, UNOWNED, instruction_lint, left_out
 from source_scan import (
     HASH,
@@ -940,7 +940,10 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    refusals += design_edit_refusals(root, changed, empty)
+    if "DESIGN.md" in changed and not empty:
+        from design_change import edit_refusals
+
+        refusals += edit_refusals(root, changed)
     if any(added.values()):
         from secret_text import one_piece_keys, private_text
 
