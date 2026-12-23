@@ -1,0 +1,247 @@
+mod git;
+mod host;
+mod options;
+mod shell;
+
+use options::{Argument, Form};
+use shell::{Call, RUN_TIME, Word};
+
+/// Why a command is refused, with the step to take.
+enum Refusal {
+    Named(String),
+    /// A word that decides is built at run time.
+    Hidden(&'static str),
+}
+
+impl Refusal {
+    fn text(self) -> String {
+        match self {
+            Refusal::Named(text) => text,
+            Refusal::Hidden(what) => format!(
+                "The guard cannot read {what} in this command, because a variable or a substitution stands in its place. Write the word itself."
+            ),
+        }
+    }
+}
+
+/// The first refusal of a shell command. `base` gives the base branch of the project, if it is known.
+pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<String> {
+    let mut texts = vec![command.to_owned()];
+    while let Some(text) = texts.pop() {
+        let reading = match shell::read(&text) {
+            Ok(reading) => reading,
+            Err(why) => return Some(format!("The guard cannot read this command: {why}.")),
+        };
+        if reading.kept.iter().any(git::carries_hooks_path) {
+            return Some(git::override_refusal("").text());
+        }
+        for call in reading.calls {
+            if let Some(refusal) = judge(call, base, &mut texts) {
+                return Some(refusal.text());
+            }
+        }
+        let mut unread = reading.unread.iter().map(|word| program(word));
+        if let Some(name) = unread.find(|word| PROGRAMS.contains(word))
+            && unread.any(|word| DECIDING.contains(&word) || word.contains(RUN_TIME))
+        {
+            return Some(format!(
+                "The guard cannot read the part of this command that holds `{name}`. Give that command on its own, in plain form."
+            ));
+        }
+    }
+    None
+}
+
+const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
+
+/// The words after those programs that a refusal can follow from.
+const DECIDING: [&str; 10] = [
+    "push", "commit", "merge", "pull", "rebase", "am", "config", "pr", "mr", "api",
+];
+
+fn program(word: &str) -> &str {
+    word.rsplit('/').next().unwrap_or(word)
+}
+
+fn judge(
+    mut call: Call,
+    base: &dyn Fn() -> Option<String>,
+    texts: &mut Vec<String>,
+) -> Option<Refusal> {
+    unwrap(&mut call, texts);
+    let overridden = call.assignments.iter().any(git::carries_hooks_path);
+    let first = call.words.first().cloned().unwrap_or_default();
+    let words = call.words.get(1..).unwrap_or_default();
+    let name = program(&first.text);
+    let found = match name {
+        "git" => return git::judge(words, overridden, base),
+        "gh" => host::judge("gh", words, &call.input),
+        "glab" => host::judge("glab", words, &call.input),
+        "sh" | "bash" | "zsh" | "dash" => {
+            texts.extend(shell_text(words, &call.input));
+            None
+        }
+        "eval" => {
+            let words: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+            texts.push(words.join(" "));
+            None
+        }
+        _ if name.contains(RUN_TIME) => {
+            let judged = [
+                git::judge(words, false, base),
+                host::judge("gh", words, &call.input),
+                host::judge("glab", words, &call.input),
+            ];
+            let named = |found: &Option<Refusal>| matches!(found, Some(Refusal::Named(_)));
+            judged
+                .iter()
+                .any(named)
+                .then_some(Refusal::Hidden("the program name"))
+        }
+        _ => None,
+    };
+    found.or_else(|| overridden.then(|| git::override_refusal("")))
+}
+
+fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
+    let form = Form {
+        values: "oO",
+        long: &["rcfile", "init-file"],
+        ..Form::default()
+    };
+    let (options, at) = options::scan(words, form, true);
+    let has = |letter: &str| {
+        options
+            .iter()
+            .any(|option| matches!(option, Argument::Flag(name) if name == letter))
+    };
+    let operand = words.get(at);
+    if has("-c") {
+        return operand.map(|word| word.text.clone());
+    }
+    if operand.is_none() || has("-s") {
+        return input.last().map(|word| word.text.clone());
+    }
+    None
+}
+
+struct Wrapper {
+    form: Form,
+    operands: usize,
+    assignments: bool,
+}
+
+fn wrapper(name: &str) -> Option<Wrapper> {
+    let (values, long): (_, &'static [&'static str]) = match name {
+        "env" => ("uCS", &["unset", "chdir", "split-string"]),
+        "command" | "nohup" => ("", &[]),
+        "exec" => ("a", &[]),
+        "time" => ("fo", &["format", "output"]),
+        "timeout" => ("ks", &["kill-after", "signal"]),
+        "nice" => ("n", &["adjustment"]),
+        "sudo" => (
+            "ughpCDRTUrt",
+            &[
+                "user",
+                "group",
+                "host",
+                "prompt",
+                "close-from",
+                "chdir",
+                "chroot",
+                "command-timeout",
+                "other-user",
+                "role",
+                "type",
+            ],
+        ),
+        "xargs" => (
+            "nPILdasE",
+            &[
+                "max-args",
+                "max-procs",
+                "delimiter",
+                "arg-file",
+                "max-chars",
+            ],
+        ),
+        _ => return None,
+    };
+    Some(Wrapper {
+        form: Form {
+            values,
+            attached: if name == "xargs" { "iel" } else { "" },
+            long,
+            short_forms: false,
+        },
+        operands: usize::from(name == "timeout"),
+        assignments: matches!(name, "env" | "sudo"),
+    })
+}
+
+/// Takes away each program that only starts the program after it.
+fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
+    while let Some((name, found)) = call.words.first().and_then(|first| {
+        let name = program(&first.text).to_owned();
+        wrapper(&name).map(|found| (name, found))
+    }) {
+        let words = call.words.split_off(1);
+        let (options, mut at) = options::scan(&words, found.form, true);
+        let mut replaced = None;
+        for option in &options {
+            match option {
+                Argument::Flag(flag) if name == "command" && matches!(&**flag, "-v" | "-V") => {
+                    call.words.clear();
+                    return;
+                }
+                Argument::Value(flag, value) if name == "env" => {
+                    if matches!(&**flag, "-S" | "--split-string") {
+                        texts.push(value.text.clone());
+                    }
+                }
+                Argument::Flag(flag) if name == "xargs" && flag == "-i" => {
+                    replaced = Some("{}".to_owned());
+                }
+                Argument::Value(flag, value)
+                    if name == "xargs" && matches!(&**flag, "-I" | "--replace") =>
+                {
+                    replaced = Some(value.text.clone());
+                }
+                _ => {}
+            }
+        }
+        at += found.operands;
+        while found.assignments
+            && let Some(word) = words.get(at)
+            && (word.is_all_run_time() && name == "env"
+                || is_assignment(&word.text)
+                || word.text == "-")
+        {
+            call.assignments.push(word.clone());
+            at += 1;
+        }
+        call.words = words.get(at..).unwrap_or_default().to_vec();
+        if name == "xargs" {
+            given_at_run_time(&mut call.words, replaced.as_deref());
+        }
+    }
+}
+
+fn is_assignment(text: &str) -> bool {
+    text.split_once('=').is_some_and(|(name, _)| {
+        name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && name.starts_with(|c: char| !c.is_ascii_digit())
+    })
+}
+
+fn given_at_run_time(words: &mut Vec<Word>, replaced: Option<&str>) {
+    match replaced.filter(|mark| !mark.is_empty()) {
+        Some(mark) => {
+            for word in words {
+                word.text = word.text.replace(mark, &RUN_TIME.to_string());
+            }
+        }
+        None if !words.is_empty() => words.push(Word::plain(&RUN_TIME.to_string())),
+        None => {}
+    }
+}
