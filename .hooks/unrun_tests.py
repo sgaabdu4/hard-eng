@@ -1,7 +1,11 @@
 """HE-TEST-RUNS: refuses a test file that no CI file and no gate runs, and names the nearest suite that can take it."""
 
 import json
+import posixpath
 import re
+import shlex
+import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -494,3 +498,301 @@ def unrun_kinds(
     if cited := cited_files(texts, changed, missing):
         kinds.append((PLAN_HEADER, cited))
     return kinds
+
+
+SPEC_RECORDS = "hard-eng/spec-runs.jsonl"
+BY_HAND = frozenset(
+    {"schedule", "workflow_dispatch", "repository_dispatch", "workflow_call"}
+)
+BROWSER_MARKS = (
+    "'@playwright/test'",
+    '"@playwright/test"',
+    "'playwright'",
+    '"playwright"',
+    "from playwright",
+    "import playwright",
+    "age.goto(",
+    "cy.visit(",
+)
+MODULE_ENDS = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+
+
+def browser_specs(root: Path) -> dict[str, str]:
+    """The text of each JavaScript, TypeScript and Python test file that drives a browser."""
+    from whole_project import listed_names, text_files
+
+    named = (KINDS[JS], KINDS[PY])
+    names = [one for one in listed_names(root) if any(k.search(one) for k in named)]
+    texts = text_files(root, names)
+    found = test_files(texts)
+    return {
+        name: texts[name]
+        for name in (*found[JS], *found[PY])
+        if any(mark in texts[name] for mark in BROWSER_MARKS)
+    }
+
+
+def quoted_after(text: str, word: str, bracket: bool = True) -> list[str]:
+    """The quoted text that follows each `word`, with one opening bracket before it when `bracket`."""
+    found: list[str] = []
+    for part in text.split(word)[1:]:
+        rest = part.lstrip()
+        if bracket:
+            rest = rest.removeprefix("(").lstrip()
+        if rest[:1] in {"'", '"', "`"}:
+            value, closed, _ = rest[1:].partition(rest[0])
+            if closed and value.split() == [value]:
+                found.append(value)
+    return found
+
+
+def page_path(address: str) -> str:
+    return address.partition("?")[0].partition("#")[0].rstrip("/") or "/"
+
+
+def changed_routes(root: Path, changed: set[str]) -> set[str]:
+    """The routes of the changed plans, when a changed file can change a screen."""
+    from plans import is_plan_path
+
+    if not (plans := [one for one in changed if is_plan_path(Path(one))]):
+        return set()
+    from capture_fresh import screen_neutral, ui_patterns
+    from ui_plan_owner import surface_routes_or_problem
+
+    patterns = ui_patterns(root)
+    if all(screen_neutral(one, patterns, set()) for one in changed):
+        return set()
+    return {
+        page_path(route)
+        for name in plans
+        if (root / name).is_file()
+        for route in surface_routes_or_problem((root / name).read_text())[0]
+    }
+
+
+def spec_link(name: str, text: str, routes: set[str], changed: set[str]) -> str:
+    """How a spec reaches the change: a literal page that it opens, or a relative import; else empty."""
+    for address in (
+        *quoted_after(text, "age.goto(", False),
+        *quoted_after(text, "cy.visit(", False),
+    ):
+        if address[0] == "/" and "$" not in address and page_path(address) in routes:
+            return f"opens {page_path(address)}"
+    for module in (
+        *quoted_after(text, "from", False),
+        *quoted_after(text, "import"),
+        *quoted_after(text, "require"),
+    ):
+        if not module.startswith(("./", "../")):
+            continue
+        target = posixpath.normpath(join(folder_of(name), module))
+        for end in MODULE_ENDS:
+            for each in (f"{target}{end}", f"{target}/index{end}"):
+                if each in changed:
+                    return f"imports {each}"
+    return ""
+
+
+def by_hand_workflows(texts: Mapping[str, str]) -> set[str]:
+    """The GitHub workflows that no change starts: only a schedule or a person does, directly or through a call."""
+    parsed = {
+        name: workflow_parts(text)
+        for name, text in texts.items()
+        if name.startswith(".github/workflows/") and ci_file(name)
+    }
+    started: list[str] = []
+    for name, (data, _) in parsed.items():
+        on = data.get("on", data.get(True))
+        triggers = set(words_of(list(on) if isinstance(on, dict) else on))
+        if not triggers or triggers - BY_HAND:
+            started.append(name)
+    for name in started:
+        for job in map(mapping, parsed[name][1].values()):
+            called = str(job.get("uses", "")).removeprefix("./")
+            if called in parsed and called not in started:
+                started.append(called)
+    return parsed.keys() - set(started)
+
+
+def recorded_specs(root: Path) -> set[str]:
+    """The specs with a passing run of this code: no file but a plan differs from the recorded commit."""
+    from plans import is_plan_path
+    from real_service import _git, _records
+
+    path = _records(root, SPEC_RECORDS)
+    try:
+        lines = path.read_text().splitlines() if path else []
+    except OSError:
+        return set()
+    current: dict[str, bool] = {}
+    found: set[str] = set()
+    for line in lines:
+        try:
+            entry = mapping(json.loads(line))
+        except ValueError:
+            continue
+        commit = str(entry.get("commit", ""))
+        if commit and commit not in current:
+            later = _git(root, "diff", "--name-only", "--no-renames", commit, "--")
+            current[commit] = later is not None and all(
+                is_plan_path(Path(one)) for one in later.splitlines()
+            )
+        if current.get(commit):
+            found.add(str(entry.get("target", "")))
+    return found
+
+
+def spec_run_problems(root: Path, base: str | None) -> list[str]:
+    """The refusal of the browser specs that no gate runs, that the change reaches and that have no run at the head. CI keeps no record, so it skips this."""
+    from gate_config import changed_files
+    from plans import default_branch_point, is_plan_path
+
+    if not (root / GATES).is_file():
+        return []
+    if (point := base or default_branch_point(root)) is None:
+        return []
+    changed = changed_files(root, point) or set()
+    if all(is_plan_path(Path(one)) or one.endswith(".md") for one in changed):
+        return []
+    routes = changed_routes(root, changed)
+    linked = {
+        name: link
+        for name, text in browser_specs(root).items()
+        if (link := spec_link(name, text, routes, changed))
+    }
+    if not linked:
+        return []
+    from real_service import _in_ci
+
+    if _in_ci():
+        return []
+    missing = linked.keys() - recorded_specs(root)
+    if not missing:
+        return []
+    from whole_project import listed_names, project_names, text_files
+
+    names = project_names(root, listed_names(root), legacy_hooks=False)
+    texts = text_files(root, names)
+    skipped = by_hand_workflows(texts)
+    walk = follow(
+        root, {name: one for name, one in texts.items() if name not in skipped}
+    )
+    missing -= walk.reached.keys() | set().union(*walk.doubts.values())
+    if not missing:
+        return []
+    listed = ", ".join(f"{name} ({linked[name]})" for name in sorted(missing))
+    command = f"python3 .hooks/hard-eng.py spec-run {shlex.join(sorted(missing))}"
+    problem = (
+        "HE-TEST-RUNS: no gate runs these browser specs, and the change reaches them: "
+        f"{listed}. Each needs a passing run at this head. Commit your changes, then run "
+        f"`{command}`."
+    )
+    if left := [one for one in sorted(missing) if not spec_runner(root, texts, one)[2]]:
+        problem += (
+            f" No test config selects {', '.join(left)}: add each to one, or delete it, "
+            "before you run the command."
+        )
+    return [problem]
+
+
+def spec_runner(
+    root: Path, texts: Mapping[str, str], name: str
+) -> tuple[str, list[str], bool]:
+    """The package folder of a spec, the command of its runner there with the config that selects the spec, and whether one does."""
+    python = name.endswith(".py")
+    markers = ("pyproject.toml",) if python else ("package.json",)
+    folders = [folder_of(name)]
+    while folders[-1]:
+        folders.append(folder_of(folders[-1]))
+    folder = next(
+        (one for one in folders if any(join(one, end) in texts for end in markers)), ""
+    )
+    path = name.removeprefix(f"{folder}/") if folder else name
+    if python:
+        locked = any(join(one, "uv.lock") in texts for one in folders)
+        head = ["uv", "run", "pytest"] if locked else ["python3", "-m", "pytest"]
+        return folder, [*head, path], True
+    locks = {**LOCKS, "bun.lock": "bun", "bun.lockb": "bun"}
+    tool = next(
+        (
+            locks[lock]
+            for one in folders
+            for lock in locks
+            if (root / one / lock).is_file()
+        ),
+        "npm",
+    )
+    start = {"pnpm": ["pnpm", "exec"], "yarn": ["yarn"], "bun": ["bun", "x"]}.get(
+        tool, ["npx", "--no-install"]
+    )
+    if "cy.visit(" in texts[name]:
+        return folder, [*start, "cypress", "run", "--spec", path], True
+    pattern = re.escape(path) if set(path) & set("[](){}+") else path
+    configs = [
+        each.rpartition("/")[2]
+        for each, text in texts.items()
+        if folder_of(each) == folder
+        and ".config." in each
+        and ("testDir" in text or "@playwright/test" in text)
+    ]
+    project = Project(root, texts, test_files(texts), Settings(texts))
+    default = [each for each in configs if each.startswith("playwright.config.")]
+    others = [[f"--config={each}"] for each in sorted({*configs} - {*default})]
+    for flags in [[], *others] if default else [*others, []]:
+        trial = Walk(project, {})
+        trial.command(["playwright", "test", pattern, *flags], Place(folder, {}, ""))
+        if name in trial.reached:
+            return folder, [*start, "playwright", "test", pattern, *flags], True
+    return folder, [*start, "playwright", "test", pattern], False
+
+
+def spec_run_command(words: list[str]) -> int:
+    """`spec-run`: run each spec from its package folder, or the given command once, and record each run that exits 0."""
+    from plans import is_plan_path
+    from real_service import _git, checkout_head, recorded_run
+    from whole_project import text_files
+
+    at = words.index("--") if "--" in words else len(words)
+    specs, command = words[:at], words[at + 1 :]
+    try:
+        root, head = checkout_head()
+        names = [
+            Path(one).resolve().relative_to(root.resolve()).as_posix() for one in specs
+        ]
+        if not names or not all((root / name).is_file() for name in names):
+            raise ValueError("name one or more spec files of this repository")
+        later = _git(root, "diff", "--name-only", "HEAD", "--") or ""
+        if dirty := [one for one in later.splitlines() if not is_plan_path(Path(one))]:
+            raise ValueError(
+                f"commit these files first, so that the record stands for them: {', '.join(dirty[:3])}"
+            )
+    except ValueError as error:
+        print(f"spec-run: {error}", file=sys.stderr)
+        return 2
+    kind = ("spec-run", SPEC_RECORDS)
+    if command:
+        runs = [(root, command, names)]
+    else:
+        listed = subprocess.check_output(
+            ["git", "ls-files", "-z"], cwd=root, text=True
+        ).split("\0")
+        texts = text_files(root, [one for one in listed if one])
+        runs = []
+        for name in names:
+            folder, derived, _ = spec_runner(root, texts, name)
+            runs.append((root / folder, derived, [name]))
+    failed = 0
+    for cwd, run, proved in runs:
+        code = recorded_run(
+            kind, root, (cwd, run, {}), head, [("", one) for one in proved]
+        )
+        if code:
+            print(
+                f"spec-run: when `{shlex.join(run)}` does not select the spec, run "
+                f"`python3 .hooks/hard-eng.py spec-run {shlex.join(proved)} -- <the command that runs it>`",
+                file=sys.stderr,
+            )
+        else:
+            print(f"spec-run: recorded {', '.join(proved)} at {head[:12]}")
+        failed = failed or code
+    return failed
