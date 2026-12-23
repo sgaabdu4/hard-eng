@@ -1,17 +1,25 @@
 """A capture counts at a commit only when each file that the page can show has the bytes that the capture showed."""
 
+import json
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import capture_fresh
+import local_ui_proof
 import pytest
 import ui_measure
-from conftest import git
+import ui_unchanged
+from conftest import commit, git, init
 from test_capture_freshness import (
+    WIDTHS,
     after_problem,
     change,
     ui_repo,
     write_capture,
 )
+from test_local_ui_proof import clear_ci, web_change_repo, write_clean_browser
+from test_ui_quality import UNCHANGED_UX, write_look
 
 
 def captured(tmp_path: Path, files: dict[str, str | None]) -> Path:
@@ -188,3 +196,292 @@ def test_a_failed_git_status_marks_the_capture_dirty(tmp_path: Path) -> None:
     assert state["commit"] == head
     assert state["dirty"] is True
     assert not capture_fresh.capture_current(root, state, head)
+
+
+def take(root: Path, name: str = "after", same: bytes = b"") -> None:
+    """A capture as `browser capture` records it, from the checkout as it is."""
+    folder = root / ".hard-eng/browser"
+    folder.mkdir(parents=True, exist_ok=True)
+    for width in WIDTHS:
+        image = folder / f"{name}-{width}.png"
+        image.write_bytes(same or f"{name}-{width}".encode())
+        ui_measure.write_record(root, image, width, [], "/account")
+
+
+def edit(root: Path, files: Mapping[str, str | None]) -> None:
+    for name, text in files.items():
+        path = root / name
+        if text is None:
+            path.unlink()
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+SHOWN = {"src/App.tsx": "export const App = () => <p>New</p>;\n"}
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        SHOWN,
+        {"src/App.tsx": None},
+        {**SHOWN, "src/Card.tsx": "export const Card = 1;\n"},
+        {**SHOWN, "package.json": '{"name": "new"}\n'},
+        {**SHOWN, "shared/theme.ts": "export const theme = 1;\n"},
+        {**SHOWN, "PLAN.md": "# Edited plan\n"},
+        {**SHOWN, "README.md": "# Shown\n", "tests/test_app.py": "x = 1\n"},
+        {"src/a name.tsx": "export const a = 1;\n"},
+    ],
+    ids=[
+        *("edit", "delete", "new file", "app file", "new outside", "plan"),
+        *("text and test", "space"),
+    ],
+)
+def test_a_dirty_capture_carries_to_the_commit_of_its_bytes(
+    tmp_path: Path, shown: dict[str, str | None]
+) -> None:
+    root = ui_repo(tmp_path)
+    edit(root, shown)
+    take(root)
+    commit(root, "commit what the capture showed")
+    assert after_problem(root) is None
+
+
+@pytest.mark.parametrize(
+    ("shown", "later", "committed", "named"),
+    [
+        (SHOWN, {"src/App.tsx": "other\n"}, ["."], "src/App.tsx"),
+        (
+            SHOWN,
+            {"src/App.tsx": "export const App = () => <p>Old</p>;\n", "tests/a.py": ""},
+            ["."],
+            "src/App.tsx",
+        ),
+        (
+            {**SHOWN, "src/api.ts": "export const api = 2;\n"},
+            {},
+            ["src/App.tsx"],
+            "src/api.ts",
+        ),
+        (
+            {**SHOWN, "shared/theme.ts": "export const theme = 1;\n"},
+            {},
+            ["src/App.tsx"],
+            "shared/theme.ts",
+        ),
+        (SHOWN, {"src/api.ts": "export const api = 2;\n"}, ["."], "src/api.ts"),
+        (
+            {**SHOWN, "README.md": "# Shown\n"},
+            {"README.md": "# App\n"},
+            ["."],
+            "README.md",
+        ),
+        (
+            {**SHOWN, "src/components/Button.test.tsx": "shown\n"},
+            {},
+            ["src/App.tsx"],
+            "src/components/Button.test.tsx",
+        ),
+    ],
+    ids=[
+        *("edited", "reverted", "part committed", "left untracked", "more work"),
+        *("unnamed text put back", "unnamed test file not committed"),
+    ],
+)
+def test_a_dirty_capture_does_not_carry_to_other_bytes(
+    tmp_path: Path,
+    shown: dict[str, str | None],
+    later: dict[str, str | None],
+    committed: list[str],
+    named: str,
+) -> None:
+    root = ui_repo(tmp_path)
+    edit(root, shown)
+    take(root)
+    edit(root, later)
+    git(root, "add", *committed)
+    git(root, "commit", "-qm", "commit")
+    problem = after_problem(root)
+    assert problem is not None and "uncommitted changes" in problem
+    assert named in problem
+
+
+def test_a_dirty_capture_at_the_head_says_that_a_commit_is_enough(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    edit(root, SHOWN)
+    take(root)
+    problem = after_problem(root) or ""
+    assert "commit exactly what it showed, and it counts" in problem
+    assert "capture again" not in problem
+
+
+def test_a_later_edit_of_an_unnamed_test_keeps_the_capture_of_a_dirty_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, commit_work=False)
+    edit(root, {"tests/test_app.py": "x = 1\n"})
+    after = write_clean_browser(root, route="/account")
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    edit(root, {"tests/test_app.py": "x = 2\n"})
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_a_file_name_that_is_no_utf8_text_breaks_no_carry(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    (root / os.fsdecode(b"docs-\xe9.txt")).write_text("text\n")
+    commit(root, "a name in another encoding")
+    edit(root, SHOWN)
+    take(root)
+    commit(root, "commit what the capture showed")
+    assert after_problem(root) is None
+
+
+def test_a_dirty_submodule_keeps_the_capture_from_a_carry(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    part = root / "widgets"
+    init(part)
+    (part / "a.ts").write_text("one\n")
+    pin = commit(part, "part")
+    (root / ".gitmodules").write_text(
+        '[submodule "widgets"]\n\tpath = widgets\n\turl = ./widgets\n\tignore = all\n'
+    )
+    git(root, "add", ".gitmodules")
+    git(root, "update-index", "--add", "--cacheinfo", f"160000,{pin},widgets")
+    git(root, "commit", "-qm", "pin")
+    (part / "a.ts").write_text("two\n")
+    edit(root, SHOWN)
+    take(root)
+    git(root, "add", "src/App.tsx")
+    git(root, "commit", "-qm", "the app file only")
+    assert after_problem(root) is not None
+
+
+def test_a_dirty_capture_is_no_base_capture(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    edit(root, SHOWN)
+    take(root)
+    base = commit(root, "commit what the capture showed")
+    head = change(root, {"tests/test_app.py": "def test_b() -> None: ...\n"})
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    for ancestor_only in (True, False):
+        assert not capture_fresh.base_capture_counts(
+            root, record, base, head, require_ancestor=ancestor_only
+        )
+    assert capture_fresh.capture_current(root, record, head)
+
+
+def test_an_unchanged_pair_accepts_an_after_capture_that_was_committed(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    base = git(root, "rev-parse", "HEAD")
+    take(root, "before", b"same-screen")
+    edit(root, SHOWN)
+    take(root, "after", b"same-screen")
+    head = commit(root, "a change that draws the same")
+    assert ui_unchanged.unchanged_problem(root, UNCHANGED_UX, head, base) is None
+
+
+def proven(tmp_path: Path) -> tuple[Path, str]:
+    """A dirty checkout whose local UI proof passes."""
+    root = web_change_repo(tmp_path, commit_work=False)
+    after = write_clean_browser(root, route="/account")
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    return root, str(root / "src/App.tsx")
+
+
+def record_time(root: Path, offset: int) -> int:
+    record = root / ".hard-eng/browser/after-390.json"
+    return record.stat().st_mtime_ns + offset * 5_000_000_000
+
+
+def test_a_rewrite_with_the_same_bytes_keeps_the_dirty_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root, app = proven(tmp_path)
+    Path(app).write_bytes(Path(app).read_bytes())
+    later = record_time(root, 1)
+    os.utime(app, ns=(later, later))
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["dirty", "clean record"])
+def test_an_edit_after_the_capture_refuses_it_whatever_the_file_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    clear_ci(monkeypatch)
+    root = web_change_repo(tmp_path, commit_work=committed)
+    after = write_clean_browser(root, route="/account")
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    (root / "src/App.tsx").write_text("export const App = () => <p>Later</p>;\n")
+    earlier = record_time(root, -1)
+    os.utime(root / "src/App.tsx", ns=(earlier, earlier))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "predates the latest UI edit" in problem
+    assert "src/App.tsx" in problem
+
+
+def recaptured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, int]:
+    """A proven checkout, then an edit that draws the same picture and a new capture; the returned time is later than the first capture."""
+    clear_ci(monkeypatch)
+    root, app = proven(tmp_path)
+    Path(app).write_text("export const App = () => <p>Same picture</p>;\n")
+    later = record_time(root, 1)
+    os.utime(app, ns=(later, later))
+    write_clean_browser(root, route="/account")
+    return root, later
+
+
+def test_a_look_counts_after_a_new_capture_of_the_same_picture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, later = recaptured(tmp_path, monkeypatch)
+    os.utime(root / "src/App.tsx", ns=(later * 2, later * 2))
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_a_record_without_hashes_is_judged_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root, app = proven(tmp_path)
+    for path in (root / ".hard-eng/browser").glob("*.json"):
+        data = json.loads(path.read_text())
+        data.pop("dirty_files", None)
+        path.write_text(json.dumps(data))
+    later = record_time(root, 1)
+    os.utime(app, ns=(later, later))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "predates the latest UI edit" in problem
+    commit(root, "ui work")
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    assert not capture_fresh.capture_current(
+        root, record, git(root, "rev-parse", "HEAD")
+    )
+
+
+def test_a_look_needs_a_new_run_when_the_new_capture_has_no_hashes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, later = recaptured(tmp_path, monkeypatch)
+    for path in (root / ".hard-eng/browser").glob("*.json"):
+        data = json.loads(path.read_text())
+        data.pop("dirty_files")
+        path.write_text(json.dumps(data))
+        os.utime(path, ns=(later * 2, later * 2))
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "Look review: the record predates" in problem
+
+
+def test_a_dirty_symlink_keeps_the_capture_from_a_carry(tmp_path: Path) -> None:
+    root = ui_repo(tmp_path)
+    (root / "src/theme.ts").symlink_to("App.tsx")
+    take(root)
+    commit(root, "commit the link")
+    assert after_problem(root) is not None
