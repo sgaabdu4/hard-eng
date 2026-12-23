@@ -25,6 +25,18 @@ FRAME_PARTS = (
 )
 CONTENT = "article,section,aside,dialog,li,[role=dialog]"
 MOVE_PX = 1
+END_WIDTHS = {390: 320, 1280: 3840}
+END_RULES = frozenset(
+    [
+        "overflow",
+        "clipped-control",
+        "clipped-chrome",
+        "clipped-box",
+        "clipped-menu",
+        "tap-size",
+        "long-line",
+    ]
+)
 MOVES = 3
 WAIT_READY_JS = """(async () => {
 const sel = SEL_JSON;
@@ -485,6 +497,25 @@ def _judge_state(
     return None if found is None else (page[0], found)
 
 
+def end_page(
+    step: Callable[..., str],
+    measure: Callable[[], tuple[list[Finding], bool]],
+    url: str,
+    landed: str,
+    end: int,
+    wait_steps: Sequence[Sequence[str]],
+    auth_state: str | None,
+) -> StatePage | None:
+    """The loaded page at one end of the screen range: measured only, with no picture, and opened again, since the captured page holds fixed boxes in place of its frames."""
+    if wait_steps:
+        fresh_open(step, end, auth_state)
+    else:
+        step("set", "viewport", str(end), "900")
+    opened = _wait_ready(step, state_open(step, url, (), ""), wait_steps)
+    page = _judge_state(step, measure, landed, list, opened)
+    return page and (False, [item for item in page[1] if item["rule"] in END_RULES])
+
+
 def state_pages(
     step: Callable[..., str],
     measure: Callable[[], tuple[list[Finding], bool]],
@@ -494,8 +525,13 @@ def state_pages(
     wait_steps: Sequence[Sequence[str]],
     auth_state: str | None,
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
+    """At each width, the ends of the screen range (`END_WIDTHS`), each kept with the nearest captured width under a state named after the end, then the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
+    for width in sorted(END_WIDTHS.keys() & places):
+        end, landed = END_WIDTHS[width], places[width][1]
+        pages[width][f"{end} px"] = end_page(
+            step, measure, url, landed, end, wait_steps, auth_state
+        )
     if not wait_steps:
         step(*FAIL_DATA)
     for state, setup in (("error", ()), ("empty", EMPTY_ON)):
@@ -536,6 +572,8 @@ def add_states(
         for state, page in pages[width].items():
             if page is None:
                 missed.append(state)
+            elif state.endswith(" px"):
+                payload["findings"] += end_only(state, page[1], loaded)
             else:
                 payload["findings"] += state_extra(state, *page, loaded)
         if missed:
@@ -548,6 +586,16 @@ def add_states(
                 file=sys.stderr,
             )
         record.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def end_only(state: str, found: list[Finding], loaded: list[Finding]) -> list[Finding]:
+    """The findings of an end of the screen range that the captured width does not show at the same place, whatever their sizes."""
+    seen = {(item["rule"], item.get("at")) for item in loaded}
+    return [
+        {**item, "state": state}
+        for item in found
+        if (item["rule"], item.get("at")) not in seen
+    ]
 
 
 def state_only(
