@@ -24,11 +24,16 @@ UI_ONLY_CALLS = frozenset({"closest", "matches", "find", "contains"})
 FIRST_ARG_CALLS = frozenset(
     ("click", "hover", "evaluate", "contains", "$", "$$", "$eval", "$$eval", "$x")
 )
+NEW_CALLS = frozenset(
+    ("contains", "$", "$$", "$eval", "$$eval", "$x", "waitForXPath", "xpath object")
+    + ("find_element_by_xpath", "find_elements_by_xpath")
+)
 SELECTOR_MODES = {
     "className": "class",
     "xpath": "xpath",
     "evaluate": "xpath",
     "$x": "xpath",
+    "xpath object": "xpath",
     "waitForXPath": "xpath",
     "find_element_by_xpath": "xpath",
     "find_elements_by_xpath": "xpath",
@@ -76,6 +81,10 @@ HASHED_CSS_MODULE = re.compile(
     r"\.[A-Za-z][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)+___?(?:[A-Za-z0-9_]|-(?!-)){5,}(?![A-Za-z0-9_-])"
     r"|\._[A-Za-z](?:[A-Za-z0-9-]|_(?!_))*_[A-Za-z0-9]{5,}_\d+(?![A-Za-z0-9_-])"
 )
+HASH_MARK = re.compile(r"[A-Z0-9]")
+XPATH_OBJECT = re.compile(
+    r"\s*(?=\{)(?:\{\s*(['\"]?)xpath\1\s*:|\{[^{}]*?\busing['\"]?\s*:\s*(['\"`])xpath\2)"
+)
 QUOTED_VALUE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 CY_CALL = re.compile(r"\bcy\s*\.")
 MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
@@ -83,7 +92,7 @@ TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 SELECTOR_CALL = re.compile(
     r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css|xpath|className)"
     r"|\bcy\s*\.\s*(?P<cy_method>get|xpath)"
-    r"|\b(?:cy|Cypress|\w*[pP]age|\w*[bB]rowser|\w*[fF]rame)\s*\.\s*"
+    r"|\b(?:cy|Cypress|\w*[pP]age|\w*[bB]rowser|\w*[fF]rame)\s*\??\.\s*"
     r"(?P<dollar>\$x|\$\$?(?:eval)?)"
     r"|\b(?P<doc>document)\s*\.\s*(?P<doc_method>evaluate)"
     r"|\.\s*(?P<method>locator|frameLocator|frame_locator"
@@ -331,7 +340,9 @@ def _python_hits(
         args = _python_call_args(text, tokens, index, starts)
         for offset, literal, is_raw, mode in _selected_strings(method, args):
             hits.extend(
-                _literal_selector_hits(comment_blanked, literal, offset, is_raw, mode)
+                _literal_selector_hits(
+                    comment_blanked, literal, offset, is_raw, mode, method in NEW_CALLS
+                )
             )
     return hits
 
@@ -487,6 +498,7 @@ def _literal_selector_hits(
     offset: int,
     is_raw: bool = False,
     mode: str = "default",
+    new_call: bool = False,
 ) -> list[tuple[int, str]]:
     decoded = literal
     offsets: list[int] = []
@@ -529,6 +541,7 @@ def _literal_selector_hits(
                 "hashed CSS-module class",
             )
             for match in HASHED_CSS_MODULE.finditer(segment)
+            if not new_call or HASH_MARK.search(match[0].split("__", 1)[-1])
         )
     return found
 
@@ -543,12 +556,6 @@ def _slash_call_name(kind: str, call: re.Match[str], is_ui: bool) -> str | None:
         return call["cy_method"] or call["dollar"]
     method = call["method"]
     return None if method in UI_ONLY_CALLS and not is_ui else method
-
-
-def _xpath_object(masked: str, at: int) -> int:
-    """The offset of the brace of a `{ xpath: … }` argument that starts at `at`; 0 for any other argument."""
-    head, _, _ = masked[at : at + 80].partition(":")
-    return at + head.index("{") if head.split() in (["{", "xpath"], ["{xpath"]) else 0
 
 
 def _slash_selector_hits(
@@ -567,15 +574,21 @@ def _slash_selector_hits(
             continue
         opened = call.end() - 1
         if call_name in FIND_ELEMENT_CALLS and (
-            brace := _xpath_object(context.masked, call.end())
+            strategy := XPATH_OBJECT.match(context.text, call.end())
         ):
-            call_name, opened = "xpath", brace
+            call_name = "xpath object"
+            opened = context.text.index("{", strategy.start())
         args = _slash_call_args(suffix, context.text, context.masked, opened)
         hits.extend(
             hit
             for offset, literal, is_raw, mode in _selected_strings(call_name, args)
             for hit in _literal_selector_hits(
-                context.comment_blanked, literal, offset, is_raw, mode
+                context.comment_blanked,
+                literal,
+                offset,
+                is_raw,
+                mode,
+                call_name in NEW_CALLS,
             )
         )
     return hits
