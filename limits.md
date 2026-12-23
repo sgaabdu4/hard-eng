@@ -230,6 +230,8 @@
 - The history from the base to HEAD must be one line of commits that each have one parent, for each row that is not at both ends with its test.
 - `plan` writes no record, so no later command reads its answer yet.
 
+## Review command limits
+
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
 - Nothing calls `hard-eng review` by itself, and `decide` does not read its result, so a merge does not wait for a clean review yet.
 - Only the last review round is asked for its head and its diff start. A HEAD that went back to an older commit, or a base with another diff start, needs a new round, even when an older round read that diff.
