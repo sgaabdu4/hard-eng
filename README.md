@@ -228,6 +228,18 @@ What this stops, and what it does not. With one login for the person and the age
 
 The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
 
+## Planning and proof
+
+`hard-eng plan --base <commit> --file <criteria> --moment plan|verify [--root <dir>]` judges one criteria file of the project, for example `features/total/criteria.json`. The path starts at the project root. The file holds `schema_version` 1, `outcome`, `scope`, `undo` and the list `criteria`. Each row holds `id`, `text` and `proof`. The kind of a proof is `test`, `journey` or `pin` (with `file` and `test`), `rule` (with `rule`), or `regression` (with `file`, `test`, `fixes` and `same_cause`).
+
+- `--moment plan` judges the form against the files that are there now. A row may name a file that the work still adds: it waits, and the exit is 0. A fault gives exit 1. No test runs.
+- `--moment verify` judges the commits from the base to HEAD, so a working tree that is not the tree of HEAD is refused. Each named file must be there. Each named test must be there as one plain `test` or `it` call with that literal title, read with a parser.
+- A `regression` row needs more. The test must be new since the base, and a later commit must change a file of `fixes`. The program checks out the commit before the first such change in a folder of its own, installs the packages of that commit from its lock file with no install script, and runs the test file there. Then it runs the test file on the head. The row is proved only when the JUnit report says that this test failed by an assertion on the old code and passed on the head. A crash, a load error, a skip, a time limit and a pass on the old code are each told by name.
+- A row that the base holds with the same test and the same `fixes` is settled and runs nothing.
+- All faults of the file, the rows and the history are told in one run. No test starts while one is left.
+
+The program prints row IDs, checked paths and its own words. It prints no `text`, `outcome` or test title of the file. The exit is 0 only when every row holds, and 2 for a wrong command line.
+
 ## Stage job list
 
 `src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, and an older attempt never covers. A zero attempt in any observation of a run makes every observation of that run unusable. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.
