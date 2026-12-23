@@ -1,0 +1,136 @@
+"""What a capture reads from the page with its data requests held, and whether a failed or empty state still shows that loading view."""
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+
+PAGE_TEXT = "document.body ? document.body.innerText : ''"
+QUIET_MS = 5000
+TEXT_AND_REQUESTS = (
+    f"[{PAGE_TEXT}, (window.__heRequests || []).filter((entry) => !entry.prefetch"
+    f" && (!entry.end || performance.now() - entry.start < {QUIET_MS})).length]"
+)
+REQUESTS = (
+    "(window.__heRequests || []).filter((entry) => !entry.prefetch)"
+    ".map((entry) => [entry.key, entry.start, entry.end])"
+)
+BUSY = "[aria-busy=true],[role=progressbar],progress"
+VIEW_SCRIPT = (
+    "((shown) => { const all = (root) => [...root.querySelectorAll('*')]"
+    ".flatMap((el) => (el.shadowRoot ? [el, ...all(el.shadowRoot)] : [el]));"
+    " const drawn = (el) => el.offsetWidth && el.offsetHeight && shown(el);"
+    " const place = (el) => { let x = 0, y = 0; for (let box = el; box; box = box.offsetParent) { x += box.offsetLeft; y += box.offsetTop; } return [x, y]; };"
+    " const key = (el) => [el.localName, ...place(el), el.offsetWidth, el.offsetHeight].join(' ');"
+    " const spun = new Set(document.getAnimations().filter((run) => run.playState === 'running'"
+    " && run.effect && run.effect.getComputedTiming().iterations === Infinity).map((run) => run.effect.target));"
+    " const seen = document.body ? all(document.body) : [];"
+    " const name = (el) => (el.id ? `${el.localName}#${el.id}` : [el.localName,"
+    " ...['role', 'aria-label', 'aria-labelledby', 'class'].map((key) => el.getAttribute(key))].join('|'));"
+    " const roots = [document.documentElement, document.body].filter(Boolean);"
+    f" const marks = [...roots, ...seen].filter((el) => (el.matches({json.dumps(BUSY)}) || spun.has(el)) && shown(el)).map(name);"
+    " return RESULT; })((el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))"
+)
+LAYOUT = (
+    "seen.filter(drawn).map(key).join('|').split('')"
+    ".reduce((hash, letter) => (hash * 31 + letter.charCodeAt(0)) | 0, 0)"
+)
+BONES = (
+    "(() => { const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
+    " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
+    " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
+    " const box = (el) => !el.shadowRoot && !el.children.length && !el.textContent.trim() && drawn(el) && painted(getComputedStyle(el));"
+    " const big = (el) => Math.max(el.getBoundingClientRect().width, el.getBoundingClientRect().height) > 64;"
+    " const shapes = (el) => el.localName === 'svg' && !el.parentElement.closest('svg') && shown(el) && big(el)"
+    " && el.querySelectorAll('rect').length > 1 && ![...el.querySelectorAll('text')].some((text) => text.textContent.trim());"
+    " return seen.filter((el) => el.getRootNode() === document && (box(el) || shapes(el))).map(name); })()"
+)
+HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}, {REQUESTS}]")
+VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
+LOADED = VIEW_SCRIPT.replace("RESULT", f"[marks, {BONES}, {REQUESTS}]")
+MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
+NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
+
+Step = Callable[..., str]
+
+
+@dataclass
+class Held:
+    """The held page: its text, layout, loading marks and skeleton bones, the loaded page's marks (None when unknown), whether it is a loading view, the keys of its data requests and the number that the loaded page sends only after a reply."""
+
+    text: str
+    layout: int
+    marks: list[str]
+    loaded: list[str] | None
+    loading: bool
+    bones: tuple[str, ...] = ()
+    keys: tuple[str, ...] = ()
+    later: int = 0
+
+
+def read_held(step: Step, blank: bool) -> Held:
+    """The open held page, a loading view unless blank until `loading_view` reads it against the loaded page."""
+    layout, marks, bones, requests = json.loads(step("eval", HELD))
+    text = json.loads(step("eval", PAGE_TEXT))
+    keys = tuple(key for key, _, _ in requests)
+    return Held(text, layout, marks, [], not blank, tuple(bones), keys)
+
+
+def later_requests(requests: list[tuple[str, float, float]], held: Held) -> int:
+    """How many data requests of the loaded page started after its first reply and were not sent by the held page, which gets no reply."""
+    replies = [end for _, _, end in requests if end]
+    if not replies:
+        return 0
+    first = min(replies)
+    return sum(start >= first and key not in held.keys for key, start, _ in requests)
+
+
+def loading_view(step: Step, held: Held, limited: bool) -> Held:
+    """The held page read against the open loaded page: it keeps only the loading marks that the loaded page lacks, and is a loading view only with one of them or a skeleton bone (a painted box with no text, or SVG box shapes larger than an icon) that the loaded page lacks; a loaded page still busy at the settle limit is no reference, so its loaded marks are unknown (None)."""
+    loaded, kept, requests = json.loads(step("eval", LOADED))
+    held.later = later_requests(requests, held)
+    if limited:
+        held.loaded = None
+        return held
+    held.marks = [mark for mark in held.marks if mark not in loaded]
+    held.loaded = loaded
+    skeleton = any(bone not in kept for bone in held.bones)
+    held.loading = held.loading and (bool(held.marks) or skeleton)
+    return held
+
+
+def still_held(step: Step, opened: tuple[bool, str] | None, held: Held) -> bool:
+    """Whether the open page still shows the held loading view while a data request is pending or started in the last `QUIET_MS`."""
+    if opened is None or not held.loading:
+        return False
+    text, requests = json.loads(step("eval", TEXT_AND_REQUESTS))
+    return requests > 0 and in_loading_view(step, held, text)
+
+
+def in_loading_view(step: Step, held: Held, text: str) -> bool:
+    """Whether the open page with `text` still shows the held loading view: the held text with a mark the loaded page lacks, or with no loading mark on the held page and the held layout; with unknown loaded marks, the held text alone."""
+    if not held.loading or text != held.text:
+        return False
+    if held.loaded is None:
+        return True
+    loaded = held.loaded
+    if held.marks:
+        return any(mark not in loaded for mark in json.loads(step("eval", MARKS)))
+    layout, marks = json.loads(step("eval", VIEW))
+    return layout == held.layout or any(mark not in loaded for mark in marks)
+
+
+def not_shown(
+    step: Step,
+    state: str,
+    held: Held,
+    page: tuple[bool, str] | None,
+    landed: str,
+) -> tuple[bool, list[dict[str, object]]] | None:
+    """The fault of a state page that went quiet on the held loading view, so the user still sees loading; None for any other page, and when the loaded marks are unknown. Skeleton bones count only in the failed open, where a kept first view hides the failure; an empty reply may keep a first-view notice with painted boxes, so an empty page faults only on a loading mark."""
+    if page is None or page[1] != landed or not held.loading or held.loaded is None:
+        return None
+    if state == "empty" and not held.marks:
+        return None
+    if not in_loading_view(step, held, json.loads(step("eval", PAGE_TEXT))):
+        return None
+    return page[0], [{"rule": NOT_SHOWN[state], "at": "page"}]

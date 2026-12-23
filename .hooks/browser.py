@@ -685,8 +685,8 @@ def capture_page(
     args: argparse.Namespace,
     width: int,
     before: dict[str, object],
-) -> tuple[Path, str, str]:
-    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held page's text."""
+) -> tuple[Path, str, object]:
+    """Open the page with its data requests held and measure it, then open it loaded (`ui_load_frames.loaded_open`); the image, where the page landed and the held view."""
     import ui_load_frames as load
     from browser_notes import pointer_file
     from ui_shell import wait_for_app
@@ -699,7 +699,7 @@ def capture_page(
         if args.state:
             refuse_sign_in_page(root, args, landed, width)
 
-    blank, loading, held_found, held_text = load.held_page(
+    blank, loading, held_found, held = load.held_page(
         step,
         lambda: measure()[0],
         args.url,
@@ -730,7 +730,7 @@ def capture_page(
         from browser_indexed_db import check_restored
 
         check_restored(args.state, landed)
-    frames = load.frame_findings(before, loading, load.page_frame(step))
+    frames = load.loaded_findings(step, (before, loading), held, limited)
     pointer_file(folder, args.session).unlink(missing_ok=True)
     opening = (
         ""
@@ -749,7 +749,7 @@ def capture_page(
         frames=frames,
         opening="fresh" if fresh else opening,
     )
-    return image, landed, held_text
+    return image, landed, held
 
 
 def login_place(url: str) -> str:
@@ -831,7 +831,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         before = load.frames_before_code(
             step, args.url, args.state, args.session, bool(args.steps)
         )
-        places: dict[int, tuple[Path, str, str]] = {}
+        places: dict[int, tuple[Path, str, object]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
@@ -839,7 +839,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         pages = load.state_pages(
             step, measure, args.url, places, probe, args.steps, args.state
         )
-        load.add_states(pages, places)
+        load.add_states(pages, places, (step, args.url, args.state))
     except BaseException:
         forget(images)
         raise

@@ -17,6 +17,8 @@ GEOMETRY_RULES = (
         "radius-mix": "Design system",
         "flush-content": "Spacing",
         "tab-bar-edge": "Alignment",
+        "failure-not-shown": "States",
+        "empty-not-shown": "States",
     }
     | SPACING_RULES
     | ALIGNMENT_RULES
