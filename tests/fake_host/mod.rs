@@ -34,6 +34,7 @@ pub struct Reply {
     pub pause: Duration,
     pub stall: Duration,
     pub short: bool,
+    pub silent: bool,
     pub release: Option<Receiver<()>>,
 }
 
@@ -47,6 +48,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            silent: false,
             release: None,
         }
     }
@@ -60,6 +62,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            silent: false,
             release: None,
         }
     }
@@ -73,6 +76,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            silent: false,
             release: None,
         }
     }
@@ -86,6 +90,7 @@ impl Reply {
             pause: Duration::ZERO,
             stall: Duration::ZERO,
             short: false,
+            silent: false,
             release: None,
         }
     }
@@ -197,6 +202,9 @@ fn answer(
     }
     let reply = handler(&call, port);
     std::thread::sleep(reply.pause);
+    if reply.silent {
+        return;
+    }
     let stated = reply.body.len() + if reply.short { 16 } else { 0 };
     let mut head = format!(
         "HTTP/1.1 {} X\r\nContent-Length: {stated}\r\nConnection: close\r\nContent-Type: application/json\r\n",
