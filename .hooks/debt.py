@@ -12,7 +12,7 @@ from typing import cast
 
 from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
-from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY, SEMGREP_STOPPED
+from scan_findings import SEMGREP_STOPPED, scan_unjudged
 
 JUDGED = "judged.txt"
 WORD_CHARACTER = re.compile(r"\w")
@@ -137,14 +137,6 @@ def unrecordable_performance(root: Path, group: Group, gate: Gate, output: str) 
     from performance_reports import has_skipped_performance_tests
 
     return has_skipped_performance_tests(root / group["path"] / relative, report_type)
-
-
-def scan_unjudged(output: str) -> bool:
-    return (
-        SEMGREP_FELL_BACK in output
-        or SEMGREP_NO_SUMMARY in output
-        or f"\n{SEMGREP_STOPPED}" in f"\n{output}"
-    )
 
 
 def unjudged(root: Path, group: Group, gate: Gate, output: str) -> bool:

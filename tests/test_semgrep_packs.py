@@ -13,8 +13,8 @@ from pathlib import Path
 import gate_cache
 import pytest
 import semgrep_packs
-from debt import scan_unjudged
 from hot_paths import pack_ids, pinned_scan, semgrep_options
+from scan_findings import scan_unjudged
 
 TOP = "semgrep-rules-0123"
 FILES = {

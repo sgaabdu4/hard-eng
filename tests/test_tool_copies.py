@@ -10,6 +10,7 @@ from types import ModuleType
 
 import debt
 import pytest
+import scan_findings
 from conftest import configure
 from fallow_settings import checked_fallow
 from gate_config import Gate
@@ -53,7 +54,7 @@ def test_a_fallow_copy_of_another_version_is_refused_with_both_versions_and_its_
     assert f"fallow {OLD} ran from {path}" in line
     assert f"Hard Eng pins fallow {PIN}" in line
     assert STEP in line
-    assert debt.scan_unjudged(debt.OUTPUTS["./unused"])
+    assert scan_findings.scan_unjudged(debt.OUTPUTS["./unused"])
 
 
 @pytest.mark.parametrize("version", [PIN, None])
@@ -88,8 +89,8 @@ def test_a_missing_tool_is_called_missing_with_its_step_and_is_never_recorded(
         "write the gate as `dart-decimate <arguments>`, or as `bun run <script>` where "
         "the script is exactly that command; then run the check again."
     ) in shown.splitlines()
-    assert debt.scan_unjudged(debt.OUTPUTS["./copies"])
-    assert not debt.scan_unjudged("some finding")
+    assert scan_findings.scan_unjudged(debt.OUTPUTS["./copies"])
+    assert not scan_findings.scan_unjudged("some finding")
 
 
 SHELLS = [name for name in ("sh", "dash", "bash", "zsh", "ksh") if shutil.which(name)]
