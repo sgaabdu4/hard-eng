@@ -1,0 +1,267 @@
+mod scratch;
+
+use hard_eng::tools::{Artifact, Https, Lock, Tool, content_hash, install, sha256_hex};
+use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use scratch::scratch;
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const PROXY_VARIABLES: [&str; 6] = [
+    "ALL_PROXY",
+    "all_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+];
+
+struct Authority {
+    pem: String,
+    issuer: Issuer<'static, KeyPair>,
+}
+
+fn authority(name: &str) -> Result<Authority, Box<dyn Error>> {
+    let key = KeyPair::generate()?;
+    let mut params = CertificateParams::new(Vec::new())?;
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.distinguished_name.push(DnType::CommonName, name);
+    let pem = params.self_signed(&key)?.pem();
+    Ok(Authority {
+        pem,
+        issuer: Issuer::new(params, key),
+    })
+}
+
+fn server(authority: &Authority) -> Result<Arc<ServerConfig>, Box<dyn Error>> {
+    let key = KeyPair::generate()?;
+    let names = vec!["github.com".to_owned(), "downloads.example".to_owned()];
+    let leaf = CertificateParams::new(names)?.signed_by(&key, &authority.issuer)?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.serialize_der())),
+        )?;
+    Ok(Arc::new(config))
+}
+
+fn head(stream: &mut impl Read) -> io::Result<String> {
+    let mut found = Vec::new();
+    let mut byte = [0u8; 1];
+    while !found.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte)?;
+        found.extend_from_slice(&byte);
+    }
+    String::from_utf8(found).map_err(io::Error::other)
+}
+
+fn serve(
+    mut stream: TcpStream,
+    config: Arc<ServerConfig>,
+    body: &[u8],
+    seen: &Mutex<Vec<String>>,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    let request = head(&mut stream)?;
+    if let Ok(mut seen) = seen.lock() {
+        seen.push(request.lines().next().unwrap_or_default().to_owned());
+    }
+    stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
+    let connection = ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut tls = StreamOwned::new(connection, stream);
+    head(&mut tls)?;
+    let length = body.len();
+    write!(
+        tls,
+        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+    )?;
+    tls.write_all(body)?;
+    tls.conn.send_close_notify();
+    tls.flush()
+}
+
+struct Proxy {
+    address: String,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Proxy {
+    fn start(authority: &Authority, body: &[u8]) -> Result<Proxy, Box<dyn Error>> {
+        let config = server(authority)?;
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let address = format!("http://{}", listener.local_addr()?);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let body = body.to_vec();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                if let Err(error) = serve(stream, Arc::clone(&config), &body, &record) {
+                    eprintln!("the test proxy closed a connection: {error}");
+                }
+            }
+        });
+        Ok(Proxy { address, seen })
+    }
+
+    fn seen(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(self.seen.lock().map_err(|_| "a poisoned lock")?.clone())
+    }
+
+    fn route(&self, command: &mut Command, certificates: Option<&Path>) {
+        for name in PROXY_VARIABLES {
+            command.env(name, &self.address);
+        }
+        command.env("NO_PROXY", "").env("no_proxy", "");
+        match certificates {
+            Some(path) => command.env("SSL_CERT_FILE", path),
+            None => command.env_remove("SSL_CERT_FILE"),
+        };
+    }
+
+    fn tools_install(
+        &self,
+        data: &Path,
+        certificates: Option<&Path>,
+    ) -> Result<Output, Box<dyn Error>> {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+        command
+            .args(["tools", "install"])
+            .env("XDG_DATA_HOME", data);
+        self.route(&mut command, certificates);
+        Ok(command.output()?)
+    }
+}
+
+fn refusal(output: Output) -> Result<String, Box<dyn Error>> {
+    let text = String::from_utf8(output.stderr)?;
+    if output.status.success() {
+        return Err(format!("the install passed: {text}").into());
+    }
+    Ok(text)
+}
+
+#[test]
+fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("tls-named")?;
+    let signer = authority("test proxy")?;
+    let body = b"not the pinned release";
+    let proxy = Proxy::start(&signer, body)?;
+    let bundle = root.join("bundle.pem");
+    let other = authority("another test issuer")?;
+    fs::write(&bundle, format!("a comment\n{}\n{}", other.pem, signer.pem))?;
+    let data = root.join("data");
+    let text = refusal(proxy.tools_install(&data, Some(&bundle))?)?;
+    let sent = format!("has SHA-256 {}", sha256_hex(body));
+    assert!(text.contains(&sent), "{text}");
+    assert!(text.contains("Nothing was installed"), "{text}");
+    assert_eq!(proxy.seen()?, ["CONNECT github.com:443 HTTP/1.1"]);
+    assert!(!data.join("hard-eng/tools").exists());
+    Ok(())
+}
+
+#[test]
+fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn Error>> {
+    let root = scratch("tls-unknown")?;
+    let proxy = Proxy::start(&authority("test proxy")?, b"never sent")?;
+    let other = root.join("other.pem");
+    fs::write(&other, authority("another test issuer")?.pem)?;
+    for certificates in [None, Some(Path::new("")), Some(other.as_path())] {
+        let data = root.join("data");
+        let text = refusal(proxy.tools_install(&data, certificates)?)?;
+        assert!(text.contains("UnknownIssuer"), "{certificates:?}: {text}");
+        let names_file = text.contains("only the certificates in") && text.contains("other.pem");
+        assert_eq!(
+            names_file,
+            certificates == Some(other.as_path()),
+            "{certificates:?}: {text}"
+        );
+        assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
+    }
+    assert_eq!(proxy.seen()?.len(), 3);
+    Ok(())
+}
+
+const CHILD: &str = "TOOLS_TLS_CHILD";
+const ADDRESS: &str = "https://downloads.example/tool-1.0.0.zip";
+
+fn pinned_zip(root: &Path) -> Result<(Vec<u8>, String), Box<dyn Error>> {
+    let tool = b"#!/bin/sh\necho tool\n";
+    let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+    writer.start_file("pack/tool-bin", zip::write::SimpleFileOptions::default())?;
+    writer.write_all(tool)?;
+    let unpacked = root.join("unpacked");
+    fs::create_dir_all(&unpacked)?;
+    fs::write(unpacked.join("tool-bin"), tool)?;
+    Ok((writer.finish()?.into_inner(), content_hash(&unpacked)?))
+}
+
+fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
+    let artifact = Artifact {
+        url: ADDRESS.to_owned(),
+        sha256: fs::read_to_string(root.join("sha256"))?,
+        root: "pack/".into(),
+        binary: "tool-bin".into(),
+        content_sha256: fs::read_to_string(root.join("content_sha256"))?,
+    };
+    let lock = Lock {
+        schema: 1,
+        tools: BTreeMap::from([(
+            "tool".to_owned(),
+            Tool {
+                version: "1.0.0".into(),
+                platforms: BTreeMap::from([("linux-x64".to_owned(), artifact)]),
+            },
+        )]),
+    };
+    let done = install(&lock, "tool", "linux-x64", &root.join("data"), &Https)?;
+    assert!(done.fresh);
+    Ok(())
+}
+
+#[test]
+fn a_named_certificate_installs_the_file_that_has_the_pinned_sha_256() -> Result<(), Box<dyn Error>>
+{
+    if let Some(root) = std::env::var_os(CHILD) {
+        return install_over_https(Path::new(&root));
+    }
+    let root = scratch("tls-install")?;
+    let (archive, content) = pinned_zip(&root)?;
+    fs::write(root.join("sha256"), sha256_hex(&archive))?;
+    fs::write(root.join("content_sha256"), content)?;
+    let signer = authority("test proxy")?;
+    let bundle = root.join("bundle.pem");
+    fs::write(&bundle, &signer.pem)?;
+    let proxy = Proxy::start(&signer, &archive)?;
+    let mut child = Command::new(std::env::current_exe()?);
+    child
+        .args([
+            "--exact",
+            "a_named_certificate_installs_the_file_that_has_the_pinned_sha_256",
+        ])
+        .env(CHILD, &root);
+    proxy.route(&mut child, Some(&bundle));
+    let output = child.output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8(output.stdout)?
+    );
+    assert_eq!(proxy.seen()?, ["CONNECT downloads.example:443 HTTP/1.1"]);
+    assert_eq!(
+        fs::read(root.join("data/tools/tool/1.0.0/tool-bin"))?,
+        b"#!/bin/sh\necho tool\n"
+    );
+    Ok(())
+}
