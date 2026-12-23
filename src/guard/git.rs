@@ -19,15 +19,24 @@ const GLOBAL: Form = Form {
 };
 
 /// Subcommands that start no hook which checks a change.
-const NO_CHECK_HOOK: [&str; 25] = [
+const NO_CHECK_HOOK: [&str; 42] = [
+    "add",
+    "apply",
+    "archive",
     "blame",
     "branch",
     "cat-file",
+    "check-ignore",
     "checkout",
+    "clean",
     "clone",
+    "config",
     "describe",
     "diff",
+    "diff-index",
+    "diff-tree",
     "fetch",
+    "for-each-ref",
     "grep",
     "init",
     "log",
@@ -35,14 +44,22 @@ const NO_CHECK_HOOK: [&str; 25] = [
     "ls-remote",
     "ls-tree",
     "merge-base",
+    "mv",
+    "name-rev",
+    "reflog",
     "remote",
+    "reset",
     "restore",
     "rev-list",
     "rev-parse",
+    "rm",
+    "shortlog",
     "show",
+    "show-ref",
     "stash",
     "status",
     "switch",
+    "symbolic-ref",
     "tag",
     "worktree",
 ];
@@ -94,7 +111,7 @@ pub(super) fn judge(
             if key.eq_ignore_ascii_case(HOOKS_PATH) {
                 return Some(override_refusal(subcommand));
             }
-            if key.contains(RUN_TIME) && subcommand != "config" {
+            if key.contains(RUN_TIME) {
                 return Some(Refusal::Hidden("the name of the setting after `-c`"));
             }
         }
