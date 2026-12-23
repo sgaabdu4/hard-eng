@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from local_stack_layout import LOCAL_FILE, SCRIPT
+from project_files import name_path
 
 START = f"sh {SCRIPT}"
 CI_RUN = f"{START} e2e"
@@ -81,7 +82,7 @@ def project_backends(names: list[str]) -> list[str]:
 
     found: set[str] = set()
     for name in names:
-        path = PurePosixPath(name)
+        path = name_path(name)
         if path.name not in APPWRITE_CONFIGS | SUPABASE_CONFIGS:
             continue
         if TOOL_FOLDERS & set(path.parts) or nonproduction_source(Path(name)):

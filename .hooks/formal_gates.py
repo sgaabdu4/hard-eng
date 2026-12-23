@@ -6,7 +6,7 @@ import tomllib
 from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
-from project_files import UNOWNED
+from project_files import UNOWNED, name_path
 from source_scan import code_without_comments, without_literals
 
 FORMAL_HEADER = (
@@ -165,7 +165,7 @@ def _detect_formal_triggers(
     crosshair_cands = [
         n
         for n in owned
-        if PurePosixPath(n).name == "pyproject.toml" and "crosshair" in texts[n].lower()
+        if name_path(n).name == "pyproject.toml" and "crosshair" in texts[n].lower()
     ]
     qnt_cands = [n for n in owned if n.endswith(".qnt")]
     tla_cands = [n for n in owned if n.endswith(".tla")]

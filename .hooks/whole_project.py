@@ -15,11 +15,14 @@ from comments import (
     RETRY_WORDS,
     SCAN_IGNORES,
     SECURITY_OFF,
+    SECURITY_WORDS,
     SLASH,
     SWITCH_OFF_HEADER,
+    SWITCH_OFF_WORDS,
     block_hits,
     comment_map,
     entry_file,
+    marks_in_file,
     pattern_switch_offs,
     security_hits,
 )
@@ -35,7 +38,10 @@ from project_files import (
     NIGHTLY_CONFIGS,
     NIGHTLY_UNCONFIGURED,
     UNOWNED,
+    is_link,
     is_plugin_mcp_path,
+    keeping,
+    name_path,
     official_copy,
     project_names,
 )
@@ -45,6 +51,7 @@ from rule_times import RuleTimes
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
+from source_scan import JAVASCRIPT, keeping_scans, lacks
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
 LINE_IGNORES = {".gitleaksignore", ".semgrepignore"}
@@ -71,7 +78,8 @@ LINKED_NAMES = {
     "deno.json",
     "deno.jsonc",
 }
-MARKER = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
+MARKER_WORDS = ("TODO", "FIXME", "HACK", "XXX")
+MARKER = re.compile(rf"\b({'|'.join(MARKER_WORDS)})\b")
 ALLOWLIST_LINE = re.compile(r"\s*(\[\[?[\w.-]*allowlists?\]\]?|[\w.-]*allowlists?\s*=)")
 PATHS_LINE = re.compile(r"\s*paths\s*=")
 DISABLED_LINE = re.compile(r"\s*disabledRules\s*=")
@@ -141,12 +149,12 @@ def tracked_files(root: Path, names: list[str] | None = None) -> list[str]:
     return [
         name
         for name in (listed_names(root) if names is None else names)
-        if (root / name).is_file() and not (root / name).is_symlink()
+        if os.path.isfile(f"{root}/{name}") and not is_link(root, name)
     ]
 
 
 def is_settings_name(name: str) -> bool:
-    return PurePosixPath(name).name in LINKED_NAMES or name.endswith(
+    return name_path(name).name in LINKED_NAMES or name.endswith(
         (".cargo/config", ".cargo/config.toml")
     )
 
@@ -185,10 +193,10 @@ def linked_settings(root: Path, names: list[str]) -> list[str]:
         for name in names
         if not name.startswith(UNOWNED)
         and is_settings_name(name)
-        and (root / name).is_symlink()
+        and is_link(root, name)
     ]
     for name in names:
-        if not name.startswith(UNOWNED) and (root / name).is_symlink():
+        if not name.startswith(UNOWNED) and is_link(root, name):
             found += linked_folder_hits(root, name, names)
     return found
 
@@ -295,6 +303,15 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
     return found
 
 
+def file_switch_offs(root: Path, name: str, text: str) -> list[str]:
+    """`pattern_switch_offs` of every line; a file that holds no word of its forms is judged only for a Deno option that an escape spells."""
+    words = SWITCH_OFF_WORDS.get(name_path(name).suffix)
+    lines = list(enumerate(text.splitlines(), 1))
+    if words is None or not lacks(text, words):
+        return pattern_switch_offs(root, name, lines, "holds")
+    return marks_in_file(root, name, lines, "holds") if "\\" in text else []
+
+
 def switch_offs(
     root: Path, texts: dict[str, str], skipped: set[str] | None = None
 ) -> list[str]:
@@ -306,19 +323,19 @@ def switch_offs(
     found: list[str] = []
     for name in (name for name in owned if name not in skipped):
         text = texts[name]
-        lines = list(enumerate(text.splitlines(), 1))
-        base = PurePosixPath(name).name
+        base = name_path(name).name
         entries = entry_file(root, name, LINE_IGNORES)
         if hard_eng_workflow(name, root):
             found += workflow_hits(name, text)
         if (
             entries
             or hard_eng_workflow(name, root)
-            or SECURITY_OFF.search(text)
+            or (not lacks(text, SECURITY_WORDS) and SECURITY_OFF.search(text))
             or any(w in text for w in RETRY_WORDS)
         ):
+            lines = list(enumerate(text.splitlines(), 1))
             found += security_hits(root, name, lines, "holds", entries)
-        found += pattern_switch_offs(root, name, lines, "holds")
+        found += file_switch_offs(root, name, text)
         found += config_switch_offs(root, name, base, text)
         found += pbt_file_hits(name, text, "holds", root=root, texts=texts)
     return found
@@ -341,7 +358,8 @@ def excuse_markers(root: Path, texts: dict[str, str], names: list[str]) -> list[
     return [
         f"{name}:{number} holds a {hit[0]} marker"
         for name in names
-        if MARKER.search(texts[name])
+        if any(word in texts[name] for word in MARKER_WORDS)
+        and MARKER.search(texts[name])
         for number, comment in comment_map(root / name, texts[name], True).items()
         if (hit := MARKER.search(comment))
     ]
@@ -401,8 +419,14 @@ def constraint_comments(
     return hits
 
 
+BLOCK_SIGN = re.compile(r"/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\n|/[/*][^\n]*\n[ \t\r]*/[/*]")
+
+
 def may_hold_block(name: str, text: str) -> bool:
-    slash = Path(name).suffix in SLASH
+    suffix = name_path(name).suffix
+    if suffix in JAVASCRIPT and not BLOCK_SIGN.search(text):
+        return False
+    slash = suffix in SLASH
     if slash and "/*" in text:
         return True
     token = "//" if slash else "#"
@@ -526,7 +550,7 @@ def first_ui_file(root: Path, texts: dict[str, str]) -> str | None:
         name
         for name, text in texts.items()
         if not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
+        and not is_test_path(name_path(name))
         and holds_ui(name, text, bases)
     ]
     if not names:
@@ -796,11 +820,10 @@ def ai_retry_kinds(
         name
         for name in sources
         if not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
+        and not is_test_path(name_path(name))
         and (
             name.endswith(".py")
-            or PurePosixPath(name).suffix
-            in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+            or name_path(name).suffix in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
         )
         and ("openai" in texts[name] or "anthropic" in texts[name])
     ]
@@ -812,6 +835,8 @@ def ai_retry_kinds(
     return [(AI_RETRY_HEADER, hits)] if hits else []
 
 
+@keeping("folders")
+@keeping_scans()
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,

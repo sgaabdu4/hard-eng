@@ -19,6 +19,7 @@ from e2e_ports import (
     manifest_scripts,
     strip_comments,
 )
+from project_files import name_path
 
 E2E_JOB_RE = re.compile(
     r"(?:^|[^a-z])(?:playwright|cypress|e2e|browser[-_\s]+tests?)(?:[^a-z]|$)",
@@ -302,7 +303,7 @@ def package_scripts_and_e2e(texts: dict[str, str]) -> PkgInfo:
     pkg_cmds: dict[str, dict[str, str]] = {}
     pkg_e2e: dict[str, set[str]] = {}
     for name, text in texts.items():
-        path = PurePosixPath(name)
+        path = name_path(name)
         if path.name != "package.json":
             continue
         cmds = manifest_scripts(text)
@@ -649,7 +650,7 @@ def _default_configs_in_dir(
     target_dir = norm_wd_key(wd)
     found: list[str] = []
     for name in texts:
-        path = PurePosixPath(name)
+        path = name_path(name)
         parent = "" if path.parent.as_posix() == "." else path.parent.as_posix()
         if parent == target_dir and (
             (want_pw and DEFAULT_PW_CONFIG.match(path.name))

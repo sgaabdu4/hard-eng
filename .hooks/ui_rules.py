@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from project_files import GIT_LISTING, UNOWNED
+from project_files import GIT_LISTING, UNOWNED, name_path
 from ui_css_imports import (
     BUILD_FOLDERS,
     CSS_COMMENT,
@@ -302,7 +302,7 @@ class ThemeTokens:
 
 
 def is_theme_path(name: str) -> bool:
-    path = PurePosixPath(name)
+    path = name_path(name)
     parts = (NAME_WORDS.findall(part) for part in path.stem.split("+"))
     return (
         path.name.startswith("tailwind.config.")

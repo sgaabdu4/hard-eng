@@ -465,6 +465,15 @@ def runs_as_ci() -> bool:
     return is_ci_env() or bool(os.environ.get("CI"))
 
 
+def name_path(name: str) -> PurePosixPath:
+    """The path of a listed name, parsed one time for all rules of one scan."""
+    return keep("folders", ("path", name), lambda: PurePosixPath(name))
+
+
+def is_link(root: Path, name: str) -> bool:
+    return os.path.islink(os.path.join(root, name))
+
+
 def git_folder(root: Path) -> Path:
     """The work tree's own Git folder: `.git`, or the folder that its `gitdir:` line names."""
     folder = root / ".git"

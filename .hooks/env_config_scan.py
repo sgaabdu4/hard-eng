@@ -24,8 +24,9 @@ from env_config_values import (
 )
 from generated_marks import generated_sources
 from plans import _is_test as is_test_path
-from project_files import PACKAGE_MANIFESTS, UNOWNED
+from project_files import PACKAGE_MANIFESTS, UNOWNED, name_path
 from secret_text import GOOGLE_API_KEY_RE, PUBLIC_API_QUALIFIERS, key_words
+from source_scan import lacks
 
 SOURCE_SUFFIXES = (
     ".ts",
@@ -136,7 +137,7 @@ def segment_match(name: str, pattern: str) -> bool:
 
 def is_exempt_source(name: str) -> bool:
     """Files exempt from production single-config-owner scanning."""
-    path = PurePosixPath(name)
+    path = name_path(name)
     if path.suffix not in SOURCE_SUFFIXES or path.name.endswith(
         (".d.ts", ".d.mts", ".d.cts")
     ):
@@ -159,7 +160,7 @@ def _package_root_for(name: str, package_roots: set[str]) -> str:
 def _discover_package_roots(root: Path, names: list[str]) -> set[str]:
     roots = {"."}
     for name in names:
-        path = PurePosixPath(name)
+        path = name_path(name)
         if (
             path.name in PACKAGE_MANIFESTS
             and not has_symlink_component(root, name)
@@ -375,6 +376,20 @@ def _append_unique(
         matches.append(item)
 
 
+def _holds_no_target(
+    name: str,
+    text: str,
+    exact_map: dict[str, tuple[str, str]],
+    sub_map: dict[str, tuple[str, str, str]],
+) -> bool:
+    """Whether no literal of the file can hold a target: a value that no escape or doubled brace spells must stand in the text itself."""
+    if "\\" in text or (name.endswith(".py") and "{{" in text):
+        return False
+    if not (text.isascii() or "".join(sub_map).isascii()):
+        return False
+    return not any(value in text for value in exact_map) and lacks(text, sub_map)
+
+
 def _hardcoded_matches(
     name: str,
     text: str,
@@ -389,6 +404,8 @@ def _hardcoded_matches(
         matcher if matcher is not None else compile_target_matcher(targets)
     )
     matches: FileMatches = []
+    if _holds_no_target(name, text, exact_map, sub_map):
+        return matches
     seen: set[tuple[int, str, str, str]] = set()
     for line_no, literal in _file_literals(name, text, literals):
         stripped = literal.strip()
@@ -484,7 +501,7 @@ def _implicit_canonical_owners(
 ) -> tuple[set[str], list[str]]:
     by_pkg: dict[str, list[str]] = {}
     for name in production_names:
-        if PurePosixPath(name).stem.lower() in CANONICAL_CONFIG_STEMS:
+        if name_path(name).stem.lower() in CANONICAL_CONFIG_STEMS:
             by_pkg.setdefault(_package_root_for(name, package_roots), []).append(name)
     exempt: set[str] = set()
     findings: list[str] = []

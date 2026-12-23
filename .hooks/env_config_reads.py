@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import ast
-import io
 import re
 import tokenize
 from bisect import bisect_right
 from pathlib import PurePosixPath
 
+from project_files import name_path
 from source_scan import (
     JAVASCRIPT,
     SLASH,
     blank_spans,
     code_without_comments,
     newline_offsets,
+    python_marks,
     scanned_spans,
     unescape_js_string,
     without_literals,
@@ -324,7 +325,10 @@ def _pattern_env_read_lines(
 
 def env_read_lines(name: str, text: str) -> list[int]:
     """Return sorted 1-based line numbers where `name` directly reads environment variables."""
-    suffix = PurePosixPath(name).suffix
+    suffix = name_path(name).suffix
+    spelled = "env" in text or "Env" in text
+    if not spelled and (suffix != ".py" or text.isascii()):
+        return []
     if suffix in JAVASCRIPT:
         return _js_env_read_lines(name, text)
     if suffix == ".py":
@@ -368,20 +372,19 @@ def _unquote_slash_literal(raw: str, suffix: str) -> str | None:
 def _python_string_literals(text: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     template_mid = getattr(tokenize, "TSTRING_MIDDLE", tokenize.STRING)
-    try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except (tokenize.TokenError, SyntaxError):
+    marks, whole = python_marks(text)
+    if not whole:
         return []
-    for tok in tokens:
-        if tok.type == tokenize.STRING:
+    for tok in marks:
+        if tok.kind == tokenize.STRING:
             try:
                 val = ast.literal_eval(tok.string)
             except (ValueError, SyntaxError):
                 continue
             if isinstance(val, str):
-                found.append((tok.start[0], val))
-        elif tok.type in {tokenize.FSTRING_MIDDLE, template_mid}:
-            found.append((tok.start[0], tok.string))
+                found.append((tok.line, val))
+        elif tok.kind in {tokenize.FSTRING_MIDDLE, template_mid}:
+            found.append((tok.line, tok.string))
     return found
 
 

@@ -3,6 +3,8 @@
 import re
 from pathlib import PurePosixPath
 
+from project_files import name_path
+
 E2E_WRITE_HEADER = "E2E journeys: drive each step under proof in the UI; only Playwright tests are read:"
 TEST_CALL = re.compile(r"\btest(?:\s*\.\s*only)?\s*\(")
 UI_STEP = re.compile(r"\bpage\s*\.")
@@ -16,7 +18,7 @@ def e2e_write_hits(texts: dict[str, str], names: list[str]) -> list[str]:
     return [
         hit
         for name in sorted(names)
-        if PurePosixPath(name).suffix in JAVASCRIPT
+        if name_path(name).suffix in JAVASCRIPT
         and "@playwright/test" in (text := texts.get(name, ""))
         and WRITE.search(text)
         for hit in _hits(name, text)
@@ -26,10 +28,11 @@ def e2e_write_hits(texts: dict[str, str], names: list[str]) -> list[str]:
 def _hits(name: str, text: str) -> list[str]:
     from clock_scope import closing
     from coverage_sources import PLAYWRIGHT_IMPORT
-    from source_scan import scan
+    from source_scan import scanned_spans
 
     spans = [
-        (start, close) for _, start, close, _ in scan(text, PurePosixPath(name).suffix)
+        (start, close)
+        for _, start, close, _ in scanned_spans(text, PurePosixPath(name).suffix)
     ]
     if not any(
         not any(start <= found.start() < close for start, close in spans)

@@ -760,11 +760,11 @@ def line_of(text: str, at: int) -> int:
 
 def blanked(text: str) -> str:
     """The text with each comment cut out and its line breaks kept, so a line number stays true."""
-    from ui_exempt import COMMENT
+    from ui_exempt import COMMENT, kept_string
 
     return HTML_COMMENT.sub(
         lambda hit: "\n" * hit[0].count("\n"),
-        COMMENT.sub(lambda hit: hit["string"] or "\n" * hit[0].count("\n"), text),
+        COMMENT.sub(lambda hit: kept_string(hit) or "\n" * hit[0].count("\n"), text),
     )
 
 
