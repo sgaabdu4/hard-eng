@@ -505,7 +505,7 @@ def _own_rest_edits(
     return [
         *([] if rests and covered else [order]),
         *(
-            f"remove the condition `if: {steps[at]['if']}` from step {at + 1} of job `{name}`, because that step can run after a failed step"
+            f"remove the condition `if: {steps[at]['if']}` from step {at + 1} of job `{name}`, because Hard Eng cannot prove that this step is skipped after a failed step"
             for at in range(first, merges[-1] + 1)
             if any(
                 word in "".join(str(steps[at].get("if")).lower().split())
