@@ -14,7 +14,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
-const JOBS: [&str; 4] = ["js-format", "js-lint", "switch-offs-added", "js-types"];
+const JOBS: [&str; 5] = [
+    "js-format",
+    "js-lint",
+    "switch-offs-added",
+    "own-rules",
+    "js-types",
+];
 
 #[test]
 fn bun_alone_checks_files_without_project_scripts_plugins_or_inline_overrides()
@@ -148,7 +154,11 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
         text(&out.stderr)
     );
     let line = text(&out.stdout);
-    assert_eq!(line.lines().count(), 2, "{line}");
+    assert_eq!(line.lines().count(), 3, "{line}");
+    assert!(
+        line.contains("\nown-rules: 1 old finding on lines that this change does not touch\n"),
+        "{line}"
+    );
     assert!(line.starts_with("hard-eng check: ran"), "{line}");
     assert!(line.contains("3 packages"), "{line}");
     assert_eq!(fs::read(repo.root.join(".git/index"))?, index_before);
