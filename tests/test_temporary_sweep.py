@@ -28,6 +28,7 @@ WORDS = [
     "entries",
     "fallow",
     "fold",
+    "format",
     "gate",
     "gitleaks",
     "head",

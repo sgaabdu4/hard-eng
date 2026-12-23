@@ -224,7 +224,14 @@ def request_base(root: Path, base: str | None) -> str | None:
     return tip
 
 
-def remote_origin_url(root: Path) -> str:
+def remote_origin_url(root: Path, env: dict[str, str] | None = None) -> str:
+    if env is not None:
+        from worktree_guard import guarded_run
+
+        code, url, _ = guarded_run(
+            ["git", "config", "--get", "remote.origin.url"], root, env
+        )
+        return url.strip() if code == 0 else ""
     done = subprocess.run(
         ["git", "config", "--get", "remote.origin.url"],
         cwd=root,
@@ -282,11 +289,11 @@ def repo_root_for(cwd: Path) -> Path:
     return Path(top) if done.returncode == 0 and top else cwd
 
 
-def detect_forge(root: Path) -> str:
+def detect_forge(root: Path, env: dict[str, str] | None = None) -> str:
     """Return 'gitlab' only when GitLab signals apply; default to 'github'."""
     if explicit := configured_forge(root):
         return explicit
-    parsed = parse_remote_url(remote_origin_url(root))
+    parsed = parse_remote_url(remote_origin_url(root, env))
     if parsed is not None:
         _, host, _ = parsed
         if is_github_host(host):
@@ -645,7 +652,7 @@ def glab_api_items(
     return parse_paginated_json(text, description)
 
 
-def release_branch(root: Path) -> str:
+def release_branch(root: Path, env: dict[str, str] | None = None) -> str:
     """The remote's default branch as this clone's origin/HEAD file records it, else as CI records it, since a CI checkout has no origin/HEAD, else as git reads it from a reftable clone, which keeps no such file; no network call."""
     if name := seen_default(root):
         return name
@@ -659,7 +666,7 @@ def release_branch(root: Path) -> str:
             return ""
         from plans import origin_default
 
-        return origin_default(root)
+        return origin_default(root, env)
     return name if isinstance(name, str) else ""
 
 

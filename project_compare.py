@@ -133,7 +133,7 @@ class _Patch(importlib.abc.MetaPathFinder):
                     module.fetch_sources = _make_fetch(module, mirror)
             elif name == "forge" and _HOST and hasattr(module, "remote_origin_url"):
                 orig_url = module.remote_origin_url
-                module.remote_origin_url = lambda root: orig_url(root) or f"https://{_HOST}/a/b.git"
+                module.remote_origin_url = lambda root, *rest: orig_url(root, *rest) or f"https://{_HOST}/a/b.git"
             elif name == "tool_setup":
                 if _SDK_UV and hasattr(module, "_uv_from_mise"):
                     module._uv_from_mise = lambda: True

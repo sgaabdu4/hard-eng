@@ -9,8 +9,16 @@ type MovedPin = tuple[str, str, str]
 
 
 def query(
-    environment: dict[str, str] | None, directory: Path, *arguments: str
+    environment: dict[str, str] | None,
+    directory: Path,
+    *arguments: str,
+    guarded: bool = False,
 ) -> str | None:
+    if guarded and environment is not None:
+        from worktree_guard import guarded_run
+
+        code, out, _ = guarded_run(["git", *arguments], directory, environment)
+        return out if code == 0 else None
     found = subprocess.run(
         ["git", *arguments],
         cwd=directory,
@@ -24,7 +32,11 @@ def query(
 
 
 def submodule_names(
-    tree: Path, environment: dict[str, str] | None, *, ref: str | None = None
+    tree: Path,
+    environment: dict[str, str] | None,
+    *,
+    ref: str | None = None,
+    guarded: bool = False,
 ) -> dict[str, str]:
     source = ("-f", ".gitmodules") if ref is None else ("--blob", f"{ref}:.gitmodules")
     declared = query(
@@ -35,6 +47,7 @@ def submodule_names(
         "-z",
         "--get-regexp",
         r"^submodule\..*\.path$",
+        guarded=guarded,
     )
     return {
         path: key.removeprefix("submodule.").removesuffix(".path")

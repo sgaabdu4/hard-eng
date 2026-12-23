@@ -104,14 +104,41 @@ def _writes(segment: list[str]) -> bool:
     )
 
 
-def _this_repository(root: Path, named: str) -> bool:
-    origin = subprocess.run(
-        ["git", "-C", str(root), "remote", "get-url", "origin"],
+def _git(
+    root: Path | str,
+    *arguments: str,
+    env: dict[str, str] | None = None,
+    answers: tuple[int, ...] = (0, 1),
+    runner: bool = True,
+) -> tuple[int, str]:
+    """A Git read in `root`: through the guarded runner when `env` is a guarded environment, unless `runner` is false for a read of the session's own checkout."""
+    if env is not None and runner:
+        from worktree_guard import guarded_run
+
+        return guarded_run(["git", *arguments], root, env, answers=answers)[:2]
+    done = subprocess.run(
+        ["git", *arguments],
+        cwd=root,
+        env=env,
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
-    slug = origin.removesuffix(".git").replace(":", "/").lower()
+    )
+    return done.returncode, done.stdout
+
+
+def _sibling_env(root: Path, session: Path | None) -> dict[str, str] | None:
+    """The guarded environment for a `root` that is not the session's own checkout, else None."""
+    if session is None or session == root:
+        return None
+    from worktree_guard import guarded_git_env
+
+    return guarded_git_env()
+
+
+def _this_repository(root: Path, named: str, env: dict[str, str] | None = None) -> bool:
+    _, origin = _git(root, "remote", "get-url", "origin", env=env, answers=(0, 2))
+    slug = origin.strip().removesuffix(".git").replace(":", "/").lower()
     return slug.endswith("/" + "/".join(named.lower().split("/")[-2:]))
 
 
@@ -128,17 +155,14 @@ def _value(
 
 
 def _lines(
-    cwd: str, *arguments: str, env: dict[str, str] | None = None
+    cwd: str,
+    *arguments: str,
+    env: dict[str, str] | None = None,
+    answers: tuple[int, ...] = (0, 1),
+    runner: bool = True,
 ) -> list[str] | None:
-    done = subprocess.run(
-        ["git", *arguments],
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return None if done.returncode else done.stdout.splitlines()
+    code, out = _git(cwd, *arguments, env=env, answers=answers, runner=runner)
+    return None if code else out.splitlines()
 
 
 def base_problem(
@@ -147,47 +171,65 @@ def base_problem(
     base: str | None,
     head: str | None,
     *,
-    guarded: bool = False,
+    env: dict[str, str] | None = None,
+    session: Path | None = None,
 ) -> str | None:
-    """#1135: a new PR into a base far behind the branch's shipping base lists that base's work as its own; the local origin refs measure both, with no fetch."""
+    """#1135: a new PR into a base far behind the branch's shipping base lists that base's work as its own; the local origin refs measure both, with no fetch. A guarded check passes its Git environment, and reads `root` through the guarded runner unless it is the `session` checkout."""
     from forge import release_branch
     from pr_text import load_pr_policy
     from project_files import keep
     from shipping import ShippingError
 
     try:
-        policy = load_pr_policy(root, guarded=guarded)
+        policy = load_pr_policy(root, guarded=env is not None)
     except ShippingError as error:
-        return str(error) if guarded else None
-    target = base or release_branch(root)
+        return str(error) if env is not None else None
+    target = base or release_branch(root, env if root != session else None)
     if policy is None or target in ("", policy["base"]):
         return None
     own_base, tip = policy["base"], f"refs/heads/{head}" if head else "HEAD"
     return keep(
         "pr_bases",
-        (cwd, target, own_base, tip, str(guarded)),
-        lambda: _base_gap(cwd, head, own_base, target, tip, guarded),
+        (cwd, target, own_base, tip, str(env is not None)),
+        lambda: _base_gap(cwd, head, own_base, target, tip, env, Path(cwd) != session),
     )
 
 
 def _base_gap(
-    cwd: str, head: str | None, own_base: str, target: str, tip: str, guarded: bool
+    cwd: str,
+    head: str | None,
+    own_base: str,
+    target: str,
+    tip: str,
+    env: dict[str, str] | None,
+    runner: bool = True,
 ) -> str | None:
-    branch = [head] if head else _lines(cwd, "symbolic-ref", "--short", "-q", "HEAD")
+    branch = (
+        [head]
+        if head
+        else _lines(
+            cwd, "symbolic-ref", "--short", "-q", "HEAD", env=env, runner=runner
+        )
+    )
     if branch == [own_base]:
         return None
-    env = None
-    if guarded:
-        from worktree_guard import guarded_git_env
-
-        env = guarded_git_env()
     refs = (f"refs/remotes/origin/{target}", f"refs/remotes/origin/{own_base}")
     counts = [
-        _lines(cwd, "diff", "--name-only", f"{ref}...{tip}", env=env) for ref in refs
+        _lines(
+            cwd,
+            "diff",
+            "--name-only",
+            f"{ref}...{tip}",
+            env=env,
+            answers=(0, 128),
+            runner=runner,
+        )
+        for ref in refs
     ]
     if counts[0] is None or counts[1] is None:
-        if guarded and all(
-            _lines(cwd, "rev-parse", "--verify", ref, env=env) is not None
+        if env is not None and all(
+            _lines(cwd, "rev-parse", "--verify", "--quiet", ref, env=env, runner=runner)
+            is not None
             for ref in (*refs, tip)
         ):
             return "could not compare the local Git refs with lazy fetching disabled"
@@ -223,29 +265,15 @@ def _body_file(
     return None
 
 
-def _known_base(root: Path, base: str | None, *, guarded: bool = False) -> str | None:
+def _known_base(
+    root: Path, base: str | None, env: dict[str, str] | None = None
+) -> str | None:
     """The base as this checkout names it, as `origin/<base>` when only the remote branch is here, and None when the checkout has neither."""
-    env = None
-    if guarded:
-        from worktree_guard import guarded_git_env
-
-        env = guarded_git_env()
     for name in (base, f"origin/{base}") if base else ():
-        done = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(root),
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                name + "^{commit}",
-            ],
-            env=env,
-            capture_output=True,
-            check=False,
+        code, _ = _git(
+            root, "rev-parse", "--verify", "--quiet", name + "^{commit}", env=env
         )
-        if done.returncode == 0:
+        if code == 0:
             return name
     return None
 
@@ -313,8 +341,9 @@ def pr_write_problem(
     arguments = shlex.split(command.replace("\\\n", ""))[3:]
     flags = _flag_positions(arguments, GLAB_SWITCHES if glab else SWITCHES)
     named = _value(arguments, flags, ("--repo", "-R"))
+    env = _sibling_env(root, session)
     if named is not None and not (
-        _this_repository(root, named)
+        _this_repository(root, named, env)
         or (
             session is not None and session != root and _this_repository(session, named)
         )
@@ -343,7 +372,7 @@ def pr_write_problem(
     base_flags = ("--target-branch", "-b") if glab else ("--base", "-B")
     base = _value(arguments, flags, base_flags[: 1 + (create or not glab)])
     head, unknown_edit_head = _head(arguments, flags, create, glab)
-    checkout, unchecked_head = _pr_checkout(root, head, session)
+    checkout, unchecked_head = _pr_checkout(root, head, session, env)
     policy_root = checkout or root
     guarded = session is not None and policy_root != session
     from project_files import keeping
@@ -352,7 +381,12 @@ def pr_write_problem(
         problem = (
             _unsent_picture(body, folder, attached, cwd, glab)
             or _body_problem(
-                body, checkout, base, folder, unchecked_head, guarded=guarded
+                body,
+                checkout,
+                base,
+                folder,
+                unchecked_head,
+                env=env if guarded else None,
             )
             or (
                 _body_problem(body, session, base, folder)
@@ -364,11 +398,15 @@ def pr_write_problem(
             return problem
         head_folder = cwd if policy_root == root else str(policy_root)
         other = root if policy_root == session else session
-        compare_guarded = session is not None and session != root
         return base_problem(
-            policy_root, head_folder, base, head, guarded=compare_guarded
+            policy_root,
+            head_folder,
+            base,
+            head,
+            env=env,
+            session=session,
         ) or (
-            base_problem(other, head_folder, base, head, guarded=True)
+            base_problem(other, head_folder, base, head, env=env, session=session)
             if other is not None and other != policy_root
             else None
         )
@@ -404,25 +442,23 @@ def _head(
     return (None if unknown else operand), unknown
 
 
-def _held_here(root: Path, head: str | None) -> bool:
+def _held_here(root: Path, head: str | None, env: dict[str, str] | None = None) -> bool:
     """Whether the PR head is the branch this checkout holds, so its diff is the PR's diff."""
     if head is None:
         return True
-    current = subprocess.run(
-        ["git", "-C", str(root), "symbolic-ref", "--short", "-q", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
-    return head.rsplit(":", 1)[-1] == current
+    _, current = _git(root, "symbolic-ref", "--short", "-q", "HEAD", env=env)
+    return head.rsplit(":", 1)[-1] == current.strip()
 
 
 def _pr_checkout(
-    root: Path, head: str | None, session: Path | None
+    root: Path,
+    head: str | None,
+    session: Path | None,
+    env: dict[str, str] | None = None,
 ) -> tuple[Path | None, str | None]:
     if session is None or session == root:
         return root, head
-    if _held_here(root, head):
+    if _held_here(root, head, env):
         return root, None
     if _held_here(session, head):
         return session, None
@@ -511,26 +547,39 @@ def _body_problem(
     pictures: Path | None = None,
     head: str | None = None,
     *,
-    guarded: bool = False,
+    env: dict[str, str] | None = None,
 ) -> str | None:
     """The text rules, and CI's screen check when the project names screen paths and this checkout holds the PR head and its base; CI runs that check on every other PR."""
-    from closing_words import unsent_closing
+    from closing_words import closing_problems, unsent_closing
     from pr_text import body_problems, local_body_problems
 
-    known = None
-    if (
-        checkout is not None
-        and _names_screen_paths(checkout, guarded=guarded)
-        and _held_here(checkout, head)
-        and (
-            base is None
-            or (known := _known_base(checkout, base, guarded=guarded)) is not None
-        )
-    ):
-        problems = local_body_problems(checkout, body, known, pictures, guarded=guarded)
-    else:
-        closing = unsent_closing(checkout, base) if checkout else None
-        problems = body_problems(body, closing)
+    known, problems = None, list[str]()
+    try:
+        if (
+            checkout is not None
+            and _names_screen_paths(checkout, guarded=env is not None)
+            and _held_here(checkout, head, env)
+            and (base is None or (known := _known_base(checkout, base, env)))
+        ):
+            problems = local_body_problems(
+                checkout,
+                body,
+                known,
+                pictures,
+                guarded=env is not None,
+                env=env,
+                so_far=problems,
+            )
+        else:
+            problems += body_problems(body)
+            if checkout:
+                problems += closing_problems(body, *unsent_closing(checkout, base, env))
+    except ValueError as error:
+        if env is not None:
+            from worktree_guard import add_findings
+
+            add_findings(error, problems)
+        raise
     return (
         f"{'\n'.join(problems)}\nFix the body, then run the command again."
         if problems

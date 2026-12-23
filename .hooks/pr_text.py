@@ -294,35 +294,39 @@ def _diff_command(env: dict[str, str] | None) -> tuple[str, ...]:
     return guarded_diff_command()
 
 
-def _diff_environment(root: Path, guarded: bool) -> dict[str, str] | None:
-    if not guarded:
-        return None
-    from worktree_guard import guarded_diff_env
+def _run(
+    root: Path,
+    command: list[str],
+    env: dict[str, str] | None,
+    answers: tuple[int, ...] = (0,),
+) -> tuple[int, str, str]:
+    """A Git start in `root`: through the guarded runner when `env` is a guarded environment, whose error text is in its refusal."""
+    if env is None:
+        done = subprocess.run(
+            command, cwd=root, capture_output=True, text=True, check=False
+        )
+        return done.returncode, done.stdout, done.stderr
+    from worktree_guard import guarded_run
 
-    return guarded_diff_env(root)
+    return guarded_run(command, root, env, answers=answers)
 
 
 def _local_changed_files(
     root: Path, base: str, env: dict[str, str] | None
 ) -> list[dict[str, JsonValue]]:
     """Changed and untracked files against base, shaped like GitHub PR file records."""
-    diff_out = subprocess.run(
-        [*_diff_command(env), "--name-status", "-M", "-z", base, "--"],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+    code, listed, error = _run(
+        root, [*_diff_command(env), "--name-status", "-M", "-z", base, "--"], env
     )
-    if diff_out.returncode != 0:
-        detail = diff_out.stderr.strip() or "git diff failed"
+    if code != 0:
+        detail = error.strip() or "git diff failed"
         raise ValueError(
             f"Cannot compare local changes against --base {base!r}: {detail}"
         )
     items: list[dict[str, JsonValue]] = []
     seen: set[str] = set()
-    if diff_out.stdout:
-        tokens = diff_out.stdout.split("\0")
+    if listed:
+        tokens = listed.split("\0")
         idx = 0
         while idx < len(tokens) and tokens[idx]:
             status = tokens[idx]
@@ -348,16 +352,11 @@ def _local_changed_files(
                 )
                 items.append({"filename": curr, "status": kind})
                 seen.add(curr)
-    untracked = subprocess.run(
-        [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
+    code, untracked, _ = _run(
+        root, [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"], env
     )
-    if untracked.returncode == 0:
-        for name in untracked.stdout.split("\0"):
+    if code == 0:
+        for name in untracked.split("\0"):
             if name and name not in seen and (root / name).is_file():
                 items.append({"filename": name, "status": "added"})
                 seen.add(name)
@@ -369,20 +368,12 @@ def _tracked_patch_stats(
 ) -> dict[str, bool]:
     if not names:
         return {}
-    done = subprocess.run(
-        [*_diff_command(env), "--numstat", "--no-renames", "-z", base, "--", *names],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        if env is not None:
-            raise ValueError(done.stderr.strip() or "Cannot compare the PR's files")
+    command = [*_diff_command(env), "--numstat", "--no-renames", "-z", base, "--"]
+    code, counted, _ = _run(root, [*command, *names], env)
+    if code != 0:
         return {}
     stats: dict[str, bool] = {}
-    for entry in done.stdout.split("\0"):
+    for entry in counted.split("\0"):
         if not entry:
             continue
         added, removed, path = entry.split("\t", 2)
@@ -423,60 +414,47 @@ def _attach_local_patches(
             continue
         if stats.get(name):
             continue
-        done = subprocess.run(
-            [*_diff_command(env), base, "--", name],
-            cwd=root,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if done.returncode and env is not None:
-            raise ValueError(done.stderr.strip() or f"Cannot compare {name}")
-        if done.returncode == 0 and done.stdout:
-            item["patch"] = done.stdout
+        code, patch, _ = _run(root, [*_diff_command(env), base, "--", name], env)
+        if code == 0 and patch:
+            item["patch"] = patch
 
 
-def _local_gitlab_context(root: Path) -> tuple[str, str | None] | None:
+def _local_gitlab_context(
+    root: Path, env: dict[str, str] | None = None
+) -> tuple[str, str | None] | None:
     from forge import detect_forge, gitlab_origin
     from shipping import ShippingError, git
 
-    if detect_forge(root) != "gitlab":
+    if detect_forge(root, env) != "gitlab":
         return None
     try:
-        origin_url = git(root, "remote", "get-url", "origin").strip()
-        return gitlab_origin(origin_url)
-    except (ShippingError, ValueError):
+        if env is None:
+            origin_url = git(root, "remote", "get-url", "origin")
+        else:
+            origin_url = _run(
+                root, ["git", "remote", "get-url", "origin"], env, (0, 2)
+            )[1]
+    except ShippingError:
+        return None
+    try:
+        return gitlab_origin(origin_url.strip())
+    except ValueError:
         return None
 
 
 def _verify_local_base(
     root: Path, base: str, env: dict[str, str] | None = None
 ) -> str | None:
-    commit_ref = base + "^{commit}"
-    done = subprocess.run(
-        ["git", "rev-parse", "--verify", "--quiet", commit_ref],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if done.returncode != 0:
-        detail = done.stderr.strip() or "unknown revision"
+    command = ["git", "rev-parse", "--verify", "--quiet", base + "^{commit}"]
+    code, _, error = _run(root, command, env, (0, 1))
+    if code != 0:
+        detail = error.strip() or "unknown revision"
         return f"Cannot compare local changes against --base {base!r}: {detail}"
     return None
 
 
 def _git_out(root: Path, *arguments: str, env: dict[str, str] | None = None) -> str:
-    return subprocess.run(
-        ["git", *arguments],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout.strip()
+    return _run(root, ["git", *arguments], env, (0, 1))[1].strip()
 
 
 def _release_base(
@@ -531,8 +509,12 @@ def _local_form_problems(
             listed,
             body,
             paths,
-            lambda plan: (root / plan).read_text(),
-            gitlab=_local_gitlab_context(root),
+            lambda plan: (
+                (root / plan).read_text()
+                if env is None or (root / plan).is_file()
+                else ""
+            ),
+            gitlab=_local_gitlab_context(root, env),
             pictures=pictures,
             read_before=lambda old_name: [
                 held_text(root, reference, old_name, env=env) for reference in before
@@ -544,9 +526,27 @@ def _local_form_problems(
     if found:
         from local_ui_proof import without_format_only
 
-        kept = without_format_only(root, ref, None, files, paths, env)
+        try:
+            kept = without_format_only(root, ref, None, files, paths, env)
+        except ValueError as error:
+            from worktree_guard import add_findings
+
+            add_findings(error, found)
+            raise
         found = form(kept) if len(kept) < len(files) else found
     return found
+
+
+def _read_env(env: dict[str, str] | None) -> dict[str, str]:
+    from worktree_guard import guarded_git_env
+
+    return env or guarded_git_env()
+
+
+def _diff_env(root: Path, env: dict[str, str]) -> dict[str, str]:
+    from worktree_guard import guarded_diff_env
+
+    return guarded_diff_env(root, env)
 
 
 def local_body_problems(
@@ -556,22 +556,22 @@ def local_body_problems(
     pictures: Path | None,
     *,
     guarded: bool = False,
+    env: dict[str, str] | None = None,
+    so_far: list[str] | None = None,
 ) -> list[str]:
-    """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`."""
+    """What CI's text and screen checks find in a body that is not sent yet; a local picture path counts when it exists under `pictures`; a guarded check reads Git with `env`, or a new guarded environment, and `so_far` keeps its findings when it stops early."""
     from shipping import ShippingError
 
-    problems = body_problems(body, unsent_closing(root, base))
+    read_env = _read_env(env) if guarded else None
+    problems = [] if so_far is None else so_far
+    problems += body_problems(body)
+    problems += closing_problems(body, *unsent_closing(root, base, read_env))
     try:
         policy = load_pr_policy(root, guarded=guarded)
     except ShippingError as error:
         if guarded:
             return [*problems, str(error)]
         policy = None
-    read_env = None
-    if guarded:
-        from worktree_guard import guarded_git_env
-
-        read_env = guarded_git_env()
     release = policy is not None and _release_base(root, base, policy["base"], read_env)
     base_error = (
         _verify_local_base(root, base, read_env)
@@ -593,7 +593,7 @@ def local_body_problems(
                 else release_references(root, shipping_base=policy["base"])
             )
             if any(
-                _git_out(root, "rev-parse", "--verify", ref, env=read_env)
+                _git_out(root, "rev-parse", "--verify", "--quiet", ref, env=read_env)
                 for ref in refs
             ):
                 return [
@@ -602,16 +602,18 @@ def local_body_problems(
                 ]
         ref = fork or base or point or "HEAD"
         try:
-            env = _diff_environment(root, guarded)
-            files = _local_changed_files(root, ref, env)
+            diff_env = None if read_env is None else _diff_env(root, read_env)
+            files = _local_changed_files(root, ref, diff_env)
         except ValueError as error:
+            if guarded:
+                raise
             problems.append(str(error))
         else:
             paths = policy["ui_paths"]
-            _attach_local_patches(root, ref, files, paths, env)
+            _attach_local_patches(root, ref, files, paths, diff_env)
             before = tuple(dict.fromkeys(r for r in (ref, point) if r))
             problems += _local_form_problems(
-                root, body, files, paths, (ref, before, env), pictures
+                root, body, files, paths, (ref, before, diff_env), pictures
             )
     return problems
 

@@ -46,12 +46,15 @@ def pull_closing(pull: JsonObject, root: Path) -> Closing:
     )
 
 
-def unsent_closing(root: Path, base: str | None) -> Closing:
-    """The base and default branch of a body that is not sent yet: no named base is the default branch, as the GitHub CLI reads it; off GitHub there is no default branch, so the rule passes."""
+def unsent_closing(
+    root: Path, base: str | None, env: dict[str, str] | None = None
+) -> Closing:
+    """The base and default branch of a body that is not sent yet: no named base is the default branch, as the GitHub CLI reads it; off GitHub there is no default branch, so the rule passes. A guarded check passes its Git environment."""
 
     def default() -> str:
         from forge import detect_forge, release_branch
 
-        return "" if detect_forge(root) == "gitlab" else release_branch(root)
+        gitlab = detect_forge(root, env) == "gitlab"
+        return "" if gitlab else release_branch(root, env)
 
     return base or "", default

@@ -528,8 +528,13 @@ def folder_of(pattern: str, name: str) -> str | None:
 
 
 def hidden_by_exact_marks(
-    root: Path, name: str, keys: set[str], temp_dir: str | None = None
+    root: Path,
+    name: str,
+    keys: set[str],
+    temp_dir: str | None = None,
+    prove: bool = True,
 ) -> bool:
+    """Whether a mark that names the file exactly, or a proven copy's folder, hides it; without `prove` a folder mark counts with no proof and no Git."""
     top = repository_top(root)
     full = PurePosixPath((root.resolve() / name).relative_to(top).as_posix())
     folder = full.parent
@@ -546,7 +551,7 @@ def hidden_by_exact_marks(
         kind = mark_kind(pattern)
         if kind is None or not regex(pattern).fullmatch(relative):
             continue
-        if kind != "folder":
+        if kind != "folder" or not prove:
             return True
         held = folder_of(pattern, relative)
         prefix = str(full)[: len(str(full)) - len(relative)]

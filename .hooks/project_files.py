@@ -788,7 +788,11 @@ def left_out() -> list[str]:
 
 
 def git_stdout(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
-    """Run git in root and return stdout when exit code is 0, else None."""
+    """Run git in root and return stdout when exit code is 0, else None; a guarded check (`env`) starts it through the guarded runner, which refuses any other exit."""
+    if env is not None:
+        from worktree_guard import guarded_run
+
+        return guarded_run(["git", *args], root, env, answers=(0,))[1]
     done = subprocess.run(
         ["git", *args],
         cwd=root,

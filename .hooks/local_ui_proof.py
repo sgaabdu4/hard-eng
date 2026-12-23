@@ -3,7 +3,8 @@
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Concatenate, cast
@@ -626,8 +627,14 @@ def format_only_names(
     env: dict[str, str] | None = None,
 ) -> frozenset[str]:
     """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act. A guarded check passes its Git environment, which every Git command here then carries."""
+    if env is not None:
+        from worktree_guard import RETRY_FLOOR, time_left
+
+        if time_left() < RETRY_FLOOR:
+            return frozenset()
+    submodules = ("--ignore-submodules=dirty",) if env is not None else ()
     if head is None and not _git_stdout(
-        root, "status", "--porcelain", "--", *names, env=env
+        root, "status", "--porcelain", *submodules, "--", *names, env=env
     ):
         head = "HEAD"
     commits = point and _git_stdout(
@@ -642,10 +649,196 @@ def format_only_names(
         return frozenset()
     key = (str(root), head is None, " ".join(resolved), tuple(names))
     if key not in FORMATTED:
-        from update_gates import format_only
-
         FORMATTED[key] = frozenset(format_only(root, point, names, head, env))
     return FORMATTED[key]
+
+
+def pinned_tool(name: str) -> Path | None:
+    """The pinned version's launcher in the tool store, found with no lock, no process and no install."""
+    from tool_setup import (
+        native_data_dir,
+        package_spec,
+        pinned_folder,
+        shared_tool_folder,
+    )
+
+    installs = native_data_dir(shared_tool_folder()) / "installs"
+    folder = pinned_folder(installs, package_spec(name))
+    tool = folder / "bin" / name if folder else None
+    return tool if tool and tool.is_file() else None
+
+
+def format_only(
+    root: Path,
+    point: str,
+    names: list[str],
+    head: str | None = None,
+    env: dict[str, str] | None = None,
+) -> set[str]:
+    """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`, or for a guarded check in a folder of its objects with the pinned Biome found at once; none when Biome cannot run, so every file stays visible."""
+    import subprocess
+    import sys
+    from contextlib import redirect_stdout
+    from tempfile import TemporaryDirectory
+
+    from gate_config import parse_config
+    from tool_setup import package_spec, provision_batch
+    from update_gates import BIOME_CONFIGS, biome_scopes, format_biome_scopes
+    from update_runner import candidate_worktree
+
+    try:
+        biome, limit = "biome", None
+        if env is not None:
+            from worktree_guard import RETRY_FLOOR, time_left
+
+            tool = pinned_tool("biome")
+            if tool is None or time_left() < RETRY_FLOOR:
+                return set()
+            biome, limit = str(tool), time_left
+        bases = blob_texts(root, point, names, env)
+        if not bases:
+            return set()
+        heads = (
+            blob_texts(root, head, names, env)
+            if head
+            else {
+                name: (root / name).read_bytes()
+                for name in bases
+                if (root / name).is_file()
+            }
+        )
+        config = parse_config(
+            (root / "hard-eng.gates.json").read_text(),
+            require_impact_review=False,
+            root=root,
+        )
+        if env is None:
+            with redirect_stdout(sys.stderr):
+                provision_batch([package_spec("biome")], 30, offline=True)
+            folder = candidate_worktree(root, head or "HEAD", hooks=False)
+        else:
+            folder = TemporaryDirectory(prefix="hard-eng-format-")
+        with folder as made:
+            tree = Path(made)
+            configs = (
+                comparison_files(root, head or "HEAD", tree, env)
+                if env is not None
+                else subprocess.check_output(
+                    ["git", "ls-files", "-z", "--"]
+                    + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
+                    cwd=tree,
+                    text=True,
+                    timeout=30,
+                ).split("\0")
+            )
+            for name, data in bases.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_bytes(data)
+            files = {*bases, *filter(None, configs)}
+            with known_marks(tree, files) if env is not None else nullcontext():
+                scopes, _ = biome_scopes(tree, config, files)
+            format_biome_scopes(tree, scopes, biome, limit)
+            return {
+                name
+                for name in bases
+                if name in heads
+                and bases[name] != heads[name]
+                and (tree / name).read_bytes() == heads[name]
+            }
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        if env is not None:
+            from worktree_guard import pass_refusal
+
+            pass_refusal(error)
+        return set()
+
+
+@contextmanager
+def known_marks(tree: Path, names: set[str]) -> Generator[None]:
+    """While it runs, the files of the comparison folder that `.gitattributes` marks as generated are known, so no reader starts Git there; a folder mark counts with no proof, so its files stay visible."""
+    from generated_marks import GENERATED_KEYS, LISTED, hidden_by_exact_marks
+
+    marked = {
+        name
+        for name in names
+        if hidden_by_exact_marks(tree, name, GENERATED_KEYS, prove=False)
+    }
+    added: list[Path] = []
+    for home in {folder for name in names for folder in Path(name).parents}:
+        inside = {name for name in names if Path(name).is_relative_to(home)}
+        LISTED[place := (tree / home).resolve()] = (
+            frozenset(str(Path(name).relative_to(home)) for name in inside),
+            {str(Path(name).relative_to(home)) for name in inside & marked},
+        )
+        added.append(place)
+    try:
+        yield
+    finally:
+        for place in added:
+            del LISTED[place]
+
+
+def comparison_files(
+    root: Path, revision: str, folder: Path, env: dict[str, str]
+) -> list[str]:
+    """Write the revision's plain Biome configs, JSON files, ignore files, Git attributes and editor settings into `folder` from Git objects, with no checkout; the Biome config names."""
+    from update_gates import BIOME_CONFIGS
+    from worktree_guard import guarded_run
+
+    listing = ["git", "ls-tree", "-r", "-z", "--full-tree", revision]
+    wanted: list[str] = []
+    for entry in guarded_run(listing, root, env, answers=(0,))[1].split("\0"):
+        info, _, name = entry.partition("\t")
+        base = name.rpartition("/")[2]
+        kept = base in {
+            *BIOME_CONFIGS,
+            ".gitattributes",
+            ".gitignore",
+            ".ignore",
+            ".editorconfig",
+        }
+        plain = info.startswith(("100644 ", "100755 "))
+        if kept and not plain:
+            raise ValueError(f"{name} is no plain file, so the comparison lacks it")
+        if plain and (kept or base.endswith((".json", ".jsonc"))):
+            wanted.append(name)
+    for name, data in blob_texts(root, revision, wanted, env).items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    return [name for name in wanted if name.rpartition("/")[2] in BIOME_CONFIGS]
+
+
+def blob_texts(
+    root: Path, point: str, names: list[str], env: dict[str, str] | None = None
+) -> dict[str, bytes]:
+    import subprocess
+
+    request = "".join(f"{point}:{name}\n" for name in names).encode()
+    if env is not None:
+        from worktree_guard import guarded_bytes
+
+        batch = ["git", "cat-file", "--batch"]
+        _, output, _ = guarded_bytes(batch, root, env, data=request, answers=(0,))
+    else:
+        output = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            input=request,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+    texts: dict[str, bytes] = {}
+    at = 0
+    for name in names:
+        end = output.index(b"\n", at)
+        header = output[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            texts[name] = output[at : at + size]
+            at += size + 1
+    return texts
 
 
 def without_format_only(
