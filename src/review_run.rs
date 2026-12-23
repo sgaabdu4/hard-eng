@@ -568,7 +568,7 @@ fn decision(life: &Life, change: &Change, again: &str) -> Result<(String, bool),
         _ if !is_read => (
             "new round needed",
             format!(
-                "commit the repair, run `{again}`, and give the brief to a separate reviewer session."
+                "commit any repair, run `{again}`, and give the brief to a separate reviewer session."
             ),
         ),
         Step::Clean => (
@@ -593,9 +593,7 @@ fn decision(life: &Life, change: &Change, again: &str) -> Result<(String, bool),
         change.diff(),
     );
     if !is_read {
-        out.push_str(
-            "No round has read this HEAD with this base. The points are those of the last round.\n",
-        );
+        out.push_str("The last round read another diff. The points are those of that round.\n");
     }
     if let Step::ChangeApproach { files } = &decided.step {
         out.push_str("These files had a must-fix point in the last two rounds:\n");

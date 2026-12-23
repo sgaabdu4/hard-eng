@@ -232,7 +232,8 @@
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
 - Nothing calls `hard-eng review` by itself, and `decide` does not read its result, so a merge does not wait for a clean review yet.
-- A review reply is recorded once for a head and a diff start, and no form takes it back. A wrong reply is answered with a decline or with the round of the next commit.
+- Only the last review round is asked for its head and its diff start. A HEAD that went back to an older commit, or a base with another diff start, needs a new round, even when an older round read that diff.
+- No form takes a recorded review reply back. A wrong reply is answered with a decline or with the round of the next commit.
 - A clean review counts for the given base. A base that is too new gives a smaller diff, and the program cannot know that; the output names the diff.
 - Review rounds count for a branch while HEAD holds the last read head outside the base, or while the log that Git keeps of the branch holds it with no point since then where the branch had no commit of its own. With no such log (switched off, expired, or lost with a deleted branch), a rebased or amended branch starts at round 1. So does a branch that was set back to the base and committed again, a branch with a new name, and a branch with a read head that the clone lost or that Git cannot compare with the base.
 - When a branch name is set to another branch with commits outside the base, and not to the base, the old rounds still count for it. So do the rounds of a merged branch while the given base is older than that merge. The old points then show in the brief and can give `change approach`, but never a clean result for a head that no round read.
