@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
 
@@ -286,23 +285,23 @@ SECRET = "row-secret-8841"
 Row = dict[str, object]
 
 
-def stamp(seconds: int = 0) -> str:
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat()
+LATER = "2999-01-01T00:00:00.000Z"
+EARLIER = "2000-01-01T00:00:00.000Z"
 
 
-def use(call: str, tool: str = SQL, at: int = 1) -> Row:
+def use(call: str, tool: str = SQL, at: str = LATER) -> Row:
     part = {
         "type": "tool_use",
         "id": call,
         "name": tool,
         "input": {"query": SECRET},
     }
-    return {"type": "assistant", "timestamp": stamp(at), "message": {"content": [part]}}
+    return {"type": "assistant", "timestamp": at, "message": {"content": [part]}}
 
 
 def result(call: str, **extra: object) -> Row:
     part = {"type": "tool_result", "tool_use_id": call, "content": SECRET, **extra}
-    return {"type": "user", "timestamp": stamp(2), "message": {"content": [part]}}
+    return {"type": "user", "timestamp": LATER, "message": {"content": [part]}}
 
 
 def said(text: str) -> Row:
@@ -330,15 +329,20 @@ def mcp_record(
     )
 
 
+def said_passed(tmp_path: Path) -> tuple[Path, str, str]:
+    """A task branch whose plan says Passed, with its base and head commits."""
+    root, base = project(tmp_path, REQUIRED)
+    (root / PLAN).write_text(plan_text(LINES[0]))
+    return root, base, commit(root, "the run line says Passed")
+
+
 def test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from real_service import record_problem
 
     local_run(monkeypatch)
-    root, base = project(tmp_path, REQUIRED)
-    (root / PLAN).write_text(plan_text(LINES[0]))
-    commit(root, "the run line says Passed")
+    root, base, _ = said_passed(tmp_path)
     problem = record_problem(root, PLAN, base) or ""
     assert "a line equal to the one at the base needs no record" in problem
     assert "-- mcp__<server>__<tool>`" in problem
@@ -350,9 +354,7 @@ def test_a_returned_mcp_call_of_the_session_is_recorded(
     from real_service import record_problem
 
     local_run(monkeypatch)
-    root, base = project(tmp_path, REQUIRED)
-    (root / PLAN).write_text(plan_text(LINES[0]))
-    head = commit(root, "the run line says Passed")
+    root, base, head = said_passed(tmp_path)
     called = use("call-1")
     done = mcp_record(root, [called, result("call-1")])
     assert done.returncode == 0, done.stderr
@@ -376,6 +378,36 @@ def test_a_returned_mcp_call_of_the_session_is_recorded(
     assert record_problem(root, PLAN, base) is None
 
 
+@pytest.mark.parametrize(
+    ("name", "recorded"),
+    [("app.py", False), ("new.py", False), (PLAN, True), ("notes.md", True)],
+)
+def test_a_call_beside_an_uncommitted_code_change_is_not_recorded(
+    tmp_path: Path, name: str, recorded: bool
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    (root / "app.py").write_text("one = 1\n")
+    commit(root, "code")
+    with (root / name).open("a") as file:
+        file.write("\n")
+    done = mcp_record(root, [use("call-1"), result("call-1")])
+    assert (done.returncode == 0) is recorded, done
+    assert len(records(root)) == recorded
+    if not recorded:
+        assert f"{name} is not committed" in done.stderr
+        assert "commit it if it belongs to the change" in done.stderr
+
+
+def test_a_renamed_file_is_named_with_both_names(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    (root / "notes.txt").write_text("one note\n" * 9)
+    commit(root, "notes")
+    git(root, "mv", "notes.txt", "notes.md")
+    done = mcp_record(root, [use("call-1"), result("call-1")])
+    assert done.returncode == 1 and records(root) == []
+    assert "real-service: notes.txt is not committed" in done.stderr
+
+
 def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
     root, _ = project(tmp_path, LINES[0])
     claimed = json.dumps([use("call-1"), result("call-1")])
@@ -388,7 +420,7 @@ def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
             result("call-2", is_error=True),
         ],
         "no result": [use("call-1")],
-        "before the head commit": [use("call-1", at=-3600), result("call-1")],
+        "before the head commit": [use("call-1", at=EARLIER), result("call-1")],
         "only words": [said(f"I called {SQL}: {claimed}")],
         "output of a shell": [
             use("call-1", "Bash"),
