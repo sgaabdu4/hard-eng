@@ -13,11 +13,13 @@ from test_plan_order import (
     PROPOSED,
     REGRESSION,
     ROW,
+    SCREEN,
     TEST,
     autonomous_branch,
     fix_plan,
     on_this_machine,
     plan,
+    screen_project,
     write,
 )
 
@@ -205,6 +207,108 @@ def test_own_late_work_beside_a_landed_plan_of_an_older_version_is_still_judged(
     with pytest.raises(ValueError, match="test_rounding") as found:
         order_problem(repository, develop)
     assert PLAN not in str(found.value)
+
+
+def landed_with_no_plan(root: Path, name: str, before: str, after: str) -> str:
+    """The default branch lands an edit with no plan, then an ordinary plan with no mock; each pull request passes alone. Returns the commit that develop holds."""
+    if before:
+        write(root, name, before)
+    screen_project(root)
+    default, develop = develop_beside(root)
+    write(root, name, after)
+    commit(root, "a landed edit with no plan")
+    write(root, PLAN, plan())
+    commit(root, "a later plan")
+    write(root, TEST, "def test_works():\n    assert True\n")
+    commit(root, "the test of the later plan")
+    default_tip(root, git(root, "rev-parse", "HEAD"))
+    join(root, default, develop)
+    return develop
+
+
+PAGE = "export const Page = () => <main>{}</main>;\n"
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize(
+    ("name", "before", "after", "finding"),
+    [
+        (SCREEN, PAGE.format("Hi"), PAGE.format("Hello"), "mock first"),
+        ("lib/OrderScreen.tsx", "", PAGE.format("Hi"), "no plan row names"),
+    ],
+    ids=["a screen edit", "a new screen"],
+)
+def test_a_join_does_not_judge_a_landed_screen_change_that_had_no_plan(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    before: str,
+    after: str,
+    finding: str,
+    push: str,
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    start = git(repository, "rev-parse", "HEAD")
+    develop = landed_with_no_plan(repository, name, before, after)
+    order_problem(repository, develop)
+    default_tip(repository, start)
+    with pytest.raises(ValueError, match=finding):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize(
+    ("name", "finding"),
+    [("src/own.tsx", "mock first"), ("lib/OwnScreen.tsx", "no plan row names")],
+)
+def test_own_screen_change_after_a_join_is_still_judged(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    finding: str,
+    push: str,
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    develop = landed_with_no_plan(
+        repository, SCREEN, PAGE.format("Hi"), PAGE.format("Hello")
+    )
+    write(repository, name, PAGE.format("Own"))
+    commit(repository, "own screen")
+    with pytest.raises(ValueError, match=f"{finding}.*{name}") as found:
+        order_problem(repository, develop)
+    assert SCREEN not in str(found.value)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("then", ["nothing", "a ticked row", "an own late plan"])
+def test_own_test_after_a_landed_plan_that_names_it_is_judged_against_the_landed_rows(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, then: str, push: str
+) -> None:
+    """The default branch landed a test and then an open plan that names it and a test still to be written."""
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    default, develop = develop_beside(repository)
+    first = "def test_works():\n    assert True\n"
+    own = f"{first}def test_next():\n    assert True\n"
+    write(repository, TEST, first)
+    commit(repository, "a landed test")
+    row = f"- [ ] The next part works → `{TEST}::test_next`"
+    late = then == "an own late plan"
+    text = plan() if late else plan().replace(ROW, f"{ROW}\n{row}")
+    write(repository, PLAN, text)
+    default_tip(repository, commit(repository, "an open plan"))
+    join(repository, default, develop)
+    write(repository, TEST, own)
+    commit(repository, "own test")
+    if late:
+        write(repository, "features/own/PLAN.md", plan().replace(ROW, row))
+        commit(repository, "own plan after its test")
+        with pytest.raises(ValueError, match="own/PLAN.md: plan first.*test_next"):
+            order_problem(repository, develop)
+        return
+    if then == "a ticked row":
+        write(repository, PLAN, text.replace(row, row.replace("[ ]", "[x]")))
+        commit(repository, "tick the row")
+    order_problem(repository, develop)
 
 
 @pytest.mark.parametrize("merges_main", [False, True])
