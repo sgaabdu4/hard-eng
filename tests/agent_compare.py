@@ -45,6 +45,10 @@ def parse_options(
         "--judge", action="store_true", help="grade diagnoses with the other client"
     )
     parser.add_argument(
+        "--judge-model",
+        help="the judge's model; default: the reasoning role of the judge's program in .agents/models.json",
+    )
+    parser.add_argument(
         "--feature-map",
         action="store_true",
         help="commit the case's feature map file, for cases that have one",
@@ -63,6 +67,8 @@ def parse_options(
         help="reuse an earlier graded run on this clean tree from this fallback model",
     )
     options = parser.parse_args()
+    if options.judge_model and not options.judge:
+        parser.error("--judge-model requires --judge")
     if options.repeat < 1:
         parser.error("--repeat must be at least 1")
     if options.prune is not None and not options.compare:
@@ -95,7 +101,11 @@ def cross_client_grader(
         return None, None
     judge_name = other_client(options.client)
     judge_client = clients[judge_name]
-    blocker = judge_client.preflight().blocker or blocker_fn(source, judge_name)
+    model = options.judge_model or judge_client.model
+    # The usage-limit record is about the default model of the program only.
+    blocker = judge_client.preflight().blocker or (
+        blocker_fn(source, judge_name) if model == judge_client.model else None
+    )
     if blocker is not None:
 
         def blocked_grade(_prompt: str, _name: str) -> dict[str, object] | None:
@@ -104,7 +114,7 @@ def cross_client_grader(
         return blocked_grade, None
     judge_opts = argparse.Namespace(
         client=judge_name,
-        model=judge_client.model,
+        model=model,
         effort=options.effort,
         timeout=options.timeout,
     )
@@ -131,6 +141,7 @@ def _matches_other_client(
         got.get("name") == fallback_client
         and got.get("requested_effort") == want.get("requested_effort")
         and got.get("judge") == want.get("judge")
+        and got.get("judge_model") == want.get("judge_model")
     )
 
 
