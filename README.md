@@ -414,7 +414,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-UNTRUSTED-JSON](.agents/skills/he/references/requirements.md#he-untrusted-json) | Parsed JS/TS/Deno JSON stays `unknown` until validated (no casts except `as const`). | Check |
 | [HE-ADR-SCOPE](.agents/skills/he/references/requirements.md#he-adr-scope) | Active ADRs list `Applies to:` path prefixes and update when covered files disappear. | Check |
 | [HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll) | Long jobs run in the background; hooks block foreground sleep polling. | Check |
-| [HE-REAL-APP-PREVIEW](.agents/skills/he/references/requirements.md#he-real-app-preview) | Edits to existing screens use real-app before/after captures, not mocks. | Check |
+| [HE-REAL-APP-PREVIEW](.agents/skills/he/references/requirements.md#he-real-app-preview) | Edits to existing screens use real-app before/after captures, not mocks. A redesign that the person asks for may start as a free mockup. | Check |
 | [HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path) | 60 Semgrep rules, Flutter frame-deferral checks, and SQL RLS checks block slow patterns. | Check |
 | [HE-PR-COMMITS](.agents/skills/he/references/requirements.md#he-pr-commits) | Shipping-base PRs cap at 100 commits and warn from 80. | Check |
 | [HE-SOURCE-COVERAGE](.agents/skills/he/references/requirements.md#he-source-coverage) | Plans trace every supplied source item with status rows and second-reader checks. | Check |
