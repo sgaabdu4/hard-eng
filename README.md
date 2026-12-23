@@ -447,7 +447,7 @@ Bun has this setting and does not stop the fault by itself. Its [documentation](
 
 Why these tools, looked up on 23 December 2026:
 
-- Kingfisher is the design's choice over betterleaks 2.0.3, the scanner of the first build. Both write how much they read. Kingfisher writes it for each input, with the lines of a finding in its SARIF report, and it has the same rules and more. The two measures above make up for what its count does not show. [Gitleaks](https://github.com/gitleaks/gitleaks) takes security patches only. TruffleHog checks a found key against its provider unless told not to.
+- Kingfisher is the design's choice over betterleaks 2.0.3, the scanner of the first build. Both write how much they read. Kingfisher writes it for each input, with the lines of a finding in its SARIF report. It imports 503 of the 506 rules of betterleaks and adds rules of its own, and the two copies make up for what its count does not show. It leaves out the rules for a plain password and for a `.p12` file, which the first build found. [Gitleaks](https://github.com/gitleaks/gitleaks) takes security patches only. TruffleHog checks a found key against its provider unless told not to.
 - [`bun audit --json`](https://bun.com/docs/pm/cli/audit) lists only the packages that have an advisory, with no installed version, so a report cannot show what it covered. [osv-scanner](https://github.com/google/osv-scanner) with `--all-packages` lists each package of the lock.
 - `bun info` answers from the registry that Bun installs from, so the program has no HTTP or registry settings code of its own.
 
