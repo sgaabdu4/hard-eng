@@ -143,17 +143,18 @@ def unresolved_param_problem(
 def full_plan_first(
     branch: Branch,
     plans: dict[str, list[tuple[str, str]]],
-    skip: set[str] | None = None,
+    own: Branch | None = None,
 ) -> list[str]:
-    """Full-mode plan-first ordering resolving grouped JS/Dart titles and full pytest nodes."""
+    """Full-mode plan-first ordering resolving grouped JS/Dart titles and full pytest nodes; `own` as in the hook run's `plan_first`."""
+    judged = own or branch
     added: dict[str, int] = {}
     for path, ref in {ref for refs in plans.values() for ref in refs}:
         leaf = ref.rsplit("::", 1)[-1].split("[", 1)[0]
         if (
-            index := first_test_commit(branch, _norm_path(path), leaf, ref)
+            index := first_test_commit(judged, _norm_path(path), leaf, ref)
         ) is not None:
-            added[f"{path}::{ref}"] = index
-    return plan_order._plan_first_problems(branch, plans, added, skip)
+            added[f"{path}::{ref}"] = branch.place(judged, index)
+    return plan_order._plan_first_problems(branch, plans, added)
 
 
 def first_change(
@@ -419,11 +420,8 @@ def _full_order_problems(
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
     own = [c for c in branch.commits if c.sha in unlanded]
     extra = plan_order.Branch(branch.root, branch.point, own, branch.head)
-    if landed and plan_issues:
-        landed_plans = {k: v for k, v in found.plans.items() if k in landed}
-        plan_issues = full_plan_first(
-            branch, found.plans, skip=landed
-        ) + full_plan_first(extra, landed_plans)
+    if plan_issues:
+        plan_issues = full_plan_first(branch, found.plans, extra)
     judged_fixes = {
         k: (rows, bad and k not in landed)
         for k, (rows, bad) in found.fixes.items()
@@ -434,8 +432,10 @@ def _full_order_problems(
     )
     if pin_issues:
         pin_issues = pin_first(extra, found.pins)
-    if landed and mock_issues:
-        mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, landed)
+    if mock_issues:
+        mock_issues = plan_order._mock_issues(
+            branch, mocks, patterns, screens, landed, unlanded
+        )
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 
 
@@ -486,7 +486,7 @@ def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
         KEPT["references"][("regression_targets", str(root), point)] = candidates
     if features:
         problems += plan_order.unplanned_features(
-            branch, sorted(mocks), features, patterns
+            branch, sorted(mocks), features, patterns, found.texts
         )
     if problems:
         from plan_parent import PlanFaults
