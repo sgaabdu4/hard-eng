@@ -1,4 +1,5 @@
 use super::InstallError;
+use crate::guard;
 use crate::plain;
 use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstObject, CstRootNode};
@@ -86,8 +87,8 @@ fn check_shape(name: &str, value: &Value) -> Result<(), InstallError> {
         for group in groups.as_array().ok_or_else(place)? {
             let handlers = group.get("hooks").and_then(Value::as_array);
             for handler in handlers.ok_or_else(place)? {
-                let fields = handler.as_object().ok_or_else(place)?;
-                if fields.values().any(runs_old) {
+                handler.as_object().ok_or_else(place)?;
+                if runs_old(handler) {
                     return Err(InstallError::new(
                         format!(
                             "hooks.{event} in {name} runs a file in .hooks/, which is an older Hard Eng. Two of them would check each turn end and guard each command."
@@ -103,15 +104,35 @@ fn check_shape(name: &str, value: &Value) -> Result<(), InstallError> {
     Ok(())
 }
 
-fn runs_old(field: &Value) -> bool {
-    match field {
-        Value::String(text) => text.match_indices(".hooks/").any(|(at, _)| {
-            let before = text.get(..at).unwrap_or_default();
-            !before.ends_with(|c: char| c.is_alphanumeric() || "_-.".contains(c))
-        }),
-        Value::Array(items) => items.iter().any(runs_old),
-        _ => false,
+/// The files that the settings of the older program run.
+const OLD_FILES: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
+
+/// The words of each program that a handler starts, by the rules of the shell or as the list `args`.
+fn programs(handler: &Value) -> Vec<Vec<String>> {
+    let command = handler.get("command").and_then(Value::as_str);
+    let command = command.unwrap_or_default();
+    let args = handler.get("args").and_then(Value::as_array);
+    match args.filter(|args| !args.is_empty()) {
+        Some(args) => {
+            let args = args.iter().filter_map(Value::as_str);
+            vec![
+                [command]
+                    .into_iter()
+                    .chain(args)
+                    .map(str::to_owned)
+                    .collect(),
+            ]
+        }
+        None => guard::programs(command),
     }
+}
+
+fn runs_old(handler: &Value) -> bool {
+    programs(handler).iter().flatten().any(|word| {
+        let mut parts = word.rsplit('/');
+        let file = parts.next().unwrap_or_default();
+        OLD_FILES.contains(&file) && parts.next() == Some(".hooks")
+    })
 }
 
 fn parsed(text: &str) -> Result<CstRootNode, String> {
@@ -123,17 +144,10 @@ fn value(node: &impl Display) -> Value {
 }
 
 fn is_own(handler: &CstNode) -> bool {
-    let command = handler
-        .as_object()
-        .and_then(|handler| handler.get("command"))
-        .and_then(|command| command.value())
-        .map(|command| value(&command));
-    let Some(Value::String(command)) = command else {
-        return false;
-    };
-    let mut words = command.split_whitespace();
-    let program = words.next().unwrap_or_default().trim_matches(['"', '\'']);
-    program.rsplit('/').next() == Some("hard-eng") && words.next() == Some("hook")
+    let programs = programs(&value(handler));
+    let words = programs.first().map(Vec::as_slice).unwrap_or_default();
+    matches!(words, [program, first, ..]
+        if program.rsplit('/').next() == Some("hard-eng") && first == "hook")
 }
 
 /// Leaves one group of Hard Eng in the event, in the place of the first one, and the handlers of the person as they are.

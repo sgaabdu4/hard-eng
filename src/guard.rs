@@ -52,6 +52,13 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
     None
 }
 
+/// The words of each program that a shell command starts.
+pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
+    let calls = shell::read(command).map(|reading| reading.calls);
+    let words = |call: Call| call.words.into_iter().map(|word| word.text).collect();
+    calls.unwrap_or_default().into_iter().map(words).collect()
+}
+
 const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
 
 /// The words after those programs that a refusal can follow from.
