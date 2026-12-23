@@ -883,3 +883,97 @@ fn the_same_findings_against_another_base_block_again() -> Tested {
     session.told()?;
     Ok(())
 }
+
+#[test]
+fn a_project_that_no_check_knows_is_told_so_once_for_each_state() -> Tested {
+    let kinds: [(&str, &[(&str, &str)]); 3] = [
+        ("rust", &[("Cargo.toml", "[package]\nname = \"a\"\n")]),
+        ("python", &[("pyproject.toml", "[project]\nname = \"a\"\n")]),
+        (
+            "single",
+            &[
+                ("package.json", "{\"name\": \"a\"}"),
+                ("index.ts", "let   a = 1;\n"),
+            ],
+        ),
+    ];
+    for (name, files) in kinds {
+        let top = scratch(&format!("hook-kind-{name}"))?;
+        let root = top.join("project");
+        write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+        for (file, content) in files {
+            write(&root, file, content)?;
+        }
+        git(&root, &["init", "-q", "-b", "work"])?;
+        for has_base in [false, true] {
+            if has_base {
+                git(&root, &["add", "-A"])?;
+                git(&root, &["commit", "-q", "-m", "base"])?;
+                name_the_base(&root)?;
+            }
+            for client in CLIENTS {
+                let mut session = Session::new(client, &root, &top.join("data"));
+                session.id = format!("{client:?} {has_base}");
+                for change in ["one", "two"] {
+                    write(&root, "notes.txt", change)?;
+                    let told = session.told()?;
+                    assert_eq!(
+                        told,
+                        "Hard Eng has no check for a project of this kind yet, so nothing was checked. Nothing has to be changed.",
+                        "{name}"
+                    );
+                    assert_eq!(session.turn_end()?, Value::Null, "{name}");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_broken_workspace_still_blocks() -> Tested {
+    let (_, url) = remote("hook-broken")?;
+    let top = scratch("hook-broken-clone")?;
+    git(&top, &["clone", "-q", &url, "clone"])?;
+    let root = top.join("clone");
+    let mut session = Session::new(Client::Codex, &root, &top.join("data"));
+    for (name, content) in [
+        ("unreadable", Some("{")),
+        ("a list", Some("[]")),
+        ("no match", Some("{\"workspaces\": [\"none/*\"]}")),
+        ("empty", Some("{\"workspaces\": []}")),
+        ("the field is gone", Some("{\"name\": \"root\"}")),
+        ("the file is gone", None),
+    ] {
+        match content {
+            Some(content) => write(&root, "package.json", content)?,
+            None => fs::remove_file(root.join("package.json"))?,
+        }
+        session.id = name.into();
+        let reply = session.turn_end()?;
+        assert!(
+            reply["reason"]
+                .as_str()
+                .is_some_and(|reason| reason.contains("Next step: ")),
+            "{name}: {reply}"
+        );
+    }
+    git(&root, &["checkout", "-q", "--", "."])?;
+
+    let (root, data) = plain("hook-dart")?;
+    fs::remove_file(root.join("package.json"))?;
+    git(&root, &["commit", "-q", "-a", "-m", "empty"])?;
+    name_the_base(&root)?;
+    let session = Session::new(Client::Codex, &root, &data);
+    session.told()?;
+    write(&root, "pubspec.yaml", "name: app\n")?;
+    write(&root, "lib/main.dart", "void main() {}\n")?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["systemMessage"], Value::Null, "{reply}");
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "app"])?;
+    name_the_base(&root)?;
+    fs::remove_file(root.join("pubspec.yaml"))?;
+    session.blocked()?;
+    Ok(())
+}

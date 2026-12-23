@@ -729,6 +729,13 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
     split_nul(&out)
 }
 
+pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
+    if !files_at(root, rev, path)?.iter().any(|found| found == path) {
+        return Ok(None);
+    }
+    git(root, &["show", &format!("{rev}:./{path}")], None).map(Some)
+}
+
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
     let listing = git(root, &["ls-tree", "-r", "-z", base, "--"], None)?;
     let mut paths = Vec::new();
