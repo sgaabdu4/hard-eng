@@ -44,6 +44,8 @@ def finding(name: str, line: int, label: str) -> str:
         f"await browser.$$(`{NTH}`);",
         f"cy.$$('{NTH}');",
         f"Cypress.$('{NTH}');",
+        f"await page?.$('{NTH}');",
+        f"await page?.$$eval('{NTH}', (rows) => rows.length);",
     ],
 )
 def test_a_dollar_call_fails_only_with_a_position(call: str) -> None:
@@ -110,6 +112,10 @@ def test_cypress_contains_with_a_text_passes(line: str) -> None:
         "await row.findElement('xpath', './td[2]');",
         "await driver.findElement({ xpath: '//tr[2]' });",
         "await row.findElements({ xpath: './td[2]' });",
+        "await driver.findElement({ \"xpath\": '//tr[2]' });",
+        "await driver.findElement({ 'xpath': '//tr[2]' });",
+        "await driver.findElement({ using: 'xpath', value: '//tr[2]' });",
+        "await driver.findElements({ value: './td[2]', 'using': 'xpath' });",
     ],
 )
 def test_an_xpath_alias_fails_only_with_an_index(call: str) -> None:
@@ -129,3 +135,37 @@ def test_an_xpath_alias_of_cypress_and_python_fails_only_with_an_index() -> None
                 finding("tests/e2e/test_rows.py", 2, "indexed XPath")
             ]
             assert python(f"driver.{call}('{named}')") == []
+
+
+PLAIN_CLASSES = (".main_nav__items", ".mui_button__label", ".card_title__primary")
+HASHED_CLASSES = (".Button_root__a1b2_c", ".nav_item__xYzAb", "._row_a1b2c_12")
+
+
+@pytest.mark.parametrize("name", PLAIN_CLASSES)
+def test_a_plain_class_with_two_underscores_passes_in_the_new_calls(name: str) -> None:
+    assert spec(f"await page.$('{name}');") == []
+    assert spec(f"await page.$$eval('ul {name} li', (rows) => rows.length);") == []
+    assert cypress(f"cy.contains('{name}', 'Save');") == []
+    assert cypress(f"cy.$$('{name}');") == []
+
+
+@pytest.mark.parametrize("name", HASHED_CLASSES)
+def test_a_hashed_class_fails_in_the_new_calls(name: str) -> None:
+    label = "hashed CSS-module class"
+    assert spec(f"await page.$('{name}');") == [
+        finding("tests/e2e/rows.spec.ts", 3, label)
+    ]
+    assert cypress(f"cy.contains('{name}', 'Save');") == [
+        finding("cypress/e2e/rows.cy.js", 2, label)
+    ]
+
+
+@pytest.mark.parametrize("name", PLAIN_CLASSES + HASHED_CLASSES)
+def test_the_calls_of_before_keep_their_result_for_each_class(name: str) -> None:
+    label = "hashed CSS-module class"
+    assert spec(f"await page.locator('{name}').focus();") == [
+        finding("tests/e2e/rows.spec.ts", 3, label)
+    ]
+    assert cypress(f"cy.get('{name}');") == [
+        finding("cypress/e2e/rows.cy.js", 2, label)
+    ]
