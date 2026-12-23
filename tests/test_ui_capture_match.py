@@ -513,3 +513,54 @@ def test_a_hash_that_starts_with_a_slash_is_part_of_the_route(
     captured: str, route: str, on: bool
 ) -> None:
     assert ui_proof.on_route(captured, route) is on
+
+
+@pytest.mark.parametrize(
+    ("surface", "unread"),
+    [
+        ("/a, also /b, rendered by X", "/b"),
+        ("the page /a, rendered by X", "/a"),
+        ("/a also /b, rendered by X", "/b"),
+        ("/a; also /b", "/b"),
+        ("/a; the page /b, rendered by B", "/b"),
+        ("/a; the page /b rendered by B", "/b"),
+        ("the page `/a`, rendered by X", "/a"),
+        ("`/a /b`, rendered by X", "/b"),
+        ("/a, the page (/b), rendered by X", "/b"),
+        ("/a, the change to /b, rendered by X", "/b"),
+        ("/a, redirects to /login or /b, rendered by X", "/b"),
+        ("/a, the home page /, rendered by X", "/"),
+        ("every `/console` route", "/console"),
+    ],
+)
+def test_no_route_before_rendered_by_is_dropped_in_silence(
+    surface: str, unread: str
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    routes, problem = ui_plan_owner.surface_routes_or_problem(plan)
+    assert routes == [] and problem is not None
+    assert f"names {unread} where it is not read" in problem
+    assert "Surface: Existing — /a, /b and /c, rendered by" in problem
+    assert "`redirects to /login`" in problem
+
+
+@pytest.mark.parametrize(
+    ("surface", "routes"),
+    [
+        ("/a, which redirects to /login, rendered by X", ["/a"]),
+        ("/a, its menu Links to `/b`, rendered by X", ["/a"]),
+        ("/a, the file /src/A.tsx, rendered by X", ["/a"]),
+        ("the screen /a, /a, rendered by X", ["/a"]),
+        ("/a, the tabs of /a, rendered by X", ["/a"]),
+        ("/work/a, the /work list, rendered by X", ["/work/a"]),
+        ("/a list / detail view, rendered by X", ["/a"]),
+        ("/wiki/Paris_(Texas), a tab of /wiki/Paris_(Texas)", ["/wiki/Paris_(Texas)"]),
+        ("`/search?q=label:` results, rendered by X", ["/search?q=label:"]),
+        ("the settings page and/or panel, rendered by X", []),
+    ],
+)
+def test_prose_before_rendered_by_stays_accepted(
+    surface: str, routes: list[str]
+) -> None:
+    plan = f"## ux_reference\n\nResult: Passed\nSurface: Existing — {surface}\n"
+    assert ui_plan_owner.surface_routes_or_problem(plan) == (routes, None)
