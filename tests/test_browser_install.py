@@ -4,8 +4,7 @@ import socket
 import subprocess
 import sys
 import threading
-import time
-from collections.abc import Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,14 +13,13 @@ from types import SimpleNamespace
 import browser_engine
 import pytest
 from test_browser_engine import shell_release
+from test_browser_sandbox import stand_in
 
 
 def stand_in_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """A clock that moves only by the waits, so no test sleeps; returns each wait."""
     waits: list[float] = []
-    clock = SimpleNamespace(
-        monotonic=lambda: float(sum(waits)), sleep=waits.append, time=time.time
-    )
+    clock = SimpleNamespace(monotonic=lambda: float(sum(waits)), sleep=waits.append)
     monkeypatch.setattr(browser_engine, "time", clock)
     return waits
 
@@ -29,7 +27,7 @@ def stand_in_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 @contextmanager
 def release_server(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replies: list[str]
-) -> Iterator[list[str]]:
+) -> Generator[list[str]]:
     """Serve the local release over HTTP, one reply of `replies` per request and then the archive; `drop` closes with no reply and `cut` closes half way. Yields each request."""
     (archive,) = (tmp_path / "release").glob("*.zip")
     data = archive.read_bytes()
@@ -47,9 +45,6 @@ def release_server(
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body[: len(body) // 2] if kind == "cut" else body)
-
-        def log_message(self, format: str, *args: object) -> None:
-            del format, args
 
     for name in ("no_proxy", "NO_PROXY"):
         monkeypatch.setenv(name, "127.0.0.1")
@@ -134,7 +129,7 @@ def test_no_wait_passes_the_time_limit(
     shell_release(tmp_path, monkeypatch)
     waits = stand_in_clock(monkeypatch)
     limits: list[object] = []
-    run = subprocess.run
+    run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
 
     def limited(
         command: list[str], **options: object
@@ -151,12 +146,6 @@ def test_no_wait_passes_the_time_limit(
     assert waits == [2, 4, 8]
     assert limits == [21, 19, 15, 7]
     assert len(asked) == 4
-
-
-def stand_in(folder: Path, name: str, body: str) -> None:
-    folder.mkdir(exist_ok=True)
-    (folder / name).write_text(f"#!/bin/sh\n{body}\n")
-    (folder / name).chmod(0o755)
 
 
 def test_missing_libraries_give_one_line_with_a_step_that_works(
