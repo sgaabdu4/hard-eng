@@ -393,9 +393,10 @@ def home_paths(
     if HOME_PATH_RE is None:
         from source_scan import HOME_ROOTS
 
-        roots = "|".join(map(re.escape, HOME_ROOTS))
+        roots = "|".join(map(re.escape, HOME_ROOTS[:2]))
+        windows = r"(?<![A-Za-z0-9_])[A-Za-z]:\\{1,2}Users\\{1,2}"
         HOME_PATH_RE = re.compile(
-            rf"(?<![\w.~-])(?:{roots})([A-Za-z0-9_][A-Za-z0-9._-]*)"
+            rf"(?:(?<![\w.~-])(?:{roots})|{windows})([A-Za-z0-9_][A-Za-z0-9._-]*)"
         )
     return [
         f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"

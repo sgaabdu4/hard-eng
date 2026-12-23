@@ -556,11 +556,11 @@ def reply_candidates(
     return found
 
 
-HOME_ROOTS = ("/home/", "/Users/")
+HOME_ROOTS = ("/home/", "/Users/", "\\Users\\")
 
 
 def has_home_root(text: str) -> bool:
-    return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text
+    return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text or HOME_ROOTS[2] in text
 
 
 def text_home_paths(name: str, text: str) -> list[str]:
