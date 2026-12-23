@@ -35,8 +35,18 @@ pub enum Fault {
     Contrast { element: String, ratio: u32 },
     /// The smaller side of the touch target.
     TouchSize { element: String, pixels: u32 },
+    /// The free circle around the touch target.
+    TouchSpace { element: String, pixels: u32 },
+    /// The audit could not decide this check, so it proves nothing.
+    Undecided { element: String, check: Check },
     /// The digest of the message. The part is the script that raised it.
     ConsoleError { digest: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Check {
+    Contrast,
+    Touch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -44,6 +54,8 @@ enum Kind {
     Overflow,
     Contrast,
     TouchSize,
+    TouchSpace,
+    Undecided(Check),
     ConsoleError,
 }
 
@@ -55,6 +67,8 @@ impl Finding {
             Fault::Overflow { element, .. } => (element, Kind::Overflow),
             Fault::Contrast { element, .. } => (element, Kind::Contrast),
             Fault::TouchSize { element, .. } => (element, Kind::TouchSize),
+            Fault::TouchSpace { element, .. } => (element, Kind::TouchSpace),
+            Fault::Undecided { element, check } => (element, Kind::Undecided(*check)),
             Fault::ConsoleError { digest } => (digest, Kind::ConsoleError),
         };
         (&self.part, name, kind)
@@ -65,8 +79,10 @@ impl Finding {
         match self.fault {
             Fault::Overflow { pixels, .. } => i64::from(pixels),
             Fault::Contrast { ratio, .. } => -i64::from(ratio),
-            Fault::TouchSize { pixels, .. } => -i64::from(pixels),
-            Fault::ConsoleError { .. } => 0,
+            Fault::TouchSize { pixels, .. } | Fault::TouchSpace { pixels, .. } => {
+                -i64::from(pixels)
+            }
+            Fault::Undecided { .. } | Fault::ConsoleError { .. } => 0,
         }
     }
 }
@@ -232,7 +248,9 @@ fn judge_findings(
         let (is_named, field) = match &finding.fault {
             Fault::Overflow { element, .. }
             | Fault::Contrast { element, .. }
-            | Fault::TouchSize { element, .. } => (is_name(element), FindingField::Element),
+            | Fault::TouchSize { element, .. }
+            | Fault::TouchSpace { element, .. }
+            | Fault::Undecided { element, .. } => (is_name(element), FindingField::Element),
             Fault::ConsoleError { digest } => (is_digest(digest), FindingField::Digest),
         };
         if !is_named {
@@ -241,7 +259,10 @@ fn judge_findings(
         let is_amount = match finding.fault {
             Fault::Overflow { pixels, .. } => pixels > 0,
             Fault::Contrast { ratio, .. } => CONTRAST_RANGE.contains(&ratio),
-            Fault::TouchSize { .. } | Fault::ConsoleError { .. } => true,
+            Fault::TouchSize { .. }
+            | Fault::TouchSpace { .. }
+            | Fault::Undecided { .. }
+            | Fault::ConsoleError { .. } => true,
         };
         if !is_amount {
             refuse(FindingField::Amount, Why::Amount);
@@ -258,7 +279,7 @@ fn judge_findings(
 }
 
 /// A page address without a host. A character outside the path form is `%XX`.
-fn is_route(text: &str) -> bool {
+pub(crate) fn is_route(text: &str) -> bool {
     text.strip_prefix('/')
         .is_some_and(|path| path.is_empty() || is_path(path))
 }
