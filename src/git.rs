@@ -440,20 +440,29 @@ pub enum Hidden {
 }
 
 pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
+    let hidden = hidden_names(root)?.into_iter();
+    Ok(hidden
+        .map(|(kind, name)| (kind, utf8_or_plain(&name)))
+        .collect())
+}
+
+fn utf8_or_plain(name: &[u8]) -> String {
+    std::str::from_utf8(name).map_or_else(|_| plain_path(name), str::to_owned)
+}
+
+fn hidden_names(root: &Path) -> Result<Vec<(Hidden, Vec<u8>)>, GitError> {
     let out = git(root, &["ls-files", "-v", "-z"], None)?;
     let mut found = Vec::new();
     for record in out.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
-        let text = utf8(record)?;
-        let Some((tag, path)) = text.split_once(' ') else {
+        let [tag, b' ', name @ ..] = record else {
             return Err(GitError(format!(
-                "git ls-files printed a record that cannot be read: {text}"
+                "git ls-files printed a record that cannot be read: {}",
+                record.escape_ascii()
             )));
         };
         match tag {
-            "S" => found.push((Hidden::SkipWorktree, path.to_owned())),
-            tag if tag.len() == 1 && tag.chars().all(|c| c.is_ascii_lowercase()) => {
-                found.push((Hidden::AssumeUnchanged, path.to_owned()));
-            }
+            b'S' => found.push((Hidden::SkipWorktree, name.to_owned())),
+            b'a'..=b'z' => found.push((Hidden::AssumeUnchanged, name.to_owned())),
             _ => {}
         }
     }
@@ -461,16 +470,22 @@ pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
 }
 
 pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
-    let hidden = hidden_files(root)?;
-    let Some((kind, first)) = hidden.first() else {
+    let hidden = hidden_names(root)?;
+    let Some((kind, name)) = hidden.first() else {
         return Ok(());
+    };
+    let first = utf8_or_plain(name);
+    let word = if first.as_bytes() == name {
+        first.clone()
+    } else {
+        shell_word(Path::new(OsStr::from_bytes(name)))
     };
     let (what, clear) = match kind {
         Hidden::AssumeUnchanged => ("marked assume-unchanged", "--no-assume-unchanged"),
         Hidden::SkipWorktree => ("marked skip-worktree", "--no-skip-worktree"),
     };
     Err(GitError(format!(
-        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: git update-index {clear} {first} (and the same for each other file), then run the command again.",
+        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: git update-index {clear} {word} (and the same for each other file), then run the command again.",
         hidden.len()
     )))
 }
