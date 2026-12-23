@@ -29,7 +29,6 @@ WIDE_HISTORY = (
 EVERY_REF = "Secret history scan covers every commit of every ref."
 
 BIOME_CONFIG = "BIOME_CONFIG_PATH"
-GATE_RUN = "HARD_ENG_GATE_RUN"
 TOOL_VARIABLES = re.compile(
     r"GITLEAKS_CONFIG(?:_TOML)?|FALLOW_\w+|CARGO_ALIAS_\w+|CLIPPY_CONF_DIR|SHELLCHECK_OPTS"
     r"|CARGO_HOME|RUFF_(?!CACHE_DIR\b|NO_CACHE\b)\w+"
@@ -483,9 +482,6 @@ def run_gate_command(
 
     parent = gate_parent(role, command, environment)
     with tempfile.TemporaryDirectory(prefix="hard-eng-gate-", dir=parent) as temporary:
-        # A check that runs inside a gate keeps the outer gate's mark beside its own.
-        outer = [environment[GATE_RUN]] if GATE_RUN in environment else []
-        environment[GATE_RUN] = os.pathsep.join([*outer, temporary])
         if role == "ci-security":
             from update import github_token
 
@@ -516,6 +512,7 @@ def run_gate_command(
                             stdout=stdout,
                             stderr=stderr,
                             gate=True,
+                            mark=temporary,
                         ).returncode
                     ),
                     stderr,
