@@ -328,8 +328,10 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 - a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch, also through `gh api`, `glab api` or `gh repo sync --force`;
 - a direct merge: `gh pr merge`, `glab mr merge`, and the same through `gh api` or `glab api`. `gh pr merge --disable-auto` passes;
 - a change of the branch rules through `gh api` or `glab api`. A read passes;
-- a word that decides one of these and is built at run time, such as `gh pr $action`. A variable, or `"$@"` in a function, is judged by its values when the same text gives them all as plain words. A branch, message or number built at run time passes where it decides nothing;
+- a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
+
+A variable, or `"$@"` in a function, is judged by its values when the same text gives them all as plain words.
 
 The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
 

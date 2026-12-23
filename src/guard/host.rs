@@ -90,7 +90,7 @@ pub(super) fn judge(
     if first.text == "api" {
         return api(program, rest, input, base);
     }
-    if first.text == "repo" && program == "gh" {
+    if first.text == "repo" {
         return sync(rest, base);
     }
     if first.text != group {

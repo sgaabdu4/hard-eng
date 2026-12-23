@@ -1755,6 +1755,8 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let exec =
         r#"            {"hooks": [{"type": "command", "command": "hard-eng", "args": ["hook"]}]}"#;
     let exec_path = r#"            {"hooks": [{"type": "command", "command": "/opt/my tools/hard-eng", "args": ["hook"]}]}"#;
+    let empty =
+        r#"            {"hooks": [{"type": "command", "command": "hard-eng hook", "args": []}]}"#;
     let check = r#"            {"hooks": [{"type": "command", "command": "hard-eng", "args": ["check", "hook"]}]}"#;
     let other_exec = r#"            {"hooks": [{"type": "command", "command": "echo", "args": ["hard-eng", "hook"]}]}"#;
     let mixed = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}, {"type": "command", "command": "hard-eng hook"}]}"#;
@@ -1791,7 +1793,7 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
         (
             "each spelling of the command",
             vec![spaced, single, check, built, escaped],
-            vec![exec, other_exec, exec_path],
+            vec![exec, other_exec, exec_path, empty],
             vec![OWN_GUARD, check],
             vec![OWN_STOP, other_exec],
         ),
