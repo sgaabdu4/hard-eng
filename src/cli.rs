@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | install [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | install [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -34,6 +34,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
+        ["merge", rest @ ..] => crate::merge::command(rest),
         ["stage", rest @ ..] => crate::stage_run::command(rest, connect, &owner_keys),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
         ["install", "--root", dir] => run_install(
@@ -278,7 +279,7 @@ fn prepare_job<T>(
     })
 }
 
-fn parse_decide(words: &[&str]) -> Result<decide::Config, String> {
+pub(crate) fn parse_decide(words: &[&str], command: &str) -> Result<decide::Config, String> {
     let mut repo = None;
     let mut pull = None;
     let mut root = None;
@@ -291,7 +292,7 @@ fn parse_decide(words: &[&str]) -> Result<decide::Config, String> {
             "--pr" => &mut pull,
             "--root" => &mut root,
             "--wait" => &mut wait,
-            other => return Err(format!("{other} is not a flag of decide")),
+            other => return Err(format!("{other} is not a flag of {command}")),
         };
         if slot.replace(value).is_some() {
             return Err(format!("{flag} is given twice"));
@@ -318,20 +319,39 @@ fn parse_decide(words: &[&str]) -> Result<decide::Config, String> {
     })
 }
 
-fn connect() -> Result<Host, String> {
+pub(crate) struct Access {
+    pub(crate) api: String,
+    pub(crate) loopback: bool,
+    pub(crate) token: String,
+}
+
+pub(crate) fn access(rights: &str) -> Result<Access, String> {
     let token = std::env::var("GITHUB_TOKEN")
         .ok()
         .filter(|value| !value.is_empty())
-        .ok_or("GITHUB_TOKEN is not set. Next step: set it to a token that can read pull requests and actions of the repository (a GitHub Actions job has one: pass secrets.GITHUB_TOKEN).")?;
+        .ok_or_else(|| format!("GITHUB_TOKEN is not set. Next step: set it to a token that can {rights} of the repository (a GitHub Actions job has one: pass secrets.GITHUB_TOKEN)."))?;
     let in_actions = std::env::var("GITHUB_ACTIONS").is_ok_and(|value| value == "true");
     let given = std::env::var("GITHUB_API_URL").ok();
     let (api, loopback) =
         host::api_address(in_actions, given.as_deref()).map_err(|error| error.to_string())?;
+    Ok(Access {
+        api,
+        loopback,
+        token,
+    })
+}
+
+fn connect() -> Result<Host, String> {
+    let Access {
+        api,
+        loopback,
+        token,
+    } = access("read pull requests and actions")?;
     Ok(Host::new(api, loopback, token))
 }
 
 fn run_decide(words: &[&str]) -> ExitCode {
-    let config = match parse_decide(words) {
+    let config = match parse_decide(words, "decide") {
         Ok(config) => config,
         Err(problem) => {
             eprintln!("hard-eng: {problem}\n{USAGE}");

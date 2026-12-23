@@ -8,5 +8,6 @@ A workspace below means a root package.json whose workspaces field finds at leas
 - `hard-eng units --base <commit>`: in a workspace with a deploy map (hard-eng.json): prints the deploy units that the change reaches, as JSON.
 - `hard-eng impact --base <commit>`: in a workspace with a deploy map: prints the packages that the change reaches, as JSON. For inspection only.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: needs GITHUB_TOKEN. Says if a pull request may merge. It changes nothing on the host.
+- `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: needs GITHUB_TOKEN. Merges the pull request when decide allows it. The method is rebase, merge or squash.
 - `hard-eng tools install`: installs the pinned tools.
 - `hard-eng tools path <name>`: prints the path of a pinned tool.
