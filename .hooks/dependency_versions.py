@@ -125,8 +125,10 @@ def pointer_moved(root: Path, base: str, name: str) -> bool:
     return before == GITLINK == git_mode(root, "ls-files", "-s", "--", name)
 
 
-def changed_only_versions(root: Path, base: str, name: str) -> bool:
-    """The file was there before and still is; it changed nothing but versions or the Marionette pin."""
+def changed_only_versions(
+    root: Path, base: str, name: str, *, planned: bool = False
+) -> bool:
+    """The file was there before and still is; it changed nothing but versions or the Marionette pin. `planned`, for the debt rule alone, also reads a requirements text file and a Deno manifest."""
     path, file = root / name, PurePosixPath(name).name
     pinned = name in MCP_FILES
     if not pinned and not _is_dependency_file(PurePosixPath(name)):
@@ -146,8 +148,12 @@ def changed_only_versions(root: Path, base: str, name: str) -> bool:
             from lock_lines import lock_versions_only
 
             return lock_versions_only(file, before, after)
+        if planned and file not in VERSION_MANIFESTS:
+            from dependency_text import text_versions_only
+
+            return text_versions_only(file, before, after)
         return file in VERSION_MANIFESTS and shape(file, before) == shape(file, after)
-    except ValueError:
+    except (TypeError, ValueError):
         return False
 
 
@@ -162,14 +168,16 @@ def pins_only(root: Path, base: str, name: str) -> bool:
     return masked_pins(old.decode()) == masked_pins(path.read_text())
 
 
-def versions_only(root: Path, base: str, changed: set[str]) -> bool:
+def versions_only(
+    root: Path, base: str, changed: set[str], *, planned: bool = False
+) -> bool:
     """Each changed file is a skill submodule pointer that moved, a pin file that moved only tool pins, or a file that changed only versions; a lock file changes only versions and the URLs and hashes of packages whose version moved."""
     return all(
         pointer_moved(root, base, name)
         if name.startswith(SKILL_SUBMODULES)
         else pins_only(root, base, name)
         if _pin_file(name)
-        else changed_only_versions(root, base, name)
+        else changed_only_versions(root, base, name, planned=planned)
         for name in sorted(changed)
     )
 
@@ -214,7 +222,7 @@ def update_versions_only(
     """The debt rule's answer: where a manifest, pin file or pointer moved, only those are judged, so a lock file may hold anything. An MCP file or lock files alone get the plan rule's answer."""
     moved = {name for name in bumped if not is_lock(name)}
     if moved and moved.isdisjoint(MCP_FILES):
-        return versions_only(root, base, moved) and plans_of_change(
+        return versions_only(root, base, moved, planned=True) and plans_of_change(
             root, base, changed, plans
         )
     return not plans and versions_only(root, base, bumped)
