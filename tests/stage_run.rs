@@ -1,4 +1,5 @@
 mod archives;
+mod command;
 mod fake_host;
 mod scratch;
 mod sealed;
@@ -10,6 +11,7 @@ use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
 use hard_eng::stage_host::job_spec;
 use hard_eng::stage_run::{Event, Fault, Place, Push, event, known_jobs, report, run};
+use hard_eng::work::Tool;
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -2153,8 +2155,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
 -> Result<(), Box<dyn Error>> {
     let lock = hard_eng::tools::embedded_lock()?;
     let platform = hard_eng::tools::platform().ok_or("this platform has no pinned tools")?;
-    let data = hard_eng::tools::data_dir_from_env()?;
-    let bun = hard_eng::tools::binary_path(&lock, "bun", platform, &data)?;
+    let pin = hard_eng::tools::pin(&lock, "bun", platform)?.content_sha256;
     let top = scratch::scratch("stage-run-key-real")?;
     let project = top.join("ws");
     copy_tree(Path::new(FIXTURE), &project)?;
@@ -2175,23 +2176,22 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
     let tree = git(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
     let pushed = git(&top, &["commit-tree", &tree, "-p", &before, "-m", "pushed"])?;
     let records = scratch::scratch("stage-run-key-real-records")?;
-    hard_eng::check::run_as(
-        &hard_eng::check::Options {
-            root: project.clone(),
-            base: before.clone(),
-            records: records.clone(),
-            tools: hard_eng::check::Tools {
-                bun: bun.clone().into(),
-                store: None,
-            },
-        },
-        Writer::CiRun {
-            workflow: ".github/workflows/ci.yml".into(),
-            run_id: "200".into(),
-            attempt: 1,
-        },
-        None,
-    )?;
+    let out = command::program()?
+        .args(["check", "--base", &before, "--root"])
+        .arg(&project)
+        .arg("--records")
+        .arg(&records)
+        .env("CI", "true")
+        .env("GITHUB_ACTIONS", "true")
+        .env(
+            "GITHUB_WORKFLOW_REF",
+            format!("{REPO}/.github/workflows/ci.yml@refs/heads/{BRANCH}"),
+        )
+        .env("GITHUB_RUN_ID", "200")
+        .env("GITHUB_RUN_ATTEMPT", "1")
+        .env("GITHUB_SHA", &head)
+        .output()?;
+    assert!(out.status.success(), "{}", out.stderr.escape_ascii());
     let repo = Repo {
         root: top.clone(),
         before: before.clone(),
@@ -2205,7 +2205,9 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
     let asked = Cell::new(0);
     let owner = |project: &Path, before: &str| {
         asked.set(asked.get() + 1);
-        hard_eng::check::keys(project, before, &bun.clone().into()).map_err(|error| error.0)
+        let pin = pin.clone();
+        let bun = Tool::pinned(|| Err("not started".into()), move || Ok(pin.clone()));
+        hard_eng::check::keys(project, before, &bun).map_err(|error| error.0)
     };
     let jobs = ["js-format", "js-lint", "js-types", "switch-offs-added"];
     let (lines, _) = reported_with(
