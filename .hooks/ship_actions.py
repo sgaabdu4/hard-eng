@@ -900,6 +900,8 @@ def start_tidy(task: Path) -> None:
         ignore=shutil.ignore_patterns("__pycache__"),
         dirs_exist_ok=True,
     )
+    # The copy takes the age of its source, and a sweep removes an old folder.
+    os.utime(code)
     log = lock_file(task).with_name(TIDY_LOG)
     with log.open("a") as output:
         subprocess.Popen(
