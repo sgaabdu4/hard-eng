@@ -4,6 +4,7 @@ mod scratch;
 
 use command::program;
 use fake_host::{Fake, Reply, Seen, serve};
+use hard_eng::host_write::{Put, WriteHost};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use serde_json::{Value, json};
 use std::error::Error;
@@ -563,6 +564,20 @@ fn a_wrong_command_line_asks_the_host_nothing() -> Tested {
         assert!(err.contains(words), "{words:?} not in {err}");
         assert!(err.contains("usage: hard-eng"), "{err}");
         assert_eq!(fake.targets().len(), 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_host_with_no_loopback_mark_is_never_asked_over_plain_http() -> Tested {
+    let case = case("merge-https")?;
+    let fake = start(standard(&case)?)?;
+    for (loopback, calls) in [(false, 0), (true, 2)] {
+        let host = WriteHost::new(fake.address(), loopback, "test-token".into());
+        assert_eq!(host.tip(REPO, BRANCH).is_ok(), loopback);
+        let put = host.merge(REPO, 7, &case.head, "merge");
+        assert_eq!(matches!(put, Put::Merged(_)), loopback, "{put:?}");
+        assert_eq!(fake.targets().len(), calls);
     }
     Ok(())
 }
