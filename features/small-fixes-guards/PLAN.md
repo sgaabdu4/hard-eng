@@ -126,11 +126,11 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: The second reader has not run, so the result stays open. What ran on the built code: the four new test files, 208 passed; the older tests of the MCP check, setup and plugins, positional selectors, real clock, E2E accounts and cleanup, and the callers of the landing guard, all passed. The red replay found all 6 regression rows red without their fix, exit 0. Format, lint, complexity, annotations, types, dead code, duplicates, declarations and hot paths, exit 0. The quick check, exit 0; it does not notice that the reader is missing. `tests/test_gate_speed.py` with `tests/test_gitlab_ci.py`: 95 passed, 1 failed; the failed test counts git starts on a stop (22, limit 6) and fails the same way on the base commit. Real tools: the Codex CLI and the finding agree on 18 of 18 configs; Playwright with Chromium gave the expected result for 14 of 14 route forms; of 12 passed scripts none started a stand-in `gh`. Not run: the whole suite, the static check on the full tree, the hook cost comparison.
 E2E: N/A — no user journey; the checks run whole in the named tests.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Pending — the coordinator runs it after the second reader and the joined run.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
