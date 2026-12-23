@@ -15,13 +15,11 @@ BOTH = {
         3,
     ),
     "url first": (
-        '# servers\n[mcp_servers.docs]\nurl = "https://docs.example.test/mcp"\n'
-        'args = ["a.js"]\ncommand = "node"\n',
+        '# servers\n[mcp_servers.docs]\nurl = "x"\nargs = ["a.js"]\ncommand = "node"\n',
         3,
     ),
     "switched off": (
-        '[mcp_servers.docs]\nenabled = false\ncommand = "node"\n'
-        'url = "https://docs.example.test/mcp"\n',
+        '[mcp_servers.docs]\nenabled = false\ncommand = "node"\nurl = "x"\n',
         4,
     ),
     "empty url": ('[mcp_servers.docs]\ncommand = "node"\nurl = ""\n', 3),

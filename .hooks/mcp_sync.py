@@ -958,13 +958,31 @@ def _missing_provider_hits(
     return hits
 
 
+def _double_transport_hits(sources: list[McpOccurrence]) -> list[str]:
+    """Each Codex entry with both transport keys: Codex refuses its whole config for it, also for a switched-off entry or an empty value."""
+    return [
+        f"{fname}:{_transport_line(content, server)} server `{server}` has both "
+        "`command` and `url`, and Codex cannot load such an entry; keep only one of them"
+        for fname, provider, content, servers in sources
+        if provider == "codex"
+        for server, entry in servers.items()
+        if isinstance(entry, dict) and "command" in entry and "url" in entry
+    ]
+
+
+def _transport_line(content: str, server: str) -> int:
+    header, block = _toml_server_block(content, content.splitlines(), server)
+    return next(iter(_field_span(block, True, "url", server)), header)
+
+
 def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
-    """Detect target/version mismatches and missing compatible MCP entries across present providers."""
+    """Detect a Codex entry with two transports, then target/version mismatches and missing compatible MCP entries across present providers."""
     sources, present_providers = _parsed_mcp_sources(texts)
+    hits = _double_transport_hits(sources)
     if len(sources) < 2:
-        return []
+        return hits
     occurrences = _collect_mcp_occurrences(sources)
-    hits = _target_mismatch_hits(occurrences)
+    hits.extend(_target_mismatch_hits(occurrences))
     if len(present_providers) >= 2:
         hits.extend(_missing_provider_hits(occurrences, present_providers))
     return hits
