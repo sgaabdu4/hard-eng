@@ -34,6 +34,8 @@ pub(super) struct Call {
     pub assignments: Vec<Word>,
     pub words: Vec<Word>,
     pub input: Vec<Word>,
+    /// The name of the function that the call stands in.
+    pub function: String,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +47,8 @@ pub(super) struct Reading {
     pub unread: Vec<String>,
     /// Commands in backticks that the grammar leaves in the text of a here-document.
     pub quoted: Vec<String>,
+    /// The words that the text gives `$name`, or as `@name` the `"$@"` of a function; none when it does not give them all.
+    pub given: HashMap<String, Option<Vec<Vec<Word>>>>,
 }
 
 const LITERALS: [&str; 16] = [
@@ -98,8 +102,20 @@ impl Reader<'_> {
         match node.kind() {
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
+            "for_statement" => {
+                let mut values = children(node);
+                values.retain(|part| LITERALS.contains(&part.kind()));
+                if values.is_empty() {
+                    self.assigns(node.child(1), None);
+                }
+                for value in values {
+                    self.assigns(node.child(1), Some(value));
+                }
+            }
             "variable_assignment" => {
                 if node.parent().is_none_or(|above| above.kind() != "command") {
+                    let whole = node.child(1).is_some_and(|part| part.kind() == "=");
+                    self.assigns(node.child(0), node.child(2).filter(|_| whole));
                     let assignment = self.assignment(node);
                     self.reading.kept.push(assignment);
                 }
@@ -117,6 +133,23 @@ impl Reader<'_> {
             _ if node.is_error() => self.unread(node),
             _ => {}
         }
+    }
+
+    fn gives(&mut self, name: String, words: Option<Vec<Word>>) {
+        let known = self.reading.given.entry(name);
+        let known = known.or_insert_with(|| Some(Vec::new()));
+        match (known.as_mut(), words) {
+            (Some(known), Some(words)) => known.push(words),
+            _ => *known = None,
+        }
+    }
+
+    fn assigns(&mut self, name: Option<Node<'_>>, value: Option<Node<'_>>) {
+        let value = value.map(|value| self.word(value).text);
+        let literal = value.filter(|text| !text.contains([RUN_TIME, '*', '?', '[', '{']));
+        let words = literal.map(|text| text.split_whitespace().map(Word::plain).collect());
+        let name = name.map_or_else(String::new, |name| self.word(name).text);
+        self.gives(name, words);
     }
 
     fn command(&mut self, node: Node<'_>) {
@@ -144,6 +177,21 @@ impl Reader<'_> {
         if let Some(added) = self.added.remove(&node.id()) {
             call.words.extend(added.words);
             call.input.extend(added.input);
+        }
+        let mut above = node.parent();
+        while let Some(outer) = above.filter(|outer| outer.kind() != "function_definition") {
+            above = outer.parent();
+        }
+        let name = above.and_then(|function| function.child_by_field_name("name"));
+        call.function = name.map_or_else(String::new, |name| self.word(name).text);
+        let mut words = call.words.iter().cloned();
+        let first = words.next().unwrap_or_default().text;
+        match &*first {
+            "read" | "mapfile" | "readarray" | "getopts" | "printf" => {
+                words.for_each(|word| self.gives(word.text, None));
+            }
+            "shift" | "set" => self.gives(format!("@{}", call.function), None),
+            _ => self.gives(format!("@{first}"), Some(words.collect())),
         }
         self.reading.calls.push(call);
     }

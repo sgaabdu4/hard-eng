@@ -934,6 +934,53 @@ fn a_host_api_write_to_a_branch_is_judged_as_a_push() -> Tested {
 }
 
 #[test]
+fn a_word_with_only_literal_values_in_the_text_is_judged_by_them() -> Tested {
+    let mut rows = all(
+        &[
+            "for c in status push; do git $c --force origin main; done",
+            "for c in status log; do git $d; done",
+            "for c in status \"$x\"; do git $c; done",
+            "for c in status log; do read c; git $c; done",
+            "for c in sta*; do git $c; done",
+            "for c in \"$@\"; do git \"$c\"; done",
+            "c=status; c+=x; git $c",
+            "c=status git $c",
+            "c=$(cat x); git $c",
+            "c=status; git $c; c='push --no-verify'; git $c",
+            "for c in view merge; do gh pr $c 5; done",
+            "c=status; bash -c 'git $c'",
+            "for c in status; do git ${c%s}; done",
+            "g() { git \"$@\"; }; g status; g push --no-verify",
+            "g() { git \"$@\"; }; g \"$x\"",
+            "g() { git \"$@\"; }",
+            "g() { shift; git \"$@\"; }; g status push --no-verify",
+            "g() { git -C \"$ROOT\" \"$@\"; }; g push --force origin main",
+        ],
+        Some(HIDDEN),
+    );
+    rows.extend(all(
+        &[
+            "for c in status log; do git $c; done",
+            "for c in status 'log --oneline'; do echo \"== $c\"; git $c | head; done",
+            "for c in \"status\" \"log\"; do git \"$c\"; done",
+            "for c in status log; do git -C \"$dir\" \"${c}\"; done",
+            "sub=status; git $sub",
+            "local_check() { local sub=status; git $sub; }",
+            "for t in git gh; do $t --version; done",
+            "for a in view checks; do gh pr $a 5; done",
+            "for g in pr issue; do for a in list view; do gh $g $a 5; done; done",
+            "for c in push; do git $c origin main; done",
+            "g() { git -C \"$ROOT\" \"$@\"; }; g status; g log --oneline",
+            "function g { git \"$@\"; }\ng status\ng push origin main",
+            "g() { git \"$@\"; }; x=$(g rev-parse HEAD); g push --force origin feature",
+            "run() { \"$@\"; }; run git push --no-verify",
+        ],
+        None,
+    ));
+    judge("literal-values", &rows)
+}
+
+#[test]
 fn a_part_that_the_grammar_cannot_read_is_refused_only_with_a_guarded_program_in_it() -> Tested {
     let mut rows = all(
         &[
