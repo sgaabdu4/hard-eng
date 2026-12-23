@@ -135,6 +135,13 @@ def test_a_capture_waits_for_an_image_that_the_page_adds_after_its_load(
         assert is_red(rows, step, 30, 130)
 
 
+def check_images(images: list[Path], count: int = 3) -> None:
+    assert len(images) == count
+    for image in images:
+        _, _, rows, step = decode(image)
+        assert is_red(rows, step, 20, 120), image.name
+
+
 def signed_out_state(root: Path, site: str) -> Path:
     config = {
         "packages": list[str](),

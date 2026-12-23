@@ -48,6 +48,8 @@ show = (signed) => (signed ? shown(true) : location.replace("/login"));
 
 def held_write(hold: str, then: str) -> str:
     write = app.write_account(app.TOKEN, then, '"x"')
+    mark, _, write = write.partition("\n")
+    assert "earlyShell" in mark
     held = HOLDS[hold].replace("HOLD_MS", str(HOLD_MS)).replace("WRITE", write)
     return SETTLE_STARTS + held
 

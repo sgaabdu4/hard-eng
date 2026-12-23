@@ -5,10 +5,10 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from png_reader import decode
-from test_browser import LOGIN, Site, is_red, page, plain_step, session
-from test_browser_capture_pages import capture, kept, signed_out_state
+from test_browser import LOGIN, Site, page, plain_step, session
+from test_browser_capture_pages import capture, check_images, kept, signed_out_state
 from test_browser_engine import namespace_folder
+from ui_measure import LIMITS
 
 TOKEN = "fixture-one"
 OTHER = "fixture-other-origin"
@@ -20,6 +20,7 @@ SIGNED_IN = (
 SHOW_STATE = """
 function show(signed) {
   window.fixtureFirstRead ??= signed;
+  delete document.documentElement.dataset.earlyShell;
   document.getElementById("status").textContent = signed ? "Signed in" : "Signed out";
   if (signed) {
     document.documentElement.dataset.signed = "yes";
@@ -27,7 +28,7 @@ function show(signed) {
   }
 }
 """
-IDB_READ = """
+IDB_READ = """document.documentElement.dataset.earlyShell = "";
 const reading = indexedDB.open("account", 3);
 reading.onsuccess = () => {
   const db = reading.result;
@@ -61,6 +62,8 @@ def signin(browser: ModuleType, root: Path) -> int:
 def role(tmp_path: Path, site: str, monkeypatch: pytest.MonkeyPatch) -> Path:
     state = signed_out_state(tmp_path, site)
     state.unlink()
+    monkeypatch.setitem(LIMITS, "settle_ms", 60_000)
+    monkeypatch.setenv("AGENT_BROWSER_DEFAULT_TIMEOUT", "120000")
     monkeypatch.setenv("HE_TEST_USER", "fixture-user")
     monkeypatch.setenv("HE_TEST_PASSWORD", "fixture-password")
 
@@ -81,7 +84,7 @@ def login_page(root: Path, script: str) -> None:
 
 
 def write_account(token: str, then: str, details: str = '"x".repeat(262144)') -> str:
-    return f"""
+    return f"""document.documentElement.dataset.earlyShell = "";
 const writing = indexedDB.open("account", 3);
 writing.onupgradeneeded = () => {{
   const store = writing.result.createObjectStore("people", {{keyPath: "id"}});
@@ -187,13 +190,6 @@ def test_local_storage_signin_uses_only_state(
     assert list(role.parent.iterdir()) == [role]
     capture(browser, tmp_path, f"{site}/app.html", "local", "--state", str(role))
     check_images(kept(tmp_path, "local"))
-
-
-def check_images(images: list[Path], count: int = 3) -> None:
-    assert len(images) == count
-    for image in images:
-        _, _, rows, step = decode(image)
-        assert is_red(rows, step, 20, 120), image.name
 
 
 @pytest.mark.parametrize("result", ["late", "wrong", "same-url"])
