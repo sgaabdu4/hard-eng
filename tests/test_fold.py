@@ -22,6 +22,7 @@ from gate_config import DEBT_FILE, SOURCE_FILE
 from look_branch import branch_heads
 from look_records import records_for
 from plan_order import order_problem
+from project_files import UPDATE_SUBJECT
 from test_look import (
     full_plan,
     good_answer,
@@ -32,7 +33,7 @@ from test_look import (
 )
 from test_plan_order import PLAN, ROW, TEST, plan, write
 from update_pr import RECORD_SUBJECT
-from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
+from update_runner import REPAIR_SUBJECT
 
 project = pytest.fixture(look_project)
 
