@@ -595,13 +595,13 @@ def shoot_page(
     name: str,
     width: int,
     settle_limit: bool = False,
-    tap: bool = False,
+    after_shot: Callable[[], None] | None = None,
     loading: tuple[bool, list[dict[str, object]]] | None = None,
     frames: list[dict[str, object]] | None = None,
     manual: bool = False,
     opening: str = "",
 ) -> Path:
-    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings."""
+    """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings. `after_shot` reads the page as the picture shows it, before the fold probe taps it, and an error there keeps no image."""
     from browser_notes import measure_start, noted_steps, pointer_held, session_actions
     from ui_measure import write_record
 
@@ -632,7 +632,9 @@ def shoot_page(
         route, viewport_height, loaded_at = json.loads(
             json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
-        if tap and page_result.get("folds"):
+        if after_shot is not None:
+            after_shot()
+        if not manual and page_result.get("folds"):
             from ui_fold import fold_findings
 
             findings += fold_findings(tool, folder, session)
@@ -724,11 +726,9 @@ def capture_page(
             wait_for_app(tool, folder, args.session, width, wait=False)
         limited = limited or busy
     if limited:
-        print(
-            f"browser: the page was still busy when the settle limit ended at width {width}; "
-            "its record marks it",
-            file=sys.stderr,
-        )
+        from browser_states import note_settle_limit
+
+        note_settle_limit(width)
     if args.state:
         from browser_indexed_db import check_restored
 
@@ -748,7 +748,6 @@ def capture_page(
         args.name,
         width,
         settle_limit=limited,
-        tap=True,
         loading=(blank, held_found),
         frames=frames,
         opening="fresh" if fresh else opening,

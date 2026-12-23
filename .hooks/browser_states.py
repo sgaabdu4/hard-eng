@@ -17,8 +17,49 @@ ATTR_STEP = re.compile(
     rf"\[\s*((?:{CSS_ESC}|[^\s=~|^$*\]])+)\s*[~|^$*]?=\s*(?:\"((?:{CSS_ESC}|[^\"\\])*)\"|'((?:{CSS_ESC}|[^'\\])*)'|((?:{CSS_ESC}|[^\s\]])+))"
 )
 QUOTED_TEXT = re.compile(rf'"((?:{CSS_ESC}|[^"\\])*)"|\'((?:{CSS_ESC}|[^\'\\])*)\'')
-OPEN_DIALOGS_JS = """[...document.querySelectorAll("[role=dialog],[role=alertdialog],dialog[open]")]
-  .filter((dialog) => dialog.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).length"""
+OPEN_DIALOGS_JS = r"""(() => {
+const reached = (el) => {
+  let { top, bottom } = el.getBoundingClientRect(), up = scrollY, end = Math.max(innerHeight, document.documentElement.scrollHeight);
+  for (let n = el; n && n !== document.body; n = n.parentElement) {
+    const s = getComputedStyle(n);
+    if (n !== el && s.overflow !== "visible") {
+      const box = n.getBoundingClientRect();
+      if (box.width < 1 || box.height < 1) return false;
+      if (/auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight) {
+        if (bottom + n.scrollTop <= box.top) return false;
+        ({ top, bottom } = box);
+      }
+    }
+    if (s.position === "fixed") { up = 0; end = innerHeight; break; }
+  }
+  return bottom + up > 0 && top + up < end;
+};
+const onPage = (el) => {
+  const box = el.getBoundingClientRect();
+  return box.width > 1 && box.height > 1 && box.right > 0 && box.left < innerWidth
+    && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && reached(el);
+};
+const lines = (root, skipped) => {
+  const found = [];
+  let last = null;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!n.data.trim() || !onPage(el)) continue;
+    if (skipped && el.closest(skipped)) { last = null; continue; }
+    let block = el;
+    while (getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
+    if (block === last) found[found.length - 1] += n.data;
+    else found.push(n.data);
+    last = block;
+  }
+  return found.map((line) => line.replace(/\s+/g, "").toLowerCase());
+};
+const dialogs = [...document.querySelectorAll("[role=dialog],[role=alertdialog],dialog[open]")]
+  .filter((dialog) => !dialog.closest("[aria-hidden=true],[inert]") && [dialog, ...dialog.querySelectorAll("*")].some(onPage))
+  .map((dialog) => lines(dialog, "button,a[href],[role=button],[role=link]"));
+return JSON.stringify({ dialogs, text: lines(document.body).join("") });
+})()"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
 
 
@@ -364,7 +405,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
     try:
         for index, page in enumerate(pages):
             args.name, args.url, args.steps = page
-            args.dialogs = 0
+            args.dialogs = list[list[str]]()
             if index:
                 args.reused = (
                     run_tool(tool, folder, args.session, "close").returncode != 0
@@ -404,20 +445,38 @@ def _absent_or_error(
     return absent_record(root, image, width, failed.step, opening)
 
 
+def note_settle_limit(width: int) -> None:
+    print(
+        f"browser: the page was still busy when the settle limit ended at width {width}; "
+        "its record marks it",
+        file=sys.stderr,
+    )
+
+
+def lost_dialog(kept: list[list[str]], shown: list[list[str]], text: str) -> bool:
+    """Whether fewer dialogs are open than at the first width and one of those has a line that the page does not show, or has no line."""
+    return len(shown) < len(kept) and any(
+        not lines or any(line not in text for line in lines) for lines in kept
+    )
+
+
 def refuse_lost_dialog(
     tool: str, folder: Path, args: argparse.Namespace, width: int
 ) -> None:
-    """Keep the number of dialogs open at the first width, and refuse a later width that shows fewer."""
-    from browser import WIDTHS, require, run_tool
+    """Keep the text lines of each dialog open at the first width, and refuse a later width that lost one."""
+    from browser import WIDTHS, forget, require, run_tool
 
     first = width == WIDTHS[0]
     if not first and not args.dialogs:
         return
-    reply = require(run_tool(tool, folder, args.session, "eval", OPEN_DIALOGS_JS))
-    shown = int(reply)
+    reply = require(
+        run_tool(tool, folder, args.session, "eval", "--stdin", text=OPEN_DIALOGS_JS)
+    )
+    page = json.loads(json.loads(reply))
     if first:
-        args.dialogs = shown
-    elif shown < args.dialogs:
+        args.dialogs = page["dialogs"]
+    elif lost_dialog(args.dialogs, page["dialogs"], page["text"]):
+        forget([folder / f"{args.name}-{each}.png" for each in WIDTHS])
         raise ValueError(
             f"a dialog that was open at width {WIDTHS[0]} is not open at width {width} after "
             "the same steps, so no image of this page was kept"
@@ -492,13 +551,8 @@ def capture_stepped_page(
             from ui_shell import wait_for_app
 
             wait_for_app(tool, folder, args.session, width, wait=False)
-    refuse_lost_dialog(tool, folder, args, width)
     if limited:
-        print(
-            f"browser: the page was still busy when the settle limit ended at width {width}; "
-            "its record marks it",
-            file=sys.stderr,
-        )
+        note_settle_limit(width)
     pointer_file(folder, args.session).unlink(missing_ok=True)
     return shoot_page(
         tool,
@@ -508,6 +562,6 @@ def capture_stepped_page(
         args.name,
         width,
         settle_limit=limited,
-        tap=True,
+        after_shot=lambda: refuse_lost_dialog(tool, folder, args, width),
         opening="" if reused else "fresh",
     )
