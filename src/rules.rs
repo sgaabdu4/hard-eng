@@ -122,6 +122,13 @@ impl Engine {
         Ok(scan)
     }
 
+    pub fn ids(&self) -> std::collections::BTreeSet<String> {
+        self.rules
+            .iter()
+            .map(|rule| rule.config.id.clone())
+            .collect()
+    }
+
     pub fn embedded() -> Result<Self, String> {
         Self::load(FILES)
     }
