@@ -17,6 +17,7 @@ from plans import (
     NOT_APPLICABLE_WITH_REASON,
     _parse_sections,
     default_branch_point,
+    is_plan_path,
     plan_status,
 )
 from plans import _is_test as is_test_path
@@ -279,3 +280,35 @@ def design_problems(
         *folder_problems(folders_agreed, folders),
         *part_problems(parts_agreed, entered, parts),
     ]
+
+
+EDIT_REFUSAL = (
+    "HE-UI-SOURCE: this change edits DESIGN.md, the source of the fonts, colours and sizes of the screens. "
+    "Drop the edit when it changes no token, value or rule: labels and screen text live in the code. "
+    "Or use a value that DESIGN.md already holds. "
+    "Or ask the person, then record their yes in a row of Sources + coverage in a plan of this branch: "
+    "`- <item>: Proposal — <the change to DESIGN.md>; yes — user, <place of the answer>`"
+)
+
+
+def edit_refusals(root: Path, changed: set[str]) -> list[str]:
+    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a plan changed in the same branch records the person's yes; a push judges the range since the last push, so the plans are read over the whole branch."""
+    from plan_coverage import records_yes
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return []
+    if policy is None or not policy["ui_paths"]:
+        return []
+    point = default_branch_point(root)
+    for name in sorted(changed | ((point and changed_files(root, point)) or set())):
+        path = root / name
+        if is_plan_path(Path(name)) and path.is_file():
+            sections, _ = _parse_sections(
+                path.read_text(errors="replace"), allow_placeholders=True
+            )
+            if records_yes(sections, "DESIGN.md"):
+                return []
+    return [EDIT_REFUSAL]
