@@ -149,6 +149,7 @@ struct World {
     tip_elsewhere: bool,
     put: (u16, Value),
     cut: bool,
+    silent: bool,
     after: (u16, Value),
     commit: (u16, Value),
 }
@@ -165,6 +166,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         tip_elsewhere: false,
         put: (200, json!({"merged": true, "sha": landed, "message": "ok"})),
         cut: false,
+        silent: false,
         after: (200, json!({"merged": true, "merge_commit_sha": landed})),
         commit: (200, json!({"sha": landed, "tree": {"sha": case.tree}})),
     })
@@ -222,6 +224,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
         asked.store(true, Ordering::SeqCst);
         return Reply {
             short: world.cut,
+            silent: world.silent,
             location: (world.put.0 == 307).then(|| call.target.clone()),
             ..reply(&world.put)
         };
@@ -425,23 +428,56 @@ fn a_head_that_does_not_hold_the_base_commit_is_not_merged() -> Tested {
 #[test]
 fn a_merge_that_the_host_refuses_tells_its_status_its_words_and_a_step() -> Tested {
     let case = case("merge-host-no")?;
-    for (status, step) in [
-        (403, "contents: write"),
-        (404, "--repo"),
-        (405, "--method"),
-        (409, "the head commit"),
-        (422, "the pull request's page"),
-        (418, "the pull request's page"),
-    ] {
+    for (status, step) in REFUSED {
         let world = World {
             put: (status, json!({"message": "No\nway \u{1b}[2J"})),
+            after: (200, json!({})),
             ..standard(&case)?
         };
         let answer = ask(&case, world)?;
-        answer.stopped("Nothing was merged", 1);
+        answer.stopped("the pull request then said that it is not merged", 1);
         let told = format!("the host answered {status} with the message \"No\\nway \\u{{1b}}[2J\"");
         assert!(answer.err.contains(&told), "{told} not in {}", answer.err);
         assert!(answer.err.contains(step), "{step} not in {}", answer.err);
+    }
+    Ok(())
+}
+
+const REFUSED: [(u16, &str); 6] = [
+    (403, "contents: write"),
+    (404, "--repo"),
+    (405, "already in progress"),
+    (409, "the head commit"),
+    (422, "the pull request's page"),
+    (418, "the pull request's page"),
+];
+
+#[test]
+fn a_refusal_of_a_merge_that_another_request_made_is_told_by_the_landed_tree() -> Tested {
+    let case = case("merge-host-other")?;
+    for (status, _) in REFUSED {
+        let refused = || -> Result<World, Box<dyn Error>> {
+            Ok(World {
+                put: (status, json!({"message": "Merge already in progress"})),
+                ..standard(&case)?
+            })
+        };
+        let answer = ask(&case, refused()?)?;
+        assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+        assert_eq!(answer.puts().len(), 1, "{:?}", answer.calls);
+        let other = World {
+            commit: (
+                200,
+                json!({"sha": commit_id('a'), "tree": {"sha": commit_id('d')}}),
+            ),
+            ..refused()?
+        };
+        ask(&case, other)?.stopped("no check judged", 1);
+        let unread = World {
+            after: (500, json!({})),
+            ..refused()?
+        };
+        ask(&case, unread)?.stopped("is not known", 1);
     }
     Ok(())
 }
@@ -478,10 +514,16 @@ fn a_landed_tree_that_no_check_judged_is_told_as_a_merge_that_happened() -> Test
 }
 
 fn unclear(case: &Case) -> Result<Vec<World>, Box<dyn Error>> {
-    let mut worlds = vec![World {
-        cut: true,
-        ..standard(case)?
-    }];
+    let mut worlds = vec![
+        World {
+            cut: true,
+            ..standard(case)?
+        },
+        World {
+            silent: true,
+            ..standard(case)?
+        },
+    ];
     for put in [
         (502, json!({"message": "Bad gateway"})),
         (408, json!({"message": "Slow"})),
