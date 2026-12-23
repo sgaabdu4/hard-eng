@@ -1,14 +1,16 @@
-"""Added plan lines that a published plan must not hold: a temp-folder path, an agent ID or a commit ID that a rebase replaced."""
+"""What an added plan line must not hold: a temp-folder path, an agent ID or a commit ID that a rebase replaced; a pull request body must not hold the first two."""
 
+import os
 import re
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
-from plans import release_references
-
-PLAN_MARKS = (
+PRIVATE_MARKS = (
     (
-        re.compile(r"(?<![\w.~-])(?:/private)?(?:/tmp|/var/folders)/[A-Za-z0-9_]"),
+        re.compile(
+            r"(?<![\w.~-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
+        ),
         "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
     ),
     (
@@ -26,8 +28,42 @@ COMMIT_WORD_RE = re.compile(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])")
 type Plans = dict[str, list[tuple[int, str]]]
 
 
+def marked_lines(name: str, lines: Iterable[tuple[int, str]]) -> list[str]:
+    return [
+        f"{name}:{number} {words}"
+        for number, line in lines
+        for pattern, words in PRIVATE_MARKS
+        if pattern.search(line)
+    ]
+
+
+def unreached(root: Path, words: list[str], point: str) -> list[str]:
+    """The commits that Git finds from `words` and that HEAD, the base and the release branch of a `shipping` block do not reach; empty when Git cannot resolve one of these. It asks Git not to fetch a missing object."""
+    from shipping import ShippingError, load_policy
+
+    try:
+        policy = load_policy(root, required=False, nightly=False)
+    except ShippingError:
+        return []
+    known = ["HEAD", point]
+    optional: list[str] = []
+    if policy:
+        known.append(f"origin/{policy['base']}")
+        optional.append(policy["base"])
+    listed = subprocess.run(
+        ["git", "rev-list", "--not", *known, "--ignore-missing", *optional]
+        + ["--not", *words, "--"],
+        cwd=root,
+        env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return [] if listed.returncode else listed.stdout.split()
+
+
 def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
-    """The refusal of each plan word that Git resolves to a commit which neither HEAD nor the base reaches; one `rev-list` call, and none without a hex word."""
+    """The refusal of each plan word that names a commit of `unreached`; one Git call, and none without a hex word."""
     cited = [
         (name, number, word)
         for name, lines in plans.items()
@@ -37,12 +73,7 @@ def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
     if not cited:
         return []
     words = sorted({word for _, _, word in cited})
-    listed = subprocess.check_output(
-        ["git", "rev-list", "--ignore-missing", *words]
-        + ["--not", "HEAD", point, *release_references(root)],
-        cwd=root,
-        text=True,
-    ).split()
+    listed = unreached(root, words, point)
     lost = {word for word in words if any(c.startswith(word) for c in listed)}
     return [
         f"{name}:{number} names commit {word}, which HEAD and the base do not reach; "
@@ -54,10 +85,8 @@ def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
 
 def plan_refusals(root: Path, plans: Plans, point: str) -> list[str]:
     marked = [
-        f"{name}:{number} {words}"
+        problem
         for name, lines in plans.items()
-        for number, line in lines
-        for pattern, words in PLAN_MARKS
-        if pattern.search(line)
+        for problem in marked_lines(name, lines)
     ]
     return marked + replaced_commits(root, plans, point)
