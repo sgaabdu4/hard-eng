@@ -1,0 +1,131 @@
+"""Positional selectors in dollar calls, Cypress `contains` and XPath aliases (#924)."""
+
+import pytest
+from test_positional_selectors import _hits
+
+NTH = "li:nth-child(2)"
+TAIL = "use a role and accessible name, a label or a data attribute"
+
+
+def spec(line: str) -> list[str]:
+    return _hits(
+        "tests/e2e/rows.spec.ts",
+        'import { test } from "@playwright/test";\n'
+        'test("row", async ({ page }) => {\n'
+        f"  {line}\n"
+        "});\n",
+    )
+
+
+def cypress(line: str) -> list[str]:
+    return _hits("cypress/e2e/rows.cy.js", f'it("row", () => {{\n  {line}\n}});\n')
+
+
+def python(line: str) -> list[str]:
+    return _hits(
+        "tests/e2e/test_rows.py", f"def test_row(driver) -> None:\n    {line}\n"
+    )
+
+
+def finding(name: str, line: int, label: str) -> str:
+    return f"{name}:{line} uses a positional selector ({label}): {TAIL}"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        f"await page.$('{NTH}');",
+        f"await page.$$('{NTH}');",
+        f"await page.$eval('{NTH}', (row) => row.id);",
+        f"await page.$$eval<string>('{NTH}', (rows) => rows.length);",
+        f"await adminPage.$('{NTH}');",
+        f"await frame.$('{NTH}');",
+        f"await browser.$('{NTH}');",
+        f"await browser.$$(`{NTH}`);",
+        f"cy.$$('{NTH}');",
+        f"Cypress.$('{NTH}');",
+    ],
+)
+def test_a_dollar_call_fails_only_with_a_position(call: str) -> None:
+    assert spec(call) == [finding("tests/e2e/rows.spec.ts", 3, "nth-child")]
+    assert spec(call.replace(NTH, ".name")) == []
+    assert spec(call.replace(NTH, '[data-row="li:nth-child(2)"]')) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"$('{NTH}').addClass('on');",
+        f"jQuery('{NTH}').addClass('on');",
+        f"await page.$eval('.name', (row, text) => row.id === text, '{NTH}');",
+        f"const note = \"page.$('{NTH}')\";",
+        f"// page.$('{NTH}')",
+        f"money.$('{NTH}');",
+    ],
+)
+def test_a_dollar_that_is_no_page_call_with_a_position_passes(line: str) -> None:
+    assert spec(line) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        f"cy.contains('{NTH}', 'Save');",
+        f"cy.contains('{NTH}', /Save/);",
+        f"cy.contains('{NTH}', name, {{ timeout: 1000 }});",
+        f"cy.get('ul').contains('{NTH}', 'Save');",
+    ],
+)
+def test_cypress_contains_fails_only_for_a_positional_selector_argument(
+    call: str,
+) -> None:
+    assert cypress(call) == [finding("cypress/e2e/rows.cy.js", 2, "nth-child")]
+    assert cypress(call.replace(NTH, "li")) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "cy.contains('Save');",
+        f"cy.contains('{NTH}');",
+        f"cy.contains('{NTH}', {{ timeout: 1000 }});",
+        f"cy.contains('li', '{NTH}');",
+        "cy.get('ul').contains('Save');",
+        "expect(row.classList.contains('Button_root__a1b2c')).to.equal(true);",
+    ],
+)
+def test_cypress_contains_with_a_text_passes(line: str) -> None:
+    assert cypress(line) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "await page.$x('//tr[2]');",
+        "await page.$x('./td[2]');",
+        "await page.waitForXPath('//tr[2]');",
+        "await page.waitForSelector('xpath///tr[2]');",
+        "await page.$('xpath/.//tr[2]');",
+        "await page.$('::-p-xpath(//tr[2])');",
+        "await row.findElement('xpath', './td[2]');",
+        "await driver.findElement({ xpath: '//tr[2]' });",
+        "await row.findElements({ xpath: './td[2]' });",
+    ],
+)
+def test_an_xpath_alias_fails_only_with_an_index(call: str) -> None:
+    assert spec(call) == [finding("tests/e2e/rows.spec.ts", 3, "indexed XPath")]
+    assert spec(call.replace("[2]", "[@id]")) == []
+
+
+def test_an_xpath_alias_of_cypress_and_python_fails_only_with_an_index() -> None:
+    for path in ("//tr[2]", "./td[2]"):
+        named = path.replace("[2]", "[@id]")
+        assert cypress(f"cy.xpath('{path}');") == [
+            finding("cypress/e2e/rows.cy.js", 2, "indexed XPath")
+        ]
+        assert cypress(f"cy.xpath('{named}');") == []
+        for call in ("find_element_by_xpath", "find_elements_by_xpath"):
+            assert python(f"driver.{call}('{path}')") == [
+                finding("tests/e2e/test_rows.py", 2, "indexed XPath")
+            ]
+            assert python(f"driver.{call}('{named}')") == []
