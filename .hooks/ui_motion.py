@@ -5,9 +5,8 @@ import re
 from pathlib import Path
 
 LAYOUT = "^(width|height|top|left|right|bottom|margin|padding|min-|max-)"
-FLOW = re.compile(
-    f"{LAYOUT}|^(inset|inline-size|block-size|flex|gap|row-gap|column|grid|font|line-height|letter-|word-|text-indent|aspect-ratio|zoom|--)|^border(?!.*(color|radius|image))"
-)
+ALSO = "inset|inline-size|block-size|flex|gap|row-gap|column|grid|font|line-height|letter-|word-|text-indent|aspect-ratio|zoom|--"
+FLOW = re.compile(f"{LAYOUT}|^({ALSO})|^border(?!.*(color|radius|image))")
 NAME = re.compile(r"(?!all$)-?[a-z_][\w-]*")
 TIME = re.compile(r"(\d*\.?\d+)(ms|s)( endless)?")
 MOTION_LIMITS = {"max_ms": 500, "cell_px": 32, "min_region_px": 64, "press_px": 4}
@@ -68,26 +67,16 @@ const animProps = (el, name) => {
 };
 const discloses = (el) => !!el.closest("details") || (!!el.id && !!document.querySelector(`[aria-expanded][aria-controls~="${CSS.escape(el.id)}"]`));
 const layoutMove = (el, property, ms, bar) => { if (LAYOUT.test(property) && !(property === "height" && discloses(el)) && !el.closest(bar)) report({ rule: "motion-limits", at: gist(el), why: property, ms }); };
-const declared = new Map(Object.entries(window.__heDesign || {}));
-const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, declared = new Map(Object.entries(window.__heDesign || {}));
 const approval = (kind, name) => (calm ? undefined : declared.get(`${kind} ${name}`));
 const judgeTime = (el, ms, yes) => { if (ms > (yes ? yes[0] + 0.001 : MO.max_ms)) report({ rule: "motion-limits", at: gist(el), why: "duration", ms, ...(yes && { limit_ms: yes[0] }) }); };
 const inBusy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
-const runsOf = (s) => {
-  if (s.animationName === "none") return [];
-  const durations = s.animationDuration.split(",").map((d) => seconds(d.trim()));
-  const counts = s.animationIterationCount.split(",").map((c) => c.trim());
-  return s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: durations[i % durations.length], count: counts[i % counts.length] })).filter((run) => run.name !== "none" && run.ms > 0);
-};
+const nth = (list, i) => { const parts = list.split(","); return parts[i % parts.length].trim(); };
+const runsOf = (s) => (s.animationName === "none" ? [] : s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: seconds(nth(s.animationDuration, i)), count: nth(s.animationIterationCount, i) })).filter((run) => run.name !== "none" && run.ms > 0));
+const stillRuns = (el) => runsOf(getComputedStyle(el)).filter(({ name, ms, count }) => declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms)).map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }));
 const reduced = { scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-  runs: async () => {
-    await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-    return JSON.stringify([...document.querySelectorAll("*")].filter((el) => shown(el) && !frameBox(el) && !inBusy(el)).flatMap((el) => runsOf(getComputedStyle(el))
-      .filter(({ name, ms, count }) => declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms))
-      .map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }))));
-  },
-  end: () => busyNow().forEach((a) => a.finish()),
-};
+  runs: () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => shown(el) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns)))))),
+  end: () => busyNow().forEach((a) => a.finish()) };
 window.__heReduced = null;
 let moves = false;
 for (const el of els) {
@@ -276,9 +265,8 @@ def reduced_findings(
     def step(*arguments: str) -> str:
         return require(run_tool(tool, folder, session, *arguments))
 
-    if not any(name.startswith("animations ") for name in scale):
-        return []
-    scheme = json.loads(step("eval", "window.__heReduced?.scheme ?? ''"))
+    listed = any(name.startswith("animations ") for name in scale)
+    scheme = listed and json.loads(step("eval", "window.__heReduced?.scheme ?? ''"))
     if not scheme:
         return []
     try:

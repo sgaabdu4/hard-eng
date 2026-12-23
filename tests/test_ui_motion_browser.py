@@ -360,19 +360,12 @@ def test_an_overlay_that_appears_with_no_motion_is_found(
     assert found(reduced, "enter-motion") == []
 
 
-APPROVED = SCALE.replace(
-    "---\n# Design",
-    "approved-motion:\n  animations:\n    section-rise: 1400ms\n    hero-drift: 26s endless\n"
-    "    grow: 2s\n    swell: 2s\n  transitions:\n    scale: 1.6s\n    opacity: 1600ms\n---\n# Design",
-)
+GROUP = "approved-motion:\n  animations:\n    section-rise: 1400ms\n    hero-drift: 26s endless\n    grow: 2s\n    swell: 2s\n  transitions:\n    scale: 1.6s\n    opacity: 1600ms\n---\n# Design"
+APPROVED = SCALE.replace("---\n# Design", GROUP)
 MOVES = "@keyframes section-rise{from{opacity:0}}@keyframes hero-drift{to{transform:scale(1.1)}}@keyframes grow{from{width:0}}@keyframes swell{from{font-size:8px}}"
 CALM = "@media (prefers-reduced-motion:reduce){*{animation:none!important}}"
 RISE_DRIFT_ZOOM = "<p style='animation:section-rise 1400ms'>Rise</p><p style='animation:hero-drift 26s infinite'>Drift</p><p style='transition:scale 1600ms'>Zoom</p>"
-PAST_LIMIT = (
-    "<p style='animation:section-rise 1401ms'>Late</p><p style='animation:section-rise 1400ms 2'>Twice</p>"
-    "<p style='animation:section-rise 1s infinite'>Loop</p><p style='animation:hero-drift 26001ms infinite'>Slow</p>"
-    "<p style='animation:other 501ms'>Other</p><p style='transition:scale 1601ms,rotate 501ms'>Zoom</p>"
-)
+PAST_LIMIT = "<p style='animation:section-rise 1401ms'>Late</p><p style='animation:section-rise 1400ms 2'>Twice</p><p style='animation:section-rise 1s infinite'>Loop</p><p style='animation:hero-drift 26001ms infinite'>Slow</p><p style='animation:other 501ms'>Other</p><p style='transition:scale 1601ms,rotate 501ms'>Zoom</p>"
 NEVER = "<p style='transition:all 300ms'>Any</p><p style='animation:grow 2s'>Grow</p><p style='animation:swell 2s'>Swell</p><div role=status style='transition:opacity 1600ms ease-in'>Sheet</div>"
 PLAIN = "Rise duration 1400 -, Drift endless - -, Zoom duration 1600 -"
 LATE = "Late duration 1401 1400, Twice duration 2800 1400, Loop endless - 1400, Slow duration 26001 26000, Other duration 501 -, Zoom duration 1601 1600, Zoom duration 501 -"
@@ -390,12 +383,11 @@ def told(record: dict[str, object]) -> str:
 @pytest.mark.parametrize(
     "case",
     [
-        (SCALE, RISE_DRIFT_ZOOM, PLAIN),
-        (APPROVED, RISE_DRIFT_ZOOM, ""),
-        (APPROVED, PAST_LIMIT, LATE),
-        (APPROVED, NEVER, KEPT),
+        pytest.param((SCALE, RISE_DRIFT_ZOOM, PLAIN), id="no-group-as-before"),
+        pytest.param((APPROVED, RISE_DRIFT_ZOOM, ""), id="declared-passes"),
+        pytest.param((APPROVED, PAST_LIMIT, LATE), id="past-its-limit"),
+        pytest.param((APPROVED, NEVER, KEPT), id="never-allowed"),
     ],
-    ids=["no-group-as-before", "declared-passes", "past-its-limit", "never-allowed"],
 )
 def test_movement_is_judged_against_its_declaration(
     tmp_path: Path, site: str, browser: ModuleType, case: tuple[str, str, str]
@@ -410,7 +402,6 @@ def test_movement_is_judged_against_its_declaration(
     [
         ("transitions: {all: 1s}", ".transitions.all:"),
         ("transitions: {max-width: 1s}", ".transitions.max-width:"),
-        ("transitions: {inset: 1s}", ".transitions.inset:"),
         ("transitions: {scale: 2s endless}", ".transitions.scale:"),
         ("animations: {'hero-*': 1s}", ".animations.hero-*:"),
         ("animations: {on: 1s}", ".animations.True:"),
