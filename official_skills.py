@@ -34,9 +34,13 @@ PINS_BOT = (
     "-c",
     "user.email=41898282+github-actions[bot]@users.noreply.github.com",
 )
-PIN_PATH = re.compile(
-    r"\.agents/(?:skill-sources/[\w.-]+|skills/[\w.-]+/references/official/.+)"
-)
+COPY_FILE = re.compile(r"\.agents/skills/[\w.-]+/references/official/.+")
+# The new mode of each change that the write job may push, with the paths that may have it.
+PIN_CHANGES = {
+    "160000": re.compile(r"\.agents/skill-sources/[\w.-]+"),
+    "100644": COPY_FILE,
+    "000000": COPY_FILE,
+}
 PINS_BODY = """## Summary
 
 - Each official skill copy or skill submodule here trailed its source past the two-day cutoff.
@@ -362,6 +366,30 @@ def own_pull(repository: str) -> str | None:
     return next((pull["html_url"] for pull in own), None)
 
 
+def refusal(root: Path, text: str) -> str | None:
+    """Why the write job does not push the staged patch with this pull request text; a rename shows as a deletion and an addition."""
+    raw = git(root, "diff", "--cached", "--raw", "--no-renames", "-z").decode()
+    fields = raw.split("\0")
+    others = [
+        f"{name} (mode {mode})"
+        for mode, name in zip(
+            (entry.split()[1] for entry in fields[:-1:2]), fields[1::2], strict=True
+        )
+        if mode not in PIN_CHANGES or not PIN_CHANGES[mode].fullmatch(name)
+    ]
+    if others:
+        return (
+            "the patch holds a change that is not a pin move or a plain file of "
+            "an official copy: " + ", ".join(others)
+        )
+    if "```" in text:
+        return (
+            "the text for the pull request has three backticks, "
+            "which can end its code block."
+        )
+    return None
+
+
 def publish(root: Path, work: Path, repository: str) -> int:
     """Push the patch as one commit on the pin branch and open its pull request; an open one stays as it is."""
     if url := own_pull(repository):
@@ -371,13 +399,9 @@ def publish(root: Path, work: Path, repository: str) -> int:
         )
         return 0
     git(root, "apply", "--cached", str(work / "pins.patch"))
-    changed = git(root, "diff", "--cached", "--name-only", "-z").decode()
-    others = [name for name in changed.split("\0") if name]
-    if others := [name for name in others if not PIN_PATH.fullmatch(name)]:
-        print(
-            "Refused: the patch changes a path that is not a pin or an official copy: "
-            + ", ".join(others)
-        )
+    steps = (work / "steps.txt").read_text()
+    if reason := refusal(root, steps):
+        print(f"Refused: {reason}")
         return 1
     git(root, *PINS_BOT, "commit", "--quiet", "--message", PINS_TITLE)
     login = "credential.https://github.com.helper=!gh auth git-credential"
@@ -388,7 +412,7 @@ def publish(root: Path, work: Path, repository: str) -> int:
         check=True,
     )
     body = work / "body.md"
-    body.write_text(pins_body((work / "steps.txt").read_text()))
+    body.write_text(pins_body(steps))
     opened = subprocess.run(
         ["gh", "pr", "create", "--repo", repository, "--base", PINS_BASE]
         + ["--head", PINS_BRANCH, "--title", PINS_TITLE, "--body-file", str(body)],
