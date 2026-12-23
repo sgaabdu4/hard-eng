@@ -35,8 +35,10 @@ for _name in _HOST_ENV.split():
     os.environ.pop(_name, None)
 SEAL = Path(tempfile.mkdtemp(prefix=f"hard-eng-seal-{os.getpid()}-"))
 atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
-# Fixture repositories must not take signing, hooks, branch names or a guessed commit name from the developer.
-(SEAL / "gitconfig").write_text("[user]\n\tuseConfigOnly = true\n")
+# Fixture repositories must not take signing, hooks, branch names or a guessed commit name from the developer. They are thrown away, so Git spends no time to compress them.
+(SEAL / "gitconfig").write_text(
+    "[user]\n\tuseConfigOnly = true\n[core]\n\tcompression = 0\n\tlooseCompression = 0\n"
+)
 os.environ["GIT_CONFIG_GLOBAL"] = str(SEAL / "gitconfig")
 # Nor the developer's gh sign-in or default Git ignore file; bytecode is written as in CI.
 (SEAL / "gh").write_text("#!/bin/sh\nexit 1\n")
@@ -667,6 +669,8 @@ def release_template(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, st
     )
     (target / "project.txt").write_text("original\n")
     commit(target, "installed baseline")
+    for project in (source, target):
+        git(project, "repack", "-adq")
     reference = source / ".agents/skills/he/references/workflow.md"
     reference.write_text(reference.read_text() + "\nUpdated fixture instruction.\n")
     return root, old
