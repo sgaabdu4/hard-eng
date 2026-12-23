@@ -67,21 +67,21 @@ A command in a script is the first word after `&&`, `||`, `;`, `|`, `(` or a new
 
 ## Acceptance + steps
 
-- [ ] Regression: a tracked project hook is chained in each spelling of the root and of `core.hooksPath` → `tests/test_hook_chain.py::test_a_project_hook_is_chained_in_each_spelling_of_its_folder`; fixed file `.hooks/hook_chain.py`
-- [ ] Logic: the names that an install commits are the real places of the hooks inside the work tree → `tests/test_hook_chain.py::test_the_committed_hook_names_are_real_places_in_the_work_tree`
-- [ ] Regression: the Husky hook is found in each spelling in which the real Husky runs `.husky/<hook>` → `tests/test_hook_chain.py::test_the_husky_hook_is_the_file_that_husky_runs`; fixed file `.hooks/hook_launchers.py`
-- [ ] Logic: a hook folder outside the repository, or a link in it that points outside, gives no chained hook and no name to commit → `tests/test_hook_chain.py::test_a_hook_folder_outside_the_repository_is_not_chained`
-- [ ] Regression: with no network, the tests gate names Hard Eng's own Dart reader, says that it needs one run with network and says that no regression proof ran for it → `tests/test_dart_coverage.py::test_the_dart_reader_without_network_names_its_step`; fixed file `.hooks/dart_coverage.py`
-- [ ] Logic: the reader of changed Flutter screens names the network step and says nothing about a proof → `tests/test_text_readers.py::test_the_dart_screen_reader_without_network_names_its_step`
-- [ ] Regression: each row of the table of command forms gives its result → `tests/test_bootstrap_bun.py::test_a_shell_tests_gate_gets_the_store_bun_first_on_path` and `tests/test_bootstrap_bun.py::test_an_npx_bun_tests_gate_starts_the_store_bun`; fixed file `.hooks/bun_reach.py`
-- [ ] Logic: a command that only names Bun keeps the result of the base → `tests/test_bootstrap_bun.py::test_a_command_that_only_names_bun_is_not_a_bun_tests_gate`
-- [ ] Logic: the tool batch and the native tool list name the pinned Bun for each form that starts Bun → `tests/test_bootstrap_bun.py::test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists`
-- [ ] Logic: an update that moves the pinned Bun prints one line with the tests gates that start it, and no line in each other case → `tests/test_bootstrap_bun.py::test_an_update_that_moves_the_pinned_bun_says_which_gates_use_it`
-- [ ] Regression: the types gate finds a planted type fault in `.github/scripts/` of a new project → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`; fixed files `.hooks/python_setup.py` and `.hooks/gate_runner.py`
-- [ ] Logic: the types gate gives no file of a virtual environment and no installed file to Pyrefly → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`
-- [ ] Logic: setup writes the two Pyrefly settings for a new Python package and leaves existing settings as they are → `tests/test_types_gate.py::test_setup_writes_the_dot_folder_settings_only_for_a_new_package`
-- [ ] Logic: a project without the new setting keeps the file list and the result of the base → `tests/test_types_gate.py::test_an_old_project_keeps_its_types_gate`
-- [ ] Risks states the login shell limit → N/A — a stated limit
+- [x] Regression: a tracked project hook is chained in each spelling of the root and of `core.hooksPath` → `tests/test_hook_chain.py::test_a_project_hook_is_chained_in_each_spelling_of_its_folder`; fixed file `.hooks/hook_chain.py`
+- [x] Logic: the names that an install commits are the real places of the hooks inside the work tree → `tests/test_hook_chain.py::test_the_committed_hook_names_are_real_places_in_the_work_tree`
+- [x] Regression: the Husky hook is found in each spelling in which the real Husky runs `.husky/<hook>` → `tests/test_hook_chain.py::test_the_husky_hook_is_the_file_that_husky_runs`; fixed file `.hooks/hook_launchers.py`
+- [x] Logic: a hook folder outside the repository, or a link in it that points outside, gives no chained hook and no name to commit → `tests/test_hook_chain.py::test_a_hook_folder_outside_the_repository_is_not_chained`
+- [x] Regression: with no network, the tests gate names Hard Eng's own Dart reader, says that it needs one run with network and says that no regression proof ran for it → `tests/test_dart_coverage.py::test_the_dart_reader_without_network_names_its_step`; fixed file `.hooks/dart_coverage.py`
+- [x] Logic: the reader of changed Flutter screens names the network step and says nothing about a proof → `tests/test_text_readers.py::test_the_dart_screen_reader_without_network_names_its_step`
+- [x] Regression: each row of the table of command forms gives its result → `tests/test_bootstrap_bun.py::test_a_shell_tests_gate_gets_the_store_bun_first_on_path` and `tests/test_bootstrap_bun.py::test_an_npx_bun_tests_gate_starts_the_store_bun`; fixed file `.hooks/bun_reach.py`
+- [x] Logic: a command that only names Bun keeps the result of the base → `tests/test_bootstrap_bun.py::test_a_command_that_only_names_bun_is_not_a_bun_tests_gate`
+- [x] Logic: the tool batch and the native tool list name the pinned Bun for each form that starts Bun → `tests/test_bootstrap_bun.py::test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists`
+- [x] Logic: an update that moves the pinned Bun prints one line with the tests gates that start it, and no line in each other case → `tests/test_bootstrap_bun.py::test_an_update_that_moves_the_pinned_bun_says_which_gates_use_it`
+- [x] Regression: the types gate finds a planted type fault in `.github/scripts/` of a new project → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`; fixed files `.hooks/python_setup.py` and `.hooks/gate_runner.py`
+- [x] Logic: the types gate gives no file of a virtual environment and no installed file to Pyrefly → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`
+- [x] Logic: setup writes the two Pyrefly settings for a new Python package and leaves existing settings as they are → `tests/test_types_gate.py::test_setup_writes_the_dot_folder_settings_only_for_a_new_package`
+- [x] Logic: a project without the new setting keeps the file list and the result of the base → `tests/test_types_gate.py::test_an_old_project_keeps_its_types_gate`
+- [x] Risks states the login shell limit → N/A — a stated limit
 
 ## Baseline + execution
 
@@ -108,7 +108,9 @@ N/A — nonvisual work: hooks, messages of commands and settings files.
 ## Verification
 
 Result: Pending
-Evidence: Pending — filled after the last fix.
+Evidence: The red replay ran each of the 6 regression tests on the code before its fix: `bad: 0`, `order: None`, and each test failed there. On the head: the hook, Bun and types gate test files pass, and so do 406 tests of the other callers of the hook code. The Dart reader files gave 32 passes and 1 stop at the reader's own limit of 300 seconds under heavy machine load; that test passed when it ran again. Complexity, annotations, types, dead code, declarations and duplicates of `.hooks`, `tests` and `setup.py` pass. On two projects that the real setup installed, the real Pyrefly 1.5.3 gave: new project, one finding, the planted fault, in the gate and by hand; old project, no finding.
+Not passed here: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` counts 22 git starts for a limit of 6. The base gives the same 22 on this machine.
+Not run: a real login shell, the real pinned Bun in a shell gate, a real update that moves the pin, `check --static`, the `rest` shard and the hook cost comparison.
 E2E: N/A — no user journey.
 Real service: N/A — the changed code calls no outside service.
 AI calls: N/A — none.
