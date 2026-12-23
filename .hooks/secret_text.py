@@ -429,16 +429,53 @@ def plan_marks(name: str, lines: list[tuple[int, str]]) -> list[str]:
     ]
 
 
+def replaced_commits(
+    root: Path, added: dict[str, list[tuple[int, str]]], point: str
+) -> list[str]:
+    """The refusal of each plan word that Git resolves to a commit which neither HEAD nor the base reaches; one Git call, and none without a hex word."""
+    cited = [
+        (name, number, word)
+        for name, lines in added.items()
+        for number, line in lines
+        for word in re.findall(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])", line)
+    ]
+    if not cited:
+        return []
+    import subprocess
+
+    from plans import release_references
+
+    words = sorted({word for _, _, word in cited})
+    listed = subprocess.check_output(
+        ["git", "rev-list", "--ignore-missing", *words]
+        + ["--not", "HEAD", point, *release_references(root)],
+        cwd=root,
+        text=True,
+    ).split()
+    lost = {word for word in words if any(c.startswith(word) for c in listed)}
+    return [
+        f"{name}:{number} names commit {word}, which HEAD and the base do not reach; "
+        "cite a commit that one of them holds, or name the change in words"
+        for name, number, word in cited
+        if word in lost
+    ]
+
+
 def private_text(
-    added: dict[str, list[tuple[int, str]]], candidates: set[str]
+    root: Path,
+    added: dict[str, list[tuple[int, str]]],
+    candidates: set[str],
+    point: str,
 ) -> list[str]:
     """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line."""
     from plans import is_plan_path
     from project_files import UNOWNED
 
     problems: list[str] = []
+    plans: dict[str, list[tuple[int, str]]] = {}
     for name, lines in sorted(added.items()):
         if is_plan_path(Path(name)):
+            plans[name] = lines
             if name in candidates:
                 problems += home_paths(name, lines)
             problems += plan_marks(name, lines)
@@ -448,4 +485,4 @@ def private_text(
             and not name.startswith(UNOWNED)
         ):
             problems += home_paths(name, lines, True)
-    return problems
+    return problems + replaced_commits(root, plans, point)
