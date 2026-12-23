@@ -151,16 +151,22 @@ def test_a_swept_red_proof_tree_leaves_no_worktree_entry(
     swept = own_temporary / "hard-eng-red-abcd_123"
     git(root, "worktree", "add", "-q", "--detach", str(swept / "tree"))
     (swept / "tree" / "file").write_text("test\n")
+    killed = own_temporary / "hard-eng-red-killed01"
+    git(
+        root, "worktree", "add", "-q", "--no-checkout", "--detach", str(killed / "tree")
+    )
+    # Git leaves this lock when it is killed during a checkout.
+    git(root, "worktree", "lock", "--reason", "initializing", str(killed / "tree"))
     linked = own_temporary / "hard-eng-red-linked01"
     linked.mkdir()
     (linked / "tree").symlink_to(work, target_is_directory=True)
     gone = own_temporary / "hard-eng-red-norepo01"
     (gone / "tree").mkdir(parents=True)
     (gone / "tree" / ".git").write_text(f"gitdir: {tmp_path}/nowhere\n")
-    for path in (swept, linked, gone):
+    for path in (swept, killed, linked, gone):
         os.utime(path, (OLD, OLD))
     stale_updates.sweep_temporary()
-    assert [path.name for path in (swept, linked, gone) if path.exists()] == []
+    assert [path.name for path in (swept, killed, linked, gone) if path.exists()] == []
     listed = git(root, "worktree", "list", "--porcelain")
     assert "hard-eng-red" not in listed
     assert str(work) in listed and (work / "unsaved").is_file()
