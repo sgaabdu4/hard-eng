@@ -3,7 +3,6 @@ mod scratch;
 mod sealed;
 mod support;
 
-use hard_eng::review::Reply;
 use hard_eng::tools::sha256_hex;
 use scratch::scratch;
 use sealed::own_git;
@@ -122,10 +121,21 @@ impl Lab {
     }
 
     fn reply_on(&self, base: &str, json: &str) -> Result<Said, Box<dyn Error>> {
-        write(&self.replies, "reply.json", json)?;
+        self.hand_in(base, &self.keyed(base, json)?)
+    }
+
+    /// The reply with the key that the brief for this base gives now.
+    fn keyed(&self, base: &str, json: &str) -> Result<String, Box<dyn Error>> {
+        let start = self.git(&["merge-base", base, "HEAD"])?;
+        let key = format!("{{\"diff\":\"{start}..{}\",\"findings\"", self.head()?);
+        Ok(json.replace("{\"findings\"", &key))
+    }
+
+    fn hand_in(&self, base: &str, text: &str) -> Result<Said, Box<dyn Error>> {
+        write(&self.replies, "reply.json", text)?;
         let file = self.replies.join("reply.json");
         let file = hard_eng::git::path_text(&file)?;
-        self.review_on(base, &["--head", &self.head()?, "--reply", file])
+        self.review_on(base, &["--reply", file])
     }
 
     fn stored(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
@@ -173,7 +183,7 @@ fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     assert!(brief.first().ends_with(&head));
     assert!(brief.out.contains("\n+first\n"), "{brief:?}");
     assert!(brief.out.contains("\nChanged files:\n  a.txt\n"));
-    let command = format!("`hard-eng review --base {base} --head {head} --reply <file>`");
+    let command = format!("`hard-eng review --base {base} --reply <file>`");
     let last = brief.out.lines().next_back().unwrap_or_default();
     assert!(last.contains(&command), "{last}");
     lab.reply(NONE)?.is(0, "clean");
@@ -190,10 +200,19 @@ fn the_example_of_the_brief_is_a_reply_that_the_program_reads() -> Tested {
     let example = brief
         .out
         .lines()
-        .find(|line| line.starts_with("{\"findings\""))
+        .find(|line| line.starts_with("{\"diff\""))
         .ok_or("no example")?;
-    assert_eq!(Reply::from_json(example)?.findings().len(), 1);
-    lab.reply(example)?.is(1, "repair");
+    let said = lab.hand_in("main", example)?;
+    said.is(1, "repair");
+    assert_eq!(said.out.matches("\nPoint ").count(), 1);
+    let lab = Lab::new("review-example-empty")?;
+    let brief = lab.review(&[])?;
+    let empty = brief
+        .out
+        .split_once("With no defect, reply ")
+        .and_then(|(_, rest)| rest.split_once(". "))
+        .ok_or("no empty form")?;
+    lab.hand_in("main", empty.0)?.is(0, "clean");
     Ok(())
 }
 
@@ -267,20 +286,23 @@ fn a_file_that_is_in_no_commit_stops_the_brief_by_name() -> Tested {
 }
 
 #[test]
-fn a_reply_counts_only_for_the_present_head_and_once() -> Tested {
-    let lab = Lab::new("review-head")?;
-    let old = lab.head()?;
+fn a_reply_counts_only_for_the_diff_of_its_brief_and_once() -> Tested {
+    let lab = Lab::new("review-key")?;
+    let old = lab.keyed("main", NONE)?;
+    lab.hand_in("main", &old)?.is(0, "clean");
     lab.commit("a.txt", "second\n")?;
-    write(&lab.replies, "old.json", NONE)?;
-    let file = lab.replies.join("old.json");
-    let file = hard_eng::git::path_text(&file)?;
-    for head in [&old, "HEAD", "work"] {
-        lab.review(&["--head", head, "--reply", file])?
-            .refuses("is not HEAD");
-    }
+    lab.hand_in("main", &old)?.refuses("another diff");
+    let narrow = lab.keyed("HEAD~1", NONE)?;
+    lab.hand_in("main", &narrow)?.refuses("another diff");
+    let reversed = lab.keyed("main", NONE)?.replace("..", "...");
+    lab.hand_in("main", &reversed)?.refuses("another diff");
+    lab.hand_in("main", NONE)?.refuses("names no diff");
+    let null = NONE.replace("{", "{\"diff\":null,");
+    lab.hand_in("main", &null)?.refuses("names no diff");
+    lab.review(&[])?.is_brief(2);
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.reply(NONE)?
-        .refuses("round 1 has already read this HEAD");
+        .refuses("round 2 has already read this HEAD");
     lab.review(&[])?.is(1, "repair");
     Ok(())
 }
@@ -291,13 +313,14 @@ fn a_reply_that_cannot_be_read_records_no_round() -> Tested {
     for bad in [
         "clean",
         "[]",
-        r#"{"findings":[],"note":"x"}"#,
+        r#"{"diff":"","findings":[],"note":"x"}"#,
+        r#"{"diff":"","diff":"","findings":[]}"#,
         &must_fix("../a.txt"),
         &must_fix("a.txt").replace("{\"place\"", "{\"point\":1,\"place\""),
     ] {
         lab.reply(bad)?.refuses("is not recorded");
     }
-    lab.review(&["--head", &lab.head()?, "--reply", "absent"])?
+    lab.review(&["--reply", "absent"])?
         .refuses("is not recorded");
     lab.review(&[])?.is_brief(1);
     lab.reply(NONE)?.is(0, "clean");
@@ -619,22 +642,12 @@ fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
     let base = ["review", "--base", "main"];
     for more in [
         &["--base", "main"][..],
-        &["--head", "x"],
-        &["--reply", "x"],
+        &["--head", "x", "--reply", "x"],
         &["--decline", "1"],
         &["--reason", "x"],
         &["--decline", "0", "--reason", "x"],
         &["--decline", "+1", "--reason", "x"],
-        &[
-            "--head",
-            "x",
-            "--reply",
-            "x",
-            "--decline",
-            "1",
-            "--reason",
-            "x",
-        ],
+        &["--reply", "x", "--decline", "1", "--reason", "x"],
         &["--root"],
         &["--records", "x"],
     ] {
@@ -650,19 +663,11 @@ fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
 #[test]
 fn two_replies_at_the_same_time_give_one_round() -> Tested {
     let lab = Lab::new("review-race")?;
-    write(&lab.replies, "r", &must_fix("a.txt"))?;
+    write(&lab.replies, "r", &lab.keyed("main", &must_fix("a.txt"))?)?;
     let file = lab.replies.join("r");
     let start = |file: &Path| {
         let file = hard_eng::git::path_text(file)?;
-        let args = [
-            "review",
-            "--base",
-            "main",
-            "--head",
-            &lab.head()?,
-            "--reply",
-            file,
-        ];
+        let args = ["review", "--base", "main", "--reply", file];
         let mut program = command::program()?;
         program
             .args(args)

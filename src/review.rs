@@ -13,6 +13,12 @@ pub struct Reply {
     findings: Vec<Finding>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub diff: Option<String>,
+    pub reply: Reply,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     point: Option<NonZeroU32>,
@@ -52,6 +58,12 @@ impl Reply {
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
         serde_json::to_string(self)
+    }
+}
+
+impl Answer {
+    pub fn from_json(text: &str) -> Result<Answer, Fault> {
+        from_text::<RawAnswer, Answer>(text)
     }
 }
 
@@ -165,6 +177,13 @@ struct RawReply {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawAnswer {
+    diff: Option<String>,
+    findings: Vec<Object<RawFinding>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawFinding {
     point: Option<NonZeroU32>,
     place: Object<RawPlace>,
@@ -203,6 +222,17 @@ impl TryFrom<RawReply> for Reply {
 
     fn try_from(raw: RawReply) -> Result<Reply, Fault> {
         built(raw.findings).map(Reply::new)
+    }
+}
+
+impl TryFrom<RawAnswer> for Answer {
+    type Error = Fault;
+
+    fn try_from(raw: RawAnswer) -> Result<Answer, Fault> {
+        Ok(Answer {
+            diff: raw.diff,
+            reply: built(raw.findings).map(Reply::new)?,
+        })
     }
 }
 
