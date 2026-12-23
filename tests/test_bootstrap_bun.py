@@ -372,13 +372,16 @@ SHELL_FORMS = [
     ["bash", "-c", "(bunx vitest)"],
     ["sh", "-c", "if true; then bun test; fi"],
     ["sh", "-c", "true\nenv A=1 bun test"],
+    ["sh", "-c", "bun -v >/dev/null && bun i >/dev/null && bun run test"],
+    ["bash", "-e", "-c", "bun test"],
+    ["bash", "-euo", "pipefail", "-c", "bun test"],
 ]
 NPX_FORMS = [
     ["npx", "bun", "test"],
     ["npx", "--yes", "bun", "test"],
     ["npx", "-y", "bun", "test"],
 ]
-LOGIN_FORM = ["bash", "-lc", "bun test"]
+LOGIN_FORMS = [["bash", "-lc", "bun test"], ["bash", "--login", "-c", "bun test"]]
 
 
 @pytest.mark.parametrize("command", SHELL_FORMS, ids=" ".join)
@@ -411,6 +414,12 @@ def test_an_npx_bun_tests_gate_starts_the_store_bun(
         ["sh", "-c", "bundle exec rspec"],
         ["sh", "bun", "test"],
         ["sh", "--norc", "bun test"],
+        ["bash", "run.sh", "-c", "bun test"],
+        ["sh", "-c", "bun install --frozen-lockfile && pytest"],
+        ["sh", "-c", "bun i; bun add x; bun remove x; bun update; pytest"],
+        ["sh", "-c", "bun pm ls && pytest"],
+        ["sh", "-c", "if bun --version; then pytest; fi"],
+        ["sh", "-c", "bun -v; bun --revision; command -v bun; pytest"],
         ["npx", "vitest", "bun"],
         ["npx", "bun@1.3.0", "test"],
         ["npx", "bunx", "vitest"],
@@ -429,7 +438,7 @@ def test_a_command_that_only_names_bun_is_not_a_bun_tests_gate(
 
 
 @pytest.mark.parametrize(
-    "command", [*SHELL_FORMS, *NPX_FORMS, LOGIN_FORM], ids=" ".join
+    "command", [*SHELL_FORMS, *NPX_FORMS, *LOGIN_FORMS], ids=" ".join
 )
 def test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
@@ -442,25 +451,41 @@ def test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists(
     assert tool_setup.required_native_packages(tmp_path, [group]) == [f"bun@{BUN}"]
 
 
+MAKES, STARTS = "makes coverage only with", "starts Bun through a shell and needs"
+NPX_VERSION = "npx --no --offline bun --version"
+
+
 @pytest.mark.parametrize(
-    ("command", "name", "found"),
+    ("command", "does", "name", "found"),
     [
-        (["sh", "-c", "bun test"], "bun", "1.0.0"),
-        (["bash", "-c", "bunx vitest"], "bunx", "1.0.0"),
-        (["npx", "--yes", "bun", "test"], "bun", "npx --no --offline bun --version"),
+        (["sh", "-c", "bun test"], STARTS, "bun", "1.0.0"),
+        (["bash", "-c", "bunx vitest"], STARTS, "bunx", "1.0.0"),
+        (["bash", "-euo", "pipefail", "-c", "bun test"], STARTS, "bun", "1.0.0"),
+        (["npx", "--yes", "bun", "test"], MAKES, "bun", NPX_VERSION),
     ],
 )
 def test_a_shell_or_npx_tests_gate_stops_when_the_store_has_no_pinned_bun(
-    tmp_path: Path, store: Path, command: list[str], name: str, found: str
+    tmp_path: Path, store: Path, command: list[str], does: str, name: str, found: str
 ) -> None:
-    del store
     npx = tmp_path / "other/npx"
     npx.write_text('#!/bin/sh\necho npx "$@"\n')
     npx.chmod(0o755)
+    says = f"The tests gate {does} the pinned Bun {BUN}"
+    step = "`python3 .hooks/hard-eng.py check --full` once with a network connection"
     with pytest.raises(ValueError) as stop:
         run_gate_command("tests", command, tmp_path, 30, None, sys.stderr)
-    assert str(stop.value) == bun_reach.MISSING_PIN.format(
-        pin=BUN, name=name, found=found
+    assert str(stop.value) == (
+        f"{says}, and the tool store has no bun of it; the gate's own {name} is Bun "
+        f"{found}. Run {step} to install the pinned tools."
+    )
+    stand_in(store, "pinned")
+    (store / name).unlink()
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", command, tmp_path, 30, None, sys.stderr)
+    assert str(stop.value) == (
+        f"{says}, and the tool store's Bun {BUN} is incomplete: its {name} is absent "
+        f"or cannot run. Remove the folder `{store.parent}`, then run {step} to "
+        "install the pinned tools."
     )
 
 
