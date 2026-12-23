@@ -17,6 +17,7 @@ MATERIAL = "import 'package:flutter/widgets.dart' as w;\n"
         ("lib/ui/a.dart", f"interface class Ring {DART}"),
         ("lib/ui/a.dart", f"class Ring<T extends Comparable<T>> {DART}"),
         ("lib/ui/a.dart", f"class Ring<K, V extends Map<K, List<V>>> {DART}"),
+        ("lib/ui/a.dart", f"class Ring<T extends List<Map<int, List<int>>>> {DART}"),
         ("lib/ui/a.dart", f"final class Ring<\n  T extends List<int>\n> {DART}"),
         ("lib/ui/a.dart", f"{MATERIAL}class Ring extends w.StatelessWidget {{}}\n"),
         ("lib/ui/a.dart", f"{PDF}{MATERIAL}class Ring extends w.StatefulWidget {{}}\n"),
@@ -36,6 +37,10 @@ def test_a_form_that_is_a_part_is_listed(name: str, text: str) -> None:
         ("lib/ui/a.dart", f"class Ring {DART}"),
         ("lib/ui/a.dart", f"class Ring<T> {DART}"),
         ("lib/ui/a.dart", "class Ring<K, V>\n    extends ConsumerWidget {}\n"),
+        (
+            "lib/ui/a.dart",
+            f"import 'package:pdf/widgets.dart';\nclass Ring {DART}",
+        ),
         ("ui/A.kt", f"@Composable\nfun Ring{BODY}"),
         ("ui/A.kt", f"@Composable\npublic inline fun <T> Ring{BODY}"),
         ("ui/A.kt", f"@Composable\nfun RowScope.Ring{BODY}"),
