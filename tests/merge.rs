@@ -1,0 +1,552 @@
+mod command;
+mod fake_host;
+mod scratch;
+
+use command::program;
+use fake_host::{Fake, Reply, Seen, serve};
+use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use serde_json::{Value, json};
+use std::error::Error;
+use std::fs;
+use std::io::{Cursor, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+const REPO: &str = "owner/name";
+const BRANCH: &str = "release/next";
+const RUN: u64 = 100;
+const SOURCE: &str = "packages/money/src/money.ts";
+const CODE_JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const PROJECT: [(&str, &str); 6] = [
+    (WORKFLOW, "name: ci\non:\n  pull_request:\n"),
+    (
+        "package.json",
+        r#"{"name": "root", "private": true, "workspaces": ["packages/*"]}"#,
+    ),
+    (
+        "packages/money/package.json",
+        r#"{"name": "money", "version": "1.0.0"}"#,
+    ),
+    ("packages/money/tsconfig.json", "{}\n"),
+    (SOURCE, "export const cents = 1;\n"),
+    (
+        "packages/money/src/money.test.ts",
+        "import { cents } from \"./money\";\n",
+    ),
+];
+
+struct Case {
+    root: PathBuf,
+    base: String,
+    head: String,
+    tree: String,
+    jobs: Vec<String>,
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", text(&out.stderr)).into());
+    }
+    Ok(text(&out.stdout).trim().to_owned())
+}
+
+fn case(name: &str) -> Result<Case, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    for (path, body) in PROJECT {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, body)?;
+    }
+    git(&root, &["init", "-q"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    fs::write(root.join(SOURCE), "export const cents = 2;\n")?;
+    git(&root, &["commit", "-q", "-a", "-m", "change"])?;
+    let head = git(&root, &["rev-parse", "HEAD"])?;
+    let tree = git(&root, &["rev-parse", "HEAD^{tree}"])?;
+    let listed = program()?
+        .args(["jobs", "--base", &base])
+        .current_dir(&root)
+        .output()?;
+    let listed: Value = serde_json::from_slice(&listed.stdout)?;
+    let jobs: Vec<String> = listed["jobs"]
+        .as_array()
+        .ok_or("no jobs list")?
+        .iter()
+        .filter_map(|item| item["job"].as_str().map(str::to_owned))
+        .collect();
+    assert!(jobs.len() >= 4, "{jobs:?}");
+    git(&root, &["checkout", "-q", "--detach", &base])?;
+    Ok(Case {
+        root,
+        base,
+        head,
+        tree,
+        jobs,
+    })
+}
+
+fn commit_id(digit: char) -> String {
+    digit.to_string().repeat(40)
+}
+
+fn archive(case: &Case, host: &str) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for job in &case.jobs {
+        if CODE_JOBS.contains(&job.as_str()) != (host == "verify") {
+            continue;
+        }
+        let record = Record {
+            kind: Kind::CheckJob { job: job.clone() },
+            writer: Writer::CiRun {
+                workflow: WORKFLOW.into(),
+                run_id: RUN.to_string(),
+                attempt: 1,
+            },
+            subject: Subject {
+                tree: case.tree.clone(),
+                base: case.base.clone(),
+                paths: vec![SOURCE.into()],
+            },
+            inputs: "key".into(),
+            result: Outcome::Success,
+            evidence: Evidence::ToolReport {
+                path: "report".into(),
+            },
+        };
+        writer.start_file(
+            format!("{}/{job}.json", case.tree),
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )?;
+        writer.write_all(record.to_json()?.as_bytes())?;
+    }
+    Ok(writer.finish()?.into_inner())
+}
+
+struct World {
+    head: String,
+    base: String,
+    archives: [Vec<u8>; 2],
+    conclusion: &'static str,
+    draft: Value,
+    tip: Value,
+    put: (u16, Value),
+    cut: bool,
+    after: (u16, Value),
+    commit: (u16, Value),
+}
+
+fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
+    let landed = commit_id('a');
+    Ok(World {
+        head: case.head.clone(),
+        base: case.base.clone(),
+        archives: [archive(case, "check")?, archive(case, "verify")?],
+        conclusion: "success",
+        draft: json!(false),
+        tip: tip(BRANCH, &case.base),
+        put: (200, json!({"merged": true, "sha": landed, "message": "ok"})),
+        cut: false,
+        after: (200, json!({"merged": true, "merge_commit_sha": landed})),
+        commit: (200, json!({"sha": landed, "tree": {"sha": case.tree}})),
+    })
+}
+
+fn tip(branch: &str, commit: &str) -> Value {
+    json!({
+        "ref": format!("refs/heads/{branch}"),
+        "object": {"type": "commit", "sha": commit},
+    })
+}
+
+fn reply(answer: &(u16, Value)) -> Reply {
+    Reply {
+        status: answer.0,
+        ..Reply::json(&answer.1)
+    }
+}
+
+fn is_put(call: &Seen) -> bool {
+    call.request.starts_with("PUT ")
+}
+
+fn pull(world: &World) -> Value {
+    json!({
+        "state": "open",
+        "draft": world.draft,
+        "merged": false,
+        "merge_commit_sha": commit_id('b'),
+        "head": {"ref": "work", "sha": world.head, "repo": {"full_name": REPO}},
+        "base": {"ref": BRANCH, "sha": world.base, "repo": {"full_name": REPO}},
+    })
+}
+
+fn after(world: &World) -> Reply {
+    let mut value = pull(world);
+    if let (Some(all), Some(new)) = (value.as_object_mut(), world.after.1.as_object()) {
+        all.extend(new.clone());
+    }
+    reply(&(world.after.0, value))
+}
+
+fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
+    let path = call.target.split('?').next().unwrap_or_default();
+    if let Some(at) = path.strip_prefix("/blob/") {
+        return Reply::bytes(world.archives[usize::from(at == "1")].clone());
+    }
+    let Some(rest) = path.strip_prefix("/repos/owner/name") else {
+        return Reply::missing();
+    };
+    if is_put(call) {
+        if rest != "/pulls/7/merge" {
+            return Reply::missing();
+        }
+        asked.store(true, Ordering::SeqCst);
+        return Reply {
+            short: world.cut,
+            ..reply(&world.put)
+        };
+    }
+    let run = json!({
+        "id": RUN, "path": WORKFLOW, "head_sha": world.head, "event": "pull_request",
+        "run_attempt": 1, "status": "completed", "conclusion": "success",
+        "head_repository": {"full_name": REPO},
+    });
+    let job = |name: &str| {
+        json!({
+            "name": name, "head_sha": world.head, "run_attempt": 1,
+            "status": "completed", "conclusion": world.conclusion,
+        })
+    };
+    let artifact = |id: u64, host: &str| {
+        json!({
+            "id": id, "name": format!("records-{host}-1"), "expired": false,
+            "workflow_run": {"id": RUN, "head_sha": world.head},
+        })
+    };
+    match rest {
+        "/pulls/7" if asked.load(Ordering::SeqCst) => after(world),
+        "/pulls/7" => Reply::json(&pull(world)),
+        "/git/ref/heads/release/next" => Reply::json(&world.tip),
+        "/actions/runs" => Reply::json(&json!({"total_count": 1, "workflow_runs": [run]})),
+        "/actions/runs/100/attempts/1/jobs" => {
+            Reply::json(&json!({"total_count": 2, "jobs": [job("check"), job("verify")]}))
+        }
+        "/actions/runs/100/artifacts" => Reply::json(
+            &json!({"total_count": 2, "artifacts": [artifact(0, "check"), artifact(1, "verify")]}),
+        ),
+        "/actions/artifacts/0/zip" => Reply::redirect(format!("http://127.0.0.1:{port}/blob/0")),
+        "/actions/artifacts/1/zip" => Reply::redirect(format!("http://127.0.0.1:{port}/blob/1")),
+        _ if rest == format!("/git/commits/{}", commit_id('a')) => reply(&world.commit),
+        _ => Reply::missing(),
+    }
+}
+
+struct Answer {
+    code: Option<i32>,
+    out: String,
+    err: String,
+    calls: Vec<Seen>,
+}
+
+impl Answer {
+    fn puts(&self) -> Vec<&Seen> {
+        self.calls.iter().filter(|call| is_put(call)).collect()
+    }
+
+    fn stopped(&self, words: &str, puts: usize) {
+        assert_eq!(self.code, Some(1), "{}{}", self.out, self.err);
+        assert_eq!(self.out, "");
+        assert!(self.err.contains(words), "{words:?} not in {}", self.err);
+        assert_eq!(self.puts().len(), puts, "{:?}", self.calls);
+    }
+}
+
+fn start(world: World) -> Result<Fake, Box<dyn Error>> {
+    let asked = AtomicBool::new(false);
+    Ok(serve(move |call, port| route(&world, &asked, call, port))?)
+}
+
+fn ask_as(case: &Case, world: World, method: &str) -> Result<Answer, Box<dyn Error>> {
+    let fake = start(world)?;
+    let out = program()?
+        .args(["merge", "--repo", REPO, "--pr", "7", "--method", method])
+        .current_dir(&case.root)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_API_URL", fake.address())
+        .env("GITHUB_TOKEN", "test-token")
+        .output()?;
+    let answer = Answer {
+        code: out.status.code(),
+        out: text(&out.stdout),
+        err: text(&out.stderr),
+        calls: fake.targets(),
+    };
+    assert!(!answer.out.contains("test-token") && !answer.err.contains("test-token"));
+    Ok(answer)
+}
+
+fn ask(case: &Case, world: World) -> Result<Answer, Box<dyn Error>> {
+    ask_as(case, world, "rebase")
+}
+
+#[test]
+fn a_judged_pull_request_is_merged_one_time_with_its_head_and_method() -> Tested {
+    let case = case("merge-done")?;
+    for method in ["rebase", "merge", "squash"] {
+        let answer = ask_as(&case, standard(&case)?, method)?;
+        assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+        assert_eq!(
+            answer.out,
+            format!(
+                "hard-eng merge: merged pull request 7 of owner/name with {method} as {}; its tree {} is the tree that the checks judged\n",
+                commit_id('a'),
+                case.tree
+            )
+        );
+        let [put] = answer.puts()[..] else {
+            return Err(format!("not one PUT: {:?}", answer.calls).into());
+        };
+        assert_eq!(put.target, "/repos/owner/name/pulls/7/merge");
+        assert_eq!(put.authorization.as_deref(), Some("Bearer test-token"));
+        let (_, body) = put.request.split_once("\r\n\r\n").ok_or("no body")?;
+        assert_eq!(
+            serde_json::from_str::<Value>(body)?,
+            json!({"sha": case.head, "merge_method": method})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pull_request_that_the_decision_refuses_is_not_merged() -> Tested {
+    let case = case("merge-refused")?;
+    let world = World {
+        conclusion: "failure",
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    answer.stopped("Nothing was merged", 0);
+    for job in &case.jobs {
+        let line = format!("job-failed: job {job}: ");
+        assert!(answer.err.contains(&line), "{line:?} not in {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pull_request_with_no_expected_check_is_not_merged() -> Tested {
+    let case = nothing_expected("merge-no-check")?;
+    assert_eq!(case.jobs, Vec::<String>::new());
+    ask(&case, standard(&case)?)?.stopped("no-check: ", 0);
+    Ok(())
+}
+
+fn nothing_expected(name: &str) -> Result<Case, Box<dyn Error>> {
+    let mut case = case(name)?;
+    let root = &case.root;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "nothing"])?;
+    case.head = git(root, &["rev-parse", "HEAD"])?;
+    case.tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
+    case.jobs.clear();
+    Ok(case)
+}
+
+#[test]
+fn a_draft_is_not_merged_and_a_draft_state_that_is_not_given_stops_the_merge() -> Tested {
+    let case = case("merge-draft")?;
+    for (draft, words) in [(json!(true), "draft: "), (json!(null), "GET /repos/")] {
+        let world = World {
+            draft,
+            ..standard(&case)?
+        };
+        let answer = ask(&case, world)?;
+        answer.stopped(words, 0);
+        assert!(answer.err.contains("Nothing was merged"), "{}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_base_branch_that_moved_after_the_checks_is_not_merged_into() -> Tested {
+    let case = case("merge-moved")?;
+    let moved = World {
+        tip: tip(BRANCH, &commit_id('c')),
+        ..standard(&case)?
+    };
+    let answer = ask(&case, moved)?;
+    answer.stopped("base-moved: ", 0);
+    assert!(answer.err.contains(&commit_id('c')), "{}", answer.err);
+    let other = World {
+        tip: tip("release/next-2", &case.base),
+        ..standard(&case)?
+    };
+    ask(&case, other)?.stopped("GET /repos/", 0);
+    Ok(())
+}
+
+#[test]
+fn a_head_that_does_not_hold_the_base_commit_is_not_merged() -> Tested {
+    let mut case = case("merge-behind")?;
+    let root = &case.root;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "newer base"])?;
+    case.base = git(root, &["rev-parse", "HEAD"])?;
+    ask(&case, standard(&case)?)?.stopped("behind: ", 0);
+    Ok(())
+}
+
+#[test]
+fn a_merge_that_the_host_refuses_tells_its_status_its_words_and_a_step() -> Tested {
+    let case = case("merge-host-no")?;
+    for (status, step) in [
+        (403, "contents: write"),
+        (404, "--repo"),
+        (405, "--method"),
+        (409, "the head commit"),
+        (422, "the pull request's page"),
+        (418, "the pull request's page"),
+    ] {
+        let world = World {
+            put: (status, json!({"message": "No\nway \u{1b}[2J"})),
+            ..standard(&case)?
+        };
+        let answer = ask(&case, world)?;
+        answer.stopped("Nothing was merged", 1);
+        let told = format!("the host answered {status} with the message \"No\\nway \\u{{1b}}[2J\"");
+        assert!(answer.err.contains(&told), "{told} not in {}", answer.err);
+        assert!(answer.err.contains(step), "{step} not in {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_landed_tree_that_no_check_judged_is_told_as_a_merge_that_happened() -> Tested {
+    let case = case("merge-tree")?;
+    let other = commit_id('d');
+    let world = World {
+        commit: (200, json!({"sha": commit_id('a'), "tree": {"sha": other}})),
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    answer.stopped("The merge happened", 1);
+    for part in ["no check judged", &other, &case.tree] {
+        assert!(answer.err.contains(part), "{part} not in {}", answer.err);
+    }
+    for commit in [
+        (500, json!({})),
+        (
+            200,
+            json!({"sha": commit_id('b'), "tree": {"sha": case.tree}}),
+        ),
+    ] {
+        let world = World {
+            commit,
+            ..standard(&case)?
+        };
+        let answer = ask(&case, world)?;
+        answer.stopped("The merge happened", 1);
+        assert!(answer.err.contains("not known"), "{}", answer.err);
+    }
+    Ok(())
+}
+
+fn unclear(case: &Case) -> Result<Vec<World>, Box<dyn Error>> {
+    let mut worlds = vec![World {
+        cut: true,
+        ..standard(case)?
+    }];
+    for put in [
+        (502, json!({"message": "Bad gateway"})),
+        (408, json!({"message": "Slow"})),
+        (202, json!({})),
+        (200, json!({"merged": false, "sha": commit_id('e')})),
+        (200, json!({"merged": true, "sha": "short"})),
+        (200, json!([])),
+    ] {
+        worlds.push(World {
+            put,
+            ..standard(case)?
+        });
+    }
+    Ok(worlds)
+}
+
+#[test]
+fn an_unclear_answer_is_settled_by_the_pull_request_and_never_by_a_second_try() -> Tested {
+    let case = case("merge-unclear")?;
+    for world in unclear(&case)? {
+        let answer = ask(&case, world)?;
+        assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+        assert!(answer.out.contains(&commit_id('a')), "{}", answer.out);
+        assert_eq!(answer.puts().len(), 1, "{:?}", answer.calls);
+    }
+    for (after, words) in [
+        ((200, json!({})), "says that it is not merged"),
+        ((500, json!({})), "is not known"),
+        ((200, json!({"merged": null})), "is not known"),
+        (
+            (200, json!({"merged": true, "merge_commit_sha": null})),
+            "The merge happened",
+        ),
+    ] {
+        for world in unclear(&case)? {
+            let world = World {
+                after: after.clone(),
+                ..world
+            };
+            ask(&case, world)?.stopped(words, 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wrong_command_line_asks_the_host_nothing() -> Tested {
+    let case = case("merge-words")?;
+    let good = ["--repo", REPO, "--pr", "7"];
+    for (extra, words) in [
+        (&[][..], "--method"),
+        (&["--method"], "--method has no value"),
+        (&["--method", "fast"], "\"fast\""),
+        (
+            &["--method", "merge", "--method", "merge"],
+            "--method is given twice",
+        ),
+        (
+            &["--method", "merge", "--pull", "7"],
+            "--pull is not a flag of merge",
+        ),
+    ] {
+        let fake = start(standard(&case)?)?;
+        let out = program()?
+            .arg("merge")
+            .args(good)
+            .args(extra)
+            .current_dir(&case.root)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_API_URL", fake.address())
+            .env("GITHUB_TOKEN", "test-token")
+            .output()?;
+        assert_eq!(out.status.code(), Some(2));
+        let err = text(&out.stderr);
+        assert!(err.contains(words), "{words:?} not in {err}");
+        assert!(err.contains("usage: hard-eng"), "{err}");
+        assert_eq!(fake.targets().len(), 0);
+    }
+    Ok(())
+}
