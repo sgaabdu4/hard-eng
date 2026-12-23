@@ -24,6 +24,10 @@ const KINDS: [&str; 10] = [
     "done",
 ];
 const CUT: &str = "the report has no final done event, so the run did not finish";
+const STATES_RETRY: u32 = 2;
+const NO_RETRY_FIELD: &str =
+    "a testDone event of protocol 0.1.2 does not say if the test was retried";
+const SET_UP: &str = "(setUpAll)";
 pub const REPORT: &str = "dart-test.report.jsonl";
 pub const LCOV: &str = "dart-test.lcov.info";
 pub const LOG: &str = "dart-test.output.txt";
@@ -261,14 +265,17 @@ enum Event {
         result: Verdict,
         hidden: bool,
         skipped: bool,
-        #[serde(default)]
-        retried: bool,
+        retried: Option<bool>,
     },
     Done {
         success: Option<bool>,
     },
     Debug {},
-    Print {},
+    Print {
+        #[serde(rename = "testID")]
+        id: u64,
+        message: String,
+    },
 }
 
 struct End {
@@ -283,11 +290,12 @@ struct Entry {
     end: Option<End>,
     error: Option<String>,
     late: Option<Verdict>,
+    again: bool,
 }
 
 #[derive(Default)]
 struct Run {
-    started: bool,
+    protocol: Option<u32>,
     suites: BTreeMap<u64, String>,
     announced: Option<usize>,
     groups: BTreeMap<u64, Group>,
@@ -296,36 +304,46 @@ struct Run {
 }
 
 fn event(line: &str, lines: Lines) -> Result<Option<Event>, String> {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
+    let value = serde_json::from_str::<Value>(line).unwrap_or_default();
+    let Some(kind) = value
+        .get("type")
+        .and_then(Value::as_str)
+        .filter(|_| value.get("time").is_some_and(Value::is_u64))
+    else {
         return match lines {
-            Lines::Events | Lines::EventsAndText => Ok(None),
+            Lines::Events => Err("is not an event".into()),
+            Lines::EventsAndText => Ok(None),
         };
     };
-    let Some(kind) = value.get("type").and_then(Value::as_str) else {
-        return Ok(None);
-    };
-    if !value.get("time").is_some_and(Value::is_u64) {
-        return Ok(None);
-    }
     if !KINDS.contains(&kind) {
-        return Err(format!("unknown event type {kind}"));
+        return Err(format!("has an unknown event type {kind}"));
     }
     let kind = kind.to_owned();
     serde_json::from_value(value)
         .map(Some)
-        .map_err(|error| format!("a {kind} event cannot be read: {error}"))
+        .map_err(|error| format!("holds a {kind} event that cannot be read: {error}"))
 }
 
 impl Run {
     fn parse(report: &[u8], lines: Lines) -> Result<Run, String> {
         let text = std::str::from_utf8(report).map_err(|_| "the report is not UTF-8 text")?;
         let mut run = Run::default();
-        for line in text.lines() {
-            if let Some(event) = event(line, lines)? {
-                run.take(event)?;
+        for (number, line) in (1..).zip(text.lines()) {
+            match event(line, lines) {
+                Ok(Some(event)) => run.take(event)?,
+                Ok(None) => {}
+                Err(_) if run.protocol.is_none() => break,
+                Err(_)
+                    if run.done.is_none()
+                        && !text.ends_with('\n')
+                        && number == text.lines().count() =>
+                {
+                    break;
+                }
+                Err(why) => return Err(format!("line {number} of the report {why}: {line}")),
             }
         }
-        if !run.started {
+        if run.protocol.is_none() {
             return Err("the report holds no start event".into());
         }
         let open = run.tests.values().find(|entry| entry.end.is_none());
@@ -342,15 +360,16 @@ impl Run {
         if self.done.is_some() {
             return Err("the report holds an event after the done event".into());
         }
-        if self.started == matches!(event, Event::Start { .. }) {
+        if self.protocol.is_some() == matches!(event, Event::Start { .. }) {
             return Err("the report does not hold one start event, first".into());
         }
         match event {
             Event::Start { protocol } => {
-                if !protocol.starts_with("0.1.") {
-                    return Err(format!("protocol version {protocol} is not supported"));
-                }
-                self.started = true;
+                let patch = protocol
+                    .strip_prefix("0.1.")
+                    .and_then(|patch| patch.parse().ok());
+                let unknown = || format!("protocol version {protocol} is not supported");
+                self.protocol = Some(patch.ok_or_else(unknown)?);
             }
             Event::AllSuites { count } => self.announced = Some(count),
             Event::Suite { suite } => {
@@ -359,7 +378,10 @@ impl Run {
                 }
             }
             Event::Group { group } => {
-                self.groups.insert(group.id, group);
+                let id = group.id;
+                if self.groups.insert(id, group).is_some() {
+                    return Err(format!("group {id} is listed twice"));
+                }
             }
             Event::TestStart { test } => {
                 if !self.suites.contains_key(&test.suite_id) {
@@ -368,12 +390,23 @@ impl Run {
                         test.suite_id
                     ));
                 }
+                if let Some(group) = test
+                    .group_ids
+                    .iter()
+                    .find(|id| !self.groups.contains_key(id))
+                {
+                    return Err(format!(
+                        "{} names group {group}, which the report does not list",
+                        test.name
+                    ));
+                }
                 let id = test.id;
                 let entry = Entry {
                     test,
                     end: None,
                     error: None,
                     late: None,
+                    again: false,
                 };
                 if self.tests.insert(id, entry).is_some() {
                     return Err(format!("test {id} starts twice"));
@@ -397,10 +430,17 @@ impl Run {
                 skipped,
                 retried,
             } => {
+                let states_retry = self.protocol >= Some(STATES_RETRY);
                 let entry = self.entry(id)?;
+                let retried = if states_retry {
+                    retried.ok_or(NO_RETRY_FIELD)?
+                } else {
+                    entry.again
+                };
+                let set_up = !states_retry && retried && entry.test.name.ends_with(SET_UP);
                 let end = End {
                     result,
-                    hidden,
+                    hidden: hidden || set_up,
                     skipped,
                     retried,
                 };
@@ -409,7 +449,12 @@ impl Run {
                 }
             }
             Event::Done { success } => self.done = Some(success),
-            Event::Debug {} | Event::Print {} => {}
+            Event::Print { id, message } => {
+                let entry = self.entry(id)?;
+                entry.again |= entry.error.is_some()
+                    && message.strip_prefix("Retry: ") == Some(entry.test.name.as_str());
+            }
+            Event::Debug {} => {}
         }
         Ok(())
     }
@@ -503,7 +548,10 @@ fn judge(
             Verdict::Success => {
                 if error.is_some() && !end.retried {
                     disagreed.get_or_insert_with(|| {
-                        format!("{} has an error and a success result", case.name)
+                        format!(
+                            "{} has an error and a success result, and the report shows no retry",
+                            case.name
+                        )
                     });
                 }
                 if end.hidden {
@@ -559,7 +607,7 @@ fn judge(
     if !broken {
         for group in run.groups.values() {
             let got = ran.get(&group.id).copied().unwrap_or_default();
-            if got < group.test_count {
+            if got != group.test_count {
                 let suite = suites
                     .get(&group.suite_id)
                     .map_or("a suite", String::as_str);
