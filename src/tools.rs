@@ -1,3 +1,4 @@
+use rustls::RootCertStore;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde::Deserialize;
@@ -345,9 +346,15 @@ fn certificates_in(path: &Path) -> Result<Vec<Certificate<'static>>, ToolsError>
         reason,
     };
     let bytes = fs::read(path).map_err(|error| refused(error.to_string()))?;
+    let mut checked = RootCertStore::empty();
     let mut found = Vec::new();
-    for block in CertificateDer::pem_slice_iter(&bytes) {
+    for (number, block) in (1..).zip(CertificateDer::pem_slice_iter(&bytes)) {
         let der = block.map_err(|error| refused(format!("it is not valid PEM: {error}")))?;
+        checked.add(der.clone()).map_err(|error| {
+            refused(format!(
+                "certificate {number} in it cannot be read: {error}"
+            ))
+        })?;
         found.push(Certificate::from_der(&der).to_owned());
     }
     if found.is_empty() {
