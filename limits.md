@@ -325,5 +325,5 @@
 - A dependency from git, a tarball, a web address or a folder outside the project is named as not proved. A `file:` or `link:` folder inside the project is read as own code.
 - The package checks read `bun.lock`. They do not compare it with each `package.json`.
 - The release age check asks the registry that the Bun settings of the project and of the user name. A project that names a registry of its own also chooses the publish times. The start keeps only `PATH`, `HOME`, `TMPDIR` and the proxy and certificate variables, so a registry token that `.npmrc` reads from the environment is missing and the package is not proved.
-- Only the root `bunfig.toml` sets the age. A duration written as text, such as `"3d"`, is refused, although Bun reads it. A package in `minimumReleaseAgeExcludes` is not asked for, so its integrity is not compared either.
+- Only the root `bunfig.toml` can ask for more than three days. A duration written as text, such as `"3d"`, is refused, although Bun reads it.
 - An entry of the lock counts as new when its name, version or integrity is not in the base lock. The age is measured with the clock of the machine. The lookups run one after another.

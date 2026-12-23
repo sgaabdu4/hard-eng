@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::packages::{
-    Advisory, Checked, LIST_AGE_LIMIT, Package, ReleaseAge, Scanner, Young, advisories, base_lock,
-    lock, read_advisories, read_release, refresh, release_age, young,
+    Advisory, Checked, LIST_AGE_LIMIT, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner, Young,
+    advisories, base_lock, lock, read_advisories, read_release, refresh, release_age, young,
 };
 use hard_eng::work::tool_command;
 use scratch::scratch;
@@ -566,7 +566,7 @@ fn a_version_younger_than_the_setting_is_named_and_an_older_one_passes()
     assert_eq!(
         young.to_string(),
         format!(
-            "left-pad@1.3.0: published {PUBLISHED}, 259199 seconds ago; the project asks for 259200"
+            "left-pad@1.3.0: published {PUBLISHED}, 259199 seconds ago; the check asks for 259200"
         )
     );
     let offset = info("left-pad", "1.3.0", "2018-04-09T03:10:45+02:00");
@@ -655,6 +655,8 @@ fn aged(name: &str) -> Result<Project, Box<dyn Error>> {
         &info("@s/new", "1.0.0", PUBLISHED),
     )?;
     project.write(".fake/moved@2.0.0.json", &info("moved", "2.0.0", PUBLISHED))?;
+    let trusted = info("trusted", "1.0.0", PUBLISHED);
+    project.write(".fake/trusted@1.0.0.json", &trusted)?;
     Ok(project)
 }
 
@@ -679,12 +681,15 @@ fn only_added_and_updated_packages_are_held_to_the_age() -> Result<(), Box<dyn E
             "--json",
             "info",
             "moved@2.0.0",
+            "--json",
+            "info",
+            "trusted@1.0.0",
             "--json"
         ]
     );
     let young = project.young(Some(&base()), after(DAY));
     let names: Vec<&str> = young.found.iter().map(|one| one.package.as_str()).collect();
-    assert_eq!(names, ["@s/new", "moved"]);
+    assert_eq!(names, ["@s/new", "moved", "trusted"]);
     assert!(young.unproved.is_empty(), "{young:?}");
     Ok(())
 }
@@ -713,19 +718,68 @@ fn a_change_with_no_new_package_needs_no_setting_and_no_registry() -> Result<(),
     Ok(())
 }
 
+fn held(checked: &Checked<Young>) -> Vec<(&str, u64)> {
+    checked
+        .found
+        .iter()
+        .map(|one| (one.package.as_str(), one.required))
+        .collect()
+}
+
 #[test]
-fn a_new_package_with_no_setting_is_no_pass() -> Result<(), Box<dyn Error>> {
+fn a_project_with_no_setting_is_held_to_three_days() -> Result<(), Box<dyn Error>> {
     let project = aged("packages-age-unset")?;
     fs::remove_file(project.root.join("bunfig.toml"))?;
-    says(
-        &project.young(Some(&base()), after(DAY)),
-        "minimumReleaseAge",
-    );
+    assert_eq!(RELEASE_AGE_FLOOR, 3 * DAY);
+    let three_days = [
+        ("@s/new", 3 * DAY),
+        ("moved", 3 * DAY),
+        ("trusted", 3 * DAY),
+    ];
+    for settings in [None, Some("[install]\nexact = true\n")] {
+        if let Some(settings) = settings {
+            project.write("bunfig.toml", settings)?;
+        }
+        let young = project.young(Some(&base()), after(3 * DAY - 1));
+        assert_eq!(held(&young), three_days, "{settings:?}");
+        let old = project.young(Some(&base()), after(3 * DAY));
+        assert!(old.passed(), "{old:?}");
+    }
     project.write("bunfig.toml", "[install]\nminimumReleaseAge = \"3d\"\n")?;
     says(
         &project.young(Some(&base()), after(DAY)),
         "number of seconds",
     );
+    Ok(())
+}
+
+#[test]
+fn a_setting_can_ask_for_more_than_three_days_and_never_for_less() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age-floor")?;
+    let settings = |seconds: u64| {
+        project.write(
+            "bunfig.toml",
+            &format!(
+                "[install]\nminimumReleaseAge = {seconds}\nminimumReleaseAgeExcludes = [\"trusted\"]\n"
+            ),
+        )
+    };
+    settings(60)?;
+    let young = project.young(Some(&base()), after(DAY));
+    assert_eq!(
+        held(&young),
+        [
+            ("@s/new", 3 * DAY),
+            ("moved", 3 * DAY),
+            ("trusted", 3 * DAY)
+        ]
+    );
+    settings(7 * DAY)?;
+    let young = project.young(Some(&base()), after(3 * DAY));
+    assert_eq!(held(&young), [("@s/new", 7 * DAY), ("moved", 7 * DAY)]);
+    assert!(young.unproved.is_empty(), "{young:?}");
+    let old = project.young(Some(&base()), after(7 * DAY));
+    assert!(old.passed(), "{old:?}");
     Ok(())
 }
 
@@ -740,6 +794,9 @@ fn a_new_source_outside_a_registry_has_no_publish_time() -> Result<(), Box<dyn E
     );
     let kept = project.young(Some(&lock_of(&[outside])), after(DAY));
     assert!(kept.passed(), "{kept:?}");
+    let excluded = "\"trusted\": [\"trusted@git+ssh://example.invalid/t#abc\", {}, \"x\"],";
+    project.write("bun.lock", &lock_of(&[excluded.to_owned()]))?;
+    says(&project.young(None, after(DAY)), "trusted@git+ssh");
     Ok(())
 }
 
@@ -748,7 +805,7 @@ fn a_base_lock_that_cannot_be_read_holds_every_package_to_the_age() -> Result<()
     let project = aged("packages-age-bad-base")?;
     project.write(".fake/kept@1.0.0.json", &info("kept", "1.0.0", PUBLISHED))?;
     let checked = project.young(Some("not a lock"), after(DAY));
-    assert_eq!(checked.found.len(), 3, "{checked:?}");
+    assert_eq!(checked.found.len(), 4, "{checked:?}");
     Ok(())
 }
 
