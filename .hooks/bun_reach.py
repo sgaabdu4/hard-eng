@@ -1,4 +1,4 @@
-"""How the check tools reach Bun: a link outside the mise data folder, and the `node` shim that runs on Bun."""
+"""How the check tools reach Bun: a link outside the mise data folder, and the `node` shim that runs on Bun. Also what Hard Eng needs before those tools run: the pinned mise install, its lock, the age mark of a tool folder, the PyYAML that uv's cache holds and the offline restart that uses it."""
 
 import os
 import shlex
@@ -223,6 +223,61 @@ def shared_lock(path: Path) -> IO[str]:
         handle.close()
 
 
+def report_start(restarted: str) -> None:
+    """Tell the waiting start, when one waits, that the restarted program runs."""
+    if restarted.startswith("fd="):
+        with suppress(OSError):
+            os.write(int(restarted[3:]), b"1")
+            os.close(int(restarted[3:]))
+
+
+def restart_if_it_starts(command: list[str], restarted: str) -> None:
+    """Run the restart as a child, and end as it ends once the program in it has started. Return when it ends before that, so the caller can restart another way."""
+    import signal
+
+    reading, writing = os.pipe()
+    try:
+        # The child gets each descriptor that this program got, as with `execvp`.
+        os.set_inheritable(writing, True)
+        os.environ[restarted] = f"fd={writing}"
+        child = subprocess.Popen(command, close_fds=False)
+    except BaseException:
+        os.close(reading)
+        raise
+    finally:
+        os.close(writing)
+
+    asked: list[int] = []
+
+    def forward(number: int, _frame: object) -> None:
+        asked.append(number)
+        # A terminal sends Ctrl-C and Ctrl-\\ to the child too.
+        if number not in typed or not os.isatty(0):
+            child.send_signal(number)
+
+    names = ("SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGUSR1")
+    signals = [getattr(signal, name) for name in names if hasattr(signal, name)]
+    typed = {signal.SIGINT, getattr(signal, "SIGQUIT", signal.SIGINT)}
+    before = {number: signal.signal(number, forward) for number in signals}
+    code = child.wait()
+    for number, handler in before.items():
+        signal.signal(number, handler or signal.SIG_DFL)
+    os.set_blocking(reading, False)
+    try:
+        started = os.read(reading, 1) == b"1"
+    except BlockingIOError:
+        started = False
+    os.close(reading)
+    if not (started or asked) and code >= 0:
+        return
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if code < 0:
+        signal.signal(-code, signal.SIG_DFL)
+        os.kill(os.getpid(), -code)
+    os._exit(code if code >= 0 else 128 - code)
+
+
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
     """mise runs an npm install without the paths of its own tools; a Bun that only mise installed gets a link in a folder outside its data."""
     bun = shutil.which("bun", path=environment.get("PATH"))
@@ -279,23 +334,103 @@ def install_launcher(
         raise
 
 
-def cached_yaml() -> str:
-    """The PyYAML release that uv's cache holds for this Python, stored since this uv was installed, so it needs no network; else empty."""
-    uv = shutil.which("uv")
-    if uv is None or os.environ.get("UV_NO_CACHE"):
-        return ""
-    cache = os.environ.get("UV_CACHE_DIR") or Path(
-        os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache", "uv"
+def listed(*parts: str | Path) -> list[Path]:
+    folder = Path(*parts)
+    try:
+        return [folder / name for name in os.listdir(folder)]
+    except OSError:
+        return []
+
+
+def uv_cache_setting() -> str:
+    """The cache folder that uv reads from its environment."""
+    return os.environ.get("UV_CACHE_DIR") or str(
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache", "uv")
     )
+
+
+def cached_yaml() -> str:
+    """The newest PyYAML release that uv's cache holds for this Python, with the index answer that an offline start needs; else empty. It runs on hook starts, so it compiles no pattern."""
+    if os.environ.get("UV_NO_CACHE"):
+        return ""
+    cache = uv_cache_setting()
     mirror = os.environ.get("UV_DEFAULT_INDEX") or os.environ.get("UV_INDEX_URL")
-    index = "index/*" if mirror else "pypi"
-    build = f"{sys.implementation.cache_tag}{sys.abiflags}"
-    built = Path(cache).glob(f"wheels-v*/{index}/pyyaml/*/yaml/_yaml.{build}-*.so")
-    stored = {path.parents[1]: path.parents[1].lstat().st_ctime for path in built}
+    # Windows has no `sys.abiflags` before Python 3.14.
+    build = f"_yaml.{sys.implementation.cache_tag}{getattr(sys, 'abiflags', '')}-"
+
+    def indexes(kind: str) -> list[Path]:
+        buckets = [path for path in listed(cache) if path.name.startswith(kind)]
+        return [
+            index
+            for bucket in buckets
+            for index in (listed(bucket, "index") if mirror else [bucket / "pypi"])
+        ]
+
+    stored = {
+        release: release.lstat().st_ctime
+        for index in indexes("wheels-v")
+        for release in listed(index, "pyyaml")
+        for module in listed(release, "yaml")
+        if module.name.startswith(build) and module.name.endswith(".so")
+    }
     newest = max(stored, key=stored.__getitem__, default=None)
-    if newest is None or stored[newest] < os.stat(uv).st_ctime:
+    # Offline, uv also needs the index's answer; a lockfile install caches a wheel without one.
+    answered = any((index / "pyyaml.rkyv").is_file() for index in indexes("simple-v"))
+    if newest is None or not answered:
         return ""
     return f"pyyaml=={newest.name.partition('-')[0]}"
+
+
+def offline_guess(requirement: str, options: tuple[str, ...]) -> str:
+    """One word for this offline start: the uv file, the cache, the release, and the settings that can change uv's answer. It is a hash, because a setting can hold a password."""
+    import hashlib
+
+    uv = shutil.which("uv") or "uv"
+    here = Path.cwd()
+    config = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    files = [
+        folder / name
+        for folder in (here, *here.parents)
+        for name in ("uv.toml", "pyproject.toml")
+    ]
+    files += [Path(config, "uv/uv.toml"), Path("/etc/uv/uv.toml")]
+    if named := os.environ.get("UV_CONFIG_FILE"):
+        files.append(Path(named))
+    parts = (
+        (uv, os.stat(uv).st_ctime_ns),
+        (uv_cache_setting(), requirement, sys.executable, options),
+        [(str(path), path.stat().st_mtime_ns) for path in files if path.is_file()],
+        sorted(
+            item
+            for item in os.environ.items()
+            # uv counts its own nested starts in this one.
+            if item[0].startswith("UV_") and item[0] != "UV_RUN_RECURSION_DEPTH"
+        ),
+    )
+    return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+
+def restart_from_cache(options: tuple[str, ...], restarted: str) -> None:
+    """Restart offline with the cached PyYAML, unless the same start failed before. Return when the index must be asked."""
+    requirement = cached_yaml()
+    if not requirement:
+        return
+    from project_files import shared_tool_folder
+    from tool_setup import yaml_python
+
+    record = shared_tool_folder() / "offline-restart-failed"
+    failed: list[str] = []
+    with suppress(OSError, ValueError):
+        failed = record.read_text().split()
+    if failed and offline_guess(requirement, options) in failed:
+        return
+    offline = ("--offline", *options)
+    command = yaml_python(*sys.argv, options=offline, requirement=requirement)
+    restart_if_it_starts(command, restarted)
+    with suppress(OSError):
+        record.parent.mkdir(parents=True, exist_ok=True)
+        with record.open("a") as out:
+            out.write(f"{offline_guess(requirement, options)}\n")
 
 
 def bun_node(storage: Path, environment: dict[str, str]) -> None:

@@ -18,9 +18,10 @@ from typing import IO
 from bun_reach import (
     bun_node,
     bun_tests_batch,
-    cached_yaml,
     install_launcher,
     link_bun_outside_mise,
+    report_start,
+    restart_from_cache,
     shared_lock,
     unmark_tools,
     without_store_bun,
@@ -171,18 +172,17 @@ def yaml_python(
 
 
 def ensure_python_runtime(*, options: tuple[str, ...] = ()) -> None:
-    if os.environ.pop(RESTARTED, None):
+    if restarted := os.environ.pop(RESTARTED, None):
+        report_start(restarted)
         # uv run set VIRTUAL_ENV to its throwaway; Poetry would sync and run gates there.
         os.environ.pop("VIRTUAL_ENV", None)
     if importlib.util.find_spec("yaml") is None:
-        os.environ[RESTARTED] = "1"
-        cached = "" if "--offline" in options else cached_yaml()
-        if cached:
-            options = ("--offline", *options)
-        requirement = cached or "pyyaml"
         try:
-            command = yaml_python(*sys.argv, options=options, requirement=requirement)
-            os.execvp("uv", command)
+            if "--offline" not in options:
+                # Returns when uv could not start the program; then ask the index.
+                restart_from_cache(options, RESTARTED)
+            os.environ[RESTARTED] = "1"
+            os.execvp("uv", yaml_python(*sys.argv, options=options))
         except FileNotFoundError as error:
             raise FileNotFoundError(
                 "uv is not on PATH; Hard Eng needs it. Install uv, then run again."
