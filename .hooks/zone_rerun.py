@@ -371,13 +371,20 @@ def narrowed_command(
 
 
 def shard_files(
-    root: Path, group: "Group", gate: "Gate", files: list[str]
+    root: Path, group: "Group", gate: "Gate", files: list[str], ran: list[str]
 ) -> list[str]:
-    """On a CI shard, only the changed files whose second run the split gave to this shard."""
+    """On a CI shard, only the changed files whose second run the split gave to this shard; when no job can run them again, the ones that this shard ran, so that one job says it."""
     from shards import SECOND_RUNS
 
     mine = SECOND_RUNS.get((str(root), group["path"], gate["name"]), [])
-    return [name for name in files if name in mine]
+    if given := [name for name in files if name in mine]:
+        return given
+    directory = root / group["path"]
+    words = {os.path.realpath(directory / word) for word in ran}
+    here = [name for name in files if os.path.realpath(directory / name) in words]
+    kind = gate.get("report", {}).get("type", "")
+    command = narrowed_command(kind, ran, here, directory, Path(os.devnull))
+    return here if here and command is None else []
 
 
 def failed_rerun(
@@ -420,7 +427,7 @@ def rerun_behind_utc(
     kind = gate.get("report", {}).get("type", "")
     files = changed_test_files(root, group, base, directory, kind)
     if gate.get("part"):
-        files = shard_files(root, group, gate, files)
+        files = shard_files(root, group, gate, files, ran)
         ran = [*ran, *(str(directory / name) for name in files)]
     if not files:
         return
