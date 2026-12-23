@@ -1,8 +1,9 @@
 """Run Hard Eng's agent-behaviour cases through a real agent, on demand.
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
-    [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map] [--compare REV --prune P] [--fallback-model M]
+    [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare]
+    [--judge [--judge-model M]] [--feature-map] [--compare REV --prune P]
+    [--fallback-model M]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent

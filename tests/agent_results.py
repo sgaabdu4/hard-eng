@@ -53,6 +53,7 @@ def run_key(
             "isolation": client[1],
             "judge": options.judge,
             "judge_client": other_client(options.client) if options.judge else None,
+            **({"judge_model": options.judge_model} if options.judge_model else {}),
         },
     }
 
