@@ -41,6 +41,7 @@ from project_files import (
 )
 from ruff_settings import SETTINGS_FILES as RUFF_FILES
 from ruff_settings import settings_switch_offs as ruff_switch_offs
+from rule_times import RuleTimes
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
@@ -817,6 +818,7 @@ def whole_kinds(
     added: dict[str, list[tuple[int, str]]] | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
+    times: RuleTimes | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
     from doc_checks import (
@@ -837,10 +839,13 @@ def whole_kinds(
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
+    lap = (times or RuleTimes()).lap
+    lap("Reading the files", [])
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
+    lap(SQL_INVARIANT_HEADER, sql_hits)
     scan_all = changed is None or whole_scan(changed)
     kinds = [
-        (
+        lap(
             SWITCH_OFF_HEADER,
             [
                 *switch_offs(root, texts, skipped),
@@ -848,10 +853,10 @@ def whole_kinds(
                 *copy_findings(root),
             ],
         ),
-        (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
-        (MARKER_HEADER, excuse_markers(root, texts, sources)),
-        (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
-        (
+        lap(FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
+        lap(MARKER_HEADER, excuse_markers(root, texts, sources)),
+        lap(CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
+        lap(
             COMMENT_HEADER,
             [
                 hit
@@ -860,20 +865,20 @@ def whole_kinds(
                 for hit in block_hits(name, root / name, texts[name])
             ],
         ),
-        (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (
+        lap(MARKDOWN_HEADER, unnamed_markdown(texts)),
+        lap(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
                 *long_reference_hits(root, texts, changed, added, removed, names),
             ],
         ),
-        (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
-        (SKILL_HEADER, skill_hits(root, names, texts)),
+        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
+        lap(SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
-        (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
-        (
+        lap(DEAD_CODE_HEADER, dead_code_hits(root, texts)),
+        lap(
             ENV_CONFIG_HEADER,
             env_config_findings(
                 root,
@@ -884,6 +889,7 @@ def whole_kinds(
         ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
+    lap("Workflow and E2E rules", [])
     kinds += ai_retry_kinds(texts, sources)
     from source_scan import reply_candidates
 
@@ -896,13 +902,15 @@ def whole_kinds(
         from changed_scans import scan_kinds
 
         kinds += scan_kinds(root, own, texts)
+    lap("Backend query and AI retry rules", [])
     from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
 
     journeys = [name for name in scanned if not name.startswith(UNOWNED)]
-    kinds.append((E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
+    kinds.append(lap(E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
+    lap("Test clock rules", [])
     has_plugins = any(name[:16] == ".agents/plugins/" for name in texts)
     if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
@@ -914,9 +922,11 @@ def whole_kinds(
 
         if drift_hits := mcp_drift_hits(texts):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
+    lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
         kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
+    lap(UI_HEADER, ui)
     return kinds
 
 
@@ -948,9 +958,11 @@ def whole_blocks(
     base: str | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
+    *,
+    times: RuleTimes | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed, added, removed, renames)
+    kinds = whole_kinds(root, changed, added, removed, renames, times)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

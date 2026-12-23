@@ -940,10 +940,13 @@ def validate_suppressions(
         refusals += one_piece_keys(added, UNOWNED)
         refusals += plan_home_paths(added, home_files)
     if full:
-        from whole_project import whole_blocks
+        from whole_project import RuleTimes, whole_blocks
 
-        renames = {new: old for old, new in gone.items() if new}
-        refusals += whole_blocks(root, changed, added, diff_point, removed, renames)
+        renames, times = {new: old for old, new in gone.items() if new}, RuleTimes()
+        refusals += whole_blocks(
+            root, changed, added, diff_point, removed, renames, times=times
+        )
+        print(times.line(), flush=True)
     if refusals and not full:
         raise RuleFindings(refusals, changed)
     if not full:
