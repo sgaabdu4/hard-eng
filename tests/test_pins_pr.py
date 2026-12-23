@@ -1,0 +1,281 @@
+"""The daily job moves each due pin of an official copy and opens one pull request, which a person starts and merges."""
+
+import io
+import json
+import os
+import urllib.request
+from pathlib import Path
+
+import dependency_bump
+import pytest
+import yaml
+from conftest import SOURCE, commit, git, init
+from gate_config import Gate, Group
+from pr_text import body_problem
+
+import official_skills
+
+OLD, TARGET, YOUNG = "a" * 40, "b" * 40, "c" * 40
+COPY = ".agents/skills/backend/references/official/vendor-x"
+GATE: Gate = {
+    "name": "source-freshness",
+    "role": "freshness",
+    "command": [
+        "git",
+        "ls-files",
+        "--stage",
+        "--",
+        ":(glob).agents/skills/*/references/official/**/SOURCE.json",
+    ],
+    "report": {"type": "freshness", "path": "coverage/sources.txt", "stdout": True},
+}
+OTHER: Gate = {**GATE, "name": "freshness", "command": ["false"]}
+REBUILD = f"""from pathlib import Path
+folder = Path("{COPY}")
+(folder / "guide.md").write_text((folder / "SOURCE.json").read_text())
+(folder / "added.md").write_text("new guide\\n")
+"""
+REFUSAL = "pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)"
+OWN = [{"url": "https://github.com/owner/name/pull/7", "isCrossRepository": False}]
+FORK = [{"url": "https://github.com/owner/name/pull/8", "isCrossRepository": True}]
+
+
+def copy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> Path:
+    """A repository with one official copy, and GitHub's saved answer for its pin: one commit past the cutoff and one that is too young."""
+    root = tmp_path / "project"
+    init(root)
+    (root / COPY).mkdir(parents=True)
+    record = {"repo": "example/x", "path": "skills/x", "commit": OLD}
+    (root / COPY / "SOURCE.json").write_text(json.dumps(record) + "\n")
+    (root / COPY / "guide.md").write_text("old guide\n")
+    (root / "official_skills.py").write_text(REBUILD)
+    (root / ".hooks").mkdir()
+    for name in ("source_pins.py", "project_files.py"):
+        (root / ".hooks" / name).write_text((SOURCE / ".hooks" / name).read_text())
+    commit(root, "pin the old commit")
+    answer = {
+        "status": status,
+        "commits": [
+            {"sha": sha, "commit": {"committer": {"date": date}}}
+            for sha, date in (
+                (TARGET, "2026-12-01T00:00:00Z"),
+                (YOUNG, "2099-01-01T00:00:00Z"),
+            )
+            if status == "ahead"
+        ],
+    }
+
+    def reply(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        assert request.full_url.endswith(f"/repos/example/x/compare/{OLD}...HEAD")
+        assert timeout
+        return io.BytesIO(json.dumps(answer).encode())
+
+    def groups(_root: Path) -> list[Group]:
+        return [{"path": ".", "checks": [OTHER, GATE]}]
+
+    monkeypatch.setenv("GH_TOKEN", "test-token")
+    monkeypatch.setattr("https_open.open_https", reply)
+    monkeypatch.setattr("gate_config.load_groups", groups)
+    return root
+
+
+def test_a_due_copy_moves_and_the_patch_holds_the_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = copy_project(tmp_path, monkeypatch, "ahead")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    assert official_skills.move_due(root, work) == 0
+
+    assert json.loads((root / COPY / "SOURCE.json").read_text())["commit"] == TARGET
+    assert (work / "steps.txt").read_text() == (
+        f".: python3 .hooks/source_pins.py pin {COPY}/SOURCE.json {TARGET}\n"
+        ".: python3 official_skills.py\n"
+    )
+    git(root, "reset", "-q", "--hard")
+    git(root, "apply", "--index", str(work / "pins.patch"))
+    assert git(root, "diff", "--cached", "--name-only").splitlines() == [
+        f"{COPY}/SOURCE.json",
+        f"{COPY}/added.md",
+        f"{COPY}/guide.md",
+    ]
+
+
+@pytest.mark.parametrize(("status", "code"), [("identical", 0), ("diverged", 1)])
+def test_nothing_due_and_a_manual_pin_give_no_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, code: int
+) -> None:
+    root = copy_project(tmp_path, monkeypatch, status)
+    work = tmp_path / "work"
+    work.mkdir()
+
+    assert official_skills.move_due(root, work) == code
+
+    assert not (work / "pins.patch").exists()
+    assert git(root, "status", "--porcelain") == ""
+
+
+def ready_to_publish(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pulls: list[dict[str, object]],
+    refusal: str = "",
+    changed: str = f"{COPY}/guide.md",
+) -> tuple[Path, Path, Path]:
+    """A checkout with a remote that holds an older pin branch, a patch of one file, and a `gh` that gives saved answers."""
+    remote = tmp_path / "remote.git"
+    root = tmp_path / "checkout"
+    init(root)
+    (root / changed).parent.mkdir(parents=True)
+    (root / changed).write_text("old\n")
+    commit(root, "old")
+    git(tmp_path, "init", "-q", "--bare", str(remote))
+    git(root, "remote", "add", "origin", str(remote))
+    git(root, "checkout", "-qb", "left")
+    (root / "left.txt").write_text("a branch of an earlier day\n")
+    commit(root, "earlier move")
+    git(root, "push", "-q", "origin", f"HEAD:{official_skills.PINS_BRANCH}")
+    git(root, "checkout", "-q", "-")
+    git(root, "checkout", "-q", "HEAD~0")
+    git(root, "reset", "-q", "--hard", "left~1")
+    work = tmp_path / "work"
+    work.mkdir()
+    (root / changed).write_text("new\n")
+    (work / "pins.patch").write_text(git(root, "diff", "--binary") + "\n")
+    git(root, "checkout", "-q", "--", ".")
+    (work / "steps.txt").write_text(".: python3 official_skills.py\n")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tmp_path / "pulls.json").write_text(json.dumps(pulls))
+    (tools / "gh").write_text(
+        f'#!/bin/sh\necho "$@" >> {tmp_path}/asked.txt\n'
+        f'if [ "$2" = list ]; then cat {tmp_path}/pulls.json; exit 0; fi\n'
+        + (
+            f"echo '{refusal}' >&2; exit 1\n"
+            if refusal
+            else "echo https://github.com/owner/name/pull/9\n"
+        )
+    )
+    (tools / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}:{os.environ['PATH']}")
+    return root, work, remote
+
+
+@pytest.mark.parametrize(
+    ("pulls", "refusal", "pushed", "code", "said"),
+    [
+        pytest.param(
+            OWN,
+            "",
+            False,
+            0,
+            "Nothing pushed: https://github.com/owner/name/pull/7 is open. "
+            "Later moves wait until a person merges or closes it.\n",
+            id="open",
+        ),
+        pytest.param(
+            [], "", True, 0, "https://github.com/owner/name/pull/9\n", id="none"
+        ),
+        pytest.param(
+            FORK, "", True, 0, "https://github.com/owner/name/pull/9\n", id="fork"
+        ),
+        pytest.param([], REFUSAL, True, 1, REFUSAL, id="refused"),
+    ],
+)
+def test_the_publish_step_gives_the_result_of_the_table(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    pulls: list[dict[str, object]],
+    refusal: str,
+    pushed: bool,
+    code: int,
+    said: str,
+) -> None:
+    root, work, remote = ready_to_publish(tmp_path, monkeypatch, pulls, refusal)
+    branch = official_skills.PINS_BRANCH
+    before = git(remote, "rev-parse", branch)
+
+    assert official_skills.publish(root, work, "owner/name") == code
+
+    assert said in capfd.readouterr().out
+    assert (git(remote, "rev-parse", branch) != before) is pushed
+    asked = (tmp_path / "asked.txt").read_text()
+    assert ("pr create" in asked) is pushed
+    assert "merge" not in asked
+    if pushed:
+        assert git(remote, "show", f"{branch}:{COPY}/guide.md") == "new"
+        assert git(remote, "rev-parse", f"{branch}~1") == git(
+            root, "rev-parse", "left~1"
+        )
+        assert git(remote, "log", "-1", "--format=%an %s", branch) == (
+            f"github-actions[bot] {official_skills.PINS_TITLE}"
+        )
+        assert (
+            f"pr create --repo owner/name --base develop --head {branch} "
+            f"--title {official_skills.PINS_TITLE} --body-file" in asked
+        )
+
+
+def test_a_refused_pull_request_prints_what_a_person_can_do(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    root, work, _ = ready_to_publish(tmp_path, monkeypatch, [], REFUSAL)
+    assert official_skills.publish(root, work, "owner/name") == 1
+    assert capfd.readouterr().out.endswith(
+        f"GitHub did not open the pull request: {REFUSAL}\n"
+        "The branch pins/official-copies is pushed. If GitHub does not permit Actions to create "
+        'pull requests, turn on "Allow GitHub Actions to create and approve pull requests" in '
+        "Settings > Actions > General, then run this workflow again.\n"
+        "Or open it by hand at "
+        "https://github.com/owner/name/compare/develop...pins/official-copies?expand=1 "
+        "with this text:\n\n"
+        + official_skills.pins_body(".: python3 official_skills.py\n")
+        + "\n"
+    )
+
+
+def test_a_patch_of_another_path_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    name = ".agents/skills/backend/SKILL.md"
+    root, work, remote = ready_to_publish(tmp_path, monkeypatch, [], changed=name)
+    before = git(remote, "rev-parse", official_skills.PINS_BRANCH)
+    assert official_skills.publish(root, work, "owner/name") == 1
+    assert capfd.readouterr().out == (
+        f"Refused: the patch changes a path that is not a pin or an official copy: {name}\n"
+    )
+    assert git(remote, "rev-parse", official_skills.PINS_BRANCH) == before
+    assert "pr create" not in (tmp_path / "asked.txt").read_text()
+
+
+def test_the_pull_request_text_passes_the_text_rules() -> None:
+    body = official_skills.pins_body(".: python3 official_skills.py\n")
+    assert body_problem(body) is None
+    assert (
+        "If GitHub holds the checks, select **Approve workflows to run** in the merge box."
+        in body
+    )
+    assert "If the check asks for a plan, add one to this branch." in body
+    assert ".: python3 official_skills.py" in body
+
+
+def test_the_two_jobs_have_only_the_permissions_they_need() -> None:
+    text = (SOURCE / ".github/workflows/tool-pins.yml").read_text()
+    workflow = yaml.safe_load(text)
+    move, publish = (
+        workflow["jobs"][name] for name in ("official-copies", "official-copies-pr")
+    )
+    assert workflow["permissions"] == {}
+    assert move["permissions"] == {"contents": "read"}
+    assert publish["permissions"] == {"contents": "write", "pull-requests": "write"}
+    assert move["if"] == "github.repository == 'sgaabdu4/hard-eng'"
+    assert publish["needs"] == "official-copies"
+    assert publish["if"] == "needs.official-copies.outputs.moved == 'true'"
+    for job in (move, publish):
+        checkout = job["steps"][0]["with"]
+        assert checkout == {"ref": "develop", "persist-credentials": False}
+    assert "secrets." not in text
+    assert "merge" not in text
+    assert dependency_bump.GATE_SECONDS <= move["timeout-minutes"] * 60
