@@ -8,6 +8,14 @@ The full check also judges the whole project, old lines included, for UI files i
 
 It also names each HTML entry of a client-rendered web app (a page that loads a module script or Flutter's bootstrap) whose body shows nothing before the code runs. A static shell in the body, a server outlet comment or a known prerender tool in the package passes.
 
+Only the library styles a part. The full check reads the stylesheets of each web app for two faults:
+
+- Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part. It ties a rule to a part in two ways: the class that a screen gives to an imported part, or a class of the part that a library stylesheet styles and no screen uses. Add a kind to the part, or use a kind that it has. A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. So does a custom property.
+- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules. A theme passes when it changes only token values under its switch. A switch named for `dark`, `light`, `contrast`, a direction or a language passes.
+- Not read: `@apply`, a `<style>` block, a CSS module, a tag selector such as `.hero button`, a part from a package import, and a rule for print or forced colours.
+
+A library part in Dart = a public class with a base that ends in `Widget`, also with `base`, `final` or `interface`, with type parameters or with an import prefix (`w.StatelessWidget`). In Kotlin = a public or internal top-level composable. An `expect` function is the part, and its `actual` functions are not second parts. In Swift = a top-level `struct` with `View` on its line. Not listed: a private or abstract part, a PDF widget, a base class of the project with another name, a member, and a function that returns a widget.
+
 An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
 The full check also asks for a person's yes to each new library part and library folder. It compares the branch with its start: the commit where the branch left its base. These findings cannot go into `hard-eng.debt.json`.
