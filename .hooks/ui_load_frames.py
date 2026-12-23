@@ -64,11 +64,13 @@ const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.p
 BUSY_JS
 return JSON.stringify({ blank, parts, ran, holds, busy });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
-BUSY_JS = """const animated = (root) => root.getAnimations({ subtree: true }).some((a) => a.playState === "running" || a.pending) || [root, ...root.querySelectorAll("*")].some((el) => el.shadowRoot && animated(el.shadowRoot));
+BUSY_JS = """const animated = (root) => root.getAnimations({ subtree: true }).some((a) => a.playState === "running" || a.pending);
+const onTop = (root) => root.querySelector(":modal,:popover-open,:fullscreen") !== null;
+const unjudged = (root) => animated(root) || onTop(root) || [root, ...root.querySelectorAll("*")].some((el) => el.shadowRoot && unjudged(el.shadowRoot));
 const busy = [], busyCounts = {}, regions = (window.__heBusy = {});
 for (const el of document.querySelectorAll('[aria-busy="true"]')) {
   const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
-  if (!animated(el)) busy.push(`${el.localName} ${count}`);
+  if (!unjudged(el)) busy.push(`${el.localName} ${count}`);
   regions[`${el.localName} ${count}`] = el;
 }"""
 PAINT_REGION = """(() => {
@@ -129,7 +131,7 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and the name of each busy region in which the browser lists no running animation, since a picture of one shows a single moment."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and the name of each busy region in which the browser lists no running animation, since a picture of one shows a single moment, and no open modal dialog, popover or full-screen part, since hiding the region may leave it on the screen."""
     return (
         FRAME_SCRIPT.replace("BUSY_JS", BUSY_JS)
         .replace("BLANK_JS", BLANK_JS)
