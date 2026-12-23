@@ -10,6 +10,8 @@ from e2e_accounts import hosted_spec_hits
 FULFILL = "(route) => route.fulfill({ status: 200 })"
 ROUTE = f'await page.route("**/api/password", {FULFILL});'
 CHANGE = 'await page.getByLabel("New password").fill("tmp");'
+REVOKE = 'await page.getByRole("button", { name: "Revoke all sessions" }).click();'
+ROLE = 'await page.getByRole("button", { name: "Change role" }).click();'
 PY_FULFILL = "lambda route: route.fulfill(status=200)"
 PY_ROUTE = f'page.route("**/api/password", {PY_FULFILL})'
 PY_CHANGE = 'page.get_by_label("New password").fill("tmp")'
@@ -71,11 +73,27 @@ ANSWERED = {
     ),
     "role": js(
         f'await page.route("**/api/users/7/role", {FULFILL});',
-        'await page.getByRole("button", { name: "Change role" }).click();',
+        ROLE,
     ),
     "session": js(
-        f'await page.route("**/api/sessions", {FULFILL});',
-        'await page.getByRole("button", { name: "Revoke all sessions" }).click();',
+        f'await page.route("**/api/auth/logout", {FULFILL});',
+        'await page.getByRole("button", { name: "Sign out everywhere" }).click();',
+    ),
+    "sessions after a change word": js(
+        f'await page.route("**/api/revoke-sessions", {FULFILL});', REVOKE
+    ),
+    "no semicolons": js(
+        'await page.goto("/account")',
+        f'await page.route("**/api/user", {FULFILL})',
+        ROUTE.removesuffix(";"),
+        CHANGE.removesuffix(";"),
+        'await expect(page).toHaveURL("/account")',
+    ),
+    "no semicolons and a handler with a block": js(
+        'await page.route("**/api/password", async (route) => {\n'
+        "    await route.fulfill({ status: 200 })\n"
+        "  })",
+        CHANGE.removesuffix(";"),
     ),
     "python lambda": py(PY_ROUTE, 'page.goto("/account")', PY_CHANGE),
     "python function": py(
@@ -136,6 +154,15 @@ REAL = {
     ),
     "a route in a block": js(f"if (ready) {{ {ROUTE} }}", CHANGE),
     "a route in a bare condition": js(f"if (ready) {ROUTE}", CHANGE),
+    "a route after a bare condition on its own line": js(
+        f"if (ready)\n    {ROUTE.removesuffix(';')}", CHANGE.removesuffix(";")
+    ),
+    "a route after an open expression": js(
+        f"ready &&\n    {ROUTE.removesuffix(';')}", CHANGE.removesuffix(";")
+    ),
+    "a test with a details argument": js(ROUTE, CHANGE).replace(
+        '"account", ', '"account", { tag: "@slow" }, '
+    ),
     "a route with no await": js(ROUTE.removeprefix("await "), CHANGE),
     "a route that ends": js(ROUTE, 'await page.unroute("**/api/password");', CHANGE),
     "a second real request": js(
@@ -167,9 +194,6 @@ REAL = {
         'await field.fill("x");',
     ),
     "an admin client": js(ROUTE, 'await auth.updatePassword("old", "tmp");'),
-    "a role beside a password route": js(
-        ROUTE, 'await page.getByRole("button", { name: "Change role" }).click();'
-    ),
     "a route in a hook": (
         'import { test } from "@playwright/test";\n'
         f"test.beforeEach(async ({{ page }}) => {{\n  {ROUTE}\n}});\n"
@@ -219,6 +243,21 @@ REAL = {
     ),
     "python admin client": py(PY_ROUTE, 'auth.update_password("staff", "tmp")'),
 }
+READS = {
+    "a faked session read": ("session", "auth/session", REVOKE),
+    "a faked session read before a sign-out": (
+        "session",
+        "auth/session",
+        REVOKE.replace("Revoke all sessions", "Sign out everywhere"),
+    ),
+    "a faked session list": ("session", "sessions", REVOKE),
+    "a faked role list": ("role", "roles", ROLE),
+    "a faked role read": ("role", "role", ROLE),
+    "a faked role list of a user": ("role", "users/7/roles", ROLE),
+    "a faked permission list": ("role", "permissions", ROLE),
+    "a faked membership list": ("role", "memberships", ROLE),
+    "a role beside a password route": ("role", "password", ROLE),
+}
 
 
 @pytest.mark.parametrize("case", ANSWERED)
@@ -229,9 +268,19 @@ def test_a_change_that_the_test_answers_itself_needs_no_restore(case: str) -> No
 @pytest.mark.parametrize("case", REAL)
 def test_a_change_that_can_reach_the_service_keeps_the_finding(case: str) -> None:
     found = hits(REAL[case])
-    kind = "role" if case == "a role beside a password route" else "password"
     assert found
-    assert all(hit.endswith(f" mutates {kind}") for hit in found)
+    assert all(hit.endswith(" mutates password") for hit in found)
+
+
+@pytest.mark.parametrize("case", READS)
+def test_a_faked_read_never_hides_a_change(case: str) -> None:
+    kind, address, change = READS[case]
+    route = f'await page.route("**/api/{address}", {FULFILL});'
+    python = f'page.route("**/api/{address}", {PY_FULFILL})'
+    named = change.removeprefix("await ").replace("getByRole", "get_by_role")
+    named = named.replace("{ name: ", "name=").replace(" }", "").removesuffix(";")
+    assert hits(js(route, change)) == [f"4 mutates {kind}"]
+    assert hits(py(python, named)) == [f"4 mutates {kind}"]
 
 
 def test_a_restore_beside_an_answered_change_still_passes() -> None:
