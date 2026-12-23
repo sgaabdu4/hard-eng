@@ -58,8 +58,9 @@ def spacing_steps(group: object) -> dict[str, list[float]]:
 
 
 def design_scale(root: Path) -> dict[str, list[float]]:
-    """The spacing and rounded lengths of the DESIGN.md front matter in px, for the page rules; a missing or empty group gives an empty list."""
+    """The spacing and rounded lengths of the DESIGN.md front matter in px, for the page rules, and the movement that the owner approved; a missing or empty group gives an empty list."""
     import yaml
+    from ui_motion import approved_motion
 
     try:
         front = FRONT_MATTER.match((root / DESIGN_NAME).read_text())
@@ -76,4 +77,5 @@ def design_scale(root: Path) -> dict[str, list[float]]:
         **spacing_steps(spacing),
         "block": [block] if block else [],
         "measure": [float(measure)] if isinstance(measure, int) and measure > 0 else [],
+        **approved_motion(values.get("approved-motion", {"animations": {}})),
     }
