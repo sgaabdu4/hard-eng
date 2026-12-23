@@ -9,7 +9,13 @@ ALSO = "inset|inline-size|block-size|flex|gap|row-gap|column|grid|font|line-heig
 FLOW = re.compile(f"{LAYOUT}|^({ALSO})|^border(?!.*(color|radius|image))")
 NAME = re.compile(r"(?!all$)-?[a-z_][\w-]*")
 TIME = re.compile(r"(\d*\.?\d+)(ms|s)( endless)?")
-MOTION_LIMITS = {"max_ms": 500, "cell_px": 32, "min_region_px": 64, "press_px": 4}
+MOTION_LIMITS = {
+    "max_ms": 500,
+    "cell_px": 32,
+    "min_region_px": 64,
+    "press_px": 4,
+    "bone_px": 32,
+}
 MOTION_RULES = {
     "motion-limits": "Design system",
     "motion-guard": "Design system",
@@ -71,6 +77,8 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)").matches, declared = 
 const approval = (kind, name) => (calm ? undefined : declared.get(`${kind} ${name}`));
 const judgeTime = (el, ms, yes) => { if (ms > (yes ? yes[0] + 0.001 : MO.max_ms)) report({ rule: "motion-limits", at: gist(el), why: "duration", ms, ...(yes && { limit_ms: yes[0] }) }); };
 const inBusy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
+const bone = (el, name) => !(el instanceof SVGElement) && !el.textContent.trim() && Boolean(el.closest("[data-slot=skeleton],[class*=skeleton i],[class*=shimmer i]") || (el.getBoundingClientRect().width >= MO.bone_px && (el.matches(".animate-pulse") || /skeleton|shimmer/i.test(name))));
+const SKELETON_FIX = { skeleton: true, fix: "a skeleton: put it inside the loading region that has role=status" };
 const nth = (list, i) => { const parts = list.split(","); return parts[i % parts.length].trim(); };
 const runsOf = (s) => (s.animationName === "none" ? [] : s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: seconds(nth(s.animationDuration, i)), count: nth(s.animationIterationCount, i), paused: nth(s.animationPlayState, i) === "paused" })).filter((run) => run.name !== "none" && run.ms > 0));
 const MOVES = /^(transform|translate|scale|rotate)$/;
@@ -105,7 +113,7 @@ for (const el of els) {
     if (inBusy(el)) continue;
     const yes = props.length && !props.some((p) => FLOW.test(p)) ? approval("animations", name) : undefined;
     if (yes) window.__heReduced = reduced;
-    if (count === "infinite" && !(yes && yes[1])) report({ rule: "motion-limits", at: gist(el), why: "endless", ...(yes && { limit_ms: yes[0] }) });
+    if (count === "infinite" && !(yes && yes[1])) report({ rule: "motion-limits", at: gist(el), why: "endless", ...(yes && { limit_ms: yes[0] }), ...(bone(el, name) && SKELETON_FIX) });
     else judgeTime(el, yes && !yes[1] ? ms * Math.max(1, count) : ms, yes);
   }
   if (s.transitionDuration === "0s") continue;
