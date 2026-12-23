@@ -186,3 +186,72 @@ def test_the_replay_refuses_a_fix_that_came_before_its_repair_row(
     )
     found = _ordered_red(repository, base, [_python_group()])
     assert found == ([passes] if fixed_first else [])
+
+
+def moved_row(path: str, name: str = "test_tax", box: str = "x") -> str:
+    row = REGRESSION.replace(f"{TEST}::test_tax", f"{path}::{name}")
+    return row.replace("[ ]", f"[{box}]")
+
+
+JS_OLD = 'test("adds", () => {\n  expect(1).toBe(1);\n});\n\ntest("other", () => {});\n'
+JS_NEW = 'import x from "x";\n\ndescribe("sums", () => {\n  test("adds", () => {\n    expect(1).toBe(1);\n  });\n});\n'
+PAIRS = {
+    "python": (OLD, NEW, "test_tax", TAX, f"import os\n\n\n{TAX}"),
+    "javascript": ("tests/a.test.ts", "tests/b.test.ts", "adds", JS_OLD, JS_NEW),
+}
+
+
+@pytest.mark.parametrize("order", ["alone", "then a fix", "after a fix"])
+@pytest.mark.parametrize("language", list(PAIRS))
+def test_a_moved_test_is_no_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str, order: str
+) -> None:
+    old, new, name, before, after = PAIRS[language]
+    base = steps(
+        repository,
+        {FIX: "TOTAL = 0\n", old: before, PLAN: fix_plan(moved_row(old, name))},
+    )[0]
+    move = {old: "\n", new: after, PLAN: fix_plan(moved_row(new, name))}
+    fix = {FIX: "TOTAL = 1\n"}
+    steps(
+        repository,
+        *{"alone": [move], "then a fix": [move, fix], "after a fix": [fix, move]}[
+            order
+        ],
+    )
+    assert verdicts(repository, base, monkeypatch) == ("", "", [])
+
+
+NOT_MOVED = {
+    "body changed": (OLD, NEW, TAX, TAX.replace("True", "1 == 1"), OLD),
+    "decorator changed": (OLD, NEW, TAX, f"@mark\n{TAX}", OLD),
+    "old path did not hold it": (OLD, NEW, "\n", TAX, OLD),
+    "old plan names another path": (OLD, NEW, TAX, TAX, ""),
+    "javascript body changed": (
+        "tests/a.test.ts",
+        "tests/b.test.ts",
+        JS_OLD,
+        JS_NEW.replace("toBe(1)", "toBe(2)"),
+        "tests/a.test.ts",
+    ),
+    "language not compared": (
+        "tests/ATests.swift",
+        "tests/BTests.swift",
+        "func adds() {}\n",
+        "func adds() {}\n",
+        "tests/ATests.swift",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(NOT_MOVED))
+def test_a_test_that_did_not_only_move_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    old, new, before, after, named = NOT_MOVED[case]
+    name = "test_tax" if old.endswith(".py") else "adds"
+    row = moved_row(named, name) if named else moved_row(OLD, "test_other")
+    base = steps(repository, {FIX: "TOTAL = 0\n", old: before, PLAN: fix_plan(row)})[0]
+    move = {old: "\n", new: after, PLAN: fix_plan(moved_row(new, name))}
+    fixed = steps(repository, move, {FIX: "TOTAL = 1\n"})[1]
+    assert verdicts(repository, base, monkeypatch) == ("", "", [(name, fixed)])
