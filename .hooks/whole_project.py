@@ -51,10 +51,10 @@ from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
-from source_scan import JAVASCRIPT, keeping_scans, lacks, may_hold_block
+from source_scan import keeping_scans, lacks, may_hold_block
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
-BLOCK_SIGN = re.compile(r"/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\n|/[/*][^\n]*\n[ \t\r]*/[/*]")
+OPEN_COMMENT = re.compile(r"/\*(?!.*\*/)")
 LINE_IGNORES = {".gitleaksignore", ".semgrepignore"}
 TEXT_SUFFIXES = {
     *HASH,
@@ -875,11 +875,7 @@ def whole_kinds(
             [
                 hit
                 for name in sources
-                if (
-                    name_path(name).suffix not in JAVASCRIPT
-                    or BLOCK_SIGN.search(texts[name])
-                )
-                and may_hold_block(name, texts[name])
+                if may_hold_block(name, texts[name], OPEN_COMMENT)
                 for hit in block_hits(name, root / name, texts[name])
             ],
         ),

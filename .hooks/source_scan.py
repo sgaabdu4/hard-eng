@@ -281,15 +281,17 @@ def comment_spans(text: str, suffix: str) -> Iterator[tuple[int, int, bool]]:
     )
 
 
-def may_hold_block(name: str, text: str) -> bool:
+def may_hold_block(name: str, text: str, open_comment: re.Pattern[str]) -> bool:
     """Whether two comment lines may follow each other; most files hold no such sign and need no scan."""
-    slash = PurePosixPath(name).suffix in SLASH
-    if slash and "/*" in text:
+    suffix = PurePosixPath(name).suffix
+    slash = suffix in SLASH
+    starred = slash and "/*" in text
+    if starred and (suffix not in JAVASCRIPT or open_comment.search(text)):
         return True
     token = "//" if slash else "#"
     previous_marked = False
-    for line in text.splitlines():
-        marked = token in line
+    for line in text.split("\n") if starred else text.splitlines():
+        marked = token in line or (starred and "/*" in line)
         if previous_marked and marked:
             return True
         previous_marked = marked
