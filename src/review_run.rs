@@ -157,20 +157,15 @@ impl Change {
         Ok(())
     }
 
-    /// `git diff` compares with the working tree, so it sees staged and unstaged changes.
     fn refuse_dirty(&self) -> Result<(), Refusal> {
         const NAMED: usize = 10;
         git::refuse_hidden(&self.top)?;
-        let changes = git::changes(&self.top, "HEAD")?;
-        if changes.is_empty() {
+        let mut names = git::uncommitted(&self.top)?;
+        if names.is_empty() {
             return Ok(());
         }
-        let mut names: Vec<String> = changes
-            .iter()
-            .take(NAMED)
-            .map(|change| data(&change.path))
-            .collect();
-        if let Some(more @ 1..) = changes.len().checked_sub(NAMED) {
+        if let Some(more @ 1..) = names.len().checked_sub(NAMED) {
+            names.truncate(NAMED);
             names.push(format!("and {more} more"));
         }
         refuse(

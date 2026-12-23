@@ -231,7 +231,7 @@ The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: 
 
 `hard-eng review --base <commit> [--root <dir>]` runs the review loop of a branch. The program starts no model and makes no network call: the session that wrote the change hands the printed brief to a separate reviewer session and brings back its reply.
 
-1. `hard-eng review --base <commit>` prints the brief for HEAD: the task, the JSON form of the reply, the open and the declined points of the last round, the commits since the last read head, the changed files, the whole diff from the merge base to HEAD, and the exact next command. It refuses a working tree with changes that are in no commit. When a round has read HEAD with the same diff, it prints the result of that round and no brief.
+1. `hard-eng review --base <commit>` prints the brief for HEAD: the task, the JSON form of the reply, the open and the declined points of the last round, the commits since the last read head, the changed files, the whole diff from the merge base to HEAD, and the exact next command. It refuses a working tree that `git status`, with the settings of the person, does not call clean. When a round has read HEAD with the same diff, it prints the result of that round and no brief.
 2. `hard-eng review --base <commit> --reply <file>` records the reply as one round. The brief gives the reviewer one text for its exact diff, `"diff":"<start>..<head>"`, and the reply repeats it. A reply with no such text, or for another merge base or another HEAD than the present ones, is refused and stores nothing.
 3. `hard-eng review --base <commit> --decline <point> --reason <text>` closes a point of the last round that is wrong. The reason shows in each later result and brief.
 
