@@ -104,6 +104,7 @@ fn dart_writes_the_report_and_the_coverage_to_the_records_folder() -> Fine {
             "test".into(),
             "--reporter=expanded".into(),
             format!("--file-reporter=json:{}", path(&report)?),
+            "--branch-coverage".into(),
             format!("--coverage-path={}", path(&lcov)?),
             "--concurrency=3".into(),
         ]
@@ -120,6 +121,29 @@ fn dart_writes_the_report_and_the_coverage_to_the_records_folder() -> Fine {
         fs::read_to_string(out.join("dart-test.output.txt"))?,
         "All tests passed!\nsaid on stderr\n"
     );
+    Ok(())
+}
+
+#[test]
+fn the_package_cache_folder_of_the_machine_reaches_the_test_run() -> Fine {
+    const CACHE: &str = "/caches/pub";
+    if std::env::var_os("PUB_CACHE").as_deref() != Some(OsStr::new(CACHE)) {
+        let name = "the_package_cache_folder_of_the_machine_reaches_the_test_run";
+        let run = Command::new(std::env::current_exe()?)
+            .args(["--exact", name])
+            .env("PUB_CACHE", CACHE)
+            .output()?;
+        let text = String::from_utf8(run.stdout)?;
+        assert!(text.contains("1 passed; 0 failed"), "{text}");
+        return Ok(());
+    }
+    let (app, out) = package("dart-run-cache")?;
+    let mut cache = None;
+    run(Runner::Dart(Path::new("dart")), &app, &out, |seen| {
+        cache = seen.env.get("PUB_CACHE").cloned();
+        Ok(done(0, ""))
+    })?;
+    assert_eq!(cache.as_deref(), Some(CACHE));
     Ok(())
 }
 
@@ -153,6 +177,7 @@ fn flutter_prints_the_report_and_is_started_without_a_package_fetch() -> Fine {
             "--no-pub".into(),
             "--machine".into(),
             "--coverage".into(),
+            "--branch-coverage".into(),
             format!("--coverage-path={}", lcov.to_str().ok_or("path")?),
             "--concurrency=3".into(),
         ]
