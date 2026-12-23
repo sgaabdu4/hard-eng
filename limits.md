@@ -262,3 +262,14 @@
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
+## Dart tests, coverage and format
+
+- No Flutter run has been made. The report reader, the start flags, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
+- Dart lists only some lines as executable. In a function that ran, a changed line that the report does not list is not judged, such as a `return` of a constant in a branch that no test takes. Branch coverage is not read.
+- `dart test` reports only files under `lib/` of the package that it runs in. A changed file with code in `bin/`, `tool/` or another folder is always a finding, and a line that only the test of another package reaches counts as not reached.
+- An unlisted file with anything else than the listed forms stays a finding until a test loads it. This includes generated files that hold `coverage:ignore-file`.
+- A tag that `dart_test.yaml` excludes hides single tests, and no check sees it while the file still has a test case. A test that passes on a retry is passed. A test file for a browser only makes the run invalid.
+- `integration_test/` is not run.
+- `dart test` has no flag that stops it from resolving packages itself when `pubspec.yaml` changed. `flutter test` is started with `--no-pub`.
+- Flutter prints its report on standard output. A test that writes there with no line end can damage an event, and the run is then invalid.
+- `dart format` applies the formatter settings of the project and obeys `// dart format off`. No part refuses that comment.
