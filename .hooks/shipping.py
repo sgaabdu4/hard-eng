@@ -798,7 +798,14 @@ def remote_ref(name: str) -> str:
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
     specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
-    git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    fetch = ("fetch", "--no-tags", remote_url, *specs)
+    try:
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
+    except ShippingError as error:
+        if error.__cause__ is not None:
+            raise
+        # A fetch in a linked worktree can move the shared ref in between.
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
     return remote_ref(base)
 
 
