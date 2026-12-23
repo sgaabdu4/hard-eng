@@ -32,7 +32,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `official_skills.py` (294 lines; the rebuild of the official copies, never installed), `.github/workflows/tool-pins.yml` (the daily job), `.hooks/dependency_bump.py` (the repairs of a freshness failure), `.hooks/action_pins.py` (47 lines; the form of an action pin), `.hooks/tool_pins.py` (296 lines; the age rule, the holds and the release reader), `.hooks/freshness.py` (738 lines; the freshness check)
-Same cause: no earlier fix of either cause. Searched `.github/` and `.hooks/` for `--bump`, `dependency_bump.py bump` and `sync-official`: no workflow runs one.
+Same cause: N/A — this change adds a job and a notice and repairs no broken behavior. Searched `.github/` and `.hooks/` for `--bump`, `dependency_bump.py bump` and `sync-official`: no workflow runs one.
 Single source: the due target of a pin stays in `source_stale` of `.hooks/source_pins.py`, and its commands stay in `source_failure`; the job runs them through `due_repairs` and `apply_repairs`. The comparison of a pin with its newest release is one function in `.hooks/tool_pins.py` for the daily check and the notice. The files that Hard Eng installs stay in `INSTALLED_FILES` of `.hooks/update.py`.
 
 ## Decisions + authorization
