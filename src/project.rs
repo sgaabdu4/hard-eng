@@ -2,6 +2,7 @@ use crate::graph::Pick;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const FILE: &str = "hard-eng.json";
@@ -10,6 +11,8 @@ const FILE: &str = "hard-eng.json";
 #[serde(deny_unknown_fields)]
 pub struct Project {
     pub schema_version: u32,
+    #[serde(default)]
+    pub base_branch: Option<String>,
     pub deploy_units: Vec<DeployUnit>,
 }
 
@@ -31,16 +34,49 @@ impl fmt::Display for ProjectError {
 
 impl std::error::Error for ProjectError {}
 
+fn text(root: &Path) -> Result<String, ProjectError> {
+    let bytes = crate::git::read_project_file(root, FILE).ok_or_else(|| {
+        ProjectError(format!(
+            "{FILE} is missing, is not a regular file, or cannot be read"
+        ))
+    })?;
+    String::from_utf8(bytes).map_err(|_| ProjectError(format!("{FILE} is not valid UTF-8")))
+}
+
+/// The rules of `git check-ref-format` for a branch.
+fn is_branch(name: &str) -> bool {
+    let part = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");
+    !name.starts_with("-")
+        && !name.starts_with("refs/")
+        && !name.starts_with("origin/")
+        && !matches!(name, "HEAD" | "@")
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains(|c: char| c.is_control() || " ~^:?*[\\".contains(c))
+        && name.split('/').all(part)
+}
+
 impl Project {
     pub fn read(root: &Path) -> Result<Project, ProjectError> {
-        let bytes = crate::git::read_project_file(root, FILE).ok_or_else(|| {
-            ProjectError(format!(
-                "{FILE} is missing, is not a regular file, or cannot be read"
-            ))
-        })?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_| ProjectError(format!("{FILE} is not valid UTF-8")))?;
-        Project::from_json(&text)
+        Project::from_json(&text(root)?)
+    }
+
+    /// The `base_branch` field. The file is optional, and here its deploy map is too.
+    pub fn base_branch(root: &Path) -> Result<Option<String>, ProjectError> {
+        if std::fs::symlink_metadata(root.join(FILE))
+            .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+        {
+            return Ok(None);
+        }
+        let mut value: serde_json::Value =
+            serde_json::from_str(&text(root)?).map_err(|error| ProjectError(error.to_string()))?;
+        if let Some(fields) = value.as_object_mut() {
+            fields
+                .entry("deploy_units")
+                .or_insert_with(|| serde_json::json!([]));
+        }
+        Ok(Project::from_json(&value.to_string())?.base_branch)
     }
 
     pub fn from_json(text: &str) -> Result<Project, ProjectError> {
@@ -50,6 +86,13 @@ impl Project {
             return Err(ProjectError(format!(
                 "schema_version {} is not supported",
                 project.schema_version
+            )));
+        }
+        if let Some(branch) = &project.base_branch
+            && !is_branch(branch)
+        {
+            return Err(ProjectError(format!(
+                "base_branch {branch:?} is not the short name of a branch, such as main"
             )));
         }
         let mut names = BTreeSet::new();
