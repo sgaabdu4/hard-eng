@@ -28,7 +28,8 @@ class Line(NamedTuple):
 
 def logical_lines(text: str) -> list[str]:
     """The lines that pip reads: joined at a backslash, with no comment and no empty line."""
-    found, part = [], ""
+    found: list[str] = []
+    part = ""
     for line in text.splitlines():
         comment = COMMENT.match(line)
         if line.endswith("\\") and not comment:
