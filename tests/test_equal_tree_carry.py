@@ -8,6 +8,7 @@ from pathlib import Path
 import challenge
 import challenge_carry
 import challenge_host
+import challenge_tree
 import look
 import look_branch
 import look_passes
@@ -17,6 +18,7 @@ import pytest
 from challenge_bundle import DELTA_ROUND, review_closing
 from conftest import commit, git
 from project_files import keeping
+from test_challenge import record_of
 from test_challenge_carry import (
     CI_HOOK_NAMES,
     CONNECTED_SHAPES,
@@ -486,7 +488,7 @@ def test_a_same_change_rebase_with_nothing_to_read_gives_the_clean_result_with_n
         f"Carried from the clean review at {old}: the branch change is unchanged "
         "and the delta round has nothing to read."
     ) in shown
-    record = challenge_host.finished(branch, head)
+    record = record_of(branch)
     assert (record["carried_from"], record["carried_reason"]) == (
         old,
         "same-change-rebase",
@@ -516,7 +518,7 @@ def test_a_same_change_rebase_followed_by_a_docs_revert_still_gets_a_round(
     reverted = commit(branch, "revert the docs edit")
     assert not carries(branch, monkeypatch, capsys)
     assert challenge_host.requests(branch) != []
-    record = challenge_host.finished(branch, reverted)
+    record = challenge_tree.review_at(branch, challenge.store(branch, reverted), None)
     assert record.get("carried_reason") != "same-change-rebase"
 
 
@@ -526,9 +528,9 @@ def test_a_plan_commit_after_a_same_change_carry_still_carries(
     rebased_same_change(branch, [])
     assert carries(branch, monkeypatch, capsys)
     write_parts(branch, {"features/release/PLAN.md": "# Release\n\nRecorded CI.\n"})
-    planned = commit(branch, "record ci")
+    commit(branch, "record ci")
     assert carries(branch, monkeypatch, capsys)
-    assert challenge_host.finished(branch, planned)["carried_reason"] == "plan-only"
+    assert record_of(branch)["carried_reason"] == "plan-only"
 
 
 Shape = Callable[[Path, Path, pytest.MonkeyPatch], object]
@@ -645,9 +647,9 @@ def test_a_plan_only_commit_after_an_equal_tree_carry_onto_a_reset_branch_carrie
     _, shown = asked(branch, monkeypatch, capsys)
     assert f"Carried across an equal tree from {old}" in shown
     write_parts(branch, {"features/task/PLAN.md": "# Task\n\nComplete.\n"})
-    planned = commit(branch, "plan complete")
+    commit(branch, "plan complete")
     assert carries(branch, monkeypatch, capsys)
-    record = challenge_host.finished(branch, planned)
+    record = record_of(branch)
     assert (record["carried_from"], record["carried_reason"]) == (rebuilt, "plan-only")
     assert challenge_host.requests(branch) == []
 
@@ -719,9 +721,9 @@ def test_a_plan_carry_then_a_rebase_onto_a_hook_change_carries_as_a_same_change_
     for number in range(plans):
         plan = SAME_BRANCH["features/release/PLAN.md"] + f"\nStep {number}.\n"
         write_parts(branch, {"features/release/PLAN.md": plan})
-        planned = commit(branch, f"plan {number}")
+        commit(branch, f"plan {number}")
         assert carries(branch, monkeypatch, capsys)
-        assert challenge_host.finished(branch, planned)["carried_reason"] == "plan-only"
+        assert record_of(branch)["carried_reason"] == "plan-only"
     on_main(branch, SAME_BASE, "sign-in")
     git(branch, "rebase", "-q", "main")
     assert carries(branch, monkeypatch, capsys)

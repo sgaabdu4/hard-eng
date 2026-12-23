@@ -100,6 +100,30 @@ def review_cover(root: Path, revision: str, point: str | None) -> str | None:
     return key
 
 
+def stored_review(path: Path) -> dict[str, str]:
+    """The record of a revision as it is on disk; empty when there is none."""
+    path = path.with_suffix(".json")
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def review_at(
+    root: Path, path: Path, cover: str | None, *, local: bool = False
+) -> dict[str, str]:
+    """The completed review that answers for the revision of the record `path`, for each reader: its own of the whole branch, else one that carries to it. A record that is not done never ends the lookup; findings on a part of the branch do, so no carry is written over them. A `--local` run also looks past a same-model result of a big change that a run of the local agent programs made or showed."""
+    record = stored_review(path)
+    if record and not record["outcome"].startswith("not done"):
+        whole = cover is None or record.get("covers") == cover
+        if whole and not (local and record.get("seen") and record.get("once")):
+            return record
+        if not whole and record["outcome"] == "findings":
+            return {}
+    if not path.parent.is_dir():
+        return {}
+    from challenge_carry import carried
+
+    return carried(root, path.name, covers=cover)
+
+
 def review_tree(cover: str | None) -> str:
     if cover and cover.startswith(JOIN_COVER):
         parts = cover.removeprefix(JOIN_CONFLICT).removeprefix(JOIN_COVER)
