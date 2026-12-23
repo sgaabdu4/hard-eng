@@ -255,3 +255,35 @@ def test_a_test_that_did_not_only_move_is_a_new_test(
     move = {old: "\n", new: after, PLAN: fix_plan(moved_row(new, name))}
     fixed = steps(repository, move, {FIX: "TOTAL = 1\n"})[1]
     assert verdicts(repository, base, monkeypatch) == ("", "", [(name, fixed)])
+
+
+HEX = {
+    "3a9b1c2": False,
+    "3A9B1C2": False,
+    "a" * 40: False,
+    "3a9b1c": True,
+    "a" * 41: True,
+    "3a9b1c2.py": True,
+    "src/3a9b1c2": True,
+    "3a9b1cg": True,
+}
+
+
+@pytest.mark.parametrize("held", ["no", "on disk", "deleted by the branch"])
+def test_a_commit_id_on_a_regression_row_is_no_file(
+    repository: Path, held: str
+) -> None:
+    words = " ".join(f"`{word}`" for word in HEX)
+    base = steps(
+        repository, {FIX: "TOTAL = 0\n", **{w: "x\n" for w in HEX if held != "no"}}
+    )[0]
+    steps(repository, {PLAN: fix_plan(f"{REGRESSION} {words}")}, {TEST: TAX})
+    if held == "deleted by the branch":
+        git(repository, "rm", "-q", "--", *HEX)
+        commit(repository, "remove the files")
+    steps(repository, {FIX: "TOTAL = 1\n"})
+    with keeping("references"):
+        full_order_problem(repository, base)
+        found = regression_red.regression_candidates(repository, base)
+    kept = {word for word, is_file in HEX.items() if is_file or held != "no"}
+    assert [c.files for c in found] == [frozenset({FIX} | kept)]
