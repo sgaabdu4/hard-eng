@@ -1,15 +1,30 @@
 #!/bin/sh
 # Stands in for a pinned tool: it answers from .fake where it starts, else from the folder of the link that started it.
 fake=.fake
-[ -d "$fake" ] || fake=$(dirname "$0")
-printf '%s\n' "$@" >> "$fake/args"
 name=report
+if [ ! -d "$fake" ]; then
+    fake=$(dirname "$0")
+    name=elsewhere
+fi
+printf '%s\n' "$@" >> "$fake/args"
+printf '%s %s\n' "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-none}" "${HTTPS_PROXY-none}" >> "$fake/env"
 output=
 case "$1" in info) name=$(printf '%s' "$2" | tr / _) ;; esac
 for arg in "$@"; do
     case "$arg" in
-    --output=*) output=${arg#--output=} ;;
+    --output=*)
+        output=${arg#--output=}
+        name=report
+        ;;
     ./n | ./p) cp -R "$arg" "$fake/" ;;
+    --download-offline-databases)
+        name=download
+        cp bun.lock "$fake/download.lock"
+        if [ -f "$fake/all.zip" ]; then
+            mkdir -p "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm"
+            cp "$fake/all.zip" "$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip"
+        fi
+        ;;
     esac
 done
 [ ! -f "$fake/stderr" ] || cat "$fake/stderr" >&2

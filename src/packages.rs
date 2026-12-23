@@ -1,20 +1,28 @@
 use crate::git::{self, Between};
 use crate::plain;
+use crate::tools::sha256_hex;
 use crate::work;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 use toml::value::{Datetime, Offset};
 
 const LOCK: &str = "bun.lock";
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EMPTY_TREE_SHA256: &str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
+const LIST_VARIABLE: &str = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY";
+const LIST_FILE: &str = "osv-scalibr/npm/all.zip";
+const LIST_RECORD: &str = "npm.json";
+/// In seconds. A version that passes the release age is looked up in a list from after its release.
+pub const LIST_AGE_LIMIT: u64 = 86_400;
+// A version with published advisories: a list that does not name it cannot be used.
+const KNOWN_BAD: (&str, &str) = ("flatmap-stream", "0.1.1");
 const NETWORK_ENV: [&str; 9] = [
     "HTTPS_PROXY",
     "https_proxy",
@@ -350,7 +358,145 @@ fn outside(other: &BTreeSet<(String, String)>) -> Vec<String> {
         .collect()
 }
 
-pub fn advisories(scanner: &Path, root: &Path) -> Checked<Advisory> {
+/// The pinned osv-scanner and the folder of the program that holds its local advisory list.
+pub struct Scanner<'a> {
+    pub program: &'a Path,
+    pub list: &'a Path,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    sha256: String,
+    confirmed: u64,
+}
+
+impl Scanner<'_> {
+    // The empty settings file replaces each osv-scanner.toml of the project.
+    fn run(&self, folder: &Path, list: &Path, mode: &[&str]) -> Result<Output, String> {
+        let mut args = vec!["scan", "source"];
+        args.extend(mode);
+        args.extend([
+            "--config=/dev/null",
+            "--lockfile=bun.lock",
+            "--format=json",
+            "--all-packages",
+        ]);
+        let args = work::os(&args);
+        let mut command = if mode == ["--offline"] {
+            let mut command = work::tool_command(self.program, folder);
+            command.args(args);
+            command
+        } else {
+            tool(self.program, folder, &args)
+        };
+        command
+            .env(LIST_VARIABLE, list)
+            .output()
+            .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
+    }
+
+    fn read(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Checked<Advisory>, String> {
+        let run = self.run(folder, list, &["--offline"])?;
+        let report = String::from_utf8(run.stdout).unwrap_or_default();
+        Ok(read_advisories(&report, run.status.code(), lock))
+    }
+
+    fn list_folder(&self) -> PathBuf {
+        std::path::absolute(self.list).unwrap_or_else(|_| self.list.to_owned())
+    }
+}
+
+fn seconds(time: SystemTime) -> Result<u64, String> {
+    time.duration_since(UNIX_EPOCH)
+        .map(|since| since.as_secs())
+        .map_err(|_| "the clock of this machine is before 1970".to_owned())
+}
+
+// The scanner takes a list with no entry, or with a broken one, and reports no advisory for it.
+fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
+    const NONE: &str = "there is no local advisory list. Next step: download it.";
+    let record: Record = fs::read(list.join(LIST_RECORD))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or(NONE)?;
+    let stored = fs::read(list.join(LIST_FILE)).map_err(|_| NONE)?;
+    if sha256_hex(&stored) != record.sha256 {
+        return Err("the local advisory list is damaged. Next step: download it again.".into());
+    }
+    let age = seconds(now)?
+        .checked_sub(record.confirmed)
+        .ok_or("the local advisory list was stored later than the clock of this machine says")?;
+    if age > LIST_AGE_LIMIT {
+        return Err(format!(
+            "the local advisory list is {age} seconds old; the limit is {LIST_AGE_LIMIT}. Next step: download it again."
+        ));
+    }
+    Ok(())
+}
+
+/// Downloads the advisory list of npm. It is the only step that sends a request for the check,
+/// and no name from a project goes with it.
+pub fn refresh(scanner: &Scanner, now: SystemTime) -> Result<(), String> {
+    let list = scanner.list_folder();
+    let new = list.join(format!("new-{}", std::process::id()));
+    let done = download(scanner, &list, &new, now);
+    let _ = fs::remove_dir_all(&new);
+    done
+}
+
+fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("the advisory list cannot be stored: {error}");
+    let (name, version) = KNOWN_BAD;
+    let text = format!(
+        r#"{{"lockfileVersion": 2, "workspaces": {{"": {{}}}}, "packages": {{"{name}": ["{name}@{version}", "", {{}}, "sha512-probe"]}}}}"#
+    );
+    let probe = new.join("probe");
+    let _ = fs::remove_dir_all(new);
+    fs::create_dir_all(&probe).map_err(failed)?;
+    fs::write(probe.join(LOCK), &text).map_err(failed)?;
+    let fetch = [
+        "--offline-vulnerabilities",
+        "--download-offline-databases",
+        "--no-resolve",
+    ];
+    let code = scanner.run(&probe, new, &fetch)?.status.code();
+    if code != Some(1) {
+        let code = code.map_or_else(
+            || "no exit code".to_owned(),
+            |code| format!("exit code {code}"),
+        );
+        return Err(format!(
+            "the advisory list cannot be downloaded: the vulnerability scanner ended with {code}"
+        ));
+    }
+    let stored = fs::read(new.join(LIST_FILE))
+        .map_err(|_| "the vulnerability scanner stored no list".to_owned())?;
+    // The first run can report from memory, so the stored file is proved by a run of its own.
+    let checked = scanner.read(&probe, new, &lock(&probe, &text)?)?;
+    let named = checked
+        .found
+        .iter()
+        .any(|one| one.package == name && one.version == version);
+    if !named || !checked.unproved.is_empty() {
+        return Err(format!(
+            "the downloaded advisory list does not name the known bad package {name}@{version}"
+        ));
+    }
+    let record = serde_json::to_vec(&Record {
+        sha256: sha256_hex(&stored),
+        confirmed: seconds(now)?,
+    })
+    .map_err(|error| error.to_string())?;
+    let target = list.join(LIST_FILE);
+    target
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::rename(new.join(LIST_FILE), &target))
+        .and_then(|()| fs::write(list.join(LIST_RECORD), record))
+        .map_err(failed)
+}
+
+pub fn advisories(scanner: &Scanner, root: &Path, now: SystemTime) -> Checked<Advisory> {
     let lock = match head_lock(root) {
         Ok(Some(text)) => lock(root, &text),
         Ok(None) => return Checked::none(),
@@ -360,31 +506,24 @@ pub fn advisories(scanner: &Path, root: &Path) -> Checked<Advisory> {
         Ok(lock) => lock,
         Err(why) => return Checked::unproved(why),
     };
+    let not_proved = |why: String| {
+        let mut unproved = outside(&lock.other);
+        unproved.push(why);
+        Checked {
+            found: Vec::new(),
+            unproved,
+        }
+    };
     if lock.published.is_empty() {
         return Checked {
             found: Vec::new(),
             unproved: outside(&lock.other),
         };
     }
-    // The empty settings file replaces each osv-scanner.toml of the project.
-    let args = work::os(&[
-        "scan",
-        "source",
-        "--config=/dev/null",
-        "--lockfile=bun.lock",
-        "--format=json",
-        "--all-packages",
-    ]);
-    match tool(scanner, root, &args).output() {
-        Ok(run) => {
-            let report = String::from_utf8(run.stdout).unwrap_or_default();
-            read_advisories(&report, run.status.code(), &lock)
-        }
-        Err(error) => Checked::unproved(format!(
-            "the vulnerability scanner cannot start: {}",
-            error.kind()
-        )),
-    }
+    let list = scanner.list_folder();
+    usable(&list, now)
+        .and_then(|()| scanner.read(root, &list, &lock))
+        .unwrap_or_else(not_proved)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

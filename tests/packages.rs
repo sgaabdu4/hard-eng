@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::packages::{
-    Advisory, Checked, Package, ReleaseAge, Young, advisories, base_lock, lock, read_advisories,
-    read_release, release_age, young,
+    Advisory, Checked, LIST_AGE_LIMIT, Package, ReleaseAge, Scanner, Young, advisories, base_lock,
+    lock, read_advisories, read_release, refresh, release_age, young,
 };
 use hard_eng::work::tool_command;
 use scratch::scratch;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FOUND: &str = include_str!("fixtures/supply-chain/advisories-found.json");
-const OFFLINE: &str = include_str!("fixtures/supply-chain/advisories-offline.json");
+const NO_LIST: &str = include_str!("fixtures/supply-chain/advisories-no-list.json");
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
@@ -22,6 +22,7 @@ const STAND_IN: &str = concat!(
 const PUBLISHED: &str = "2018-04-09T01:10:45.796Z";
 const PUBLISHED_SECONDS: u64 = 1_523_236_245;
 const DAY: u64 = 86_400;
+const NOW: u64 = 1_798_000_000;
 
 fn entry(key: &str, name: &str, version: &str) -> String {
     format!("\"{key}\": [\"{name}@{version}\", \"\", {{}}, \"sha512-{name}-{version}\"],")
@@ -60,6 +61,10 @@ fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory 
     }
 }
 
+fn at(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(seconds)
+}
+
 fn says<T: std::fmt::Debug>(checked: &Checked<T>, needle: &str) {
     assert!(
         checked.unproved.iter().any(|why| why.contains(needle)),
@@ -87,8 +92,53 @@ impl Project {
         Ok(fs::read_to_string(self.root.join(".fake").join(name))?)
     }
 
-    fn advisories(&self) -> Checked<Advisory> {
-        advisories(Path::new(STAND_IN), &self.root)
+    fn program(&self) -> Result<PathBuf, Box<dyn Error>> {
+        let link = self.root.join(".fake/scanner");
+        if !link.exists() {
+            std::os::unix::fs::symlink(STAND_IN, &link)?;
+        }
+        Ok(link)
+    }
+
+    fn list(&self) -> PathBuf {
+        self.root.join("list")
+    }
+
+    /// What the stand-in gives for a list download: the file, and then a report that names the
+    /// known bad package.
+    fn serve(&self, file: &str) -> Result<(), Box<dyn Error>> {
+        self.write(".fake/all.zip", file)?;
+        self.write(".fake/download.json", "{}")?;
+        self.write(".fake/download.exit", "1")?;
+        self.write(".fake/elsewhere.json", FOUND)?;
+        self.write(".fake/elsewhere.exit", "1")
+    }
+
+    fn refresh(&self, now: u64) -> Result<(), Box<dyn Error>> {
+        let program = self.program()?;
+        let scanner = Scanner {
+            program: &program,
+            list: &self.list(),
+        };
+        Ok(refresh(&scanner, at(now))?)
+    }
+
+    fn scanned(&self, now: u64) -> Result<Checked<Advisory>, Box<dyn Error>> {
+        let program = self.program()?;
+        let scanner = Scanner {
+            program: &program,
+            list: &self.list(),
+        };
+        Ok(advisories(&scanner, &self.root, at(now)))
+    }
+
+    fn advisories(&self) -> Result<Checked<Advisory>, Box<dyn Error>> {
+        self.serve("the list")?;
+        self.refresh(NOW)?;
+        for log in ["args", "env"] {
+            fs::remove_file(self.root.join(".fake").join(log))?;
+        }
+        self.scanned(NOW)
     }
 
     fn young(&self, base: Option<&str>, now: SystemTime) -> Checked<Young> {
@@ -229,12 +279,12 @@ fn a_report_that_does_not_cover_the_lock_is_no_pass() -> Result<(), Box<dyn Erro
 }
 
 #[test]
-fn a_failed_network_or_a_broken_report_is_no_pass() -> Result<(), Box<dyn Error>> {
+fn a_failed_scan_or_a_broken_report_is_no_pass() -> Result<(), Box<dyn Error>> {
     let root = scratch("packages-offline")?;
     let lock = lock(&root, &recorded_lock())?;
-    says(&read_advisories(OFFLINE, Some(127), &lock), "exit code 127");
+    says(&read_advisories(NO_LIST, Some(127), &lock), "exit code 127");
     says(&read_advisories("", Some(128), &lock), "exit code 128");
-    says(&read_advisories(OFFLINE, None, &lock), "no exit code");
+    says(&read_advisories(NO_LIST, None, &lock), "no exit code");
     says(&read_advisories("<html>", Some(0), &lock), "expected JSON");
     says(&read_advisories("{}", Some(0), &lock), "expected JSON");
     says(
@@ -248,13 +298,14 @@ fn a_failed_network_or_a_broken_report_is_no_pass() -> Result<(), Box<dyn Error>
 }
 
 #[test]
-fn the_scan_reads_the_lock_with_no_setting_of_the_project() -> Result<(), Box<dyn Error>> {
+fn the_scan_is_offline_and_reads_the_local_list_and_no_setting_of_the_project()
+-> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-scan")?;
     project.write("bun.lock", &recorded_lock())?;
     project.write("osv-scanner.toml", "[[PackageOverrides]]\nignore = true\n")?;
     project.write(".fake/report.json", FOUND)?;
     project.write(".fake/report.exit", "1")?;
-    let checked = project.advisories();
+    let checked = project.advisories()?;
     assert_eq!((checked.found.len(), checked.unproved.len()), (5, 0));
     let args = project.said("args")?;
     assert_eq!(
@@ -262,12 +313,120 @@ fn the_scan_reads_the_lock_with_no_setting_of_the_project() -> Result<(), Box<dy
         [
             "scan",
             "source",
+            "--offline",
             "--config=/dev/null",
             "--lockfile=bun.lock",
             "--format=json",
             "--all-packages",
         ]
     );
+    let list = project.list();
+    let list = list.to_str().ok_or("not UTF-8")?;
+    assert_eq!(project.said("env")?, format!("{list} none\n"));
+    Ok(())
+}
+
+#[test]
+fn a_download_sends_only_the_known_bad_package_and_proves_the_stored_list()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-refresh")?;
+    project.write("bun.lock", &recorded_lock())?;
+    project.serve("the list")?;
+    project.refresh(NOW)?;
+    let sent = lock(&project.root, &project.said("download.lock")?)?;
+    let sent: Vec<&str> = sent.published.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(sent, ["flatmap-stream"]);
+    let args = project.said("args")?;
+    assert_eq!(
+        args.lines().collect::<Vec<_>>(),
+        [
+            "scan",
+            "source",
+            "--offline-vulnerabilities",
+            "--download-offline-databases",
+            "--no-resolve",
+            "--config=/dev/null",
+            "--lockfile=bun.lock",
+            "--format=json",
+            "--all-packages",
+            "scan",
+            "source",
+            "--offline",
+            "--config=/dev/null",
+            "--lockfile=bun.lock",
+            "--format=json",
+            "--all-packages",
+        ]
+    );
+    assert_eq!(
+        fs::read_to_string(project.list().join("osv-scalibr/npm/all.zip"))?,
+        "the list"
+    );
+    let left: Vec<_> = fs::read_dir(project.list())?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(left.len(), 2, "{left:?}");
+    Ok(())
+}
+
+#[test]
+fn a_download_that_does_not_prove_its_list_keeps_the_old_one() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-refresh-failed")?;
+    project.write("bun.lock", &recorded_lock())?;
+    project.serve("the old list")?;
+    project.refresh(NOW)?;
+    let refused = |needle: &str| {
+        let why = project.refresh(NOW + DAY).err().map(|why| why.to_string());
+        assert!(
+            why.as_deref().is_some_and(|why| why.contains(needle)),
+            "{why:?} does not say {needle}"
+        );
+    };
+    project.write(".fake/all.zip", "the new list")?;
+    project.write(".fake/download.exit", "127")?;
+    refused("exit code 127");
+    project.write(".fake/download.exit", "1")?;
+    project.write(".fake/elsewhere.json", &clean()?.to_string())?;
+    project.write(".fake/elsewhere.exit", "0")?;
+    refused("does not name the known bad package");
+    project.write(".fake/elsewhere.json", NO_LIST)?;
+    project.write(".fake/elsewhere.exit", "127")?;
+    refused("does not name the known bad package");
+    project.serve("the new list")?;
+    fs::remove_file(project.root.join(".fake/all.zip"))?;
+    refused("stored no list");
+    assert_eq!(
+        fs::read_to_string(project.list().join("osv-scalibr/npm/all.zip"))?,
+        "the old list"
+    );
+    let old = project.scanned(NOW + DAY + 1)?;
+    says(&old, "86401 seconds old");
+    Ok(())
+}
+
+#[test]
+fn a_list_that_is_missing_damaged_old_or_from_later_is_not_proved() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-list")?;
+    project.write("bun.lock", &recorded_lock())?;
+    project.write(".fake/report.json", &clean()?.to_string())?;
+    says(&project.scanned(NOW)?, "no local advisory list");
+    assert!(project.said("args").is_err(), "the scanner started");
+
+    project.serve("the list")?;
+    project.refresh(NOW)?;
+    assert_eq!(LIST_AGE_LIMIT, DAY);
+    let last = project.scanned(NOW + DAY)?;
+    assert!(last.passed(), "{last:?}");
+    says(&project.scanned(NOW + DAY + 1)?, "86401 seconds old");
+    says(&project.scanned(NOW - 1)?, "later than the clock");
+
+    project.write("list/osv-scalibr/npm/all.zip", "the lisT")?;
+    says(&project.scanned(NOW)?, "damaged");
+    fs::remove_file(project.list().join("osv-scalibr/npm/all.zip"))?;
+    says(&project.scanned(NOW)?, "no local advisory list");
+    project.refresh(NOW)?;
+    project.write("list/npm.json", "{")?;
+    says(&project.scanned(NOW)?, "no local advisory list");
     Ok(())
 }
 
@@ -278,7 +437,7 @@ fn a_package_from_outside_a_registry_is_not_proved() -> Result<(), Box<dyn Error
         "bun.lock",
         &lock_of(&["\"git\": [\"git@github:owner/git#abc1234\", {}, \"x\"],".to_owned()]),
     )?;
-    let checked = advisories(&project.root.join("no-scanner"), &project.root);
+    let checked = project.scanned(NOW)?;
     says(&checked, "git@github:owner/git#abc1234");
     assert_eq!(checked.unproved.len(), 1);
     Ok(())
@@ -287,16 +446,16 @@ fn a_package_from_outside_a_registry_is_not_proved() -> Result<(), Box<dyn Error
 #[test]
 fn a_project_with_no_readable_lock_is_no_pass() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-no-lock")?;
-    assert!(project.advisories().passed());
+    assert!(project.scanned(NOW)?.passed());
     project.write("package.json", r#"{"name": "a", "dependencies": {}}"#)?;
-    assert!(project.advisories().passed());
+    assert!(project.scanned(NOW)?.passed());
     project.write("package.json", r#"{"devDependencies": {"b": "1.0.0"}}"#)?;
-    says(&project.advisories(), "there is no bun.lock");
+    says(&project.scanned(NOW)?, "there is no bun.lock");
     says(&project.young(None, UNIX_EPOCH), "there is no bun.lock");
     project.write("package.json", r#"{"workspaces": ["packages/*"]}"#)?;
-    says(&project.advisories(), "there is no bun.lock");
+    says(&project.scanned(NOW)?, "there is no bun.lock");
     project.write("bun.lockb", "")?;
-    says(&project.advisories(), "bun.lockb");
+    says(&project.scanned(NOW)?, "bun.lockb");
     Ok(())
 }
 
@@ -304,10 +463,17 @@ fn a_project_with_no_readable_lock_is_no_pass() -> Result<(), Box<dyn Error>> {
 fn a_scanner_that_is_absent_is_no_pass() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-absent")?;
     project.write("bun.lock", &recorded_lock())?;
+    project.serve("the list")?;
+    project.refresh(NOW)?;
+    let scanner = Scanner {
+        program: &project.root.join("no-scanner"),
+        list: &project.list(),
+    };
     says(
-        &advisories(&project.root.join("no-scanner"), &project.root),
+        &advisories(&scanner, &project.root, at(NOW)),
         "cannot start",
     );
+    assert!(refresh(&scanner, at(NOW)).is_err());
     Ok(())
 }
 
