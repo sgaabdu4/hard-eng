@@ -1,0 +1,383 @@
+"""HE-UI-SOURCE: a page style that changes a library part, and many paint rules under one root switch over the parts. Only the full check loads this module."""
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ui_atomic import (
+    CLASS_STRING,
+    _resolve_relative,
+    _toggle_span,
+    exposed_layout_classes,
+)
+from ui_css_imports import package_dir
+from ui_exempt import QUOTED
+from ui_library import FILE_PARTS, component_files, parts_by_language
+from ui_raw import STYLE_SUFFIXES, kebab
+from ui_rules import STRING_TOKEN, TEMPLATE_EXPR
+from ui_whole import IMPORT_CLAUSE, _import_target, inside, without_block_comments
+
+MANY_RULES = 10
+SHOWN_FILES = 5
+PAINT = r"color|fill|stroke|background(?:-[\w-]+)?|border(?!-(?:collapse|spacing)\b)(?:-[\w-]+)?|box-shadow"
+PAINT_PROPERTY = re.compile(PAINT)
+LOOK_PROPERTY = re.compile(
+    rf"{PAINT}|padding(?:-[\w-]+)?|font(?:-[\w-]+)?|letter-spacing|line-height"
+    r"|text-(?:transform|shadow|decoration(?:-[\w-]+)?)"
+)
+MARK = re.compile(rf"{QUOTED}|#\{{[^{{}}]*\}}|[{{}};]")
+LINE_COMMENT = re.compile(r"(?<![:\w\"'(])//[^\n]*")
+OTHER_MEDIUM = re.compile(r"@media\b.*\b(?:print|forced-colors)\b", re.DOTALL)
+NO_ELEMENT = re.compile(
+    r"@(?:-\w+-)?(?:keyframes|font-face|page|property|mixin|function)\b"
+)
+LIST_SPLIT = re.compile(r",(?![^()]*\))")
+FUNCTIONAL = re.compile(r":[\w-]+\((?:[^()]|\([^()]*\))*\)")
+COMPOUND = re.compile(r"(?:\[[^\]]*\]|\\.|[^\s>+~\[\]\\])+")
+ATTRIBUTE = re.compile(
+    r"\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*[\"']?([^\"'\]]*)[\"']?[^\]]*)?\]"
+)
+CLASS_NAME = re.compile(r"\.((?:\\.|[\w-])+)")
+ROOT = re.compile(r"(?:html|body|:root)(?![\w-])")
+THEME_WORD = re.compile(
+    r"(?<![a-z])(?:dark|light|contrast|dir|rtl|ltr|lang|locale)(?![a-z])", re.IGNORECASE
+)
+ROOT_TAG = re.compile(r"<(?:html|body)\b")
+ROOT_SCRIPT = re.compile(r"\b(?:documentElement|document\.body)\b([^;\n]*)")
+DATASET = re.compile(r"\bdataset\.(\w+)")
+DATA_NAME = re.compile(r"(?<![\w-])data-[\w-]+")
+TAG_TOKEN = re.compile(
+    rf"{QUOTED}|(?P<open>\{{)|(?P<close>\}})|(?<![\w:-])(?P<class>class(?:Name)?)\s*="
+)
+OPEN_BRACE = re.compile(r"\s*\{\s*")
+PART_TAG = re.compile(r"<([A-Z]\w*)")
+PART_STEP = (
+    "Add a kind to the part in its own file, or use a kind that the part has. "
+    "Outside the library, a stylesheet sets only the place of a part, such as its margin."
+)
+SWITCH_STEP = (
+    "Write each part again with the new look in its own rules, then delete these rules. "
+    "A theme changes token values under the switch, not parts."
+)
+
+
+@dataclass
+class Block:
+    """One open `{` of a stylesheet; no selector means that its declarations style no element of a page."""
+
+    line: int
+    selectors: list[str]
+    properties: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Parts:
+    """The library parts of one package: the classes that each part file holds, and the parts by name and file."""
+
+    named: dict[str, str]
+    classes: dict[str, set[str]]
+
+
+def nested(outer: list[str], head: str) -> list[str]:
+    inner = [" ".join(item.split()) for item in LIST_SPLIT.split(head) if item.strip()]
+    return [
+        item.replace("&", parent) if "&" in item else f"{parent} {item}".strip()
+        for parent in outer
+        for item in inner
+    ]
+
+
+def style_rules(name: str, text: str) -> list[Block]:
+    """Each block of a stylesheet that declares something, with its whole selectors and its line; an at-rule block belongs to the rule around it."""
+    code = without_block_comments(text)
+    if not name.endswith(".css"):
+        code = LINE_COMMENT.sub("", code)
+    found: list[Block] = []
+    stack = [Block(0, [""])]
+    last, line = 0, 1
+    for mark in MARK.finditer(code):
+        if mark[0] not in "{};":
+            continue
+        chunk = code[last : mark.start()]
+        head = chunk.strip()
+        start = line + chunk[: len(chunk) - len(chunk.lstrip())].count("\n")
+        if mark[0] == "{":
+            outer = stack[-1].selectors
+            if OTHER_MEDIUM.match(head) or NO_ELEMENT.match(head):
+                stack.append(Block(start, []))
+            else:
+                at_rule = head.startswith("@")
+                stack.append(Block(start, outer if at_rule else nested(outer, head)))
+        else:
+            if ":" in head and not head.startswith("@"):
+                stack[-1].properties.append(head.partition(":")[0].strip().lower())
+            if mark[0] == "}" and len(stack) > 1:
+                block = stack.pop()
+                if block.properties and any(block.selectors):
+                    found.append(block)
+        line += code.count("\n", last, mark.end())
+        last = mark.end()
+    return found
+
+
+def compounds(selector: str) -> list[str]:
+    return COMPOUND.findall(FUNCTIONAL.sub("", selector))
+
+
+def classes_of(compound: str) -> set[str]:
+    plain = ATTRIBUTE.sub("", compound)
+    return {hit.replace("\\", "") for hit in CLASS_NAME.findall(plain)}
+
+
+def set_properties(block: Block, wanted: re.Pattern[str]) -> list[str]:
+    return [item for item in dict.fromkeys(block.properties) if wanted.fullmatch(item)]
+
+
+def words(value: str) -> set[str]:
+    return set(TEMPLATE_EXPR.sub("$", value).split())
+
+
+def string_words(text: str) -> set[str]:
+    return {word for hit in STRING_TOKEN.finditer(text) for word in words(hit[2])}
+
+
+def own_classes(head: str) -> set[str]:
+    """The literal class names that an opening tag itself carries, not those of a tag inside one of its values."""
+    depth = 0
+    for token in TAG_TOKEN.finditer(head):
+        depth += bool(token["open"]) - bool(token["close"])
+        if token["class"] and not depth:
+            hit = CLASS_STRING.match(head, token.start("class"))
+            if hit is None and (brace := OPEN_BRACE.match(head, token.end())):
+                hit = CLASS_STRING.match(head, brace.end())
+            return words(hit[2]) if hit else set()
+    return set()
+
+
+def package_parts(
+    root: Path,
+    texts: dict[str, str],
+    names: list[str],
+    library: list[str],
+    styled: set[str],
+) -> dict[Path, Parts]:
+    """The web parts of the library by package. A part file holds the names in its class strings, and each other string that a library stylesheet defines as a class."""
+    files = {
+        name: texts[name]
+        for name in names
+        if inside(name, library) and not name.endswith(STYLE_SUFFIXES)
+    }
+    found: dict[Path, Parts] = {}
+    holders: dict[str, list[str]] = {}
+    for (language, part), held in component_files(parts_by_language(files)).items():
+        for name in held if language == "web" else ():
+            holders.setdefault(name, []).append(part)
+    for name, text in files.items():
+        parts = found.setdefault(package_dir(root, name), Parts({}, {}))
+        parts.named[name] = ", ".join(holders.get(name, []))
+        if name in holders:
+            code = without_block_comments(text)
+            literal = {w for hit in CLASS_STRING.finditer(code) for w in words(hit[2])}
+            parts.classes[name] = literal | (string_words(code) & styled)
+    return found
+
+
+def imported_parts(name: str, text: str, parts: Parts) -> dict[str, tuple[str, str]]:
+    """Each local tag name that an import of this file binds to a library part, with the part and its file."""
+    found: dict[str, tuple[str, str]] = {}
+    known: dict[str, set[str]] = {file: set() for file in parts.named}
+    for hit in IMPORT_CLAUSE.finditer(text):
+        target = (
+            _resolve_relative(name, hit[3], known)
+            if hit[3].startswith(".")
+            else _import_target(name, hit[3], known)
+        )
+        if target is None:
+            continue
+        lead, _, after = hit[1].partition("{")
+        items = [item.split() for item in after.partition("}")[0].split(",")]
+        bound = {item[-1]: item[0] for item in items if item}
+        if local := lead.strip(" ,\n"):
+            single = target.endswith(FILE_PARTS)
+            bound[local] = parts.named[target] if single else local
+        for local, part in bound.items():
+            holders = [
+                file for file, held in parts.named.items() if part in held.split(", ")
+            ]
+            if target in holders:
+                found[local] = (part, target)
+            elif len(holders) == 1:
+                found[local] = (part, holders[0])
+    return found
+
+
+def given_classes(
+    name: str, text: str, parts: Parts
+) -> dict[tuple[str, str], set[frozenset[str]]]:
+    """The class names that a screen gives to each library part it imports, one set for each kind of tag."""
+    imported = imported_parts(name, text, parts)
+    found: dict[tuple[str, str], set[frozenset[str]]] = {}
+    code = without_block_comments(text) if imported else ""
+    for tag in PART_TAG.finditer(code):
+        if (part := imported.get(tag[1])) and (
+            given := own_classes(_toggle_span(code, tag.end())[0])
+        ):
+            found.setdefault(part, set()).add(frozenset(given))
+    return found
+
+
+def root_names(texts: list[str]) -> set[str]:
+    """Each class (`.name`) and `data-` attribute that the code itself puts on the root element or on the body."""
+    found: set[str] = set()
+    for text in texts:
+        if "<html" in text or "<body" in text:
+            for tag in ROOT_TAG.finditer(text):
+                head = _toggle_span(text, tag.end())[0]
+                found |= {f".{word}" for word in own_classes(head)}
+                found |= set(DATA_NAME.findall(head))
+        if "documentElement" in text or "document.body" in text:
+            for hit in ROOT_SCRIPT.finditer(text):
+                found |= {f"data-{kebab(key)}" for key in DATASET.findall(hit[1])}
+                found |= set(DATA_NAME.findall(hit[1]))
+                if "class" in hit[1]:
+                    found |= {f".{word}" for word in string_words(hit[1])}
+    return found
+
+
+def root_switch(outer: list[str], on_root: set[str]) -> str | None:
+    """The first class or attribute of these selector parts that switches the whole page; a theme, a direction and a language are none."""
+    for compound in outer:
+        names = [(f".{name}", f".{name}") for name in sorted(classes_of(compound))]
+        for hit in ATTRIBUTE.finditer(compound):
+            value = f"={hit[2].strip()}" if hit[2] else ""
+            names.append((hit[1], f"[{hit[1]}{value}]"))
+        for name, label in names:
+            if ROOT.match(compound) or name in on_root:
+                return None if THEME_WORD.search(label) else label
+    return None
+
+
+def changed_part(
+    classes: set[str],
+    parts: Parts,
+    given: dict[tuple[str, str], set[frozenset[str]]],
+    owned: set[str],
+) -> tuple[str, str] | None:
+    """The part, with its file, whose element carries all these classes."""
+    for (part, file), tags in given.items():
+        own = parts.classes.get(file, set())
+        if any(classes & tag and classes <= tag | own for tag in tags):
+            return part, file
+    for file, own in parts.classes.items():
+        if classes <= own and classes & owned:
+            return parts.named[file], file
+    return None
+
+
+def part_text(part: str, file: str) -> str:
+    """The part and its file; a file with several parts does not show which one carries the class."""
+    several = "one of the library parts" if ", " in part else "the library part"
+    return f"{several} {part} ({file})"
+
+
+def page_findings(
+    name: str,
+    rules: list[Block],
+    parts: Parts,
+    given: dict[tuple[str, str], set[frozenset[str]]],
+    owned: set[str],
+) -> list[str]:
+    found: list[str] = []
+    for block in rules:
+        if not (look := set_properties(block, LOOK_PROPERTY)):
+            continue
+        for selector in block.selectors:
+            last = compounds(selector)[-1:]
+            classes = classes_of(last[0]) if last else set()
+            if classes and (hit := changed_part(classes, parts, given, owned)):
+                found.append(
+                    f"{name}:{block.line}: `{selector}` sets {', '.join(look)} on {part_text(*hit)}. {PART_STEP}"
+                )
+                break
+    return found
+
+
+def painted_parts(
+    block: Block, on_root: set[str], parts: Parts, used: set[str]
+) -> dict[str, str]:
+    """The part file that this rule paints under each root switch of its selectors."""
+    found: dict[str, str] = {}
+    for selector in block.selectors if set_properties(block, PAINT_PROPERTY) else ():
+        *outer, last = compounds(selector) or [""]
+        classes = classes_of(last)
+        if not classes or classes & used or not (label := root_switch(outer, on_root)):
+            continue
+        for file, own in parts.classes.items():
+            if classes <= own:
+                found[label] = file
+                break
+    return found
+
+
+def file_text(files: set[str]) -> str:
+    shown = sorted(files)
+    more = len(shown) - SHOWN_FILES
+    return ", ".join(shown[:SHOWN_FILES]) + (f" and {more} more" if more > 0 else "")
+
+
+def switch_findings(
+    sheets: dict[str, list[Block]], on_root: set[str], parts: Parts, used: set[str]
+) -> list[str]:
+    """Each stylesheet with paint rules under a root switch that has many of them in the package."""
+    hits: dict[str, dict[str, list[tuple[int, str]]]] = {}
+    for name in sorted(sheets):
+        for block in sheets[name]:
+            for label, file in painted_parts(block, on_root, parts, used).items():
+                by_sheet = hits.setdefault(label, {})
+                by_sheet.setdefault(name, []).append((block.line, file))
+    return [
+        f"{name}:{places[0][0]}: {len(places)} rules under the root switch `{label}` paint over the library parts in "
+        f"{file_text({file for _, file in places})}. {SWITCH_STEP}"
+        for label, by_sheet in hits.items()
+        if sum(map(len, by_sheet.values())) >= MANY_RULES
+        for name, places in by_sheet.items()
+    ]
+
+
+def part_style_findings(
+    root: Path,
+    texts: dict[str, str],
+    names: list[str],
+    library: list[str],
+    token_files: set[str],
+    exempt_files: set[str],
+) -> list[str]:
+    """The page styles that change a library part, and the root switches that paint over the parts, for each package of the judged web files. `ui-source.md` holds what is not read."""
+    sheets: dict[Path, dict[str, list[Block]]] = {}
+    for name in names:
+        if name.endswith(STYLE_SUFFIXES) and ".module." not in name:
+            rules = style_rules(name, texts[name])
+            sheets.setdefault(package_dir(root, name), {})[name] = rules
+    if not any(rules for by_name in sheets.values() for rules in by_name.values()):
+        return []
+    screens: dict[Path, list[str]] = {}
+    for name in names:
+        if not name.endswith(STYLE_SUFFIXES) and not inside(name, library):
+            screens.setdefault(package_dir(root, name), []).append(name)
+    plain = {name: texts[name] for name in names if ".module." not in name}
+    styled = exposed_layout_classes(plain, library)
+    found: list[str] = []
+    for package, parts in package_parts(root, texts, names, library, styled).items():
+        by_name = sheets.get(package, {})
+        pages = {name: texts[name] for name in screens.get(package, [])}
+        used = {word for text in pages.values() for word in string_words(text)}
+        given: dict[tuple[str, str], set[frozenset[str]]] = {}
+        for name in pages.keys() - exempt_files:
+            for part, tags in given_classes(name, texts[name], parts).items():
+                given.setdefault(part, set()).update(tags)
+        for name in sorted(by_name):
+            if not inside(name, library) and name not in token_files:
+                found += page_findings(name, by_name[name], parts, given, styled - used)
+        web = [*pages.values(), *(texts[name] for name in parts.named)]
+        found += switch_findings(by_name, root_names(web), parts, used)
+    return found
