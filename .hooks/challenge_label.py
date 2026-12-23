@@ -161,3 +161,14 @@ def announce(revision: str, record: dict[str, object] | dict[str, str]) -> None:
             if not review_tree(str(record.get("covers"))):
                 print(COUNTS_FOR)
     print(f"Reviewer output: {record['output']}")
+
+
+def must_fix_counts(said: str) -> bool:
+    """Whether the lower-case text after the place of a finding, which holds both labels, blocks: `worth fixing` decides only when it stands right after the place, other text follows it, and no later `must fix` has a place of its own."""
+    before, _, after = said.partition("worth fixing")
+    parts = after.split("must fix")[:-1]
+    if any(map(str.isalpha, before)) or not parts:
+        return True
+    words = "".join(c if c.isalpha() else " " for c in parts[0]).split()
+    heads = [part.rstrip(" `*_:()[]>-").rstrip("0123456789-,") for part in parts]
+    return set(words) <= {"or", "and"} or any(head.endswith(":") for head in heads)
