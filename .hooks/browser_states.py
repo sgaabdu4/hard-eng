@@ -17,6 +17,8 @@ ATTR_STEP = re.compile(
     rf"\[\s*((?:{CSS_ESC}|[^\s=~|^$*\]])+)\s*[~|^$*]?=\s*(?:\"((?:{CSS_ESC}|[^\"\\])*)\"|'((?:{CSS_ESC}|[^'\\])*)'|((?:{CSS_ESC}|[^\s\]])+))"
 )
 QUOTED_TEXT = re.compile(rf'"((?:{CSS_ESC}|[^"\\])*)"|\'((?:{CSS_ESC}|[^\'\\])*)\'')
+OPEN_DIALOGS_JS = """[...document.querySelectorAll("[role=dialog],[role=alertdialog],dialog[open]")]
+  .filter((dialog) => dialog.checkVisibility(VISIBLE)).length"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
 
 
@@ -400,6 +402,27 @@ def _absent_or_error(
     return absent_record(root, image, width, failed.step, opening)
 
 
+def refuse_lost_dialog(
+    tool: str, folder: Path, args: argparse.Namespace, width: int
+) -> None:
+    """Keep the number of dialogs open at the first width, and refuse a later width that shows fewer."""
+    from browser import WIDTHS, require, run_tool
+    from ui_load_frames import VISIBLE
+
+    first = width == WIDTHS[0]
+    if not first and not args.dialogs:
+        return
+    script = OPEN_DIALOGS_JS.replace("VISIBLE", VISIBLE)
+    shown = int(require(run_tool(tool, folder, args.session, "eval", script)))
+    if first:
+        args.dialogs = shown
+    elif shown < args.dialogs:
+        raise ValueError(
+            f"a dialog that was open at width {WIDTHS[0]} is not open at width {width} after "
+            "the same steps, so no image of this page was kept"
+        )
+
+
 def capture_stepped_page(
     tool: str, root: Path, args: argparse.Namespace, width: int
 ) -> Path:
@@ -434,6 +457,8 @@ def capture_stepped_page(
     require(run_tool(tool, folder, args.session, "open", args.url))
     require(run_tool(tool, folder, args.session, "wait", "--load", "load"))
     limited = False
+    if width == WIDTHS[0]:
+        args.dialogs = 0
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
     for taken in rounds:
@@ -468,6 +493,7 @@ def capture_stepped_page(
             from ui_shell import wait_for_app
 
             wait_for_app(tool, folder, args.session, width, wait=False)
+    refuse_lost_dialog(tool, folder, args, width)
     if limited:
         print(
             f"browser: the page was still busy when the settle limit ended at width {width}; "
