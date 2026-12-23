@@ -214,7 +214,11 @@ def test_start_scripts_of_the_environment_run_at_each_width_and_page(
     )
     monkeypatch.setenv("AGENT_BROWSER_INIT_SCRIPTS", str(script))
     page(tmp_path, "a.html", "<button id=show>Show</button>")
-    steps = {"plain": [], "waits": [["wait", "30"]], "clicks": [["click", "#show"]]}
+    steps: dict[str, list[list[str]]] = {
+        "plain": [],
+        "waits": [["wait", "30"]],
+        "clicks": [["click", "#show"]],
+    }
     states = tmp_path / "states.json"
     states.write_text(
         json.dumps(
