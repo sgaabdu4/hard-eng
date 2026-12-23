@@ -1,7 +1,8 @@
-"""`browser_engine.install_shell`: a refused or lost download is tried again inside the caller's time limit, against a stand-in server on this machine."""
+"""`browser_engine.install_shell`: a refused or lost download is tried again inside the caller's time limit, against a stand-in server on this machine, and a shell that lacks libraries names them with the install step."""
 
 import socket
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -150,3 +151,61 @@ def test_no_wait_passes_the_time_limit(
     assert waits == [2, 4, 8]
     assert limits == [21, 19, 15, 7]
     assert len(asked) == 4
+
+
+def stand_in(folder: Path, name: str, body: str) -> None:
+    folder.mkdir(exist_ok=True)
+    (folder / name).write_text(f"#!/bin/sh\n{body}\n")
+    (folder / name).chmod(0o755)
+
+
+def test_missing_libraries_give_one_line_with_a_step_that_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    fetched = shell_release(tmp_path, monkeypatch)
+    tools, installed, checks, broken = (
+        tmp_path / name for name in ("bin", "apt", "ldd", "broken")
+    )
+    missing = "".join(
+        f"\\t{name} => not found\\n" for name in ("libnspr4.so", "libnss3.so") * 2
+    )
+    stand_in(
+        tools,
+        "ldd",
+        f'echo "$1" >> {checks}\n[ ! -f {broken} ] || exit 1\nif [ -f {installed} ]; then\n'
+        "  printf '\\tlibc.so.6 => /lib/libc.so.6 (0x1)\\n'\nelse\n"
+        f"  printf '\\tlinux-vdso.so.1 (0x2)\\n{missing}'\nfi",
+    )
+    stand_in(tools, "sudo", 'exec "$@"')
+    stand_in(
+        tools,
+        "apt-get",
+        f'if [ "$1" = satisfy ]; then printf %s "$2" > {installed}; fi',
+    )
+    monkeypatch.setenv("PATH", f"{tools}:/usr/bin:/bin")
+
+    with pytest.raises(ValueError, match="libnspr4.so, libnss3.so") as refused:
+        browser_engine.install_shell(60)
+    message = str(refused.value)
+    assert "\n" not in message
+    deps = browser_engine.shell_path().parent / "deb.deps"
+    deps.rename(tmp_path / "deps")
+    with pytest.raises(ValueError, match="libnss3.so") as unlisted:
+        browser_engine.install_shell(60)
+    assert "apt-get" not in str(unlisted.value)
+    (tmp_path / "deps").rename(deps)
+
+    subprocess.run(["sh", "-c", message.split("run once: ")[1]], check=True)
+
+    assert installed.read_text() == "libnspr4 (>= 2:4.9-2~),libnss3 (>= 2:3.35)"
+    broken.touch()
+    assert browser_engine.install_shell(60) is False
+    broken.unlink()
+    failed = checks.read_text()
+    assert browser_engine.install_shell(60) is False
+    assert checks.read_text() != failed
+    passed = checks.read_text()
+    assert browser_engine.install_shell(60) is False
+    assert checks.read_text() == passed
+    assert len(fetched) == 1
