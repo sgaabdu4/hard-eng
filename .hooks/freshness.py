@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import cast
 
 from gate_config import Gate, JsonObject
-from project_files import KEPT, keep, keeping, parallel_map
+from project_files import KEPT, SOURCE_FILE, keep, keeping, parallel_map
 from tool_setup import RELEASE_AGE_SECONDS, release_cutoff
 
 VERSION_LINE = re.compile(r"\S+(?: v\S+|(?=\n[├└]──))")
@@ -736,3 +736,18 @@ def validate_freshness(
         hint = BUMP_HINT if repair_commands(message) else ""
         raise ValueError(message + HOLD_HINT + hint)
     print(f"Every direct dependency is on its newest release {words[1]}")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        tell_action_pins(fetch, today)
+
+
+def tell_action_pins(fetch: Fetch, now: datetime) -> None:
+    """The action notice of an installed project, one time for each check; only a CI run calls it, never a hook."""
+    root, _ = keep("references", ("freshness base",), lambda: (Path(), ""))
+    if (root / SOURCE_FILE).exists():
+        from tool_pins import action_notice
+
+        keep(
+            "references",
+            ("action notice",),
+            lambda: action_notice(root, fetch, now),
+        )
