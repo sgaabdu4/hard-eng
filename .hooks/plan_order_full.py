@@ -16,6 +16,7 @@ from test_boundaries import (
     TEMPLATE_SUFFIXES,
     first_test_commit,
     has_todo_placeholder,
+    same_test,
     test_only_commit,
 )
 
@@ -228,6 +229,21 @@ def _regression_tests(text: str) -> set[tuple[str, str]]:
     }
 
 
+def moved_test(branch: Branch, plan: str, row: OrderedRow) -> bool:
+    """Whether a row only follows its test to a new file: the plan at the branch point names the test at another path, which holds it there with the body of the head (#1586)."""
+    path, _, node, _ = row
+    old = _regression_tests("\n".join(branch.lines_before(plan, 0)))
+    places = sorted(where for where, name in old if name == node and where != path)
+    if not places:
+        return False
+    after = plan_order._held(branch.root, branch.head, path) or ""
+    return any(
+        same_test(path, before, after, node)
+        for where in places
+        if (before := plan_order._held(branch.root, branch.point, where))
+    )
+
+
 def repair_change(
     branch: Branch,
     plan: str,
@@ -259,7 +275,7 @@ def push_row_passes(
     added: int,
     changed_at: int,
 ) -> bool:
-    """The push path's late row passes when each row of the plan with its test and files is a repair."""
+    """The push path's late row passes when each row of the plan with its test and files is a repair or follows a moved test."""
     sections, _ = _parse_sections(
         judged_text(branch.root, plan, branch.head), allow_placeholders=True
     )
@@ -270,7 +286,8 @@ def push_row_passes(
         if row[:2] == (where, test[1]) and row[3] <= named
     ]
     return bool(rows) and all(
-        repair_change(branch, plan, row, {(where, row[2]): added}, changed_at)
+        moved_test(branch, plan, row)
+        or repair_change(branch, plan, row, {(where, row[2]): added}, changed_at)
         is not None
         for row in rows
     )
@@ -378,17 +395,20 @@ def row_order_problems(
     kind: str,
     ticked: Ticked | None = None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. `ticked` holds one mark for each Regression row."""
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. A moved test is no new test. `ticked` holds one mark for each Regression row."""
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for at, row in enumerate(rows):
         judged = branch
+        new = added[(row[0], row[2])] is not None
+        if new and kind == "regression" and moved_test(branch, plan, row):
+            continue
         if ticked is not None and ticked.marked(plan, at):
             problems += unfixed_row(branch, plan, row, added[(row[0], row[2])], ticked)
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
-        late = problem is not None and added[(row[0], row[2])] is not None
+        late = problem is not None and new
         if late and (fresh := branch.unshipped()) is not branch:
             judged = fresh
             again = _added(fresh, rows) if again is None else again

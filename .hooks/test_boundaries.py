@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import has_py_test, same_py_non_test
+from py_test_boundaries import has_py_test, same_py_non_test, same_py_test
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
@@ -751,6 +751,43 @@ def match_test_title(
         ):
             return " ".join([*groups, name])
     return None
+
+
+def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
+    """The lines from the one JS/TS or Dart test titled `name` to the next test or the end of its group; empty when not exactly one has that title."""
+    calls = DART_GROUPS if is_dart else JS_GROUPS
+    groups, leaf = grouped_name(name) or ((), name)
+    spans = [
+        (span, table)
+        for held, title, _, span, table in _extract_declarations(text, calls)
+        if title == name
+        or (groups and title == leaf and ends_with_groups(held, groups))
+    ]
+    if len(spans) != 1:
+        return []
+    (start, title_end), table = spans[0]
+    scanned = text if is_dart else _mask_js_regex(text)
+    depth, end = 0, len(text)
+    for token in TITLE_TOKENS[calls].finditer(scanned, title_end):
+        brace = token.group(1)
+        depth += {"{": 1, "}": -1}.get(brace or "", 0)
+        if depth < 0 or (depth == 0 and token.group(2)):
+            end = token.start()
+            break
+    first = text.rfind("\n", 0, start) + 1
+    lines = [line.strip() for line in text[first:end].splitlines()]
+    return [table or "", *(line for line in lines if line)]
+
+
+def same_test(path: str, before: str, after: str, node: str) -> bool:
+    """Whether both texts hold the test `node` with the same body; False in a language whose test bodies are not read."""
+    if path.endswith(".py"):
+        return same_py_test(before, after, node)
+    if (suffix := PurePosixPath(path).suffix.lower()) not in TEMPLATE_SUFFIXES:
+        return False
+    is_dart = suffix == ".dart"
+    lines = _title_test_lines(before, node, is_dart=is_dart)
+    return bool(lines) and lines == _title_test_lines(after, node, is_dart=is_dart)
 
 
 def _strip_rust_tests(source: str) -> str:
