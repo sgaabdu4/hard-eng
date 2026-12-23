@@ -2,14 +2,14 @@
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
     [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare]
-    [--judge [--judge-model M]] [--feature-map] [--compare REV --prune P]
+    [--judge [--judge-agent A] [--judge-model M]] [--feature-map] [--compare REV --prune P]
     [--fallback-model M]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
 setup, and judges final state and recorded events separately. Rubric cases need
---judge, which runs on the other client without tools after two calibration
-reports; without it they are BLOCKED. Each run lists the rule files its tool
+--judge, which runs without tools on the other client, or on --judge-agent, after
+two calibration reports; without it they are BLOCKED. Each run lists the rule files its tool
 results returned; a rule-text case fails before grading when unread. Same-tree
 clean runs (including --fallback-model or partner-client quota fallbacks) are
 reused unless --repeat > 1. --compare REV requires --repeat >= 2 and --prune P
