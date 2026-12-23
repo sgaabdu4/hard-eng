@@ -92,6 +92,15 @@ def missing_script(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     return (project(tmp_path, files),)
 
 
+def unrun_test(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
+    files = {
+        "README.md": "# App\n",
+        "hard-eng.gates.json": '{"packages": [], "shared": []}\n',
+        "e2e/pay.spec.ts": 'test("pays", async () => {});\n',
+    }
+    return (project(tmp_path, files),)
+
+
 def transition_all(tmp_path: Path, _: pytest.MonkeyPatch) -> Arguments:
     root = project(tmp_path, {"src/App.css": ".card { transition: all 0.2s; }\n"})
     return (root, {"src/App.css": [(1, ".card { transition: all 0.2s; }")]})
@@ -194,6 +203,7 @@ FIXTURES: dict[str, Callable[[Path, pytest.MonkeyPatch], Arguments]] = {
         rust_lint_allowed,
         unnamed_markdown,
         missing_script,
+        unrun_test,
         transition_all,
         text_wall,
         untyped_json,
@@ -231,6 +241,10 @@ EXPECTED: dict[str, tuple[str, str]] = {
         "name it where a reader opens it or delete it",
     ),
     "missing_script": ("package.json has no `seed` script", "fix the doc at the cause"),
+    "unrun_test": (
+        "e2e/pay.spec.ts:1 is run by no workflow and no gate",
+        "run each file below in a workflow or a gate, or delete it",
+    ),
     "transition_all": (
         "a transition on every property",
         "List the properties that change",

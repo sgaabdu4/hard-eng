@@ -93,6 +93,7 @@ def test_pre_push_accepts_a_test_the_branch_added_then_deleted(
     root, base = pre_push_feature(tmp_path, completed_plan, shipping_policy)
     (root / "tests").mkdir()
     (root / "tests/test_new.py").write_text(ADDED)
+    (root / ".gitlab-ci.yml").write_text("suite:\n  script:\n    - pytest\n")
     record_challenge(root, commit(root, "add a test").strip(), base)
     push = ["git", "push", "-q", "origin", "feature"]
     first = subprocess.run(push, cwd=root, capture_output=True, text=True, check=False)

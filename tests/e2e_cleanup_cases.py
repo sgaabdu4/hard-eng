@@ -6,6 +6,10 @@ from pathlib import Path
 from conftest import init
 
 
+def suite_files(files: dict[str, str], suffix: str) -> list[str]:
+    return [name for name in files if name.endswith(suffix)]
+
+
 def repo_with_files(root: Path, files: dict[str, str]) -> Path:
     init(root)
     (root / "README.md").write_text("app\n")
@@ -13,7 +17,16 @@ def repo_with_files(root: Path, files: dict[str, str]) -> Path:
         json.dumps(
             {
                 "packages": [],
-                "shared": [],
+                "shared": [
+                    {
+                        "name": "suite",
+                        "command": ["pytest", *suite_files(files, ".py")],
+                    },
+                    {
+                        "name": "specs",
+                        "command": ["vitest", "run", *suite_files(files, ".ts")],
+                    },
+                ],
                 "e2e": {"leftovers": ["python3", "scripts/leftovers.py"]},
             }
         )

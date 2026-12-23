@@ -107,7 +107,12 @@ def spinner_branch(tmp_path: Path, held: Plans, now: Plans) -> Path:
         {
             **SPINNER_FILES,
             "hard-eng.gates.json": json.dumps(
-                {"version": 1, "shared": [], "packages": [], **config}
+                {
+                    "version": 1,
+                    "shared": [{"name": "suite", "command": ["pytest"]}],
+                    "packages": [],
+                    **config,
+                }
             ),
         },
     )

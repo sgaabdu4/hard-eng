@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Iterator
+from functools import reduce
 from pathlib import Path
 
 from forge import is_gitlab_ci, require_ci_checkout
@@ -809,12 +810,20 @@ def _scan_gitlab_jobs(
     return found, scopes, words
 
 
-def _parse_pipeline(text: str) -> dict[object, object]:
-    """The pipeline mapping with its `!reference` values resolved. Raises ValueError or TypeError with the reason when it does not read, and ImportError without PyYAML."""
+def _joined(first: object, second: object) -> object:
+    """The keys of two included files, where the second one wins below each key."""
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return second
+    own = {key: _joined(first.get(key), value) for key, value in second.items()}
+    return {**first, **own}
+
+
+def _parse_pipeline(*texts: str) -> dict[object, object]:
+    """The mapping of the pipeline files, a later one over an earlier one, with its `!reference` values resolved. Raises ValueError or TypeError with the reason when it does not read, and ImportError without PyYAML."""
     import yaml
 
     try:
-        raw = _load_gitlab_yaml(text)
+        raw = reduce(_joined, map(_load_gitlab_yaml, texts))
     except yaml.YAMLError as error:
         raise ValueError("cannot be read as YAML") from error
     resolved = _resolve_references(raw, raw) if isinstance(raw, dict) else None
@@ -870,11 +879,11 @@ def gitlab_workflow_hits(
 
 
 def gitlab_pipeline(
-    text: str,
+    *texts: str,
 ) -> tuple[dict[object, object], dict[str, dict[object, object]]] | None:
     """The pipeline with its `!reference` values resolved, and its jobs with `extends` merged; None when it does not read."""
     try:
-        data = _parse_pipeline(text)
+        data = _parse_pipeline(*texts)
     except (ImportError, TypeError, ValueError):
         return None
     return data, _gitlab_jobs(data)

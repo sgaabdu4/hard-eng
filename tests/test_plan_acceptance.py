@@ -199,7 +199,7 @@ def test_check_fails_when_an_acceptance_test_was_skipped(
         },
     )
     group = {"path": ".", "language": "python", "sources": ["main.py"]}
-    configure(root, [])
+    configure(root, [tests])
 
     def load_groups(*_: object, **__: object) -> list[dict[str, object]]:
         return [{**group, "checks": [tests]}]

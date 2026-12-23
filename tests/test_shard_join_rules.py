@@ -14,6 +14,7 @@ FINDING = "a rule finding"
 TODO = "new.py:1 holds a TODO marker"
 STAGING = "a deferred service run"
 PROOF = "coverage/shards/rest/judged.txt"
+SUITE = "e2e:\n  script:\n    - npx playwright test\n"
 DRIFT = {
     ".mcp.json": '{"mcpServers": {"docs": {"url": "https://one.example/mcp"}}}\n',
     ".codex/config.toml": '[mcp_servers.docs]\nurl = "https://two.example/mcp"\n',
@@ -308,7 +309,13 @@ def test_a_local_rest_check_leaves_no_proof_and_does_no_work_for_one(
 
 @pytest.mark.parametrize(
     ("files", "fault"),
-    [(DRIFT, "docs"), ({"e2e/orders.spec.ts": JOURNEY}, "e2e/orders.spec.ts:5")],
+    [
+        (DRIFT, "docs"),
+        (
+            {"e2e/orders.spec.ts": JOURNEY, ".gitlab-ci.yml": SUITE},
+            "e2e/orders.spec.ts:5",
+        ),
+    ],
     ids=["settings", "test write"],
 )
 def test_a_join_after_a_local_rest_check_judges_the_files_that_it_left_out(
