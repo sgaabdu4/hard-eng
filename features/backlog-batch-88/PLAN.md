@@ -62,6 +62,7 @@ Authority: Autonomous — the maintainer's handover of 23 Dec 2026 asks for all 
 - [x] Logic: each changed file gets one second run over all jobs, for each form of the repository path → `tests/test_shard_split_safe.py::test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path`
 - [x] Logic: each changed file runs two times for many job counts, also when all files changed → `tests/test_shard_second_run.py::test_each_changed_file_runs_two_times_and_no_job_has_only_a_second_run`
 - [x] Logic: a second run that fails in another job names the job of the first run → `tests/test_shard_second_run.py::test_a_failed_second_run_names_the_job_of_the_first_run`
+- [x] Logic: when the test command cannot take the changed files, the job of the first run says that the second run is left out → `tests/test_shard_second_run.py::test_a_command_that_cannot_take_the_files_says_so_in_the_job_of_the_first_run`
 - [x] Regression: the join prints the file with the number to store when a test file is much slower than its stored time or has none; fixed in `.hooks/shard_times.py` and `.hooks/shards.py` → `tests/test_shard_second_run.py::test_the_join_names_a_slow_file_with_the_number_to_store`
 - [x] Logic: a slow runner, a small difference and a project with no stored times give no line → `tests/test_shard_second_run.py::test_the_join_is_silent_when_the_stored_times_hold`
 - [x] Regression: an update replaces a job limit that is exactly the old generated number, in the one-job, the split and the Apple form; fixed in `.hooks/ci_setup.py` and `.hooks/gate_times.py` → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
@@ -98,6 +99,7 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: 120 test files (all that use the shared page helper, all update tests and all that read the CI setup) gave 4,456 passed and 15 failed. The same 15 fail on `origin/develop` on the same cloud machine: `tests/test_update_run_cost.py` (13), one of `tests/test_gate_speed.py` and one of `tests/test_swift.py`. The shard tests with `tests/test_gitleaks_env.py` gave 783 passed.
+Review round 1: a command such as `pytest --rootdir=.` left the second run out in every job with no line. Its new test failed before the repair and passes after it; the shard tests and `tests/test_gitleaks_env.py` gave 292 passed.
 Red proof: all three Regression tests fail on the tree before their fix, `bad: 0`.
 Replay of run 51139000031 with the true time of the slow file: the slowest job goes from 1,989 s to 1,580 s of work, at a mean of 1,222 s (1.63 to 1.29 times).
 Faster tests: 283 captures of still pages with and without the wait gave 0 differences, 9.6 s against 3.5 s for one capture. Two update test files: 151 s before, 133 s after.
