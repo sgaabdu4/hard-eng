@@ -21,7 +21,7 @@ Load for the `Craft` rule in [ux.md](ux.md) and for `look --critique`. A tell is
 
 ## Motion
 
-Judge motion from the code or the plan, never from a still picture. `look --critique` sees only pictures, so it skips this section.
+Judge motion from the code or the plan, never from a still picture. `look --critique` sees only pictures, so it skips this section. Exception to line 15: a movement listed in `approved-motion` of `DESIGN.md` may last up to its listed time, and may repeat without end only when marked `endless`. The project owner approves each value; never add one to silence a finding.
 
 15. A UI transition over 500 ms → 150 to 250 ms for most transitions, and up to 500 ms only for modals and drawers (emil). [code: motion-limits]
 16. `transition: all`, or a transition or keyframe animation of a layout property (width, height, top, left, right, bottom, margin, padding, or a min- or max- size) → name each property; animate `transform` and `opacity` (emil). [code: motion-limits]

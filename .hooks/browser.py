@@ -544,8 +544,10 @@ def measure_page(
     """The faults and the measured values of the page as it is now: the page script and axe, before anything draws on it."""
     from browser_notes import session_actions
     from ui_measure import measure_script, measured_findings, same_element_script
+    from ui_motion import reduced_findings
 
     script = measure_script(session_actions(folder, session), scale, check_folds)
+    script = f"window.__heDesign = {json.dumps(scale)};\n{script}"
     reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     page = json.loads(json.loads(reply))
     measured = cast(dict[str, object], page["measured"])
@@ -569,6 +571,7 @@ def measure_page(
     own_clean = [
         {key: value for key, value in item.items() if key != "path"} for item in own
     ]
+    others += reduced_findings(tool, folder, session, scale)
     return [*others, *axe, *own_clean], measured, bool(page.get("folds"))
 
 
