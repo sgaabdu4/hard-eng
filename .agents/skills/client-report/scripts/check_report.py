@@ -75,7 +75,8 @@ class Page(HTMLParser):
         elif tag == "table" and self._in_links_section:
             self._in_table = True
         elif tag == "tr" and self._in_table:
-            self._row_buf, self._row_hrefs = [], []
+            self._row_buf = list[str]()
+            self._row_hrefs = list[str]()
         elif tag == "a" and (href := (attr_map.get("href") or "").strip()):
             if self._items:
                 self._items[-1][1].append(href)
