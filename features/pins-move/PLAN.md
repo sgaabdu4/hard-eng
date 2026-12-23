@@ -93,6 +93,7 @@ Execution: One builder. The plan, then for each part a test commit that is red a
 - Risk: a person does not approve the runs. GitHub ends them after 30 days, and the freshness check of other branches still names the pin.
 - Limit: while one pull request is open, later moves wait for it.
 - Limit: a move needs a plan when it changes more than 20 lines of `SOURCE.json`, or adds or deletes a file that the size rule counts. The move of the web guidance of 14 Dec 2026 is such a move. A person adds the plan to the branch.
+- Limit: a CI run that reuses a passed freshness result, or whose freshness check fails, prints no notice.
 - Limit: an action pin with a tag, or with a comment of one or two numbers, is not read. A pin that a project adds to a file that Hard Eng installs is not read.
 - Recovery: revert the change commits and delete the branch `pins/official-copies`. A closed pull request opens again the next day while its pin is due; a dated hold on the `source-freshness` gate stops that.
 
