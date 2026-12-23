@@ -596,41 +596,16 @@ def shipping_base(gates: str) -> str:
     return base if isinstance(base, str) else ""
 
 
-def owed_cut(root: Path, release: str) -> int:
-    """The cut that the debt check asks of a PR into the release branch, read from that check's own answer, so a counted PR and a waiting mark count as there; none when it asks none or cannot judge."""
-    import subprocess
-
-    from debt import debt_point, shrink_problems
-
-    try:
-        point = debt_point(root, f"origin/{release}")
-        asked = "\n".join(shrink_problems(root, point, True))
-    except (ValueError, subprocess.CalledProcessError):
-        return 0
-    for part in asked.split("Fix ")[1:]:
-        number, owed, _ = part.partition(" more recorded findings")
-        if owed and number.isdecimal():
-            return int(number)
-    return 0
-
-
-def move_steps(where: str, release: str, cut: int) -> str:
-    update, branch = (
-        (
-            "merge a waiting Hard Eng update PR first, as it owes no cut, and run this check again; ",
-            (
-                f"`hotfix/<slug>` from `{release}` that also fixes the {cut} recorded findings "
-                f"the next PR into `{release}` must cut from hard-eng.debt.json (HE-DEBT-SHRINK-ONLY)"
-            ),
-        )
-        if cut
-        else ("", f"`hotfix/release-flow` from `{release}`")
-    )
+def move_steps(where: str, release: str) -> str:
     return (
         f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
-        f"Move to the release flow: {update}1. create the branch `develop` from `{release}` "
+        "Move to the release flow: "
+        "merge a waiting Hard Eng update PR first, if one is open, and run this check again; "
+        f"1. create the branch `develop` from `{release}` "
         "on the forge, on its web page or with its API, as a local push runs this check; "
-        f"2. on a branch {branch}, "
+        f"2. on a branch `hotfix/release-flow` from `{release}`, which may owe a cut of the recorded "
+        "findings in hard-eng.debt.json (HE-DEBT-SHRINK-ONLY; after the change, "
+        f"`python3 .hooks/hard-eng.py check --base origin/{release}` on that branch prints the exact number), "
         f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
         "make every check named in `shipping.checks` run on `develop` pushes "
         "(workflow push branches and job conditions), "
@@ -706,5 +681,5 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
         if has_yaml and base and base != release:
             staged_hits += staging_hits(name, source, loaded, release, default, done)
     if first and base == release:
-        hits.append(move_steps(first, release, owed_cut(root, release)))
+        hits.append(move_steps(first, release))
     return hits + staged_hits
