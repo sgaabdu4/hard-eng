@@ -227,6 +227,24 @@ What this stops, and what it does not. With one login for the person and the age
 - After the merge it reads the tree of the merged commit. If that tree is not the judged one, it says that the merge happened and that the base branch holds a tree that no check judged.
 
 The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
+## Review
+
+`hard-eng review --base <commit> [--root <dir>]` runs the review loop of a branch. The program starts no model and makes no network call: the session that wrote the change hands the printed brief to a separate reviewer session and brings back its reply.
+
+1. `hard-eng review --base <commit>` prints the brief for HEAD: the task, the JSON form of the reply, the open and the declined points of the last round, the commits since the last read head, the changed files, the whole diff from the merge base to HEAD, and the exact next command. It refuses a working tree with changes that are in no commit. When a round has read HEAD with the same diff, it prints the result of that round and no brief.
+2. `hard-eng review --base <commit> --head <commit> --reply <file>` records the reply as one round. `--head` is the full id of HEAD, so a reply for an older head is refused.
+3. `hard-eng review --base <commit> --decline <point> --reason <text>` closes a point of the last round that is wrong. The reason shows in each later result and brief.
+
+The first line of a result is one of these:
+
+- `hard-eng review: clean`: no open must-fix point. A point that is only worth fixing never blocks.
+- `hard-eng review: repair`: an open must-fix point.
+- `hard-eng review: change approach`: the last two rounds had an open must-fix point in the same file. The result names the files.
+- `hard-eng review: new round needed`: only after a decline, when HEAD has moved since the last round.
+
+The exit code is 0 only for a clean result on the present HEAD, 2 for a wrong form, and 1 for everything else, the brief too. A commit after a clean round needs a new round.
+
+The rounds are in the data folder, in `reviews/`, one file for each branch of a repository, so each worktree of a clone sees the same rounds. A rebase or an amend keeps them. A branch that starts again from the base under an old name starts at round 1. A file that cannot be read is refused with its path, and never counts as no round.
 
 ## Batch
 
