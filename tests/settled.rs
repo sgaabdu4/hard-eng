@@ -595,7 +595,6 @@ enum Makes {
     Folder,
     LinkToFolder,
     Preload,
-    Dependency,
 }
 
 impl Makes {
@@ -610,7 +609,6 @@ impl Makes {
             Makes::Twice => add("\"private\": true,\n  ")?,
             Makes::Line => add("\"description\": \"a\u{2028}b\",\n  ")?,
             Makes::Comment => add("// a note\n  ")?,
-            Makes::Dependency => add("\"dependencies\": {\"left\": \"1.0.0\"},\n  ")?,
             Makes::Folder => fs::create_dir_all(&path)?,
             Makes::LinkToFolder => std::os::unix::fs::symlink(".", &path)?,
             Makes::Preload => {
@@ -636,12 +634,6 @@ impl Makes {
                     "the package graph cannot name the packages that the tests depend on: {file} cannot be read as strict JSON, or a field in it has the wrong form"
                 ),
                 JSON,
-            ),
-            Makes::Dependency => (
-                format!(
-                    "the package graph cannot name the packages that the tests depend on: bun.lock does not match {file}"
-                ),
-                "Run bun install, so that bun.lock matches each package.json.",
             ),
             Makes::Folder | Makes::LinkToFolder => (
                 format!("{file} is a link, or lies behind a link, or is not a regular file"),
@@ -677,9 +669,7 @@ fn run_refused(row: &Refused) -> Fine {
         Some(changed) => repo.append(changed, "\nexport const touched = 1;\n")?,
         None => {}
     }
-    if row.name != "lock-committed" {
-        locks::commit_matching_lock(&mut repo)?;
-    }
+    locks::commit_matching_lock(&mut repo)?;
     let (why, step) = match told {
         Some(told) => told,
         None => row.makes.apply(&repo, row.file)?,
@@ -718,16 +708,42 @@ fn run_refused(row: &Refused) -> Fine {
 }
 
 #[test]
-fn an_old_lock_refuses_every_job_and_names_the_manifest_that_differs() -> Fine {
-    for (name, is_committed) in [("lock-changed", false), ("lock-committed", true)] {
-        run_refused(&Refused {
-            name,
-            file: "packages/app-two/package.json",
-            is_committed,
-            changed: Some(INVOICE),
-            alias: None,
-            makes: Makes::Dependency,
+fn an_old_lock_stops_every_command_before_a_job_and_names_the_manifest_that_differs() -> Fine {
+    let file = "packages/app-two/package.json";
+    for is_committed in [false, true] {
+        let mut repo = ws::ready(&format!("settled-old-lock-{is_committed}"))?;
+        commit_all(&mut repo)?;
+        repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+        let plan =
+            |repo: &ws::Repo, command| ws::hard_eng(&repo.root, &[command, "--base", &repo.base]);
+        for command in ["units", "impact"] {
+            let out = plan(&repo, command)?;
+            assert_eq!(out.status.code(), Some(0), "{command}: {}", said(&out));
+        }
+        repo.edit(file, |text| {
+            let entry = "\"dependencies\": {\"left\": \"1.0.0\"},\n  \"private\"";
+            text.replacen("\"private\"", entry, 1)
         })?;
+        if is_committed {
+            ws::git(&repo.root, &["commit", "-qm", "a dependency", "--", file])?;
+            repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
+        }
+        for command in ["check", "verify", "units", "impact"] {
+            let out = match command {
+                "check" | "verify" => repo.run(command)?,
+                _ => plan(&repo, command)?,
+            };
+            let case = format!("{command}, committed {is_committed}: {}", said(&out));
+            assert_eq!(out.status.code(), Some(1), "{case}");
+            assert_eq!(ws::text(&out.stdout), "", "{case}");
+            let first = format!(
+                "hard-eng: bun.lock does not match {file}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
+            );
+            let errors = ws::text(&out.stderr);
+            assert_eq!(errors.lines().next(), Some(first.as_str()), "{case}");
+            assert!(!repo.records.exists(), "a record is written: {case}");
+            assert!(!repo.xdg.join("hard-eng/store").exists(), "{case}");
+        }
     }
     Ok(())
 }
