@@ -378,7 +378,7 @@ flowchart LR
 | `python3 .hooks/hard-eng.py look <images>` | Fresh cross-agent visual review (`--plan`, `--dispute`, `--critique --refs`). |
 | `python3 .hooks/hard-eng.py ui-library --write` | Write or update `UI-LIBRARY.md` from `ui_library` folders. |
 | `python3 .hooks/hard-eng.py text-walls` | List UI text over caps (`--stdin` for server-built strings). |
-| `python3 .hooks/hard-eng.py decisions <words>...` | Print each `Decision:` line of the plans that holds every word, with its plan and line. |
+| `python3 .hooks/hard-eng.py decisions <words>...` | Print the `Decision:` lines that hold every given word, from the `ux_reference` sections of the plans, with file and line number. |
 | `python3 .hooks/hard-eng.py hot-paths` | List `HE-HOT-PATH` and SQL RLS findings. |
 | `python3 .hooks/hard-eng.py tool-pins` | In this repository: list each pinned tool or action that trails its newest stable release, unless a dated hold names it. |
 | `python3 .hooks/hard-eng.py shard-times <run folder or junit file>...` | Rewrite `hard-eng.shard-times.json`, the shard weights, from the mean time of each test file in CI runs; a file in no run keeps its weight or scales by size. |
