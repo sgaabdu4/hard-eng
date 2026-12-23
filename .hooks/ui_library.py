@@ -49,7 +49,7 @@ COMPONENT_EXPORT = re.compile(
 SCRIPT_EXPORT = re.compile(
     r"^export\s+(?:async\s+)?(?:function|const|class)\s+(\w+)", re.MULTILINE
 )
-TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>"
+TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)*>"
 LINE_PARAMETERS = TYPE_PARAMETERS.replace("[^<>]", r"[^<>\n]")
 DART_MODIFIERS = "base|final|interface"
 KOTLIN_MODIFIERS = "public|internal|private|inline|expect"
