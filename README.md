@@ -430,7 +430,14 @@ No command calls these parts yet. They are readers and process starts for the Da
 
 Three checks keep leaked secrets and unsafe packages out of a change. No command starts them yet: `src/secrets.rs` and `src/packages.rs` hold the readers and the tool starts, and the job list joins them later. They are tested with a stand-in tool and recorded reports, so the tests need no network and no new pin.
 
-**Secrets in changed lines** (`secrets::scan`, `secrets::read`). The fault: a change adds a key, token or password. The scanner is betterleaks 2.0.3. A finding is a file, a line and a rule name, and nothing else is copied out of the report. The program starts the scanner with its own settings: redaction on, no request to any provider, allow comments off, and no settings or ignore file of the project. It takes the default list of skipped paths out of the settings, because that list skips lock files and vendor folders without a word in the report. The report must count exactly the bytes of the changed text files.
+**Secrets in changed lines** (`secrets::scan`, `secrets::read`). The fault: a change adds a key, token or password. The scanner is [Kingfisher](https://github.com/mongodb/kingfisher) 2.23.0. A finding is a file, a line and a rule name, and nothing else is copied out of the report. The program always starts it with `--no-validate` and `--no-update-check`, because its live test sends a found secret to the provider. A trace of a run with these flags shows no network socket. It also switches off allow comments, its safe list, its size limits and its archive reading, and it asks for low confidence rules too, which hold the rule for a generic API key.
+
+The scanner reads copies in a folder of the program, never the project, so no setting or ignore file of the project reaches it. Each changed file has two copies:
+
+- `n/<number>` is the proof copy. Kingfisher skips its imported rules for lock files, vendor folders, images and more by path, and its report still counts such a file as scanned. No flag switches this off, so this copy has a number for a name. It skips a packed file by its first bytes and reads zero-padded text as UTF-16, so this copy starts with one line end and has an odd length. The report must count every copy and every byte.
+- `p/<path>` keeps the path, for the rules that are bound to a file name, such as the one for `nuget.config`.
+
+The program opens a zip or gzip file itself and gives each member a proof copy, turns UTF-16 text with a byte order mark into UTF-8, and names as not proved a packed file that it cannot open.
 
 **Vulnerable packages** (`packages::advisories`). The fault: `bun.lock` holds a package with a published advisory, malware included. The scanner is osv-scanner 2.8.1, one run for the whole lock. A finding is package, version, advisory id and severity. The expected package list comes from `bun.lock`, and a package that the report does not list is named as not proved. After a failed request the scanner still writes a full package list with no advisory, so only its exit codes 0 and 1 are read.
 
@@ -440,11 +447,11 @@ Bun has this setting and does not stop the fault by itself. Its [documentation](
 
 Why these tools, looked up on 23 December 2026:
 
-- [Gitleaks](https://github.com/gitleaks/gitleaks) takes security patches only, and its author moved to [betterleaks](https://github.com/betterleaks/betterleaks). Gitleaks writes a bare list of findings. betterleaks 2 also writes the scan state and the count of bytes that it read, which is the proof that no file was skipped. TruffleHog checks a found key against its provider unless told not to.
+- Kingfisher is the design's choice over betterleaks 2.0.3, the scanner of the first build. Both write how much they read. Kingfisher writes it for each input, with the lines of a finding in its SARIF report, and it has the same rules and more. The two measures above make up for what its count does not show. [Gitleaks](https://github.com/gitleaks/gitleaks) takes security patches only. TruffleHog checks a found key against its provider unless told not to.
 - [`bun audit --json`](https://bun.com/docs/pm/cli/audit) lists only the packages that have an advisory, with no installed version, so a report cannot show what it covered. [osv-scanner](https://github.com/google/osv-scanner) with `--all-packages` lists each package of the lock.
 - `bun info` answers from the registry that Bun installs from, so the program has no HTTP or registry settings code of its own.
 
-Measured with the real tools on a 4 core Linux machine: the secrets check took 1.0 seconds for three changed files; the advisory check 0.7 seconds for a lock of 219 packages; the release age check 15.6 seconds for 217 new packages, so about 72 milliseconds for each package that a change adds.
+Measured with the real tools on a 4 core Linux machine: the secrets check took 2.4 seconds for three changed files and 2.1 seconds for 325 files, against 0.1 and 0.4 seconds for betterleaks alone on the same files, and the first run on a machine took about 50 seconds more, because Kingfisher compiles its rules once; the advisory check 0.7 seconds for a lock of 219 packages; the release age check 15.6 seconds for 217 new packages, so about 72 milliseconds for each package that a change adds.
 
 ## Limits
 

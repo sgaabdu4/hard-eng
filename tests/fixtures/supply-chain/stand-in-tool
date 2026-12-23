@@ -1,18 +1,21 @@
 #!/bin/sh
-# Stands in for a pinned tool: it answers from the .fake folder of the folder it starts in.
-printf '%s\n' "$@" >> .fake/args
-case "$1 $*" in
-config\ *) exec cat .fake/config.toml ;;
-info\ *) name=$(printf '%s' "$2" | tr / _) ;;
-filesystem\ *--max-archive-depth=0*) name=report ;;
-filesystem\ *) name=whole ;;
-*) name=report ;;
-esac
+# Stands in for a pinned tool: it answers from .fake where it starts, else from the folder of the link that started it.
+fake=.fake
+[ -d "$fake" ] || fake=$(dirname "$0")
+printf '%s\n' "$@" >> "$fake/args"
+name=report
+output=
+case "$1" in info) name=$(printf '%s' "$2" | tr / _) ;; esac
 for arg in "$@"; do
     case "$arg" in
-    --config=*) cat "${arg#--config=}" > .fake/used-config ;;
+    --output=*) output=${arg#--output=} ;;
+    ./n | ./p) cp -R "$arg" "$fake/" ;;
     esac
 done
-[ ! -f .fake/stderr ] || cat .fake/stderr >&2
-cat ".fake/$name.json"
-exit "$(cat ".fake/$name.exit" 2>/dev/null || echo 0)"
+[ ! -f "$fake/stderr" ] || cat "$fake/stderr" >&2
+if [ -z "$output" ]; then
+    cat "$fake/$name.json"
+elif [ -f "$fake/$name.json" ]; then
+    cat "$fake/$name.json" > "$output"
+fi
+exit "$(cat "$fake/$name.exit" 2>/dev/null || echo 0)"

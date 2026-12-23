@@ -1,17 +1,46 @@
 use crate::git::{self, Added};
+use crate::plain;
 use crate::report::{Location, Outcome};
 use crate::work::{self, TempFolder};
+use flate2::read::MultiGzDecoder;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::Path;
-use std::process::Output;
+use zip::ZipArchive;
 
-const FOUND_EXIT: i32 = 10;
-const REDACTED: &str = "REDACTED";
+const FOUND_EXIT: i32 = 200;
+const AUDIT: &str = "kingfisher.repository-audit.v1";
+const REPORT: &str = "report.sarif";
+const UNPACKED_BYTES: u64 = 1 << 30;
+const PACKED_DEPTH: u8 = 8;
+// Bzip2, xz, Zstandard, 7-Zip and RAR.
+const CLOSED: [&[u8]; 5] = [
+    b"BZh",
+    b"\xfd7zXZ\x00",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+];
+const FLAGS: [&str; 13] = [
+    "scan",
+    "--no-validate",
+    "--no-update-check",
+    "--git-history=none",
+    "--no-ignore",
+    "--no-safe-list",
+    "--no-limits",
+    "--no-dedup",
+    "--no-extract-archives",
+    "--confidence=low",
+    "--redact",
+    "--format=sarif",
+    "--output=report.sarif",
+];
 
+/// One copy that the scanner reads. The copy at place `i` of a list is `n/<i>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
     pub path: String,
@@ -23,29 +52,86 @@ pub struct File {
 // The fields that hold the secret are not declared, so they are never copied out of the report.
 #[derive(Deserialize)]
 struct Report {
-    schema_version: String,
-    findings: Vec<Finding>,
-    scan: Scan,
+    version: String,
+    runs: Vec<Run>,
 }
 
 #[derive(Deserialize)]
+struct Run {
+    results: Vec<Finding>,
+    properties: Properties,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Finding {
     rule_id: String,
-    location: Place,
+    locations: Vec<Place>,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Place {
-    path: String,
+    physical_location: Physical,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Physical {
+    artifact_location: Artifact,
+    region: Region,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    uri: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Region {
     start_line: u32,
     end_line: u32,
 }
 
 #[derive(Deserialize)]
-struct Scan {
-    state: String,
+struct Properties {
+    repository_audit: Audit,
+}
+
+#[derive(Deserialize)]
+struct Audit {
+    schema: String,
+    summary: Summary,
+    repositories: Vec<Folder>,
+}
+
+#[derive(Deserialize)]
+struct Summary {
+    discovered: usize,
+    scan_succeeded: usize,
+    scan_partial: usize,
+    scan_failed: usize,
+    pending: usize,
+}
+
+#[derive(Deserialize)]
+struct Folder {
+    repository: String,
+    scan: Phase,
+    stats: Stats,
+}
+
+#[derive(Deserialize)]
+struct Phase {
+    status: String,
+}
+
+#[derive(Deserialize)]
+struct Stats {
+    findings: usize,
+    blobs_scanned: usize,
     bytes_scanned: u64,
-    num_findings: usize,
 }
 
 type Places = BTreeSet<(String, Option<u32>, String)>;
@@ -78,212 +164,247 @@ fn judged(text: &str, exit: Option<i32>, files: &[File]) -> Result<Places, Strin
     }
     // A parser message can quote the report, so it is dropped.
     let report: Report = serde_json::from_str(text)
-        .map_err(|_| "the secret scanner wrote no report in the expected JSON form".to_owned())?;
-    if report.schema_version != "1" {
-        return Err("the secret scanner report has an unknown schema version".into());
+        .map_err(|_| "the secret scanner wrote no report in the expected SARIF form".to_owned())?;
+    if report.version != "2.1.0" {
+        return Err("the secret scanner report has an unknown SARIF version".into());
     }
-    if report.scan.state != "complete" {
-        return Err("the secret scan did not complete".into());
-    }
-    if report.scan.num_findings != report.findings.len() {
-        return Err("the secret scanner report does not hold its own count of findings".into());
-    }
-    if (code == FOUND_EXIT) == report.findings.is_empty() {
+    let [run] = report.runs.as_slice() else {
+        return Err("the secret scanner report does not hold one run".into());
+    };
+    if (code == FOUND_EXIT) == run.results.is_empty() {
         return Err("the exit code of the secret scanner and its report disagree".into());
     }
-    let size = files
-        .iter()
-        .map(|file| file.added.is_some().then_some(file.size))
-        .sum::<Option<u64>>();
-    if let Some(size) = size
-        && report.scan.bytes_scanned != size
+    proved(&run.properties.repository_audit, run.results.len(), files)?;
+    places(&run.results, files)
+}
+
+fn proved(audit: &Audit, results: usize, files: &[File]) -> Result<(), String> {
+    if audit.schema != AUDIT {
+        return Err("the secret scanner report has an unknown audit form".into());
+    }
+    let Summary {
+        discovered,
+        scan_succeeded,
+        scan_partial,
+        scan_failed,
+        pending,
+    } = audit.summary;
+    let folders = &audit.repositories;
+    if [scan_partial, scan_failed, pending] != [0, 0, 0]
+        || scan_succeeded != discovered
+        || discovered != folders.len()
+        || folders.iter().any(|one| one.scan.status != "completed")
     {
+        return Err("the secret scan did not complete".into());
+    }
+    if folders.iter().map(|one| one.stats.findings).sum::<usize>() != results {
+        return Err("the secret scanner report does not hold its own count of findings".into());
+    }
+    let copies = folders
+        .iter()
+        .find(|one| one.repository.ends_with("/n"))
+        .ok_or("the secret scanner did not read its copies of the changed files")?;
+    let size: u64 = files.iter().map(|file| file.size).sum();
+    let Stats {
+        blobs_scanned,
+        bytes_scanned,
+        ..
+    } = copies.stats;
+    if blobs_scanned != files.len() || bytes_scanned != size {
         return Err(format!(
-            "the secret scanner read {} of {size} bytes of the changed files",
-            report.scan.bytes_scanned
+            "the secret scanner read {bytes_scanned} of {size} bytes in {blobs_scanned} of {} files",
+            files.len()
         ));
     }
+    Ok(())
+}
+
+fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
+    let unknown = || "the secret scanner names a file that it was not given".to_owned();
     let mut places = Places::new();
-    for finding in report.findings {
-        let Place {
-            path,
-            start_line,
-            end_line,
-        } = finding.location;
-        let path = path.strip_prefix("./").unwrap_or(&path);
-        let Some(file) = named(files, path) else {
-            if !path.contains(REDACTED) {
-                return Err("the secret scanner names a file that it was not given".into());
-            }
-            places.insert((path.to_owned(), Some(start_line), finding.rule_id));
-            continue;
-        };
-        match &file.added {
-            None => {
-                places.insert((file.path.clone(), None, finding.rule_id));
-            }
-            Some(added) => {
-                let line = added
-                    .iter()
-                    .find(|line| (start_line..=end_line).contains(line));
-                if let Some(line) = line {
-                    places.insert((file.path.clone(), Some(*line), finding.rule_id));
+    for finding in results {
+        for place in &finding.locations {
+            let Physical {
+                artifact_location,
+                region,
+            } = &place.physical_location;
+            let uri = artifact_location.uri.as_str();
+            let uri = uri.strip_prefix("./").unwrap_or(uri);
+            // A copy under `n` starts with one line end that the file does not have.
+            let (file, ahead) = match uri.split_once('/') {
+                Some(("n", number)) => (number.parse().ok().and_then(|at: usize| files.get(at)), 1),
+                Some(("p", path)) => (files.iter().find(|file| file.path == path), 0),
+                _ => (None, 0),
+            };
+            let file = file.ok_or_else(unknown)?;
+            let start = region.start_line.saturating_sub(ahead);
+            let end = region.end_line.saturating_sub(ahead).max(start);
+            let line = match &file.added {
+                // The scanner gives line 0 where it counts no lines.
+                Some(added) if start > 0 => {
+                    match added.iter().find(|line| (start..=end).contains(line)) {
+                        Some(line) => Some(*line),
+                        None => continue,
+                    }
                 }
-            }
+                _ => None,
+            };
+            places.insert((file.path.clone(), line, finding.rule_id.clone()));
         }
     }
     Ok(places)
-}
-
-fn named<'a>(files: &'a [File], shown: &str) -> Option<&'a File> {
-    let exact = files.iter().find(|file| file.path == shown);
-    let archive = || {
-        let (outer, _) = shown.split_once('!')?;
-        files
-            .iter()
-            .find(|file| file.added.is_none() && file.path == outer)
-    };
-    // The scanner replaces the secret text everywhere, also inside a path.
-    let redacted = || {
-        let mut fitting = files.iter().filter(|file| fits(&file.path, shown));
-        let first = fitting.next()?;
-        fitting.next().is_none().then_some(first)
-    };
-    exact.or_else(archive).or_else(redacted)
-}
-
-fn fits(path: &str, shown: &str) -> bool {
-    let mut parts = shown.split(REDACTED);
-    let Some(mut rest) = path.strip_prefix(parts.next().unwrap_or_default()) else {
-        return false;
-    };
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return false;
-    };
-    for part in middle {
-        let Some((_, after)) = rest.split_once(part) else {
-            return false;
-        };
-        rest = after;
-    }
-    rest.ends_with(last)
 }
 
 pub fn scan(scanner: &Path, root: &Path, added: &Added) -> Outcome {
     scanned(scanner, root, added).map_or_else(Outcome::Invalid, outcome)
 }
 
+// The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
 fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String> {
-    let (text, whole) = changed_files(root, added)?;
-    let mut places = Places::new();
-    if text.is_empty() && whole.is_empty() {
-        return Ok(places);
-    }
     let temp = TempFolder::create("secrets").map_err(|error| error.0)?;
-    let config = temp.path().join("scanner.toml");
-    let shown = start(scanner, root, &work::os(&["config", "show", "toml"]))?;
-    if !shown.status.success() {
-        return Err("the secret scanner cannot show its settings".into());
+    let files = copy_changes(root, added, temp.path())?;
+    if files.is_empty() {
+        return Ok(Places::new());
     }
-    let shown = String::from_utf8(shown.stdout)
-        .map_err(|_| "the settings of the secret scanner are not UTF-8".to_owned())?;
-    fs::write(&config, without_prefilter(&shown)?).map_err(|error| error.to_string())?;
-    let mut setting = OsString::from("--config=");
-    setting.push(&config);
-    for (files, is_text) in [(text, true), (whole, false)] {
-        if files.is_empty() {
-            continue;
-        }
-        let mut args = work::os(&[
-            "filesystem",
-            "--no-banner",
-            "--log-level=error",
-            "--redact",
-            "--validate=false",
-            "--no-allow-signatures",
-            "--output=-",
-        ]);
-        args.push(format!("--exit-code={FOUND_EXIT}").into());
-        args.push(setting.clone());
-        if is_text {
-            args.push("--max-archive-depth=0".into());
-        }
-        args.extend(files.iter().map(|file| format!("./{}", file.path).into()));
-        let run = start(scanner, root, &args)?;
-        let report = String::from_utf8(run.stdout)
-            .map_err(|_| "the secret scanner report is not UTF-8".to_owned())?;
-        places.extend(judged(&report, run.status.code(), &files)?);
+    let mut args = work::os(&FLAGS);
+    args.push(OsString::from("./n"));
+    if temp.path().join("p").is_dir() {
+        args.push(OsString::from("./p"));
     }
-    Ok(places)
+    // The error output of the scanner can hold the secret, so it is never repeated.
+    let run = work::tool_command(scanner, temp.path())
+        .args(args)
+        .output()
+        .map_err(|error| format!("the secret scanner cannot start: {}", error.kind()))?;
+    let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
+    judged(&report, run.status.code(), &files)
 }
 
-fn changed_files(root: &Path, added: &Added) -> Result<(Vec<File>, Vec<File>), String> {
+/// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed.
+fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, String> {
     let mut lines: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in &added.lines {
         lines.entry(&line.path).or_default().insert(line.line);
     }
-    let size = |path: &str| {
-        fs::metadata(root.join(path))
-            .map(|found| found.len())
-            .map_err(|error| format!("the changed file {path} cannot be read: {error}"))
-    };
-    let mut text = Vec::new();
-    for (path, added) in lines {
-        text.push(File {
-            path: path.to_owned(),
-            size: size(path)?,
-            added: Some(added),
-        });
-    }
-    let mut whole = Vec::new();
+    let mut changed: BTreeMap<&str, Option<BTreeSet<u32>>> = lines
+        .into_iter()
+        .map(|(path, lines)| (path, Some(lines)))
+        .collect();
+    // A link or a submodule holds no file content of its own.
     for path in &added.unknown {
-        // A link or a submodule holds no file content of its own.
-        if !git::is_project_file(root, path) {
-            continue;
+        if git::is_project_file(root, path) {
+            changed.insert(path, None);
         }
-        refuse_utf16(root, path)?;
-        whole.push(File {
-            path: path.clone(),
-            size: size(path)?,
-            added: None,
-        });
     }
-    Ok((text, whole))
+    let mut files = Vec::new();
+    let mut budget = UNPACKED_BYTES;
+    for (path, mut lines) in changed {
+        let content = fs::read(root.join(path))
+            .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
+        let members = members(&content, PACKED_DEPTH, &mut budget)
+            .map_err(|why| format!("{path} {why}, so the secret check cannot read it"))?;
+        let packed = !members.is_empty();
+        if packed {
+            lines = None;
+        }
+        for bytes in std::iter::once(content).chain(members) {
+            let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
+            if !packed {
+                write(folder, &format!("p/{path}"), &text)?;
+            }
+            let copy = read_as_is(&text);
+            write(folder, &format!("n/{}", files.len()), &copy)?;
+            files.push(File {
+                path: path.to_owned(),
+                size: copy.len() as u64,
+                added: lines.clone(),
+            });
+        }
+    }
+    Ok(files)
 }
 
-fn refuse_utf16(root: &Path, path: &str) -> Result<(), String> {
-    let mut start = Vec::new();
-    fs::File::open(root.join(path))
-        .and_then(|file| file.take(2).read_to_end(&mut start))
-        .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
-    if start == [0xff, 0xfe] || start == [0xfe, 0xff] {
-        return Err(format!(
-            "{path} is UTF-16 text, which the secret scanner does not read. Next step: save it as UTF-8."
-        ));
+fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !plain::is_inside(Path::new(name)) {
+        return Err(format!("{name} is not a path inside the project"));
     }
-    Ok(())
+    let path = folder.join(name);
+    path.parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&path, bytes))
+        .map_err(|error| format!("the copy {name} cannot be written: {error}"))
 }
 
-// The default settings skip lock files, vendor folders and more by path, without a word in the report.
-fn without_prefilter(settings: &str) -> Result<String, String> {
-    let table = toml::de::DeTable::parse(settings)
-        .map_err(|_| "the settings of the secret scanner do not parse as TOML".to_owned())?;
-    let mut kept = settings.to_owned();
-    let entry = table
-        .get_ref()
-        .iter()
-        .find(|(key, _)| key.get_ref() == "prefilter");
-    if let Some((key, value)) = entry {
-        kept.replace_range(key.span().start..value.span().end, "");
+// Each member of a zip or gzip file, at each depth. Nothing for a file that is not packed.
+fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Vec<Vec<u8>>, &'static str> {
+    let inner = if bytes.starts_with(b"PK\x03\x04") {
+        zip_entries(bytes, budget)?
+    } else if bytes.starts_with(b"\x1f\x8b") {
+        vec![unpacked(MultiGzDecoder::new(bytes), budget)?]
+    } else if CLOSED.iter().any(|start| bytes.starts_with(start)) {
+        return Err("is packed in a form that the program cannot open");
+    } else {
+        return Ok(Vec::new());
+    };
+    let depth = depth.checked_sub(1).ok_or("is packed too many times")?;
+    let mut all = Vec::new();
+    for one in inner {
+        let deeper = members(&one, depth, budget)?;
+        all.push(one);
+        all.extend(deeper);
     }
-    Ok(kept)
+    Ok(all)
 }
 
-// The error output of the scanner can hold the secret, so it is never repeated.
-fn start(scanner: &Path, root: &Path, args: &[OsString]) -> Result<Output, String> {
-    work::tool_command(scanner, root)
-        .args(args)
-        .output()
-        .map_err(|error| format!("the secret scanner cannot start: {}", error.kind()))
+fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Vec<Vec<u8>>, &'static str> {
+    const BROKEN: &str = "is a zip file that cannot be opened";
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| BROKEN)?;
+    let mut entries = Vec::new();
+    for place in 0..zip.len() {
+        let entry = zip.by_index(place).map_err(|_| BROKEN)?;
+        entries.push(unpacked(entry, budget)?);
+    }
+    Ok(entries)
+}
+
+fn unpacked(packed: impl Read, budget: &mut u64) -> Result<Vec<u8>, &'static str> {
+    let mut bytes = Vec::new();
+    packed
+        .take(*budget + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "is a packed file that cannot be opened")?;
+    *budget = budget
+        .checked_sub(bytes.len() as u64)
+        .ok_or("unpacks to more than the program reads")?;
+    Ok(bytes)
+}
+
+// The scanner guesses at UTF-16, so the program turns a marked text into UTF-8 itself.
+fn unicode(bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
+    const WRONG: &str =
+        "is UTF-16 or UTF-32 text that cannot be read. Next step: save it as UTF-8.";
+    if bytes.starts_with(&[0xff, 0xfe, 0, 0]) || bytes.starts_with(&[0, 0, 0xfe, 0xff]) {
+        return Err(WRONG);
+    }
+    let (order, marked): (fn([u8; 2]) -> u16, _) = match bytes.as_slice() {
+        [0xff, 0xfe, rest @ ..] => (u16::from_le_bytes, rest),
+        [0xfe, 0xff, rest @ ..] => (u16::from_be_bytes, rest),
+        _ => return Ok(bytes),
+    };
+    let (pairs, odd) = marked.as_chunks::<2>();
+    let units: Vec<u16> = pairs.iter().map(|pair| order(*pair)).collect();
+    match String::from_utf16(&units) {
+        Ok(text) if odd.is_empty() => Ok(text.into_bytes()),
+        _ => Err(WRONG),
+    }
+}
+
+// The scanner skips or decodes a file by its first bytes and by an even length.
+fn read_as_is(bytes: &[u8]) -> Vec<u8> {
+    let mut copy = vec![b'\n'];
+    copy.extend_from_slice(bytes);
+    if copy.len().is_multiple_of(2) {
+        copy.push(b'\n');
+    }
+    copy
 }
