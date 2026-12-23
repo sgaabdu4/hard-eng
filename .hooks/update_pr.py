@@ -588,9 +588,9 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
-        from update_checkout import landed_on_default
+        from update_carriers import landed_elsewhere
 
-        if landed_on_default(root, update_bases(root)[1], remote):
+        if landed_elsewhere(root, update_bases(root)[1], remote):
             return tip[0]
         print(refusal(strays))
         return None

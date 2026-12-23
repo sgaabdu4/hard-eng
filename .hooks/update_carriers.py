@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 from typing import TYPE_CHECKING
 
+from project_files import UPDATE_REF
 from update_runner import (
     UPDATE_BRANCH,
     candidate_worktree,
@@ -214,3 +215,66 @@ def _fails(root: Path, tip: str, joining: Joining, gitlab: bool) -> bool:
         return bool(gitlab_mr_failed_jobs(root, row, required, sharded))
     repository = "/".join(url.split("/")[3:5]).lower()
     return bool(github_failed_checks(root, repository, head, required, number, branch))
+
+
+def landed_elsewhere(
+    root: Path, default: str, branch: str, *, asks: bool = True
+) -> bool:
+    """Whether the work of `branch` is merged although the shipping base differs: the default branch holds its files, or a merged update PR/MR held its commits, which the forge tells when `asks` allows it. It asks the network, so only a run that is about to refuse calls it."""
+    from update_checkout import landed_on_default
+
+    return landed_on_default(root, default, branch) or (
+        asks and merged_by_request(root, branch)
+    )
+
+
+def on_its_way(commits: list[tuple[str, str, list[str]]], same: bool) -> bool:
+    """The update branch holds a release that the base lacks (not the `same` one) and no commit of a person, so `update-pr` publishes it and no question about a merge is due."""
+    from update_pr import RECORD_SUBJECT, generated
+
+    return not same and all(
+        subject == RECORD_SUBJECT or generated(subject, files)
+        for _, subject, files in commits
+    )
+
+
+def update_landed(
+    root: Path, default: str, commits: list[tuple[str, str, list[str]]], same: bool
+) -> bool:
+    """Whether the default branch or a merged request holds the update branch; the forge is asked only when the update is not on its way."""
+    asks = not on_its_way(commits, same)
+    return landed_elsewhere(root, default, UPDATE_REF, asks=asks)
+
+
+def merged_by_request(root: Path, branch: str) -> bool:
+    """Whether a merged update PR/MR of this repository held each commit of `branch`; a forge that gives no answer says no."""
+    from update_pr import git_lines, holds
+
+    tip = git_lines(root, "rev-parse", "--verify", "--quiet", branch)
+    try:
+        return bool(tip) and any(
+            head == tip[0] or holds(root, tip[0], head) for head in _merged_heads(root)
+        )
+    except NO_ANSWER:
+        return False
+
+
+def _merged_heads(root: Path) -> list[str]:
+    import json
+
+    from forge import detect_forge
+    from shipping import gh, git, origin_repository
+
+    if detect_forge(root) == "gitlab":
+        from gitlab_tools import gitlab_merged_heads
+
+        return gitlab_merged_heads(root, UPDATE_BRANCH)
+    repository = origin_repository(git(root, "remote", "get-url", "origin").strip())
+    fields = ["--limit", "100", "--json", "state,headRefOid,isCrossRepository"]
+    head = ["--head", UPDATE_BRANCH, "--state", "merged"]
+    rows = json.loads(gh(root, "pr", "list", "-R", repository, *head, *fields))
+    return [
+        str(row.get("headRefOid")).lower()
+        for row in rows
+        if row.get("state") == "MERGED" and row.get("isCrossRepository") is False
+    ]

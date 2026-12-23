@@ -27,6 +27,7 @@ from test_update_pr import (
     push_a_fixed_update,
     squash_merge,
 )
+from test_update_run_cost import record_a_commit
 
 
 class MergedGh(FakeGh):
@@ -129,6 +130,19 @@ def test_an_update_that_no_merged_request_holds_is_still_unfinished(
     assert update_runner.apply_update(target) == 0
     assert "unfinished work" in update_result(target)
     assert git(target, "rev-parse", BRANCH) == tip
+
+
+def test_an_update_on_its_way_asks_the_forge_nothing_about_a_merge(
+    feature: tuple[Path, Path, Path], gh: MergedGh, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target, _ = feature
+    ships_to_main(target)
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    record_a_commit(target)
+    assert update_runner.apply_update(target) == 0
+    assert "update-pr" in update_result(target)
+    assert not [call for call in gh.calls if "merged" in call]
 
 
 def test_an_edit_in_the_worktree_of_a_merged_update_is_kept(
