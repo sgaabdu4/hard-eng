@@ -11,6 +11,7 @@ from pathlib import Path
 import change_size
 import pytest
 from conftest import SOURCE, commit, seed_repo
+from test_small_change import put
 
 SPEC = """import {{ test }} from "@playwright/test";
 {imports}
@@ -108,9 +109,7 @@ def project(
 
 
 def change(root: Path, files: Files) -> None:
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
+    put(root, files)
     commit(root, "change")
 
 

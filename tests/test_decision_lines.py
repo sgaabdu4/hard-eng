@@ -1,6 +1,9 @@
 """One parser reads the `Decision:` lines of a plan's ux_reference section."""
 
+from pathlib import Path
+
 import pytest
+from conftest import commit, init
 from decision_lines import DECISION_ROUTE, scan_decisions
 
 GIVEN = "maintainer, in session, 2026-12-01"
@@ -411,3 +414,45 @@ def test_a_refusal_word_inside_the_name_of_the_choice_still_answers(
 ) -> None:
     line = f'Decision: keep `{name}` — the owner said "{said}" 2026-12-22'
     assert owned(line) == frozenset({name.lower()})
+
+
+@pytest.mark.parametrize(
+    "names",
+    [["results", "no results"], ["no results", "results"]],
+    ids=["short-first", "long-first"],
+)
+def test_a_name_inside_a_longer_name_does_not_change_the_answer(
+    names: list[str],
+) -> None:
+    from decision_lines import refuses
+
+    assert not refuses("show no results in the results table", names)
+
+
+def test_the_decisions_command_prints_the_lines_that_hold_the_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An agent finds the owner's earlier words, with their date, session and plan."""
+    import gate_runner
+
+    root = tmp_path / "repo"
+    init(root)
+    declined = 'Decision: the old badges — the owner said "do not fix the old badges" (session 0a1b) 2026-12-01'
+    other = f"Decision: keep the totals bar — {GIVEN}"
+    pending = "Decision: move the badges — pending owner approval 2026-12-02"
+    (root / "features/a").mkdir(parents=True)
+    (root / "features/a/PLAN.md").write_text(plan(declined, other, pending))
+    (root / "PLAN.md").write_text(plan("```", declined, "```"))
+    commit(root, "plans")
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+
+    def found(*words: str) -> str:
+        monkeypatch.setattr("sys.argv", ["hard-eng.py", "decisions", *words])
+        assert gate_runner.main() == 0
+        return capsys.readouterr().out
+
+    assert found("BADGES", "old") == f"features/a/PLAN.md:5: {declined}\n"
+    assert (
+        found() == f"features/a/PLAN.md:5: {declined}\nfeatures/a/PLAN.md:6: {other}\n"
+    )
+    assert found("spinner") == "No Decision line of a plan holds these words.\n"

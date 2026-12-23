@@ -92,6 +92,7 @@ ASK = "Add the new part PromoSpinner?"
         ("PromoSpinner", said(ADD, ASK, "add PromoSpinner"), False),
         ("PromoSpinner", said(ADD, ASK, end=f"{DAY} for the header"), False),
         ("PromoSpinner", said(f'{ADD}, "Card"', ASK), False),
+        ("PromoSpinner", said('change "PromoSpinner"', ASK), False),
         ("PromoSpinner", said(ADD, ASK, end=f'{DAY} (session a"b"c)'), False),
         (
             "PromoSpinner",
