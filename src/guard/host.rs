@@ -308,18 +308,71 @@ fn decoded(part: &str) -> String {
         .map_or_else(|| part.to_owned(), |(_, value)| value.into_owned())
 }
 
+/// The query without its strings and comments, where the command holds it as text.
+fn query(word: &Word) -> String {
+    if let Ok(serde_json::Value::Object(body)) = serde_json::from_str(&word.text) {
+        let query = body.get("query").and_then(serde_json::Value::as_str);
+        return without_strings(query.unwrap_or_default());
+    }
+    if word.text.starts_with('{') {
+        return word.source.clone();
+    }
+    let text = word.text.split_once('=').map_or("", |(_, text)| text);
+    if text.contains("mutation") {
+        return without_strings(text);
+    }
+    let start = word.source.split_once("mutation");
+    start.map_or_else(String::new, |(_, rest)| {
+        format!("mutation{}", without_strings(rest))
+    })
+}
+
+fn without_strings(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        if c == '#' {
+            rest.find(|c| *c == '\n');
+            out.push('\n');
+            continue;
+        }
+        out.push(c);
+        if c != '"' {
+            continue;
+        }
+        if let Some(mut block) = rest.as_str().strip_prefix("\"\"") {
+            while let Some((inside, after)) = block.split_once("\"\"\"") {
+                block = after;
+                if !inside.ends_with('\\') {
+                    break;
+                }
+            }
+            rest = block.chars();
+            continue;
+        }
+        while let Some(c) = rest.next() {
+            match c {
+                '\\' => drop(rest.next()),
+                '"' => break,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Reads the text as it stands in the command, with the here-documents inside it.
 fn graphql<'w>(program: &str, texts: impl Iterator<Item = &'w Word>) -> Option<Refusal> {
     for word in texts {
-        let names: Vec<&str> = word
-            .source
+        let query = query(word);
+        let names: Vec<&str> = query
             .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
             .collect();
         if !names.contains(&"mutation") {
             continue;
         }
         let calls = |name: &&&str| {
-            word.source
+            query
                 .split(**name)
                 .skip(1)
                 .any(|rest| rest.trim_start().starts_with('('))
