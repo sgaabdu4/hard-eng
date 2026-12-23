@@ -911,14 +911,9 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
     return (detail[0], detail[1]) if detail is not None else None
 
 
-def base_first_note(root: Path, revision: str, task: str) -> str | None:
-    """Ship goes on for the task PR/MR at `task` when it targets the update base and a failing verified update needs a base repair first."""
-    if update_running(root):
-        return None
-    if (blocked := _base_blocked_detail(root, task)) is None:
-        return None
-    url, base, reason = blocked
-    follow = (
+def after_merge_steps(base: str) -> str:
+    """What brings the open update onto `base` after another PR/MR merged there first."""
+    return (
         f"After it merges, run `{UPDATE_COMMAND}`. "
         f"If `{UPDATE_BRANCH}` or `origin/{UPDATE_BRANCH}` stays behind `origin/{base}` "
         f"with cleanup or debt-record commits, save each tip locally first "
@@ -934,6 +929,16 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
         f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse <remote-backup>) origin --delete {UPDATE_BRANCH}` "
         f"and run `{UPDATE_COMMAND}` again."
     )
+
+
+def base_first_note(root: Path, revision: str, task: str) -> str | None:
+    """Ship goes on for the task PR/MR at `task` when it targets the update base and a failing verified update needs a base repair first."""
+    if update_running(root):
+        return None
+    if (blocked := _base_blocked_detail(root, task)) is None:
+        return None
+    url, base, reason = blocked
+    follow = after_merge_steps(base)
     if reason == "base":
         return (
             f"Hard Eng: newer verified revision {revision} came before this PR opened, but the update "
