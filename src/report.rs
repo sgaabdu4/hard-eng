@@ -608,6 +608,7 @@ struct Case {
     failed: bool,
     errored: bool,
     skipped: bool,
+    kind: Option<String>,
 }
 
 fn attributes(start: &BytesStart<'_>) -> Result<BTreeMap<String, String>, String> {
@@ -710,7 +711,10 @@ impl JunitState {
                     ));
                 }
                 match name.as_str() {
-                    "failure" => case.failed = true,
+                    "failure" => {
+                        case.failed = true;
+                        case.kind = attributes(start)?.remove("type");
+                    }
                     "error" => case.errored = true,
                     _ => case.skipped = true,
                 }
@@ -758,6 +762,29 @@ pub fn junit_ran_files(path: &Path) -> Result<BTreeSet<String>, String> {
         .filter(|case| !case.skipped)
         .filter_map(|case| case.file)
         .collect())
+}
+
+/// What one case of a JUnit report says. `Failed` holds the type of the failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaseEnd {
+    Passed,
+    Failed(Option<String>),
+    Skipped,
+}
+
+/// Each case of the report with its name, in the order of the report.
+pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
+    let end = |case: &Case| match case {
+        Case { errored: true, .. } => CaseEnd::Failed(None),
+        Case { failed: true, .. } => CaseEnd::Failed(case.kind.clone()),
+        Case { skipped: true, .. } => CaseEnd::Skipped,
+        _ => CaseEnd::Passed,
+    };
+    let named = |case: Case| {
+        let end = end(&case);
+        (case.name, end)
+    };
+    Ok(read_junit(text)?.into_iter().map(named).collect())
 }
 
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {

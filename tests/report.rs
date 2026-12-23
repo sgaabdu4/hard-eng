@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::report::{Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome, read};
+use hard_eng::report::{CaseEnd, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome, read};
 use scratch::scratch;
 use std::error::Error;
 use support::write;
@@ -1009,4 +1009,26 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
     }
     assert!(accepted.is_empty(), "{accepted:?}");
     Ok(())
+}
+
+#[test]
+fn each_case_of_a_junit_report_tells_its_name_and_its_end() {
+    let text = r#"<testsuites tests="4" failures="2" skipped="1"><testsuite tests="4" failures="2" skipped="1">
+<testcase name="a &amp; b"/>
+<testcase name="fails"><failure type="AssertionError"/></testcase>
+<testcase name="no type"><failure/></testcase>
+<testcase name="waits"><skipped/></testcase>
+</testsuite></testsuites>"#;
+    let named = |name: &str, end| (name.to_owned(), end);
+    assert_eq!(
+        hard_eng::report::junit_cases(text),
+        Ok(vec![
+            named("a & b", CaseEnd::Passed),
+            named("fails", CaseEnd::Failed(Some("AssertionError".into()))),
+            named("no type", CaseEnd::Failed(None)),
+            named("waits", CaseEnd::Skipped),
+        ])
+    );
+    let cut = text.replace("</testsuites>", "");
+    assert!(hard_eng::report::junit_cases(&cut).is_err());
 }
