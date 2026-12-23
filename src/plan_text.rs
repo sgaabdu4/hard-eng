@@ -83,7 +83,7 @@ pub(crate) fn missing(missing: &Missing) -> String {
 /// `None`: exactly one plain test has the name.
 pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
     let what = match calls {
-        Calls::One => return None,
+        Calls::One(_) => return None,
         Calls::None => {
             "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text, with no name of a describe block)."
         }
@@ -95,6 +95,28 @@ pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
         }
     };
     Some(format!("{file} {what}"))
+}
+
+pub(crate) fn changed_test(file: &str, commit: &str) -> String {
+    format!(
+        "the test in {file} has another text than at the commit {commit}, where it must fail, so a run would compare two tests. Next step: commit the final text of the test before the fix."
+    )
+}
+
+pub(crate) fn test_as_fix(file: &str) -> String {
+    format!(
+        "proof.fixes names the test file {file}, and a change of a test is no fix. Next step: name the files of the code that the fix changes."
+    )
+}
+
+pub(crate) const OWN_FAULT: &str = "no file of proof.fixes differs between the base and the head, so the fault came and went in this branch. Next step: use the kind test for this row, or give the right base.";
+
+pub(crate) fn settled(same_text: bool) -> &'static str {
+    if same_text {
+        "settled; the base holds the same row and the same test"
+    } else {
+        "settled; the base holds the same row and a test of this name. The text of the test changed since the base, and no run shows that it still catches the fault"
+    }
 }
 
 pub(crate) fn language_fault(file: &str) -> String {
@@ -124,7 +146,7 @@ pub(crate) fn regression_fault(fault: &regression::Fault) -> String {
             commits.join(", ")
         ),
         Fault::OtherParent(commits) => format!(
-            "the parent of {} is not the commit before it in the history since the base. Next step: rebase the branch onto the base, or give the commit where the branch starts as --base.",
+            "the parent of {} is not the commit before it in the history since the base. Next step: fetch the whole history (git fetch --unshallow) when this clone does not hold it. Else rebase the branch onto the base, or give the commit where the branch starts as --base.",
             commits.join(", ")
         ),
         Fault::SourceNotKnown(files) => format!(

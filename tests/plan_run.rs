@@ -6,7 +6,6 @@ use scratch::scratch;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -148,17 +147,10 @@ impl Project {
             ),
         ])?;
         git(&project.top, &["init", "-q", "-b", "main"])?;
-        project.base = project.commit(&[])?;
-        let version = fs::read_dir(command::bun_dir()?)?
-            .next()
-            .ok_or("bun is not installed: run hard-eng tools install")??;
-        let done = Command::new(version.path().join("bun"))
-            .args(["install", "--frozen-lockfile", "--ignore-scripts"])
-            .current_dir(&project.root)
-            .output()?;
-        if !done.status.success() {
-            return Err(format!("bun install: {}", done.stderr.escape_ascii()).into());
+        for (key, value) in [("grep.fullName", "true"), ("color.ui", "always")] {
+            git(&project.top, &["config", key, value])?;
         }
+        project.base = project.commit(&[])?;
         Ok(project)
     }
 
@@ -495,16 +487,190 @@ fn a_test_name_that_stands_twice_in_the_report_gives_no_result() -> Tested {
 }
 
 #[test]
-fn an_old_commit_with_a_test_file_that_does_not_parse_is_named() -> Tested {
+fn a_file_that_does_not_parse_holds_no_test() -> Tested {
     let project = Project::new("plan-not-parsed")?;
     let broken = format!("{}\ntest(", plain_test());
+    let landed = project.commit(&[("packages/app/broken.test.ts", &broken)])?;
     project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &broken)])?;
-    let old = git(&project.top, &["rev-parse", "HEAD"])?;
     project.commit(&[(TEST, &plain_test())])?;
     project.commit(&[(FIX, FIXED)])?;
     project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    project.commit(&[(TEST, &broken)])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(1, &[&format!("{TEST} does not parse")]);
+    Ok(())
+}
+
+#[test]
+fn a_test_that_changes_after_it_failed_is_not_proved() -> Tested {
+    let project = Project::new("plan-changed-test")?;
+    let wrong = test_text(NAME, "expect(sum(2, 0)).toBe(99);");
+    let easy = test_text(NAME, "expect(sum(2, 0)).toBe(2);");
+    let old = project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &wrong)])?;
+    let still = format!("{BROKEN}export const more = 1;\n");
+    project.commit(&[(FIX, &still), (TEST, &easy)])?;
+    let told = project.plan("verify")?;
+    told.says(
+        1,
+        &[
+            &format!("the test in {TEST} has another text than at the commit {old}"),
+            "owed: the runs of 1 regression tests",
+        ],
+    );
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
+fn a_test_file_is_no_fix() -> Tested {
+    let project = Project::new("plan-test-as-fix")?;
+    let row = regression_row("total-is-kept", TEST, NAME, TEST);
+    project.commit(&[(CRITERIA, &criteria(&[row])), (TEST, &plain_test())])?;
+    project.commit(&[(TEST, &format!("{}// more\n", plain_test()))])?;
+    project
         .plan("verify")?
-        .says(1, &[&format!("{TEST} does not parse at the commit {old}")]);
+        .says(1, &[&format!("proof.fixes names the test file {TEST}")]);
+    Ok(())
+}
+
+#[test]
+fn a_fault_that_came_and_went_in_the_branch_is_no_regression() -> Tested {
+    let project = Project::new("plan-own-fault")?;
+    let landed = project.commit(&[(FIX, FIXED)])?;
+    project.commit(&[
+        (CRITERIA, &criteria(&[total_row()])),
+        (TEST, &plain_test()),
+        (FIX, BROKEN),
+    ])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project.plan_from(&landed, "verify")?.says(
+        1,
+        &["row 1 (total-is-kept): no file of proof.fixes differs between the base and the head"],
+    );
+    Ok(())
+}
+
+#[test]
+fn both_runs_have_a_clean_checkout_no_install_script_and_the_ci_setting() -> Tested {
+    let project = Project::new("plan-same-ground")?;
+    let manifest = "{\"name\":\"t\",\"private\":true,\"workspaces\":[\"packages/*\"],\"scripts\":{\"postinstall\":\"echo x > script-ran\"}}\n";
+    let ground = test_text(
+        NAME,
+        "expect([existsSync(\"script-ran\"), process.env[\"CI\"], sum(2, 3)]).toEqual([false, \"true\", 5]);",
+    );
+    let ground = format!("import {{ existsSync }} from \"node:fs\";\n{ground}");
+    project.commit(&[("package.json", manifest)])?;
+    project
+        .proved_in(&ground, FIXED)?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    let project = Project::new("plan-ignored-file")?;
+    let reads = test_text(
+        NAME,
+        "expect([sum(1, 0), process.env[\"LIMIT\"]]).toEqual([1, \"5\"]);",
+    );
+    project.commit(&[(".gitignore", "node_modules\n.env\n")])?;
+    project.write(&[(".env", "LIMIT=5\n")])?;
+    let told = project.proved_in(&reads, FIXED)?;
+    told.says(1, &["on the head the test fails"]);
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_stays_settled_when_its_fix_file_is_gone() -> Tested {
+    let project = Project::new("plan-fix-gone")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let moved = "packages/sum/total.ts";
+    git(&project.top, &["mv", FIX, moved])?;
+    let landed = project.commit(&[(
+        "packages/sum/package.json",
+        "{\"name\":\"@t/sum\",\"version\":\"1.0.0\",\"main\":\"total.ts\"}\n",
+    )])?;
+    let settled = "row 1 (total-is-kept): settled; the base holds the same row and the same test";
+    project.plan_from(&landed, "verify")?.says(0, &[settled]);
+    project.commit(&[("note.txt", "later\n")])?;
+    project.plan_from(&landed, "verify")?.says(0, &[settled]);
+    let new_row = regression_row("other", TEST, "is other", FIX);
+    project.commit(&[(CRITERIA, &criteria(&[total_row(), new_row]))])?;
+    project.plan_from(&landed, "verify")?.says(
+        1,
+        &[&format!(
+            "row 2 (other): no commit since the base changes {FIX}"
+        )],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_settled_row_whose_test_text_changed_says_that_no_run_shows_it() -> Tested {
+    let project = Project::new("plan-settled-changed")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    project.commit(&[(TEST, &format!("{}// more\n", plain_test()))])?;
+    project.plan_from(&landed, "verify")?.says(
+        0,
+        &["settled; the base holds the same row and the same test"],
+    );
+    project.commit(&[(TEST, &test_text(NAME, "expect(1).toBe(1);"))])?;
+    project.plan_from(&landed, "verify")?.says(
+        0,
+        &["The text of the test changed since the base, and no run shows that it still catches the fault"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_criteria_file_that_git_ignores_is_refused() -> Tested {
+    let project = Project::new("plan-ignored")?;
+    project.commit(&[(".gitignore", "node_modules\nfeatures\n")])?;
+    project.write(&[(CRITERIA, &criteria(&[total_row()]))])?;
+    for moment in ["plan", "verify"] {
+        project
+            .plan(moment)?
+            .says(1, &[&format!("Git ignores {CRITERIA}")]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_outside_the_folder_of_the_project_is_no_fix() -> Tested {
+    let project = Project::inside("plan-outside", "site")?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    let outside = project.top.join(FIX);
+    fs::create_dir_all(outside.parent().ok_or("a file has a folder")?)?;
+    fs::write(&outside, FIXED)?;
+    project.commit(&[])?;
+    project
+        .plan("verify")?
+        .says(1, &[&format!("no commit since the base changes {FIX}")]);
+    Ok(())
+}
+
+#[test]
+fn a_test_in_a_modules_folder_is_not_the_test_of_the_row() -> Tested {
+    let project = Project::new("plan-modules")?;
+    let path = "packages/app/node_modules/x/total.test.ts";
+    project.write(&[(path, &plain_test())])?;
+    git(&project.top, &["add", "-f", path])?;
+    let landed = project.commit(&[])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.lacks(&["the base already holds this test"]);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_the_index_hides_stops_the_plan_moment() -> Tested {
+    let project = Project::new("plan-hidden")?;
+    project.write(&[(CRITERIA, &criteria(&[total_row()]))])?;
+    git(&project.top, &["update-index", "--assume-unchanged", FIX])?;
+    project
+        .plan("plan")?
+        .says(1, &["hidden from the check by the index"]);
     Ok(())
 }
 

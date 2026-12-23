@@ -13,16 +13,17 @@ const MODIFIERS: [&str; 9] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Calls {
+pub enum Calls<'a> {
     None,
-    One,
+    /// The text of the call.
+    One(&'a str),
     /// `test.failing`: the runner turns the result of the test round.
     Failing,
     Several,
 }
 
 /// The `test` and `it` calls whose first argument is the literal text `name`. `Err`: the file does not parse.
-pub fn named(file: &str, source: &str, name: &str) -> Result<Calls, NotParsed> {
+pub fn named<'a>(file: &str, source: &'a str, name: &str) -> Result<Calls<'a>, NotParsed> {
     if !source.contains(name) {
         return Ok(Calls::None);
     }
@@ -57,7 +58,7 @@ pub fn named(file: &str, source: &str, name: &str) -> Result<Calls, NotParsed> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotParsed;
 
-fn call_named(node: Node<'_>, source: &str, name: &str) -> Option<Calls> {
+fn call_named<'a>(node: Node<'_>, source: &'a str, name: &str) -> Option<Calls<'a>> {
     if node.kind() != "call_expression" {
         return None;
     }
@@ -69,11 +70,10 @@ fn call_named(node: Node<'_>, source: &str, name: &str) -> Option<Calls> {
         return None;
     }
     let is_failing = modifiers(node.child_by_field_name("function")?, source)?.contains(&"failing");
-    Some(if is_failing {
-        Calls::Failing
-    } else {
-        Calls::One
-    })
+    if is_failing {
+        return Some(Calls::Failing);
+    }
+    source.get(node.byte_range()).map(Calls::One)
 }
 
 fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
@@ -112,12 +112,24 @@ mod tests {
     #[test]
     fn a_test_is_found_by_its_literal_title_only() {
         let cases = [
-            ("test('sum', () => {})", Calls::One),
-            ("describe('a', () => { it(\"sum\", () => {}) })", Calls::One),
-            ("test(`sum`, () => {})", Calls::One),
-            ("test(/* why */ 'sum', () => {})", Calls::One),
-            ("test.skip('sum', () => {})", Calls::One),
-            ("test.if(true)('sum', () => {})", Calls::One),
+            ("test('sum', () => {})", Calls::One("test('sum', () => {})")),
+            (
+                "describe('a', () => { it(\"sum\", () => {}) })",
+                Calls::One("it(\"sum\", () => {})"),
+            ),
+            ("test(`sum`, () => {})", Calls::One("test(`sum`, () => {})")),
+            (
+                "test(/* why */ 'sum', () => {})",
+                Calls::One("test(/* why */ 'sum', () => {})"),
+            ),
+            (
+                "test.skip('sum', () => {})",
+                Calls::One("test.skip('sum', () => {})"),
+            ),
+            (
+                "test.if(true)('sum', () => {})",
+                Calls::One("test.if(true)('sum', () => {})"),
+            ),
             ("test.failing('sum', () => {})", Calls::Failing),
             ("test.concurrent.failing('sum', () => {})", Calls::Failing),
             ("test('sum', a); it('sum', b)", Calls::Several),

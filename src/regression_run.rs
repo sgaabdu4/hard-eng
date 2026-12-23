@@ -36,10 +36,6 @@ impl History {
         head: &str,
         names: &BTreeSet<&str>,
     ) -> Result<History, CheckError> {
-        let under = match git::plain_path(git::prefix(root)?.trim_end_matches('/').as_bytes()) {
-            folder if folder.is_empty() => folder,
-            folder => format!("{folder}/"),
-        };
         let before = holders_at(root, base, names)?;
         let mut commits: Vec<Commit> = Vec::new();
         for (id, parents) in git::history(root, base, head)? {
@@ -49,10 +45,7 @@ impl History {
                     holders_at(root, &id, names)?,
                 ),
                 Some(parent) => {
-                    let changes: BTreeSet<String> = git::paths_between(root, parent, &id)?
-                        .iter()
-                        .filter_map(|path| path.strip_prefix(&under).map(str::to_owned))
-                        .collect();
+                    let changes = changed(root, parent, &id)?;
                     let known = if parent == base {
                         Some(&before)
                     } else {
@@ -94,6 +87,18 @@ impl History {
         });
         (base, commits.collect())
     }
+}
+
+/// The paths under `root` that differ between two commits.
+pub(crate) fn changed(root: &Path, from: &str, to: &str) -> Result<BTreeSet<String>, CheckError> {
+    let under = match git::plain_path(git::prefix(root)?.trim_end_matches('/').as_bytes()) {
+        folder if folder.is_empty() => folder,
+        folder => format!("{folder}/"),
+    };
+    Ok(git::paths_between(root, from, to)?
+        .iter()
+        .filter_map(|path| path.strip_prefix(&under).map(str::to_owned))
+        .collect())
 }
 
 pub(crate) fn plain(paths: Vec<String>) -> BTreeSet<String> {
@@ -142,6 +147,7 @@ fn holders_after(
     Ok(holders)
 }
 
+/// A file that does not parse holds no test, because no runner can start one from it.
 fn add_holder(
     root: &Path,
     rev: &str,
@@ -153,15 +159,11 @@ fn add_holder(
         return Ok(());
     }
     let path = git::plain_path(file.as_bytes());
-    let source = String::from_utf8(git::blob_at(root, rev, file)?).map_err(|_| {
-        CheckError(format!(
-            "{path} at the commit {rev} is not UTF-8 text, so its tests are not known. Next step: write that commit again with the file as UTF-8."
-        ))
-    })?;
+    let Ok(source) = String::from_utf8(git::blob_at(root, rev, file)?) else {
+        return Ok(());
+    };
     for name in names {
-        let calls = test_calls::named(file, &source, name).map_err(|_| CheckError(format!(
-            "{path} does not parse at the commit {rev}, so its tests are not known. Next step: write that commit again so that the file parses, or join it with the commit that repairs the file."
-        )))?;
+        let calls = test_calls::named(file, &source, name).unwrap_or(Calls::None);
         if calls != Calls::None {
             let files = holders.entry((*name).to_owned()).or_default();
             files.insert(path.clone());
@@ -193,7 +195,7 @@ enum Stop {
     NotRun(String),
 }
 
-/// Runs each named test on the old code and on the head, in the memory of one test booking.
+/// Runs each named test on the old code and on the head, each in a clean checkout, in the memory of one test booking.
 pub(crate) fn run(
     root: &Path,
     head: &str,
@@ -203,13 +205,17 @@ pub(crate) fn run(
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
         lease.partial();
-        let mut old: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for ask in asks {
-            let files = old.entry(&ask.commit).or_default();
-            files.insert(&ask.replay_file);
+            for (commit, file) in [
+                (ask.commit.as_str(), &ask.replay_file),
+                (head, &ask.head_file),
+            ] {
+                wanted.entry(commit).or_default().insert(file);
+            }
         }
-        let mut replays = BTreeMap::new();
-        for (commit, files) in old {
+        let mut runs = BTreeMap::new();
+        for (commit, files) in wanted {
             let program = bun.fresh_path()?;
             let start = |command| lease.output(command);
             let seen = match Prepared::new(root, commit, &program, start) {
@@ -219,16 +225,17 @@ pub(crate) fn run(
                     .map(|file| (*file, Err(Stop::NotRun(error.0.clone()))))
                     .collect(),
             };
-            replays.insert(commit, seen);
+            runs.insert(commit, seen);
         }
-        let now = run_files(root, head, bun, lease, &units)?;
         Ok(asks
             .iter()
             .map(|ask| {
-                let old = replays
-                    .get(ask.commit.as_str())
-                    .and_then(|seen| seen.get(ask.replay_file.as_str()));
-                answer(&ask.name, old, now.get(ask.head_file.as_str()))
+                let seen = |commit: &str, file: &str| runs.get(commit)?.get(file);
+                answer(
+                    &ask.name,
+                    seen(&ask.commit, &ask.replay_file),
+                    seen(head, &ask.head_file),
+                )
             })
             .collect())
     })

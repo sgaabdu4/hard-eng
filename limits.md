@@ -192,9 +192,16 @@
 - A test title must be one literal text with no escape. A title from `test.each`, a joined text or a renamed `test` function is not found. The name of a `describe` block is not part of the title, so two tests of one file with the same title are refused.
 - The report gives the type of an error, not its origin. Project code or a `beforeEach` hook that throws an error with the name `AssertionError` counts as a failed check of the test.
 - An error of another type on the old code is no proof, also when it is the fault itself. Write such a test with an `expect` around the call.
-- The old commit gets no install script and no file that Git ignores. A test that needs one of them can fail there for that reason; only an assertion counts as proof.
-- The install of the old commit reads the package cache of the person, and the network for a package that the cache does not hold.
+- Both runs are without install scripts and without the files that Git ignores. A test that needs one of them fails on the head too, so its row is not proved.
+- Only the text of the test call is compared between the old commit and the head. A helper, a hook or a constant outside the call can change in between, and the review must read it.
+- The install of a commit reads the package cache of the person, and the network for a package that the cache does not hold.
 - A `test`, `journey` or `pin` row is proved to name a test that is there, not that the test passes. `verify` runs it. A `pin` row does not check that the base holds a test of that name, only the file.
 - The base row is read from the same path. When a criteria file moves, its old regression rows are no longer settled and are told as tests that the base already holds.
+- A test file that does not parse, or is not UTF-8 text, counts as a file with no test.
+- A test with a new title is a new test, also when only the title changed. Rename it in a commit of its own after the row has landed, or before the test must fail.
+- `--base` is taken as given. With HEAD as the base, every row that is already in the file is settled and nothing runs.
+- A test that never gives control back, such as an endless loop, has no time limit.
+- `expect.unreachable` gives an error of its own type, so it is no proof on the old code.
+- A project with no workspace package gets no run, because the settings of its tests are not known.
 - The history from the base to HEAD must be one line of commits that each have one parent.
 - `plan` writes no record, so no later command reads its answer yet.
