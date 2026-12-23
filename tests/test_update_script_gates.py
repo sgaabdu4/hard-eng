@@ -22,7 +22,7 @@ def project(
     app.mkdir()
     (app / "package.json").write_text(json.dumps({"scripts": scripts}))
     checks = [{"name": name, "command": words} for name, words in commands.items()]
-    config = {
+    config: dict[str, object] = {
         "version": 1,
         "shared": [],
         "packages": [{"path": "app", "language": "javascript", "checks": checks}],
@@ -118,14 +118,11 @@ def test_each_package_file_is_read_one_time_for_all_its_script_gates(
     plain = Path.read_text
 
     def counted(
-        path: Path,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
+        path: Path, encoding: str | None = None, errors: str | None = None
     ) -> str:
         if path.name == "package.json":
             reads.append(path)
-        return plain(path, encoding, errors, newline)
+        return plain(path, encoding, errors)
 
     monkeypatch.setattr(Path, "read_text", counted)
     found = update_gates.changed_gate_keys(tmp_path, base)
