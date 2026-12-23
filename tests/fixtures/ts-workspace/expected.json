@@ -18,6 +18,7 @@
     "js-lint",
     "js-test",
     "js-types",
+    "own-rules",
     "switch-offs-added"
   ],
   "tests": [
