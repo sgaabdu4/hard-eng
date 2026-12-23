@@ -57,11 +57,13 @@ Authority: Autonomous — the maintainer's handover of 23 Dec 2026 asks for all 
 ## Acceptance + steps
 
 - [x] Regression: the second run of a changed test file runs in the job with the least work at its turn, not in the job of its first run; fixed in `.hooks/shards.py` and `.hooks/zone_rerun.py` → `tests/test_shard_second_run.py::test_the_second_run_of_a_slow_changed_file_is_in_another_job`
-- [x] Logic: a job never has only a second run; that run goes back to the job of its file → `tests/test_shard_second_run.py::test_a_second_run_does_not_stand_alone_in_a_job`
+- [x] Logic: a job never has only a second run; with no file to spare, that run goes back to the job of its file → `tests/test_shard_second_run.py::test_a_second_run_does_not_stand_alone_in_a_job`
+- [x] Logic: while a job has a file to spare, no job runs a file two times and no job is empty: a job with only a second run takes the first run of that file, else the smallest file of a job with files to spare → `tests/test_shard_second_run.py::test_no_job_runs_a_file_two_times_while_another_job_can_give_a_file`
 - [x] Logic: the impact step installs Dart for a second run too → `tests/test_shard_split_safe.py::test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs`
 - [x] Logic: each changed file gets one second run over all jobs, for each form of the repository path → `tests/test_shard_split_safe.py::test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path`
 - [x] Logic: each changed file runs two times for many job counts, also when all files changed → `tests/test_shard_second_run.py::test_each_changed_file_runs_two_times_and_no_job_has_only_a_second_run`
 - [x] Logic: a second run that fails in another job names the job of the first run → `tests/test_shard_second_run.py::test_a_failed_second_run_names_the_job_of_the_first_run`
+- [x] Logic: a failed second run says "this job" for a file that first ran in the same job → `tests/test_shard_second_run.py::test_a_failed_second_run_names_this_job_for_a_file_that_first_ran_here`
 - [x] Logic: when the test command cannot take the changed files, the job of the first run says that the second run is left out → `tests/test_shard_second_run.py::test_a_command_that_cannot_take_the_files_says_so_in_the_job_of_the_first_run`
 - [x] Regression: the join prints the file with the number to store when a test file is much slower than its stored time or has none; fixed in `.hooks/shard_times.py` and `.hooks/shards.py` → `tests/test_shard_second_run.py::test_the_join_names_a_slow_file_with_the_number_to_store`
 - [x] Logic: a slow runner, a small difference and a project with no stored times give no line → `tests/test_shard_second_run.py::test_the_join_is_silent_when_the_stored_times_hold`

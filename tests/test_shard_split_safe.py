@@ -257,7 +257,7 @@ def test_every_test_file_of_this_repository_is_in_one_shard() -> None:
     group = config["packages"][0]
     base, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
     weights = shards.shard_weights(SOURCE, group, base, sizes)
-    parts = shards.split(weights, shards.shard_count(config))
+    parts = shards.split_runs(weights, shards.shard_count(config))[0]
     on_disk = sorted(
         path.relative_to(SOURCE).as_posix()
         for path in (SOURCE / "tests").rglob("test_*.py")
