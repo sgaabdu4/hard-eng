@@ -179,8 +179,9 @@
 
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.
 - The tree of the merged commit is compared, not its commits. A squash or a rebase makes new commits, and no check reads their text.
-- A request that ended with no clear answer can still be finished by the host after the program read the pull request. The line `merge-not-seen` says so.
+- A request that ended with no clear answer can still be finished by the host after the program read the pull request. The line `merge-not-seen` says so. The same is true for a refusal because another merge of the pull request is in progress.
 - An exit of 1 covers a merge that did not happen, one that happened with another tree and one with an unknown result. Only the text tells them apart.
 - The program does not use a merge queue. When the host refuses the merge for a queue or a branch rule, the program prints the host's words.
+- The delivery target of a project (stop at an open pull request, or merge) is not read yet. Who runs `merge` decides it.
 - `merge` reads no approval of a person and no open review thread. A branch rule of the host must ask for them.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.

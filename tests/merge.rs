@@ -324,7 +324,7 @@ fn a_judged_pull_request_is_merged_one_time_with_its_head_and_method() -> Tested
         assert_eq!(
             answer.out,
             format!(
-                "hard-eng merge: merged pull request 7 of owner/name with {method} as {}; its tree {} is the tree that the checks judged\n",
+                "hard-eng merge: pull request 7 of owner/name is merged as {}; its tree {} is the tree that the checks judged\n",
                 commit_id('a'),
                 case.tree
             )
