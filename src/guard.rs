@@ -4,7 +4,7 @@ mod options;
 mod shell;
 
 use options::{Argument, Form};
-use shell::{Call, RUN_TIME, Word};
+use shell::{Call, RUN_TIME, Reading, Word};
 
 /// Why a command is refused, with the step to take.
 enum Refusal {
@@ -35,9 +35,12 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        texts.extend(reading.quoted);
-        for call in reading.calls {
-            if let Some(refusal) = judge(call, base, &mut texts) {
+        texts.extend(reading.quoted.iter().cloned());
+        for call in &reading.calls {
+            if let Some(refusal) = judge(call.clone(), base, &mut texts)
+                && !(matches!(refusal, Refusal::Hidden(_))
+                    && passes(call.clone(), &reading, 3, base, &mut texts))
+            {
                 return Some(refusal.text());
             }
         }
@@ -51,6 +54,34 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         }
     }
     None
+}
+
+/// True when no value that the text gives the words of a call is refused.
+fn passes(
+    call: Call,
+    reading: &Reading,
+    depth: usize,
+    base: &dyn Fn() -> Option<String>,
+    texts: &mut Vec<String>,
+) -> bool {
+    let found = call.words.iter().enumerate().find_map(|(at, word)| {
+        let name = word.source.trim_matches('"').strip_prefix('$')?;
+        let name = match name {
+            "@" => format!("@{}", call.function),
+            _ => name.trim_matches(['{', '}']).to_owned(),
+        };
+        Some((at, reading.given.get(&name)?.as_ref()?))
+    });
+    let Some((at, lists)) = found else {
+        return judge(call, base, texts).is_none();
+    };
+    depth > 0
+        && lists.len() < 32
+        && lists.iter().all(|list| {
+            let mut form = call.clone();
+            form.words.splice(at..=at, list.iter().cloned());
+            passes(form, reading, depth - 1, base, texts)
+        })
 }
 
 /// The words of each program that a shell command starts.
