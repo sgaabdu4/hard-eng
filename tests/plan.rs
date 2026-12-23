@@ -463,6 +463,7 @@ fn a_dependency_on_a_path_that_maps_to_no_package_widens_the_pick_in_the_units_c
             "{\"name\": \"@fixture/app-two\", \"version\": \"1.0.0\", \"private\": true, \"dependencies\": {\"alias\": \"file:../../../elsewhere\"}}\n",
         )],
     )?;
+    locks::commit_matching_lock(&mut repo)?;
     repo.append(
         "packages/consumer/src/summary.ts",
         "\nexport const touched = 1;\n",
@@ -1068,6 +1069,7 @@ fn a_path_that_is_not_valid_utf8_is_refused_by_its_escaped_bytes_in_every_plan_c
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
     commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;
+    locks::commit_matching_lock(&mut repo)?;
     fs::write(repo.root.join("NOTES.md"), "words\n")?;
     let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
     assert_eq!(out.status.code(), Some(1));
