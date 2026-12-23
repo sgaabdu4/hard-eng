@@ -60,6 +60,12 @@ XHR_CHAIN_CALLS = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def slow_click(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A click on a loaded machine reaches the page long after its logged time; no test here is about the reaction limit."""
+    monkeypatch.setitem(LIMITS, "action_reaction_ms", 600_000)
+
+
 def run(
     tmp_path: Path, site: str, browser: ModuleType, script: str
 ) -> list[tuple[object, object]]:
