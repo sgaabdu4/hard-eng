@@ -766,6 +766,24 @@ fn the_words_of_a_reviewer_cannot_look_like_the_words_of_the_program() -> Tested
     Ok(())
 }
 
+/// The edges are those of the Default_Ignorable_Code_Point lines and of U+2028 and U+2029.
+#[test]
+fn each_character_that_shows_nothing_is_told_as_an_escape() -> Tested {
+    let lab = Lab::new("review-ignorable")?;
+    let hidden = "\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\u{180d}\u{180e}\u{180f}\u{200b}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2060}\u{2064}\u{2065}\u{2066}\u{206f}\u{3164}\u{fe00}\u{fe0f}\u{feff}\u{ffa0}\u{fff0}\u{fff8}\u{1bca0}\u{1bca3}\u{1d173}\u{1d17a}\u{e0000}\u{e0001}\u{e0020}\u{e007f}\u{e0100}\u{e01ef}\u{e0fff}";
+    let beside = "\u{ac}\u{ae}\u{34e}\u{350}\u{61b}\u{61d}\u{115e}\u{1161}\u{17b3}\u{17b6}\u{180a}\u{1810}\u{200a}\u{2010}\u{2027}\u{202f}\u{205f}\u{2070}\u{3163}\u{3165}\u{fdff}\u{fe10}\u{fefe}\u{ff00}\u{ff9f}\u{ffa1}\u{ffef}\u{fff9}\u{1bc9f}\u{1bca4}\u{1d172}\u{1d17b}\u{dffff}\u{e1000}";
+    let put = |text: &str| text.chars().map(|c| format!("<{c}>")).collect::<String>();
+    let claim = format!("x {}{}", put(hidden), put(beside));
+    let said = lab.reply(&must_fix("a.txt").replace("It is wrong.", &claim))?;
+    let escapes: String = hidden
+        .chars()
+        .map(|c| format!("<\\u{{{:x}}}>", u32::from(c)))
+        .collect();
+    let told = format!("\n  claim: x {escapes}{}\n", put(beside));
+    assert!(said.out.contains(&told), "{said:?}");
+    Ok(())
+}
+
 #[test]
 fn a_place_with_no_change_to_review_is_refused_with_its_reason() -> Tested {
     let lab = Lab::new("review-place")?;
