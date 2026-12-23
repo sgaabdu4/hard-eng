@@ -1,6 +1,6 @@
 # Backlog batch 61: a sharded workflow whose join can pass without a successful rest job is refused (#1750)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -258,7 +258,7 @@ A missing `!cancelled()` or a condition on the `rest` step keeps the sentence on
 - [x] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
 - [x] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
 - [x] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
-- [ ] No hook entry gets an import, a file open, a process start or a pattern compile, except in the refused case (J5) → N/A — a measure with `hook_work.py`; the result goes in Verification
+- [x] No hook entry gets an import, a file open, a process start or a pattern compile, except in the refused case (J5) → N/A — a measure with `hook_work.py`; the result goes in Verification
 - [x] one command prints accepted or refused with the first line, for `develop` and for the head, and reads only the workflow files and the config → N/A — a tool of the batch outside the repository; the coordinator runs it
 - [x] the Reader and one agent run read the refusal text, and the blind judge folder is ready → N/A — a read by a model; the agent run ends "BLOCKED" while the second model family has no usage, and the result goes in Verification
 
@@ -283,9 +283,9 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - A new stop in installed projects: a project with a workflow of its own can get a new refusal → the comparison on real projects before the last review round. The refusal prints the repair.
 - Existing tests: the policy check is called in `tests/test_ci_default.py`, `tests/test_gitlab_ci.py`, `tests/test_local_stack_setup.py`, `tests/test_shard_workflow.py` and `tests/test_shipping_policy.py`. The file check is called in `tests/test_e2e_recording.py`, `tests/test_gitlab_ci.py`, `tests/test_gitlab_ci_run_facts.py`, `tests/test_local_stack_setup.py`, `tests/test_mise_cache.py`, `tests/test_shard_workflow.py`, `tests/test_workflow_step_lines.py` and, through the project scan, `tests/test_ci_blocking.py`. One expected value changes (R1). Tests that run the whole check on a project with a sharded gate come on top; the build stage lists and runs them.
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
-- Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The time of the hook entries is not measured here; the coordinator runs `hook_work.py`.
+- Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The result of `hook_work.py` is in Verification.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` 992 lines, `.hooks/gitlab_ci.py` 992, `.hooks/workflow_blocking.py` 776, `.hooks/whole_project.py` 945 and `.hooks/comments.py` 985.
+- Size: `.hooks/ci_jobs.py` 992 lines, `.hooks/gitlab_ci.py` 981, `.hooks/workflow_blocking.py` 805, `.hooks/whole_project.py` 996 and `.hooks/comments.py` 998. After the join of `main`, `.hooks/gitlab_ci.py` had 1,001 lines. So the reader of the GitLab join facts is in `.hooks/workflow_blocking.py`, beside the judgement that uses it.
 
 ## ux_reference
 
@@ -293,8 +293,9 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files passed, 158 tests. The new GitLab sentence: 10 failed, 58 passed without its fix, and 68 passed with it. The clear words for a join with `when: always`: 5 failed, 63 passed without the fix, and 68 passed with it. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They passed again after the rebase onto `56a211d87`. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
+Result: Passed
+Evidence: On 23 Dec 2026, on the joined `develop`: static and quick pass. In the rest shard all gates pass but `source-freshness`, which gets HTTP 403 on this machine because it cannot read other repositories; CI runs it. The nine test files of the two checks: 653 passed. The red proof on the head before the rebase: six red runs, none wrong. `hook_work.py` on the head before the rebase: no hook entry has more imports, file opens, process starts or pattern compiles than its base, and the CPU time is inside the band. A Reader with no context read the changed reason for a step condition; it named the right change for both forms and found no false statement.
+Earlier runs: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files passed, 158 tests. The new GitLab sentence: 10 failed, 58 passed without its fix, and 68 passed with it. The clear words for a join with `when: always`: 5 failed, 63 passed without the fix, and 68 passed with it. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They passed again after the rebase onto `56a211d87`. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
 Review round 1 gave three faults, and rules X, Y and Z repair them. The tests of these rules on the head before the repair: 31 failed, 73 passed. After it they pass, 36 in the new file. The first static run after the repair found an in-process cache; it is removed, and the join judgement reads fewer steps instead. Each newly refused same-job cell names its edits, and the edits give a pass, for both forges and both checks.
 A new Reader read eight same-job lines with their files. It named the right change for each one. It found "a step of its own", "remove the line", a plain `check` and "a failed job" unclear; each is reworded, and it then named no unclear target.
 The count for each direction: 146 generated texts, none with a new refusal. Cells from refused to accepted: 0 for both forges and both checks. With no sharded gate each cell keeps its result.
@@ -305,7 +306,7 @@ E2E: N/A — no user journey; the check reads a file.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product makes none.
 
-Retro: Pending — the regression test is the prevention for this fault of the base branch. No new rule text.
+Retro: The check asked only that the `rest` job and the join exist, and not that the join waits for it → `tests/test_join_needs_rest.py::test_each_cell_of_the_table_has_its_result`. No new rule text.
 
 Delivery target: Merge
-Delivery: Pending — the comparison on real projects, the review and the pull request run.
+Delivery: Pending — the review and the pull request run.
