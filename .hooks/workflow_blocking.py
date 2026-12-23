@@ -70,6 +70,8 @@ FIX = "the Hard Eng job and its check steps must be blocking and must be the ste
 
 
 def hard_eng_workflow(name: str, root: Path | None = None) -> bool:
+    if not name.endswith(("hard-eng.yml", ".gitlab-ci.yml")):
+        return False
     path = PurePosixPath(name)
     if path.name == "hard-eng.yml" and ".github" in path.parts:
         return True

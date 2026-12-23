@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 from urllib.parse import unquote
 
-from project_files import UNOWNED
+from project_files import UNOWNED, is_link, name_path
 from whole_project import linked_folder_files
 
 RULE_FILE_NAMES = ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md")
@@ -212,7 +212,7 @@ def size_hits(name: str, rule: Rule, sizes: dict[str, int]) -> list[str]:
 
 
 def is_rule_file(name: str) -> bool:
-    return not name.startswith(UNOWNED) and PurePosixPath(name).name in RULE_FILE_NAMES
+    return not name.startswith(UNOWNED) and name_path(name).name in RULE_FILE_NAMES
 
 
 def folder_link_hits(root: Path, names: list[str]) -> list[str]:
@@ -230,7 +230,7 @@ def folder_link_hits(root: Path, names: list[str]) -> list[str]:
 
 
 def is_linked(root: Path, name: str) -> bool:
-    return not name.startswith(UNOWNED) and (root / name).is_symlink()
+    return not name.startswith(UNOWNED) and is_link(root, name)
 
 
 def rule_file_hits(root: Path, names: list[str]) -> list[str]:

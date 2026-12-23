@@ -1,6 +1,7 @@
 """HE-UI-SOURCE: raw colours and lengths typed in web, CSS and HTML files."""
 
 import re
+from collections.abc import Callable
 
 STYLE_SUFFIXES = (".css", ".scss", ".less")
 SCRIPT_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
@@ -69,6 +70,9 @@ DIGIT = re.compile(r"\d")
 STYLE_OPEN = re.compile(
     r"style=\{\{|\b\w*[Ss]tyles?\s*[=:]\s*\{|\b(?:sx|css)\s*[=:]\s*\{+|StyleSheet\.create\(\s*\{"
 )
+STYLE_WORDS = ("tyle", "sx", "css")
+FUNCTION_WORDS = ("rgb", "hsl", "lab(", "lch(", "hwb(")
+CLASS_WORDS = ("class", "cn(", "clsx(", "twMerge(")
 APPLY = re.compile(r"@apply\b")
 UNIT_NUMBER = r"-?\d*\.?\d+(?:px|rem|em|pt)"
 ARBITRARY_COLOUR = re.compile(
@@ -83,6 +87,7 @@ PALETTE = (
     "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan"
     "|sky|blue|indigo|violet|purple|fuchsia|pink|rose"
 )
+PALETTE_WORD = re.compile(rf"-(?:{PALETTE}|white|black)")
 PALETTE_CLASS = re.compile(
     r"(?<![\w-])(?:[\w-]+:)*(?:text|bg|border(?:-[xytrblse])?|ring|fill|stroke|outline|from|via|to"
     rf"|divide|placeholder|accent|caret|decoration)-((?:{PALETTE})-\d{{2,3}}|white|black)(?:/\d+)?(?![\w-])"
@@ -222,6 +227,7 @@ def used_style_objects(lines: list[tuple[int, str]]) -> re.Pattern[str] | None:
     names = {
         name
         for _, line in lines
+        if "style={" in line
         for hit in STYLE_ATTRIBUTE.finditer(line)
         for name in IDENTIFIER.findall(style_expression(line, hit.end() - 1))
     }
@@ -232,32 +238,70 @@ def used_style_objects(lines: list[tuple[int, str]]) -> re.Pattern[str] | None:
     )
 
 
+def holds_word(code: str, words: tuple[str, ...]) -> bool:
+    return any(word in code for word in words)
+
+
+def style_opening(
+    lines: list[tuple[int, str]], code: str
+) -> Callable[[str], re.Match[str] | None] | None:
+    """The search that finds where a line of these lines, whose text is `code`, opens a style object; None when none does."""
+    used = used_style_objects(lines) if "style={" in code else None
+    styled = holds_word(code, STYLE_WORDS)
+    if not used and not styled:
+        return None
+
+    def search(line: str) -> re.Match[str] | None:
+        named = styled and ("tyle" in line or "sx" in line or "css" in line)
+        found = STYLE_OPEN.search(line) if named else None
+        return found or (used.search(line) if used else None)
+
+    return search
+
+
+def line_hits(
+    name: str,
+    line: str,
+    in_style_object: bool,
+    words: tuple[bool, bool],
+    defined: set[str],
+) -> list[tuple[str, str]]:
+    """The raw values of one line; `words` tells whether the file names a colour function and a palette colour at all."""
+    spaced = line
+    if "[" in line and "_" in line:
+        spaced = BRACKET_GROUP.sub(lambda group: group[0].replace("_", " "), line)
+    hits: list[tuple[str, str]] = []
+    if ":" in spaced:
+        script = name.endswith(SCRIPT_SUFFIXES)
+        hits += declaration_hits(spaced, in_style_object, script)
+    if words[0]:
+        hits += [("colour", hit[0]) for hit in COLOUR_FUNCTION.finditer(spaced)]
+    sheet = name.endswith(STYLE_SUFFIXES)
+    if not sheet:
+        hits += string_hits(line)
+    if (words[1] or "-[" in line) and (not sheet or APPLY.search(line)):
+        hits += class_hits(line, defined)
+    return outermost(hits) if hits else hits
+
+
 def raw_value_hits(
     name: str, lines: list[tuple[int, str]], defined: set[str]
 ) -> list[tuple[int, str, str]]:
     """(line, kind, text) for each raw colour or length; a token file is never passed in."""
     found: list[tuple[int, str, str]] = []
     depth = 0
-    used = used_style_objects(lines)
+    code = "\n".join(line for _, line in lines)
+    opening = style_opening(lines, code)
+    words = holds_word(code, FUNCTION_WORDS), bool(PALETTE_WORD.search(code))
     for number, line in lines:
-        opened = (
-            (STYLE_OPEN.search(line) or (used and used.search(line)))
-            if depth <= 0
-            else None
-        )
+        opened = opening(line) if opening and depth <= 0 else None
         if opened:
             depth = object_depth(line, opened.start())
             in_style_object = True
         else:
             in_style_object = depth > 0
             depth += object_depth(line) if in_style_object else 0
-        spaced = BRACKET_GROUP.sub(lambda group: group[0].replace("_", " "), line)
-        hits = declaration_hits(spaced, in_style_object, name.endswith(SCRIPT_SUFFIXES))
-        hits += [("colour", hit[0]) for hit in COLOUR_FUNCTION.finditer(spaced)]
-        if not name.endswith(STYLE_SUFFIXES):
-            hits += string_hits(line)
-            hits += class_hits(line, defined)
-        elif APPLY.search(line):
-            hits += class_hits(line, defined)
-        found += [(number, kind, text) for kind, text in outermost(hits)]
+        if any(words) or ":" in line or "#" in line or "-[" in line:
+            hits = line_hits(name, line, in_style_object, words, defined)
+            found += [(number, kind, text) for kind, text in hits]
     return found

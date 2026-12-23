@@ -784,6 +784,8 @@ def dead_code_hits(root: Path, texts: dict[str, str]) -> list[str]:
     candidates, own_defs_by_file, own_names_by_file, empty_hits = _collect_candidates(
         parsed, entry_points
     )
+    if not candidates:
+        return empty_hits
     prod_called: set[tuple[str, str]] = set()
     test_called: set[tuple[str, str]] = set()
     for name, tree in parsed.items():

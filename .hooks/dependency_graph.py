@@ -494,6 +494,8 @@ def cycle_members(
 
 
 def is_workflow(name: str) -> bool:
+    if ".github" not in name:
+        return False
     path = PurePosixPath(name)
     return path.parent == PurePosixPath(".github/workflows") and path.suffix in {
         ".yml",
