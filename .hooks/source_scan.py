@@ -423,7 +423,7 @@ def _without_literals(suffix: str, text: str) -> str:
 
 
 UNMASKED = {".js", ".jsx", ".tsx", ".swift"}
-LITERAL_HINT = re.compile(r"['\"`/]")
+LITERAL_SIGNS = frozenset("'\"`/")
 MULTI_LINE_OPENERS = {
     ".py": ("'''", '"""', "\\\n"),
     ".pyi": ("'''", '"""', "\\\n"),
@@ -451,7 +451,7 @@ def literal_free_lines(root: Path, name: str) -> Callable[[int, str, str | None]
             raw = raw.replace("\r\n", "\n").replace("\r", "\n")
             read.append((raw, raw.splitlines(), any(o in raw for o in openers)))
         raw, lines, multi = read[0]
-        if before is not None and not multi and not LITERAL_HINT.search(before):
+        if before is not None and not multi and LITERAL_SIGNS.isdisjoint(before):
             return text
         if not blanked:
             code = code_without_comments(raw, suffix) if suffix == ".rs" else raw
