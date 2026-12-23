@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from gate_config import BASE_FIRST, SOURCE_FILE
-from project_files import UPDATE_BRANCH, UPDATE_REF, update_branch_tip
+from project_files import UPDATE_BRANCH, UPDATE_REF, moved_from, update_branch_tip
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -28,7 +28,7 @@ FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
-UPDATE_SUBJECT = "Update Hard Eng to "
+WAITING = f"{UPDATE_BRANCH} holds Hard Eng update {{}}. This note cannot tell if it can be published: run `python3 .hooks/hard-eng.py update`, which names the next step if there is one."
 READY_THEN = " That was true then. If the base branch took another Hard Eng release since, run `python3 .hooks/hard-eng.py update` first."
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 NO_NEWER = "No newer CI-verified Hard Eng revision is available"
@@ -138,8 +138,9 @@ def waiting_note(root: Path) -> str | None:
             return None
         base = shipping_base(root)
         landed = read(f"refs/remotes/origin/{base}")
+        ready = moved_from(read, waiting, landed or read("refs/remotes/origin/HEAD"))
     if landed != waiting:
-        return ready_message(waiting)
+        return ready_message(waiting) if ready else WAITING.format(waiting)
     return (
         f"Hard Eng update {waiting} is already on origin/{base}; this checkout does not "
         f"hold it yet. On {base}: `git pull`. On another branch: `git rebase origin/{base}`."
@@ -322,15 +323,17 @@ def commit_update(
     revision: str,
 ) -> None:
     from hook_chain import keep_copy_mode
+    from project_files import UPDATE_ORIGIN, UPDATE_SUBJECT
     from update import write_changes, write_links
 
+    origin = f"{UPDATE_ORIGIN}{installed_revision(root)}."
     names = sorted({*changes, *links})
     write_links(root, links)
     write_changes(root, changes)
     keep_copy_mode(root, names)
     stage = ["git", "--literal-pathspecs", "add", "--force", "--", *names]
     subprocess.run(stage, cwd=root, check=True)
-    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}")
+    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}\n\n{origin}")
 
 
 def uv_run(source: Path) -> list[str]:
