@@ -945,10 +945,10 @@ def validate_suppressions(
     refusals = [switch_off_refusal(found)] if found else []
     refusals += design_edit_refusals(root, changed, empty)
     if any(added.values()):
-        from secret_text import one_piece_keys, plan_home_paths
+        from secret_text import one_piece_keys, private_text
 
         refusals += one_piece_keys(added, UNOWNED)
-        refusals += plan_home_paths(added, home_files)
+        refusals += private_text(added, home_files)
     if full:
         from whole_project import RuleTimes, whole_blocks
 
