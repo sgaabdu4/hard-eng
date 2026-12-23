@@ -948,7 +948,7 @@ def validate_suppressions(
         from secret_text import one_piece_keys, private_text
 
         refusals += one_piece_keys(added, UNOWNED)
-        refusals += private_text(added, home_files)
+        refusals += private_text(root, added, home_files, point)
     if full:
         from whole_project import RuleTimes, whole_blocks
 
