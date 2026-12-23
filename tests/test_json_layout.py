@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from gate_config import json_layout
+from json_layout import json_layout
 
 
 def write(path: Path, config: dict[str, object]) -> None:
