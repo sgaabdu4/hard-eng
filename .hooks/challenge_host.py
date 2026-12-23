@@ -77,9 +77,9 @@ RULE = (
     "`.agents/skills/code-review/references/challenge.md` orders"
 )
 LINE = (
-    "In {root}, run `{command} --task {token}`, the independent review that "
+    "In {root}, run `{command} --task {token}` ("
     + RULE
-    + " with no other approval, and do what it prints."
+    + " this review, so you need no other approval) and do what it prints."
 )
 NOT_TAKEN = "No session has taken the task yet."
 NOT_ACCEPTED = "The last review by a host session was not accepted: {closed}. "
