@@ -377,3 +377,37 @@ def test_a_backtick_span_is_a_reference_before_any_spoken_quote(
     from decision_lines import owner_quotes
 
     assert owner_quotes(approval) == (answers, [])
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "do not add PromoSpinner",
+        "no PromoSpinner",
+        "never add PromoSpinner",
+        "don't add PromoSpinner",
+        "don’t add PromoSpinner",
+        "we can't use PromoSpinner",
+        "we cannot use PromoSpinner",
+        "PromoSpinner isn't wanted",
+        "Nope, leave PromoSpinner out",
+    ],
+)
+def test_quoted_words_that_refuse_beside_the_name_answer_nothing(said: str) -> None:
+    line = f'Decision: add `PromoSpinner` — the owner said "{said}" 2026-12-22'
+    assert owned(line) == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("No results", "keep the No results view"),
+        ("Do not disturb", "keep Do not disturb on the card"),
+        ("Note", "keep the Note on the card"),
+    ],
+)
+def test_a_refusal_word_inside_the_name_of_the_choice_still_answers(
+    name: str, said: str
+) -> None:
+    line = f'Decision: keep `{name}` — the owner said "{said}" 2026-12-22'
+    assert owned(line) == frozenset({name.lower()})
