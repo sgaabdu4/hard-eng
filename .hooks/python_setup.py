@@ -13,9 +13,10 @@ from pathlib import Path
 
 from dependency_graph import child_groups
 from gate_config import Gate, Group, require_roles
-from project_files import parse_project_text
+from project_files import SOURCE_FILE, parse_project_text
 from project_setup import dependency_command
 
+DOT_FOLDERS = "disable-project-excludes-heuristics"
 PYREFLY_REFUSED = (
     "ignore-missing-imports",
     "permissive-ignores",
@@ -398,7 +399,7 @@ def pyrefly_options(directory: Path) -> tuple[Path, Mapping[str, object] | None]
     return project, tomllib.loads(project.read_text()).get("tool", {}).get("pyrefly")
 
 
-def validate_pyrefly(directory: Path, root: Path) -> None:
+def validate_pyrefly(directory: Path, root: Path) -> Mapping[str, object] | None:
     """The types gate refuses a package whose Pyrefly settings are not strict."""
     file, options = pyrefly_options(directory)
     gap = pyrefly_gap(str(file.relative_to(root)), options)
@@ -406,6 +407,63 @@ def validate_pyrefly(directory: Path, root: Path) -> None:
         raise ValueError(
             f"Pyrefly requires strict checking without disabled diagnostics or Any import substitutions; {gap}"
         )
+    return options
+
+
+def dot_folder_files(root: Path, group: Group, groups: list[Group]) -> set[Path]:
+    """The project's own Python files in dot folders of a package: no installed file, no file that Git ignores and none of a virtual environment."""
+    from deno_setup import without_child_packages
+    from gate_config import repository_files
+
+    base = (root / group["path"]).resolve()
+    listed = [path.resolve() for path in repository_files(root)]
+    environments = [path.parent for path in listed if path.name == "pyvenv.cfg"]
+    files = {
+        path
+        for path in listed
+        if path.suffix == ".py"
+        and path.is_relative_to(base)
+        and any(part[0] == "." for part in path.relative_to(base).parts[:-1])
+        and not any(path.is_relative_to(place) for place in environments)
+    }
+    return without_child_packages(root, base, group, groups, files, include_tests=True)
+
+
+def types_command(
+    command: list[str],
+    owner: tuple[Path, Group, list[Group]],
+    files: set[Path],
+    options: Mapping[str, object] | None,
+    timeout: float,
+) -> list[str]:
+    """Pyrefly gets each file by name, and reads a named file also when its settings exclude it."""
+    from project_setup import python_target
+
+    directory = owner[0] / owner[1]["path"]
+    native = (directory / "pyrefly.toml").exists()
+    if options is not None and options.get(DOT_FOLDERS) is True:
+        files = files | dot_folder_files(*owner)
+    return [
+        *command,
+        "--config",
+        "pyrefly.toml" if native else "pyproject.toml",
+        *python_target(directory, timeout),
+        *map(str, sorted(files)),
+    ]
+
+
+def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
+    """Pyrefly settings that read dot folders in a run by hand, less the folders that hold only installed files."""
+    record = json.loads(changes.get(SOURCE_FILE, "{}")).get("files", [])
+    installed = {
+        "/".join(name.split("/")[: 1 if name.startswith(".hooks/") else 3])
+        for name in record
+        if name.endswith(".py") and package["path"] == "."
+    }
+    excludes = ["**/.venv/**", "**/node_modules/**", "**/__pycache__/**"]
+    excludes += [f"{folder}/**" for folder in sorted(installed)]
+    lines = "".join(f"    {json.dumps(name)},\n" for name in excludes)
+    return f"{DOT_FOLDERS} = true\nproject-excludes = [\n{lines}]\n"
 
 
 def configure_python(
@@ -437,6 +495,7 @@ def configure_python(
         changes[name] = (
             content
             + '\n[tool.pyrefly]\npreset = "strict"\ncheck-unannotated-defs = true\n'
+            + dot_folder_settings(package, changes)
         )
     current = test_import_path(directory, package, changes.get(name, content))
     updated = import_configuration(directory, package, current)

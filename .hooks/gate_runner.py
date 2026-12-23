@@ -29,11 +29,17 @@ from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
 from project_files import KEPT, is_ci_env, keep, keeping, problem_note, stop_keeping
-from python_setup import leave_out_tests, require_import_contract, validate_pyrefly
+from python_setup import (
+    leave_out_tests,
+    require_import_contract,
+    types_command,
+    validate_pyrefly,
+)
 from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
 
 if TYPE_CHECKING:
     from argparse import Namespace
+    from collections.abc import Mapping
 
     from build_output_note import BuildNote
 
@@ -50,15 +56,17 @@ def validate_typing(
     sources: list[str] | tuple[str, ...] = (),
     children: frozenset[str] = frozenset(),
     copies: frozenset[str] = frozenset(),
-) -> None:
+) -> "Mapping[str, object] | None":
+    """Judge the settings of a types gate; the Pyrefly settings of a Python package are the result."""
     if language == "python":
-        validate_pyrefly(directory, ROOT)
-    elif language == "dart":
+        return validate_pyrefly(directory, ROOT)
+    if language == "dart":
         validate_dart_typing(directory, sources, None, children, copies)
     elif language == "deno":
         from deno_setup import validate_deno_config
 
         validate_deno_config(directory, ROOT, children)
+    return None
 
 
 def production_files(
@@ -167,15 +175,10 @@ def prepare_command(
         from dart_boundaries import typing_scope
 
         children, copies = typing_scope(ROOT, group, every_group(groups), timeout)
-        validate_typing(directory, language, group.get("sources", []), children, copies)
+        options = validate_typing(
+            directory, language, group.get("sources", []), children, copies
+        )
         if language == "python":
-            from project_setup import python_target
-
-            native = (
-                "pyrefly.toml"
-                if (directory / "pyrefly.toml").exists()
-                else "pyproject.toml"
-            )
             scope: Group = {
                 **group,
                 "sources": [
@@ -187,15 +190,9 @@ def prepare_command(
                     ),
                 ],
             }
-            command = [
-                *command,
-                "--config",
-                native,
-                *python_target(directory, timeout),
-                *map(
-                    str, sorted(production_files(directory, scope, include_tests=True))
-                ),
-            ]
+            files = production_files(directory, scope, include_tests=True)
+            owner = (ROOT, group, every_group(groups))
+            command = types_command(command, owner, files, options, timeout)
         elif language == "javascript":
             untrusted_input.next_route_types(directory, timeout)
             expected = production_files(directory, group, groups=groups)
