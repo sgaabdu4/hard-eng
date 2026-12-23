@@ -274,6 +274,10 @@ def managed_command(command: list[str], directory: Path | None = None) -> list[s
     if command[0] in UVX_TOOLS:
         offline = ["--offline"] if quick_mode() else []
         tool = f"{command[0]}@{TOOL_VERSIONS[command[0]]}"
+        if command[0] == "poetry" and SANDBOX_UV_TOOLS in os.environ:
+            from sandbox_uv_cache import uvx_cache_options
+
+            offline += uvx_cache_options(os.environ)
         return ["uvx", *offline, tool, *command[1:]]
     if command[:2] == ["dart", "analyze"] and not any(
         argument == "--cache" or argument.startswith("--cache=")
