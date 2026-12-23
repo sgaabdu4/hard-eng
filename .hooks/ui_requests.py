@@ -201,10 +201,7 @@ const files = () => performance.getEntriesByType("resource").map((r) => r.respon
 const last = () => Math.max(0, ...loaded, ...files(), ...log.map((e) => Math.max(e.start, e.end)), storage.last, scripts.last, ...shifts.map((s) => s.startTime));
 const inView = (i) => { const r = i.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
 const loading = () => document.fonts.status === "loading" || [...document.images].some((i) => !i.complete && (i.loading !== "lazy" || inView(i)));
-const STARTS = "script,iframe,frame,object,embed,video,audio,meta[http-equiv=refresh i],animate,animateMotion,animateTransform,set";
-const still = document.querySelector(STARTS) === null && !log.length && !scripts.last && !document.getAnimations().length && ![...document.querySelectorAll("*")].some((el) => el.shadowRoot || el.localName.includes("-") || el.getAttributeNames().some((name) => name.startsWith("on")));
-const quiet = () => still || performance.now() - last() >= LIMITS.action_quiet_ms;
-const busy = () => log.some((e) => !e.end && !e.held) || storage.pending > 0 || scripts.pending > 0 || loading() || !quiet() || document.querySelector(MARK_JSON) !== null;
+const busy = () => log.some((e) => !e.end && !e.held) || storage.pending > 0 || scripts.pending > 0 || loading() || performance.now() - last() < LIMITS.action_quiet_ms || document.querySelector(MARK_JSON) !== null;
 const stopBy = performance.now() + LIMITS.settle_ms;
 while (busy() && performance.now() < stopBy) await new Promise((done) => setTimeout(done, 50));
 const limited = busy();
