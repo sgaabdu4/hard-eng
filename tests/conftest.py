@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -258,6 +259,18 @@ def commit(root: Path, message: str) -> str:
     git(root, "add", ".")
     git(root, "commit", "-qm", message)
     return git(root, "rev-parse", "HEAD")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol() -> Generator[None, object, object]:
+    """A test that runs a hook in this process leaves the handlers of the run, so a time limit or a cancel still stops it."""
+    stops = (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
+    held = {number: signal.getsignal(number) for number in stops}
+    try:
+        return (yield)
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
 
 
 def skill_folders(root: Path) -> list[Path]:
