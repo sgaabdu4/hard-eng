@@ -163,24 +163,68 @@ fn project(input: &Input) -> Result<PathBuf, String> {
 fn base_branch(root: &Path) -> Result<Option<String>, String> {
     match Project::base_branch(root).map_err(|error| error.to_string())? {
         Some(branch) => Ok(Some(branch)),
-        None => git::origin_default(root).map_err(|error| error.to_string()),
+        None => git::origin_default(root).map_err(|error| stepped(&error.0)),
     }
 }
 
-fn base_commit(root: &Path) -> Result<String, String> {
-    let branch = base_branch(root)?.ok_or(
-        "The base branch of this project is not known. Next step: run `git remote set-head origin --auto`, or name the branch in hard-eng.json: {\"schema_version\": 1, \"base_branch\": \"<branch>\"}.",
-    )?;
-    let remote = git::resolve(root, &format!("refs/remotes/origin/{branch}")).map_err(|_| {
-        format!("This clone has no commit of `origin/{branch}`. Next step: run `git fetch origin`. If the remote has no such branch, repair `base_branch` in hard-eng.json or run `git remote set-head origin --auto`.")
-    })?;
+/// Why the base commit is not known.
+enum NoBase {
+    NoOrigin,
+    Because(String),
+}
+
+impl From<String> for NoBase {
+    fn from(why: String) -> NoBase {
+        NoBase::Because(why)
+    }
+}
+
+const NO_ORIGIN: &str = "This project has no remote with the name `origin`, so its base commit is not known. Next step: run `git remote add origin <url>` and `git fetch origin`. When you do not know the address, ask the person for it.";
+const NO_BRANCH: &str = "The base branch of this project is not known. Next step: run `git ls-remote --symref origin HEAD`, which names it, then `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>` and `git remote set-head origin <branch>`. Or name the branch in hard-eng.json: {\"schema_version\": 1, \"base_branch\": \"<branch>\"}.";
+
+fn fetch_step(branch: &str) -> String {
+    let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
+    if git::shell_word(Path::new(branch)) == branch {
+        format!("git fetch origin {refspec}")
+    } else {
+        format!("git fetch origin {}", git::shell_word(Path::new(&refspec)))
+    }
+}
+
+fn base_commit(root: &Path) -> Result<String, NoBase> {
+    let fault = |error: GitError| stepped(&error.0);
+    let branch = base_branch(root)?;
+    let remote = branch
+        .as_ref()
+        .and_then(|branch| git::resolve(root, &format!("refs/remotes/origin/{branch}")).ok());
+    let (Some(branch), Some(remote)) = (&branch, remote) else {
+        if !git::has_origin(root).map_err(fault)? {
+            return Err(NoBase::NoOrigin);
+        }
+        let Some(branch) = branch else {
+            return Err(NO_BRANCH.to_owned().into());
+        };
+        let named = Project::base_branch(root).is_ok_and(|named| named.is_some());
+        let repair = if named {
+            "correct `base_branch` in hard-eng.json"
+        } else {
+            "run `git remote set-head origin --delete`"
+        };
+        return Err(format!(
+            "This clone has no commit of `origin/{branch}`. Next step: run `{}`. If the remote has no branch `{branch}`, {repair}.",
+            fetch_step(&branch)
+        )
+        .into());
+    };
     let head = git::resolve(root, "HEAD")
         .map_err(|error| format!("HEAD names no commit: {error}. Next step: make a commit."))?;
-    git::merge_base(root, &head, &remote).map_err(|error| match error {
-        git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: rebase your branch onto `origin/{branch}`."),
-        git::MergeBaseError::Git(error) => format!("{error}. Next step: repair that fault."),
-        _ => format!("HEAD and `origin/{branch}` share no commit in this clone. Next step: run `git fetch --unshallow origin`, or start your branch from `origin/{branch}`."),
-    })
+    let base = git::shell_word(Path::new(&format!("origin/{branch}")));
+    Ok(git::merge_base(root, &head, &remote).map_err(|error| match error {
+        git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: run `git rebase {base}`."),
+        git::MergeBaseError::Git(error) => stepped(&error.0),
+        _ if git::is_shallow(root) => format!("HEAD and `origin/{branch}` share no commit in this shallow clone. Next step: run `git fetch --unshallow origin`."),
+        _ => format!("HEAD and `origin/{branch}` share no commit. Next step: start your branch from the base with `git switch -c <your branch> {base}`, and bring your changes to it."),
+    })?)
 }
 
 /// A failed turn end: what failed, and the state that a repeated block is compared by.
@@ -210,7 +254,14 @@ fn failure(
         .unwrap_or_else(|_| "no tree".into());
     let base = match base_commit(&root) {
         Ok(base) => base,
-        Err(why) => {
+        Err(NoBase::NoOrigin) => {
+            return Some(Failure {
+                state: "no origin".into(),
+                lines: vec![format!("Nothing was checked. {NO_ORIGIN}")],
+                same_files: false,
+            });
+        }
+        Err(NoBase::Because(why)) => {
             return Some(Failure {
                 state: format!("no base {tree} {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],

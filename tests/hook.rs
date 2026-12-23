@@ -393,7 +393,7 @@ fn a_fault_in_the_base_blocks_with_its_own_step() -> Tested {
     for (file, part) in [
         (
             "{\"schema_version\": 1, \"base_branch\": \"release\"}",
-            "run `git fetch origin`",
+            "run `git fetch origin +refs/heads/release:refs/remotes/origin/release`",
         ),
         (
             "{\"schema_version\": 1, \"base_branch\": \"../x\"}",
@@ -653,6 +653,29 @@ fn a_project_in_a_subfolder_is_found_in_another_worktree() -> Tested {
     Ok(())
 }
 
+/// A bare remote with a workspace on `main` and a branch `work` one empty commit above it.
+fn remote(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
+    let top = scratch(name)?;
+    let seed = top.join("seed");
+    write(&seed, "AGENTS.md", &hard_eng::install::marked_block())?;
+    write(&seed, "package.json", "{\"workspaces\": [\"a\"]}")?;
+    write(&seed, "a/package.json", "{\"name\": \"a\"}")?;
+    git(&seed, &["init", "-q", "-b", "main"])?;
+    git(&seed, &["add", "-A"])?;
+    for message in ["one", "two"] {
+        git(&seed, &["commit", "-q", "--allow-empty", "-m", message])?;
+    }
+    git(&seed, &["checkout", "-q", "-b", "work"])?;
+    git(&seed, &["commit", "-q", "--allow-empty", "-m", "work"])?;
+    git(&seed, &["checkout", "-q", "main"])?;
+    git(&top, &["clone", "-q", "--bare", "seed", "remote.git"])?;
+    let url = format!(
+        "file://{}",
+        hard_eng::git::path_text(&top.join("remote.git"))?
+    );
+    Ok((top, url))
+}
+
 /// Runs each command that a reason names after `Next step: `, with its open parts filled in.
 fn follow(root: &Path, reason: &str, filled: &[(&str, &str)]) -> Tested {
     let steps = reason.split_once("Next step: ").ok_or("no step")?.1;
@@ -676,5 +699,143 @@ fn follow(root: &Path, reason: &str, filled: &[(&str, &str)]) -> Tested {
         ran += 1;
     }
     assert!(ran > 0, "{reason}");
+    Ok(())
+}
+
+/// Follows the steps of each block until the turn end passes, and gives the reasons.
+fn repaired(session: &Session, filled: &[(&str, &str)]) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut reasons = Vec::new();
+    while reasons.len() < 5 {
+        let reply = session.turn_end()?;
+        if reply == Value::Null {
+            return Ok(reasons);
+        }
+        let reason = reply["reason"].as_str().ok_or("no reason")?.to_owned();
+        follow(&session.root, &reason, filled)?;
+        reasons.push(reason);
+    }
+    Err(format!("no pass after {reasons:#?}").into())
+}
+
+#[test]
+fn the_steps_for_an_unknown_base_lead_to_a_pass_in_each_kind_of_clone() -> Tested {
+    let (top, url) = remote("hook-clones")?;
+    let clone = |name: &str, more: &[&str]| -> Result<PathBuf, Box<dyn Error>> {
+        let args = [&["clone", "-q", "-b", "work"], more, &[url.as_str(), name]].concat();
+        git(&top, &args)?;
+        Ok(top.join(name))
+    };
+    let main = "{\"schema_version\": 1, \"base_branch\": \"main\"}";
+    let filled = [("<branch>", "main")];
+    let unknown = "The base branch of this project is not known.";
+    let missing = "`git fetch origin +refs/heads/main:refs/remotes/origin/main`";
+    let unshallow = "`git fetch --unshallow origin`";
+    let shallow: &[&str] = &["--depth", "1", "--single-branch"];
+    for (name, more, file, parts) in [
+        ("full", &[][..], false, &[][..]),
+        ("single", &["--single-branch"], false, &[unknown]),
+        ("single-named", &["--single-branch"], true, &[missing]),
+        ("shallow", shallow, false, &[unknown, unshallow]),
+        ("shallow-named", shallow, true, &[missing, unshallow]),
+    ] {
+        let root = clone(name, more)?;
+        if file {
+            write(&root, "hard-eng.json", main)?;
+            git(&root, &["add", "-A"])?;
+            git(&root, &["commit", "-q", "-m", "name the base"])?;
+        }
+        let session = Session::new(Client::Codex, &root, &top.join("data").join(name));
+        if file {
+            let mut last = String::new();
+            for part in parts {
+                last = session.blocked()?;
+                assert!(last.contains(part), "{name}: {last}");
+                follow(&root, &last, &filled)?;
+            }
+            let base = git(&root, &["merge-base", "HEAD", "origin/main"])?;
+            assert_eq!(base, git(&root, &["rev-parse", "origin/main"])?, "{last}");
+            continue;
+        }
+        let reasons = repaired(&session, &filled)?;
+        assert_eq!(reasons.len(), parts.len(), "{name}: {reasons:#?}");
+        for (reason, part) in reasons.iter().zip(parts) {
+            assert!(reason.contains(part), "{name}: {reason}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_base_that_left_the_remote_and_a_split_history_have_steps_that_work() -> Tested {
+    let (top, url) = remote("hook-histories")?;
+    git(&top, &["clone", "-q", &url, "clone"])?;
+    let root = top.join("clone");
+    let session = Session::new(Client::Claude, &root, &top.join("data"));
+    assert_eq!(session.turn_end()?, Value::Null);
+
+    let gone = "refs/remotes/origin/gone";
+    git(&root, &["symbolic-ref", "refs/remotes/origin/HEAD", gone])?;
+    let reason = session.blocked()?;
+    let step = "`git remote set-head origin --delete`";
+    assert!(
+        reason.contains("If the remote has no branch `gone`"),
+        "{reason}"
+    );
+    assert!(reason.contains(step), "{reason}");
+    follow(&root, &format!("Next step: {step}"), &[])?;
+    let reasons = repaired(&session, &[("<branch>", "main")])?;
+    assert_eq!(reasons.len(), 1, "{reasons:#?}");
+
+    git(&root, &["checkout", "-q", "--orphan", "alone"])?;
+    git(&root, &["commit", "-q", "-m", "alone"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("share no commit"), "{reason}");
+    assert!(!reason.contains("--unshallow"), "{reason}");
+    follow(&root, &reason, &[("<your branch>", "mine")])?;
+    assert_eq!(session.turn_end()?, Value::Null);
+
+    git(&root, &["checkout", "-q", "-b", "left", "origin/main~1"])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "left"])?;
+    git(&root, &["checkout", "-q", "-b", "right", "origin/main~1"])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "right"])?;
+    git(&root, &["merge", "-q", "--no-edit", "left"])?;
+    git(&root, &["checkout", "-q", "left"])?;
+    git(&root, &["merge", "-q", "--no-edit", "right~1", "right^1"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "right"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("more than one merge base"), "{reason}");
+    follow(&root, &reason, &[])?;
+    assert_eq!(session.turn_end()?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_project_without_an_origin_is_blocked_once_and_the_named_repair_works() -> Tested {
+    let (top, url) = remote("hook-no-origin")?;
+    git(&top, &["clone", "-q", &url, "clone"])?;
+    let root = top.join("clone");
+    git(&root, &["remote", "remove", "origin"])?;
+    git(&root, &["remote", "add", "other", &url])?;
+    for client in CLIENTS {
+        let session = Session::new(client, &root, &top.join("data"));
+        let reason = session.blocked()?;
+        assert!(
+            reason.contains("no remote with the name `origin`"),
+            "{reason}"
+        );
+        assert!(reason.contains("`git remote add origin <url>`"), "{reason}");
+        assert!(reason.contains("the person"), "{reason}");
+        for change in ["one", "two"] {
+            write(&root, "a/note.txt", change)?;
+            let told = session.told()?;
+            assert!(told.starts_with("hard-eng check still fails: "), "{told}");
+            assert!(told.contains("`origin`"), "{told}");
+        }
+        fs::remove_file(root.join("a/note.txt"))?;
+    }
+    let mut session = Session::new(Client::Codex, &root, &top.join("data"));
+    session.id = "another".into();
+    let reasons = repaired(&session, &[("<url>", &url), ("<branch>", "main")])?;
+    assert!(reasons.len() <= 2, "{reasons:#?}");
     Ok(())
 }
