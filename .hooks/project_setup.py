@@ -9,7 +9,7 @@ import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 
-from command_words import PACKAGE_COMMANDS, flagged_built_in
+from command_words import PACKAGE_COMMANDS, flagged_built_in, package_manifest
 from coverage_sources import owned_files, source_roots
 from fallow_report import (
     add_fallow_report,
@@ -210,11 +210,7 @@ def script_text(arguments: list[str], directory: Path) -> str:
         raise ValueError(
             f"the flag {arguments[2]} after `run` is not allowed: write `{arguments[0]} run <script>` with no flag"
         )
-    script = (
-        read_project_file(directory / "package.json")
-        .get("scripts", {})
-        .get(arguments[2])
-    )
+    script = package_manifest(directory).get("scripts", {}).get(arguments[2])
     if not isinstance(script, str):
         raise TypeError(f"package script {arguments[2]} is missing from package.json")
     return script
