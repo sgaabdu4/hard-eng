@@ -704,22 +704,14 @@ def workflow_kinds(
     workflows = workflow_texts(texts)
     kinds = pipeline_kinds(texts, skipped)
     kinds += e2e_project_kinds(root, texts)
-    ci = {
-        name: text.lower()
+    if any(
+        "production" in text.lower() or "google_play" in text or "app_store" in text
         for name, text in texts.items()
-        if is_workflow(name) or name == ".gitlab-ci.yml"
-    }
-    if any("production" in text for text in ci.values()):
-        from release_deploys import RELEASE_HEADER, release_hits
+        if is_workflow(name) or name in (".gitlab-ci.yml", "codemagic.yaml")
+    ):
+        from store_release import release_kinds
 
-        deploys = {
-            name: texts[name]
-            for name, text in ci.items()
-            if "production" in text or "staging" in text or "preview" in text
-        }
-
-        gates = texts.get("hard-eng.gates.json", "")
-        kinds.append((RELEASE_HEADER, release_hits(root, deploys, gates)))
+        kinds += release_kinds(root, texts)
     has_nightly = NIGHTLY_UNCONFIGURED[0] is not root
     for text in workflows.values():
         if (
