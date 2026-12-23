@@ -1,0 +1,84 @@
+# The loading reads of a capture stay true (#1480, #1044, #1722, #1261, #1325)
+
+Status: Ready
+
+## Outcome + scope
+
+`browser capture` gives the same frame findings in a used session and in a new one, names a later loading state that it did not judge, and finds a failed or empty state that keeps the loading view, also one drawn with SVG shapes. Non-goals: holding each step of a request chain, the retry limit, a new option and a new dependency.
+Journeys: N/A — Hard Eng is a command-line gate with no screens; the change is inside `browser capture`.
+
+## Sources + coverage
+
+Sources: issues #1480, #1044, #1722, #1261 and #1325 with their comments, read in full; the coordinator's brief for builder "a"; the hook, test and guide parts of the branch `fix/failure-not-shown-1261` and its plan.
+Reviewer: Pending
+Deliverables: None
+
+- #1480 a reused capture session gives false findings: In scope — the frame before the code is read from a closed session at the first width
+- #1480 a `frame-after-code` result that changes between takes in new sessions: In scope — a frame part counts as after the code only when a second blocked read in a new session misses it too
+- #1480 the cause of the unstable result in new sessions: Later — coordinator — not reproduced on a real screen; the second read removes a result that does not come twice; Authority: "Smallest correct fix." (the coordinator's brief)
+- #1044 whether a server that is slow on its first API answer gives a one-off `fetch-waterfall`: In scope — a server slow only on its first data reply gives no fetch-waterfall
+- #1044 one retry after a no-reply error: Proposal — nothing to build, it is in `.hooks/browser.py` `capture_widths`; yes — user, the coordinator's brief: "if it gives no finding, that test proves the issue is done"
+- #1722 form 1, the record names a later loading state that is not judged: In scope — a page that asks for data only after an earlier reply says so in its record
+- #1722 form 2, hold and judge each step of the chain: Later — coordinator — one more page load for each step needs a time measure first; Authority: "note in the record that data requests started only after an earlier reply" (the coordinator's brief)
+- #1261 a failed open that keeps the held loading view is a finding: In scope — a state that goes quiet in the held loading view records its not-shown fault
+- #1261 stop retrying, so the long wait goes: In scope — a state that goes quiet in the held loading view records its not-shown fault
+- #1261 a page that left the loading view, retries with backoff or never goes quiet: In scope — a page that is past the loading view, still loading or never quiet gets no not-shown fault
+- #1261 an emptied reply counts as done at its headers, and a 205 reply fails in the empty open: Later — coordinator — `.hooks/ui_requests.py` is not a file of this builder; the 5 s quiet time covers a shorter late body; Authority: "Touch only the files that your issues need." (the coordinator's brief)
+- #1325 SVG skeleton shapes count as a loading view in the failed open: In scope — SVG skeleton shapes are a loading view and an SVG icon in an empty notice is not
+- #1325 a skeleton drawn with one SVG shape, or with shapes other than boxes: Later — coordinator — an icon would match too; Authority: "several box shapes" (the triage note that the coordinator's brief names)
+
+## Repository context
+
+Owners: `.hooks/ui_load_frames.py` owns the state opens; new `.hooks/ui_held_view.py` owns the reads of the held view, because `browser.py` is at the limit and the reads are one subject. `.hooks/ui_measure.py` `FINDING_RULES` names each rule's owner. `.agents/skills/e2e/references/browser.md` describes the state rules.
+Same cause: the empty open has the same wait as the failed open, so both get the same quiet stop. Click pages take no frame before the code and no state open.
+Single source: `QUIET_MS` and the two rule names live once. The busy mark selector stands in `.hooks/ui_held_view.py` and in the frame log of `.hooks/ui_flash.py`; one constant for both is Later, because that file is not a file of this builder.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the coordinator's brief for builder "a" (these issues in this order, and take the hook, test and browser.md parts of the older branch).
+
+- Decision: the rulings of #1261 stand as the older branch records them: 5 s quiet time, `RETRY_WAITS` as the upper bound, and skeleton boxes count only in the failed open.
+- Decision: the second blocked read runs after all loaded and state opens, so it cannot change their session.
+- Decision: a later request is a data request of the loaded page that started after the first reply and that the held page did not send. The note is not a finding.
+- Decision: an SVG skeleton is an outer `svg` with no text, wider or taller than 64 px, with two or more `rect` shapes.
+
+## Acceptance + steps
+
+- [ ] Regression: the frame before the code is read from a closed session at the first width → `tests/test_ui_load_reads_browser.py::test_a_session_that_already_opened_the_page_gives_no_frame_after_code`
+- [ ] Regression: a frame part counts as after the code only when a second blocked read in a new session misses it too → `tests/test_ui_load_reads_browser.py::test_a_frame_part_counts_as_after_code_only_when_a_second_blocked_read_misses_it`
+- [ ] Logic: a server slow only on its first data reply gives no fetch-waterfall → `tests/test_ui_load_reads_browser.py::test_a_server_slow_only_on_its_first_data_reply_gives_no_fetch_waterfall`
+- [ ] Regression: a page that asks for data only after an earlier reply says so in its record → `tests/test_ui_load_reads_browser.py::test_a_page_that_asks_for_data_only_after_a_reply_says_so_in_its_record`
+- [ ] Regression: a state that goes quiet in the held loading view records its not-shown fault → `tests/test_ui_load_waits_browser.py::test_a_state_that_keeps_the_held_text_is_judged_not_left_unreached`
+- [ ] Logic: a page that is past the loading view, still loading or never quiet gets no not-shown fault → `tests/test_ui_load_waits_browser.py::test_a_page_with_the_held_text_is_judged_by_its_loading_view` + `tests/test_ui_load_waits_browser.py::test_an_app_that_retries_with_backoff_reaches_its_error_state` + `tests/test_ui_load_waits_browser.py::test_a_held_page_whose_requests_never_stop_ends_at_the_retry_limit`
+- [ ] Regression: SVG skeleton shapes are a loading view and an SVG icon in an empty notice is not → `tests/test_ui_load_reads_browser.py::test_svg_skeleton_shapes_are_a_loading_view_and_an_icon_is_not`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: Base `6f497914e`, the base that the coordinator's brief names. The faults of #1480 show there: the new tests of the used session and of the missing-once page fail.
+Execution: one builder. Order: this plan, the failing tests, the change, the guide text, the results.
+
+## Risks + recovery
+
+- An app whose retry gap is longer than 5 s gets `failure-not-shown`. The window is one constant.
+- A real first-visit difference between two new sessions is not a finding now. A part that is missing each time still is.
+- A request that a timer starts after the first reply is named as later, although no reply starts it. It is a note, not a finding.
+- Recovery: revert the change commit.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
+Real service: N/A — no outside service is called.
+AI calls: N/A — none.
+Retro: Pending
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
