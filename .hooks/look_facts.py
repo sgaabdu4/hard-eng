@@ -445,6 +445,10 @@ def measured_text(measured: dict[str, object]) -> str:
         lines.append(
             "frame checks (blank-main, frame-remount, page-loading): not checked: canvas app; the page draws its content into one canvas"
         )
+    if measured.get("script_motion"):
+        lines.append(
+            "motion by script: not checked; a Web Animation or an inline transform moves the page"
+        )
     return "\n".join(lines)
 
 

@@ -842,7 +842,7 @@ TELLS_JSFN
 VIEW_JS
 const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
 const route = found.some((item) => item.element_path) ? location.href : "";
-return JSON.stringify({ found, measured, route, folds: FOLDS_EXPR });
+return JSON.stringify({ found, measured: { ...measured, ...(await window.__heMotionNote?.()) }, route, reduced: window.__heReduced?.scheme, folds: FOLDS_EXPR });
 })()"""
 
 

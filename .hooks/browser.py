@@ -570,7 +570,7 @@ def measure_page(
     own_clean = [
         {key: value for key, value in item.items() if key != "path"} for item in own
     ]
-    others += reduced_findings(tool, folder, session, scale)
+    others += reduced_findings(tool, folder, session, page.get("reduced"))
     return [*others, *axe, *own_clean], measured, bool(page.get("folds"))
 
 
