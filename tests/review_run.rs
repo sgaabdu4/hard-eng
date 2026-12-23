@@ -285,6 +285,38 @@ fn a_file_that_is_in_no_commit_stops_the_brief_by_name() -> Tested {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_that_is_not_utf8_stops_no_brief_and_is_named_when_it_is_hidden() -> Tested {
+    use std::os::unix::ffi::OsStrExt;
+    let lab = Lab::new("review-bytes")?;
+    lab.git(&["switch", "-q", "main"])?;
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9 1.txt");
+    fs::write(lab.root.join(name), "x\n")?;
+    lab.commit("c.txt", "c\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.review(&[])?.is_brief(1);
+    let hide = |flag: &str| {
+        let mut git = own_git(&lab.root);
+        git.args(["update-index", flag]).arg(name).status()
+    };
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        assert!(hide(flag)?.success());
+        let said = lab.review(&[])?;
+        said.refuses("The first is caf%E9 1.txt, ");
+        let (_, step) = said.err.split_once("Next step: ").ok_or("no step")?;
+        let (step, _) = step.split_once(" (and").ok_or("no end of the step")?;
+        let ran = std::process::Command::new("bash")
+            .args(["-c", step])
+            .current_dir(&lab.root)
+            .status()?;
+        assert!(ran.success(), "{step}");
+        lab.review(&[])?.is_brief(1);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_reply_counts_only_for_the_diff_of_its_brief_and_once() -> Tested {
     let lab = Lab::new("review-key")?;
