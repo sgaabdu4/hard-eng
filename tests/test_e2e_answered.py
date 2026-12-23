@@ -53,6 +53,13 @@ ANSWERED = {
         "  });",
         CHANGE,
     ),
+    "a reply that the test waits for": js(
+        ROUTE,
+        'const saved = page.waitForResponse("**/api/password");',
+        CHANGE,
+        "const response = await saved;",
+        'await expect(page).toHaveURL("/account");',
+    ),
     "each request": js(f'await page.route("**/*", {FULFILL});', CHANGE),
     "two answered requests": js(
         f'await page.route("**/api/user", {FULFILL});', ROUTE, CHANGE
@@ -144,6 +151,15 @@ REAL = {
         "const other = await context.newPage();",
         CHANGE,
         takes="{ page, context }",
+    ),
+    "a page of a loop": js(
+        ROUTE, f"for (const page of others) {{ {CHANGE} }}", takes="{ page, context }"
+    ),
+    "a page that a helper gets": js(ROUTE, "await openAccount(page);", CHANGE),
+    "a name that a loop sets again": js(
+        ROUTE,
+        'const field = page.getByLabel("New password");',
+        'for (const field of others) { await field.fill("x"); }',
     ),
     "a name of another page": js(
         ROUTE,

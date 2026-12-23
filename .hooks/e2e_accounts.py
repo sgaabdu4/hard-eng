@@ -785,9 +785,13 @@ def _uncovered_kind_hits(
             )
             for pair in pairs
         ):
-            uncovered.add(line_of(code, pos))
+            uncovered.add(pos)
+    if uncovered and ".route" in code:
+        from e2e_answered import answered
+
+        uncovered -= answered(name, code, kind, uncovered)
     hits: list[str] = []
-    for line_no in sorted(uncovered):
+    for line_no in sorted({line_of(code, pos) for pos in uncovered}):
         hits.append(
             f"{name}:{line_no} mutates {kind} in a hosted E2E spec without restoring it in finally, afterEach or afterAll"
         )
