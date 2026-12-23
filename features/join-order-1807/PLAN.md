@@ -1,6 +1,6 @@
 # A join of main judges only the commits that main lacks
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -33,10 +33,10 @@ Authority: Autonomous — "Every fix: plan commit first, then a failing test, th
 
 ## Acceptance + steps
 
-- [ ] Regression: a join failed "regression first" for a plan with no `Hotfix:` line → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`. The fix changes `.hooks/plan_order.py`, `.hooks/plan_order_full.py`, `.hooks/plan_hotfix.py`.
-- [ ] Logic: A join passes for an ordinary landed plan in the hook run and in the full check, when two landed changes touch one file, and for a plan row whose test came before the plan → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`
-- [ ] Logic: The branch's own late work still fails after a join, for a new plan and for a changed landed plan → `tests/test_plan_order_join.py::test_own_late_work_after_a_join_of_an_ordinary_plan_is_still_judged`
-- [ ] Logic: An ordinary branch asks Git nothing about the default branch → `tests/test_plan_order_join.py::test_an_ordinary_late_test_branch_skips_hotfix_git_lookups`
+- [x] Regression: a join failed "regression first" for a plan with no `Hotfix:` line → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`. The fix changes `.hooks/plan_order.py`, `.hooks/plan_order_full.py`, `.hooks/plan_hotfix.py`.
+- [x] Logic: A join passes for an ordinary landed plan in the hook run and in the full check, when two landed changes touch one file, and for a plan row whose test came before the plan → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`
+- [x] Logic: The branch's own late work still fails after a join, for a new plan and for a changed landed plan → `tests/test_plan_order_join.py::test_own_late_work_after_a_join_of_an_ordinary_plan_is_still_judged`
+- [x] Logic: An ordinary branch asks Git nothing about the default branch → `tests/test_plan_order_join.py::test_an_ordinary_late_test_branch_skips_hotfix_git_lookups`
 
 ## Baseline + execution
 
@@ -47,6 +47,7 @@ Execution: One builder. Order: this plan, the failing tests, the fix. The code r
 ## Risks + recovery
 
 - Risk: work reaches `develop` unjudged through a merge. Only commits that the remote default branch holds are left out, and that branch takes pull requests only.
+- The branch opens with the `types-pyyaml` update of `main`, because the freshness gate fails on `develop` without it.
 - Limit: a pull request straight from a default branch that has no merge commit at all is judged as before.
 - Recovery: revert the fix commit; no state is stored.
 
@@ -56,11 +57,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the commit with only the tests, eight new cases failed: four joins of an ordinary landed plan, and four cases of own late work that also named the landed test. After the fix, 228 tests in the plan order, hotfix, join, fold and owed regression files pass. The real join of `main` `4b1f0b52d` into `develop` `adc93c13c` failed "regression first" with the code of `develop` and passes with this change. The hook cost comparison against `develop` gives no more calls, imports, file opens, process starts or regex compiles for each of the five entries, and the CPU times are inside the control band. In `check --shard rest`, 22 gates passed; `source-freshness` could not read two other repositories from this machine and runs in CI.
 E2E: N/A — a check with no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
+Retro: The exemption was made for one plan form and not for the state it depends on, that the default branch holds the commits → `tests/test_plan_order_join.py::test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds`. The freshness gate asked for a newer `types-pyyaml`, which `main` already held → None — the existing gate caught it; the commit of `main` is the first commit here.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
