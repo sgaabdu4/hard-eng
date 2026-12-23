@@ -829,6 +829,77 @@ fn a_place_with_no_change_to_review_is_refused_with_its_reason() -> Tested {
 }
 
 #[test]
+fn each_cause_with_no_diff_has_a_step_that_ends_it() -> Tested {
+    let lab = Lab::new("review-causes")?;
+    let url = format!("file://{}", hard_eng::git::path_text(&lab.root)?);
+    let copy = |name: &str, more: &[&str]| -> Result<Lab, Box<dyn Error>> {
+        let mut own = Lab::new(&format!("review-causes-{name}"))?;
+        own.root = own.replies.join("copy");
+        let to = hard_eng::git::path_text(&own.root)?;
+        let clone = ["clone", "-q", "--branch", "work", &url, to];
+        lab.git(&[&clone[..], more].concat())?;
+        Ok(own)
+    };
+    let on = "origin/main";
+
+    let shallow = copy("shallow", &["--depth", "1", "--no-single-branch"])?;
+    let said = shallow.review_on(on, &[])?;
+    said.refuses("share no commit");
+    assert!(said.err.contains("`git fetch --unshallow`"), "{said:?}");
+    shallow.git(&["fetch", "-q", "--unshallow"])?;
+    shallow.review_on(on, &[])?.is_brief(1);
+
+    let crossed = copy("crossed", &[])?;
+    let tip = crossed.head()?;
+    crossed.git(&["switch", "-q", "-c", "other", on])?;
+    crossed.commit("other.txt", "x\n")?;
+    let side = crossed.head()?;
+    crossed.git(&["merge", "-q", "-m", "join", &tip])?;
+    crossed.git(&["switch", "-q", "work"])?;
+    crossed.git(&["merge", "-q", "-m", "join", &side])?;
+    crossed.commit("d.txt", "d\n")?;
+    let said = crossed.review_on("other", &[])?;
+    said.refuses("have more than one merge base");
+    assert!(said.err.contains("`git merge other`"), "{said:?}");
+    crossed.git(&["merge", "-q", "-m", "join", "other"])?;
+    crossed.review_on("other", &[])?.is_brief(1);
+
+    lab.commit("b.txt", "b\n")?;
+    lab.commit("c.txt", "c\n")?;
+    let broken = copy("broken", &[])?;
+    let lost = broken.git(&["rev-parse", "HEAD~1"])?;
+    let pack = broken.root.join(".git/objects/pack");
+    let away = broken.replies.join("pack");
+    fs::rename(&pack, &away)?;
+    fs::create_dir(&pack)?;
+    for entry in fs::read_dir(&away)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|end| end == "pack") {
+            let unpacked = own_git(&broken.root)
+                .args(["unpack-objects", "-q"])
+                .stdin(fs::File::open(path)?)
+                .status()?;
+            assert!(unpacked.success());
+        }
+    }
+    let (folder, name) = lost.split_at_checked(2).ok_or("no id")?;
+    fs::remove_file(broken.root.join(".git/objects").join(folder).join(name))?;
+    let said = broken.review_on(on, &[])?;
+    said.refuses(&lost);
+    assert!(said.err.contains("`git fetch --refetch`"), "{said:?}");
+    broken.git(&["fetch", "-q", "--refetch"])?;
+    broken.review_on(on, &[])?.is_brief(1);
+
+    lab.git(&["switch", "-q", "--orphan", "empty"])?;
+    lab.review(&[])?.refuses("HEAD names no commit");
+    lab.commit("d.txt", "d\n")?;
+    let said = lab.review(&[])?;
+    said.refuses("share no commit");
+    assert!(said.err.contains("the branch that this one started from"));
+    Ok(())
+}
+
+#[test]
 fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
     let lab = Lab::new("review-usage")?;
     let base = ["review", "--base", "main"];

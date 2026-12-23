@@ -116,14 +116,19 @@ impl Change {
                 "run `git switch -c <name>` and then the same command again.",
             );
         };
-        let head = git::resolve(&top, "HEAD")?;
+        let Ok(head) = git::resolve(&top, "HEAD") else {
+            return refuse(
+                "HEAD names no commit",
+                "commit the change, and then run the same command again.",
+            );
+        };
         let Ok(base) = git::resolve(&top, &args.base) else {
             return refuse(
                 format!("--base {} names no commit here", data(&args.base)),
                 "fetch the base branch, and give its commit as --base.",
             );
         };
-        let why = match git::merge_base(&top, &base, &head) {
+        let (why, next) = match git::merge_base(&top, &base, &head) {
             Ok(start) => {
                 return Ok(Change {
                     top,
@@ -133,15 +138,29 @@ impl Change {
                     start,
                 });
             }
-            Err(MergeBaseError::None) => "share no commit",
-            Err(MergeBaseError::Several) => "have more than one merge base",
-            Err(MergeBaseError::BadCommit) => "are not both commits",
-            Err(MergeBaseError::Git(error)) => return Err(error.into()),
+            Err(MergeBaseError::None) => (
+                "share no commit",
+                "give as --base the branch that this one started from; in a shallow clone, run `git fetch --unshallow` first.".to_owned(),
+            ),
+            Err(MergeBaseError::Several) => (
+                "have more than one merge base",
+                format!(
+                    "run `git merge {}` in the project folder, and then the same command again.",
+                    shell_word(Path::new(&args.base))
+                ),
+            ),
+            Err(MergeBaseError::BadCommit) => (
+                "are not both named by a full commit id",
+                "give the full id of a commit as --base.".to_owned(),
+            ),
+            Err(MergeBaseError::Git(GitError(error))) => {
+                return refuse(
+                    error,
+                    "run `git fetch --refetch` in the project folder, which gets lost commits again, and then the same command again.",
+                );
+            }
         };
-        refuse(
-            format!("HEAD and --base {} {why}", data(&args.base)),
-            "fetch the whole history, or merge the base branch into this branch.",
-        )
+        refuse(format!("HEAD and --base {} {why}", data(&args.base)), &next)
     }
 
     fn diff(&self) -> String {
