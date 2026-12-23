@@ -19,6 +19,7 @@ from update_runner import (
     fetch_base,
     landed,
     last_result,
+    moved_from,
     ready_message,
     revision_at,
     source_reader,
@@ -74,11 +75,12 @@ class UpdateWorktreeBlocked(ValueError):
 
 
 class Releases(NamedTuple):
-    """The release of the base, of the update branch, and the one that this branch had before its own update."""
+    """The release of the base, of the update branch, and the one that this branch had before its own update. `update` names the commit of that update when its words do not prove the move."""
 
     base: str | None
     branch: str | None
     before: str | None
+    update: str | None = None
 
 
 class RemovedUpdateSubmodule(UpdateWorktreeBlocked):
@@ -137,13 +139,17 @@ def registered_update_checkout(root: Path, folder: Path) -> bool:
 
 
 def branch_releases(read: Callable[[str], str | None], base: str | None) -> Releases:
-    """The older commits are read only for a branch with another release than the base."""
+    """The older commits are read only for a branch with another release than the base, when no update commit says that it moved this release."""
     branch = before = read(UPDATE_REF)
+    if base is None or branch is None or base == branch:
+        return Releases(base, branch, before)
+    if moved_from(read, branch, base):
+        return Releases(base, branch, base)
     steps = 0
-    while base is not None and before is not None and before == branch != base:
+    while before == branch:
         steps += 1
         before = read(f"{UPDATE_REF}~{steps}")
-    return Releases(base, branch, before)
+    return Releases(base, branch, before, f"{UPDATE_REF}~{steps - 1}")
 
 
 def held_releases(root: Path, tip: str) -> Releases:
@@ -153,12 +159,14 @@ def held_releases(root: Path, tip: str) -> Releases:
 
 
 def older_release(root: Path, releases: Releases, again: str = "") -> bool:
-    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer; the Hard Eng repository is asked for each other one. `again` ends the step when `update` itself asks."""
+    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that it moved from the release of the base is newer: the update commit says so, or for an older Hard Eng the reflog of this clone. The Hard Eng repository is asked for each other one. `again` ends the step when `update` itself asks."""
     from update import REPOSITORY
     from update_pr import revision_follows
 
-    base, branch, before = releases
-    if base is None or branch is None or base in (branch, before):
+    base, branch, before, update = releases
+    if base is None or branch is None or base == branch:
+        return False
+    if before == base and (update is None or updater_wrote(root, update)):
         return False
     try:
         return revision_follows(base, branch)
@@ -693,6 +701,12 @@ def prepared_update_tip(root: Path, tip: str, *, legacy: bool = False) -> bool:
             return False
         tip = previous
     return False
+
+
+def updater_wrote(root: Path, commit: str) -> bool:
+    return prepared_update_tip(
+        root, (query(None, root, "rev-parse", commit) or "").strip()
+    )
 
 
 def recorded_debt_amendment(root: Path, previous: str, tip: str, action: str) -> bool:

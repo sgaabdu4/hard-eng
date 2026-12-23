@@ -203,6 +203,8 @@ SOURCE_FILE = ".hooks/hard-eng-source.json"
 UNOWNED = (".hooks/", ".agents/", ".claude/")
 UPDATE_BRANCH = "hard-eng/update"
 UPDATE_REF = f"refs/heads/{UPDATE_BRANCH}"
+UPDATE_SUBJECT = "Update Hard Eng to "
+UPDATE_ORIGIN = "From release "
 NIGHTLY_CONFIGS: dict[Path, "NightlyConfig | None"] = {}
 NIGHTLY_UNCONFIGURED: list[Path | None] = [None]
 
@@ -782,6 +784,14 @@ def update_branch_tip(root: Path) -> str:
     return (
         git_stdout(root, "rev-parse", "--verify", "--quiet", UPDATE_REF) or ""
     ).strip()
+
+
+def moved_from(read: "Callable[[str], str | None]", new: str, old: object) -> bool:
+    """The update commit says that it moved `old` to `new`: the search for a commit without these words then leaves it."""
+    subject = f"^{UPDATE_SUBJECT}{new}"
+    words = f"{subject}..{UPDATE_ORIGIN}{old}[.]"
+    before = read(f"{UPDATE_REF}^{{/{subject}}}^{{/!-{words}}}")
+    return before not in (None, new)
 
 
 def dependency_free(directory: Path) -> bool:

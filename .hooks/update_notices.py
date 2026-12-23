@@ -267,7 +267,8 @@ def _commit_zero_valid(
     subject: str, files: set[str], rev_base: str, rev_update: str
 ) -> bool:
     from gate_config import SOURCE_FILE
-    from update_runner import REPAIR_SUBJECT, UPDATE_SUBJECT
+    from project_files import UPDATE_SUBJECT
+    from update_runner import REPAIR_SUBJECT
 
     if rev_update != rev_base:
         return SOURCE_FILE in files and subject.startswith(UPDATE_SUBJECT)

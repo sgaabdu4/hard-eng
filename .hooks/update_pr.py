@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from gate_config import DEBT_FILE, SOURCE_FILE, WAITING_HEAD, JsonValue
+from project_files import UPDATE_SUBJECT
 from review_bypass import author_only_review_block
 from shipping import ShippingError, _pr_url, gh, load_policy, merge_settings
 from source_trees import handover
@@ -19,7 +20,6 @@ from update_runner import (
     UPDATE_BRANCH,
     UPDATE_COMMAND,
     UPDATE_REF,
-    UPDATE_SUBJECT,
     candidate_worktree,
     current_commits,
     fetch_base,
