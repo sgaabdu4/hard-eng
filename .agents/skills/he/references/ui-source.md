@@ -10,12 +10,20 @@ It also names each HTML entry of a client-rendered web app (a page that loads a 
 
 Only the library styles a part. The full check reads the stylesheets of each web app for two faults:
 
-- Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part. A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it. To fix it, delete the rule. Then use a variant that the part has, or add a variant to the part. A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. A rule that sets only custom properties (`--name`) also passes.
-- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules. Two things pass: a switch that changes only token values, and any switch whose name or value holds `dark`, `light` or `contrast`, or has the word `dir`, `rtl`, `ltr`, `lang` or `locale`.
+- Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part.
+  - A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it.
+  - To fix it, delete the rule. Then use a variant that the part has, or add a variant to the part.
+  - A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. A rule that sets only custom properties (`--name`) also passes.
+- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules.
+  - Two things pass: a switch that changes only token values, and any switch whose name or value holds `dark`, `light` or `contrast`, or has the word `dir`, `rtl`, `ltr`, `lang` or `locale`.
 
 The two rules do not read: `@apply`, a `<style>` block, a CSS module, a tag selector such as `.hero button`, a class that a screen gives to a part from a package import, and a rule for print or forced colours.
 
-In Dart, a library part is a public class that extends a class whose name ends in `Widget`. It may have the word `base`, `final` or `interface` before `class`. It may have type parameters. The base may have an import prefix (`w.StatelessWidget`). In Kotlin = a public or internal top-level composable. An `expect` function is the part, and its `actual` functions are not second parts. In Swift = a top-level `struct` with `View` on its line. Not listed: a private or abstract part, a widget whose base has the import prefix of `package:pdf`, a Dart class whose base name does not end in `Widget`, a function or value inside a class or object, and a function that returns a widget.
+In Dart, a library part is a public class that extends a class whose name ends in `Widget`. It may have the word `base`, `final` or `interface` before `class`. It may have type parameters. The base may have an import prefix (`w.StatelessWidget`).
+
+In Kotlin, a library part is a public or internal top-level composable. An `expect` function is the part, and its `actual` functions are not second parts. In Swift, a library part is a top-level `struct` with `View` on its line.
+
+Not listed: a private or abstract part, a widget whose base has the import prefix of `package:pdf`, a Dart class whose base name does not end in `Widget`, a function or value inside a class or object, and a function that returns a widget.
 
 An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
