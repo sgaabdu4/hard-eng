@@ -35,6 +35,7 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
+        texts.extend(reading.quoted);
         for call in reading.calls {
             if let Some(refusal) = judge(call, base, &mut texts) {
                 return Some(refusal.text());
