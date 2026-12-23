@@ -9,6 +9,7 @@ pub mod check;
 pub mod cli;
 pub mod covered;
 pub mod criteria;
+pub mod dart_cover;
 pub mod dart_test;
 pub mod debt;
 pub mod decide;
