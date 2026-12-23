@@ -1,16 +1,20 @@
-use crate::git;
+use crate::git::{self, Between};
 use crate::plain;
 use crate::work;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use toml::value::{Datetime, Offset};
 
 const LOCK: &str = "bun.lock";
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+const EMPTY_TREE_SHA256: &str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 const NETWORK_ENV: [&str; 9] = [
     "HTTPS_PROXY",
     "https_proxy",
@@ -112,7 +116,9 @@ fn split_id(id: &str) -> Option<(String, &str)> {
         None => ("", id),
     };
     let (name, source) = rest.split_once('@')?;
-    Some((format!("{scope}{name}"), source))
+    let name = format!("{scope}{name}");
+    // The name becomes an argument of Bun.
+    (!name.is_empty() && !name.starts_with('-')).then_some((name, source))
 }
 
 fn is_own(root: &Path, source: &str) -> bool {
@@ -379,4 +385,256 @@ pub fn advisories(scanner: &Path, root: &Path) -> Checked<Advisory> {
             error.kind()
         )),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseAge {
+    pub seconds: u64,
+    pub excludes: Vec<String>,
+}
+
+impl ReleaseAge {
+    /// A bare name, or a name with exact versions joined by `||`, as Bun reads the list.
+    pub fn excludes_version(&self, name: &str, version: &str) -> bool {
+        self.excludes
+            .iter()
+            .any(|entry| match entry.strip_prefix(name) {
+                Some("") => true,
+                Some(rest) => rest
+                    .strip_prefix('@')
+                    .is_some_and(|list| list.split("||").any(|one| one.trim() == version)),
+                None => false,
+            })
+    }
+}
+
+#[derive(Deserialize)]
+struct Bunfig {
+    install: Option<Install>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Install {
+    minimum_release_age: Option<f64>,
+    #[serde(default)]
+    minimum_release_age_excludes: Vec<String>,
+}
+
+pub fn release_age(bunfig: &str) -> Result<Option<ReleaseAge>, String> {
+    let refused = || {
+        "bunfig.toml cannot be read: minimumReleaseAge in [install] is a number of seconds, and minimumReleaseAgeExcludes is a list of names".to_owned()
+    };
+    let file: Bunfig = toml::from_str(bunfig).map_err(|_| refused())?;
+    let Some(install) = file.install else {
+        return Ok(None);
+    };
+    let Some(seconds) = install.minimum_release_age else {
+        return Ok(None);
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return Err(refused());
+    }
+    Ok(Some(ReleaseAge {
+        seconds: seconds.ceil() as u64,
+        excludes: install.minimum_release_age_excludes,
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Young {
+    pub package: String,
+    pub version: String,
+    pub published: String,
+    pub age: u64,
+    pub required: u64,
+}
+
+impl fmt::Display for Young {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Young {
+            package,
+            version,
+            published,
+            age,
+            required,
+        } = self;
+        write!(
+            out,
+            "{package}@{version}: published {published}, {age} seconds ago; the project asks for {required}"
+        )
+    }
+}
+
+#[derive(Deserialize)]
+struct Info {
+    name: String,
+    version: String,
+    dist: Dist,
+    #[serde(default)]
+    time: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct Dist {
+    #[serde(default)]
+    integrity: String,
+}
+
+/// `report` is the output of `bun info <name>@<version> --json`.
+pub fn read_release(
+    report: &str,
+    exit: Option<i32>,
+    package: &Package,
+    required: u64,
+    now: SystemTime,
+) -> Result<Option<Young>, String> {
+    let Package {
+        name,
+        version,
+        integrity,
+    } = package;
+    let id = format!("{name}@{version}");
+    if exit != Some(0) {
+        return Err(format!("{id}: the registry gave no answer"));
+    }
+    let info: Info = serde_json::from_str(report)
+        .map_err(|_| format!("{id}: the registry answer is not in the expected JSON form"))?;
+    if info.name != *name || info.version != *version {
+        return Err(format!("{id}: the registry answered for another package"));
+    }
+    // Bun checks each download against the lock, so this ties the publish time to the locked bytes.
+    if info.dist.integrity != *integrity {
+        return Err(format!(
+            "{id}: the integrity in bun.lock is not the one that the registry gives"
+        ));
+    }
+    let unknown = || format!("{id}: the registry gives no publish time");
+    let published = info.time.get(version).ok_or_else(unknown)?;
+    let at = unix_seconds(published).ok_or_else(unknown)?;
+    let now = now
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "the clock of this machine is before 1970".to_owned())?
+        .as_secs();
+    let age = u64::try_from(at).map_or(now, |at| now.saturating_sub(at));
+    Ok((age < required).then(|| Young {
+        package: name.clone(),
+        version: version.clone(),
+        published: published.clone(),
+        age,
+        required,
+    }))
+}
+
+fn unix_seconds(text: &str) -> Option<i64> {
+    let stamp: Datetime = text.parse().ok()?;
+    let (date, time) = (stamp.date?, stamp.time?);
+    let ahead = match stamp.offset? {
+        Offset::Z => 0,
+        Offset::Custom { minutes } => i64::from(minutes),
+    };
+    // Days since 1970 in the Gregorian calendar, with the year starting in March.
+    let year = i64::from(date.year) - i64::from(date.month <= 2);
+    let month = (i64::from(date.month) + 9) % 12;
+    let days = year * 365 + year.div_euclid(4) - year.div_euclid(100)
+        + year.div_euclid(400)
+        + (153 * month + 2) / 5
+        + i64::from(date.day)
+        - 1
+        - 719_468;
+    let minutes = (days * 24 + i64::from(time.hour)) * 60 + i64::from(time.minute) - ahead;
+    Some(minutes * 60 + i64::from(time.second.unwrap_or(0)))
+}
+
+/// The text of `bun.lock` at `base`, `None` when the base has none.
+pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
+    let commit = git::resolve(root, base).map_err(|error| error.0)?;
+    let empty = if commit.len() == 64 {
+        EMPTY_TREE_SHA256
+    } else {
+        EMPTY_TREE
+    };
+    let wanted = format!("{}{LOCK}", git::prefix(root).map_err(|error| error.0)?);
+    // Every line of a file is an added line against the empty tree.
+    let mut files = git::added_between_matching(root, empty, &commit, |path| path == wanted)
+        .map_err(|error| error.0)?;
+    match files.remove(&wanted) {
+        None => Ok(None),
+        Some(Between::Added(lines)) => Ok(Some(
+            lines.into_iter().map(|(_, line)| line + "\n").collect(),
+        )),
+        Some(_) => Err(format!("{LOCK} of the base is not a text file")),
+    }
+}
+
+fn setting(root: &Path) -> Result<ReleaseAge, String> {
+    let unset = || {
+        "bunfig.toml sets no minimumReleaseAge in [install], so there is no age to hold the new packages to. Next step: set it, in seconds.".to_owned()
+    };
+    if fs::symlink_metadata(root.join("bunfig.toml")).is_err() {
+        return Err(unset());
+    }
+    let text = git::read_project_file(root, "bunfig.toml")
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or("bunfig.toml is not a regular UTF-8 file")?;
+    release_age(&text)?.ok_or_else(unset)
+}
+
+fn release(
+    bun: &Path,
+    root: &Path,
+    package: &Package,
+    required: u64,
+    now: SystemTime,
+) -> Result<Option<Young>, String> {
+    let id = format!("{}@{}", package.name, package.version);
+    let run = tool(bun, root, &work::os(&["info", &id, "--json"]))
+        .output()
+        .map_err(|error| format!("Bun cannot start: {}", error.kind()))?;
+    let report = String::from_utf8(run.stdout).unwrap_or_default();
+    read_release(&report, run.status.code(), package, required, now)
+}
+
+/// Holds each package that the change adds to `bun.lock` to the release age of the project.
+pub fn young(bun: &Path, root: &Path, base_lock: Option<&str>, now: SystemTime) -> Checked<Young> {
+    let head = match head_lock(root) {
+        Ok(Some(text)) => lock(root, &text),
+        Ok(None) => return Checked::none(),
+        Err(why) => Err(why),
+    };
+    let head = match head {
+        Ok(head) => head,
+        Err(why) => return Checked::unproved(why),
+    };
+    // With no readable base every package counts as new.
+    let base = base_lock
+        .and_then(|text| lock(root, text).ok())
+        .unwrap_or_default();
+    let added: Vec<&Package> = head.published.difference(&base.published).collect();
+    let other: Vec<&(String, String)> = head.other.difference(&base.other).collect();
+    if added.is_empty() && other.is_empty() {
+        return Checked::none();
+    }
+    let age = match setting(root) {
+        Ok(age) => age,
+        Err(why) => return Checked::unproved(why),
+    };
+    let mut checked = Checked::none();
+    for package in added {
+        if age.excludes_version(&package.name, &package.version) {
+            continue;
+        }
+        match release(bun, root, package, age.seconds, now) {
+            Ok(young) => checked.found.extend(young),
+            Err(why) => checked.unproved.push(why),
+        }
+    }
+    for (name, source) in other {
+        if !age.excludes_version(name, source) {
+            checked.unproved.push(format!(
+                "{name}@{source} is not from a package registry, so no publish time is known for it"
+            ));
+        }
+    }
+    checked
 }

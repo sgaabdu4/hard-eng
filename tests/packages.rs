@@ -1,12 +1,17 @@
 mod scratch;
 
-use hard_eng::packages::{Advisory, Checked, Package, advisories, lock, read_advisories};
+use hard_eng::packages::{
+    Advisory, Checked, Package, ReleaseAge, Young, advisories, base_lock, lock, read_advisories,
+    read_release, release_age, young,
+};
+use hard_eng::work::tool_command;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FOUND: &str = include_str!("fixtures/supply-chain/advisories-found.json");
 const OFFLINE: &str = include_str!("fixtures/supply-chain/advisories-offline.json");
@@ -14,6 +19,9 @@ const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
 );
+const PUBLISHED: &str = "2018-04-09T01:10:45.796Z";
+const PUBLISHED_SECONDS: u64 = 1_523_236_245;
+const DAY: u64 = 86_400;
 
 fn entry(key: &str, name: &str, version: &str) -> String {
     format!("\"{key}\": [\"{name}@{version}\", \"\", {{}}, \"sha512-{name}-{version}\"],")
@@ -81,6 +89,10 @@ impl Project {
 
     fn advisories(&self) -> Checked<Advisory> {
         advisories(Path::new(STAND_IN), &self.root)
+    }
+
+    fn young(&self, base: Option<&str>, now: SystemTime) -> Checked<Young> {
+        young(Path::new(STAND_IN), &self.root, base, now)
     }
 }
 
@@ -280,6 +292,7 @@ fn a_project_with_no_readable_lock_is_no_pass() -> Result<(), Box<dyn Error>> {
     assert!(project.advisories().passed());
     project.write("package.json", r#"{"devDependencies": {"b": "1.0.0"}}"#)?;
     says(&project.advisories(), "there is no bun.lock");
+    says(&project.young(None, UNIX_EPOCH), "there is no bun.lock");
     project.write("package.json", r#"{"workspaces": ["packages/*"]}"#)?;
     says(&project.advisories(), "there is no bun.lock");
     project.write("bun.lockb", "")?;
@@ -295,5 +308,314 @@ fn a_scanner_that_is_absent_is_no_pass() -> Result<(), Box<dyn Error>> {
         &advisories(&project.root.join("no-scanner"), &project.root),
         "cannot start",
     );
+    Ok(())
+}
+
+#[test]
+fn the_release_age_is_the_projects_own_setting() -> Result<(), Box<dyn Error>> {
+    let age = |seconds: u64, excludes: &[&str]| ReleaseAge {
+        seconds,
+        excludes: excludes.iter().map(|one| (*one).to_owned()).collect(),
+    };
+    assert_eq!(
+        release_age("[install]\nminimumReleaseAge = 259200\n")?,
+        Some(age(259_200, &[]))
+    );
+    assert_eq!(
+        release_age(
+            "install.minimumReleaseAge = 1.5\ninstall.minimumReleaseAgeExcludes = [\"a\"]\n"
+        )?,
+        Some(age(2, &["a"]))
+    );
+    assert_eq!(release_age("[install]\nexact = true\n")?, None);
+    assert_eq!(release_age("[test]\n")?, None);
+    for refused in [
+        "[install]\nminimumReleaseAge = \"3d\"\n",
+        "[install]\nminimumReleaseAge = -1\n",
+        "[install]\nminimumReleaseAge = inf\n",
+        "[install]\nminimumReleaseAge = 1\nminimumReleaseAgeExcludes = \"a\"\n",
+        "[install",
+    ] {
+        assert!(release_age(refused).is_err(), "{refused}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_is_excluded_in_the_forms_that_bun_reads() {
+    let age = ReleaseAge {
+        seconds: 1,
+        excludes: [
+            "all",
+            "@s/all",
+            "one@1.0.0",
+            "@s/two@1.0.0 || 1.0.1",
+            "range@^1.0.0",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    };
+    for (name, version) in [
+        ("all", "9.0.0"),
+        ("@s/all", "1.0.0"),
+        ("one", "1.0.0"),
+        ("@s/two", "1.0.1"),
+    ] {
+        assert!(age.excludes_version(name, version), "{name}@{version}");
+    }
+    for (name, version) in [
+        ("al", "1.0.0"),
+        ("one", "1.0.1"),
+        ("@s/two", "2.0.0"),
+        ("range", "1.0.0"),
+        ("@s", "1.0.0"),
+    ] {
+        assert!(!age.excludes_version(name, version), "{name}@{version}");
+    }
+}
+
+fn info(name: &str, version: &str, published: &str) -> String {
+    json!({
+        "name": name,
+        "version": version,
+        "dist": { "integrity": format!("sha512-{name}-{version}") },
+        "time": { "created": "2001-01-01T00:00:00.000Z", version: published },
+    })
+    .to_string()
+}
+
+fn after(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(PUBLISHED_SECONDS + seconds)
+}
+
+#[test]
+fn a_version_younger_than_the_setting_is_named_and_an_older_one_passes()
+-> Result<(), Box<dyn Error>> {
+    let pad = package("left-pad", "1.3.0");
+    let report = info("left-pad", "1.3.0", PUBLISHED);
+    let read = |now: u64| read_release(&report, Some(0), &pad, 3 * DAY, after(now));
+    assert_eq!(read(3 * DAY)?, None);
+    let young = read(3 * DAY - 1)?.ok_or("not young")?;
+    assert_eq!((young.age, young.required), (3 * DAY - 1, 3 * DAY));
+    assert_eq!(
+        young.to_string(),
+        format!(
+            "left-pad@1.3.0: published {PUBLISHED}, 259199 seconds ago; the project asks for 259200"
+        )
+    );
+    let offset = info("left-pad", "1.3.0", "2018-04-09T03:10:45+02:00");
+    assert_eq!(
+        read_release(&offset, Some(0), &pad, 10, after(9))?.map(|young| young.age),
+        Some(9)
+    );
+    let leap = info("left-pad", "1.3.0", "2000-03-01T00:00:00Z");
+    let march = UNIX_EPOCH + Duration::from_secs(951_868_800 + 5);
+    assert_eq!(
+        read_release(&leap, Some(0), &pad, 10, march)?.map(|young| young.age),
+        Some(5)
+    );
+    assert_eq!(
+        read_release(&report, Some(0), &pad, 10, UNIX_EPOCH)?.map(|young| young.age),
+        Some(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_publish_time_that_is_not_known_is_no_pass() {
+    let pad = package("left-pad", "1.3.0");
+    let good = info("left-pad", "1.3.0", PUBLISHED);
+    for (report, exit, needle) in [
+        (good.clone(), Some(1), "no answer"),
+        (good.clone(), None, "no answer"),
+        (String::new(), Some(0), "expected JSON"),
+        ("{}".to_owned(), Some(0), "expected JSON"),
+        (
+            info("right-pad", "1.3.0", PUBLISHED),
+            Some(0),
+            "another package",
+        ),
+        (
+            info("left-pad", "1.3.1", PUBLISHED),
+            Some(0),
+            "another package",
+        ),
+        (
+            info("left-pad", "1.3.0", "yesterday"),
+            Some(0),
+            "no publish time",
+        ),
+        (
+            info("left-pad", "1.3.0", "2018-04-09"),
+            Some(0),
+            "no publish time",
+        ),
+        (
+            good.replace("\"1.3.0\":", "\"1.2.0\":"),
+            Some(0),
+            "no publish time",
+        ),
+        (
+            good.replace("sha512-left-pad", "sha512-other"),
+            Some(0),
+            "integrity",
+        ),
+    ] {
+        let refused = read_release(&report, exit, &pad, 1, after(100)).err();
+        assert!(
+            refused.as_deref().is_some_and(|why| why.contains(needle)),
+            "{report}: {refused:?}"
+        );
+    }
+}
+
+fn aged(name: &str) -> Result<Project, Box<dyn Error>> {
+    let project = Project::new(name)?;
+    project.write(
+        "bunfig.toml",
+        "[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = [\"trusted\"]\n",
+    )?;
+    project.write(
+        "bun.lock",
+        &lock_of(&[
+            entry("kept", "kept", "1.0.0"),
+            entry("moved", "moved", "2.0.0"),
+            entry("@s/new", "@s/new", "1.0.0"),
+            entry("trusted", "trusted", "1.0.0"),
+        ]),
+    )?;
+    project.write(
+        ".fake/@s_new@1.0.0.json",
+        &info("@s/new", "1.0.0", PUBLISHED),
+    )?;
+    project.write(".fake/moved@2.0.0.json", &info("moved", "2.0.0", PUBLISHED))?;
+    Ok(project)
+}
+
+fn base() -> String {
+    lock_of(&[
+        entry("kept", "kept", "1.0.0"),
+        entry("moved", "moved", "1.0.0"),
+    ])
+}
+
+#[test]
+fn only_added_and_updated_packages_are_held_to_the_age() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age")?;
+    let old = project.young(Some(&base()), after(3 * DAY));
+    assert!(old.passed(), "{old:?}");
+    let args = project.said("args")?;
+    assert_eq!(
+        args.lines().collect::<Vec<_>>(),
+        [
+            "info",
+            "@s/new@1.0.0",
+            "--json",
+            "info",
+            "moved@2.0.0",
+            "--json"
+        ]
+    );
+    let young = project.young(Some(&base()), after(DAY));
+    let names: Vec<&str> = young.found.iter().map(|one| one.package.as_str()).collect();
+    assert_eq!(names, ["@s/new", "moved"]);
+    assert!(young.unproved.is_empty(), "{young:?}");
+    Ok(())
+}
+
+#[test]
+fn a_registry_that_gives_no_answer_is_no_pass() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age-offline")?;
+    project.write(".fake/moved@2.0.0.exit", "1")?;
+    let checked = project.young(Some(&base()), after(3 * DAY));
+    says(&checked, "moved@2.0.0");
+    assert_eq!(checked.unproved.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_change_with_no_new_package_needs_no_setting_and_no_registry() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-age-same")?;
+    project.write("bun.lock", &base())?;
+    let same = young(
+        &project.root.join("no-bun"),
+        &project.root,
+        Some(&base()),
+        UNIX_EPOCH,
+    );
+    assert!(same.passed(), "{same:?}");
+    Ok(())
+}
+
+#[test]
+fn a_new_package_with_no_setting_is_no_pass() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age-unset")?;
+    fs::remove_file(project.root.join("bunfig.toml"))?;
+    says(
+        &project.young(Some(&base()), after(DAY)),
+        "minimumReleaseAge",
+    );
+    project.write("bunfig.toml", "[install]\nminimumReleaseAge = \"3d\"\n")?;
+    says(
+        &project.young(Some(&base()), after(DAY)),
+        "number of seconds",
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_source_outside_a_registry_has_no_publish_time() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age-git")?;
+    let outside = "\"git\": [\"git@github:owner/git#abc1234\", {}, \"x\"],".to_owned();
+    project.write("bun.lock", &lock_of(std::slice::from_ref(&outside)))?;
+    says(
+        &project.young(None, after(DAY)),
+        "git@github:owner/git#abc1234",
+    );
+    let kept = project.young(Some(&lock_of(&[outside])), after(DAY));
+    assert!(kept.passed(), "{kept:?}");
+    Ok(())
+}
+
+#[test]
+fn a_base_lock_that_cannot_be_read_holds_every_package_to_the_age() -> Result<(), Box<dyn Error>> {
+    let project = aged("packages-age-bad-base")?;
+    project.write(".fake/kept@1.0.0.json", &info("kept", "1.0.0", PUBLISHED))?;
+    let checked = project.young(Some("not a lock"), after(DAY));
+    assert_eq!(checked.found.len(), 3, "{checked:?}");
+    Ok(())
+}
+
+#[test]
+fn the_base_lock_is_the_one_of_the_base_commit_in_the_project_folder() -> Result<(), Box<dyn Error>>
+{
+    let top = scratch("packages-base")?;
+    let root = top.join("app");
+    fs::create_dir_all(&root)?;
+    let git = |args: &[&str]| -> Result<(), Box<dyn Error>> {
+        let out = tool_command(Path::new("git"), &top)
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .output()?;
+        if !out.status.success() {
+            return Err(format!("git {args:?} failed").into());
+        }
+        Ok(())
+    };
+    git(&["init", "-q"])?;
+    git(&["commit", "-q", "--allow-empty", "-m", "empty"])?;
+    assert_eq!(base_lock(&root, "HEAD")?, None);
+    fs::write(root.join("bun.lock"), base())?;
+    fs::write(top.join("bun.lock"), "the lock of another project\n")?;
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "lock"])?;
+    fs::write(root.join("bun.lock"), recorded_lock())?;
+    assert_eq!(base_lock(&root, "HEAD")?, Some(base()));
+    assert!(base_lock(&root, "no-such-commit").is_err());
     Ok(())
 }
