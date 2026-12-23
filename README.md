@@ -286,20 +286,54 @@ The whole input is checked before any decision. If a required string is empty, i
 
 ## Install
 
-`hard-eng install [--root <dir>]` writes the Hard Eng block at line 1 of the project's `AGENTS.md`. The block text is in the binary. With its two marker lines, it is under 2,048 bytes. The end marker line holds the first 16 hex characters of the SHA-256 of the text between the markers: `<!-- hard-eng:end sha256:<hex> -->`. An existing `AGENTS.override.md` gets a one-line block, in the same form, that points to `AGENTS.md`. Install never creates that file.
+`hard-eng install [--root <dir>]` writes the Hard Eng block at line 1 of the project's `AGENTS.md`. The block text is in the binary. With its two marker lines, it is under 2,048 bytes. The end marker line holds the first 16 hex characters of the SHA-256 of the text between the markers: `<!-- hard-eng:end sha256:<hex> -->`. An existing `AGENTS.override.md` gets a one-line block, in the same form, that points to `AGENTS.md`. Install never creates that file. Install also writes the [agent hooks](#agent-hooks) in `.claude/settings.json` and `.codex/hooks.json`, and makes the two folders when they are missing.
 
 - The project's own lines stay byte for byte after one blank line.
 - An old block at line 1 is replaced only when its end marker holds the digest of the text now between the markers. A matching digest shows that the text is the text that the end marker was written for. It does not show who wrote it. Any other marked block is refused, because the text in it can be the person's own work. Marker lines can end with LF or CRLF.
 - Every marker refusal gives one repair: keep your own text, remove each whole marker comment and keep the rest of its line, and change a line that still holds `<!-- hard-eng:` with no `-->` after it so that it does not hold it.
-- A file is written only when its bytes change. Install writes and syncs a temporary file for each changed file in the same folder. A temporary file for an existing file is made with mode `0600` and gets the old file's mode once its bytes are synced.
-- Install reads each rule file again right before it replaces it. When a file changed, appeared or went away before the first rename, install removes every temporary file, changes nothing and refuses. When the second file changed after the first was written, install does not write the second, and the refusal names the first; the next run writes the rest.
-- Limit: an edit to a rule file while install runs can be lost. An edit after the last read of a file, in the instant before its rename, is lost. Do not edit the rule files while install runs.
-- When a write fails before the first rename, install removes every temporary file and changes nothing. When a rename fails after the first one, the first file stays written and the refusal names it; a second run writes the rest. A run that is killed can leave temporary files beside the rule files.
+- A file is written only when its bytes change. Every check comes before the first write. Install writes and syncs a temporary file for each changed file in the folder of that file. A temporary file for an existing file is made with mode `0600` and gets the old file's mode once its bytes are synced.
+- Install reads each of the four files again right before it replaces it, in the order `AGENTS.md`, `AGENTS.override.md`, `.claude/settings.json`, `.codex/hooks.json`. When a file changed, appeared or went away before the first rename, install removes every temporary file and every folder it made, changes nothing and refuses. When a later file changed after an earlier one was written, install does not write the later one, and the refusal names the written ones; the next run writes the rest.
+- Limit: an edit to one of these files while install runs can be lost. An edit after the last read of a file, in the instant before its rename, is lost. Do not edit them while install runs.
+- When a write fails before the first rename, install removes every temporary file and every folder it made, and changes nothing. When a rename fails after the first one, the files before it stay written and the refusal names them; a second run writes the rest. A run that is killed can leave temporary files beside the four files, and an empty folder.
 - Limit: an unreadable CLAUDE file gets the advice to make it readable, and the next run can then refuse it for its content.
-- The rule files and the CLAUDE files may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one. It reads `.claude/CLAUDE.md` through a linked `.claude` folder, only to check it.
+- The rule files, the CLAUDE files, the hook files and the folders `.claude` and `.codex` may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one.
 - The CLAUDE files pass by their exact bytes. `CLAUDE.md` passes when its whole content is `@AGENTS.md` or `@./AGENTS.md`, with at most one LF or CRLF after it. `.claude/CLAUDE.md` passes in the same way with `@../AGENTS.md`. `CLAUDE.local.md` passes when its first line is exactly `@AGENTS.md` or `@./AGENTS.md`; any bytes may follow that line, and they stay private.
-- Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a rule file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
+- In a hook file, install writes only its own two groups. Every other setting and group stays, and so do their bytes, except that a list or object that gets a new entry can be set on more lines. A second run changes nothing. An own group in another form (another timeout or matcher, or a path before `hard-eng hook`) is replaced in its place, and a second own group is removed. A handler of the person in the same group stays.
+- Install refuses a hook file, and changes no file, for: text that is not one strict JSON object (a comment, a comma after a last item, a name that stands two times in one object); a byte order mark; bytes that are not UTF-8; a `hooks` value of another shape; `"disableAllHooks": true` in `.claude/settings.json`; and a hook that runs a file in `.hooks/`, which is an older Hard Eng and has to go first.
+- Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a link or a file in place of `.claude` or `.codex`; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
 - A printed command quotes a path with POSIX single quotes, so it works in `sh` and `bash`. A path with a control character or with bytes that are not UTF-8 is printed in the `$'...'` form of `bash`, which `sh` does not read.
+
+## Agent hooks
+
+Install writes one command, `hard-eng hook`, for two events of [Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://learn.chatgpt.com/docs/hooks): `PreToolUse` with the matcher `Bash` and a timeout of 10 seconds, and `Stop` with a timeout of 600 seconds. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
+
+Both clients use the same fields and accept the same answers:
+
+| | Fields that the command reads | Answer |
+| --- | --- | --- |
+| Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command` | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
+| Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active` | `decision: "block"` with `reason`, or `systemMessage` |
+
+Codex skips a new or changed project hook until the person trusts it in `/hooks`. Install says so when it writes the Codex file.
+
+**Project.** The search starts at `CLAUDE_PROJECT_DIR` when it is set, else at `cwd`. When `cwd` is another worktree of the same repository, it starts at `cwd`, because Claude Code keeps the variable at the first folder. It goes up to the top of the Git repository, to the nearest folder whose `AGENTS.md` starts with the install marker.
+
+**Base branch.** The optional field `base_branch` in `hard-eng.json` names it, for example `{"schema_version": 1, "base_branch": "main"}`. Without the field it is the branch that `refs/remotes/origin/HEAD` names. The base commit is the merge base of `HEAD` and `origin/<base branch>`. When it is not known, the turn end blocks with the command that sets it. A file with only `base_branch` is no deploy map: `units` and `impact` still ask for one.
+
+**Turn end.** The hook runs the same code as `hard-eng check --base <commit> --root <project>` in its own process. A pass gives no answer. A failure blocks the turn end, and the reason is the lines of the check. The same failure on the same files does not block a second time in one session: the client then shows the person one line that the check still fails. A change of a file, or another kind of failure, blocks again. The state is one small file for each session in the `turn-ends` folder of the data folder. A pass removes it, and the next block of any session removes files older than 7 days.
+
+**Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo` and `xargs`, and in literal text that a shell or `eval` runs. It refuses:
+
+- a hook skip: `--no-verify` in each spelling that Git accepts, `-n` of `git commit` and `git am`, and `core.hooksPath` set for one command or saved. Saving a folder inside the repository, such as `.githooks`, passes;
+- a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch;
+- a direct merge: `gh pr merge`, `glab mr merge`, and the same through `gh api` or `glab api`. `gh pr merge --disable-auto` passes;
+- a change of the branch rules through `gh api` or `glab api`. A read passes;
+- a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
+- a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
+
+The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
+
+Time for one command, from the start of the process to its end, with a release build on Linux x86-64 with 4 processors, 20 runs each: a command that is no push has a median of 2.6 ms and a worst run of 3.5 ms. A force push to a named branch, where the guard asks Git for the base branch, has a median of 4.6 ms and a worst run of 5.0 ms.
 
 ## Workflows
 
