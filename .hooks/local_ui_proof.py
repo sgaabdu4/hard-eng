@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Concatenate, cast
@@ -486,6 +486,7 @@ def _unchanged_plans_problem(
     head: str,
     base_branch: str,
     edits: "Edits | None",
+    visible: Sequence[str] = (),
 ) -> Problems:
     from ui_unchanged import unchanged_problem
 
@@ -506,6 +507,7 @@ def _unchanged_plans_problem(
                 allow_dirty_after=edits is not None,
                 edits=edits,
                 evidence=evidence,
+                visible=visible,
             )
         )
     ]

@@ -767,6 +767,7 @@ def ship_problem(
             reference_section(plan_text),
             head,
             merge_base(root, base_ref, head=head, base_sha=base_sha),
+            visible=visible,
         ):
             return problem
     if problem := guideline_problem(
