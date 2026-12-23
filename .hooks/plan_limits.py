@@ -1,4 +1,4 @@
-"""The wall-clock limits of setup's plan step and of the pinned formatter inside it."""
+"""The wall-clock limits of setup's plan step and of the pinned formatter inside it, and the load that lengthens a wall limit."""
 
 import os
 import sys
@@ -12,16 +12,22 @@ PLAN_SECONDS = "HARD_ENG_PLAN_SECONDS"
 PLAN_FACTOR = "HARD_ENG_PLAN_FACTOR"
 
 
+def machine_load() -> tuple[float, int]:
+    """The load of the last minute and the number of cores; a system that tells no load is not busy."""
+    cores = os.cpu_count() or 1
+    try:
+        return os.getloadavg()[0], cores
+    except (AttributeError, OSError):
+        return 0.0, cores
+
+
 def plan_limit(seconds: float | None, environment: dict[str, str]) -> float:
     """A caller's plan limit as given; else the installer's 60 s, longer by the load per core up to 10 times. A busy machine only lengthens these wall limits: nothing waits for, gates on or refuses by load."""
     environment.pop(PLAN_FACTOR, None)
     if seconds is not None:
         environment[PLAN_SECONDS] = f"{seconds:g}"
         return seconds
-    try:
-        load, cores = os.getloadavg()[0], os.cpu_count() or 1
-    except (AttributeError, OSError):
-        return 60
+    load, cores = machine_load()
     if (factor := min(10, load / cores)) <= 1:
         return 60
     environment[PLAN_FACTOR] = f"{factor:g}"

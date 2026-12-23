@@ -88,6 +88,25 @@ def watched_output(
                 return process.communicate()
 
 
+def plain_output(
+    process: "subprocess.Popen[str]",
+    input: str | None,
+    timeout: float | None,
+    gate: bool,
+) -> tuple[str, str]:
+    """`communicate`; a `gate` that a busy machine holds back goes on past `timeout`."""
+    try:
+        return process.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired as stopped:
+        if not gate or timeout is None:
+            raise
+        from gate_times import past_limit
+
+        # Python 3.12 gives the time that was left of the limit, not the limit.
+        stopped.timeout = timeout
+        return past_limit(process, stopped)
+
+
 def run_in_group(
     command: list[str],
     *,
@@ -101,8 +120,9 @@ def run_in_group(
     watch: Callable[[str, str], bool] | None = None,
     every: float = 1.0,
     errors: str | None = None,
+    gate: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True."""
+    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True. `gate` is for `plain_output`."""
     process: subprocess.Popen[str] | None = None
     try:
         with STARTING:
@@ -133,10 +153,10 @@ def run_in_group(
                 MAIN_STARTING.clear()
                 if DEFERRED_STOP.is_set():
                     raise SystemExit(128 + STOP_SIGNAL[0])
-        if watch is None:
-            out, err = process.communicate(input, timeout=timeout)
-        else:
+        if watch is not None:
             out, err = watched_output(process, input, timeout, watch, every)
+        else:
+            out, err = plain_output(process, input, timeout, gate)
     except BaseException:
         if process is not None:
             with suppress(ProcessLookupError):
