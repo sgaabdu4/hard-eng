@@ -492,7 +492,7 @@ CLIENTS = {
         "codex exec; workspace-write sandbox plus writable .git; fresh CODEX_HOME sharing only the login; fixture trusted; project hooks run without review; an approved case adds --approve-for-me",
     ),
     "claude": Client(
-        "claude-opus-5-5",
+        lambda: role_config("claude", "reasoning")["model"],
         claude_preflight,
         claude_run,
         "claude --print; project and local settings only; user plugins off; no MCP; acceptEdits with sandboxed, network-less Bash; an approved case runs in auto mode with no sandbox",
