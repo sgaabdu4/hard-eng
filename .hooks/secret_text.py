@@ -381,6 +381,7 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
+COMMIT_WORD_RE: re.Pattern[str] | None = None
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
 PLAN_MARKS = (
@@ -433,11 +434,14 @@ def replaced_commits(
     root: Path, added: dict[str, list[tuple[int, str]]], point: str
 ) -> list[str]:
     """The refusal of each plan word that Git resolves to a commit which neither HEAD nor the base reaches; one Git call, and none without a hex word."""
+    global COMMIT_WORD_RE
+    if COMMIT_WORD_RE is None:
+        COMMIT_WORD_RE = re.compile(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])")
     cited = [
         (name, number, word)
         for name, lines in added.items()
         for number, line in lines
-        for word in re.findall(r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])", line)
+        for word in COMMIT_WORD_RE.findall(line)
     ]
     if not cited:
         return []
