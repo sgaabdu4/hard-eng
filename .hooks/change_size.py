@@ -871,9 +871,12 @@ def deferred_stage(
 
     records: list[str] = []
     if not quick:
-        from unrun_tests import spec_run_problems
+        point = base or default_branch_point(root)
+        changed = (changed_files(root, point) if point else None) or set()
+        if any(not name.endswith(".md") for name in changed):
+            from unrun_tests import spec_run_problems
 
-        records = spec_run_problems(root, base)
+            records = spec_run_problems(root, changed)
         if stage == "Complete":
             from real_service import record_problems
 
