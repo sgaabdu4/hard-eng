@@ -1447,6 +1447,39 @@ pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<Str
     Ok(paths_of(entries_between(root, from, to)?))
 }
 
+/// The branch that HEAD names, or none for a detached HEAD.
+pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
+    let args = ["symbolic-ref", "--quiet", "HEAD"];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(None);
+    }
+    let name = succeeded(&args, output)?;
+    Ok(utf8(&name)?
+        .trim_end_matches('\n')
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned))
+}
+
+/// Each commit that the branch has pointed at since it was made, the newest first.
+pub(crate) fn branch_tips(root: &Path, branch: &str) -> Result<Vec<String>, GitError> {
+    let name = format!("refs/heads/{branch}");
+    let out = git(root, &["rev-list", "--walk-reflogs", &name, "--"], None)?;
+    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+}
+
+/// The commits that the tips reach and the base commit does not.
+pub(crate) fn commits_outside(
+    root: &Path,
+    base: &str,
+    tips: &[&str],
+) -> Result<BTreeSet<String>, GitError> {
+    let hidden = format!("^{base}");
+    let args = [&["rev-list", &hidden], tips, &["--"]].concat();
+    let out = git(root, &args, None)?;
+    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+}
+
 fn paths_of(entries: Vec<(Entry, String)>) -> Vec<String> {
     entries.into_iter().map(|(entry, _)| entry.path).collect()
 }
@@ -1715,6 +1748,23 @@ impl ObjectGit {
 
     pub(crate) fn paths_between(&self, from: &str, to: &str) -> Result<Vec<String>, GitError> {
         Ok(paths_of(changed_entries(self.command(), from, to)?))
+    }
+
+    /// The whole text of a change. No attribute file can hide a text file as binary here.
+    pub(crate) fn patch(&self, from: &str, to: &str) -> Result<Vec<u8>, GitError> {
+        let args = ["diff", "--no-renames", "--ignore-submodules=none", from, to];
+        finished(self.command(), &[&args[..], &["--"]].concat())
+    }
+
+    /// The changed files whose content `patch` does not show, in the plain path form.
+    pub(crate) fn binaries(&self, from: &str, to: &str) -> Result<Vec<String>, GitError> {
+        let args = ["diff", "--numstat", "-z", "--no-renames", from, to, "--"];
+        let out = finished(self.command(), &args)?;
+        Ok(out
+            .split(|byte| *byte == 0)
+            .filter_map(|row| row.strip_prefix(b"-\t-\t"))
+            .map(plain_path)
+            .collect())
     }
 
     /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
