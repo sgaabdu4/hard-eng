@@ -1,6 +1,6 @@
 # Backlog batch 88: one slow changed test file no longer decides the time of a CI run (#1711, #1494, faster tests)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -56,22 +56,23 @@ Authority: Autonomous — the maintainer's handover of 23 Dec 2026 asks for all 
 
 ## Acceptance + steps
 
-- [ ] Regression: the second run of a changed test file runs in the job with the least work at its turn, not in the job of its first run; fixed in `.hooks/shards.py` and `.hooks/zone_rerun.py` → `tests/test_shard_second_run.py::test_the_second_run_of_a_slow_changed_file_is_in_another_job`
-- [ ] Logic: a job never has only a second run; that run goes back to the job of its file → `tests/test_shard_second_run.py::test_a_second_run_does_not_stand_alone_in_a_job`
-- [ ] Logic: the impact step installs Dart for a second run too → `tests/test_shard_split_safe.py::test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs`
-- [ ] Logic: each changed file gets one second run over all jobs, for each form of the repository path → `tests/test_shard_split_safe.py::test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path`
-- [ ] Logic: a second run that fails in another job names the job of the first run → `tests/test_shard_second_run.py::test_a_failed_second_run_names_the_job_of_the_first_run`
-- [ ] Regression: the join prints the file with the number to store when a test file is much slower than its stored time or has none; fixed in `.hooks/shard_times.py` and `.hooks/shards.py` → `tests/test_shard_second_run.py::test_the_join_names_a_slow_file_with_the_number_to_store`
-- [ ] Logic: a slow runner, a small difference and a project with no stored times give no line → `tests/test_shard_second_run.py::test_the_join_is_silent_when_the_stored_times_hold`
-- [ ] Regression: an update replaces a job limit that is exactly the old generated number, in the one-job, the split and the Apple form; fixed in `.hooks/ci_setup.py` and `.hooks/gate_times.py` → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
-- [ ] Logic: an update keeps every other number, and the join job keeps 5 → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
-- [ ] Logic: a test page that breaks 400 ms after its load is still found broken → `tests/test_ui_capture_sharing.py::test_a_page_that_breaks_after_its_load_still_gets_the_full_quiet_time`
-- [ ] Logic: a page with image-set, marquee and background gets the full wait, and a still page skips it → `tests/test_ui_capture_sharing.py::test_the_helper_knows_each_page_form_that_can_change`
-- [ ] Logic: `shard-times` says when it got one run only → `tests/test_shard_split_safe.py::test_shard_times_names_each_file_with_no_recorded_time`
-- [ ] Logic: the tool still waits while the layout moves after load → `tests/test_ui_frames_browser.py::test_capture_waits_while_the_layout_still_shifts_after_load`
-- [ ] The test files that use the shared page helper pass with unchanged expected results → N/A — a run of all of them proves it; the result is in Verification
-- [ ] The update tests pass and need less time → N/A — a time is no fixed test result; the times are in Verification
-- [ ] No hook entry gets an import, a file open, a process start or a pattern compile → N/A — the count of `hook_work.py` is in Verification
+- [x] Regression: the second run of a changed test file runs in the job with the least work at its turn, not in the job of its first run; fixed in `.hooks/shards.py` and `.hooks/zone_rerun.py` → `tests/test_shard_second_run.py::test_the_second_run_of_a_slow_changed_file_is_in_another_job`
+- [x] Logic: a job never has only a second run; that run goes back to the job of its file → `tests/test_shard_second_run.py::test_a_second_run_does_not_stand_alone_in_a_job`
+- [x] Logic: the impact step installs Dart for a second run too → `tests/test_shard_split_safe.py::test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs`
+- [x] Logic: each changed file gets one second run over all jobs, for each form of the repository path → `tests/test_shard_split_safe.py::test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path`
+- [x] Logic: each changed file runs two times for many job counts, also when all files changed → `tests/test_shard_second_run.py::test_each_changed_file_runs_two_times_and_no_job_has_only_a_second_run`
+- [x] Logic: a second run that fails in another job names the job of the first run → `tests/test_shard_second_run.py::test_a_failed_second_run_names_the_job_of_the_first_run`
+- [x] Regression: the join prints the file with the number to store when a test file is much slower than its stored time or has none; fixed in `.hooks/shard_times.py` and `.hooks/shards.py` → `tests/test_shard_second_run.py::test_the_join_names_a_slow_file_with_the_number_to_store`
+- [x] Logic: a slow runner, a small difference and a project with no stored times give no line → `tests/test_shard_second_run.py::test_the_join_is_silent_when_the_stored_times_hold`
+- [x] Regression: an update replaces a job limit that is exactly the old generated number, in the one-job, the split and the Apple form; fixed in `.hooks/ci_setup.py` and `.hooks/gate_times.py` → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
+- [x] Logic: an update keeps every other number, and the join job keeps 5 → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
+- [x] Logic: a test page that breaks 400 ms after its load is still found broken → `tests/test_ui_capture_sharing.py::test_a_page_that_breaks_after_its_load_still_gets_the_full_quiet_time`
+- [x] Logic: a page with image-set, marquee and background gets the full wait, and a still page skips it → `tests/test_ui_capture_sharing.py::test_the_helper_knows_each_page_form_that_can_change`
+- [x] Logic: `shard-times` says when it got one run only → `tests/test_shard_split_safe.py::test_shard_times_names_each_file_with_no_recorded_time`
+- [x] Logic: the tool still waits while the layout moves after load → `tests/test_ui_frames_browser.py::test_capture_waits_while_the_layout_still_shifts_after_load`
+- [x] The test files that use the shared page helper pass with unchanged expected results → N/A — a run of all of them proves it; the result is in Verification
+- [x] The update tests pass and need less time → N/A — a time is no fixed test result; the times are in Verification
+- [x] No hook entry gets an import, a file open, a process start or a pattern compile → N/A — the count of `hook_work.py` is in Verification
 
 ## Baseline + execution
 
@@ -95,12 +96,18 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the test runs, the checks and the hook count.
+Result: Passed
+Evidence: 120 test files (all that use the shared page helper, all update tests and all that read the CI setup) gave 4,456 passed and 15 failed. The same 15 fail on `origin/develop` on the same cloud machine: `tests/test_update_run_cost.py` (13), one of `tests/test_gate_speed.py` and one of `tests/test_swift.py`. The shard tests with `tests/test_gitleaks_env.py` gave 783 passed.
+Red proof: all three Regression tests fail on the tree before their fix, `bad: 0`.
+Replay of run 51139000031 with the true time of the slow file: the slowest job goes from 1,989 s to 1,580 s of work, at a mean of 1,222 s (1.63 to 1.29 times).
+Faster tests: 283 captures of still pages with and without the wait gave 0 differences, 9.6 s against 3.5 s for one capture. Two update test files: 151 s before, 133 s after.
+Checks: the rest shard passed all gates but two. `source-freshness` cannot read GitHub from this machine (HTTP 403), and `freshness` asks for a newer `types-pyyaml`, which its own change brings.
+Hook work against `origin/develop`: session, guard, stop and pre-push print "counts head <= base: yes; CPU difference inside the control band: yes".
+Not checked: the independent review, a real CI run, and the whole test suite on one machine.
 E2E: N/A — no user journey; the pull request run is the proof of the jobs.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped bug: a job took 690 s because it paid a wrong stored time two times. The tests of the split held the double load of one job as right → `tests/test_shard_second_run.py::test_the_second_run_of_a_slow_changed_file_is_in_another_job` holds the two jobs.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run.
