@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use std::error::Error;
 use std::fs;
 
-pub fn commit_matching_lock(repo: &mut Repo) -> Result<(), Box<dyn Error>> {
+pub fn write_matching_lock(repo: &Repo) -> Result<(), Box<dyn Error>> {
     let mut held = Map::new();
     let packages = hard_eng::graph::packages(&repo.root);
     for dir in packages.into_iter().chain([String::new()]) {
@@ -19,6 +19,11 @@ pub fn commit_matching_lock(repo: &mut Repo) -> Result<(), Box<dyn Error>> {
     let start = json!({"lockfileVersion": 2, "configVersion": 1, "workspaces": held}).to_string();
     let start = start.strip_suffix('}').ok_or("no object")?;
     fs::write(file, format!("{start}, {rest}"))?;
+    Ok(())
+}
+
+pub fn commit_matching_lock(repo: &mut Repo) -> Result<(), Box<dyn Error>> {
+    write_matching_lock(repo)?;
     git(&repo.root, &["add", "--", "bun.lock"])?;
     git(
         &repo.root,

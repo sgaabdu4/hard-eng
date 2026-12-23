@@ -1,3 +1,4 @@
+mod locks;
 mod scratch;
 mod ws;
 use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
@@ -1464,6 +1465,9 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
     let mut repo = ws::ready(&format!("owed-refused-{case}"))?;
     let records = repo.records.clone();
     settings_input(&mut repo, case)?;
+    if case == "graph" {
+        locks::commit_matching_lock(&mut repo)?;
+    }
     let bunfig = repo.root.join("bunfig.toml");
     let probe = if matches!(case, "text" | "toml") {
         let path = git_probe(&repo, ":")?;
@@ -1600,9 +1604,12 @@ fn do_the_step(repo: &mut ws::Repo, case: &str, records: &Path) -> Fine {
         "preload" => repo.edit("bunfig.toml", |text| {
             text.replace("./packages/../packages/", "./packages/")
         })?,
-        "graph" => repo.edit("packages/consumer/package.json", |text| {
-            text.replace("@fixture/missing", "@fixture/app-one")
-        })?,
+        "graph" => {
+            repo.edit("packages/consumer/package.json", |text| {
+                text.replace("@fixture/missing", "@fixture/app-one")
+            })?;
+            locks::write_matching_lock(repo)?;
+        }
         "env-folder" | "no-tests-folder" => make_regular(&root.join(".env"), b"TAG=1\n")?,
         "source" => fs::write(
             root.join("packages/consumer/src/added.test.ts"),
