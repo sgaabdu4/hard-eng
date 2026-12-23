@@ -12,6 +12,10 @@ PLAN_PATH_TOKEN = re.compile(
 )
 SCOPE_FIELDS = ("Owners:", "Surface:", "Controls:")
 SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
+SURFACE_FORM = "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`"
+DESTINATION_VERBS = tuple(
+    "redirect redirects redirected redirecting link links linked linking navigate navigates goes".split()
+)
 
 
 def _names(line: str, name: str) -> bool:
@@ -175,6 +179,7 @@ def section_routes(section: str) -> tuple[list[str], str | None]:
         )
     routes: list[str] = []
     described_texts: list[tuple[str, bool]] = []
+    first_texts: list[str] = []
     read_before = seen = False
     for number, part in enumerate(parts):
         described = False
@@ -191,10 +196,14 @@ def section_routes(section: str) -> tuple[list[str], str | None]:
                 lead, _, text = text.partition(" rendered by ")
                 if seen:
                     described_texts.append((" ".join(lead.split()[1:]), False))
+                else:
+                    first_texts.append(lead)
             described_texts.append((text, own))
             seen = seen or "rendered by" in item
         read_before = read_before or described
-    if problem := _unread_problem(described_texts, routes, found[0]):
+    if problem := _first_problem(first_texts, routes, found[0]) or _unread_problem(
+        described_texts, routes, found[0]
+    ):
         return [], problem
     return routes, None
 
@@ -204,9 +213,30 @@ def _unread_problem(texts: list[tuple[str, bool]], routes: list[str], line: str)
         if unread := _unread_route(text, routes, own):
             return (
                 f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{line}`; "
-                "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`, "
+                f"{SURFACE_FORM}, "
                 "or start its own part with `; `, as in `/a, rendered by A; /b, rendered by B`"
             )
+    return ""
+
+
+def _first_problem(items: list[str], routes: list[str], line: str) -> str:
+    """The refusal for a route that an item before the first `rendered by` holds and the line does not read; a destination after `redirects to` and a `/` between two words are prose."""
+    for item in items:
+        words = item.split()
+        for index, word in enumerate(words):
+            destination = (
+                index > 1
+                and words[index - 1] == "to"
+                and words[index - 2].lstrip("(`").lower() in DESTINATION_VERBS
+            )
+            separator = word == "/" and 0 < index < len(words) - 1
+            if destination or separator or _route_token(word) in routes:
+                continue
+            if unread := _unread_route(word, routes, False):
+                return (
+                    f"the plan's Surface line names {unread} where it is not read: `{line}`; {SURFACE_FORM}; "
+                    "a page that is only a destination follows a verb and `to`, as in `redirects to /login`"
+                )
     return ""
 
 
