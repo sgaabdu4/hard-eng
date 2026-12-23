@@ -325,7 +325,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 **Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo` and `xargs`, and in literal text that a shell or `eval` runs. It refuses:
 
 - a hook skip: `--no-verify` in each spelling that Git accepts, `-n` of `git commit` and `git am`, and `core.hooksPath` set for one command or saved. Saving a folder inside the repository, such as `.githooks`, passes;
-- a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch;
+- a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch, also through `gh api`, `glab api` or `gh repo sync --force`;
 - a direct merge: `gh pr merge`, `glab mr merge`, and the same through `gh api` or `glab api`. `gh pr merge --disable-auto` passes;
 - a change of the branch rules through `gh api` or `glab api`. A read passes;
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;

@@ -1,4 +1,5 @@
 use super::Refusal;
+use super::git::destination;
 use super::options::{Argument, Form, scan};
 use super::shell::{RUN_TIME, Word};
 
@@ -46,6 +47,13 @@ const MERGE: Form = Form {
     short_forms: false,
 };
 
+const SYNC: Form = Form {
+    values: "bs",
+    attached: "",
+    long: &["branch", "source"],
+    short_forms: false,
+};
+
 const MERGE_MUTATIONS: [&str; 5] = [
     "mergePullRequest",
     "enablePullRequestAutoMerge",
@@ -63,7 +71,12 @@ const RULE_MUTATIONS: [&str; 6] = [
     "deleteBranchProtectionRule",
 ];
 
-pub(super) fn judge(program: &'static str, words: &[Word], input: &[Word]) -> Option<Refusal> {
+pub(super) fn judge(
+    program: &'static str,
+    words: &[Word],
+    input: &[Word],
+    base: &dyn Fn() -> Option<String>,
+) -> Option<Refusal> {
     let (_, at) = scan(words, BEFORE, true);
     let first = words.get(at)?;
     if !first.is_known() {
@@ -75,7 +88,10 @@ pub(super) fn judge(program: &'static str, words: &[Word], input: &[Word]) -> Op
         _ => ("mr", &["merge", "accept"]),
     };
     if first.text == "api" {
-        return api(program, rest, input);
+        return api(program, rest, input, base);
+    }
+    if first.text == "repo" && program == "gh" {
+        return sync(rest, base);
     }
     if first.text != group {
         return None;
@@ -102,6 +118,28 @@ pub(super) fn judge(program: &'static str, words: &[Word], input: &[Word]) -> Op
     ))
 }
 
+fn sync(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+    let (_, at) = scan(words, BEFORE, true);
+    let subcommand = words.get(at)?;
+    let (arguments, _) = scan(words.get(at + 1..).unwrap_or_default(), SYNC, false);
+    let forces =
+        |argument: &Argument| matches!(argument, Argument::Flag(name) if name == "--force");
+    if !arguments.iter().any(forces) {
+        return None;
+    }
+    if !subcommand.is_known() {
+        return Some(Refusal::Hidden("the gh subcommand"));
+    }
+    let branch = arguments.iter().find_map(|argument| match argument {
+        Argument::Value(name, value) if matches!(&**name, "-b" | "--branch") => Some(&*value.text),
+        _ => None,
+    });
+    if subcommand.text == "sync" {
+        return destination(branch.unwrap_or_default(), false, base);
+    }
+    None
+}
+
 fn group_name(program: &str) -> &'static str {
     match program {
         "gh" => "the gh subcommand",
@@ -125,7 +163,35 @@ fn rule_refusal() -> Refusal {
     )
 }
 
-fn api(program: &str, words: &[Word], input: &[Word]) -> Option<Refusal> {
+/// The reference or branch that the path of a write names.
+fn reference(path: &str) -> Option<String> {
+    let names = segments(path);
+    let parts: Vec<String> = names.iter().map(|part| part.to_ascii_lowercase()).collect();
+    let at = parts.windows(2).position(|two| {
+        matches!(two, [a, b] if a == "git" && b == "refs" || a == "repository" && b == "branches")
+    })?;
+    let in_a_file = parts.iter().take(at).any(|part| part == "contents");
+    let name = names.get(at + 2..).unwrap_or_default().join("/");
+    let current = name == ":branch" || name == "heads/:branch";
+    (!in_a_file && !name.is_empty()).then(|| if current { RUN_TIME.into() } else { name })
+}
+
+fn sets_force(text: &str) -> bool {
+    if let Some(value) = text.strip_prefix("force=") {
+        return value == "true" || value.contains(RUN_TIME);
+    }
+    serde_json::from_str::<serde_json::Value>(text).map_or_else(
+        |_| text.contains("\"force\""),
+        |fields| fields.get("force") == Some(&true.into()),
+    )
+}
+
+fn api(
+    program: &str,
+    words: &[Word],
+    input: &[Word],
+    base: &dyn Fn() -> Option<String>,
+) -> Option<Refusal> {
     let (arguments, _) = scan(words, API, false);
     let mut method: Option<&str> = None;
     let mut fields = Vec::new();
@@ -152,7 +218,10 @@ fn api(program: &str, words: &[Word], input: &[Word]) -> Option<Refusal> {
         }
     }
     let path = path?;
-    let segments = segments(&path.text);
+    let segments: Vec<String> = segments(&path.text)
+        .iter()
+        .map(|part| part.to_ascii_lowercase())
+        .collect();
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
     if parts == ["graphql"] {
         let given = input.iter().filter(|_| from_input);
@@ -167,6 +236,20 @@ fn api(program: &str, words: &[Word], input: &[Word]) -> Option<Refusal> {
     }
     if path.is_all_run_time() {
         return Some(Refusal::Hidden("the path of this write to the host"));
+    }
+    if let Some(name) = reference(&path.text) {
+        let removes = method.is_some_and(|method| {
+            method.eq_ignore_ascii_case("DELETE") || method.contains(RUN_TIME)
+        });
+        let given = input.iter().filter(|_| from_input);
+        if removes
+            || fields
+                .into_iter()
+                .chain(given)
+                .any(|word| sets_force(&word.text))
+        {
+            return destination(&name, removes, base);
+        }
     }
     let names_a_file = |at: usize| {
         matches!(
@@ -214,7 +297,7 @@ fn segments(path: &str) -> Vec<String> {
     };
     path.split('/')
         .filter(|part| !part.is_empty())
-        .map(|part| decoded(part).to_ascii_lowercase())
+        .map(decoded)
         .collect()
 }
 

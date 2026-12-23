@@ -82,8 +82,8 @@ fn judge(
     let name = program(&first.text);
     let found = match name {
         "git" => return git::judge(words, overridden, base),
-        "gh" => host::judge("gh", words, &call.input),
-        "glab" => host::judge("glab", words, &call.input),
+        "gh" => host::judge("gh", words, &call.input, base),
+        "glab" => host::judge("glab", words, &call.input, base),
         "sh" | "bash" | "zsh" | "dash" => {
             texts.extend(shell_text(words, &call.input));
             None
@@ -96,8 +96,8 @@ fn judge(
         _ if name.contains(RUN_TIME) => {
             let judged = [
                 git::judge(words, false, base),
-                host::judge("gh", words, &call.input),
-                host::judge("glab", words, &call.input),
+                host::judge("gh", words, &call.input, base),
+                host::judge("glab", words, &call.input, base),
             ];
             let named = |found: &Option<Refusal>| matches!(found, Some(Refusal::Named(_)));
             judged
