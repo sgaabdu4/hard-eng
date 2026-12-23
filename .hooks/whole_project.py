@@ -51,7 +51,7 @@ from rule_times import RuleTimes
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
-from source_scan import JAVASCRIPT, keeping_scans, lacks
+from source_scan import keeping_scans, lacks, may_hold_block
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
 LINE_IGNORES = {".gitleaksignore", ".semgrepignore"}
@@ -417,26 +417,6 @@ def constraint_comments(
             ):
                 hits.append(f"{name}:{number} holds `{phrase}`")
     return hits
-
-
-BLOCK_SIGN = re.compile(r"/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\n|/[/*][^\n]*\n[ \t\r]*/[/*]")
-
-
-def may_hold_block(name: str, text: str) -> bool:
-    suffix = name_path(name).suffix
-    if suffix in JAVASCRIPT and not BLOCK_SIGN.search(text):
-        return False
-    slash = suffix in SLASH
-    if slash and "/*" in text:
-        return True
-    token = "//" if slash else "#"
-    previous_marked = False
-    for line in text.splitlines():
-        marked = token in line
-        if previous_marked and marked:
-            return True
-        previous_marked = marked
-    return False
 
 
 def unnamed_markdown(texts: dict[str, str]) -> list[str]:

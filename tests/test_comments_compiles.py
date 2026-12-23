@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from whole_project import may_hold_block
+from source_scan import may_hold_block
 
 HOOKS = Path(__file__).resolve().parents[1] / ".hooks"
 PROBE = """

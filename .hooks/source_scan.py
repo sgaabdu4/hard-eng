@@ -281,6 +281,27 @@ def comment_spans(text: str, suffix: str) -> Iterator[tuple[int, int, bool]]:
     )
 
 
+BLOCK_SIGN = r"/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\n|/[/*][^\n]*\n[ \t\r]*/[/*]"
+
+
+def may_hold_block(name: str, text: str) -> bool:
+    """Whether two comment lines may follow each other; most files hold no such sign and need no scan."""
+    suffix = PurePosixPath(name).suffix
+    if suffix in JAVASCRIPT and not re.search(BLOCK_SIGN, text):
+        return False
+    slash = suffix in SLASH
+    if slash and "/*" in text:
+        return True
+    token = "//" if slash else "#"
+    previous_marked = False
+    for line in text.splitlines():
+        marked = token in line
+        if previous_marked and marked:
+            return True
+        previous_marked = marked
+    return False
+
+
 def blank_spans(
     text: str, spans: Iterable[tuple[int, int]], kept: re.Pattern[str] = NOT_NEWLINE
 ) -> str:
