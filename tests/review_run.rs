@@ -900,6 +900,65 @@ fn each_cause_with_no_diff_has_a_step_that_ends_it() -> Tested {
 }
 
 #[test]
+fn a_clone_that_lacks_objects_of_the_diff_is_refused_and_nothing_is_fetched() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-partial")?;
+    lab.git(&["config", "uploadpack.allowFilter", "true"])?;
+    lab.git(&["config", "uploadpack.allowAnySHA1InWant", "true"])?;
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, "picture.bin", "a\0b")?;
+    write(&lab.root, "gone.txt", "gone\n")?;
+    lab.commit("mode.sh", "old\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    write(&lab.root, "picture.bin", "a\0c")?;
+    fs::remove_file(lab.root.join("gone.txt"))?;
+    lab.commit("base.txt", "changed\n")?;
+    let mode = lab.root.join("mode.sh");
+    fs::set_permissions(&mode, fs::Permissions::from_mode(0o755))?;
+    lab.git(&["commit", "-q", "-a", "-m", "mode"])?;
+    let url = format!("file://{}", hard_eng::git::path_text(&lab.root)?);
+    for (name, filter, what) in [
+        ("blobs", "--filter=blob:none", "3 file contents"),
+        ("trees", "--filter=tree:0", "folder lists"),
+    ] {
+        let mut own = Lab::new(&format!("review-partial-{name}"))?;
+        own.root = own.replies.join("copy");
+        let to = hard_eng::git::path_text(&own.root)?;
+        lab.git(&["clone", "-q", filter, "--branch", "work", &url, to])?;
+        let lacks = || own.git(&["rev-list", "--objects", "--missing=print", "--all"]);
+        let before = lacks()?;
+        assert!(before.contains("\n?"), "{before}");
+        let base = own.git(&["rev-parse", "origin/main"])?;
+        let reply = own.keyed("origin/main", NONE)?;
+        let brief = own.review_on(&base, &[])?;
+        brief.refuses(&format!("this clone lacks {what} of the diff"));
+        own.hand_in(&base, &reply)?.refuses("this clone lacks");
+        own.review_on(&base, &["--decline", "1", "--reason", "Old."])?
+            .refuses("this clone lacks");
+        assert_eq!(lacks()?, before, "{name}");
+        assert!(!own.data.try_exists()?);
+        let step = brief.err.split('`').nth(1).ok_or("no step")?;
+        assert!(step.starts_with("git diff "), "{step}");
+        let ran = own_git(&own.root).args(step.split(' ').skip(1)).output()?;
+        assert!(ran.status.success(), "{ran:?}");
+        own.review_on(&base, &[])?.is_brief(1);
+        own.hand_in(&base, &reply)?.is(0, "clean");
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("late.txt", name)?;
+        let late = lab.head()?;
+        lab.git(&["switch", "-q", "work"])?;
+        own.review_on(&late, &[])?.refuses("names no commit");
+        let has = own_git(&own.root)
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .args(["cat-file", "-e", &late])
+            .output()?;
+        assert!(!has.status.success(), "{name}: the program fetched");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
     let lab = Lab::new("review-usage")?;
     let base = ["review", "--base", "main"];

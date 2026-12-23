@@ -167,6 +167,28 @@ impl Change {
         format!("{}..{}", self.start, self.head)
     }
 
+    fn objects(&self, args: &Args) -> Result<ObjectGit, Refusal> {
+        let Ok(objects) = ObjectGit::open(&self.top) else {
+            return refuse(
+                "git cannot read the objects of this repository",
+                "run `git status` in the project folder, and repair what it reports.",
+            );
+        };
+        let Some(what) = objects.lacks(&self.start, &self.head)? else {
+            return Ok(objects);
+        };
+        let place = args.root.as_deref().map_or_else(String::new, |root| {
+            format!(" -C {}", shell_word(Path::new(root)))
+        });
+        refuse(
+            format!("this clone lacks {what} of the diff {}", self.diff()),
+            &format!(
+                "run `git{place} diff {} {}`, which gets them for a partial clone, and then the same command again.",
+                self.start, self.head
+            ),
+        )
+    }
+
     fn refuse_empty(&self) -> Result<(), Refusal> {
         if git::paths_between(&self.top, &self.start, &self.head)?.is_empty() {
             return refuse(
@@ -420,7 +442,9 @@ impl Shelf {
 }
 
 fn run(args: &Args) -> Result<(String, bool), Refusal> {
+    git::stop_fetches();
     let change = Change::read(args)?;
+    let objects = change.objects(args)?;
     if matches!(args.act, Act::Show) {
         change.refuse_dirty()?;
     }
@@ -436,7 +460,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     match &args.act {
         Act::Show => match &life {
             Some(life) if life.has_read(&change) => decision(life, &change, &again),
-            _ => Ok((brief(args, &change, life.as_ref(), ended)?, false)),
+            _ => Ok((brief(args, &change, &objects, life.as_ref(), ended)?, false)),
         },
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
@@ -733,6 +757,7 @@ fn data_of_bytes(bytes: &[u8]) -> String {
 fn brief(
     args: &Args,
     change: &Change,
+    objects: &ObjectGit,
     life: Option<&Life>,
     ended: Option<String>,
 ) -> Result<String, Refusal> {
@@ -743,12 +768,6 @@ fn brief(
         start,
         ..
     } = change;
-    let Ok(objects) = ObjectGit::open(top) else {
-        return refuse(
-            "git cannot read the objects of this repository",
-            "run `git status` in the project folder, and repair what it reports.",
-        );
-    };
     let binaries = objects.binaries(start, head)?;
     let patch = objects.patch(start, head)?;
     let diff = change.diff();
