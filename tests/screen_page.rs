@@ -1,0 +1,326 @@
+use hard_eng::screen::{CaptureFacts, Check, Fault, Finding};
+use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done};
+use serde_json::{Value, json};
+
+const ORIGIN: &str = "http://127.0.0.1:4100";
+
+fn told(data: &Value) -> String {
+    json!({"success": true, "data": data, "error": null}).to_string()
+}
+
+fn rule(id: &str, nodes: &[(&str, &str)]) -> Value {
+    let nodes: Vec<Value> = nodes
+        .iter()
+        .map(|(target, words)| json!({"target": [target], "failureSummary": words, "html": "<x>"}))
+        .collect();
+    json!({"id": id, "nodeCount": nodes.len(), "nodes": nodes, "impact": "serious"})
+}
+
+fn report(violations: &[Value], incomplete: &[Value]) -> String {
+    told(&json!({"violations": violations, "incomplete": incomplete, "axeVersion": "4.12"}))
+}
+
+fn page(change: impl Fn(&mut Value)) -> String {
+    let mut page = json!({
+        "status": 200, "path": "/a", "width": 390, "isBlank": false,
+        "measured": {"page": ["body-1"], "footer": ["a-1", "a-2"]},
+        "places": [], "overflow": [],
+    });
+    change(&mut page);
+    told(&json!({"origin": ORIGIN, "result": page.to_string()}))
+}
+
+fn console(messages: &[(&str, &str)]) -> String {
+    let messages: Vec<Value> = messages
+        .iter()
+        .map(|(kind, text)| json!({"type": kind, "text": text, "args": []}))
+        .collect();
+    told(&json!({ "messages": messages }))
+}
+
+fn errors(texts: &[&str]) -> String {
+    let errors: Vec<Value> = texts
+        .iter()
+        .map(|text| json!({"text": text, "line": 3}))
+        .collect();
+    told(&json!({ "errors": errors }))
+}
+
+fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureFacts, Vec<Unread>> {
+    let asked = Asked {
+        origin: ORIGIN,
+        route: "/a",
+        width: 390,
+    };
+    let answers = Answers {
+        page,
+        console,
+        errors,
+    };
+    let audit = Audit::read(audit).map_err(|why| vec![why])?;
+    capture(&asked, audit, &answers)
+}
+
+fn faults(violations: &[Value], incomplete: &[Value]) -> Result<Vec<Fault>, Vec<Unread>> {
+    let count: usize = violations
+        .iter()
+        .chain(incomplete)
+        .filter_map(|rule| rule["nodes"].as_array())
+        .map(Vec::len)
+        .sum();
+    let page = page(|page| {
+        page["places"] = json!(vec![json!({"part": "footer", "element": "a-1"}); count]);
+    });
+    let audit = report(violations, incomplete);
+    let facts = read(&audit, &page, &console(&[]), &errors(&[]))?;
+    Ok(facts.findings.into_iter().map(|one| one.fault).collect())
+}
+
+fn a1() -> String {
+    "a-1".into()
+}
+
+#[test]
+fn the_numbers_of_an_audit_are_read_from_its_words() {
+    let contrast = |ratio| Fault::Contrast {
+        element: a1(),
+        ratio,
+    };
+    for (words, ratio) in [
+        (
+            "Fix any of the following:\n  Element has insufficient color contrast of 1.91 (foreground color: #bbbbbb",
+            191,
+        ),
+        (
+            "Element has insufficient color contrast of 4.4 (foreground",
+            440,
+        ),
+        (
+            "Element has insufficient color contrast of 3 (foreground",
+            300,
+        ),
+        (
+            "Element has insufficient color contrast of 4.499 (foreground",
+            449,
+        ),
+        (
+            "Element has insufficient color contrast of 2.5:1 with the surrounding text.",
+            250,
+        ),
+    ] {
+        let found = faults(&[rule("color-contrast", &[("p", words)])], &[]);
+        assert_eq!(found, Ok(vec![contrast(ratio)]), "{words}");
+    }
+    let size = |pixels| Fault::TouchSize {
+        element: a1(),
+        pixels,
+    };
+    let space = |pixels| Fault::TouchSpace {
+        element: a1(),
+        pixels,
+    };
+    let near = "Target has insufficient space to its closest neighbors. Safe clickable space has a diameter of 15.4px instead of at least 24px.";
+    let small = "Target has insufficient size (41px by 21.5px, should be at least 24px by 24px)";
+    let hidden = "Target has insufficient size because it is partially obscured (smallest space is 9px by 30px, should be at least 24px by 24px)";
+    for (words, expected) in [
+        (format!("{small}\n  {near}"), vec![size(21), space(15)]),
+        (small.into(), vec![size(21)]),
+        (hidden.into(), vec![size(9)]),
+        (near.into(), vec![space(15)]),
+    ] {
+        let found = faults(&[rule("target-size", &[("a", &words)])], &[]);
+        assert_eq!(found, Ok(expected), "{words}");
+    }
+}
+
+#[test]
+fn a_fault_with_no_number_is_not_a_pass() {
+    for (id, words) in [
+        ("color-contrast", ""),
+        (
+            "color-contrast",
+            "Element has insufficient color contrast of low",
+        ),
+        ("target-size", "Target is small"),
+        ("target-size", "Target has insufficient size (41px)"),
+        ("target-size", "Safe clickable space has a diameter of px"),
+    ] {
+        let found = faults(&[rule(id, &[("a", words)])], &[]);
+        assert_eq!(found, Err(vec![Unread::AuditNumber]), "{words}");
+    }
+}
+
+#[test]
+fn a_check_that_the_audit_cannot_decide_is_a_finding() {
+    for (id, check) in [
+        ("color-contrast", Check::Contrast),
+        ("target-size", Check::Touch),
+    ] {
+        let element = a1();
+        assert_eq!(
+            faults(&[], &[rule(id, &[("a", "")])]),
+            Ok(vec![Fault::Undecided { element, check }])
+        );
+    }
+    assert_eq!(faults(&[], &[]), Ok(vec![]));
+}
+
+#[test]
+fn an_audit_that_leaves_an_element_out_is_refused() {
+    let mut short = rule(
+        "target-size",
+        &[("a", "Target has insufficient size (4px by 4px")],
+    );
+    short["nodeCount"] = json!(2);
+    assert_eq!(
+        Audit::read(&report(&[short], &[])),
+        Err(Unread::AuditIsShort)
+    );
+}
+
+#[test]
+fn an_answer_of_another_form_is_refused() {
+    let failed = json!({"success": false, "data": null, "error": "x"}).to_string();
+    let empty = json!({"success": true, "data": null}).to_string();
+    assert_eq!(done(&failed), Err(Unread::ToolFailed));
+    assert_eq!(done(&told(&json!({}))), Ok(()));
+    for (text, why) in [
+        ("", Unread::AnswerForm),
+        ("[]", Unread::AnswerForm),
+        (empty.as_str(), Unread::AnswerForm),
+        (failed.as_str(), Unread::ToolFailed),
+    ] {
+        assert_eq!(done(text), Err(why));
+        assert_eq!(Audit::read(text), Err(why));
+        let audit = report(&[], &[]);
+        let (page, console, errors) = (page(|_| {}), console(&[]), errors(&[]));
+        assert_eq!(read(&audit, text, &console, &errors), Err(vec![why]));
+        assert_eq!(read(&audit, &page, text, &errors), Err(vec![why]));
+        assert_eq!(read(&audit, &page, &console, text), Err(vec![why]));
+    }
+}
+
+#[test]
+fn a_page_that_is_not_the_asked_page_is_refused() {
+    let read_page = |change: &dyn Fn(&mut Value)| {
+        read(
+            &report(&[], &[]),
+            &page(change),
+            &console(&[]),
+            &errors(&[]),
+        )
+        .map(|_| ())
+    };
+    for (status, why) in [
+        (404, Unread::PageMissing),
+        (410, Unread::PageMissing),
+        (500, Unread::PageStatus(500)),
+        (0, Unread::PageStatus(0)),
+        (302, Unread::PageStatus(302)),
+    ] {
+        let found = read_page(&|page| {
+            page["status"] = json!(status);
+            page["path"] = json!("/other");
+        });
+        assert_eq!(found, Err(vec![why]));
+    }
+    let moved = read_page(&|page| {
+        page["path"] = json!("/sign-in");
+        page["width"] = json!(980);
+    });
+    assert_eq!(moved, Err(vec![Unread::PageMoved, Unread::PageWidth(980)]));
+    assert_eq!(
+        read_page(&|page| page["isBlank"] = json!(true)),
+        Err(vec![Unread::PageBlank])
+    );
+    assert_eq!(
+        read_page(&|page| page["path"] = json!("/a?b=1")),
+        Err(vec![Unread::PageMoved])
+    );
+    assert_eq!(read_page(&|page| page["path"] = json!("/a/")), Ok(()));
+    assert_eq!(
+        read_page(&|page| page["measured"]["a b"] = json!([])),
+        Err(vec![Unread::ElementName])
+    );
+    assert_eq!(
+        read_page(&|page| page["more"] = json!(1)),
+        Err(vec![Unread::AnswerForm])
+    );
+}
+
+#[test]
+fn an_element_that_the_page_script_cannot_name_is_refused() {
+    let small = "Target has insufficient size (4px by 4px";
+    let audit = report(&[rule("target-size", &[("a", small), ("b", small)])], &[]);
+    let place = json!({"part": "footer", "element": "a-1"});
+    for (places, why) in [
+        (json!([place, null]), Unread::ElementIsGone),
+        (json!([place]), Unread::AnswerForm),
+    ] {
+        let page = page(|page| page["places"] = places.clone());
+        assert_eq!(
+            read(&audit, &page, &console(&[]), &errors(&[])),
+            Err(vec![why])
+        );
+    }
+}
+
+#[test]
+fn a_capture_holds_each_finding_and_each_measured_element() {
+    let small = "Target has insufficient size (4px by 4px";
+    let audit = report(&[rule("target-size", &[("iframe", small)])], &[]);
+    let page = page(|page| {
+        page["places"] = json!([{"part": "footer", "element": "iframe-1-in-2"}]);
+        page["overflow"] = json!([{"part": "footer", "element": "a-2", "pixels": 7}]);
+    });
+    let facts = read(&audit, &page, &console(&[]), &errors(&[]));
+    let facts = facts.map(|one| (one.measured["footer"].len(), one.findings));
+    let finding = |fault| Finding {
+        part: "footer".into(),
+        fault,
+    };
+    let expected = vec![
+        finding(Fault::TouchSize {
+            element: "iframe-1-in-2".into(),
+            pixels: 4,
+        }),
+        finding(Fault::Overflow {
+            element: "a-2".into(),
+            pixels: 7,
+        }),
+    ];
+    assert_eq!(facts, Ok((3, expected)));
+}
+
+#[test]
+fn an_error_has_one_digest_in_two_builds() {
+    let digests = |console: &str, errors: &str| {
+        read(&report(&[], &[]), &page(|_| {}), console, errors).map(|facts| {
+            facts
+                .findings
+                .into_iter()
+                .map(|one| (one.part, one.fault))
+                .collect::<Vec<_>>()
+        })
+    };
+    let first = digests(
+        &console(&[("log", "fine"), ("warning", "old"), ("error", "bad thing")]),
+        &errors(&[&format!("Error: late at {ORIGIN}/app.js:4:115\n  at x")]),
+    );
+    assert_eq!(first.as_ref().map(Vec::len), Ok(2));
+    let same = digests(
+        &console(&[("error", "bad thing"), ("error", "bad thing")]),
+        &errors(&["Error: late at /app.js:9:2"]),
+    );
+    assert_eq!(first, same);
+    let other = digests(&console(&[("error", "bad things")]), &errors(&[]));
+    assert_ne!(first, other);
+}
+
+#[test]
+fn the_page_script_gets_the_address_of_each_element() {
+    let small = "Target has insufficient size (4px by 4px";
+    let audit = report(&[rule("target-size", &[("a[href=\"/x\"]", small)])], &[]);
+    let script = Audit::read(&audit).map(|audit| audit.script());
+    assert!(script.is_ok_and(|text| text.ends_with("([[\"a[href=\\\"/x\\\"]\"]])\n")));
+}

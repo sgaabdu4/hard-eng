@@ -1,5 +1,5 @@
 use hard_eng::screen::{
-    CaptureFacts, Cause, Facts, Fault, Field, Finding, FindingField, Judged, Place, Refused,
+    CaptureFacts, Cause, Check, Facts, Fault, Field, Finding, FindingField, Judged, Place, Refused,
     Screens, Side, Why, judge,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +22,16 @@ fn contrast(element: &str, ratio: u32) -> Fault {
 fn touch(element: &str, pixels: u32) -> Fault {
     let element = element.into();
     Fault::TouchSize { element, pixels }
+}
+
+fn space(element: &str, pixels: u32) -> Fault {
+    let element = element.into();
+    Fault::TouchSpace { element, pixels }
+}
+
+fn undecided(element: &str, check: Check) -> Fault {
+    let element = element.into();
+    Fault::Undecided { element, check }
 }
 
 fn message(letter: char) -> Fault {
@@ -101,6 +111,9 @@ fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> 
         overflow("one", 4),
         contrast("one", 310),
         touch("one", 20),
+        space("one", 15),
+        undecided("one", Check::Contrast),
+        undecided("one", Check::Touch),
         message('a'),
     ] {
         let part = if fault == message('a') {
@@ -126,6 +139,8 @@ fn a_finding_that_the_base_shows_clean_is_new() {
         (FOOTER, overflow("one", 1)),
         (FOOTER, contrast("one", 449)),
         (FOOTER, touch("one", 23)),
+        (FOOTER, space("one", 15)),
+        (FOOTER, undecided("one", Check::Contrast)),
         (SCRIPT, message('a')),
     ] {
         let head = capture("/", &[(part, fault)]);
@@ -146,6 +161,7 @@ fn only_more_harm_than_the_base_is_new() {
             contrast("one", 311),
         ),
         (touch("one", 20), touch("one", 19), touch("one", 21)),
+        (space("one", 15), space("one", 14), space("one", 16)),
     ] {
         let base = [capture("/", &[(FOOTER, base)])];
         let of = |fault| causes(&[capture("/", &[(FOOTER, fault)])], &base, &[]);
@@ -158,12 +174,18 @@ fn only_more_harm_than_the_base_is_new() {
 fn a_finding_of_another_element_part_kind_or_message_does_not_make_it_old() {
     let base = [capture(
         "/",
-        &[(FOOTER, touch("one", 1)), (SCRIPT, message('a'))],
+        &[
+            (FOOTER, touch("one", 1)),
+            (FOOTER, undecided("one", Check::Touch)),
+            (SCRIPT, message('a')),
+        ],
     )];
     for (part, fault) in [
         (FOOTER, touch("two", 20)),
         ("form", touch("one", 20)),
         (FOOTER, contrast("one", 310)),
+        (FOOTER, space("one", 15)),
+        (FOOTER, undecided("one", Check::Contrast)),
         (SCRIPT, message('b')),
     ] {
         let head = capture("/", &[(part, fault)]);
