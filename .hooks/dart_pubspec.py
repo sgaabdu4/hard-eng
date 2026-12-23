@@ -422,7 +422,9 @@ def _run_uv_pyyaml(
     safe_config = _find_safe_uv_config(root_resolved, root_id)
     temp_base = _safe_temp_base(root_resolved, root_id)
     try:
-        with tempfile.TemporaryDirectory(dir=temp_base) as empty_cwd:
+        with tempfile.TemporaryDirectory(
+            prefix="hard-eng-pubspec-", dir=temp_base
+        ) as empty_cwd:
             command = [
                 "uv",
                 "run",
