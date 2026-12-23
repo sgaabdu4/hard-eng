@@ -40,15 +40,11 @@ def _head_parents(root: Path) -> list[str]:
 
 
 def pr_head(root: Path) -> str:
-    """The PR head: the second parent of the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out, else HEAD; a sync merge at a branch tip has the base as its first parent too."""
-    merged = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result" or (
-        os.environ.get("GITHUB_ACTIONS") == "true"
-        and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
-    )
-    if not merged:
-        return "HEAD"
-    parents = _head_parents(root)
-    return parents[1] if len(parents) == 2 else "HEAD"
+    """The request's head in a run that checks out its merge into the base, else HEAD."""
+    from forge import request_merge
+
+    merge = request_merge(root)
+    return merge[2] if merge else "HEAD"
 
 
 def received_record(root: Path, base: str) -> tuple[str, Record] | None:

@@ -959,7 +959,8 @@ def require_ci_base(base: str | None, root: Path, *, ci_gates: bool = False) -> 
 
 
 def push_base(root: Path, base: str | None) -> str | None:
-    """A force push names a base outside the new history; compare with HEAD's parent."""
+    """A force push names a base outside the new history; compare with HEAD's parent. A request's merge commit can hold a newer base tip than the event names; compare with that tip."""
+    base = forge.request_base(root, base)
     if forge.is_gitlab_only():
         return gitlab_ci.gitlab_push_base(root, base)
     if (

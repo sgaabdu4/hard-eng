@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -165,6 +166,62 @@ def require_ci_checkout(
             f"The checkout is at {head or 'no commit'}, not at {sha_var} {sha}, "
             f"so the check would judge another tree; {fix_hint}"
         )
+
+
+def request_merge(root: Path) -> list[str]:
+    """HEAD, its base tip and the request's head, when HEAD is the merge commit that a GitHub pull_request run or a GitLab merged-results pipeline checks out; else empty. Outside such a run a merge at a branch tip has the branch's own work as its first parent."""
+    merged = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merged_result" or (
+        os.environ.get("GITHUB_ACTIONS") == "true"
+        and os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+    )
+    if not merged:
+        return []
+    listed = subprocess.run(
+        ["git", "rev-list", "--parents", "-n1", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.split()
+    return listed if len(listed) == 3 else []
+
+
+def request_base(root: Path, base: str | None) -> str | None:
+    """The base tip that the request's merge commit holds, when the given base is an older commit of it: the event can name an old base, and GitLab names the fork point. Every other base stays as given (#1256)."""
+    if not base or not (merge := request_merge(root)):
+        return base
+    head, tip, _ = merge
+    named = "CI_COMMIT_SHA" if is_gitlab_only() else "GITHUB_SHA"
+    given = subprocess.run(
+        [
+            "git",
+            "rev-parse",
+            "-q",
+            "--verify",
+            "--end-of-options",
+            base + "^{commit}",
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if os.environ.get(named) != head or given in ("", tip):
+        return base
+    older = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", given, tip],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    if older.returncode:
+        return base
+    print(
+        f"Request base {given[:12]} is older than the base tip {tip[:12]} in the "
+        "merge commit that this run checks; checking changes since that tip.",
+        file=sys.stderr,
+    )
+    return tip
 
 
 def remote_origin_url(root: Path) -> str:
