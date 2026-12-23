@@ -44,6 +44,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_view.py",
         ".hooks/ui_view_svg.py",
         ".hooks/ui_faults.py",
+        ".hooks/ui_late.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"

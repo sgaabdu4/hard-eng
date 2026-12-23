@@ -638,9 +638,11 @@ def shoot_page(
 
             findings += fold_findings(tool, folder, session)
         if loading is not None:
+            from ui_late import late_findings
             from ui_load_frames import state_extra
 
             findings += state_extra("loading", *loading, findings)
+            findings += late_findings(tool, folder, session)
         findings += frames or []
         actions = session_actions(folder, session)
         start, opened_at, context, scripts = measure_start(
@@ -826,15 +828,12 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
             for width in WIDTHS:
                 images.append(capture_stepped_page(tool, root, args, width))
             return images
-        from ui_load_frames import (
-            add_states,
-            frames_before_code,
-            state_pages,
-            tool_steps,
-        )
+        import ui_load_frames as load
 
-        step, measure, probe = tool_steps(tool, root, args.session, check_folds=True)
-        before = frames_before_code(
+        step, measure, probe = load.tool_steps(
+            tool, root, args.session, check_folds=True
+        )
+        before = load.frames_before_code(
             step, args.url, args.state, args.session, bool(args.steps)
         )
         places: dict[int, tuple[Path, str, str]] = {}
@@ -842,10 +841,10 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
             places[width] = (image.with_suffix(".json"), landed, held)
-        add_states(
-            state_pages(step, measure, args.url, places, probe, args.steps, args.state),
-            places,
+        pages = load.state_pages(
+            step, measure, args.url, places, probe, args.steps, args.state
         )
+        load.add_states(pages, places)
     except BaseException:
         forget(images)
         raise
