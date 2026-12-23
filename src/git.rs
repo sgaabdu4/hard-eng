@@ -1538,6 +1538,16 @@ pub fn origin_default(root: &Path) -> Result<Option<String>, GitError> {
     Ok(branch.map(str::to_owned))
 }
 
+pub(crate) fn has_origin(root: &Path) -> Result<bool, GitError> {
+    let names = git(root, &["remote"], None)?;
+    Ok(utf8(&names)?.lines().any(|name| name == "origin"))
+}
+
+pub(crate) fn is_shallow(root: &Path) -> bool {
+    git(root, &["rev-parse", "--is-shallow-repository"], None)
+        .is_ok_and(|answer| answer.starts_with(b"true"))
+}
+
 pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "tree")
 }
