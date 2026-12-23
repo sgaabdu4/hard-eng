@@ -3,11 +3,12 @@
 from pathlib import Path
 
 import pytest
+import test_plan_order as order
 from conftest import commit, git
 from plan_order import order_problem
-from test_plan_order import PLAN, TEST, fix_plan, regression_rule, write
+from test_plan_order import PLAN, TEST, fix_plan, write
 
-regression_rule = regression_rule
+regression_rule = order.regression_rule
 OLD_TEST = "def test_works():\n    assert True\n"
 MOVED = "tests/test_shop.py"
 

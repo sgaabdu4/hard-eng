@@ -363,6 +363,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
     try:
         for index, page in enumerate(pages):
             args.name, args.url, args.steps = page
+            args.dialogs = 0
             if index:
                 args.reused = (
                     run_tool(tool, folder, args.session, "close").returncode != 0
@@ -456,8 +457,6 @@ def capture_stepped_page(
     require(run_tool(tool, folder, args.session, "open", args.url))
     require(run_tool(tool, folder, args.session, "wait", "--load", "load"))
     limited = False
-    if width == WIDTHS[0]:
-        args.dialogs = 0
     start = ("", True)
     rounds: list[list[list[str]]] = [[], args.steps]
     for taken in rounds:
