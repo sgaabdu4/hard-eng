@@ -281,15 +281,9 @@ def comment_spans(text: str, suffix: str) -> Iterator[tuple[int, int, bool]]:
     )
 
 
-BLOCK_SIGN = re.compile(r"/\*[^*\n]*(?:\*(?!/)[^*\n]*)*\n|/[/*][^\n]*\n[ \t\r]*/[/*]")
-
-
 def may_hold_block(name: str, text: str) -> bool:
     """Whether two comment lines may follow each other; most files hold no such sign and need no scan."""
-    suffix = PurePosixPath(name).suffix
-    if suffix in JAVASCRIPT and not BLOCK_SIGN.search(text):
-        return False
-    slash = suffix in SLASH
+    slash = PurePosixPath(name).suffix in SLASH
     if slash and "/*" in text:
         return True
     token = "//" if slash else "#"
@@ -423,7 +417,7 @@ def _without_literals(suffix: str, text: str) -> str:
 
 
 UNMASKED = {".js", ".jsx", ".tsx", ".swift"}
-LITERAL_HINT = re.compile(r"['\"`/]")
+LITERAL_SIGNS = frozenset("'\"`/")
 MULTI_LINE_OPENERS = {
     ".py": ("'''", '"""', "\\\n"),
     ".pyi": ("'''", '"""', "\\\n"),
@@ -451,7 +445,7 @@ def literal_free_lines(root: Path, name: str) -> Callable[[int, str, str | None]
             raw = raw.replace("\r\n", "\n").replace("\r", "\n")
             read.append((raw, raw.splitlines(), any(o in raw for o in openers)))
         raw, lines, multi = read[0]
-        if before is not None and not multi and not LITERAL_HINT.search(before):
+        if before is not None and not multi and LITERAL_SIGNS.isdisjoint(before):
             return text
         if not blanked:
             code = code_without_comments(raw, suffix) if suffix == ".rs" else raw
