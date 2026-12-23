@@ -270,7 +270,7 @@ fn push(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
     }
     if refs.is_empty() {
         return match force {
-            _ if delete => Some(unnamed("This push", true)),
+            _ if delete => Some(unnamed("This command", true)),
             Some(name) => Some(unnamed(&format!("`git push {name}`"), false)),
             None => None,
         };
@@ -312,7 +312,15 @@ fn unnamed(what: &str, delete: bool) -> Refusal {
     })
 }
 
-fn destination(to: &str, removes: bool, base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+/// Refuses a forced write to, or a deletion of, the base branch or a branch that is not named.
+pub(super) fn destination(
+    to: &str,
+    removes: bool,
+    base: &dyn Fn() -> Option<String>,
+) -> Option<Refusal> {
+    if to.starts_with("refs/tags/") || to.starts_with("tags/") {
+        return None;
+    }
     let branch = to
         .strip_prefix("refs/heads/")
         .or_else(|| to.strip_prefix("heads/"))
@@ -320,13 +328,13 @@ fn destination(to: &str, removes: bool, base: &dyn Fn() -> Option<String>) -> Op
     let unclear = matches!(branch, "" | "HEAD" | "@")
         || branch.contains([RUN_TIME, '*', '?', '[', '{', '^', '~', ' ']);
     if unclear {
-        return Some(unnamed("This push", removes));
+        return Some(unnamed("This command", removes));
     }
     if !matches!(branch, "main" | "master") && base().as_deref() != Some(branch) {
         return None;
     }
     Some(Refusal::Named(if removes {
-        format!("This push deletes the base branch `{branch}`. Leave that branch in place.")
+        format!("This deletes the base branch `{branch}`. Leave that branch in place.")
     } else {
         format!(
             "This force push rewrites the base branch `{branch}`. Push your own branch, and open a pull request."

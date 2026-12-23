@@ -810,6 +810,88 @@ fn a_deciding_word_built_at_run_time_is_refused_and_a_name_passes() -> Tested {
 }
 
 #[test]
+fn a_host_api_write_to_a_branch_is_judged_as_a_push() -> Tested {
+    let mut rows = all(
+        &[
+            "gh api -X DELETE repos/a/b/git/refs/heads/main",
+            "gh api --method delete /repos/a/b/git/refs/heads/master",
+            "gh api -X DELETE https://api.github.com/repos/a/b/git/refs/heads/main",
+            "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/main",
+            "gh api -X DELETE \"repos/$REPO/git/refs/heads/main\"",
+            "gh api -X DELETE \"$BASE/git/refs/heads/main\"",
+            "gh api -X DELETE repos/a/b/git/refs/heads%2Fmain",
+            "gh api -X DELETE repos/a/repository/git/refs/heads/main",
+            "glab api -X DELETE projects/1/repository/branches/main",
+            "glab api -X DELETE https://gitlab.example.com/api/v4/projects/a%2Fb/repository/branches/main",
+            "bash -c 'gh api -X DELETE repos/a/b/git/refs/heads/main'",
+        ],
+        Some(DELETE),
+    );
+    rows.extend(all(
+        &[
+            "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc -F force=true",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc -f force=true",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc -F force=\"$force\"",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main --field=force=true",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main --input - <<'EOF'\n{\"sha\": \"abc\", \"force\": true}\nEOF",
+            "gh repo sync --force --branch main",
+            "gh repo sync a/b --force -b main --source c/b",
+            "gh repo sync a/b --force --branch=master",
+        ],
+        Some(BASE),
+    ));
+    rows.extend(all(
+        &[
+            "gh api -X DELETE \"repos/a/b/git/refs/heads/$B\"",
+            "gh api -X DELETE \"repos/a/b/git/refs/$REF\"",
+            "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/{branch}",
+            "gh api -X DELETE repos/:owner/:repo/git/refs/heads/:branch",
+            "glab api -X DELETE \"projects/1/repository/branches/$B\"",
+        ],
+        Some(DELETE_UNNAMED),
+    ));
+    rows.extend(all(
+        &[
+            "gh api -X PATCH \"repos/a/b/git/refs/heads/$B\" -f sha=abc -F force=true",
+            "gh repo sync --force",
+            "gh repo sync --force --branch \"$b\"",
+        ],
+        Some(FORCE),
+    ));
+    rows.push(("gh repo $action --force", Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "gh api -X DELETE repos/a/b/git/refs/heads/feature",
+            "gh api -X DELETE repos/a/b/git/refs/heads/feature/main",
+            "gh api -X DELETE repos/a/b/git/refs/heads/Main",
+            "gh api -X DELETE repos/a/b/git/refs/tags/main",
+            "gh api -X DELETE \"repos/a/b/git/refs/tags/$TAG\"",
+            "git push origin --delete \"refs/tags/$TAG\"",
+            "gh api -X DELETE repos/a/b/contents/git/refs/heads/main -f sha=x",
+            "gh api -X DELETE repos/a/b/issues/5/labels/main",
+            "gh api -X PATCH repos/a/b/git/refs/heads/feature -f sha=abc -F force=true",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc",
+            "gh api -X PATCH repos/a/b/git/refs/heads/main -f sha=abc -F force=false",
+            "gh api -X POST repos/a/b/git/refs -f ref=refs/heads/main -f sha=abc",
+            "gh api repos/a/b/git/refs/heads/main",
+            "gh api repos/a/b/git/refs/heads",
+            "glab api -X DELETE projects/1/repository/branches/feature%2Fx",
+            "glab api -X DELETE projects/1/repository/tags/main",
+            "glab api projects/1/repository/branches/main",
+            "glab api -X POST projects/1/repository/branches -f branch=x -f ref=main",
+            "gh repo sync",
+            "gh repo sync --branch main",
+            "gh repo sync --force --branch feature",
+            "gh repo view a/b --branch main",
+            "gh repo clone a/b -- --force",
+            "gh repo \"$x\"",
+        ],
+        None,
+    ));
+    judge("api-branches", &rows)
+}
+
+#[test]
 fn a_part_that_the_grammar_cannot_read_is_refused_only_with_a_guarded_program_in_it() -> Tested {
     let mut rows = all(
         &[
