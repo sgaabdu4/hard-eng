@@ -839,3 +839,47 @@ fn a_project_without_an_origin_is_blocked_once_and_the_named_repair_works() -> T
     assert!(reasons.len() <= 2, "{reasons:#?}");
     Ok(())
 }
+
+#[test]
+fn a_type_error_blocks_after_the_missing_packages_are_installed() -> Tested {
+    let repo = workspace("hook-installed-later")?;
+    repo.append(LIST, "\nexport const wrong: number = \"text\";\n")?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    let modules = repo.root.join("node_modules");
+    let away = repo.xdg.join("modules-away");
+    fs::rename(&modules, &away)?;
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains("Cannot find type definition file"),
+        "{reason}"
+    );
+    session.told()?;
+    let tree = hard_eng::git::TreeHasher::new(&repo.root).hash()?;
+    fs::rename(&away, &modules)?;
+    assert_eq!(hard_eng::git::TreeHasher::new(&repo.root).hash()?, tree);
+    let reason = session.blocked()?;
+    assert!(reason.contains("TS2322"), "{reason}");
+    for _ in 0..2 {
+        assert!(
+            session
+                .told()?
+                .contains("no file changed since the last report")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_same_findings_against_another_base_block_again() -> Tested {
+    let repo = workspace("hook-base-moves")?;
+    let root = &repo.root;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "next"])?;
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let session = Session::new(Client::Codex, root, &repo.xdg);
+    session.blocked()?;
+    session.told()?;
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    assert!(session.blocked()?.contains("list.ts format"));
+    session.told()?;
+    Ok(())
+}

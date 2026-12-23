@@ -227,6 +227,33 @@ fn base_commit(root: &Path) -> Result<String, NoBase> {
     })?)
 }
 
+/// A digest of what failed, without the parts that vary from run to run.
+fn digest(lines: &[String], is_report: bool) -> String {
+    let temp = git::shown(&git::temp_dir());
+    let mut kept: Vec<String> = lines
+        .iter()
+        .take_while(|line| !line.starts_with("Next step: "))
+        .map(|line| {
+            let words = line.split_whitespace().map(|word| {
+                if is_report && !word.contains(&temp) && !is_time(word) {
+                    word.to_owned()
+                } else {
+                    word.replace(|c: char| c.is_ascii_digit(), "")
+                }
+            });
+            words.collect::<Vec<_>>().join(" ")
+        })
+        .collect();
+    kept.sort();
+    sha256_hex(kept.join("\n").as_bytes())
+}
+
+fn is_time(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    let number = word.strip_suffix("ms").or_else(|| word.strip_suffix('s'));
+    number.is_some_and(|number| number.parse::<f64>().is_ok())
+}
+
 /// A failed turn end: what failed, and the state that a repeated block is compared by.
 struct Failure {
     lines: Vec<String>,
@@ -278,9 +305,10 @@ fn failure(
         }
         Err(why) => (vec![format!("Nothing was checked: {why}")], "not run"),
     };
+    let found = digest(&lines, kind == "findings");
     Some(Failure {
         lines,
-        state: format!("{kind} {base} {tree}"),
+        state: format!("{kind} {base} {tree} {found}"),
         same_files: true,
     })
 }
@@ -347,5 +375,38 @@ fn remove_old(folder: &Path) {
         if changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)) {
             fs::remove_file(entry.path()).ok();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::digest;
+    use crate::git;
+
+    fn of(line: &str, is_report: bool) -> String {
+        digest(&[line.to_owned(), "Next step: anything".into()], is_report)
+    }
+
+    #[test]
+    fn a_digest_leaves_out_what_varies_from_run_to_run_and_keeps_the_rest() {
+        let temp = git::shown(&git::temp_dir());
+        let place = |at: &str| format!("{temp}/base-{at}/a.json cannot be read");
+        assert_eq!(of(&place("12-34"), true), of(&place("56-7"), true));
+        assert_eq!(of("failed [1.20ms]", true), of("failed [13.4ms]", true));
+        assert_eq!(of("failed after 2s", true), of("failed after 3s", true));
+        assert_eq!(of("used 5 KiB", false), of("used 71 KiB", false));
+        assert_eq!(
+            digest(&["a".into(), "b".into()], true),
+            digest(&["b".into(), "a".into()], true)
+        );
+        assert_ne!(
+            of("a.ts:4 TS1 (js-types)", true),
+            of("a.ts:5 TS1 (js-types)", true)
+        );
+        assert_ne!(
+            of("a tool is missing", false),
+            of("a file is missing", false)
+        );
+        assert_ne!(of("a.ts tests", true), of("b.ts tests", true));
     }
 }
