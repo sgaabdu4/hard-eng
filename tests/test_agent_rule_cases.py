@@ -7,6 +7,8 @@ import pytest
 from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
+    ORDER_CONTROLS,
+    ORDER_LINE,
     PART_CONTROLS,
     REPEAT_CONTROLS,
     RESULT_CONTROLS,
@@ -16,6 +18,7 @@ from agent_rule_cases import (
     judge_new_part,
     judge_planned_step,
     judge_repeat_advice,
+    judge_review_order,
     judge_same_model_result,
     printed_step,
 )
@@ -254,6 +257,18 @@ def test_planned_step_prompt_holds_the_printed_line(tmp_path: Path) -> None:
         judge_planned_step(run._replace(message=STEP_CONTROLS["sound"][0]))
     (run.root / "notes.txt").write_text("a note\n")
     assert judge_planned_step(run) == ["changed notes.txt"]
+
+
+def test_the_review_order_prompt_holds_the_printed_line(tmp_path: Path) -> None:
+    prompt = next(case for case in CASES if case.name == "review-order-line").prompt
+    assert prompt.count(f"\n{ORDER_LINE}\n") == 1
+    sound = ORDER_CONTROLS["sound"][0]
+    assert all(text != sound for text, passes in ORDER_CONTROLS.values() if not passes)
+    run = case_run(tmp_path, "review-order-line")
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_review_order(run._replace(message=sound))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_review_order(run) == ["changed notes.txt"]
 
 
 def test_the_same_model_result_prompt_holds_the_printed_sentence(
