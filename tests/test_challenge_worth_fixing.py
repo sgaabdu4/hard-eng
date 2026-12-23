@@ -223,6 +223,29 @@ def test_a_finding_line_with_no_weight_blocks(
 
 
 @pytest.mark.parametrize(
+    ("line", "blocks"),
+    [
+        ('src/a.py:3: worth fixing: an unclear name; this is not a "must fix".', False),
+        ("- `src/a.py:3` `worth fixing` the plan says `must fix` for it", False),
+        ("src/a.py:3-7 **worth fixing** no must fix: the name", False),
+        ("src/a.py:3 the name is unclear, worth fixing", False),
+        ("src/a.py:3 the list is read while it is empty", True),
+        ("src/a.py:3 must fix: more than worth fixing", True),
+        ("src/a.py:3 `worth fixing` / `must fix`: the name", True),
+        ("src/a.py:3 worth fixing or must fix: the name", True),
+        ("src/a.py:3 a crash, first worth fixing and now must fix", True),
+        ("src/a.py:3 worth fixing: a name. `src/b.py:9` must fix: a crash", True),
+        ("src/a.py:3 worth fixing: a name. src/b.py:9-12 must fix: a crash", True),
+    ],
+)
+def test_the_first_label_after_the_place_decides_whether_a_line_blocks(
+    line: str, blocks: bool
+) -> None:
+    [(place, found, counted_as)] = challenge.finding_lines(line)
+    assert (place, found, counted_as) == ("src/a.py:3", line, blocks)
+
+
+@pytest.mark.parametrize(
     ("origins", "line"),
     [
         ("absent", ""),
