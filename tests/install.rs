@@ -1747,6 +1747,16 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let path = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "/opt/tools/hard-eng hook"}]}"#;
     let quoted = r#"            {"matcher": "*", "hooks": [{"type": "command", "command": "\"hard-eng\" hook"}]}"#;
     let old = r#"            {"hooks": [{"type": "command", "command": "hard-eng hook", "timeout": 60}]}"#;
+    let spaced = r#"            {"hooks": [{"type": "command", "command": "\"/opt/my tools/hard-eng\" hook"}]}"#;
+    let single = r#"            {"hooks": [{"type": "command", "command": "'/opt/my tools/hard-eng' 'hook'"}]}"#;
+    let built =
+        r#"            {"hooks": [{"type": "command", "command": "\"$HOME/bin/hard-eng\" hook"}]}"#;
+    let escaped = r#"            {"hooks": [{"type": "command", "command": "/opt/my\\ tools/hard-eng hook"}]}"#;
+    let exec =
+        r#"            {"hooks": [{"type": "command", "command": "hard-eng", "args": ["hook"]}]}"#;
+    let exec_path = r#"            {"hooks": [{"type": "command", "command": "/opt/my tools/hard-eng", "args": ["hook"]}]}"#;
+    let check = r#"            {"hooks": [{"type": "command", "command": "hard-eng", "args": ["check", "hook"]}]}"#;
+    let other_exec = r#"            {"hooks": [{"type": "command", "command": "echo", "args": ["hard-eng", "hook"]}]}"#;
     let mixed = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}, {"type": "command", "command": "hard-eng hook"}]}"#;
     let left = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}]}"#;
     let rows = [
@@ -1777,6 +1787,13 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
             vec![OWN_STOP, old],
             vec![mine, OWN_GUARD],
             vec![OWN_STOP],
+        ),
+        (
+            "each spelling of the command",
+            vec![spaced, single, check, built, escaped],
+            vec![exec, other_exec, exec_path],
+            vec![OWN_GUARD, check],
+            vec![OWN_STOP, other_exec],
         ),
         (
             "a shared group",
@@ -1816,20 +1833,72 @@ fn a_hook_file_with_a_byte_order_mark_is_refused_with_that_word() -> Tested {
 }
 
 #[test]
-fn a_hook_file_that_only_names_the_folder_of_the_older_program_passes() -> Tested {
+fn a_hook_of_the_person_in_a_hooks_folder_is_not_the_older_program() -> Tested {
     let root = scratch::scratch("install-hooks-near")?;
-    for command in [
-        "echo .hooks",
-        "my.hooks/run.sh",
-        "ls .hooks-old/",
-        ".githooks/pre-push",
+    support::write(&root, ".hooks/format.sh", "#!/bin/sh\n")?;
+    for (key, value) in [
+        ("command", serde_json::json!("echo .hooks")),
+        ("command", serde_json::json!(".hooks/format.sh")),
+        (
+            "command",
+            serde_json::json!("sh \"$CLAUDE_PROJECT_DIR/.hooks/format.sh\""),
+        ),
+        (
+            "command",
+            serde_json::json!("python3 .hooks/my-hard-eng.py"),
+        ),
+        ("command", serde_json::json!("python3 my.hooks/hard-eng.py")),
+        (
+            "command",
+            serde_json::json!("python3 .hooks/hard-eng.py.txt"),
+        ),
+        ("command", serde_json::json!("ls .hooks-old/")),
+        ("command", serde_json::json!(".githooks/pre-push")),
+        ("args", serde_json::json!([".hooks/format.sh", "stop"])),
+        (
+            "prompt",
+            serde_json::json!("Never run python3 .hooks/hard-eng.py stop claude"),
+        ),
+        ("statusMessage", serde_json::json!(".hooks/polling.py")),
     ] {
-        let text = serde_json::json!({ "note": ".hooks/hard-eng.py", "hooks": { "Stop": [
-            { "hooks": [{ "type": "command", "command": command }] }
-        ]}});
+        let mut handler = serde_json::json!({ "type": "command", "command": "sh" });
+        handler[key] = value.clone();
+        let text = serde_json::json!({ "note": ".hooks/hard-eng.py", "hooks": {
+            "SessionStart": [{ "hooks": [handler] }]
+        }});
         support::write(&root, ".claude/settings.json", &text.to_string())?;
         installed(&root)?;
-        assert!(read(&root, ".claude/settings.json")?.contains(command));
+        let kept: serde_json::Value = serde_json::from_str(&read(&root, ".claude/settings.json")?)?;
+        assert_eq!(
+            kept.pointer("/hooks/SessionStart"),
+            text.pointer("/hooks/SessionStart")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn each_hook_of_the_older_program_is_refused() -> Tested {
+    let root = scratch::scratch("install-hooks-older")?;
+    let shell = |command: &str| serde_json::json!({ "type": "command", "command": command });
+    for handler in [
+        shell("python3 \"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py\" session claude"),
+        shell("python3 \"$CLAUDE_PROJECT_DIR/.hooks/failures.py\" 2>/dev/null || true"),
+        shell("python3 '.hooks/polling.py'"),
+        shell("cd x && ./.hooks/previews.py"),
+        serde_json::json!({ "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.hooks/hard-eng.py", "stop"] }),
+        serde_json::json!({ "command": "/a b/.hooks/hard-eng.py", "args": ["stop"] }),
+    ] {
+        for name in HOOK_FILES {
+            let text = serde_json::json!({ "hooks": { "Stop": [{ "hooks": [handler] }] } });
+            support::write(&root, name, &text.to_string())?;
+            let said = refused(&root, name)?;
+            assert!(
+                said.contains("which is an older Hard Eng"),
+                "{handler}: {said}"
+            );
+            fs::remove_file(root.join(name))?;
+        }
     }
     Ok(())
 }
