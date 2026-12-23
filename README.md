@@ -244,7 +244,7 @@ The first line of a result is one of these:
 
 The exit code is 0 only for a clean result on the present HEAD, 2 for a wrong form, and 1 for everything else, the brief too. A commit after a clean round needs a new round.
 
-The rounds are in the data folder, in `reviews/`, one file for each branch of a repository, so each worktree of a clone sees the same rounds. A rebase or an amend keeps them. A branch that starts again from the base under an old name starts at round 1. A file that cannot be read is refused with its path, and never counts as no round.
+The rounds are in the data folder, in `reviews/`, one file for each branch of a repository, so each worktree of a clone sees the same rounds. A rebase or an amend keeps them. A branch that starts again from the base under an old name starts at round 1. The file keeps the older rounds too, and a call with a wrong `--base` replaces none: it uses the oldest rounds that still count for its base, but first those whose last diff started at the same commit, and with none it starts new ones beside them. A file that cannot be read is refused with its path, and never counts as no round.
 
 ## Batch
 

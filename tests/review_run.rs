@@ -331,7 +331,7 @@ fn a_reply_that_cannot_be_read_records_no_round() -> Tested {
 fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
     let lab = Lab::new("review-decline")?;
     let decline = ["--decline", "1", "--reason", "The base has it too."];
-    lab.review(&decline)?.refuses("no review round");
+    lab.review(&decline)?.refuses("has no review round");
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.review(&["--decline", "2", "--reason", "x"])?
         .refuses("point 2 is not declined");
@@ -414,25 +414,28 @@ fn a_rebased_or_amended_branch_keeps_its_rounds_and_says_so() -> Tested {
 #[test]
 fn a_branch_that_starts_again_under_an_old_name_has_round_one() -> Tested {
     type Restart = fn(&Lab) -> Tested;
-    let cases: [(&str, Restart); 4] = [
-        ("deleted", |lab| {
+    let log = "the log that Git keeps of this branch does not name it";
+    let held = "already holds their last read head";
+    let stood = "this branch stood at a commit of the base after";
+    let cases: [(&str, &str, Restart); 4] = [
+        ("deleted", log, |lab| {
             lab.git(&["switch", "-q", "main"])?;
             lab.git(&["branch", "-q", "-D", "work"])?;
             lab.git(&["switch", "-q", "-c", "work"])?;
             Ok(())
         }),
-        ("merged", |lab| {
+        ("merged", held, |lab| {
             lab.git(&["switch", "-q", "main"])?;
             lab.git(&["merge", "-q", "--no-ff", "-m", "join", "work"])?;
             lab.git(&["branch", "-q", "-D", "work"])?;
             lab.git(&["switch", "-q", "-c", "work"])?;
             Ok(())
         }),
-        ("moved-to-the-base", |lab| {
+        ("moved-to-the-base", stood, |lab| {
             lab.git(&["switch", "-q", "-C", "work", "main"])?;
             Ok(())
         }),
-        ("merged-and-kept", |lab| {
+        ("merged-and-kept", held, |lab| {
             lab.git(&["switch", "-q", "main"])?;
             lab.git(&["merge", "-q", "--no-ff", "-m", "join", "work"])?;
             lab.git(&["switch", "-q", "work"])?;
@@ -440,7 +443,7 @@ fn a_branch_that_starts_again_under_an_old_name_has_round_one() -> Tested {
             Ok(())
         }),
     ];
-    for (name, restart) in cases {
+    for (name, reason, restart) in cases {
         let lab = Lab::new(&format!("review-life-{name}"))?;
         lab.reply(&must_fix("a.txt"))?.is(1, "repair");
         let read = lab.head()?;
@@ -449,10 +452,11 @@ fn a_branch_that_starts_again_under_an_old_name_has_round_one() -> Tested {
         let brief = lab.review(&[])?;
         brief.is_brief(1);
         assert!(brief.out.contains("do not count"), "{name}");
+        assert!(brief.out.contains(reason), "{name}: {brief:?}");
         assert!(brief.out.contains(&format!("read head {read}")), "{name}");
         assert!(!brief.out.contains("Point 1"), "{name}: {brief:?}");
         lab.review(&["--decline", "1", "--reason", "Old."])?
-            .refuses("no review round");
+            .refuses(reason);
         let said = lab.reply(&must_fix("a.txt"))?;
         said.is(1, "repair");
         assert!(said.out.contains("Round: 1\n"), "{name}");
@@ -486,7 +490,8 @@ fn a_lost_earlier_head_gives_round_one() -> Tested {
     lab.git(&["gc", "-q", "--prune=now"])?;
     let brief = lab.review(&[])?;
     brief.is_brief(1);
-    assert!(brief.out.contains("do not count"), "{brief:?}");
+    let lost = "Git cannot compare each of their read heads";
+    assert!(brief.out.contains(lost), "{brief:?}");
     Ok(())
 }
 
@@ -506,6 +511,50 @@ fn the_rounds_belong_to_one_branch_of_one_repository() -> Tested {
     lab.git(&["worktree", "add", "-q", tree, "work"])?;
     lab.start(&["review", "--base", "main", "--root", tree])?
         .is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_round_with_another_base_loses_no_stored_round() -> Tested {
+    let lab = Lab::new("review-lives")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("b.txt", "b\n")?;
+    let brief = lab.review_on("HEAD~1", &[])?;
+    brief.is_brief(1);
+    assert!(brief.out.contains("already holds their last read head"));
+    assert!(brief.out.contains("check --base"), "{brief:?}");
+    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
+    lab.review_on("HEAD~1", &[])?.is(0, "clean");
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"));
+    let decline = ["--decline", "1", "--reason", "The base has it too."];
+    lab.review(&decline)?.is(1, "new round needed");
+    lab.commit("c.txt", "c\n")?;
+    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("Declined point 1 (must fix) a.txt:1\n"));
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(said.out.contains("Declined point 1 (must fix) a.txt:1\n"));
+    lab.review_on("HEAD~1", &[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_round_with_an_old_base_does_not_hide_the_rounds_after_a_landing() -> Tested {
+    let lab = Lab::new("review-old-base")?;
+    let old = lab.git(&["rev-parse", "main"])?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["branch", "-f", "main", "work"])?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(&must_fix("b.txt"))?.is(1, "repair");
+    lab.commit("c.txt", "c\n")?;
+    lab.reply_on(&old, NONE)?.is(0, "clean");
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\nPoint 1 (must fix) b.txt:1\n"));
     Ok(())
 }
 

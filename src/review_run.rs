@@ -182,20 +182,61 @@ impl Change {
         )
     }
 
-    /// Whether the newest read head is work of this branch as it is now: HEAD still holds it, or
-    /// the branch pointed at it and has held commits of its own at each point since then. A branch
-    /// that starts again from the base, under an old name too, breaks both.
-    fn continues(&self, read: &str) -> bool {
-        let outside = |tips: &[&str]| git::commits_outside(&self.top, &self.base, tips);
-        if outside(&[&self.head]).is_ok_and(|own| own.contains(read)) {
-            return true;
+    /// The place of the life that goes on for this base, or why the newest one does not.
+    fn current(&self, lives: &[Life]) -> Result<usize, Option<String>> {
+        let (mut oldest, mut why) = (None, None);
+        for (place, life) in lives.iter().enumerate() {
+            match self.ended(life) {
+                Some(reason) => why = Some(reason),
+                None if life.starts_at(&self.start) => return Ok(place),
+                None => oldest = oldest.or(Some(place)),
+            }
         }
-        let tips = git::branch_tips(&self.top, &self.branch).unwrap_or_default();
-        let Some(place) = tips.iter().position(|tip| tip == read) else {
-            return false;
+        oldest.ok_or(why)
+    }
+
+    /// The rounds of a life count while HEAD holds the newest read head, or while the branch pointed
+    /// at it and has held commits of its own at each point since then.
+    fn ended(&self, life: &Life) -> Option<String> {
+        let Change {
+            top, base, head, ..
+        } = self;
+        let read = &life.rounds.last()?.head;
+        let outside = |tips: &[&str]| git::commits_outside(top, base, tips);
+        let lost = || {
+            Some(format!(
+                "Git cannot compare each of their read heads with the base commit {base}; the last read head is {read}"
+            ))
         };
-        let since: Vec<&str> = tips.iter().take(place + 1).map(String::as_str).collect();
-        outside(&since).is_ok_and(|own| since.iter().all(|tip| own.contains(*tip)))
+        let Ok(own) = outside(&[read]) else {
+            return lost();
+        };
+        if !own.contains(read) {
+            return Some(format!(
+                "the base commit {base} already holds their last read head {read}. If that change has not landed, check --base"
+            ));
+        }
+        if !outside(&[head]).is_ok_and(|own| own.contains(read)) {
+            let tips = git::branch_tips(top, &self.branch).unwrap_or_default();
+            let Some(place) = tips.iter().position(|tip| tip == read) else {
+                return Some(format!(
+                    "HEAD does not hold their last read head {read}, and the log that Git keeps of this branch does not name it"
+                ));
+            };
+            let since: Vec<&str> = tips.iter().take(place + 1).map(String::as_str).collect();
+            let Ok(own) = outside(&since) else {
+                return lost();
+            };
+            if !since.iter().all(|tip| own.contains(*tip)) {
+                return Some(format!(
+                    "this branch stood at a commit of the base after their last read head {read}. If it did not start again there, check --base"
+                ));
+            }
+        }
+        if life.lines(self).is_none() {
+            return lost();
+        }
+        None
     }
 }
 
@@ -211,12 +252,19 @@ struct Sealed {
 struct Record {
     format: u32,
     branch: String,
+    lives: Vec<Life>,
+}
+
+/// The rounds of a branch name from one start to its landing, or for a base that ends the others.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Life {
     rounds: Vec<Round>,
     history: History,
 }
 
 /// One read round: the head and the base commit that it was given, and where its diff started.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Round {
     head: String,
@@ -229,6 +277,19 @@ impl Record {
         serde_json::to_vec(self)
             .ok()
             .map(|bytes| sha256_hex(&bytes))
+    }
+
+    fn keep(&mut self, place: usize, life: Life) {
+        match self.lives.get_mut(place) {
+            Some(slot) => *slot = life,
+            None => self.lives.push(life),
+        }
+    }
+}
+
+impl Life {
+    fn starts_at(&self, start: &str) -> bool {
+        self.rounds.last().is_some_and(|round| round.start == start)
     }
 
     fn lines(&self, change: &Change) -> Option<RoundLines> {
@@ -262,7 +323,8 @@ impl Record {
     fn has_read(&self, change: &Change) -> bool {
         self.rounds
             .last()
-            .is_some_and(|round| round.head == change.head && round.start == change.start)
+            .is_some_and(|round| round.head == change.head)
+            && self.starts_at(&change.start)
     }
 }
 
@@ -298,9 +360,15 @@ impl Shelf {
         }
     }
 
-    fn load(&self, branch: &str) -> Result<Option<Record>, Refusal> {
+    fn load(&self, branch: &str) -> Result<Record, Refusal> {
         let read = match fs::read(&self.file) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Record {
+                    format: FORMAT,
+                    branch: branch.to_owned(),
+                    lives: vec![],
+                });
+            }
             read => read.ok(),
         };
         let sealed = read.and_then(|bytes| serde_json::from_slice::<Sealed>(&bytes).ok());
@@ -310,7 +378,7 @@ impl Shelf {
                 && record.digest().as_ref() == Some(digest)
         });
         match whole {
-            Some(Sealed { record, .. }) => Ok(Some(record)),
+            Some(Sealed { record, .. }) => Ok(record),
             None => refuse(
                 format!(
                     "the stored review rounds of this branch cannot be read: {}",
@@ -344,16 +412,16 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     change.refuse_empty()?;
     let shelf = Shelf::open(&change)?;
     let mut record = shelf.load(&change.branch)?;
-    let past = record.take_if(|record| {
-        let newest = record.rounds.last();
-        !newest.is_some_and(|round| change.continues(&round.head))
-            || record.lines(&change).is_none()
-    });
+    let (place, ended) = match change.current(&record.lives) {
+        Ok(place) => (place, None),
+        Err(ended) => (record.lives.len(), ended),
+    };
+    let life = record.lives.get(place).cloned();
     let again = again(args);
     match &args.act {
-        Act::Show => match &record {
-            Some(record) if record.has_read(&change) => decision(record, &change, &again),
-            _ => Ok((brief(args, &change, record.as_ref(), past.as_ref())?, false)),
+        Act::Show => match &life {
+            Some(life) if life.has_read(&change) => decision(life, &change, &again),
+            _ => Ok((brief(args, &change, life.as_ref(), ended)?, false)),
         },
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
@@ -373,39 +441,42 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     ),
                 );
             }
-            if let Some(record) = record.as_ref().filter(|record| record.has_read(&change)) {
+            let mut life = life.unwrap_or_default();
+            if life.has_read(&change) {
                 return refuse(
-                    format!("round {} has already read this HEAD", record.rounds.len()),
+                    format!("round {} has already read this HEAD", life.rounds.len()),
                     &format!("run `{again}` to see its result."),
                 );
             }
-            let mut record = record.unwrap_or_else(|| Record {
-                format: FORMAT,
-                branch: change.branch.clone(),
-                rounds: vec![],
-                history: History::default(),
-            });
-            if let Err(fault) = record.history.add(Entry::Read(reply)) {
+            if let Err(fault) = life.history.add(Entry::Read(reply)) {
                 return bad_reply(file, &fault.to_string());
             }
-            record.rounds.push(Round {
+            life.rounds.push(Round {
                 head: change.head.clone(),
                 base: change.base.clone(),
                 start: change.start.clone(),
             });
-            let answer = decision(&record, &change, &again)?;
+            let answer = decision(&life, &change, &again)?;
+            record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
         }
         Act::Decline { point, reason } => {
-            let Some(mut record) = record else {
+            let Some(mut life) = life else {
                 return refuse(
-                    "this branch has no review round, so it has no point to decline",
+                    ended.map_or_else(
+                        || "this branch has no review round, so it has no point to decline".into(),
+                        |why| {
+                            format!(
+                                "no review round counts, so there is no point to decline: {why}"
+                            )
+                        },
+                    ),
                     &format!("run `{again}`."),
                 );
             };
             let declined = Decline::new(*point, reason.clone())
-                .and_then(|decline| record.history.add(Entry::Declined(decline)));
+                .and_then(|decline| life.history.add(Entry::Declined(decline)));
             if let Err(fault) = declined {
                 return refuse(
                     format!("point {point} is not declined: {fault}"),
@@ -414,7 +485,8 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     ),
                 );
             }
-            let answer = decision(&record, &change, &again)?;
+            let answer = decision(&life, &change, &again)?;
+            record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
         }
@@ -449,9 +521,9 @@ fn root_flag(args: &Args) -> String {
     root.map_or_else(String::new, |root| format!(" --root {}", shell_word(root)))
 }
 
-fn decision(record: &Record, change: &Change, again: &str) -> Result<(String, bool), Refusal> {
-    let (decided, lines) = record.decided(change)?;
-    let is_read = record.has_read(change);
+fn decision(life: &Life, change: &Change, again: &str) -> Result<(String, bool), Refusal> {
+    let (decided, lines) = life.decided(change)?;
+    let is_read = life.has_read(change);
     let decline = format!("decline a wrong one with `{again} --decline <point> --reason <text>`");
     let (word, next) = match &decided.step {
         _ if !is_read => (
@@ -478,7 +550,7 @@ fn decision(record: &Record, change: &Change, again: &str) -> Result<(String, bo
     let mut out = format!(
         "hard-eng review: {word}\nHead: {}\nRound: {}\nDiff: {}\n",
         change.head,
-        record.rounds.len(),
+        life.rounds.len(),
         change.diff(),
     );
     if !is_read {
@@ -499,7 +571,7 @@ fn decision(record: &Record, change: &Change, again: &str) -> Result<(String, bo
     if open.is_empty() {
         out.push_str("No open point.\n");
     }
-    told_declines(&mut out, &record.history);
+    told_declines(&mut out, &life.history);
     told_origins(&mut out, &decided, &lines);
     line(&mut out, &format!("Next step: {next}"));
     Ok((out, is_read && decided.step == Step::Clean))
@@ -624,8 +696,8 @@ fn data_of_bytes(bytes: &[u8]) -> String {
 fn brief(
     args: &Args,
     change: &Change,
-    record: Option<&Record>,
-    past: Option<&Record>,
+    life: Option<&Life>,
+    ended: Option<String>,
 ) -> Result<String, Refusal> {
     let Change {
         top,
@@ -643,7 +715,7 @@ fn brief(
     let binaries = objects.binaries(start, head)?;
     let patch = objects.patch(start, head)?;
     let diff = change.diff();
-    let round = record.map_or(1, |record| record.rounds.len() + 1);
+    let round = life.map_or(1, |life| life.rounds.len() + 1);
     let mut out = format!(
         "Review brief: round {round} of {head}
 
@@ -659,18 +731,14 @@ Write a file name from the top folder as in the list of changed files. In a name
 
 "
     );
-    if let Some(newest) = past.and_then(|past| past.rounds.last()) {
+    if let Some(why) = ended {
         line(
             &mut out,
-            &format!(
-                "Earlier rounds under this branch name do not count: their last read head {} is not work of this branch now, or git cannot compare it with the base.\n",
-                newest.head
-            ),
+            &format!("Earlier rounds under this branch name do not count: {why}.\n"),
         );
     }
-    if let Some((record, newest)) = record.and_then(|record| Some((record, record.rounds.last()?)))
-    {
-        told_open(&mut out, record, change)?;
+    if let Some((life, newest)) = life.and_then(|life| Some((life, life.rounds.last()?))) {
+        told_open(&mut out, life, change)?;
         told_focus(&mut out, change, newest)?;
     }
     out.push_str("Changed files:\n");
@@ -699,17 +767,17 @@ Write a file name from the top folder as in the list of changed files. In a name
     Ok(out)
 }
 
-fn told_open(out: &mut String, record: &Record, change: &Change) -> Result<(), Refusal> {
-    let (decided, _) = record.decided(change)?;
+fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refusal> {
+    let (decided, _) = life.decided(change)?;
     let open: Vec<&Point> = decided.points.iter().filter(|point| point.open).collect();
     if !open.is_empty() {
         out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired.\n");
         open.iter().for_each(|point| told_point(out, point));
         out.push('\n');
     }
-    if !record.history.declines().is_empty() {
+    if !life.history.declines().is_empty() {
         out.push_str("Declined points. Report one again only with new proof against the reason, as a new finding with no number.\n");
-        told_declines(out, &record.history);
+        told_declines(out, &life.history);
         out.push('\n');
     }
     Ok(())
