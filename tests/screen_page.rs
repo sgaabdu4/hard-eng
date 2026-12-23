@@ -1,4 +1,4 @@
-use hard_eng::screen::{CaptureFacts, Check, Fault, Finding};
+use hard_eng::screen::{CaptureFacts, Check, Fault, Finding, Print};
 use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done};
 use serde_json::{Value, json};
 
@@ -23,7 +23,10 @@ fn report(violations: &[Value], incomplete: &[Value]) -> String {
 fn page(change: impl Fn(&mut Value)) -> String {
     let mut page = json!({
         "status": 200, "path": "/a", "width": 390, "isBlank": false,
-        "measured": {"page": ["body-1"], "footer": ["a-1", "a-2"]},
+        "parts": {
+            "page": {"print": "ownContent", "elements": ["body-1"]},
+            "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
+        },
         "places": [], "overflow": [],
     });
     change(&mut page);
@@ -239,7 +242,7 @@ fn a_page_that_is_not_the_asked_page_is_refused() {
     );
     assert_eq!(read_page(&|page| page["path"] = json!("/a/")), Ok(()));
     assert_eq!(
-        read_page(&|page| page["measured"]["a b"] = json!([])),
+        read_page(&|page| page["parts"]["a b"] = json!({"print": "hidden", "elements": []})),
         Err(vec![Unread::ElementName])
     );
     assert_eq!(
@@ -274,7 +277,7 @@ fn a_capture_holds_each_finding_and_each_measured_element() {
         page["overflow"] = json!([{"part": "footer", "element": "a-2", "pixels": 7}]);
     });
     let facts = read(&audit, &page, &console(&[]), &errors(&[]));
-    let facts = facts.map(|one| (one.measured["footer"].len(), one.findings));
+    let facts = facts.map(|one| (one.measured["footer"].elements.len(), one.findings));
     let finding = |fault| Finding {
         part: "footer".into(),
         fault,
@@ -323,4 +326,45 @@ fn the_page_script_gets_the_address_of_each_element() {
     let audit = report(&[rule("target-size", &[("a[href=\"/x\"]", small)])], &[]);
     let script = Audit::read(&audit).map(|audit| audit.script());
     assert!(script.is_ok_and(|text| text.ends_with("([[\"a[href=\\\"/x\\\"]\"]])\n")));
+}
+
+#[test]
+fn a_part_keeps_what_the_page_script_tells_of_it() {
+    let prints = |change: &dyn Fn(&mut Value), messages: &[(&str, &str)]| {
+        let audit = report(&[], &[]);
+        read(&audit, &page(change), &console(messages), &errors(&[])).map(|facts| {
+            facts
+                .measured
+                .into_values()
+                .map(|part| part.print)
+                .collect()
+        })
+    };
+    let told: Result<Vec<Print>, _> = prints(
+        &|page| page["parts"]["nav"] = json!({"print": "hidden", "elements": []}),
+        &[],
+    );
+    let told = told.unwrap_or_default();
+    assert!(matches!(
+        told.as_slice(),
+        [Print::Digest(_), Print::Digest(footer), Print::Hidden, Print::OwnContent]
+            if *footer == "e".repeat(64)
+    ));
+    let first = |messages: &[(&str, &str)]| {
+        prints(&|_| {}, messages).map(|all: Vec<Print>| all.into_iter().next())
+    };
+    assert_eq!(
+        first(&[("error", "a"), ("error", "b")]),
+        first(&[("error", "b"), ("error", "a")])
+    );
+    assert_ne!(first(&[("error", "a")]), first(&[]));
+    let odd = |page: &mut Value| page["parts"]["nav"] = json!({"print": "same", "elements": []});
+    assert_eq!(prints(&odd, &[]), Err(vec![Unread::AnswerForm]));
+    let small = "Target has insufficient size (4px by 4px";
+    let audit = report(&[rule("target-size", &[("a", small)])], &[]);
+    let strange = page(|page| page["places"] = json!([{"part": "nav", "element": "a-1"}]));
+    assert_eq!(
+        read(&audit, &strange, &console(&[]), &errors(&[])),
+        Err(vec![Unread::AnswerForm])
+    );
 }

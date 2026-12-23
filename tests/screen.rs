@@ -1,6 +1,6 @@
 use hard_eng::screen::{
-    CaptureFacts, Cause, Check, Facts, Fault, Field, Finding, FindingField, Judged, Place, Refused,
-    Screens, Side, Why, judge,
+    CaptureFacts, Cause, Check, Facts, Fault, Field, Finding, FindingField, Judged, Part, Place,
+    Print, Refused, Screens, Side, Why, judge,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -34,6 +34,17 @@ fn undecided(element: &str, check: Check) -> Fault {
     Fault::Undecided { element, check }
 }
 
+fn digest(letter: char) -> Print {
+    Print::Digest(letter.to_string().repeat(64))
+}
+
+fn part(elements: &[&str]) -> Part {
+    Part {
+        print: digest('e'),
+        elements: elements.iter().map(|name| (*name).into()).collect(),
+    }
+}
+
 fn message(letter: char) -> Fault {
     Fault::ConsoleError {
         digest: letter.to_string().repeat(64),
@@ -42,15 +53,14 @@ fn message(letter: char) -> Fault {
 
 /// A capture that measured `one` and `two` in the footer and in `form`, with these findings.
 fn capture(route: &str, findings: &[(&str, Fault)]) -> CaptureFacts {
-    let elements = BTreeSet::from(["one".to_owned(), "two".to_owned()]);
     CaptureFacts {
         route: route.into(),
         state: None,
         width: WIDE,
         measured: BTreeMap::from([
-            (FOOTER.into(), elements.clone()),
-            ("form".into(), elements),
-            (SCRIPT.into(), BTreeSet::new()),
+            (FOOTER.into(), part(&["one", "two"])),
+            ("form".into(), part(&["one", "two"])),
+            (SCRIPT.into(), part(&[])),
         ]),
         findings: findings
             .iter()
@@ -78,12 +88,35 @@ fn without(part: &str, mut capture: CaptureFacts) -> CaptureFacts {
     capture
 }
 
-fn facts(head: &[CaptureFacts], base: &[CaptureFacts], edited: &[&str]) -> Facts {
+fn facts(head: &[CaptureFacts], base: &[CaptureFacts]) -> Facts {
     Facts {
         head: head.to_vec(),
         base: base.to_vec(),
-        edited: edited.iter().map(|part| (*part).into()).collect(),
     }
+}
+
+/// A page that both apps have, with no element in its parts.
+fn common(prints: &[(&str, Print)]) -> CaptureFacts {
+    let mut page = capture("/common", &[]);
+    for part in page.measured.values_mut() {
+        part.elements.clear();
+    }
+    for (name, print) in prints {
+        let print = print.clone();
+        let elements = BTreeSet::new();
+        page.measured
+            .insert((*name).into(), Part { print, elements });
+    }
+    page
+}
+
+/// The two apps with a common page, on which only the edited parts are not the same.
+fn with_common(head: &[CaptureFacts], base: &[CaptureFacts], edited: &[&str]) -> Facts {
+    let edited: Vec<(&str, Print)> = edited.iter().map(|name| (*name, digest('f'))).collect();
+    let mut facts = facts(head, base);
+    facts.head.push(common(&edited));
+    facts.base.push(common(&[]));
+    facts
 }
 
 fn judged(facts: &Facts) -> Result<Judged, Vec<Refused>> {
@@ -95,7 +128,7 @@ fn causes(
     base: &[CaptureFacts],
     edited: &[&str],
 ) -> Result<Vec<Cause>, Vec<Refused>> {
-    let judged = judged(&facts(head, base, edited))?;
+    let judged = judged(&with_common(head, base, edited))?;
     let causes: Vec<Cause> = judged.new_findings().iter().map(|new| new.cause).collect();
     assert_eq!(judged.blocks(), !causes.is_empty());
     Ok(causes)
@@ -122,7 +155,7 @@ fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> 
             FOOTER
         };
         let same = capture("/", &[(part, fault)]);
-        let judged = judged(&facts(
+        let judged = judged(&with_common(
             std::slice::from_ref(&same),
             std::slice::from_ref(&same),
             &[part],
@@ -203,6 +236,77 @@ fn a_new_page_does_not_pay_for_a_shared_part_that_the_change_leaves_alone() {
     let own = [capture("/new", &[("form", touch("one", 20))])];
     let bare = base.map(|one| without("form", one));
     assert_eq!(causes(&own, &bare, &[]), Ok(vec![Cause::NotAtBase]));
+}
+
+#[test]
+fn only_a_page_of_both_apps_proves_that_a_part_is_unchanged() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let of = |pairs: &[(Print, Print)], shown: Print| {
+        let mut head = capture("/new", &fault);
+        for part in head.measured.values_mut() {
+            part.print = shown.clone();
+        }
+        let mut told = facts(&[head], &[capture("/a", &fault)]);
+        for (at, (head, base)) in pairs.iter().enumerate() {
+            for (side, print) in [(&mut told.head, head), (&mut told.base, base)] {
+                side.push(CaptureFacts {
+                    route: format!("/common-{at}"),
+                    ..common(&[(FOOTER, print.clone())])
+                });
+            }
+        }
+        judged(&told).map(|judged| {
+            let mut new = judged.new_findings().iter().map(|new| new.cause);
+            (new.next(), judged.old_findings().len())
+        })
+    };
+    let same = || (digest('e'), digest('e'));
+    let other = || (digest('e'), digest('f'));
+    let blocked = |cause| Ok((Some(cause), 0));
+    assert_eq!(of(&[same()], digest('e')), Ok((None, 1)));
+    let active = || (digest('a'), digest('a'));
+    assert_eq!(of(&[same()], digest('a')), blocked(Cause::PageLook));
+    assert_eq!(of(&[same(), active()], digest('a')), Ok((None, 1)));
+    assert_eq!(of(&[other()], digest('a')), blocked(Cause::EditedPart));
+    assert_eq!(of(&[], digest('e')), blocked(Cause::NoCommonPage));
+    for pairs in [vec![other()], vec![same(), other()], vec![other(), same()]] {
+        assert_eq!(of(&pairs, digest('e')), blocked(Cause::EditedPart));
+    }
+    for (print, cause) in [
+        (Print::Hidden, Cause::HiddenContent),
+        (Print::OwnContent, Cause::OwnContent),
+    ] {
+        assert_eq!(of(&[same()], print.clone()), blocked(cause));
+        for pair in [(print.clone(), digest('e')), (digest('e'), print.clone())] {
+            assert_eq!(of(&[same(), pair], digest('e')), blocked(cause));
+        }
+        assert_eq!(of(&[(print.clone(), print)], digest('e')), blocked(cause));
+    }
+}
+
+#[test]
+fn a_page_of_both_apps_counts_only_for_its_own_width_state_and_parts() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let told = |head: &[CaptureFacts], base: &[CaptureFacts]| {
+        let new = capture("/new", &fault);
+        let old = capture("/old", &fault);
+        let mut told = facts(&[new], &[old]);
+        told.head.extend_from_slice(head);
+        told.base.extend_from_slice(base);
+        judged(&told).map(|judged| judged.new_findings().first().map(|new| new.cause))
+    };
+    let page = || common(&[]);
+    let narrow = || at_width(390, page());
+    let open = || in_state("open", page());
+    let bare = || without(FOOTER, page());
+    let none = Ok(Some(Cause::NoCommonPage));
+    assert_eq!(told(&[page()], &[page()]), Ok(None));
+    assert_eq!(told(&[narrow()], &[narrow()]), none);
+    assert_eq!(told(&[open()], &[page()]), none);
+    assert_eq!(told(&[open()], &[open()]), Ok(None));
+    assert_eq!(told(&[bare()], &[bare()]), none);
+    assert_eq!(told(&[page()], &[bare()]), none);
+    assert_eq!(told(&[bare()], &[page()]), none);
 }
 
 #[test]
@@ -288,14 +392,14 @@ fn every_finding_is_in_one_list_in_any_input_order() -> Result<(), Vec<Refused>>
         capture("/b", &[(FOOTER, touch("one", 20))]),
         capture("/a", &[(FOOTER, contrast("two", 200))]),
     ];
-    let forward = judged(&facts(&head, &base, &[]))?;
+    let forward = judged(&with_common(&head, &base, &[]))?;
     assert_eq!(forward.new_findings().len(), 2);
     assert_eq!(forward.old_findings().len(), 2);
     let (mut head, mut base) = (head, base);
     head.reverse();
     head.iter_mut().for_each(|one| one.findings.reverse());
     base.reverse();
-    assert_eq!(judged(&facts(&head, &base, &[]))?, forward);
+    assert_eq!(judged(&with_common(&head, &base, &[]))?, forward);
     Ok(())
 }
 
@@ -304,7 +408,7 @@ fn no_head_capture_is_refused() {
     let place = Place::HeadCaptures;
     let why = Why::Missing;
     assert_eq!(
-        refusals(&facts(&[], &[capture("/", &[])], &[])),
+        refusals(&facts(&[], &[capture("/", &[])])),
         vec![Refused { place, why }]
     );
 }
@@ -335,8 +439,12 @@ fn each_bad_capture_field_is_named_at_its_place() {
         change(&mut one);
         one
     };
-    let part = |name: &str| BTreeMap::from([(name.to_owned(), BTreeSet::new())]);
-    let elements = BTreeSet::from(["a b".to_owned(), "c\u{200b}".to_owned(), "ok".to_owned()]);
+    let one_part = |name: &str, part: Part| BTreeMap::from([(name.to_owned(), part)]);
+    let elements = part(&["a b", "c\u{200b}", "ok"]);
+    let short = Part {
+        print: Print::Digest("e".repeat(63)),
+        elements: BTreeSet::new(),
+    };
     let second = Field::MeasuredElement {
         part: 0,
         element: 1,
@@ -364,11 +472,15 @@ fn each_bad_capture_field_is_named_at_its_place() {
         ),
         (bad(&|one| one.width = 0), vec![(Field::Width, Why::Amount)]),
         (
-            bad(&|one| one.measured = part(" x")),
+            bad(&|one| one.measured = one_part(" x", part(&[]))),
             vec![(Field::MeasuredPart(0), Why::Form)],
         ),
         (
-            bad(&|one| one.measured = BTreeMap::from([(FOOTER.into(), elements.clone())])),
+            bad(&|one| one.measured = one_part(FOOTER, short.clone())),
+            vec![(Field::MeasuredPrint(0), Why::Form)],
+        ),
+        (
+            bad(&|one| one.measured = one_part(FOOTER, elements.clone())),
             vec![(first, Why::Form), (second, Why::Form)],
         ),
     ];
@@ -379,8 +491,8 @@ fn each_bad_capture_field_is_named_at_its_place() {
                 all.insert(place, one.clone());
                 let good = [capture("/a", &[])];
                 let told = match side {
-                    Side::Head => facts(&all, &good, &[]),
-                    Side::Base => facts(&good, &all, &[]),
+                    Side::Head => facts(&all, &good),
+                    Side::Base => facts(&good, &all),
                 };
                 let expected: Vec<Refused> = expected
                     .iter()
@@ -441,7 +553,7 @@ fn each_bad_finding_is_named_at_its_place() {
         for place in 0..3 {
             let mut all = vec![(FOOTER, touch("two", 9)), ("form", touch("two", 9))];
             all.insert(place, (part, fault.clone()));
-            let told = facts(&[capture("/", &all)], &[], &[]);
+            let told = facts(&[capture("/", &all)], &[]);
             assert_eq!(refusals(&told), vec![in_finding(0, place, field, why)]);
         }
     }
@@ -449,7 +561,7 @@ fn each_bad_finding_is_named_at_its_place() {
         (FOOTER, contrast("one", 100)),
         (FOOTER, contrast("two", 2100)),
     ];
-    assert_eq!(refusals(&facts(&[capture("/", &edges)], &[], &[])), vec![]);
+    assert_eq!(refusals(&facts(&[capture("/", &edges)], &[])), vec![]);
 }
 
 #[test]
@@ -465,7 +577,7 @@ fn a_second_capture_of_a_screen_and_a_second_finding_of_a_kind_are_refused() {
         capture("/a", &[]),
     ];
     assert_eq!(
-        refusals(&facts(&head, &[], &[])),
+        refusals(&facts(&head, &[])),
         vec![
             at(Side::Head, 2, Field::Whole, Why::Repeated),
             in_finding(0, 2, FindingField::Whole, Why::Repeated),
@@ -476,15 +588,22 @@ fn a_second_capture_of_a_screen_and_a_second_finding_of_a_kind_are_refused() {
         in_state("open", capture("/a", &[])),
         at_width(390, capture("/a", &[])),
     ];
-    assert_eq!(refusals(&facts(&apart, &apart, &[])), vec![]);
+    assert_eq!(refusals(&facts(&apart, &apart)), vec![]);
 }
 
 #[test]
 fn every_refused_fact_is_in_one_answer() {
     let mut first = capture("no-slash", &[("a b", overflow("", 0))]);
     first.width = 0;
-    let told = facts(&[first], &[capture("//", &[])], &["ok", "not ok"]);
-    let edited = Place::EditedPart(0);
+    let mut second = capture("//", &[]);
+    second.measured.insert(
+        "a".into(),
+        Part {
+            print: Print::Digest("short".into()),
+            elements: BTreeSet::new(),
+        },
+    );
+    let told = facts(&[first], &[second]);
     let mut expected = vec![
         at(Side::Head, 0, Field::Route, Why::Form),
         at(Side::Head, 0, Field::Width, Why::Amount),
@@ -492,10 +611,7 @@ fn every_refused_fact_is_in_one_answer() {
         in_finding(0, 0, FindingField::Part, Why::Form),
         in_finding(0, 0, FindingField::Element, Why::Form),
         in_finding(0, 0, FindingField::Amount, Why::Amount),
-        Refused {
-            place: edited,
-            why: Why::Form,
-        },
+        at(Side::Base, 0, Field::MeasuredPrint(0), Why::Form),
     ];
     expected.sort_unstable();
     assert_eq!(refusals(&told), expected);
@@ -503,9 +619,10 @@ fn every_refused_fact_is_in_one_answer() {
 
 #[test]
 fn two_hundred_large_captures_are_judged_in_two_seconds() -> Result<(), Vec<Refused>> {
-    let elements: BTreeSet<String> = (0..20).map(|at| format!("e{at}")).collect();
-    let measured: BTreeMap<String, BTreeSet<String>> = (0..20)
-        .map(|at| (format!("part-{at}"), elements.clone()))
+    let names: Vec<String> = (0..20).map(|at| format!("e{at}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let measured: BTreeMap<String, Part> = (0..20)
+        .map(|at| (format!("part-{at}"), part(&names)))
         .collect();
     let findings: Vec<Finding> = (0..20)
         .map(|at| Finding {
@@ -524,11 +641,11 @@ fn two_hundred_large_captures_are_judged_in_two_seconds() -> Result<(), Vec<Refu
             })
             .collect()
     };
-    let told = facts(&site("new"), &site("old"), &[]);
+    let told = facts(&[site("new"), site("old")].concat(), &site("old"));
     let start = Instant::now();
     let judged = judged(&told)?;
     let time = start.elapsed();
-    assert_eq!(judged.old_findings().len(), 4000);
+    assert_eq!(judged.old_findings().len(), 8000);
     assert!(time < Duration::from_secs(2), "{time:?}");
     Ok(())
 }
