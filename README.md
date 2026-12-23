@@ -377,7 +377,7 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 
 No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`. Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.
 
-`dart_test::run` starts `dart test` with a JSON file report and an LCOV report, or `flutter test --no-pub --machine --coverage`, in one package folder. It refuses a package with no `.dart_tool/package_config.json` in that folder or above it, and deletes the reports of an earlier run first. `dart_test::uses_flutter` reads from `pubspec.yaml` which of the two a package needs.
+`dart_test::run` starts `dart test` with a JSON file report and an LCOV report, or `flutter test --no-pub --machine --coverage`, in one package folder. Both are asked for branch coverage too. It refuses a package with no `.dart_tool/package_config.json` in that folder or above it, and deletes the reports of an earlier run first. `dart_test::uses_flutter` reads from `pubspec.yaml` which of the two a package needs.
 
 `dart_test::read` reads the report into passed, failed, skipped and errored tests.
 

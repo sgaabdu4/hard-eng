@@ -98,6 +98,7 @@ fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
         command.arg(joined("--file-reporter=json:", report));
     }
     command
+        .arg("--branch-coverage")
         .arg(joined("--coverage-path=", lcov))
         .arg(format!("--concurrency={}", start.workers));
     command
