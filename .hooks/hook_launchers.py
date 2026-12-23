@@ -96,12 +96,14 @@ def project_hook(
     owner: str | os.PathLike[str],
     hook: str | os.PathLike[str],
 ) -> str:
-    """The hook Git really runs: Husky's own `.husky/_` hook in `owner` runs the project's hook of the same name in `root`'s `.husky`."""
+    """The hook Git really runs: Husky's own `.husky/_` hook in `owner` runs the project's hook of the same name in `root`'s `.husky`; Husky finds it two folder names above its own path, so a link to `_` in another folder runs none."""
     folder, name = os.path.split(hook)
-    shim_hook = os.path.join(owner, ".husky", "_", name)
+    while folder.endswith("/."):
+        folder = folder[:-2].rstrip("/")
+    husky = os.path.join(owner, ".husky")
     if (
-        os.path.basename(folder) != "_"
-        or hook_identity(hook) != hook_identity(shim_hook)
+        hook_identity(hook) != hook_identity(os.path.join(husky, "_", name))
+        or os.path.realpath(os.path.dirname(folder)) != os.path.realpath(husky)
         or os.path.islink(hook)
     ):
         return os.fspath(hook)
