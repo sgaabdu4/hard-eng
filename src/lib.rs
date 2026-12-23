@@ -49,6 +49,7 @@ pub mod review;
 pub mod review_lines;
 pub mod review_run;
 pub mod rules;
+pub mod screen;
 pub mod secrets;
 mod settled_review;
 pub mod small_change;
