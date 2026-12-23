@@ -134,6 +134,79 @@ def test_own_late_work_after_a_join_of_an_ordinary_plan_is_still_judged(
     assert "test_tax" not in str(found.value)
 
 
+def older_plan_in_develop(
+    root: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> tuple[str, str]:
+    """Develop holds an older version of a plan from an earlier join; since then the default branch changed that plan in pull requests of its own. `kind` is the finding that the joined range gives."""
+    write(root, FIX, "TOTAL = 0\n")
+    if kind == "plan first":
+        draft = plan().replace("Status: Ready", "Status: Draft")
+        write(root, PLAN, draft.replace(ROW, "- [ ] [TODO: Observable behavior]"))
+        commit(root, "a draft plan for later work")
+        default, develop = develop_beside(root)
+        landed_changes(root, kind)
+        return default, develop
+    with monkeypatch.context() as dated:
+        for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+            dated.setenv(name, "2001-01-01T00:00:00Z")
+        write(root, PLAN, fix_plan(""))
+        commit(root, "a fix plan from before the Regression rule")
+    write(root, ".hooks/plan_order.py", 'FORM = "- [ ] Regression:"\n')
+    commit(root, "install the Regression rule")
+    default, develop = develop_beside(root)
+    complete = fix_plan("").replace("Status: Ready", "Status: Complete")
+    write(root, PLAN, complete)
+    commit(root, "complete the old fix plan")
+    write(root, FIX, "TOTAL = 1\n")
+    commit(root, "an earlier landed change of the same file")
+    write(root, "features/tax/PLAN.md", fix_plan())
+    commit(root, "a new fix plan first")
+    write(root, TEST, "def test_tax():\n    assert True\n")
+    commit(root, "failing test")
+    write(root, FIX, "TOTAL = 2\n")
+    commit(root, "fix")
+    return default, develop
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("kind", ["regression first", "plan first"])
+def test_a_join_does_not_judge_a_landed_plan_that_the_branch_point_holds_in_an_older_version(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    start = git(repository, "rev-parse", "HEAD")
+    default, develop = older_plan_in_develop(repository, monkeypatch, kind)
+    tip = git(repository, "rev-parse", "HEAD")
+    default_tip(repository, start)
+    join(repository, default, develop)
+    with pytest.raises(ValueError, match=kind):
+        order_problem(repository, develop)
+    default_tip(repository, tip)
+    order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("kind", ["regression first", "plan first"])
+def test_own_late_work_beside_a_landed_plan_of_an_older_version_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    default, develop = older_plan_in_develop(repository, monkeypatch, kind)
+    default_tip(repository, git(repository, "rev-parse", "HEAD"))
+    join(repository, default, develop)
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "own fix")
+    tests = (repository / TEST).read_text()
+    write(repository, TEST, f"{tests}def test_rounding():\n    assert True\n")
+    commit(repository, "own test after the fix")
+    row = REGRESSION.replace("test_tax", "test_rounding")
+    write(repository, "features/own/PLAN.md", fix_plan(row))
+    commit(repository, "own plan last")
+    with pytest.raises(ValueError, match="test_rounding") as found:
+        order_problem(repository, develop)
+    assert PLAN not in str(found.value)
+
+
 @pytest.mark.parametrize("merges_main", [False, True])
 def test_a_backport_that_copies_a_landed_hotfix_plan_is_still_judged(
     repository: Path, merges_main: bool
