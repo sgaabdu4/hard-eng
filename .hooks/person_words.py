@@ -158,6 +158,31 @@ def merge_refused(data: bytes) -> bool:
     return False
 
 
+def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
+    """The start time of the tool's last call in a Claude Code log that has a result, and whether that result is no error; None when no call has one. Only the harness's call and result blocks count, never text."""
+    started: dict[object, str] = {}
+    found = None
+    for raw in data.splitlines():
+        if tool.encode() not in raw and b"tool_result" not in raw:
+            continue
+        try:
+            entry = json.loads(raw.decode(errors="replace"))
+        except ValueError:
+            continue
+        message = entry.get("message") if isinstance(entry, dict) else None
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            kind = (entry.get("type"), block.get("type"))
+            if kind == ("assistant", "tool_use") and block.get("name") == tool:
+                started[block.get("id")] = str(entry.get("timestamp", ""))
+            elif kind == ("user", "tool_result"):
+                if (at := started.get(block.get("tool_use_id"))) is not None:
+                    found = at, block.get("is_error") in (None, False)
+    return found
+
+
 def person_in(log: Callable[[], bytes | None]) -> str | None:
     """The folded words of the person in the transcript, or None when there is none that can be read."""
     data = log()
