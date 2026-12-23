@@ -69,7 +69,8 @@ def command(args: Namespace) -> int:
 
 
 def _session_call(root: Path, tool: str) -> str:
-    """When this session's log shows that the MCP tool's last call started, for a call that returned without an error at the head commit; ValueError says why none counts."""
+    """When this session's log shows that the MCP tool's last call started, for a call after the head commit, with no code change left open, that the host did not mark as an error; ValueError says why none counts."""
+    from capture_fresh import status_entries
     from person_words import cited_log, last_call
 
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
@@ -80,6 +81,12 @@ def _session_call(root: Path, tool: str) -> str:
     at, returned = call
     if not returned:
         raise ValueError(f"the last call of {tool} returned an error")
+    raw = _git(root, "status", "--porcelain=v1", "-z", "-uall") or ""
+    for _, edit in status_entries(raw):
+        if not edit.endswith(".md"):
+            raise ValueError(
+                f"{edit} is not committed; commit it if it belongs to the change, else move it out of the repository, then call {tool} again"
+            )
     committed = _git(root, "log", "-1", "--format=%ct")
     try:
         called = datetime.fromisoformat(at).timestamp()
