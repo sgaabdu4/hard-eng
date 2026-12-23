@@ -35,9 +35,24 @@ folder = Path("{COPY}")
 (folder / "guide.md").write_text((folder / "SOURCE.json").read_text())
 (folder / "added.md").write_text("new guide\\n")
 """
+LISTING = (
+    "api --paginate --slurp repos/owner/name/pulls?state=open&per_page=100"
+    "&head=owner:pins/official-copies"
+)
 REFUSAL = "pull request create failed: GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)"
-OWN = [{"url": "https://github.com/owner/name/pull/7", "isCrossRepository": False}]
-FORK = [{"url": "https://github.com/owner/name/pull/8", "isCrossRepository": True}]
+Pull = dict[str, object]
+
+
+def pull(number: int, repository: str | None) -> Pull:
+    """An open pull request of the pin branch, as GitHub lists it; the head repository is null after its owner deletes it."""
+    return {
+        "html_url": f"https://github.com/owner/name/pull/{number}",
+        "head": {"repo": {"full_name": repository} if repository else None},
+    }
+
+
+OWN = [pull(7, "owner/name")]
+FORK = [pull(8, "stranger/name"), pull(9, None)]
 
 
 def copy_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str) -> Path:
@@ -119,7 +134,7 @@ def test_nothing_due_and_a_manual_pin_give_no_patch(
 def ready_to_publish(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    pulls: list[dict[str, object]],
+    pulls: list[Pull],
     refusal: str = "",
     changed: str = f"{COPY}/guide.md",
 ) -> tuple[Path, Path, Path]:
@@ -147,10 +162,12 @@ def ready_to_publish(
     (work / "steps.txt").write_text(".: python3 official_skills.py\n")
     tools = tmp_path / "tools"
     tools.mkdir()
-    (tmp_path / "pulls.json").write_text(json.dumps(pulls))
+    (tmp_path / "pulls.json").write_text(
+        json.dumps([pulls[at : at + 100] for at in range(0, len(pulls), 100)])
+    )
     (tools / "gh").write_text(
         f'#!/bin/sh\necho "$@" >> {tmp_path}/asked.txt\n'
-        f'if [ "$2" = list ]; then cat {tmp_path}/pulls.json; exit 0; fi\n'
+        f'if [ "$1" = api ]; then cat {tmp_path}/pulls.json; exit 0; fi\n'
         + (
             f"echo '{refusal}' >&2; exit 1\n"
             if refusal
@@ -187,7 +204,7 @@ def test_the_publish_step_gives_the_result_of_the_table(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-    pulls: list[dict[str, object]],
+    pulls: list[Pull],
     refusal: str,
     pushed: bool,
     code: int,
@@ -202,6 +219,7 @@ def test_the_publish_step_gives_the_result_of_the_table(
     assert said in capfd.readouterr().out
     assert (git(remote, "rev-parse", branch) != before) is pushed
     asked = (tmp_path / "asked.txt").read_text()
+    assert asked.splitlines()[0] == LISTING
     assert ("pr create" in asked) is pushed
     assert "merge" not in asked
     if pushed:
@@ -216,6 +234,20 @@ def test_the_publish_step_gives_the_result_of_the_table(
             f"pr create --repo owner/name --base develop --head {branch} "
             f"--title {official_skills.PINS_TITLE} --body-file" in asked
         )
+
+
+def test_forks_cannot_hide_or_fake_the_own_pull_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    forks = [pull(number, "stranger/name") for number in range(100, 230)]
+    root, work, remote = ready_to_publish(tmp_path, monkeypatch, [*forks, *OWN])
+    before = git(remote, "rev-parse", official_skills.PINS_BRANCH)
+
+    assert official_skills.publish(root, work, "owner/name") == 0
+
+    assert "https://github.com/owner/name/pull/7 is open" in capfd.readouterr().out
+    assert git(remote, "rev-parse", official_skills.PINS_BRANCH) == before
+    assert (tmp_path / "asked.txt").read_text() == f"{LISTING}\n"
 
 
 def test_a_refused_pull_request_prints_what_a_person_can_do(
