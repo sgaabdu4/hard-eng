@@ -58,7 +58,7 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 - [ ] Logic: both kinds are read with a closed rule, so no printed limit is added → `tests/test_dependency_text.py::test_any_other_change_still_owes_the_debt_fix`
 - [ ] Regression: an update wrote the whole gates file again → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`. The fix changes `setup.py`, `.hooks/ci_setup.py`, `.hooks/local_stack_setup.py` and `.hooks/gates_layout.py`.
 - [ ] Logic: a branch that adds a list item rebases cleanly over an update of a file in a hand layout → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`
-- [ ] Logic: an update keeps the text of each value that it does not change, at any depth → `tests/test_gates_layout.py::test_only_the_changed_part_of_a_hand_layout_changes`
+- [ ] Logic: an update keeps the text of each value that it does not change, at any depth → `tests/test_gates_layout.py::test_only_the_changed_part_of_a_hand_layout_changes`, `tests/test_gates_layout.py::test_the_update_without_workflow_gates_keeps_the_hand_layout`, `tests/test_gates_layout.py::test_the_local_stack_command_keeps_the_hand_layout`
 - [ ] Logic: the written text always holds exactly the new values → `tests/test_gates_layout.py::test_each_edit_of_each_layout_holds_the_new_values`
 - [ ] Logic: a file in the written layout gets the bytes that it got before, and a file on one line gets the written layout → `tests/test_gates_layout.py::test_a_file_in_the_written_layout_stays_in_it`
 
@@ -74,6 +74,7 @@ Execution: one builder, then a reviewer with no context through `challenge`. Ord
 - Cost: the matrix test runs only for a check job with a `parallel` mapping. `dependency_text.py` loads only when a file of the two kinds moved in a change of dependency files alone. `gates_layout.py` loads only in setup, update and `local-stack write`. No hook entry loads a new module in another case.
 - Boundary: no path outside the project folder is read or written.
 - Limit, #1744: `scopes`, import map files, `https:` imports and `deno.lock` alone are not read; such a change owes the debt fix, as before. The check does not print the exemption step for these files, because an existing test holds that text for `deno.json`.
+- Limit, #1744, the comparison with pip 24.0: 50 of 55 lines give the same reading. In the other five the reader does not mask the version, so the change owes the debt fix: a specifier in brackets, a version from an environment variable, and two forms that hold more than a version. The `jsr:` form was not compared with Deno.
 - Limit, #1057: a new member of an object or list that stands on one line goes on that line. A list that the branch and the update both change can still conflict.
 - Recovery: revert the fix commit of the issue; no stored state changes.
 
@@ -84,7 +85,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Red then green for each issue. #1358: 31 pipelines were run with `gitlab-ci-local` 4.76.1; 27 give the names of the guard, and in 4 the tool refuses the file or starts no job. #1744: 55 requirement texts against pip 24.0, 50 agree; 17 `npm:` imports against Deno, 13 give the same name and version, and Deno refuses 4. #1057: every single edit of five layouts gives the new values. The checks and the review are pending.
 E2E: N/A — no user journey; the results are proved by runs of the guard, the debt rule and setup in the test files above.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
