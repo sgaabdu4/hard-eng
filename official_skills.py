@@ -346,17 +346,20 @@ def pins_body(steps: str) -> str:
 
 
 def own_pull(repository: str) -> str | None:
-    """The open pull request of the pin branch in this repository; a fork can use the same branch name."""
-    fields = "url,isCrossRepository"
+    """The open pull request of the pin branch in this repository, from every page of the list; a fork can use the same branch name."""
+    owner = repository.partition("/")[0]
     listed = subprocess.run(
-        ["gh", "pr", "list", "--repo", repository, "--state", "open"]
-        + ["--head", PINS_BRANCH, "--json", fields],
+        ["gh", "api", "--paginate", "--slurp"]
+        + [
+            f"repos/{repository}/pulls?state=open&per_page=100&head={owner}:{PINS_BRANCH}"
+        ],
         stdout=subprocess.PIPE,
         text=True,
         check=True,
     )
-    pulls = json.loads(listed.stdout)
-    return next((p["url"] for p in pulls if not p["isCrossRepository"]), None)
+    pulls = [pull for page in json.loads(listed.stdout) for pull in page]
+    own = (p for p in pulls if (p["head"]["repo"] or {}).get("full_name") == repository)
+    return next((pull["html_url"] for pull in own), None)
 
 
 def publish(root: Path, work: Path, repository: str) -> int:
