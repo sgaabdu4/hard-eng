@@ -675,6 +675,13 @@ def measure_verdict(
         and values.get("canvas_app") is True
     ]:
         shown += f"; frame checks not checked: canvas app in {', '.join(canvas)}"
+    if driven := [
+        str(record["image"])
+        for _, record in found
+        if isinstance(values := record.get("measured"), dict)
+        and values.get("script_motion")
+    ]:
+        shown += f"; motion by script not checked in {', '.join(driven)}"
     if not flagged:
         return "Pass", f"0 findings at {shown}"
     count = sum(len(cast(list[object], record["findings"])) for record in flagged)
