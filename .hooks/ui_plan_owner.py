@@ -21,7 +21,7 @@ DESTINATION_VERBS = tuple(
 def _names(line: str, name: str) -> bool:
     if name in line:
         return True
-    written = _written_out(line)
+    written = _written_out(line) if "{" in line or "}" in line else line
     return name in written or any(
         (token.endswith("/") and name.startswith(token))
         or fnmatch.fnmatchcase(name, token)
