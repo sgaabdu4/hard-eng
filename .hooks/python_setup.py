@@ -437,22 +437,24 @@ def own_excludes(options: Mapping[str, object]) -> list[str] | None:
     return globs
 
 
+def left_out(name: PurePosixPath, globs: list[str]) -> bool:
+    """Whether a glob matches the file or a folder above it."""
+    from fnmatch import fnmatchcase
+
+    places = [str(place) for place in (name, *name.parents[:-1])]
+    return any(fnmatchcase(place, glob) for place in places for glob in globs)
+
+
 def dot_folder_files(
     root: Path, group: Group, groups: list[Group], options: Mapping[str, object]
 ) -> set[Path]:
     """The project's own Python files in dot folders of a package: no installed file, no file that Git or the project's own settings leave out and none of a virtual environment."""
-    from fnmatch import fnmatchcase
-
     from deno_setup import without_child_packages
     from gate_config import repository_files
 
     excludes = own_excludes(options)
     if excludes is None:
         return set()
-
-    def left_out(name: PurePosixPath) -> bool:
-        places = [str(place) for place in (name, *name.parents[:-1])]
-        return any(fnmatchcase(place, glob) for place in places for glob in excludes)
 
     base = (root / group["path"]).resolve()
     listed = [path.resolve() for path in repository_files(root)]
@@ -464,7 +466,7 @@ def dot_folder_files(
         and path.is_relative_to(base)
         and any(part[0] == "." for part in path.relative_to(base).parts[:-1])
         and not any(path.is_relative_to(place) for place in environments)
-        and not left_out(PurePosixPath(path.relative_to(base).as_posix()))
+        and not left_out(PurePosixPath(path.relative_to(base).as_posix()), excludes)
     }
     return without_child_packages(root, base, group, groups, files, include_tests=True)
 
