@@ -13,7 +13,12 @@ use url::Url;
 
 pub(crate) const REPORT: &str = "dart-analyze.report.json";
 const CONFIG: &str = ".dart_tool/package_config.json";
-const FLAGS: [&str; 3] = ["analyze", "--format=json", "--fatal-infos"];
+const FLAGS: [&str; 4] = [
+    "--suppress-analytics",
+    "analyze",
+    "--format=json",
+    "--fatal-infos",
+];
 
 pub(crate) fn app(root: &Path) -> bool {
     git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
@@ -364,8 +369,7 @@ pub(crate) fn run(
         let cache = work::TempFolder::create("analyzer-cache")?;
         let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
             let mut cmd = work::tool_command(&sdk.join("bin/dart"), &root);
-            cmd.env("DART_SUPPRESS_ANALYTICS", "true")
-                .args(FLAGS)
+            cmd.args(FLAGS)
                 .arg(format!("--cache={}", git::shown(cache.path())));
             lease.output(cmd).map_err(io)
         })?;
