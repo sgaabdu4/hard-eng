@@ -426,6 +426,25 @@ No command calls these parts yet. They are readers and process starts for the Da
 - A report that is cut off is invalid.
 
 `dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
+## Supply chain checks
+
+Three checks keep leaked secrets and unsafe packages out of a change. No command starts them yet: `src/secrets.rs` and `src/packages.rs` hold the readers and the tool starts, and the job list joins them later. They are tested with a stand-in tool and recorded reports, so the tests need no network and no new pin.
+
+**Secrets in changed lines** (`secrets::scan`, `secrets::read`). The fault: a change adds a key, token or password. The scanner is betterleaks 2.0.3. A finding is a file, a line and a rule name, and nothing else is copied out of the report. The program starts the scanner with its own settings: redaction on, no request to any provider, allow comments off, and no settings or ignore file of the project. It takes the default list of skipped paths out of the settings, because that list skips lock files and vendor folders without a word in the report. The report must count exactly the bytes of the changed text files.
+
+**Vulnerable packages** (`packages::advisories`). The fault: `bun.lock` holds a package with a published advisory, malware included. The scanner is osv-scanner 2.8.1, one run for the whole lock. A finding is package, version, advisory id and severity. The expected package list comes from `bun.lock`, and a package that the report does not list is named as not proved. After a failed request the scanner still writes a full package list with no advisory, so only its exit codes 0 and 1 are read.
+
+**Release age** (`packages::base_lock`, `packages::young`). The fault: a change brings in a version that is younger than `minimumReleaseAge` in `[install]` of the root `bunfig.toml`. The publish time comes from `bun info <name>@<version> --json` with the pinned Bun, so the registry settings of the project apply, and the integrity in that answer must be the one in `bun.lock`.
+
+Bun has this setting and does not stop the fault by itself. Its [documentation](https://bun.com/docs/pm/cli/install) says that versions already in `bun.lock` stay, and that a version with no publish time passes. Shown with the pinned Bun 1.5.0 and a registry on the same machine: with `minimumReleaseAge = 259200` a new resolve takes the old version and refuses the new one by name. With a lock that holds the new version, `bun install --frozen-lockfile` installs it and says nothing. A lock gets such a version from `--minimum-release-age 0`, from a machine without the setting, or from an edit by hand.
+
+Why these tools, looked up on 23 December 2026:
+
+- [Gitleaks](https://github.com/gitleaks/gitleaks) takes security patches only, and its author moved to [betterleaks](https://github.com/betterleaks/betterleaks). Gitleaks writes a bare list of findings. betterleaks 2 also writes the scan state and the count of bytes that it read, which is the proof that no file was skipped. TruffleHog checks a found key against its provider unless told not to.
+- [`bun audit --json`](https://bun.com/docs/pm/cli/audit) lists only the packages that have an advisory, with no installed version, so a report cannot show what it covered. [osv-scanner](https://github.com/google/osv-scanner) with `--all-packages` lists each package of the lock.
+- `bun info` answers from the registry that Bun installs from, so the program has no HTTP or registry settings code of its own.
+
+Measured with the real tools on a 4 core Linux machine: the secrets check took 1.0 seconds for three changed files; the advisory check 0.7 seconds for a lock of 219 packages; the release age check 15.6 seconds for 217 new packages, so about 72 milliseconds for each package that a change adds.
 
 ## Limits
 

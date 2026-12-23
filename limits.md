@@ -312,3 +312,18 @@
 - The values are fixed. No project can change them, and no run on a very large project has tested them yet.
 - The agent host or CI can stop the program earlier with its own limit. Then no line of the program tells it.
 - The starts of Git, `hard-eng apps` and the read of a report have none of these limits.
+## Supply chain checks
+
+- No command, job, record or result store entry uses the secrets and package checks. The tools lock has no pin for betterleaks or osv-scanner, so their tests use a stand-in tool. The real tools were run by hand once. Nothing books memory for them.
+- The secrets check reads the files that the change holds against the base. A secret that one commit adds and a later commit of the same change removes stays in the history and is not seen. A secret on an unchanged line of a changed file is not reported.
+- The secrets check finds what the default rules of betterleaks 2.0.3 find, with their lists of example values. It has no allow list: a false finding is removed by changing the line. A UTF-16 text file is refused by name. A secret that a file holds in another packed or encoded form can be missed.
+- A changed file that is not UTF-8 text is scanned whole, so each finding in it counts, and archives are opened to the scanner's depth of 8. For these files the program does not compare the byte count. A link and a submodule hold no file content and are not scanned. An archive that is UTF-8 text is not proved.
+- The scanner replaces the text of a secret everywhere in its report, also in a path or a rule name. A path that then fits one changed file is read as that file. Otherwise the finding is shown with the replaced path.
+- The file names go to the scanner as arguments, so a change with very many files can be too long for the system. It is then not proved.
+- The advisory check holds every package of the lock, also the ones that the change did not touch. An advisory that is published later fails a change that added nothing. There is no severity limit and no ignore list, so an advisory with no fixed version blocks until the package is replaced. The owner has not ruled on this.
+- The package names and versions go to api.osv.dev, private names too. A private package has no advisory there: it is listed, which means that none is known.
+- A dependency from git, a tarball, a web address or a folder outside the project is named as not proved. A `file:` or `link:` folder inside the project is read as own code.
+- The package checks read `bun.lock`. They do not compare it with each `package.json`.
+- The release age check asks the registry that the Bun settings of the project and of the user name. A project that names a registry of its own also chooses the publish times. The start keeps only `PATH`, `HOME`, `TMPDIR` and the proxy and certificate variables, so a registry token that `.npmrc` reads from the environment is missing and the package is not proved.
+- Only the root `bunfig.toml` sets the age. A duration written as text, such as `"3d"`, is refused, although Bun reads it. A package in `minimumReleaseAgeExcludes` is not asked for, so its integrity is not compared either.
+- An entry of the lock counts as new when its name, version or integrity is not in the base lock. The age is measured with the clock of the machine. The lookups run one after another.
