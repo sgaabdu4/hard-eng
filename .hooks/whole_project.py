@@ -323,13 +323,16 @@ def switch_offs(
     return found
 
 
-def source_names(root: Path, texts: dict[str, str]) -> list[str]:
+def source_names(
+    root: Path, texts: dict[str, str], skipped: set[str] | None = None
+) -> list[str]:
     names = [
         name
         for name in texts
         if Path(name).suffix in HASH | SLASH and not name.startswith(".agents/")
     ]
-    skipped = generated_sources(root, names)
+    if skipped is None:
+        skipped = generated_sources(root, names)
     return [name for name in names if name not in skipped]
 
 

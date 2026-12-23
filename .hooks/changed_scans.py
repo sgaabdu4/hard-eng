@@ -31,13 +31,20 @@ def scan_kinds(
         from silent_drops import SILENT_DROP_HEADER, silent_drop_hits
 
         found.append((SILENT_DROP_HEADER, silent_drop_hits(failing, list(failing))))
-    if every is not None or not any(hits for _, hits in found):
+    return found if every is not None else without_generated(root, list(own), found)
+
+
+def without_generated(
+    root: Path, names: list[str], found: list[tuple[str, list[str]]]
+) -> list[tuple[str, list[str]]]:
+    """The hits without those of generated files; Git is asked only about the files that have a hit."""
+    if not any(hits for _, hits in found):
         return found
     from generated_marks import generated_sources
 
     hit = [
         name
-        for name in own
+        for name in names
         if any(line.startswith(f"{name}:") for _, hits in found for line in hits)
     ]
     skipped = generated_sources(root, hit)
@@ -73,7 +80,6 @@ def text_rule_refusal(
     if not changed:
         return
     from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
-    from generated_marks import generated_sources
     from project_files import UNOWNED, project_names
     from real_clock import real_clock_kinds
     from whole_project import (
@@ -96,18 +102,17 @@ def text_rule_refusal(
     listed = sorted(changed | conftests)
     texts = text_files(root, project_names(root, listed, legacy_hooks=False))
     held = [name for name in sorted(changed) if name in texts]
-    skipped = generated_sources(root, [n for n in held if not n.startswith(UNOWNED)])
-    sources = [name for name in source_names(root, texts) if name in changed]
-    journeys = [n for n in held if not n.startswith(UNOWNED) and n not in skipped]
+    sources = [name for name in source_names(root, texts, set()) if name in changed]
+    journeys = [name for name in held if not name.startswith(UNOWNED)]
     kinds = [
         (MARKER_HEADER, excuse_markers(root, texts, sources)),
         (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
-        *pipeline_kinds({name: texts[name] for name in held}, skipped),
+        *pipeline_kinds({name: texts[name] for name in held}, set()),
         *ai_retry_kinds(texts, sources),
         (E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)),
         *real_clock_kinds(texts, sources),
     ]
-    kinds = [(header, hits) for header, hits in kinds if hits]
+    kinds = [(h, hits) for h, hits in without_generated(root, held, kinds) if hits]
     if kinds and (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 
