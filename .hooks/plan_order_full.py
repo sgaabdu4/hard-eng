@@ -533,25 +533,25 @@ def _full_order_problems(
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return [], candidates
     landed, unlanded = plan_order._landed(branch, found.texts)
-    if unlanded is None:
+    if unlanded is not None:
+        extra = branch.only(unlanded)
+        judged_fixes = {
+            k: (rows, bad and k not in landed)
+            for k, (rows, bad) in found.fixes.items()
+            if k not in landed or rows
+        }
+        fix_issues, candidates = full_regression_first(
+            extra, judged_fixes, found.causes, found.ticked
+        )
+        if pin_issues:
+            pin_issues = pin_first(extra, found.pins)
+    if (own := branch.own_shas(unlanded)) is None:
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
-    own = [c for c in branch.commits if c.sha in unlanded]
-    extra = plan_order.Branch(branch.root, branch.point, own, branch.head)
     if plan_issues:
-        plan_issues = full_plan_first(branch, found.plans, extra)
-    judged_fixes = {
-        k: (rows, bad and k not in landed)
-        for k, (rows, bad) in found.fixes.items()
-        if k not in landed or rows
-    }
-    fix_issues, candidates = full_regression_first(
-        extra, judged_fixes, found.causes, found.ticked
-    )
-    if pin_issues:
-        pin_issues = pin_first(extra, found.pins)
+        plan_issues = full_plan_first(branch, found.plans, branch.only(own))
     if mock_issues:
         mock_issues = plan_order._mock_issues(
-            branch, mocks, patterns, screens, landed, unlanded
+            branch, mocks, patterns, screens, landed, own
         )
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 

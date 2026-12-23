@@ -247,6 +247,17 @@ class Branch:
                 held[("filtered", str(self.root))] = "\0".join(scope or ())
         return self.fresh[0]
 
+    def only(self, shas: set[str]) -> "Branch":
+        kept = [c for c in self.commits if c.sha in shas]
+        return Branch(self.root, self.point, kept, self.head)
+
+    def own_shas(self, unlanded: set[str] | None) -> set[str] | None:
+        """The commits that neither the default branch nor the shipping base holds; None when that is the whole range (#1549)."""
+        if (fresh := self.unshipped()) is self:
+            return unlanded
+        kept = {c.sha for c in fresh.commits}
+        return kept if unlanded is None else kept & unlanded
+
     def place(self, part: "Branch", index: int) -> int:
         """The index here of a commit of `part`, which holds some of this range's commits."""
         return index if part is self else self.commits.index(part.commits[index])
@@ -892,16 +903,15 @@ def _order_problems(
     if not (plan_issues or fix_issues or mock_issues):
         return []
     landed, unlanded = _landed(branch, texts)
-    if unlanded is None:
+    if unlanded is not None:
+        extra = branch.only(unlanded)
+        fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
+    if (own := branch.own_shas(unlanded)) is None:
         return plan_issues + fix_issues + mock_issues
-    extra = Branch(
-        branch.root, branch.point, [c for c in branch.commits if c.sha in unlanded]
-    )
     if plan_issues:
-        plan_issues = plan_first(branch, plans, extra)
-    fix_issues = regression_first(extra, _judged_fixes(fixes, landed))
+        plan_issues = plan_first(branch, plans, branch.only(own))
     if mock_issues:
-        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed, unlanded)
+        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed, own)
     return plan_issues + fix_issues + mock_issues
 
 
