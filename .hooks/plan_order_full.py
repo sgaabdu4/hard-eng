@@ -251,7 +251,7 @@ def repair_change(
     tests: dict[tuple[str, str], int | None],
     changed_at: int,
 ) -> int | None:
-    """The first change of the row's files after its test, when the row came into the plan only after their first change (#1614). The path does not count, so a new path makes no old row new."""
+    """The first change of the row's files after its test, when the plan was there at their first change and the row came into it only later (#1614). The path does not count, so a new path makes no old row new."""
     path, _, node, files = row
     if (added := tests[(path, node)]) is None:
         return None
@@ -259,6 +259,8 @@ def repair_change(
     if later is None:
         return None
     commits = branch.commits[: changed_at + 1]
+    if plan_order._held(branch.root, commits[-1].sha, plan) is None:
+        return None
     shas = {c.sha for c in commits if plan in c.files}
     for sha in (branch.point, commits[-1].sha, *shas):
         held = _regression_tests(plan_order._held(branch.root, sha, plan) or "")
