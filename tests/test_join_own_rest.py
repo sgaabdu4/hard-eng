@@ -197,7 +197,7 @@ OWN = "runs `check --shard rest` itself, but not in the form that Hard Eng can p
 FIRST = "move `check --shard rest` to a step before the `check --shard merge` step of job `join`"
 LINE_FIRST = "move `check --shard rest` to a `script` line before the `check --shard merge` line of job `join`"
 RUNS = "set `if: ${{ !cancelled() }}` on job `join`, because a join that GitHub skips after a failed job `parts` counts as passed"
-NO_IF = "remove the condition `if: always()` from step 2 of job `join`, because that step can run after a failed step"
+NO_IF = "remove the condition `if: always()` from step 2 of job `join`, because Hard Eng cannot prove that this step is skipped after a failed step"
 NO_DOCS_IF = "remove the condition `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `join`"
 AFTER_SUCCESS = "set `when: on_success` in {place}job `join`, so that it does not run when a job that it waits for failed"
 SAFE_OWN = OwnCell("covers", "before", "none", "nothing", "any-result")
