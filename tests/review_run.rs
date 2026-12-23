@@ -959,6 +959,52 @@ fn a_clone_that_lacks_objects_of_the_diff_is_refused_and_nothing_is_fetched() ->
 }
 
 #[test]
+fn each_printed_review_command_has_the_base_and_the_folder() -> Tested {
+    let lab = Lab::new("review-complete")?;
+    let root = hard_eng::git::path_text(&lab.root)?;
+    let mut told = vec![];
+    let mut tell = |more: &[&str]| -> Tested {
+        let said = lab.review(&[&["--root", root], more].concat())?;
+        told.push(format!("{}{}", said.out, said.err));
+        Ok(())
+    };
+    let file = lab.replies.join("reply.json");
+    let file = hard_eng::git::path_text(&file)?;
+    tell(&[])?;
+    tell(&["--decline", "1", "--reason", "Old."])?;
+    write(&lab.replies, "reply.json", NONE)?;
+    tell(&["--reply", file])?;
+    write(
+        &lab.replies,
+        "reply.json",
+        &lab.keyed("main", &must_fix("a.txt"))?,
+    )?;
+    tell(&["--reply", file])?;
+    tell(&["--reply", file])?;
+    tell(&["--decline", "2", "--reason", "Old."])?;
+    lab.commit("a.txt", "second\n")?;
+    tell(&["--decline", "1", "--reason", "Old."])?;
+    let stored = lab.stored()?;
+    fs::write(stored.first().ok_or("no stored file")?, "")?;
+    tell(&[])?;
+    let place = format!(" --root {root}");
+    for (step, text) in told.iter().enumerate() {
+        let commands: Vec<&str> = text
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|part| part.starts_with("hard-eng review"))
+            .collect();
+        assert!(!commands.is_empty(), "{step}: {text}");
+        for command in commands {
+            assert!(command.starts_with("hard-eng review --base "), "{command}");
+            assert!(command.contains(&place), "{step}: {command}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
     let lab = Lab::new("review-usage")?;
     let base = ["review", "--base", "main"];
