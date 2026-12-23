@@ -1,0 +1,214 @@
+"""Which account changes of an E2E test the test answers itself, so that no real account changes (#1715); loaded only when a spec with a finding has a route."""
+
+import ast
+import re
+from pathlib import PurePosixPath
+
+from clock_scope import FUNCTIONS, Offsets
+from e2e_accounts import (
+    ACCOUNT_MUTATIONS,
+    VAR_UI_ACTION,
+    _blank_string_literals,
+    _closing_delim,
+    _stmt_left,
+)
+from e2e_accounts_py import Span
+
+VERB = r"(?:^|/)(?:(?:change|update|reset|set|revoke)[-_]?)?"
+ADDRESSES = {
+    "password": re.compile(rf"[\w*/.:-]*?{VERB}passwords?\*{{0,2}}"),
+    "role": re.compile(
+        rf"[\w*/.:-]*?{VERB}(?:roles?|permissions?|memberships?)\*{{0,2}}"
+    ),
+    "session": re.compile(
+        rf"[\w*/.:-]*?{VERB}(?:sessions?|sign-?out|log-?out)\*{{0,2}}"
+    ),
+}
+EVERY_REQUEST = ("**", "**/*")
+OTHER_WAYS = re.compile(
+    r"\b(?:request|requests|httpx|urllib|axios|fetch|continue_?|fallback|abort"
+    r"|unroute\w*|newPage|newContext|new_page|new_context|browser)\b"
+    r"|(?<!expect\()\b(?:page|context)\b(?!\s*\.)"
+)
+JS_TEST = re.compile(r"\btest\s*(?:\.\s*only\s*)?\(")
+JS_CALLBACK = re.compile(
+    r"\s*,\s*async\s*\(\s*\{\s*(?:page|context)(?:\s*,\s*(?:page|context))*\s*,?\s*\}\s*\)\s*=>\s*\{"
+)
+JS_ROUTE = re.compile(r"\broute\s*\(")
+JS_PLAIN_ROUTE = re.compile(
+    r"await\s+(?:page|context)\s*\.\s*route\s*\(\s*(['\"`])([\w*/.:-]+)\1\s*,\s*"
+    r"(?:async\s*)?\(?\s*(\w+)\s*\)?\s*=>\s*(\{\s*)?(?:(?:await|return)\s+)?\3\s*\.\s*fulfill\s*\("
+)
+JS_ROUTE_END = re.compile(r"\)\s*;?\s*(\}\s*)?,?\s*\)\s*;")
+BARE_NAME = re.compile(
+    r"(?<!expect\()(?<![\w$.])([A-Za-z_$][\w$]*)\b(?!\s*\.)(?:\s*=(?![=>])\s*(page\s*\.)?)?"
+)
+OF_THE_PAGE = re.compile(r"\s*(?:await\s+)?page\s*\.")
+PY_TAKES = frozenset(("self", "page", "context"))
+Route = tuple[int, str]
+
+
+def answered(name: str, code: str, kind: str, positions: set[int]) -> set[int]:
+    """The positions of changes through the page of a test that fulfils each request to the address of that kind itself."""
+    read = _python_tests if PurePosixPath(name).suffix == ".py" else _js_tests
+    return {
+        at
+        for (start, end), routes in read(code)
+        for at in positions
+        if start <= at < end
+        and any(
+            before < at
+            and (address in EVERY_REQUEST or ADDRESSES[kind].fullmatch(address))
+            for before, address in routes
+        )
+        and _through_the_page(code, (start, end), kind, at)
+    }
+
+
+def _through_the_page(code: str, test: Span, kind: str, at: int) -> bool:
+    """Whether the change at an offset is an act on `page`, or on a name that the test sets once, from `page`, and does not hand on."""
+    if ACCOUNT_MUTATIONS[kind].match(code, at):
+        return False
+    if code[at] in "'\"/":
+        return bool(OF_THE_PAGE.match(code, _stmt_left(code, at)))
+    act = VAR_UI_ACTION.match(code, at)
+    set_from = [
+        bool(named[2])
+        for named in BARE_NAME.finditer(code, *test)
+        if act and named[1] == act[1]
+    ]
+    return set_from == [True]
+
+
+def _js_tests(code: str) -> list[tuple[Span, list[Route]]]:
+    flat = _blank_string_literals(code, ".ts")
+    found: list[tuple[Span, list[Route]]] = []
+    for test in JS_TEST.finditer(flat):
+        opened = JS_CALLBACK.match(flat, test.end())
+        close = _closing_delim(flat, opened.end() - 1, "{", "}") if opened else None
+        if opened is None or close is None:
+            continue
+        body = opened.end(), close
+        if OTHER_WAYS.search(flat, *body):
+            continue
+        routes = [
+            _js_route(code, flat, body[0], call.start())
+            for call in JS_ROUTE.finditer(flat, *body)
+        ]
+        read = [route for route in routes if route is not None]
+        if len(read) == len(routes):
+            found.append((body, read))
+    return found
+
+
+def _js_route(code: str, flat: str, body: int, at: int) -> Route | None:
+    """The place and address of the route call at an offset when it is a statement of the test body whose handler only fulfils; else None."""
+    start = max(flat.rfind(mark, body - 1, at) for mark in ";{}") + 1
+    start += len(flat[start:]) - len(flat[start:].lstrip())
+    plain = JS_PLAIN_ROUTE.match(code, start)
+    before = flat[body:start]
+    if (
+        plain is None
+        or before.count("{") != before.count("}")
+        or before.count("(") != before.count(")")
+    ):
+        return None
+    close = _closing_delim(flat, plain.end() - 1, "(", ")")
+    end = JS_ROUTE_END.match(flat, close) if close is not None else None
+    if (
+        end is None
+        or bool(end[1]) != bool(plain[4])
+        or "=>" in flat[plain.end() : close]
+    ):
+        return None
+    return start, plain[2]
+
+
+def _python_tests(code: str) -> list[tuple[Span, list[Route]]]:
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return []
+    offsets = Offsets(code)
+    holders = [tree, *(node for node in tree.body if isinstance(node, ast.ClassDef))]
+    found: list[tuple[Span, list[Route]]] = []
+    for test in (node for holder in holders for node in holder.body):
+        if not isinstance(test, FUNCTIONS) or not test.name.startswith("test"):
+            continue
+        body = offsets.at(test.body[0].lineno, test.body[0].col_offset)
+        span = body, offsets.span(test)[1]
+        if not _takes_only_the_page(test) or OTHER_WAYS.search(
+            _blank_string_literals(code[slice(*span)], ".py")
+        ):
+            continue
+        routes = _python_routes(test, offsets)
+        if routes is not None:
+            found.append((span, routes))
+    return found
+
+
+def _takes_only_the_page(test: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    taken = test.args
+    names = {arg.arg for arg in (*taken.posonlyargs, *taken.args, *taken.kwonlyargs)}
+    return names <= PY_TAKES and taken.vararg is None and taken.kwarg is None
+
+
+def _python_routes(
+    test: ast.FunctionDef | ast.AsyncFunctionDef, offsets: Offsets
+) -> list[Route] | None:
+    """The routes that the test body sets as its own statements; None when the test has a route of another form."""
+    calls = sum(
+        isinstance(node, ast.Attribute) and node.attr == "route"
+        for node in ast.walk(test)
+    )
+    helpers = [node for node in test.body if isinstance(node, FUNCTIONS)]
+    routes: list[Route] = []
+    for statement in test.body:
+        call = _act(statement, isinstance(test, ast.AsyncFunctionDef))
+        match call:
+            case ast.Call(
+                func=ast.Attribute(value=ast.Name(id="page" | "context"), attr="route"),
+                args=[ast.Constant(value=str(address)), handler],
+                keywords=[],
+            ) if _only_fulfils(handler, helpers):
+                routes.append((offsets.span(statement)[0], address))
+    return routes if len(routes) == calls else None
+
+
+def _act(statement: ast.stmt, awaited: bool) -> ast.expr | None:
+    """The call of an expression statement: awaited in an async function, and not awaited in a plain one."""
+    if not isinstance(statement, ast.Expr):
+        return None
+    value = statement.value
+    if awaited:
+        return value.value if isinstance(value, ast.Await) else None
+    return value
+
+
+def _only_fulfils(
+    handler: ast.expr, helpers: list[ast.FunctionDef | ast.AsyncFunctionDef]
+) -> bool:
+    if isinstance(handler, ast.Lambda):
+        return _fulfils(handler.args, handler.body)
+    named = [
+        node
+        for node in helpers
+        if isinstance(handler, ast.Name) and node.name == handler.id
+    ]
+    if len(named) != 1 or named[0].decorator_list or len(named[0].body) != 1:
+        return False
+    act = _act(named[0].body[0], isinstance(named[0], ast.AsyncFunctionDef))
+    return _fulfils(named[0].args, act)
+
+
+def _fulfils(taken: ast.arguments, act: ast.expr | None) -> bool:
+    match act:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name(id=owner), attr="fulfill"), args=[]
+        ):
+            return (
+                [arg.arg for arg in taken.args] == [owner]
+                and all(keyword.arg for keyword in act.keywords)
+                and not any(isinstance(node, ast.Lambda) for node in ast.walk(act))
+            )
+    return False
