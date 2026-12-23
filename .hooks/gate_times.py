@@ -16,7 +16,7 @@ from pathlib import Path
 
 import gate_config
 from gate_config import Gate, Group, JsonValue
-from project_files import KEPT, keep
+from project_files import KEPT, keep, runs_as_ci
 
 if typing.TYPE_CHECKING:
     from argparse import ArgumentParser, Namespace
@@ -28,6 +28,9 @@ STORE_FOLDER = Path("hard-eng", "gate-cache")
 TIMES_FILE = "hard-eng-gate-times.json"
 GATE_FLOOR_SECONDS = 600
 RECENT_PASSES = 5
+WALL_GUARD = 3
+LOOK_SECONDS = 30.0
+WORKING_SHARE = 0.01
 LOCK_WAIT_SECONDS = 5.0
 COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
@@ -274,7 +277,8 @@ def stopped_at_limit(
         cause = cause.__context__
     if not isinstance(cause, subprocess.TimeoutExpired):
         return error, None
-    note = timeout_note(root, group, gate, related_base, cause.cmd)
+    work = "; ".join(getattr(cause, "__notes__", []))
+    note = timeout_note(root, group, gate, related_base, cause.cmd, work)
     return (
         cause,
         note if cause is error else f"{note}; a second error followed it: {error}",
@@ -282,9 +286,14 @@ def stopped_at_limit(
 
 
 def timeout_note(
-    root: Path, group: Group, gate: Gate, related_base: str | None, command: object
+    root: Path,
+    group: Group,
+    gate: Gate,
+    related_base: str | None,
+    command: object,
+    work: str = "",
 ) -> str:
-    """The recent passing times of a gate that stopped at its limit, and the command that timed out, to run alone."""
+    """The recent passing times of a gate that stopped at its limit, the work that it did, and the command that timed out, to run alone."""
     import shlex
 
     run = shlex.join(map(str, command)) if isinstance(command, list) else str(command)
@@ -297,8 +306,63 @@ def timeout_note(
     return (
         f"Hard Eng: {gate['name']} stopped at its limit"
         + (f"; recent passes took {took}" if took else "; no recent pass is recorded")
+        + (f"; {work}" if work else "")
         + f"; run it alone: `{run}` in {group['path']}"
     )
+
+
+def seconds_left(
+    limit: float, spent: float, used: float, machine: tuple[float, int]
+) -> float:
+    """How long a gate may go on until the next look. None on a machine that is not busy. None when its CPU time is what all cores give in its limit: then it is slow on a free machine too. Else until the wall guard, which is the limit times the load per core, at most three times."""
+    load, cores = machine
+    if load <= cores or used >= limit * cores:
+        return 0.0
+    guard = limit * min(WALL_GUARD, load / cores)
+    return min(LOOK_SECONDS, max(0.0, guard - spent))
+
+
+def past_limit(
+    process: "subprocess.Popen[str]", stopped: subprocess.TimeoutExpired
+) -> tuple[str, str]:
+    """The end of a gate that a busy machine held back; else raise `stopped` with a note of the gate's own work. CI and the check of Stop keep the plain limit, as each has an end of its own; so does a system that shows no CPU time."""
+    from gate_memory import session_seconds
+    from plan_limits import machine_load
+
+    limit = spent = stopped.timeout
+    used = session_seconds(process.pid)
+    if used is None:
+        raise stopped
+    machine = load, cores = machine_load()
+    fixed = runs_as_ci() or bool(STOP_LOOK)
+    still = False
+    while not (fixed or still) and (more := seconds_left(limit, spent, used, machine)):
+        if spent == limit:
+            print(
+                f"Hard Eng: this machine is busy (load {load:.0f} on {cores} cores). "
+                f"`{stopped.cmd[0]}` used {used:.0f} CPU seconds in its limit of "
+                f"{limit:g}s, so it may take up to "
+                f"{limit * min(WALL_GUARD, load / cores):.0f}s.",
+                flush=True,
+            )
+        try:
+            return process.communicate(timeout=more)
+        except subprocess.TimeoutExpired:
+            spent += more
+        before, used = used, session_seconds(process.pid) or used
+        still = 0 <= used - before < more * WORKING_SHARE
+    note = f"it used {used:.1f} CPU seconds in {spent:.0f}s"
+    if load > cores:
+        note += f" on a busy machine (load {load:.0f} on {cores} cores)"
+    if still:
+        note += ", and it did almost no work at the end"
+    elif load > cores and used >= limit * cores:
+        note += ", and that is slow on a free machine too"
+    elif spent > limit:
+        note += ", and the wall guard stopped it"
+    stopped.timeout = spent
+    stopped.add_note(note)
+    raise stopped
 
 
 def gate_limit(root: Path, key: str, budget: float) -> float:

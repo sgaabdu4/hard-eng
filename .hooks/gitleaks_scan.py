@@ -510,6 +510,7 @@ def run_gate_command(
                         env=environment,
                         stdout=stdout,
                         stderr=stderr,
+                        gate=True,
                     ).returncode
                 ),
                 stderr,
