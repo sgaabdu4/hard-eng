@@ -1,0 +1,188 @@
+"""A repair row, a moved test and a commit ID on a Regression row: each verdict and replay follows the closed tables of its plan."""
+
+import json
+from pathlib import Path
+
+import pytest
+import regression_red
+from conftest import commit, git
+from plan_order import order_problem
+from plan_order_full import full_order_problem
+from project_files import keeping
+from test_plan_order import FIX, PLAN, REGRESSION, TEST, fix_plan, write
+from test_regression_red import _ordered_red, _python_group, _write_py_report
+
+TAX = "def test_tax():\n    assert True\n"
+TWO = "\n\ndef test_two():\n    assert True\n"
+SECOND = REGRESSION.replace("test_tax", "test_two")
+OLD, NEW = "tests/test_a.py", "tests/test_b.py"
+
+Step = dict[str, str]
+
+
+def steps(root: Path, *made: Step) -> list[str]:
+    """One commit for each step, which writes the named files."""
+    shas = []
+    for number, files in enumerate(made):
+        for name, text in files.items():
+            write(root, name, text)
+        shas.append(commit(root, f"step {number}"))
+    return shas
+
+
+def verdicts(
+    root: Path, base: str, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str, list[tuple[str, str]]]:
+    """The refusal of the full check and of the push check, and each replayed test with its fix commit."""
+    found, replays = [], []
+    for push in ("", "refs/heads/fix/tax"):
+        monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+        with keeping("references"):
+            try:
+                order_problem(root, base)
+                found.append("")
+            except ValueError as error:
+                found.append(str(error))
+            if not push:
+                replays = [
+                    (c.node, c.fix_sha)
+                    for c in regression_red.regression_candidates(root, base)
+                ]
+    monkeypatch.delenv("HARD_ENG_PUSH_REF")
+    return found[0], found[1], replays
+
+
+def refusal(name: str, added: str, fixed: str) -> str:
+    return (
+        f"{PLAN}: regression first — `{TEST}::{name}` was added in commit "
+        f"{added[:12]}, with or after the fix in commit {fixed[:12]}; commit the "
+        "failing test first: rebuild the branch so that this commit comes first, "
+        "then push it again"
+    )
+
+
+def first_round(root: Path) -> tuple[str, list[str]]:
+    """A base, then the plan, the red test and the fix of the first fault."""
+    base = steps(root, {FIX: "TOTAL = 0\n"})[0]
+    return base, steps(root, {PLAN: fix_plan()}, {TEST: TAX}, {FIX: "TOTAL = 1\n"})
+
+
+@pytest.mark.parametrize("row_with_test", [True, False])
+def test_a_repair_row_is_judged_against_the_first_change_after_its_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, row_with_test: bool
+) -> None:
+    base, made = first_round(repository)
+    rows = {PLAN: fix_plan(f"{REGRESSION}\n{SECOND}")}
+    test = {TEST: TAX + TWO}
+    red = [{**rows, **test}] if row_with_test else [test, rows]
+    repair = steps(repository, *red, {FIX: "TOTAL = 2\n"}, {FIX: "TOTAL = 3\n"})[-2]
+    assert verdicts(repository, base, monkeypatch) == (
+        "",
+        "",
+        [("test_tax", made[2]), ("test_two", repair)],
+    )
+
+
+def test_a_repair_row_for_a_new_case_of_an_old_test_is_judged_by_its_case(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = "import pytest\n\n\n@pytest.mark.parametrize('x', [{}])\ndef test_tax(x):\n    assert x\n"
+    old = REGRESSION.replace("test_tax", "test_tax[1]")
+    new = REGRESSION.replace("test_tax", "test_tax[2]")
+    base = steps(repository, {FIX: "TOTAL = 0\n"})[0]
+    made = steps(
+        repository,
+        {PLAN: fix_plan(old)},
+        {TEST: cases.format("1")},
+        {FIX: "TOTAL = 1\n"},
+        {PLAN: fix_plan(f"{old}\n{new}"), TEST: cases.format("1, 2")},
+        {FIX: "TOTAL = 2\n"},
+    )
+    assert verdicts(repository, base, monkeypatch) == (
+        "",
+        "",
+        [("test_tax[1]", made[2]), ("test_tax[2]", made[4])],
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["no later change", "row first", "ticked", "edited", "at the base", "added again"],
+)
+def test_a_late_row_that_is_no_repair_is_refused_as_before(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    both = fix_plan(f"{REGRESSION}\n{SECOND}")
+    late_row = case == "no later change"
+    start = {FIX: "TOTAL = 0\n"}
+    if case == "at the base":
+        start[PLAN] = both
+    base = steps(repository, start)[0]
+    first = fix_plan() if late_row else both
+    text = {
+        "ticked": both.replace(SECOND, SECOND.replace("[ ]", "[x]")),
+        "edited": both.replace(SECOND, SECOND.replace("skips tax", "skips a fee")),
+    }.get(case, both) + "\nLast words.\n"
+    before = [{PLAN: first + "\nFirst words.\n"}, {TEST: TAX}]
+    if case == "added again":
+        before += [{PLAN: fix_plan()}]
+    made = steps(
+        repository, *before, {FIX: "TOTAL = 1\n"}, {PLAN: text, TEST: TAX + TWO}
+    )
+    if not late_row:
+        steps(repository, {FIX: "TOTAL = 2\n"})
+    full, push, _ = verdicts(repository, base, monkeypatch)
+    said = refusal("test_two", made[-1], made[-2])
+    assert (full, push) == (said, said)
+
+
+def test_a_pin_row_added_after_the_refactor_is_still_refused(
+    repository: Path,
+) -> None:
+    pin = SECOND.replace("Regression:", "Pin:")
+    base, made = first_round(repository)
+    late = steps(
+        repository,
+        {PLAN: fix_plan(f"{REGRESSION}\n{pin}"), TEST: TAX + TWO},
+        {FIX: "TOTAL = 2\n"},
+    )
+    with pytest.raises(ValueError, match="pin first") as refused:
+        order_problem(repository, base)
+    assert f"commit {late[0][:12]}, with or after the refactor" in str(refused.value)
+    assert made[2][:12] in str(refused.value)
+
+
+@pytest.mark.parametrize("fixed_first", [True, False])
+def test_the_replay_refuses_a_fix_that_came_before_its_repair_row(
+    repository: Path, fixed_first: bool
+) -> None:
+    calc = "src/calc.py"
+    row = f"- [ ] Regression: the total; `{calc}` → `tests/test_calc.py::"
+    test = "from src.calc import total\n\n\ndef test_one():\n    assert total(1) == 2\n"
+    more = "\n\ndef test_zero():\n    assert total(0) == 1\n"
+    one = "def total(x):\n    return x + 1 if x else 0\n"
+    both = "def total(x):\n    return x + 1\n"
+    gates = json.dumps({"packages": [_python_group()], "shared": []})
+    base = steps(
+        repository,
+        {calc: "def total(x):\n    return x\n", "hard-eng.gates.json": gates},
+    )[0]
+    red = {
+        PLAN: fix_plan(f"{row}test_one`\n{row}test_zero`"),
+        "tests/test_calc.py": test + more,
+    }
+    made = steps(
+        repository,
+        {PLAN: fix_plan(f"{row}test_one`")},
+        {"tests/test_calc.py": test},
+        {calc: both if fixed_first else one},
+        red,
+        {calc: both + "\n# touched\n"},
+    )
+    _write_py_report(repository, "tests/test_calc.py", ["test_one", "test_zero"])
+    passes = (
+        f"`tests/test_calc.py::test_zero` passes on the code before the fix at "
+        f"`{made[3][:12]}`; it does not reproduce the bug."
+    )
+    found = _ordered_red(repository, base, [_python_group()])
+    assert found == ([passes] if fixed_first else [])
