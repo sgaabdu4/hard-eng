@@ -1,7 +1,7 @@
-"""Backend query names and silent reply drops in the sources that `source_scan.reply_candidates` picked: a local check passes the changed ones, and the full check in CI every owned one."""
+"""Backend query names and silent reply drops in the sources that `source_scan.reply_candidates` picked: a local check passes the changed ones, and the full check in CI every owned one. The quick check also applies here the full check's one-file text rules to changed files."""
 
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 QUERY_MARK = re.compile(r"Query\.|\.\s*from\(\s*['\"]")
 FAILURE_MARK = re.compile(
@@ -31,13 +31,20 @@ def scan_kinds(
         from silent_drops import SILENT_DROP_HEADER, silent_drop_hits
 
         found.append((SILENT_DROP_HEADER, silent_drop_hits(failing, list(failing))))
-    if every is not None or not any(hits for _, hits in found):
+    return found if every is not None else without_generated(root, list(own), found)
+
+
+def without_generated(
+    root: Path, names: list[str], found: list[tuple[str, list[str]]]
+) -> list[tuple[str, list[str]]]:
+    """The hits without those of generated files; Git is asked only about the files that have a hit."""
+    if not any(hits for _, hits in found):
         return found
     from generated_marks import generated_sources
 
     hit = [
         name
-        for name in own
+        for name in names
         if any(line.startswith(f"{name}:") for _, hits in found for line in hits)
     ]
     skipped = generated_sources(root, hit)
@@ -47,12 +54,69 @@ def scan_kinds(
     ]
 
 
-def scan_refusal(root: Path, own: dict[str, str]) -> None:
-    """The quick check refuses a changed source that names an unknown backend field or drops a failed reply."""
+def refuse(kinds: list[tuple[str, list[str]]]) -> None:
     blocks = [
         "\n".join([header, *(f"  {hit}" for hit in hits)])
-        for header, hits in scan_kinds(root, own)
+        for header, hits in kinds
         if hits
     ]
     if blocks:
         raise ValueError("\n".join(blocks))
+
+
+def scan_refusal(root: Path, own: dict[str, str]) -> None:
+    """The quick check refuses a changed source that names an unknown backend field or drops a failed reply."""
+    refuse(scan_kinds(root, own))
+
+
+def text_rule_refusal(
+    root: Path,
+    added: dict[str, list[tuple[int, str]]],
+    removed: dict[str, list[tuple[int, str]]],
+    base: str,
+) -> None:
+    """The quick check applies the full check's rules that one file's text decides to each file with a changed line; a changed Python test brings the conftest.py files whose fake clocks cover it."""
+    changed = added.keys() | removed.keys()
+    if not changed:
+        return
+    from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
+    from project_files import UNOWNED, project_names
+    from real_clock import real_clock_kinds
+    from whole_project import (
+        CONSTRAINT_HEADER,
+        MARKER_HEADER,
+        ai_retry_kinds,
+        constraint_comments,
+        excuse_markers,
+        pipeline_kinds,
+        source_names,
+        text_files,
+    )
+
+    conftests = {
+        (folder / "conftest.py").as_posix()
+        for name in changed
+        if name.endswith(".py")
+        for folder in PurePosixPath(name).parents
+    }
+    listed = sorted(changed | conftests)
+    texts = text_files(root, project_names(root, listed, legacy_hooks=False))
+    held = [name for name in sorted(changed) if name in texts]
+    sources = [name for name in source_names(root, texts, set()) if name in changed]
+    journeys = [name for name in held if not name.startswith(UNOWNED)]
+    kinds = [
+        (MARKER_HEADER, excuse_markers(root, texts, sources)),
+        (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
+        *pipeline_kinds({name: texts[name] for name in held}, set()),
+        *ai_retry_kinds(texts, sources),
+        (E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)),
+        *real_clock_kinds(texts, sources),
+    ]
+    kinds = [(h, hits) for h, hits in without_generated(root, held, kinds) if hits]
+    if kinds and (root / "hard-eng.debt.json").is_file():
+        from debt_rules import recorded_rules
+
+        kinds = recorded_rules(
+            root, kinds, added, base, set(changed), check_fixed=False
+        )
+    refuse(kinds)

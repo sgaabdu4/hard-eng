@@ -947,8 +947,10 @@ def validate_suppressions(
     if refusals and not full:
         raise RuleFindings(refusals, changed)
     if not full:
+        from changed_scans import text_rule_refusal
         from env_config import env_config_quick_check
 
+        text_rule_refusal(root, added, removed, point)
         env_config_quick_check(root, added, changed, base=point)
     late_checks(
         changed,
