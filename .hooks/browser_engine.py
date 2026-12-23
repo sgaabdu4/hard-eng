@@ -276,8 +276,48 @@ def _download(url: str, archive: Path, timeout: float) -> None:
     raise ValueError(f"browser: {url} did not download: {reason}{count}")
 
 
+def check_libraries(shell: Path) -> None:
+    """Refuse a shell whose shared libraries this Linux lacks, in one line with the install step; a pass is noted beside the shell, so ldd does not run again for it."""
+    import shlex
+
+    note = shell.parent / ".libraries-found"
+    if sys.platform != "linux" or note.is_file():
+        return
+    try:
+        done = subprocess.run(
+            ["ldd", str(shell)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    lines = done.stdout.splitlines()
+    missing = dict.fromkeys(
+        line.split()[0] for line in lines if line.endswith("=> not found")
+    )
+    if not missing:
+        if not done.returncode:
+            with suppress(OSError):
+                note.touch()
+        return
+    deps = shell.parent / "deb.deps"
+    if deps.is_file() and shutil.which("apt-get"):
+        step = (
+            "Ask the user to run once: sudo apt-get update && sudo apt-get satisfy "
+            f'"$(paste -sd, {shlex.quote(str(deps))})"'
+        )
+    else:
+        step = "Ask the user to install the packages that hold them."
+    raise ValueError(
+        f"browser: {SHELL} cannot start, because this machine lacks {', '.join(missing)}. {step}"
+    )
+
+
 def install_shell(timeout: float) -> bool:
-    """Download the pinned shell in a child process with a total time limit when it is missing, check its sha256, unpack it beside its folder and move it in whole; True when it was installed now."""
+    """Download the pinned shell in a child process with a total time limit when it is missing, check its sha256, unpack it beside its folder and move it in whole, then check its libraries; True when it was installed now."""
     import tempfile
     import zipfile
 
@@ -285,6 +325,7 @@ def install_shell(timeout: float) -> bool:
 
     path = shell_path()
     if path.is_file():
+        check_libraries(path)
         return False
     folder = path.parent.parent
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -305,6 +346,7 @@ def install_shell(timeout: float) -> bool:
                 if mode := item.external_attr >> 16 & 0o777:
                     (unpacked / item.filename).chmod(mode)
         unpacked.rename(folder)
+    check_libraries(path)
     return True
 
 
