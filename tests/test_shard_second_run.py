@@ -100,6 +100,47 @@ def test_each_changed_file_runs_two_times_and_no_job_has_only_a_second_run(
             assert all(first)
 
 
+@pytest.mark.parametrize(
+    ("sizes", "count", "changed"),
+    [
+        ({"slow": 100, "b": 10, "c": 10, "d": 10, "e": 10}, 3, {"slow"}),
+        ({"a": 100, "b": 90, "c": 3}, 3, {"a", "b"}),
+        ({"a": 100, "b": 99, "c": 2, "d": 1, "e": 1}, 4, {"a", "b", "c"}),
+    ],
+)
+def test_no_job_runs_a_file_two_times_while_another_job_can_give_a_file(
+    sizes: dict[str, int], count: int, changed: set[str]
+) -> None:
+    first, second = shards.split_runs(sizes, count, frozenset(changed))
+    assert all(first) or len(sizes) < count
+    assert not any(
+        set(own) & set(again) for own, again in zip(first, second, strict=True)
+    )
+    assert sorted(name for part in second for name in part) == sorted(changed)
+
+
+def test_a_failed_second_run_names_this_job_for_a_file_that_first_ran_here(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import run_recap
+    from zone_rerun import failed_rerun
+
+    group = pytest_group(".", [shard_gate(3)])
+    gate = shards.shard_groups([group], "1")[0]["checks"][0]
+    jobs_of = {"./tests/test_a.py": None, "./tests/test_b.py": 3}
+
+    def other(*words: object) -> int | None:
+        return jobs_of[str(words[3])]
+
+    monkeypatch.setattr(run_recap, "other_shard", other)
+    names = ["tests/test_a.py", "tests/test_b.py"]
+    text = failed_rerun(tmp_path, group, gate, names, 1.0)
+    assert (
+        "tests/test_a.py first ran in this job; tests/test_b.py first ran in job 3"
+        in text
+    )
+
+
 def test_a_failed_second_run_names_the_job_of_the_first_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
