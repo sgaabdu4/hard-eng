@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
@@ -264,19 +264,43 @@ DART_PLUGIN_DAYS = 7
 CACHE_PRUNE_STAMP = "cache-pruned"
 
 
-def _prune_uv_dir(cache_dir: Path, explicit: bool) -> None:
+def _prune_uv_dir(cache_dir: Path, explicit: bool) -> bool:
+    """Whether the prune ran; a cache in use is left for the next tidy."""
     if not cache_dir.is_dir() or shutil.which("uv") is None:
-        return
+        return False
     with (cache_dir / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             note(f"skipped uv cache prune ({cache_dir}): cache in use")
-            return
+            return False
     arguments = ("--cache-dir", str(cache_dir)) if explicit else ()
     done = tidy_run(cache_dir, 120, "uv", "cache", "prune", *arguments)
     if done.returncode == 0:
         note(f"pruned uv cache {cache_dir}")
+    return done.returncode == 0
+
+
+def _prune_user_uv(user_home: Path, shared_cache: Path) -> bool:
+    """Prune uv's own cache of this account, unless it is the shared one."""
+    if shutil.which("uv") is None:
+        return False
+    found = tidy_run(user_home, 30, "uv", "cache", "dir")
+    if found.returncode != 0:
+        return False
+    default = Path(found.stdout.strip())
+    return same_place(default, shared_cache) or _prune_uv_dir(default, False)
+
+
+def once_a_day(stamp: Path, prune: Callable[[], bool]) -> None:
+    """Run the prune unless it ran within a day; only a prune that ran writes the stamp."""
+    with suppress(OSError):
+        if stamp.is_file() and not idle(stamp.stat().st_mtime):
+            return
+    with suppress(*ITEM_ERRORS):
+        if prune():
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(f"{time.time()}\n")
 
 
 def entry_stale(entry: Path, cutoff: float) -> bool:
@@ -327,33 +351,28 @@ def prune_shared_caches(
     keep_checkouts: Iterable[Path] | None = None,
     sweep_namespaces: bool = True,
 ) -> None:
-    """At most once a day, prune unlocked uv caches, stale Dart analyzer plugin caches and stale browser namespaces."""
+    """Each at most once a day: prune unlocked uv caches, then stale Dart analyzer plugin caches and stale browser namespaces."""
     from tool_setup import shared_tool_folder
 
     root = shared_tool_folder() if shared is None else shared
     user_home = Path.home() if home is None else home
-    stamp = root / CACHE_PRUNE_STAMP
-    with suppress(OSError):
-        if stamp.is_file() and not idle(stamp.stat().st_mtime):
-            return
-    with suppress(OSError):
-        root.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(f"{time.time()}\n")
-    with suppress(*ITEM_ERRORS):
-        _prune_uv_dir(root / "uv-cache", True)
-    with suppress(*ITEM_ERRORS):
-        if shutil.which("uv") is not None:
-            found = tidy_run(user_home, 30, "uv", "cache", "dir")
-            default = Path(found.stdout.strip()) if found.returncode == 0 else None
-            if default is not None and not same_place(default, root / "uv-cache"):
-                _prune_uv_dir(default, False)
-    with suppress(*ITEM_ERRORS):
-        _prune_dart_plugins(
-            user_home, open_paths() if opened is None else opened, time.time()
-        )
-    if sweep_namespaces and keep_checkouts is not None:
+    uv_cache = root / "uv-cache"
+
+    def sweep() -> bool:
         with suppress(*ITEM_ERRORS):
-            _prune_browser_namespaces(keep_checkouts)
+            _prune_dart_plugins(
+                user_home, open_paths() if opened is None else opened, time.time()
+            )
+        if sweep_namespaces and keep_checkouts is not None:
+            with suppress(*ITEM_ERRORS):
+                _prune_browser_namespaces(keep_checkouts)
+        return True
+
+    once_a_day(root / "uv-cache-pruned", lambda: _prune_uv_dir(uv_cache, True))
+    once_a_day(
+        root / "user-uv-cache-pruned", lambda: _prune_user_uv(user_home, uv_cache)
+    )
+    once_a_day(root / CACHE_PRUNE_STAMP, sweep)
 
 
 def quiet_folders(target: Path) -> bool:
