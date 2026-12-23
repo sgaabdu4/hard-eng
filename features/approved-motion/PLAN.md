@@ -1,8 +1,6 @@
 # Approved movement in DESIGN.md is judged against its own limit
 
 Status: Complete
-Hotfix: "use the hotfix way: branch `hotfix/approved-motion` from `main`, pull request to `main`" — the task of this session, 23 Dec 2026
-Follow-up: None — the change adds one declaration; the search under `Same cause:` found no other fixed movement limit that needs one
 
 ## Outcome + scope
 
@@ -30,6 +28,10 @@ Authority: Autonomous — "Do not wait for anybody's answer in the middle; decid
 - Decision: the declaration does not count while the browser asks for reduced motion. After the measure, the tool turns that setting on in the real browser and reports each declared animation that still runs over 500 ms or without end. The tool then restores the setting and ends the restarted movement before the picture. A read of the CSS text cannot tell which rule wins, so it is not used.
 - Decision: a declared animation gets no allowance when its `@keyframes` cannot be read, or when they change a property that can move layout, such as `font-size` or `inset`; it is then judged as before.
 - Decision: in `animations`, a name that starts like a layout property, such as `left-in`, is a valid name; only `all`, a wildcard and an unclear name are errors there.
+- Decision: the plan had a `Hotfix:` line, as the request asks for the hotfix way. The review fixes need a seventh file and more than 200 lines, so this is now a normal plan. The branch and the target stay as the request says.
+- Decision: an `endless` name with a finite count is judged by one cycle, because more is already approved.
+- Decision: front matter that is not valid YAML is an error only when it holds `approved-motion`; other files are read as before.
+- Decision: a layout shift during the few frames of the reduced-motion test is not counted, because the tool causes it.
 - Decision: a declared transition is not tested under reduced motion in a normal measure, because the request names animations only.
 
 ## Acceptance + steps
@@ -40,13 +42,14 @@ Authority: Autonomous — "Do not wait for anybody's answer in the middle; decid
 - [x] Logic: `transition: all`, a layout property and `ease-in` on an overlay stay findings when declared → `tests/test_ui_motion_browser.py::test_movement_is_judged_against_its_declaration`
 - [x] Logic: `all`, a layout property, a wildcard, a value with no unit and an unreadable value or group are errors → `tests/test_ui_motion_browser.py::test_an_unclear_declaration_is_an_error`
 - [x] Logic: a declared animation that still runs under reduced motion is a finding, and `motion-guard` works as before → `tests/test_ui_motion_browser.py::test_a_declared_animation_that_runs_under_reduced_motion_is_found`
-- [x] The files of the change are `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
+- [x] Logic: the reduced-motion test of one measure leaves no layout shift for the next measure of the same page → `tests/test_ui_motion_browser.py::test_the_reduced_motion_check_leaves_no_layout_shift`
+- [x] The files of the change are `.hooks/ui_measure.py`, `.hooks/ui_motion.py`, `.hooks/ui_scale.py`, `.hooks/browser.py`, `tests/test_ui_motion_browser.py`, `.agents/skills/he-plan/references/craft.md` and `.agents/skills/e2e/references/browser.md`; the two references state the group, who approves it and that it never silences a finding → N/A — the diff shows it
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: On `035ac8c`, `uv run pytest tests/test_ui_motion_browser.py tests/test_ui_design_scale.py`: 31 passed. The required checks of that commit passed in CI.
-Execution: One builder. Order: this plan, the failing tests, the change, the record of the results. One reader compares the changed rule text. The code review runs through `challenge`.
+Execution: One builder. Order: this plan, the failing tests, the change, the record of the results. One reader compares the changed rule text. The code review was planned through `challenge`; the Review line says what ran.
 
 ## Risks + recovery
 
@@ -63,13 +66,13 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: On `b4e46fe`, `tests/test_ui_motion_browser.py`: 34 passed. On `2e18e54`, which holds only the plan and the tests, 14 of the new cases failed and the case with no group passed. By hand on a made-up page: the picture has the same bytes with and without the group, the page gets its color scheme and motion setting back, a project with no group makes no extra browser call, and a value with no unit stops `measure` and `capture` with exit 1 and no image.
+Evidence: `tests/test_ui_motion_browser.py`: 38 passed with the review fixes; 5 cases failed before them. On `2e18e54`, which holds only the plan and the tests, 14 of the new cases failed and the case with no group passed. By hand on a made-up page: the picture has the same bytes with and without the group, the page gets its color scheme and motion setting back, a project with no group makes no extra browser call, and a value with no unit stops `measure` and `capture` with exit 1 and no image.
 CI: on `1aae783`, all 21 gates of the check job passed, `security` included. That job refused the old long lines of `browser.md`; `7f29c1a` breaks them and changes no word.
-Hook work: not finished when this plan was completed; the run of `hook_work.py --base origin/main` goes on, and its result goes into the pull request text.
-Review: independent review not finished when this plan was completed; the maintainer asked for the push first. Its result goes into the pull request text, and a real finding gets its own fix.
+Hook work: `hook_work.py --base origin/main` on `b4e46fe` ended with exit 0. In all five cases the hooks do no more work than on `main`. The review fixes came later and were not measured.
+Review: a fresh reviewer, who did not see the work, found three real faults and three small ones on `93b4b48`: a wildcard without quotes gave no error; the reduced-motion test left a layout shift for the next measure; an animation in its delay was missed under reduced motion; an endless name with a finite count, a paused animation and three more layout properties were judged wrongly. All six are fixed with tests. `challenge` could not run here, because `source-freshness` reads other GitHub repositories and this session may not.
 Reader: one reader compared the changed rule text and named four unclear points; each is reworded.
 Not checked: the Claude and the Codex judge case for the rule text, because Codex is not installed where this was built and each judge needs the other client.
-E2E: Passed — a made-up page in a real browser through `browser measure`, in `tests/test_ui_motion_browser.py`: 34 passed.
+E2E: Passed — a made-up page in a real browser through `browser measure`, in `tests/test_ui_motion_browser.py`: 38 passed.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
 Retro: The security scan found three patterns that were compiled at each call → the existing rule found them; they are compiled once now. `check` refused old long lines in a file that this change edits → HE-LEAN-RULE-FILES; the lines are broken. The import order failed the lint gate at the Stop check → the existing gate found it. No escaped bug.

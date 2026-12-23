@@ -63,10 +63,15 @@ def design_scale(root: Path) -> dict[str, list[float]]:
 
     from ui_motion import approved_motion
 
+    front = None
     try:
         front = FRONT_MATTER.match((root / DESIGN_NAME).read_text())
         data = yaml.safe_load(front[1]) if front else None
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError) as error:
+        if front and "approved-motion" in front[1]:
+            raise ValueError(
+                f"DESIGN.md approved-motion is not readable, because the front matter is not valid YAML: {error}"
+            ) from error
         data = None
     values = data if isinstance(data, dict) else {}
     spacing = values.get("spacing")

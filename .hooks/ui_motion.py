@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 LAYOUT = "^(width|height|top|left|right|bottom|margin|padding|min-|max-)"
-ALSO = "inset|inline-size|block-size|flex|gap|row-gap|column|grid|font|line-height|letter-|word-|text-indent|aspect-ratio|zoom|--"
+ALSO = "inset|inline-size|block-size|flex|gap|row-gap|column|grid|font|line-height|letter-|word-|text-indent|aspect-ratio|zoom|vertical-align|tab-size|order|--"
 FLOW = re.compile(f"{LAYOUT}|^({ALSO})|^border(?!.*(color|radius|image))")
 NAME = re.compile(r"(?!all$)-?[a-z_][\w-]*")
 TIME = re.compile(r"(\d*\.?\d+)(ms|s)( endless)?")
@@ -72,11 +72,15 @@ const approval = (kind, name) => (calm ? undefined : declared.get(`${kind} ${nam
 const judgeTime = (el, ms, yes) => { if (ms > (yes ? yes[0] + 0.001 : MO.max_ms)) report({ rule: "motion-limits", at: gist(el), why: "duration", ms, ...(yes && { limit_ms: yes[0] }) }); };
 const inBusy = (el) => !!el.closest("[role=status],[role=progressbar],[aria-busy=true]");
 const nth = (list, i) => { const parts = list.split(","); return parts[i % parts.length].trim(); };
-const runsOf = (s) => (s.animationName === "none" ? [] : s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: seconds(nth(s.animationDuration, i)), count: nth(s.animationIterationCount, i) })).filter((run) => run.name !== "none" && run.ms > 0));
-const stillRuns = (el) => runsOf(getComputedStyle(el)).filter(({ name, ms, count }) => declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms)).map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }));
+const runsOf = (s) => (s.animationName === "none" ? [] : s.animationName.split(",").map((name, i) => ({ name: name.trim(), ms: seconds(nth(s.animationDuration, i)), count: nth(s.animationIterationCount, i), paused: nth(s.animationPlayState, i) === "paused" })).filter((run) => run.name !== "none" && run.ms > 0));
+const stillRuns = (el) => runsOf(getComputedStyle(el)).filter(({ name, ms, count, paused }) => !paused && declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms)).map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }));
+const probeStart = performance.now();
 const reduced = { scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-  runs: () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => shown(el) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns)))))),
-  end: () => busyNow().forEach((a) => a.finish()) };
+  runs: () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => (shown(el) || (info.has(el) && el.checkVisibility({ visibilityProperty: true }))) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns)))))),
+  end: () => new Promise((done) => {
+    busyNow().forEach((a) => a.finish());
+    requestAnimationFrame(() => setTimeout(() => { (window.__heProbes ||= []).push([probeStart, performance.now()]); done(); }));
+  }) };
 window.__heReduced = null;
 let moves = false;
 for (const el of els) {
@@ -90,7 +94,7 @@ for (const el of els) {
     const yes = props.length && !props.some((p) => FLOW.test(p)) ? approval("animations", name) : undefined;
     if (yes) window.__heReduced = reduced;
     if (count === "infinite" && !(yes && yes[1])) report({ rule: "motion-limits", at: gist(el), why: "endless", ...(yes && { limit_ms: yes[0] }) });
-    else judgeTime(el, yes && count !== "infinite" ? ms * Math.max(1, count) : ms, yes);
+    else judgeTime(el, yes && !yes[1] ? ms * Math.max(1, count) : ms, yes);
   }
   if (s.transitionDuration === "0s") continue;
   const props = s.transitionProperty.split(",").map((p) => p.trim());
