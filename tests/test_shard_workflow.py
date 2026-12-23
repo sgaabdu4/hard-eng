@@ -413,6 +413,7 @@ def test_a_workflow_from_before_the_fallow_report_step_gains_it(
     path = tmp_path / "project" / OLD_PATH
     path.parent.mkdir(parents=True)
     path.write_text(old)
+    template = template.replace("minutes: 10\n", "minutes: 20\n")
     assert generated(tmp_path, SOURCE, config) == template
     config = suite_config(2)
     path.write_text(shards.split_job(old, "1, 2") or "")
