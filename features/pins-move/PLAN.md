@@ -94,24 +94,24 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ## Acceptance + steps
 
-- [ ] Logic: the bump job moves each due pin of an official copy to the target of the freshness check, rebuilds the copy and writes the patch (#1203, status comment) → `tests/test_pins_pr.py::test_a_due_copy_moves_and_the_patch_holds_the_move`
-- [ ] Logic: the bump job runs only the `source-freshness` gate, writes no patch when nothing is due, and fails with no patch when the only due pin needs a person (batch note, "when files changed") → `tests/test_pins_pr.py::test_nothing_due_and_a_manual_pin_give_no_patch`
-- [ ] Logic: the publish step gives each row of the closed table its result (decisions: the publish table; an open pull request stays as it is) → `tests/test_pins_pr.py::test_the_publish_step_gives_the_result_of_the_table`
-- [ ] Logic: a refused pull request prints what a person can do (task, "say plainly what is missing") → `tests/test_pins_pr.py::test_a_refused_pull_request_prints_what_a_person_can_do`
-- [ ] Logic: the bump job moves a due skill submodule, and the publish step commits its new pin (batch note, "source_pins.py") → `tests/test_pins_pr.py::test_a_due_skill_submodule_moves_and_its_pin_is_published`
-- [ ] Logic: the due pins move when another pin needs a person, and the output and the pull request text name that pin (decision: the table of the first job) → `tests/test_pins_pr.py::test_a_pin_for_a_person_does_not_hold_back_the_others`
-- [ ] Logic: the second job refuses each change that is not in the closed table of paths and modes (decision: the table of paths and modes) → `tests/test_pins_pr.py::test_a_change_outside_the_table_is_refused`
-- [ ] Logic: the own open pull request is found after any number of pull requests from forks (decision: the publish table) → `tests/test_pins_pr.py::test_forks_cannot_hide_or_fake_the_own_pull_request`
-- [ ] Logic: the second job refuses text with three backticks before it pushes (decision: the text for the pull request) → `tests/test_pins_pr.py::test_text_that_ends_its_code_block_is_refused`
-- [ ] Logic: the pull request text says that a person must select "Approve workflows to run", and it passes the text rules of this repository (decision: the pull request text) → `tests/test_pins_pr.py::test_the_pull_request_text_passes_the_text_rules`
-- [ ] Logic: the workflow has two jobs with their own permissions, no secret and no merge (task, limits) → `tests/test_pins_pr.py::test_the_two_jobs_have_only_the_permissions_they_need`
-- [ ] Logic: the two jobs run only in this repository, and setup installs no such job (task, last line) → `tests/test_pins_pr.py::test_the_two_jobs_have_only_the_permissions_they_need` + `tests/test_tool_pins.py::test_the_pin_check_runs_daily_in_this_repository_only`
-- [ ] Logic: an action pin of a project gets the result of the closed table (#1708, suggestion 3) → `tests/test_action_notice.py::test_a_project_pin_gets_the_result_of_the_table`
-- [ ] Logic: the notice never changes the result of the check, and it has tested words (task, "a notice, never a failure") → `tests/test_action_notice.py::test_the_notice_prints_its_words_and_the_check_passes`
-- [ ] Logic: a notice that stops prints one line and the check passes (repair task, "Nothing that the notice does may change the result") → `tests/test_action_notice.py::test_a_notice_that_stops_prints_one_line_and_the_check_passes`
-- [ ] Logic: outside GitHub Actions the check reads no workflow file and calls nothing; Hard Eng itself gets no notice (task, "no network call on a hook path") → `tests/test_action_notice.py::test_only_a_ci_run_of_an_installed_project_reads_action_pins`
-- [ ] Logic: the three pins moved and the daily check reads each action pin of Hard Eng's own files; done before this change in `960d8173b` (#1708, suggestions 1 and 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
-- [ ] Logic: the old results of the tool pins and the freshness check stay (shared rules, "No check becomes weaker.") → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table` + `tests/test_source_pins.py::test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_pass`
+- [x] Logic: the bump job moves each due pin of an official copy to the target of the freshness check, rebuilds the copy and writes the patch (#1203, status comment) → `tests/test_pins_pr.py::test_a_due_copy_moves_and_the_patch_holds_the_move`
+- [x] Logic: the bump job runs only the `source-freshness` gate, writes no patch when nothing is due, and fails with no patch when the only due pin needs a person (batch note, "when files changed") → `tests/test_pins_pr.py::test_nothing_due_and_a_manual_pin_give_no_patch`
+- [x] Logic: the publish step gives each row of the closed table its result (decisions: the publish table; an open pull request stays as it is) → `tests/test_pins_pr.py::test_the_publish_step_gives_the_result_of_the_table`
+- [x] Logic: a refused pull request prints what a person can do (task, "say plainly what is missing") → `tests/test_pins_pr.py::test_a_refused_pull_request_prints_what_a_person_can_do`
+- [x] Logic: the bump job moves a due skill submodule, and the publish step commits its new pin (batch note, "source_pins.py") → `tests/test_pins_pr.py::test_a_due_skill_submodule_moves_and_its_pin_is_published`
+- [x] Logic: the due pins move when another pin needs a person, and the output and the pull request text name that pin (decision: the table of the first job) → `tests/test_pins_pr.py::test_a_pin_for_a_person_does_not_hold_back_the_others`
+- [x] Logic: the second job refuses each change that is not in the closed table of paths and modes (decision: the table of paths and modes) → `tests/test_pins_pr.py::test_a_change_outside_the_table_is_refused`
+- [x] Logic: the own open pull request is found after any number of pull requests from forks (decision: the publish table) → `tests/test_pins_pr.py::test_forks_cannot_hide_or_fake_the_own_pull_request`
+- [x] Logic: the second job refuses text with three backticks before it pushes (decision: the text for the pull request) → `tests/test_pins_pr.py::test_text_that_ends_its_code_block_is_refused`
+- [x] Logic: the pull request text says that a person must select "Approve workflows to run", and it passes the text rules of this repository (decision: the pull request text) → `tests/test_pins_pr.py::test_the_pull_request_text_passes_the_text_rules`
+- [x] Logic: the workflow has two jobs with their own permissions, no secret and no merge (task, limits) → `tests/test_pins_pr.py::test_the_two_jobs_have_only_the_permissions_they_need`
+- [x] Logic: the two jobs run only in this repository, and setup installs no such job (task, last line) → `tests/test_pins_pr.py::test_the_two_jobs_have_only_the_permissions_they_need` + `tests/test_tool_pins.py::test_the_pin_check_runs_daily_in_this_repository_only`
+- [x] Logic: an action pin of a project gets the result of the closed table (#1708, suggestion 3) → `tests/test_action_notice.py::test_a_project_pin_gets_the_result_of_the_table`
+- [x] Logic: the notice never changes the result of the check, and it has tested words (task, "a notice, never a failure") → `tests/test_action_notice.py::test_the_notice_prints_its_words_and_the_check_passes`
+- [x] Logic: a notice that stops prints one line and the check passes (repair task, "Nothing that the notice does may change the result") → `tests/test_action_notice.py::test_a_notice_that_stops_prints_one_line_and_the_check_passes`
+- [x] Logic: outside GitHub Actions the check reads no workflow file and calls nothing; Hard Eng itself gets no notice (task, "no network call on a hook path") → `tests/test_action_notice.py::test_only_a_ci_run_of_an_installed_project_reads_action_pins`
+- [x] Logic: the three pins moved and the daily check reads each action pin of Hard Eng's own files; done before this change in `960d8173b` (#1708, suggestions 1 and 2) → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table`
+- [x] Logic: the old results of the tool pins and the freshness check stay (shared rules, "No check becomes weaker.") → `tests/test_tool_pins.py::test_an_action_pin_gets_the_result_of_the_table` + `tests/test_source_pins.py::test_pins_behind_the_cutoff_fail_with_one_step_each_and_pins_at_or_past_it_pass`
 
 ## Baseline + execution
 
@@ -136,8 +136,8 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Before the fixes, 11 of 11 cases of `tests/test_pins_pr.py` and 7 of 13 of `tests/test_action_notice.py` failed. After them, the thirteen test files that call the owners gave 301 passed, and the freshness files passed again with the variables of a GitHub run.
-Trial: the command of the first job started Bun, mise, uv and the bump on this machine, and stopped because GitHub refused the compare call without a token. The rebuild of all three copies from another real upstream commit took 5 seconds.
+Evidence: Before the fixes, 11 of 11 cases of `tests/test_pins_pr.py` and 7 of 13 of `tests/test_action_notice.py` failed. After them, the thirteen test files that call the owners gave 301 passed, and the freshness files passed again with the variables of a GitHub run. After the second read, each repair had a test that failed first: 7 cases for the list of pull requests, 11 for the paths, modes and text, 3 for the notice and 1 for the pin that needs a person. The skill submodule test passed at once, because that move worked. The thirteen test files then gave 361 passed.
+Trial: before the second read, the command of the first job started Bun, mise, uv and the bump on this machine, and stopped because GitHub refused the compare call without a token. The rebuild of all three copies from another real upstream commit took 5 seconds.
 Count: on this repository and its two skill submodules, the reader finds 8 pins at 5 actions, and each is at the newest release tag, so the notice would name none. The count on installed private projects is owed.
 Workflow checks: `actionlint` and `zizmor` (offline, auditor persona) find nothing.
 E2E: N/A — no user journey; the tests run the two steps on real local Git repositories.
