@@ -836,7 +836,7 @@ def _landed(
     found = {
         name
         for name, text in texts.items()
-        if carried(branch.root, branch.point, merged, name, text)
+        if carried(branch.root, merged, name, text)
         and not any(c.sha in unlanded and name in c.files for c in branch.commits)
     }
     return found, unlanded
