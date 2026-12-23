@@ -896,7 +896,7 @@ def test_an_identical_image_cannot_carry_findings_between_routes(
             "base",
             routes=["/first", "/second"],
             allow_dirty_after=False,
-            min_mtime_ns=0,
+            edits=None,
         )
         assert problem and "same screen" in problem
 

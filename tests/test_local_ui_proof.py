@@ -289,7 +289,6 @@ def _assert_reverted_and_untracked_dirty_ui(tmp_path: Path) -> None:
     write_look(reverted_root, rev_head, rev_after)
     assert local_ui_proof.local_ui_proof_problem(reverted_root, "origin/main") is None
     git(reverted_root, "checkout", "--", "src/Other.tsx")
-    touch_after_capture(reverted_root, "src/Other.tsx")
     problem = local_ui_proof.local_ui_proof_problem(reverted_root, "origin/main")
     assert problem is not None and "predates the latest UI edit" in problem
 
@@ -333,7 +332,7 @@ def test_local_complete_check_supports_dirty_build_and_rejects_stale_and_deleted
     write_look(root, head, after)
     assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
 
-    touch_after_capture(root)
+    (root / "src/App.tsx").write_text("export const App = () => <p>Later</p>;\n")
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
     assert problem is not None and "predates the latest UI edit" in problem
 

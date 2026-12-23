@@ -31,7 +31,7 @@ def group_text(problem: str, number: int) -> str:
 
 def judged(root: Path, routes: list[str]) -> tuple[dict[str, set[str]], str | None]:
     return _local_browser_proof(
-        root, root, HEAD, routes, False, 0, "s", lambda record: "fix the screen"
+        root, root, HEAD, routes, None, "s", lambda record: "fix the screen"
     )
 
 
@@ -208,8 +208,7 @@ def test_distinct_steps_stay_distinct(tmp_path: Path) -> None:
         tmp_path,
         HEAD,
         ["/a"],
-        False,
-        0,
+        None,
         "s",
         lambda record: f"step {record['width']}",
     )
