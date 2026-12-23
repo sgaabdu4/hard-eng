@@ -310,7 +310,7 @@ impl Verifying<'_> {
             })
             .collect();
         let changed = regression_run::changed(self.root, self.base, head)?;
-        for ((name, _, test, fixes), line) in regressions.iter().zip(regression::lines(&facts)) {
+        for ((name, id, test, fixes), line) in regressions.iter().zip(regression::lines(&facts)) {
             match line.choice {
                 Choice::Replay {
                     commit,
@@ -318,15 +318,11 @@ impl Verifying<'_> {
                     replay_file,
                     head_file,
                 } => {
-                    let mut faults: Vec<String> = fixes
-                        .iter()
-                        .filter(|file| is_test_file(file))
-                        .map(|file| plan_text::test_as_fix(file))
-                        .collect();
+                    let mut faults = test_fixes(fixes);
                     if !fixes.iter().any(|file| changed.contains(file)) {
                         faults.push(plan_text::OWN_FAULT.into());
                     }
-                    if !self.has_same_text(test, &commit, &replay_file)? {
+                    if !self.has_same_text(test, head, (&commit, &replay_file))? {
                         faults.push(plan_text::changed_test(&head_file, &commit));
                     }
                     judged
@@ -341,17 +337,24 @@ impl Verifying<'_> {
                     judged.asks.push((name.clone(), ask));
                 }
                 Choice::Settled => {
-                    let same_text = !changed.contains(&test.file)
-                        || self.has_same_text(test, self.base, &test.file)?;
+                    let same_text = match self.old.get(*id) {
+                        Some(old) => self.has_same_text(test, head, (self.base, &old.test.file))?,
+                        None => false,
+                    };
                     let line = plan_text::settled(same_text);
                     judged.settled.push(format!("{name}: {line}"));
                 }
-                Choice::Faulty(faults) => judged.faults.extend(
-                    faults
+                Choice::Faulty(faults) => {
+                    let landed = self.old.contains_key(*id);
+                    let told = faults
                         .iter()
                         .filter(|fault| **fault != regression::Fault::TestNotInHead)
-                        .map(|fault| format!("{name}: {}", plan_text::regression_fault(fault))),
-                ),
+                        .map(|fault| plan_text::regression_fault(fault, landed))
+                        .chain(test_fixes(fixes));
+                    judged
+                        .faults
+                        .extend(told.map(|fault| format!("{name}: {fault}")));
+                }
             }
         }
         Ok(judged)
@@ -371,22 +374,23 @@ impl Verifying<'_> {
         })
     }
 
-    /// `file` is the place of the test at `commit`. An unclear test on the head has a fault of its own.
+    /// `then` is a commit and the file of the test there. A head test that is not one plain call has a fault of its own.
     fn has_same_text(
         &self,
         test: &NamedTest,
-        commit: &str,
-        file: &str,
+        head: &str,
+        then: (&str, &str),
     ) -> Result<bool, CheckError> {
-        let name = git::name_of(file).unwrap_or_default();
-        let Ok(then) = String::from_utf8(git::blob_at(self.root, commit, &name)?) else {
-            return Ok(false);
+        let source = |(commit, file): (&str, &str)| -> Result<String, CheckError> {
+            let name = git::name_of(file).unwrap_or_default();
+            Ok(String::from_utf8(git::blob_at(self.root, commit, &name)?).unwrap_or_default())
         };
-        let now = head_text(self.root, &test.file)?;
+        let now = source((head, &test.file))?;
         let Ok(Calls::One(now)) = test_calls::named(&test.file, &now, &test.name) else {
             return Ok(true);
         };
-        Ok(test_calls::named(file, &then, &test.name) == Ok(Calls::One(now)))
+        let old = source(then)?;
+        Ok(test_calls::named(then.1, &old, &test.name) == Ok(Calls::One(now)))
     }
 
     /// The number of rows that a run proved.
@@ -421,6 +425,11 @@ impl Verifying<'_> {
         }
         Ok(proved)
     }
+}
+
+fn test_fixes(fixes: &[String]) -> Vec<String> {
+    let tests = fixes.iter().filter(|file| is_test_file(file));
+    tests.map(|file| plan_text::test_as_fix(file)).collect()
 }
 
 fn test_facts(test: &NamedTest) -> TestFacts {

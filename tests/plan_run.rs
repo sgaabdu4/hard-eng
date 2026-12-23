@@ -317,7 +317,7 @@ fn a_test_that_still_fails_on_the_head_is_not_proved() -> Tested {
     let told = project.proved_in(&plain_test(), still)?;
     told.says(
         1,
-        &["row 1 (total-is-kept): on the head the test fails. Next step: finish the fix."],
+        &["row 1 (total-is-kept): on the head the test fails, in a clean checkout"],
     );
     told.lacks(&["on the old code"]);
     Ok(())
@@ -406,9 +406,10 @@ fn a_row_that_the_base_holds_with_its_test_is_settled_and_starts_no_test() -> Te
     told.lacks(&["proved;"]);
     let more = regression_row("total-is-kept", TEST, NAME, "note.txt");
     project.commit(&[(CRITERIA, &criteria(&[more]))])?;
-    project
-        .plan_from(&landed, "verify")?
-        .says(1, &["the base already holds this test"]);
+    project.plan_from(&landed, "verify")?.says(
+        1,
+        &["the base holds this row with another test name, file or fixes"],
+    );
     Ok(())
 }
 
@@ -529,10 +530,10 @@ fn a_test_file_is_no_fix() -> Tested {
     let project = Project::new("plan-test-as-fix")?;
     let row = regression_row("total-is-kept", TEST, NAME, TEST);
     project.commit(&[(CRITERIA, &criteria(&[row])), (TEST, &plain_test())])?;
+    let wanted = format!("proof.fixes names the test file {TEST}");
+    project.plan("verify")?.says(1, &[&wanted]);
     project.commit(&[(TEST, &format!("{}// more\n", plain_test()))])?;
-    project
-        .plan("verify")?
-        .says(1, &[&format!("proof.fixes names the test file {TEST}")]);
+    project.plan("verify")?.says(1, &[&wanted]);
     Ok(())
 }
 
@@ -623,6 +624,98 @@ fn a_settled_row_whose_test_text_changed_says_that_no_run_shows_it() -> Tested {
 }
 
 #[test]
+fn a_landed_row_follows_its_test_to_another_file() -> Tested {
+    let project = Project::new("plan-settled-moved")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    let moved = "packages/app/moved.test.ts";
+    git(&project.top, &["mv", TEST, moved])?;
+    let row = regression_row("total-is-kept", moved, NAME, FIX);
+    project.commit(&[(CRITERIA, &criteria(&[row]))])?;
+    project.plan_from(&landed, "verify")?.says(
+        0,
+        &["settled; the base holds the same row and the same test"],
+    );
+    let row = regression_row("total-is-kept", moved, NAME, "note.txt");
+    project.commit(&[(CRITERIA, &criteria(&[row])), ("note.txt", "x\n")])?;
+    project.plan_from(&landed, "verify")?.says(
+        1,
+        &["the base holds this row with another test name, file or fixes"],
+    );
+    Ok(())
+}
+
+#[test]
+fn the_line_ends_of_the_working_tree_change_no_answer() -> Tested {
+    let project = Project::new("plan-line-ends")?;
+    project.commit(&[(".gitattributes", "*.ts text eol=crlf\n")])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    fs::remove_file(project.root.join(TEST))?;
+    git(&project.top, &["checkout", "--", TEST])?;
+    assert!(fs::read_to_string(project.root.join(TEST))?.contains("\r\n"));
+    project
+        .plan("verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    Ok(())
+}
+
+#[test]
+fn a_base_that_cannot_be_read_as_text_or_paths_stops_no_good_branch() -> Tested {
+    let project = Project::new("plan-odd-base")?;
+    let not_text = |path: &str| -> Tested {
+        project.write(&[(path, "")])?;
+        fs::write(
+            project.root.join(path),
+            [plain_test().as_bytes(), b"\xff"].concat(),
+        )?;
+        Ok(())
+    };
+    not_text(CRITERIA)?;
+    not_text("packages/app/broken.test.ts")?;
+    let first = project.commit(&[])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    let proved = "row 1 (total-is-kept): proved";
+    project.plan_from(&first, "verify")?.says(0, &[proved]);
+
+    let project = Project::new("plan-odd-fixes")?;
+    let odd = regression_row("odd", TEST, NAME, "../x");
+    let second = project.commit(&[(CRITERIA, &criteria(&[odd]))])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project.plan_from(&second, "verify")?.says(0, &[proved]);
+
+    let project = Project::new("plan-file-to-folder")?;
+    let part = "packages/sum/part";
+    let row = regression_row("total-is-kept", TEST, NAME, part);
+    project.commit(&[(CRITERIA, &criteria(&[row])), (TEST, &plain_test())])?;
+    project.commit(&[(part, "part\n"), (FIX, FIXED)])?;
+    project.plan("verify")?.says(0, &[proved]);
+    fs::remove_file(project.root.join(part))?;
+    let landed = project.commit(&[("packages/sum/part/index.ts", "export {};\n")])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(
+        1,
+        &["row 1: proof.fixes item 1 names packages/sum/part, which neither"],
+    );
+    told.lacks(&["report this as a fault of hard-eng"]);
+    Ok(())
+}
+
+#[test]
+fn a_head_test_that_is_no_plain_call_is_told_one_time() -> Tested {
+    let project = Project::new("plan-one-fault")?;
+    let turned = plain_test().replace("test(\"", "test.failing(\"");
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED), (TEST, &turned)])?;
+    let told = project.plan("verify")?;
+    told.says(1, &["marks this test with failing"]);
+    told.lacks(&["has another text"]);
+    Ok(())
+}
+
+#[test]
 fn a_criteria_file_that_git_ignores_is_refused() -> Tested {
     let project = Project::new("plan-ignored")?;
     project.commit(&[(".gitignore", "node_modules\nfeatures\n")])?;
@@ -656,10 +749,12 @@ fn a_test_in_a_modules_folder_is_not_the_test_of_the_row() -> Tested {
     project.write(&[(path, &plain_test())])?;
     git(&project.top, &["add", "-f", path])?;
     let landed = project.commit(&[])?;
+    git(&project.top, &["rm", "-q", "--cached", path])?;
     project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
     project.commit(&[(FIX, FIXED)])?;
-    let told = project.plan_from(&landed, "verify")?;
-    told.lacks(&["the base already holds this test"]);
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
     Ok(())
 }
 

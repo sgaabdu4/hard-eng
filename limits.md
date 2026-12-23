@@ -192,13 +192,15 @@
 - A test title must be one literal text with no escape. A title from `test.each`, a joined text or a renamed `test` function is not found. The name of a `describe` block is not part of the title, so two tests of one file with the same title are refused.
 - The report gives the type of an error, not its origin. Project code or a `beforeEach` hook that throws an error with the name `AssertionError` counts as a failed check of the test.
 - An error of another type on the old code is no proof, also when it is the fault itself. Write such a test with an `expect` around the call.
-- Both runs are without install scripts and without the files that Git ignores. A test that needs one of them fails on the head too, so its row is not proved.
+- Both runs are without install scripts, without the files that Git ignores and without the content of a submodule. A test that needs one of them fails on the head too, so its row is not proved.
 - Only the text of the test call is compared between the old commit and the head. A helper, a hook or a constant outside the call can change in between, and the review must read it.
 - The install of a commit reads the package cache of the person, and the network for a package that the cache does not hold.
 - A `test`, `journey` or `pin` row is proved to name a test that is there, not that the test passes. `verify` runs it. A `pin` row does not check that the base holds a test of that name, only the file.
 - The base row is read from the same path. When a criteria file moves, its old regression rows are no longer settled and are told as tests that the base already holds.
 - A test file that does not parse, or is not UTF-8 text, counts as a file with no test.
 - A test with a new title is a new test, also when only the title changed. Rename it in a commit of its own after the row has landed, or before the test must fail.
+- A fault that the branch itself made and repaired is seen only when each file of `fixes` ends as the base has it. Another edit in such a file hides it.
+- A landed row is no longer settled when the folder of a file of its `fixes` became a file or a link.
 - `--base` is taken as given. With HEAD as the base, every row that is already in the file is settled and nothing runs.
 - A test that never gives control back, such as an endless loop, has no time limit.
 - `expect.unreachable` gives an error of its own type, so it is no proof on the old code.

@@ -125,7 +125,8 @@ pub(crate) fn language_fault(file: &str) -> String {
     )
 }
 
-pub(crate) fn regression_fault(fault: &regression::Fault) -> String {
+/// `landed`: the base holds a row with this ID.
+pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> String {
     use regression::Fault;
     match fault {
         Fault::FixNeverChanged(files) => format!(
@@ -134,6 +135,9 @@ pub(crate) fn regression_fault(fault: &regression::Fault) -> String {
         ),
         Fault::TestNotInHead => {
             "the head does not hold the test. Next step: add the test, or name the right one.".into()
+        }
+        Fault::TestNotNew if landed => {
+            "the base holds this row with another test name, file or fixes, and it already holds the test. Next step: write the three in the row as the base has them, also when a file of proof.fixes is gone.".into()
         }
         Fault::TestNotNew => {
             "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code.".into()
@@ -199,9 +203,11 @@ fn replayed(run: Run) -> &'static str {
 
 fn now(run: Run) -> &'static str {
     match run {
-        Run::FailedByTest => "the test fails. Next step: finish the fix.",
+        Run::FailedByTest => {
+            "the test fails, in a clean checkout with no ignored file, no submodule and no install script. Next step: finish the fix, or take what the test needs into the commit."
+        }
         Run::DidNotStart => {
-            "the test stops on an error before its check ends. Next step: run the file with bun test to see the error, then fix it."
+            "the test stops on an error before its check ends, in a clean checkout with no ignored file, no submodule and no install script. Next step: run the file with bun test in such a checkout to see the error, then fix it."
         }
         Run::Skipped => "the test is skipped. Next step: let it run.",
         Run::NotListed => {
