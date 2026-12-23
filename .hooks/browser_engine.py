@@ -58,6 +58,7 @@ class NativeTarget(NamedTuple):
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
 CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
 LOADED_PROFILES = Path("/sys/kernel/security/apparmor/policy/profiles")
+LOADER_FOLDERS = ("/usr/sbin", "/sbin")
 PROFILE = (
     "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
     "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
@@ -322,11 +323,15 @@ def profile_current() -> bool:
 
 
 def root_step() -> str:
-    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
-    return (
+    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor; with no loader it installs the package that holds it first."""
+    step = (
         f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
         f" && sudo apparmor_parser -r {CHROME_PROFILE}"
     )
+    search = os.pathsep.join((os.environ.get("PATH", os.defpath), *LOADER_FOLDERS))
+    if shutil.which("apparmor_parser", path=search):
+        return step
+    return f"sudo apt-get update && sudo apt-get install -y apparmor && {step}"
 
 
 def read_site(error: BaseException) -> str:
