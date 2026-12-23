@@ -269,11 +269,10 @@ def _download(url: str, archive: Path, timeout: float) -> None:
         if not done.returncode:
             return
         if done.returncode != FETCH_AGAIN or wait >= deadline - time.monotonic():
-            break
+            reason = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
+            count = f" ({tries} tries)" if tries > 1 else ""
+            raise ValueError(f"browser: {url} did not download: {reason}{count}")
         time.sleep(wait)
-    reason = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
-    count = f" ({tries} tries)" if tries > 1 else ""
-    raise ValueError(f"browser: {url} did not download: {reason}{count}")
 
 
 def check_libraries(shell: Path) -> None:
