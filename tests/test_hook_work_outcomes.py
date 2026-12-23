@@ -16,6 +16,7 @@ from test_hook_work import (
     case_repository,
     command_line,
     count_table,
+    counts_answer,
     entry_lines,
     hooks_repository,
     logged_run,
@@ -703,18 +704,7 @@ def test_python_calls_may_differ_by_a_small_share_and_a_larger_rise_still_fails(
     None
 ):
     base = {**dict.fromkeys(hook_work.COUNTS, 10), "calls": 2_072_320}
-
-    def answer(**head: int) -> str:
-        held = {"base": base, "head": {**base, **head}, "control": base}
-        counted = {
-            side: [{**counts, "exit": 0, "outcome": "0", "failed gates": ""}]
-            for side, counts in held.items()
-        }
-        timing = hook_work.Timings([dict.fromkeys(hook_work.SIDES, 10.0)], 0.0)
-        said = hook_work.verdict("session", counted, timing, None).split(";")[0]
-        return said.removeprefix("session: counts head <= base: ")
-
-    assert answer(calls=base["calls"] + 37) == "yes"
-    assert answer(calls=base["calls"] + 1_000) == "no"
+    assert counts_answer({**base, "calls": base["calls"] + 37}, base) == "yes"
+    assert counts_answer({**base, "calls": base["calls"] + 1_000}, base) == "no"
     for counter in ("imports", "file opens", "process starts", "regex compiles"):
-        assert answer(**{counter: 11}) == "no"
+        assert counts_answer({**base, counter: 11}, base) == "no"
