@@ -15,17 +15,21 @@ from comments import (
     RETRY_WORDS,
     SCAN_IGNORES,
     SECURITY_OFF,
+    SECURITY_WORDS,
     SLASH,
     SWITCH_OFF_HEADER,
+    SWITCH_OFF_WORDS,
     block_hits,
     comment_map,
     entry_file,
+    marks_in_file,
     pattern_switch_offs,
     security_hits,
 )
 from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
+from gate_times import RuleTimes
 from generated_marks import copy_findings, generated_sources
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
@@ -35,7 +39,10 @@ from project_files import (
     NIGHTLY_CONFIGS,
     NIGHTLY_UNCONFIGURED,
     UNOWNED,
+    is_link,
     is_plugin_mcp_path,
+    keeping,
+    name_path,
     official_copy,
     project_names,
 )
@@ -44,8 +51,10 @@ from ruff_settings import settings_switch_offs as ruff_switch_offs
 from rust_settings import CLIPPY_FILES, rust_file_hits
 from shellcheck_rc import rc_hits
 from shipping import ShippingError, load_policy
+from source_scan import keeping_scans, lacks, may_hold_block
 from workflow_blocking import hard_eng_workflow, workflow_hits
 
+OPEN_COMMENT = re.compile(r"/\*(?!.*\*/)")
 LINE_IGNORES = {".gitleaksignore", ".semgrepignore"}
 TEXT_SUFFIXES = {
     *HASH,
@@ -70,7 +79,8 @@ LINKED_NAMES = {
     "deno.json",
     "deno.jsonc",
 }
-MARKER = re.compile(r"\b(TODO|FIXME|HACK|XXX)\b")
+MARKER_WORDS = ("TODO", "FIXME", "HACK", "XXX")
+MARKER = re.compile(rf"\b({'|'.join(MARKER_WORDS)})\b")
 ALLOWLIST_LINE = re.compile(r"\s*(\[\[?[\w.-]*allowlists?\]\]?|[\w.-]*allowlists?\s*=)")
 PATHS_LINE = re.compile(r"\s*paths\s*=")
 DISABLED_LINE = re.compile(r"\s*disabledRules\s*=")
@@ -140,12 +150,12 @@ def tracked_files(root: Path, names: list[str] | None = None) -> list[str]:
     return [
         name
         for name in (listed_names(root) if names is None else names)
-        if (root / name).is_file() and not (root / name).is_symlink()
+        if os.path.isfile(f"{root}/{name}") and not is_link(root, name)
     ]
 
 
 def is_settings_name(name: str) -> bool:
-    return PurePosixPath(name).name in LINKED_NAMES or name.endswith(
+    return name_path(name).name in LINKED_NAMES or name.endswith(
         (".cargo/config", ".cargo/config.toml")
     )
 
@@ -184,10 +194,10 @@ def linked_settings(root: Path, names: list[str]) -> list[str]:
         for name in names
         if not name.startswith(UNOWNED)
         and is_settings_name(name)
-        and (root / name).is_symlink()
+        and is_link(root, name)
     ]
     for name in names:
-        if not name.startswith(UNOWNED) and (root / name).is_symlink():
+        if not name.startswith(UNOWNED) and is_link(root, name):
             found += linked_folder_hits(root, name, names)
     return found
 
@@ -294,6 +304,15 @@ def config_switch_offs(root: Path, name: str, base: str, text: str) -> list[str]
     return found
 
 
+def file_switch_offs(root: Path, name: str, text: str) -> list[str]:
+    """`pattern_switch_offs` of every line; a file that holds no word of its forms is judged only for a Deno option that an escape spells."""
+    words = SWITCH_OFF_WORDS.get(name_path(name).suffix)
+    lines = list(enumerate(text.splitlines(), 1))
+    if words is None or not lacks(text, words):
+        return pattern_switch_offs(root, name, lines, "holds")
+    return marks_in_file(root, name, lines, "holds") if "\\" in text else []
+
+
 def switch_offs(
     root: Path, texts: dict[str, str], skipped: set[str] | None = None
 ) -> list[str]:
@@ -305,31 +324,34 @@ def switch_offs(
     found: list[str] = []
     for name in (name for name in owned if name not in skipped):
         text = texts[name]
-        lines = list(enumerate(text.splitlines(), 1))
-        base = PurePosixPath(name).name
+        base = name_path(name).name
         entries = entry_file(root, name, LINE_IGNORES)
         if hard_eng_workflow(name, root):
             found += workflow_hits(name, text)
         if (
             entries
             or hard_eng_workflow(name, root)
-            or SECURITY_OFF.search(text)
+            or (not lacks(text, SECURITY_WORDS) and SECURITY_OFF.search(text))
             or any(w in text for w in RETRY_WORDS)
         ):
+            lines = list(enumerate(text.splitlines(), 1))
             found += security_hits(root, name, lines, "holds", entries)
-        found += pattern_switch_offs(root, name, lines, "holds")
+        found += file_switch_offs(root, name, text)
         found += config_switch_offs(root, name, base, text)
         found += pbt_file_hits(name, text, "holds", root=root, texts=texts)
     return found
 
 
-def source_names(root: Path, texts: dict[str, str]) -> list[str]:
+def source_names(
+    root: Path, texts: dict[str, str], skipped: set[str] | None = None
+) -> list[str]:
     names = [
         name
         for name in texts
         if Path(name).suffix in HASH | SLASH and not name.startswith(".agents/")
     ]
-    skipped = generated_sources(root, names)
+    if skipped is None:
+        skipped = generated_sources(root, names)
     return [name for name in names if name not in skipped]
 
 
@@ -337,7 +359,8 @@ def excuse_markers(root: Path, texts: dict[str, str], names: list[str]) -> list[
     return [
         f"{name}:{number} holds a {hit[0]} marker"
         for name in names
-        if MARKER.search(texts[name])
+        if any(word in texts[name] for word in MARKER_WORDS)
+        and MARKER.search(texts[name])
         for number, comment in comment_map(root / name, texts[name], True).items()
         if (hit := MARKER.search(comment))
     ]
@@ -395,20 +418,6 @@ def constraint_comments(
             ):
                 hits.append(f"{name}:{number} holds `{phrase}`")
     return hits
-
-
-def may_hold_block(name: str, text: str) -> bool:
-    slash = Path(name).suffix in SLASH
-    if slash and "/*" in text:
-        return True
-    token = "//" if slash else "#"
-    previous_marked = False
-    for line in text.splitlines():
-        marked = token in line
-        if previous_marked and marked:
-            return True
-        previous_marked = marked
-    return False
 
 
 def unnamed_markdown(texts: dict[str, str]) -> list[str]:
@@ -522,7 +531,7 @@ def first_ui_file(root: Path, texts: dict[str, str]) -> str | None:
         name
         for name, text in texts.items()
         if not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
+        and not is_test_path(name_path(name))
         and holds_ui(name, text, bases)
     ]
     if not names:
@@ -654,15 +663,19 @@ def workflow_reuse_hits(pipelines: dict[str, str]) -> list[str]:
     return hits
 
 
-def workflow_kinds(
-    root: Path, texts: dict[str, str], skipped: set[str]
-) -> list[tuple[str, list[str]]]:
-    """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
-    workflows = {
+def workflow_texts(texts: dict[str, str]) -> dict[str, str]:
+    return {
         name: text
         for name, text in texts.items()
         if name.startswith(".github/workflows/") and is_workflow(name)
     }
+
+
+def pipeline_kinds(
+    texts: dict[str, str], skipped: set[str]
+) -> list[tuple[str, list[str]]]:
+    """The findings that one pipeline file's text decides."""
+    workflows = workflow_texts(texts)
     kinds: list[tuple[str, list[str]]] = []
     if mise_hits := workflow_mise_token_hits(workflows, skipped):
         from ci_cache import MISE_TOKEN_HEADER
@@ -681,6 +694,15 @@ def workflow_kinds(
         from reuse_rules import REUSE_HEADER
 
         kinds.append((REUSE_HEADER, reuse_hits))
+    return kinds
+
+
+def workflow_kinds(
+    root: Path, texts: dict[str, str], skipped: set[str]
+) -> list[tuple[str, list[str]]]:
+    """The workflow findings, each kind under its header; a kind with no finding loads nothing."""
+    workflows = workflow_texts(texts)
+    kinds = pipeline_kinds(texts, skipped)
     kinds += e2e_project_kinds(root, texts)
     ci = {
         name: text.lower()
@@ -772,12 +794,45 @@ def _recording_needed(changed: set[str] | None, scan_all: bool) -> bool:
     )
 
 
+def suite_kinds(
+    root: Path, texts: dict[str, str], changed: set[str] | None
+) -> list[tuple[str, list[str]]]:
+    from unrun_tests import unrun_kinds
+
+    return unrun_kinds(root, texts, changed)
+
+
+def ai_retry_kinds(
+    texts: dict[str, str], sources: list[str]
+) -> list[tuple[str, list[str]]]:
+    candidates = [
+        name
+        for name in sources
+        if not name.startswith(UNOWNED)
+        and not is_test_path(name_path(name))
+        and (
+            name.endswith(".py")
+            or name_path(name).suffix in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+        )
+        and ("openai" in texts[name] or "anthropic" in texts[name])
+    ]
+    if not candidates:
+        return []
+    from ai_retries import AI_RETRY_HEADER, ai_retry_hits
+
+    hits = ai_retry_hits(texts, candidates)
+    return [(AI_RETRY_HEADER, hits)] if hits else []
+
+
+@keeping("folders")
+@keeping_scans()
 def whole_kinds(
     root: Path,
     changed: set[str] | None = None,
     added: dict[str, list[tuple[int, str]]] | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
+    times: RuleTimes | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
     from doc_checks import (
@@ -798,10 +853,13 @@ def whole_kinds(
     owned = [name for name in texts if not name.startswith(UNOWNED)]
     skipped = generated_sources(root, owned)
     sources = source_names(root, texts)
+    lap = (times or RuleTimes()).lap
+    lap("Reading the files", [])
     rls_hits, sql_hits = sql_project_checks(root, texts, changed)
+    lap(SQL_INVARIANT_HEADER, sql_hits)
     scan_all = changed is None or whole_scan(changed)
     kinds = [
-        (
+        lap(
             SWITCH_OFF_HEADER,
             [
                 *switch_offs(root, texts, skipped),
@@ -809,32 +867,32 @@ def whole_kinds(
                 *copy_findings(root),
             ],
         ),
-        (FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
-        (MARKER_HEADER, excuse_markers(root, texts, sources)),
-        (CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
-        (
+        lap(FORMAL_HEADER, formal_prover_gate_hits(root, texts)),
+        lap(MARKER_HEADER, excuse_markers(root, texts, sources)),
+        lap(CONSTRAINT_HEADER, constraint_comments(root, texts, sources, added)),
+        lap(
             COMMENT_HEADER,
             [
                 hit
                 for name in sources
-                if may_hold_block(name, texts[name])
+                if may_hold_block(name, texts[name], OPEN_COMMENT)
                 for hit in block_hits(name, root / name, texts[name])
             ],
         ),
-        (MARKDOWN_HEADER, unnamed_markdown(texts)),
-        (
+        lap(MARKDOWN_HEADER, unnamed_markdown(texts)),
+        lap(
             RULE_FILES_HEADER,
             [
                 *rule_file_hits(root, names),
                 *long_reference_hits(root, texts, changed, added, removed, names),
             ],
         ),
-        (DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
-        (SKILL_HEADER, skill_hits(root, names, texts)),
+        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
+        lap(SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
-        (DEAD_CODE_HEADER, dead_code_hits(root, texts)),
-        (
+        lap(DEAD_CODE_HEADER, dead_code_hits(root, texts)),
+        lap(
             ENV_CONFIG_HEADER,
             env_config_findings(
                 root,
@@ -845,23 +903,10 @@ def whole_kinds(
         ),
     ]
     kinds += workflow_kinds(root, texts, skipped)
-    ai_candidates = [
-        name
-        for name in sources
-        if not name.startswith(UNOWNED)
-        and not is_test_path(PurePosixPath(name))
-        and (
-            name.endswith(".py")
-            or PurePosixPath(name).suffix
-            in {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
-        )
-        and ("openai" in texts[name] or "anthropic" in texts[name])
-    ]
-    if ai_candidates:
-        from ai_retries import AI_RETRY_HEADER, ai_retry_hits
-
-        if retry_hits := ai_retry_hits(texts, ai_candidates):
-            kinds.append((AI_RETRY_HEADER, retry_hits))
+    lap("Workflow and E2E rules", [])
+    kinds += suite_kinds(root, texts, changed)
+    lap("HE-TEST-RUNS", [])
+    kinds += ai_retry_kinds(texts, sources)
     from source_scan import reply_candidates
 
     scanned = (
@@ -873,13 +918,15 @@ def whole_kinds(
         from changed_scans import scan_kinds
 
         kinds += scan_kinds(root, own, texts)
+    lap("Backend query and AI retry rules", [])
     from e2e_writes import E2E_WRITE_HEADER, e2e_write_hits
 
     journeys = [name for name in scanned if not name.startswith(UNOWNED)]
-    kinds.append((E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
+    kinds.append(lap(E2E_WRITE_HEADER, e2e_write_hits(texts, journeys)))
     from real_clock import real_clock_kinds
 
     kinds.extend(real_clock_kinds(texts, sources))
+    lap("Test clock rules", [])
     has_plugins = any(name[:16] == ".agents/plugins/" for name in texts)
     if has_plugins:
         from agy_plugins import AGY_PLUGIN_HEADER, agy_plugin_hits
@@ -891,9 +938,11 @@ def whole_kinds(
 
         if drift_hits := mcp_drift_hits(texts):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
+    lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):
         setup = ui[0].startswith("UI files found")
         kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
+    lap(UI_HEADER, ui)
     return kinds
 
 
@@ -925,9 +974,11 @@ def whole_blocks(
     base: str | None = None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
+    *,
+    times: RuleTimes | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed, added, removed, renames)
+    kinds = whole_kinds(root, changed, added, removed, renames, times)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

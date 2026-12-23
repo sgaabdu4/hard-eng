@@ -16,7 +16,7 @@ from real_clock import (
     masked_text,
     ui_test,
 )
-from source_scan import blank_spans, line_starts, newline_offsets, scan
+from source_scan import blank_spans, line_starts, newline_offsets, scanned_spans
 
 POSITIONAL_TAIL = "use a role and accessible name, a label or a data attribute"
 SELECTOR_KEYWORDS = frozenset({"selector"})
@@ -374,7 +374,7 @@ def _slash_call_args(
     state = (0, 0, -1, -1)
     raw_template = False
     cursor = 0
-    for comment, start, close, _ in scan(body, suffix):
+    for comment, start, close, _ in scanned_spans(body, suffix):
         depth, template_depth, arg_start, arg_end = _scan_slash_gap(
             text, body, base, (cursor, start), state, chunks, found
         )

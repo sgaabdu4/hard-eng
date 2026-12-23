@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from project_files import UNOWNED
+from project_files import UNOWNED, name_path
 
 PY_MANIFEST_NAMES = frozenset({"pyproject.toml", "setup.py", "setup.cfg"})
 PY_PACKAGING_TOOLS = frozenset({"setuptools", "poetry", "flit", "pdm", "maturin"})
@@ -293,7 +293,7 @@ def _read_manifest_files(
         for name, content in texts.items():
             if name.startswith(UNOWNED):
                 continue
-            fname = PurePosixPath(name).name
+            fname = name_path(name).name
             if fname in {"setup.py", "setup.cfg"}:
                 setup_dirs.add(_manifest_dir_of(name))
             elif fname == "pyproject.toml":
@@ -303,7 +303,7 @@ def _read_manifest_files(
     for name in candidates:
         if name.startswith(UNOWNED):
             continue
-        fname = PurePosixPath(name).name
+        fname = name_path(name).name
         if fname not in PY_MANIFEST_NAMES or not (root / name).is_file():
             continue
         if fname == "pyproject.toml":
@@ -498,8 +498,7 @@ def _load_manifest_texts(
         return [
             (name, content)
             for name, content in texts.items()
-            if PurePosixPath(name).name == "pyproject.toml"
-            and not name.startswith(UNOWNED)
+            if name_path(name).name == "pyproject.toml" and not name.startswith(UNOWNED)
         ]
     names = (
         manifest_paths

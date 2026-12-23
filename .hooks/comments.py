@@ -4,7 +4,6 @@ Installed agent skills under .agents/ are vendored tooling and are not checked.
 """
 
 import codecs
-import io
 import os
 import re
 import subprocess
@@ -25,6 +24,7 @@ from source_scan import (
     has_home_root,
     home_diff_headers,
     literal_free_lines,
+    python_marks,
     shell_code,
     string_end,
 )
@@ -121,16 +121,14 @@ NEUTRAL = re.compile(
 
 def python_comment_lines(text: str, trailing: bool = False) -> dict[int, str] | None:
     """Full-line comments by tokenizer, so `#` inside strings is not a comment; trailing adds comments after code."""
-    try:
-        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
-        return {
-            token.start[0]: token.string
-            for token in tokens
-            if token.type == tokenize.COMMENT
-            and (trailing or token.line.strip().startswith("#"))
-        }
-    except (tokenize.TokenError, SyntaxError):
+    marks, whole = python_marks(text)
+    if not whole:
         return None
+    return {
+        mark.line: mark.string
+        for mark in marks
+        if mark.kind == tokenize.COMMENT and (trailing or mark.alone)
+    }
 
 
 ARITHMETIC = re.compile(r"\$?\(\(.*?\)\)")
@@ -196,19 +194,17 @@ def comment_map(path: Path, text: str, trailing: bool = False) -> dict[int, str]
 def comment_blocks(path: Path, text: str | None = None) -> list[tuple[int, int, int]]:
     """(first narration line, narration lines, last line) of each block with more than one."""
     text = path.read_text(errors="replace") if text is None else text
-    lines = text.splitlines()
     comments = comment_map(path, text)
     blocks: list[tuple[int, int, int]] = []
     start, length, last = 0, 0, 0
-    for number in range(1, len(lines) + 2):
-        if number in comments:
-            if not NEUTRAL.search(comments[number].strip()):
-                start, length = (start, length + 1) if length else (number, 1)
-            last = number if length else last
-            continue
-        if length > 1:
-            blocks.append((start, length, last))
-        length = 0
+    for number in sorted(comments):
+        if not NEUTRAL.search(comments[number].strip()):
+            start, length = (start, length + 1) if length else (number, 1)
+        last = number if length else last
+        if number + 1 not in comments:
+            if length > 1 and number <= len(text.splitlines()):
+                blocks.append((start, length, last))
+            length = 0
     return blocks
 
 
@@ -295,11 +291,23 @@ TEST_OFF = {
     ".dart": r"\b(skip|solo):(?=\s*(?!false\b)\S)",
     **dict.fromkeys(JAVASCRIPT, r"\bskip:\s*(true\b|['\"`])|\bonly:\s*true\b"),
 }
+SWITCH_OFF_WORDS = {
+    **dict.fromkeys(
+        JAVASCRIPT,
+        ("disable", "ignore", "@ts-", "fallow-override", "skip", "only", "fixme")
+        + ("todo", ".fail", ".if", ".runif", "xit(", "xtest(", "xdescribe(")
+        + ("fit(", "fdescribe("),
+    ),
+    ".py": ("noqa", "ignore", "fixme", "disable", "isort:", "fmt:", "skip", "xfail")
+    + ("expectedfailure", "pragma:", "__test__"),
+    ".dart": ("ignore", "skip", "solo:"),
+}
 SECURITY_OFF = re.compile(
     r"\bno(semgrep|sem)\b|gitleaks:allow|jscpd:ignore|fallow-ignore"
     r"|shellcheck\s+(?:[\w-]+=\S+\s+)*(?:(?:disable|shell)=|source=\S*)|zizmor:\s*ignore|coverage:ignore-",
     re.IGNORECASE,
 )
+SECURITY_WORDS = ("nosem", "gitleaks:allow", "ignore", "shellcheck")
 RAW_OFF = {
     ".py": re.compile(
         r"#\s*(?:pragma:\s*no cover|(?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)"
@@ -940,15 +948,20 @@ def validate_suppressions(
         refusals += one_piece_keys(added, UNOWNED)
         refusals += plan_home_paths(added, home_files)
     if full:
-        from whole_project import whole_blocks
+        from whole_project import RuleTimes, whole_blocks
 
-        renames = {new: old for old, new in gone.items() if new}
-        refusals += whole_blocks(root, changed, added, diff_point, removed, renames)
+        renames, times = {new: old for old, new in gone.items() if new}, RuleTimes()
+        refusals += whole_blocks(
+            root, changed, added, diff_point, removed, renames, times=times
+        )
+        print(times.line(), flush=True)
     if refusals and not full:
         raise RuleFindings(refusals, changed)
     if not full:
+        from changed_scans import text_rule_refusal
         from env_config import env_config_quick_check
 
+        text_rule_refusal(root, added, removed, point)
         env_config_quick_check(root, added, changed, base=point)
     late_checks(
         changed,

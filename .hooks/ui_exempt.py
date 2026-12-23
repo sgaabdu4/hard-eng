@@ -5,16 +5,22 @@ import re
 from collections.abc import Mapping
 from pathlib import PurePosixPath
 
+from project_files import name_path
+from source_scan import once
+
 SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")
 PDF_PACKAGES = ("@react-pdf/renderer", "jspdf", "pdfmake", "pdf-lib")
 PDF_MODULE = rf"(?:{'|'.join(PDF_PACKAGES)})(?:/[^'\"]*)?"
 LOCAL_MODULE = r"(?P<module>\.{1,2}/[^'\"]*)"
 TAG = re.compile(r"(?<![\w$.\])])<([A-Za-z_$][\w$.-]*)")
 EMAIL_MODULE = r"(?:@react-email/[^'\"]+|mjml)(?:/[^'\"]*)?"
-STRING = r"(?P<string>\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)"
-COMMENT = re.compile(
-    STRING + r"|(?:^|(?<=\s))//[^\n]*|/\*.*?\*/", re.DOTALL | re.MULTILINE
+QUOTED = (
+    r"\"[^\"\\\n]*(?:\\.[^\"\\\n]*)*\"|'[^'\\\n]*(?:\\.[^'\\\n]*)*'"
+    r"|`[^`\\]*(?:\\.[^`\\]*)*`"
 )
+STRING = rf"(?P<string>{QUOTED})"
+STRING_OR_COMMENT = rf"{QUOTED}|//(?<!\S//)[^\n]*|/\*.*?\*/"
+COMMENT = re.compile(STRING_OR_COMMENT, re.DOTALL)
 IMAGE_MODULE = r"(?:next/og|@vercel/og)"
 SERVER_SUFFIXES = (".ts", ".js", ".mjs")
 ROUTE_FILES = frozenset(f"route{suffix}" for suffix in SERVER_SUFFIXES)
@@ -39,6 +45,7 @@ def import_forms(module: str) -> list[re.Pattern[str]]:
 
 PDF_IMPORTS = import_forms(PDF_MODULE)
 EMAIL_IMPORTS = import_forms(EMAIL_MODULE)
+EMAIL_PACKAGES = ("@react-email/", "mjml")
 IMPORTER_SUFFIXES = (*SCRIPT_SUFFIXES, ".astro")
 CLAUSE_SPLIT = re.compile(r"[{},]")
 IDENTIFIER = re.compile(r"[A-Za-z_$][\w$]*")
@@ -64,6 +71,12 @@ def bound_names(clause: str) -> set[str]:
             continue
         names.add(words[-1] if "as" in words or ":" in part else words[0])
     return {name for name in names if IDENTIFIER.fullmatch(name)}
+
+
+def used_package(
+    code: str, packages: tuple[str, ...], patterns: list[re.Pattern[str]]
+) -> bool:
+    return any(word in code for word in packages) and used_import(code, patterns)
 
 
 def used_import(code: str, patterns: list[re.Pattern[str]]) -> bool:
@@ -166,9 +179,9 @@ def _import_prefix(before: str) -> bool:
 
 
 def _module_specs(text: str) -> list[str]:
-    from source_scan import QUOTE_MARKS, blank_spans, scan
+    from source_scan import QUOTE_MARKS, blank_spans, scanned_spans
 
-    spans = list(scan(text, ".tsx"))
+    spans = list(scanned_spans(text, ".tsx"))
     code = blank_spans(
         text, ((start, close) for comment, start, close, _ in spans if comment)
     )
@@ -226,7 +239,13 @@ def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
 
 def code_of(text: str) -> str:
     """The text without comments; a string is read whole, so a /* inside it opens nothing, and a line comment is matched before a block comment, so a // line that holds /* hides nothing."""
-    return COMMENT.sub(lambda hit: hit["string"] or "", text)
+    if "//" not in text and "/*" not in text:
+        return text
+    return once("ui code", text, lambda: COMMENT.sub(kept_string, text))
+
+
+def kept_string(hit: re.Match[str]) -> str:
+    return "" if hit[0][0] == "/" else hit[0]
 
 
 def exemption(
@@ -235,16 +254,19 @@ def exemption(
     pdf_names: frozenset[str] = frozenset(),
     image_names: frozenset[str] = frozenset(),
 ) -> str | None:
-    path = PurePosixPath(name)
+    path = name_path(name)
     script = name.endswith(SCRIPT_SUFFIXES)
     code = code_of(text) if script or name.endswith(".dart") else ""
     if (name.endswith(".dart") and DART_PDF.search(code)) or (
         script
-        and (used_import(code, PDF_IMPORTS) or local_pdf_part(name, code, pdf_names))
+        and (
+            used_package(code, PDF_PACKAGES, PDF_IMPORTS)
+            or local_pdf_part(name, code, pdf_names)
+        )
     ):
         return "pdf"
     if (
-        (script and used_import(code, EMAIL_IMPORTS))
+        (script and used_package(code, EMAIL_PACKAGES, EMAIL_IMPORTS))
         or path.suffix == ".mjml"
         or (path.suffix == ".html" and EMAIL_FOLDERS.intersection(path.parts[:-1]))
     ):
@@ -253,6 +275,6 @@ def exemption(
         return "server"
     if script and (name in image_names or image_code(text, code)):
         return "image"
-    if path.suffix in (".ts", ".js") and STANDALONE.search(code):
+    if path.suffix in (".ts", ".js") and "<!" in code and STANDALONE.search(code):
         return "standalone"
     return None

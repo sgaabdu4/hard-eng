@@ -629,7 +629,7 @@ if (typeof PerformanceObserver !== "undefined" && (PerformanceObserver.supported
 }
 shifts.sort((a, b) => a.startTime - b.startTime);
 let cls = 0, winVal = 0, winStart = 0, prevShift = 0;
-for (const entry of shifts) {
+for (const entry of shifts.filter(({ startTime: at }) => !(window.__heProbes || []).some(([from, to]) => at >= from && at <= to))) {
   if (winVal && (entry.startTime - prevShift > 1000 || entry.startTime - winStart > 5000)) winVal = 0;
   if (!winVal) winStart = entry.startTime;
   winVal += entry.value;

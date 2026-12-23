@@ -247,7 +247,7 @@ def _no_record(runner: ModuleType, root: Path, monkeypatch: pytest.MonkeyPatch) 
 def _no_record_block(problem: str) -> list[str]:
     rule = (
         "HE-DEBT-SHRINK-ONLY: a new hard-eng.debt.json starts with one schedule of "
-        "its 1 lines and prs 0; run `python3 .hooks/hard-eng.py adopt`"
+        "its 2 lines and prs 0; run `python3 .hooks/hard-eng.py adopt`"
     )
     return [
         f"{BLOCK} (3):",
