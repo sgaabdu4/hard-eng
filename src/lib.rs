@@ -43,6 +43,7 @@ pub mod review;
 pub mod review_lines;
 pub mod review_run;
 pub mod rules;
+pub mod secrets;
 pub mod stage;
 pub mod stage_host;
 pub mod stage_run;
