@@ -53,7 +53,11 @@ def read_line(line: str) -> Line:
 
 
 def _moved(was: Line, now: Line) -> bool:
-    return was.version != now.version and was[:2] == now[:2]
+    return (
+        was.version != now.version
+        and was.shape == now.shape
+        and was.algorithms == now.algorithms
+    )
 
 
 def requirements_versions_only(before: str, after: str) -> bool:
