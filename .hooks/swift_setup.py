@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
@@ -31,6 +32,8 @@ TEST_FLAGS = (
     "-skip-test-configuration",
     "-testPlan",
 )
+APPLE_TOOLS = ("xcodebuild", "simctl")
+FIRST_LAUNCH_SECONDS = 120
 SERIAL_TESTS = "-parallel-testing-enabled NO"
 STARTER_NAMES = {
     "AppDelegate.swift",
@@ -321,6 +324,39 @@ def require_swift_groups(
                 f"{path}: Swift folders {', '.join(folders)} are outside the group's "
                 "sources or its format, duplicate and security commands; add them to each"
             )
+
+
+def require_first_launch(groups: list[Group]) -> None:
+    """After an Xcode update each simulator step waits for an admin and says nothing until the first-launch step has run, so a run that holds an Apple gate asks Xcode before its first gate."""
+    commands = [
+        " ".join(gate["command"]) for group in groups for gate in group["checks"]
+    ]
+    if not any(tool in command for command in commands for tool in APPLE_TOOLS):
+        return
+    if shutil.which("xcodebuild") is None:
+        return
+    from process_group import run_in_group
+
+    try:
+        done = run_in_group(
+            ["xcodebuild", "-checkFirstLaunchStatus"],
+            timeout=FIRST_LAUNCH_SECONDS,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.TimeoutExpired:
+        reason = f"it gave no answer in {FIRST_LAUNCH_SECONDS} seconds"
+    else:
+        if not done.returncode:
+            return
+        said = " ".join(done.stdout.split())
+        reason = f"exit {done.returncode}" + (f": {said}" if said else "")
+    raise ValueError(
+        "Xcode is not ready for the Apple gates, which would wait with no message, so no gate started. "
+        f"`xcodebuild -checkFirstLaunchStatus` says so ({reason}). A person with admin rights "
+        "runs `sudo xcodebuild -runFirstLaunch` in a terminal; then run the same command again."
+    )
 
 
 def parent_groups(
