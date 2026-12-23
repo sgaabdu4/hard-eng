@@ -12,6 +12,7 @@ import text_readers
 import text_walls
 from comments import validate_suppressions
 from conftest import SOURCE, change, configure, flutter_project, gate
+from test_dart_coverage import NEEDS_NETWORK, OFFLINE, dart_that_stops
 
 SCREEN = (
     "export const A = () => (\n"
@@ -290,3 +291,16 @@ def test_a_reader_of_another_release_keeps_its_folder(
     assert first != second
     assert first.is_dir()
     assert second.is_dir()
+
+
+def test_the_dart_screen_reader_without_network_names_its_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-NO-TEXT-WALLS: this reader runs outside the tests gate, so its message says nothing about a regression proof (#1491)."""
+    dart_that_stops(tmp_path / "stops", monkeypatch, 69, OFFLINE)
+    with pytest.raises(ValueError) as stop:
+        text_readers.compile_dart(tmp_path)
+    assert str(stop.value) == (
+        "HE-NO-TEXT-WALLS: the Dart reader failed: Dart declaration classifier failed "
+        f"at `dart pub get --enforce-lockfile` (exit 69): {NEEDS_NETWORK}"
+    )

@@ -1,5 +1,6 @@
 """Native Dart syntax proof must not hide executable or malformed libraries."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -429,3 +430,51 @@ def test_pure_dart_outside_lib_is_measured_after_test_with_coverage(
     coverage = tmp_path / "coverage/lcov.info"
     expected = {(tmp_path / "lib/app.dart").resolve(), script.resolve()}
     assert line_coverage(coverage, "dart-tests", tmp_path.resolve(), expected) == (2, 2)
+
+
+OFFLINE = "Got socket error trying to find package analyzer at https://pub.dev."
+NEEDS_NETWORK = (
+    f"{OFFLINE} This is Hard Eng's own Dart reader, not the project's code. It needs "
+    "one run with network to get its packages: run the check once with network access."
+)
+
+
+def dart_that_stops(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, code: int, says: str
+) -> None:
+    """A `dart` first on PATH whose `pub get` ends as the real one did: 69 with no network, 1 with no fitting version."""
+    folder.mkdir()
+    program = folder / "dart"
+    program.write_text(f"#!/bin/sh\necho '{says}' >&2\nexit {code}\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize(
+    ("code", "says", "shown"),
+    [
+        (
+            69,
+            OFFLINE,
+            (
+                f"{NEEDS_NETWORK} The tests gate failed here, so no regression proof "
+                "ran for it in this check."
+            ),
+        ),
+        (1, "version solving failed.", "version solving failed."),
+    ],
+    ids=["no-network", "no-fitting-version"],
+)
+def test_the_dart_reader_without_network_names_its_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int, says: str, shown: str
+) -> None:
+    """Regression #1491: with no network and no cached packages, the message named a download and not the reader or the proof."""
+    source = tmp_path / "a.dart"
+    source.write_text("const a = 1;\n")
+    dart_that_stops(tmp_path / "stops", monkeypatch, code, says)
+    with pytest.raises(ValueError) as stop:
+        erased_dart({source})
+    assert str(stop.value) == (
+        "Dart declaration classifier failed at `dart pub get --enforce-lockfile` "
+        f"(exit {code}): {shown}"
+    )
