@@ -33,7 +33,7 @@ def fallow_gate(root: Path, version: str | None, status: int = 0) -> str:
         package.write_text(json.dumps({"name": "fallow", "version": version}))
     (root / "wrote.json").write_text(json.dumps(report))
     command = [sys.executable, "-c", f"{RUNS_COPY}; raise SystemExit({status})"]
-    gate = {
+    gate: dict[str, object] = {
         "name": "unused",
         "command": command,
         "report": {"type": "fallow", "path": "fallow.json"},

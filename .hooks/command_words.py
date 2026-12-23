@@ -125,12 +125,14 @@ def mentions(words: list[str]) -> bool:
     return False
 
 
-def package_manifest(directory: Path) -> dict[str, object]:
-    """The package.json of a folder, read one time while a run keeps `manifests` open."""
+def manifest_scripts(directory: Path) -> dict[str, object]:
+    """The scripts in the package.json of a folder, which is read one time while a run keeps `manifests` open."""
     from project_files import read_project_file
 
     path = directory / "package.json"
-    return keep("manifests", (str(path),), lambda: read_project_file(path))
+    manifest = keep("manifests", (str(path),), lambda: read_project_file(path))
+    scripts = manifest.get("scripts", {})
+    return scripts if isinstance(scripts, dict) else {}
 
 
 def expanded(command: list[str], directory: Path) -> list[str]:
@@ -153,7 +155,7 @@ def expanded(command: list[str], directory: Path) -> list[str]:
     name = (
         named[1] if named[0] in {"run", "run-script"} and len(named) > 1 else named[0]
     )
-    scripts = package_manifest(where).get("scripts", {})
+    scripts = manifest_scripts(where)
     if mentions(words):
         if BREAK_OR_TAB.search(str(scripts.get(name, ""))):
             raise refusal(
