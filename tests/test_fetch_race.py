@@ -17,12 +17,13 @@ def linked(tmp_path: Path) -> tuple[Path, Path]:
     remote, root, other = (tmp_path / name for name in ("remote", "root", "other"))
     init(remote)
     git(remote, "checkout", "-q", "-B", "main")
-    (remote / "file").write_text("one\n")
-    commit(remote, "one")
+    for text in ("one", "two", "three"):
+        (remote / "file").write_text(text)
+        commit(remote, text)
     git(tmp_path, "clone", "-q", str(remote), str(root))
     git(root, "worktree", "add", "-q", "--detach", str(other))
-    (remote / "file").write_text("two\n")
-    commit(remote, "two")
+    (remote / "file").write_text("four")
+    commit(remote, "four")
     return remote, root
 
 
@@ -60,13 +61,16 @@ def test_a_race_lost_two_times_is_refused(
     tmp_path: Path, linked: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     remote, root = linked
-    moved = f"git -C {shlex.quote(str(root))}"
+    here, there = (f"git -C {shlex.quote(str(path))}" for path in (root, remote))
     action = (
-        f"{moved} update-ref {MAIN} $({moved} -c user.name=a -c user.email=a@b.invalid "
-        f"commit-tree -p {MAIN} -m moved {MAIN}^{{tree}})"
+        f"{here} update-ref {MAIN} {MAIN}~1 && {there} update-ref refs/heads/main "
+        f"$({there} commit-tree -p main -m next main^{{tree}})"
     )
     log = between(monkeypatch, tmp_path, action)
-    with pytest.raises(shipping.ShippingError, match="^git query failed: .*main"):
+    with pytest.raises(
+        shipping.ShippingError,
+        match="^git query failed: .*(update local ref|incorrect old value)",
+    ):
         shipping._remote_base(root, "main", str(remote))
     assert log.read_text() == "fetch\nfetch\n"
 
