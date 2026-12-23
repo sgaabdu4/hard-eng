@@ -101,20 +101,21 @@ impl Landing<'_> {
 
     fn merged_commit(&self) -> Result<String, Vec<String>> {
         let decide::Config { repo, pull, .. } = self.config;
-        let unclear = match self.host.merge(repo, *pull, self.head, self.method.word()) {
+        let (unclear, refused) = match self.host.merge(repo, *pull, self.head, self.method.word()) {
             Put::Merged(commit) => return Ok(commit),
-            Put::Refused { status, message } => {
-                return Err(not_merged(format!(
-                    "merge-refused: the host answered {status} with {message}. Next step: {}",
-                    step(status)
-                )));
-            }
-            Put::Unclear(what) => what,
+            Put::Refused { status, message } => (
+                format!("the host answered {status} with {message}"),
+                Some(status),
+            ),
+            Put::Unclear(what) => (what, None),
         };
         match self.host.pull(repo, *pull) {
-            Ok(found) if !found.merged => Err(vec![format!(
+            Ok(found) if !found.merged => Err(vec![refused.map_or_else(|| format!(
                 "merge-not-seen: {unclear}, and the pull request says that it is not merged. The host can still finish a request that it took. Next step: open the pull request's page; if it is still open there, run the command again."
-            )]),
+            ), |status| format!(
+                "merge-refused: {unclear}, and the pull request then said that it is not merged. Next step: {}",
+                step(status)
+            ))]),
             Ok(found) => found.merge_commit_sha.filter(|id| is_object_id(id)).ok_or_else(|| {
                 vec![format!(
                     "merged-not-read: The merge happened ({unclear}), and the host names no merged commit, so it is not known if the base branch holds the tree that the checks judged. {}",
@@ -142,8 +143,7 @@ impl Landing<'_> {
             )]);
         }
         Ok(format!(
-            "hard-eng merge: merged pull request {pull} of {repo} with {} as {commit}; its tree {tree} is the tree that the checks judged",
-            self.method.word()
+            "hard-eng merge: pull request {pull} of {repo} is merged as {commit}; its tree {tree} is the tree that the checks judged"
         ))
     }
 }
@@ -163,7 +163,7 @@ fn step(status: u16) -> &'static str {
             "check --repo and --pr, and that the token may write to the repository (contents: write)."
         }
         405 => {
-            "read the message: use a --method that the repository allows, or meet the rule of the base branch that it names; then run the command again."
+            "read the message. If a merge is already in progress, wait, then open the pull request's page to see its result. Else use a --method that the repository allows, or meet the rule of the base branch that the message names, and run the command again."
         }
         409 => {
             "the head commit or the base branch changed after the checks; let the checks run on the newest head, then run the command again."

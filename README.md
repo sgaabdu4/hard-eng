@@ -223,7 +223,7 @@ What this stops, and what it does not. With one login for the person and the age
 - It makes the decision of `hard-eng decide` first. On a refusal it prints the same lines. A pull request with no expected check job is not merged either, because no check judged it: `no-check`.
 - Before the merge it reads the pull request and the tip of its base branch. A draft is refused (`draft`). A base branch that is no longer at the commit of the records is refused (`base-moved`). A head that does not hold that commit is refused (`behind`), because the merge would then make a tree that no check judged.
 - It asks the host for the merge one time, with the head commit that was judged as the expected head and with the given method. It never asks a second time and follows no redirect.
-- When the host gives no clear answer, the program reads the pull request again to see if it was merged. If that read fails too, it says that the result is not known.
+- When the host refuses the merge or gives no clear answer, the program reads the pull request again to see if it is merged, by this request or by another one. If that read fails too, it says that the result is not known.
 - After the merge it reads the tree of the merged commit. If that tree is not the judged one, it says that the merge happened and that the base branch holds a tree that no check judged.
 
 The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
