@@ -26,6 +26,7 @@ from tidy_guards import (
     idle,
     idle_worktree,
     inside,
+    left_behind,
     locked,
     logged_ids,
     make_scratch,
@@ -37,6 +38,7 @@ from tidy_guards import (
     push_copies,
     quiet_folders,
     reflog_time,
+    remove_left_behind,
     same_place,
     save_commits,
     tidy_git,
@@ -45,8 +47,9 @@ from tidy_guards import (
 )
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
+# `hard-eng-live-change-` is missing on purpose: a person undoes a live change from it.
 TEMPORARY = re.compile(
-    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal(?:-\d+)?|look|challenge|rules)-[a-z0-9_]{8}"
+    r"hard-eng-(?:challenge|critique|dart-parser|debt-base|decimate|dispute|entries|fallow|fold|gate|gitleaks|head|join|jscpd|look|look-fix|merge|mutation|pubspec|push|red|rev-update|rules|scaffold-check|seal(?:-\d+)?|tidy|tidy-code|update|workflow-check|zone)-[a-z0-9_]{8}"
 )
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (
@@ -90,14 +93,8 @@ def sweep_temporary() -> None:
         with suppress(OSError):
             for path in list(folder.iterdir()):
                 with suppress(OSError):
-                    if (
-                        TEMPORARY.fullmatch(path.name)
-                        and path.is_dir()
-                        and not path.is_symlink()
-                        and time.time() - path.stat().st_mtime > 24 * 3600
-                        and not locked(path)
-                    ):
-                        shutil.rmtree(path)
+                    if TEMPORARY.fullmatch(path.name) and left_behind(path):
+                        remove_left_behind(path)
 
 
 def stop_idle_watcher(worktree: Path) -> None:

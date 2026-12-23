@@ -288,7 +288,7 @@ def _grouped(changes: list[Change], limit: int, rules: Rules) -> list[Group]:
 
 def _build(root: Path, point: str, groups: list[Group]) -> str:
     parent = point
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory(prefix="hard-eng-fold-") as folder:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(folder) / "index")}
         _git(root, "read-tree", point, env=env)
         for group in groups:
