@@ -575,7 +575,8 @@ def remove_left_behind(path: Path) -> None:
     tree = path / "tree"
     if (tree / ".git").is_file() and not tree.is_symlink():
         with suppress(TidyStop):
-            tidy_run(tree, 120, "git", "worktree", "remove", "--force", str(tree))
+            remove = ("git", "worktree", "remove", "--force", "--force")
+            tidy_run(tree, 120, *remove, str(tree))
     shutil.rmtree(path)
 
 
