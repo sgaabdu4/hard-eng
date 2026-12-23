@@ -31,7 +31,7 @@ LEFT = (
 )
 # A page text with none of these cannot change after its load, so its capture needs no quiet time.
 CAN_CHANGE = re.compile(
-    r"<(script|i?frame|object|embed|video|audio|animate|set|template|link|image|use|\w+-)|src|url\(|@import|http-equiv|animation|transition|\son\w+\s*=",
+    r"<(script|i?frame|object|embed|video|audio|animate|set|template|link|image|use|marquee|\w+-)|src|url\(|image-set\(|\sbackground\s*=|@import|http-equiv|animation|transition|\son\w+\s*=",
     re.IGNORECASE,
 )
 opened: list[str] = []
