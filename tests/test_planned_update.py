@@ -186,6 +186,17 @@ def test_the_debt_rule_takes_only_the_planned_update_form(
     assert debt_change.dependency_bump(root, base, planned=True) is (name in EXEMPT)
 
 
+def owes_no_tenth(project: Path, main: str) -> None:
+    """The committed update owes nothing; other work beside it does."""
+    debt.require_shrink(project, main)
+    assert debt.record(project, [], set(), {}) == 0
+    assert schedules(project) == [(2, 0)]
+    write(project, {"module.py": "value = 1\n"})
+    commit(project, "other work beside the update")
+    with pytest.raises(ValueError, match="does not count this PR"):
+        debt.require_shrink(project, main)
+
+
 @pytest.mark.parametrize("lock", [GAINS, LOSES, BOTH], ids=["gains", "loses", "both"])
 def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None:
     write(project, {"package.json": manifest("1.0.0"), LOCK: ENTRIES})
@@ -194,13 +205,7 @@ def test_an_update_with_its_plan_owes_no_tenth(project: Path, lock: str) -> None
     git(project, "switch", "-qc", "bump")
     write(project, {**BUMPED, LOCK: lock})
     commit(project, "bump with its plan")
-    debt.require_shrink(project, main)
-    assert debt.record(project, [], set(), {}) == 0
-    assert schedules(project) == [(2, 0)]
-    write(project, {"module.py": "value = 1\n"})
-    commit(project, "other work beside the update")
-    with pytest.raises(ValueError, match="does not count this PR"):
-        debt.require_shrink(project, main)
+    owes_no_tenth(project, main)
 
 
 UNREAD = {"deno.json": "{}\n", "setup.cfg": "[metadata]\n"}
