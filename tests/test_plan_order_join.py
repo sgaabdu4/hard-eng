@@ -1,4 +1,4 @@
-"""A join of landed hotfixes from the default branch skips only their unchanged history."""
+"""A join of landed work from the default branch skips only its unchanged history."""
 
 import subprocess
 from pathlib import Path
@@ -68,6 +68,70 @@ def test_a_join_does_not_judge_the_history_of_a_hotfix_the_default_branch_holds(
     else:
         with pytest.raises(ValueError, match="regression first"):
             order_problem(repository, develop)
+
+
+def landed_changes(root: Path, kind: str) -> str:
+    """Two changes that landed on the default branch one after the other, each in order in its own pull request; `kind` is the finding that the joined range gives."""
+    if kind == "regression first":
+        write(root, FIX, "TOTAL = 1\n")
+        commit(root, "an earlier landed change of the same file")
+        write(root, PLAN, fix_plan())
+        commit(root, "plan first")
+        write(root, TEST, "def test_tax():\n    assert True\n")
+        commit(root, "failing test")
+        write(root, FIX, "TOTAL = 2\n")
+        return commit(root, "fix")
+    write(root, TEST, "def test_works():\n    assert True\n")
+    commit(root, "an earlier landed change adds the test")
+    write(root, PLAN, plan())
+    return commit(root, "a later plan names that test")
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("kind", ["regression first", "plan first"])
+@pytest.mark.parametrize("landed", [True, False])
+def test_a_join_does_not_judge_the_history_of_an_ordinary_plan_the_default_branch_holds(
+    repository: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    landed: bool,
+    kind: str,
+    push: str,
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    start = git(repository, "rev-parse", "HEAD")
+    default, develop = develop_beside(repository)
+    tip = landed_changes(repository, kind)
+    default_tip(repository, tip if landed else start)
+    join(repository, default, develop)
+    if landed:
+        order_problem(repository, develop)
+    else:
+        with pytest.raises(ValueError, match=kind):
+            order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("where", ["a new plan", "the landed plan"])
+def test_own_late_work_after_a_join_of_an_ordinary_plan_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, where: str, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    default, develop = develop_beside(repository)
+    default_tip(repository, landed_changes(repository, "regression first"))
+    join(repository, default, develop)
+    row = REGRESSION.replace("test_tax", "test_rounding")
+    name = "features/own/PLAN.md" if where == "a new plan" else PLAN
+    text = fix_plan(row if where == "a new plan" else f"{REGRESSION}\n{row}")
+    write(repository, name, text)
+    commit(repository, "own plan row")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "own fix")
+    tests = (repository / TEST).read_text()
+    write(repository, TEST, f"{tests}def test_rounding():\n    assert True\n")
+    commit(repository, "own test after the fix")
+    with pytest.raises(ValueError, match="regression first.*test_rounding") as found:
+        order_problem(repository, develop)
+    assert "test_tax" not in str(found.value)
 
 
 @pytest.mark.parametrize("merges_main", [False, True])
