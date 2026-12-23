@@ -291,16 +291,24 @@ def test_an_older_update_with_a_commit_of_a_person_is_not_published(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    source, target, remote = feature
+    _, target, remote = feature
     gh = use_fake_gh(monkeypatch)
+    fixed_and_overtaken(feature, monkeypatch)
+    _, printed = update_pr_says(target, monkeypatch, capsys)
+    assert on_origin(remote) == "", printed
+    assert gh.calls == []
+
+
+def fixed_and_overtaken(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person fixes the prepared update, and the base takes a newer release."""
+    source, target, _ = feature
     newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
     fix_update_branch(target)
     git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
     base_takes_the_next(feature, monkeypatch)
-    _, printed = update_pr_says(target, monkeypatch, capsys)
-    assert on_origin(remote) == "", printed
-    assert gh.calls == []
 
 
 def base_takes_the_next(
