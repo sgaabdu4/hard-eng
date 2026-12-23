@@ -12,12 +12,12 @@ const HOLD: Duration = Duration::from_secs(10);
 pub struct Seen {
     pub target: String,
     pub authorization: Option<String>,
-    head: String,
+    pub request: String,
 }
 
 impl Seen {
     pub fn header(&self, name: &str) -> Option<String> {
-        self.head
+        self.request
             .lines()
             .skip(1)
             .filter_map(|line| line.split_once(':'))
@@ -146,6 +146,21 @@ pub fn serve(handler: impl Fn(&Seen, u16) -> Reply + Send + 'static) -> std::io:
     })
 }
 
+fn is_whole(request: &[u8]) -> bool {
+    let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let stated = String::from_utf8(request[..end].to_vec())
+        .ok()
+        .and_then(|head| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+        });
+    request.len() >= end + 4 + stated.unwrap_or(0)
+}
+
 fn answer(
     mut stream: TcpStream,
     handler: &impl Fn(&Seen, u16) -> Reply,
@@ -156,7 +171,7 @@ fn answer(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];
-    while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+    while !is_whole(&request) {
         match stream.read(&mut chunk) {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
@@ -174,7 +189,7 @@ fn answer(
     let mut call = Seen {
         target,
         authorization: None,
-        head: text,
+        request: text,
     };
     call.authorization = call.header("authorization");
     if let Ok(mut log) = seen.lock() {
