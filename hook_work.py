@@ -1,5 +1,6 @@
 """`hook-work`: run the real command line of a hook entry with the hook code of a base ref and a head ref, count the work it does, then time it beside a control."""
 
+import argparse
 import contextlib
 import json
 import os
@@ -31,6 +32,7 @@ from hook_work_case import (
     extract_tree,
     git,
     grouped_open_name,
+    link_submodules,
     open_groups,
     open_lines,
     open_name,
@@ -303,6 +305,7 @@ class Clone(NamedTuple):
     scratch: Path
     counter: Path
     roots: tuple[OpenPath, ...] = ()
+    home: Path | None = None
 
     @property
     def state(self) -> Path:
@@ -343,7 +346,9 @@ class Clone(NamedTuple):
             counts.mkdir()
         self.restore_state()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        env = environment(self.path, self.counter if count else None, counts)
+        counter = self.counter if count else None
+        env = environment(self.home or self.path, counter, counts)
+        env["CLAUDE_PROJECT_DIR"] = str(self.path)
         done = subprocess.run(
             self.command(),
             cwd=self.path,
@@ -399,6 +404,7 @@ class Measured(NamedTuple):
     last_lines: dict[str, str]
     opened: dict[str, OpenCounts]
     timed: str | None = None
+    linked: "Measured | None" = None
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -469,20 +475,43 @@ def sampler_excess(counted: Counted) -> bool:
     return head > base + max(abs(base - control), spread)
 
 
-def verdict(
-    name: str, counted: Counted, timing: Timings | None, timed: str | None
-) -> str:
-    if reason := timed or blocker(counted, ENTRIES[name].gates):
-        return f"{name}: no verdict, {reason}"
-    assert timing is not None
+def counts_fit(counted: Counted) -> bool:
     low = lows(counted, "calls")
     allowed = noise(counted, "calls") + low["base"] // CALL_SHARE
-    fewer = low["head"] <= low["base"] + allowed and all(
+    return low["head"] <= low["base"] + allowed and all(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
-    excess = sampler_excess(counted)
-    reason = "; sampler reads per scan above the allowed spread" if excess else ""
+
+
+def differs(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """The linked worktree says something that the plain clone does not, so its counts are shown."""
+    if linked.timed or blocker(linked.counted, gates):
+        return True
+    return counts_fit(counted) and not counts_fit(linked.counted)
+
+
+def verdict(
+    name: str,
+    counted: Counted,
+    timing: Timings | None,
+    timed: str | None,
+    linked: Measured | None = None,
+) -> str:
+    gates = ENTRIES[name].gates
+    if reason := timed or blocker(counted, gates):
+        return f"{name}: no verdict, {reason}"
+    forms = [counted]
+    if linked is not None:
+        if reason := linked.timed or blocker(linked.counted, gates):
+            return f"{name}: no verdict, in a linked worktree {reason}"
+        forms.append(linked.counted)
+    assert timing is not None
+    fewer = all(map(counts_fit, forms))
+    excess = any(map(sampler_excess, forms))
+    only_linked = counts_fit(counted) and not fewer
+    reason = "; more work in a linked worktree" if only_linked else ""
+    reason += "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
     return f"{name}: counts head <= base: {'yes' if fewer and not excess else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}{reason}"
 
@@ -528,18 +557,27 @@ def unlike_ends(counted: Counted) -> tuple[str, str] | None:
     return None
 
 
-def measure(
-    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
-) -> Measured:
+def count_form(clones: dict[str, Clone], count_runs: int) -> Measured:
+    """One unmeasured run of each side of one form of checkout, then its counted runs; no timing."""
     for side in SIDES:
         clones[side].once(count=False)
     counted, last_lines, opened = counted_runs(clones, count_runs)
-    if blocker(counted, clones["base"].entry.gates):
-        return Measured(counted, None, last_lines, opened)
-    if unlike := unlike_ends(counted):
+    if not blocker(counted, clones["base"].entry.gates) and (
+        unlike := unlike_ends(counted)
+    ):
         side, why = unlike
         last_lines[side] = str(counted[side][-1]["last line"])
         return Measured(counted, None, last_lines, opened, why)
+    return Measured(counted, None, last_lines, opened)
+
+
+def measure(
+    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
+) -> Measured:
+    form = count_form(clones, count_runs)
+    counted, _, last_lines, opened = form[:4]
+    if form.timed or blocker(counted, clones["base"].entry.gates):
+        return form
     bests: Bests = []
     control_readings: list[float] = []
     for _ in range(repeats):
@@ -618,6 +656,11 @@ def changed_files(clone: Path, branch: str) -> list[str]:
     return git(clone, "diff", "--name-only", f"{branch}..HEAD").splitlines()
 
 
+LINKED = ("session", "stop", "pre-push")
+# Enough to drop one odd run; the plain clone holds the full count of runs.
+LINKED_RUNS = 2
+
+
 def prepare(
     name: str,
     case: Path,
@@ -674,6 +717,28 @@ def scratch_folder() -> Generator[Path]:
             time.sleep(0.25)
 
 
+def in_worktree(case: Path, clone: Clone) -> Clone:
+    """The same clone as a linked worktree of it, where agents work; it keeps the clone's name, so its state, and its temp folder."""
+    path = clone.scratch / "linked" / clone.path.name
+    if not path.exists():
+        git(clone.path, "worktree", "add", "-q", "--force", str(path), "hook-work")
+        link_submodules(case, path)
+    return clone._replace(path=path, home=clone.path)
+
+
+def measure_entry(
+    name: str, case: Path, clones: dict[str, Clone], args: argparse.Namespace
+) -> Measured:
+    """The entry in the plain clones and, for the entries that agents run in worktrees, the counts in linked ones too."""
+    samples = timed_samples(args.samples, name)
+    done = measure(clones, samples, args.runs, args.count_runs)
+    if name in LINKED and done.timing:
+        beside = {side: in_worktree(case, clone) for side, clone in clones.items()}
+        linked = count_form(beside, min(args.count_runs, LINKED_RUNS))
+        done = done._replace(linked=linked)
+    return done
+
+
 @stops_exit()
 def main(argv: list[str]) -> int:
     args = parser(sorted(ENTRIES)).parse_args(argv)
@@ -712,12 +777,7 @@ def main(argv: list[str]) -> int:
                     and not (clones["base"].path / SOURCE_MARKER).exists()
                 ):
                     unmeasured.add(name)
-                measured[name] = measure(
-                    clones,
-                    timed_samples(args.samples, name),
-                    args.runs,
-                    args.count_runs,
-                )
+                measured[name] = measure_entry(name, case, clones, args)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
@@ -726,6 +786,9 @@ def main(argv: list[str]) -> int:
     )
     for name in names:
         print("\n".join(count_lines(name, measured[name], source)))
+        linked = measured[name].linked
+        if linked and differs(measured[name].counted, linked, ENTRIES[name].gates):
+            print("\n".join(count_lines(f"{name}-linked", linked, source)))
         if name in unmeasured:
             print(UPDATE_NOT_MEASURED)
     print(
@@ -735,7 +798,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(cpu_lines(name, measured[name].timing)))
     print()
     for name in names:
-        print(verdict(name, *measured[name][:2], measured[name].timed))
+        done = measured[name]
+        print(verdict(name, *done[:2], done.timed, done.linked))
     return 0
 
 
