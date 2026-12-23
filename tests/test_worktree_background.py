@@ -15,7 +15,7 @@ import pytest
 import ship_actions
 import stale_updates
 import update_runner
-from conftest import git
+from conftest import OLD, git
 from shipping import Shipment, ShippingError
 from test_tidy import age, fake_gh, linked, make_target, unmerged
 from test_worktree_forge import idle
@@ -202,6 +202,28 @@ def test_the_merge_time_tidy_survives_the_removal_of_its_task_worktree(
     assert not git(primary, "branch", "--list", "done")
     assert not task.exists()
     assert not Path(command[5]).exists()
+
+
+def test_the_code_copy_of_the_merge_time_tidy_is_young_for_the_sweep(
+    primary: Path,
+    tmp_path: Path,
+    own_temporary: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hooks = tmp_path / "old-hooks"
+    hooks.mkdir()
+    (hooks / "ship_actions.py").write_text("")
+    os.utime(hooks, (OLD, OLD))
+    monkeypatch.setattr(ship_actions, "__file__", str(hooks / "ship_actions.py"))
+    task = linked(primary, "task")
+    calls = record_tidy_starts(monkeypatch, task)
+    monkeypatch.setenv("TMPDIR", str(own_temporary))
+    ship_actions.start_tidy(task)
+    code = Path(calls[0][0][5])
+    assert code.name.startswith("hard-eng-tidy-code-")
+    assert code.parent == own_temporary.resolve()
+    stale_updates.sweep_temporary()
+    assert (code / "ship_actions.py").is_file()
 
 
 @pytest.mark.parametrize("layout", ["--symlinks", "--copies"])
