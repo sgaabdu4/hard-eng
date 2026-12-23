@@ -632,6 +632,7 @@ def test_judge_runs_on_the_other_client_not_the_same_one(
         bare=False,
         feature_map=False,
         judge=True,
+        judge_agent=None,
         judge_model=None,
     )
     key = agent_results.run_key(opts_codex, "abc", False, ("1", "iso"))
@@ -697,6 +698,7 @@ def test_judge_runs_on_the_other_client_not_the_same_one(
         installed=SOURCE,
         bare=False,
         judge=True,
+        judge_agent=None,
         judge_model=None,
         feature_map=False,
     )
