@@ -3169,6 +3169,7 @@ fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> F
         "bin/dart",
         r#"#!/bin/sh
 echo start >> "$HOME/starts"
+echo "$1 $2" > "$HOME/words"
 cat "$HOME/answer"
 "#,
     )?;
@@ -3246,6 +3247,10 @@ cat "$HOME/answer"
         }
         write(dir, file, edit)?;
     }
+    assert_eq!(
+        fs::read_to_string(home.join("words"))?,
+        "--suppress-analytics analyze\n"
+    );
     let options = app.join("analysis_options.yaml");
     write(&app, "lib/main.dart", "import 'package:extra/value.dart';")?;
     write(&cache, "lib/value.dart", "export '../../outside.dart';")?;
