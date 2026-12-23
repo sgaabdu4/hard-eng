@@ -151,8 +151,7 @@ def make_recipe(
             after = with_make_values(found[2].partition(";")[0], values or {})
             for name in names:
                 needs.setdefault(name.lstrip("@"), []).extend(after.split())
-    first = next(iter(needs), None)
-    queue = [*targets] or [first] * bool(first)
+    queue = [*targets] or [*needs][:1]
     wanted: set[str] = set()
     parts: list[str] = []
     while queue:
