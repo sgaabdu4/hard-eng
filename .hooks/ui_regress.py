@@ -673,64 +673,6 @@ def base_capture_recovery(
     return steps
 
 
-def _capture_step(
-    head: Mapping[str, object],
-    name: str,
-    positional: bool,
-    lead: int | None = None,
-    *,
-    ring: str = "",
-) -> str:
-    import shlex
-
-    route = head.get("route")
-    if positional:
-        from ui_position import replay_opening
-
-        opening = replay_opening(head)
-        route = opening[0] if opening else head.get("manual_start") or route
-    name = shlex.quote(name)
-    same = "the same start scripts as the head capture"
-    scripts = bool(head.get("start_scripts"))
-    env = ""
-    if scripts:
-        from browser import INIT_SCRIPTS
-
-        env = f"with `{INIT_SCRIPTS}` set to {same}, "
-    replay = head.get("replay")
-    if isinstance(replay, dict) and (replay.get("steps") or replay.get("steps_hash")):
-        setup = "the same starting route and steps" if positional else "the same steps"
-        if lead is not None:
-            setup = (
-                f"the same starting route and only the steps before click {lead + 1}"
-            )
-        return (
-            f"{env}run `python3 .hooks/hard-eng.py browser capture --states <file> --session <fresh-name>{ring}` "
-            f"using a states file entry named {name} with {setup}, "
-            "with `--state <file>` when the page needs a sign-in"
-        )
-    if (
-        head.get("steps")
-        or head.get("viewport_height") not in (None, 900)
-        or (positional and head.get("manual_start"))
-    ):
-        steps = ", ".join(map(str, cast(list[object], head.get("steps") or [])))
-        actions = f", take the same steps ({steps})" if steps else ""
-        opened = (
-            f" with {same} (`--init-script <file>` for each, in the same order)"
-            if scripts
-            else ""
-        )
-        return (
-            f"set a fresh session to {head.get('width')} x {head.get('viewport_height')}, open {route}{opened}{actions}, then run "
-            f"`python3 .hooks/hard-eng.py browser measure --session <name> --name {name}{ring}`"
-        )
-    return (
-        f"{env}run `python3 .hooks/hard-eng.py browser capture {shlex.quote(f'<url>{route}')} --session <fresh-name> --name {name}{ring}`, "
-        "with `--state <file>` when the page needs a sign-in"
-    )
-
-
 def _at_update(update: str, take: str) -> str:
     return (
         f"Commit your work, check out the Hard Eng update commit of this branch with `git switch --detach {update[:12]}` "
@@ -751,7 +693,9 @@ def _base_steps(
 ) -> str:
     """How to take the base capture of this head capture: at the base, or at the update commit of this branch when `update` names it."""
     ring = " --ring '<selector>'" if before and head.get("ring_boxes") else ""
-    take = _capture_step(
+    from ui_base_steps import capture_step
+
+    take = capture_step(
         head, stem if before else f"{stem}-base", positional or before, ring=ring
     )
     if ring:
@@ -783,8 +727,10 @@ def _update_anchor(
         }
     )
     name = f"{stem}-start"
-    here = _capture_step(anchor, name, False, step)
-    there = _capture_step(anchor, f"{name}-base", False, step)
+    from ui_base_steps import capture_step
+
+    here = capture_step(anchor, name, False, step)
+    there = capture_step(anchor, f"{name}-base", False, step)
     what = (LEAD_CAPTURE if lead else START_CAPTURE)["what"]
     return (
         f"Click step {step + 1} is absent at the Hard Eng update commit {update[:12]}, "
