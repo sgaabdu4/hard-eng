@@ -5,7 +5,6 @@ import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
-from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 
 from suite_settings import (
@@ -39,6 +38,8 @@ JEST_MATCH = [
 NODE_MATCH = [
     f"**/{name}.?(c|m)[jt]s" for name in ("{*.,*-,*_,}test", "test-*", "test/**/*")
 ]
+SLASHED = re.compile(r"/.*/[a-z]*")
+USED_VARIABLE = re.compile(r"\$[({]?(\w+)")
 SCRIPT_FILE = re.compile(
     r"(?:^|/)(?:package\.json|[^/]*\.(?:sh|bash|mk|toml|ya?ml)|[^/.]+)$"
 )
@@ -116,23 +117,19 @@ class Project:
     tests: dict[str, list[str]]
     settings: Settings
     named: dict[str, list[str]] = field(default_factory=dict)
+    places: list[str] = field(init=False)
+    variables: set[str] = field(init=False)
 
-    @cached_property
-    def places(self) -> list[str]:
-        """Each listed file and folder."""
-        parents = {
-            str(one) for name in self.texts for one in PurePosixPath(name).parents
-        }
-        return sorted({*self.texts, *parents} - {"."})
-
-    @cached_property
-    def variables(self) -> set[str]:
-        """Each variable that a script or a task file of the project names."""
-        return {
+    def __post_init__(self) -> None:
+        """List each file and folder, and each variable that a script or a task file names."""
+        folders = {folder_of(name) for name in self.texts}
+        parents = {str(one) for name in folders for one in PurePosixPath(name).parents}
+        self.places = sorted({*self.texts, *folders, *parents} - {".", ""})
+        self.variables = {
             found[1]
             for name, text in self.texts.items()
             if SCRIPT_FILE.search(name)
-            for found in re.finditer(r"\$[({]?(\w+)", text)
+            for found in USED_VARIABLE.finditer(text)
         }
 
     def below(self, kind: str, folder: str | None) -> set[str]:
@@ -269,7 +266,6 @@ def filtered(
     return named if len(clear) == len(words) else named | picked.doubted()
 
 
-@cache
 def word_pattern(body: str) -> re.Pattern[str]:
     try:
         return re.compile(body, re.IGNORECASE)
@@ -278,7 +274,7 @@ def word_pattern(body: str) -> re.Pattern[str]:
 
 
 def regex_names(word: str, name: str) -> bool:
-    body = word[1:].rpartition("/")[0] if re.fullmatch(r"/.*/[a-z]*", word) else word
+    body = word[1:].rpartition("/")[0] if SLASHED.fullmatch(word) else word
     return word_pattern(body).search(f"{ROOT}/{name}") is not None
 
 

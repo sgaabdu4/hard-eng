@@ -53,6 +53,7 @@ TEST_WORK = re.compile(r"(?i)test|e2e|check|verify|quality|(?<![a-z])ci(?![a-z])
 JOB_ENV = re.compile(
     r"""\becho\s+["']?(\w+)=([^"'\n]*?)["']?\s*>>\s*["']?\$\{?GITHUB_ENV\b"""
 )
+PART_LINE = re.compile(r"(?m)^---.*$")
 EXPORT_LINE = re.compile(r"(?m)^export\b")
 PLAIN_NAME = re.compile(r"\.(?:spec|test)\.")
 TEST_CALL = re.compile(
@@ -274,7 +275,7 @@ def pipeline_texts(walk: Walk, name: str, above: tuple[str, ...] = ()) -> list[s
     """A pipeline file behind the local files that it includes, so that its own keys win."""
     from gitlab_ci import gitlab_pipeline
 
-    text = re.sub(r"(?m)^---.*$", "", walk.project.texts[name])
+    text = PART_LINE.sub("", walk.project.texts[name])
     pipeline = gitlab_pipeline(text)
     entries = included(pipeline[0].get("include")) if pipeline else []
     return [

@@ -109,6 +109,9 @@ LIFECYCLE = {
     "version": ("preversion", "version", "postversion"),
 }
 WRITTEN = re.compile(r"(?:>|\btee\s+(?:-a\s+)?)\s*[\"']?([\w./-]+)")
+LIST_GROWS = re.compile(r"\w+\+=")
+TEST_TOOL = re.compile("test|e2e")
+SHELL_LINE = re.compile(r"#!.*\b(?:ba|z|da)?sh\b")
 ONLY_TELLS = word_set("--version --help -h --clearCache --init --markers --fixtures")
 PATH_RUNNERS = word_set(
     "playwright vitest jest node deno flutter dart pytest py.test"
@@ -302,7 +305,7 @@ class Walk:
         if at == len(words):
             return [self.kept(place, inner) if segment.op in {"&&", "||"} else inner]
         words = words[at:]
-        if re.match(r"\w+\+=", words[0]):
+        if LIST_GROWS.match(words[0]):
             changed = {**place.values, words[0].partition("+")[0]: ()}
             return [replace(place, values=changed)]
         if words[0] in {"cd", "pushd", "popd"}:
@@ -520,7 +523,7 @@ class Walk:
             sure = not NO_TESTS_WORD.search(" ".join(words[1:]))
         else:
             sure = (
-                re.search("test|e2e", head)
+                TEST_TOOL.search(head)
                 or any(TASK_WORD.match(word) for word in words[1:])
                 or any(
                     re.search(TESTS_WORD, name) and not NO_TESTS_WORD.search(name)
@@ -619,7 +622,7 @@ class Walk:
         if not self.entered(place, "file", name, *words):
             return True
         inner = replace(place, source=name)
-        if name.endswith((".sh", ".bash")) or re.match(r"#!.*\b(?:ba|z|da)?sh\b", text):
+        if name.endswith((".sh", ".bash")) or SHELL_LINE.match(text):
             values = {**place.values, **given_words(words)}
             self.script_text(
                 script_folders(text, folder_of(name)), replace(inner, values=values)

@@ -22,6 +22,7 @@ SHOWN_EXPRESSION = re.compile(r"\$\{ci:([^}]*)\}")
 VARIABLE = re.compile(
     r"\$(?:\{(?P<long>ci:[^}]*|\w+|[@*#])(?:\[[@*]\])?(?::?-(?P<other>[^}]*))?\}|(?P<short>\w+|[@*#]))"
 )
+BRACES = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
 ARRAY = re.compile(r"(\w+\+?)=")
 HERE = r'"?\$\{?(?:0|BASH_SOURCE(?:\[0\])?)\}?"?'
 SCRIPT_FOLDER = re.compile(rf"\$\(\s*dirname\s+(?:--\s+)?{HERE}\s*\)|\$\{{0%/\*\}}")
@@ -113,7 +114,7 @@ def with_values(
 
 def braces(word: str) -> list[str]:
     """A word with its shell brace lists written out."""
-    found = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", word)
+    found = BRACES.search(word)
     if not found:
         return [word]
     return [
