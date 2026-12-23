@@ -1,5 +1,5 @@
 use super::{
-    Dependency, Side, alias_in_spec, catalog_tables, catalog_values, collect_deps, impact,
+    Dependency, Lock, Side, alias_in_spec, catalog_tables, catalog_values, collect_deps, impact,
     map_path, path_in_spec, texts,
 };
 use serde_json::Value;
@@ -79,19 +79,19 @@ impl Reader<'_> {
         self.dependencies.keys().cloned().collect()
     }
 
-    pub fn reached(&self, installed: Option<&[Dependency]>) -> BTreeSet<String> {
+    pub fn reached(&self, lock: Option<&Lock>) -> BTreeSet<String> {
         let mut own = Vec::new();
         let is_read = collect_deps(self.manifest, &mut own);
-        let Some(installed) = installed.filter(|_| is_read) else {
+        let Some(lock) = lock.filter(|_| is_read) else {
             return self.every();
         };
         let mut found = BTreeSet::new();
-        for one in installed {
+        for one in &lock.stated {
             let names = [Some(one.name.as_str()), alias_in_spec(&one.spec)];
             let dirs = names.into_iter().flatten();
             found.extend(dirs.filter_map(|name| self.by_name.get(name)).cloned());
         }
-        for one in &own {
+        for one in own.iter().chain(&lock.placed) {
             let Some(links) = self.root_links(one) else {
                 return self.every();
             };
@@ -109,12 +109,15 @@ impl Reader<'_> {
             let text = value.trim();
             let path = path_in_spec(text);
             let mut near = self.places(text);
-            near.extend(
-                path.and_then(|rest| map_path(self.real_root, self.real_root, "", rest))
-                    .filter(|dir| self.dependencies.contains_key(dir)),
-            );
+            let own = path
+                .and_then(|rest| map_path(self.real_root, self.real_root, "", rest))
+                .filter(|dir| self.dependencies.contains_key(dir));
+            let is_package = own.is_some();
+            near.extend(own);
             let is_known = match path {
-                Some(rest) => self.is_outside(rest),
+                Some(rest) if self.is_outside(rest) => true,
+                Some(_) if text.starts_with("link:") && !is_package => return None,
+                Some(_) => false,
                 None => !found.is_empty() || !text.starts_with("workspace:"),
             };
             if near.is_empty() && !is_known {
