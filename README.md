@@ -147,9 +147,9 @@ Details: [setup.sh](setup.sh) · [setup.py](setup.py) · [new_project.py](new_pr
 **Small change criteria** (docs-only, or **all four** hold):
 
 - **Size:** ≤20 changed lines across ≤3 non-doc files.
-- **Files:** No added, deleted, renamed, or binary files.
+- **Files:** No added, deleted, renamed, or binary files. Exception: up to 3 files renamed with no edit, when import lines of app code follow them. Those lines do not count. A move, a test file, a file that a tool may find by its name or folder (such as `index`, or a file below `api`, `app` or `pages`) and a file beside another of the old or new name stay big.
 - **Protected paths:** No edits to dependencies, CI, Hard Eng folders, gate/instruction files, or database/backend configs (`Deno`, `Prisma`, `Appwrite`, `Supabase`, `*.sql`, `migrations/`).
-- **Tests:** No removed test lines (blank lines and non-test imports excluded).
+- **Tests:** No removed test lines (blank lines and non-test imports excluded). Exception: a line replaced in place, when only a quoted text differs. App code must change that text in the same way at a place that a person sees: in a common HTML element, in its `title`, `alt`, `label`, `aria-label` or `placeholder`, or in a Dart `Text`. Each other changed line of app code must be such a change too. A text in a constant, a locale file or Python does not count.
 
 **[HE Plan](.agents/skills/he-plan/SKILL.md) steps:**
 
