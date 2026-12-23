@@ -1,8 +1,9 @@
-"""Rebuild each embedded official skill folder exactly from the upstream commit its SOURCE.json records."""
+"""Rebuild each embedded official skill folder exactly from the upstream commit its SOURCE.json records, and open the daily pull request that moves the due pins."""
 
 import argparse
 import io
 import json
+import os
 import posixpath
 import re
 import shutil
@@ -24,6 +25,50 @@ SAME_PAGE = re.compile(r"\]\(#([^)\s]+)\)")
 HEADING_ID = re.compile(r"^(#{1,6} .*?)[ \t]*\{:? *#([\w-]+) *\}[ \t]*$", re.MULTILINE)
 NOTICE = "Changed by Hard Eng's `official_skills.py` from the upstream file at the commit in `SOURCE.json`: formatting, local links and size splits."
 NOTICE_BYTES = len(f"\n{NOTICE}\n".encode())
+PINS_BRANCH = "pins/official-copies"
+PINS_BASE = "develop"
+PINS_TITLE = "Move the pins of the official skill copies"
+PINS_BOT = (
+    "-c",
+    "user.name=github-actions[bot]",
+    "-c",
+    "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+)
+PIN_PATH = re.compile(
+    r"\.agents/(?:skill-sources/[\w.-]+|skills/[\w.-]+/references/official/.+)"
+)
+PINS_BODY = """## Summary
+
+- Each official skill copy or skill submodule here trailed its source past the two-day cutoff.
+- This change moves those pins and rebuilds the copies. It changes nothing else.
+- The daily job opened this branch. It never merges it.
+
+If GitHub holds the checks, select **Approve workflows to run** in the merge box.
+If the check asks for a plan, add one to this branch.
+
+<details><summary>Commands that the job ran</summary>
+
+```text
+{steps}```
+
+</details>
+
+## Before and after
+
+```mermaid
+flowchart LR
+  A[Old pin] --> B[Freshness<br>fails]
+```
+
+```mermaid
+flowchart LR
+  A[New pin] --> B[Freshness<br>passes]
+```
+
+Undo: revert the commit of this pull request.
+
+Not checked: whether the new upstream text is right for agents; read the diff before the merge.
+"""
 LOOKUP = re.compile(r' ?\(via `(?:npx|pnpx) [^`]*? retrieve "([^"]+)"`\)')
 
 
@@ -277,18 +322,111 @@ def sync(
     formatter(record)
 
 
-def main() -> None:
+def move_due(root: Path, work: Path) -> int:
+    """Move each source pin that the freshness check calls due, and write the change to `pins.patch`; no patch when nothing moved or a pin needs a person."""
+    from dependency_bump import apply_repairs, due_repairs
+    from gate_config import load_groups
+
+    groups = load_groups(root)
+    for group in groups:
+        group["checks"] = [
+            gate for gate in group["checks"] if gate["name"] == "source-freshness"
+        ]
+    repairs, manual = due_repairs(root, groups)
+    if code := apply_repairs(root, repairs, manual, work / "steps.txt"):
+        return code
+    git(root, "add", "--all", "--", ".agents")
+    if patch := git(root, "diff", "--cached", "--binary"):
+        (work / "pins.patch").write_bytes(patch)
+    return 0
+
+
+def pins_body(steps: str) -> str:
+    return PINS_BODY.format(steps=steps)
+
+
+def own_pull(repository: str) -> str | None:
+    """The open pull request of the pin branch in this repository; a fork can use the same branch name."""
+    fields = "url,isCrossRepository"
+    listed = subprocess.run(
+        ["gh", "pr", "list", "--repo", repository, "--state", "open"]
+        + ["--head", PINS_BRANCH, "--json", fields],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    pulls = json.loads(listed.stdout)
+    return next((p["url"] for p in pulls if not p["isCrossRepository"]), None)
+
+
+def publish(root: Path, work: Path, repository: str) -> int:
+    """Push the patch as one commit on the pin branch and open its pull request; an open one stays as it is."""
+    if url := own_pull(repository):
+        print(
+            f"Nothing pushed: {url} is open. "
+            "Later moves wait until a person merges or closes it."
+        )
+        return 0
+    git(root, "apply", "--cached", str(work / "pins.patch"))
+    changed = git(root, "diff", "--cached", "--name-only", "-z").decode()
+    others = [name for name in changed.split("\0") if name]
+    if others := [name for name in others if not PIN_PATH.fullmatch(name)]:
+        print(
+            "Refused: the patch changes a path that is not a pin or an official copy: "
+            + ", ".join(others)
+        )
+        return 1
+    git(root, *PINS_BOT, "commit", "--quiet", "--message", PINS_TITLE)
+    login = "credential.https://github.com.helper=!gh auth git-credential"
+    subprocess.run(
+        ["git", "-c", login, "push", "--quiet", "--force", "origin"]
+        + [f"HEAD:refs/heads/{PINS_BRANCH}"],
+        cwd=root,
+        check=True,
+    )
+    body = work / "body.md"
+    body.write_text(pins_body((work / "steps.txt").read_text()))
+    opened = subprocess.run(
+        ["gh", "pr", "create", "--repo", repository, "--base", PINS_BASE]
+        + ["--head", PINS_BRANCH, "--title", PINS_TITLE, "--body-file", str(body)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if opened.returncode == 0:
+        print(opened.stdout, end="")
+        return 0
+    print(
+        f"GitHub did not open the pull request: {opened.stderr.strip()}\n"
+        f"The branch {PINS_BRANCH} is pushed. If GitHub does not permit Actions to create "
+        'pull requests, turn on "Allow GitHub Actions to create and approve pull requests" in '
+        "Settings > Actions > General, then run this workflow again.\n"
+        f"Or open it by hand at https://github.com/{repository}/compare/"
+        f"{PINS_BASE}...{PINS_BRANCH}?expand=1 with this text:\n\n{body.read_text()}"
+    )
+    return 1
+
+
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--bump",
         action="store_true",
         help="move each recorded commit to the upstream default branch head first",
     )
-    bump = parser.parse_args().bump
+    daily = "of the daily job in Hard Eng's own repository, with the folder that holds its patch"
+    parser.add_argument("--move-due", type=Path, help=f"the first step {daily}")
+    parser.add_argument("--publish", type=Path, help=f"the second step {daily}")
+    chosen = parser.parse_args()
+    if chosen.move_due:
+        return move_due(SOURCE, chosen.move_due)
+    if chosen.publish:
+        return publish(SOURCE, chosen.publish, os.environ["GITHUB_REPOSITORY"])
     for folder in folders(SOURCE):
-        sync(folder, bump=bump)
+        sync(folder, bump=chosen.bump)
         print(folder.relative_to(SOURCE))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

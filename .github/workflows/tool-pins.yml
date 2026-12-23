@@ -29,3 +29,60 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .hooks/hard-eng.py tool-pins
+
+  # Two jobs: the first runs outside code with read access, the second gets only its patch.
+  official-copies:
+    name: official copies
+    if: github.repository == 'sgaabdu4/hard-eng'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # Read the pins and the copies.
+    outputs:
+      moved: ${{ steps.move.outputs.moved }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - name: Move each due pin of an official copy or a skill submodule
+        id: move
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MISE_NPM_PACKAGE_MANAGER: bun
+        run: |
+          mkdir "$RUNNER_TEMP/pins"
+          bun x --package="@jdxcode/mise-$(uname -s | tr '[:upper:]' '[:lower:]')-$(echo "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')@2026.12.14" mise --no-config exec uv@0.14.0 python@3.12 -- uv run --no-project --with pyyaml python official_skills.py --move-due "$RUNNER_TEMP/pins"
+          if [ -s "$RUNNER_TEMP/pins/pins.patch" ]; then echo moved=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.move.outputs.moved == 'true'
+        with:
+          name: pins
+          path: ${{ runner.temp }}/pins
+          retention-days: 3
+
+  official-copies-pr:
+    name: official copies pull request
+    needs: official-copies
+    if: needs.official-copies.outputs.moved == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # Push the branch pins/official-copies.
+      pull-requests: write # Open its pull request; a person starts the checks and lands it.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pins
+          path: ${{ runner.temp }}/pins
+      - name: Open one pull request with the moved pins
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 official_skills.py --publish "$RUNNER_TEMP/pins"
