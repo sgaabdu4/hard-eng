@@ -14,14 +14,16 @@ from e2e_accounts import (
 )
 from e2e_accounts_py import Span
 
-VERB = r"(?:^|/)(?:(?:change|update|reset|set|revoke)[-_]?)?"
 ADDRESSES = {
-    "password": re.compile(rf"[\w*/.:-]*?{VERB}passwords?\*{{0,2}}"),
+    "password": re.compile(
+        r"[\w*/.:-]*?(?:^|/)(?:(?:change|update|reset|set)[-_]?)?passwords?\*{0,2}"
+    ),
     "role": re.compile(
-        rf"[\w*/.:-]*?{VERB}(?:roles?|permissions?|memberships?)\*{{0,2}}"
+        r"[\w*/.:-]*?(?:(?:^|/)(?:change|update|reset|set|revoke)[-_]?(?:role|permission|membership)s?"
+        r"|/(?:users|members|accounts)/[\w*:.-]+/role)\*{0,2}"
     ),
     "session": re.compile(
-        rf"[\w*/.:-]*?{VERB}(?:sessions?|sign-?out|log-?out)\*{{0,2}}"
+        r"[\w*/.:-]*?(?:^|/)(?:sign-?out|log-?out|revoke[-_]?sessions?)\*{0,2}"
     ),
 }
 EVERY_REQUEST = ("**", "**/*")
@@ -39,7 +41,10 @@ JS_PLAIN_ROUTE = re.compile(
     r"await\s+(?:page|context)\s*\.\s*route\s*\(\s*(['\"`])([\w*/.:-]+)\1\s*,\s*"
     r"(?:async\s*)?\(?\s*(\w+)\s*\)?\s*=>\s*(\{\s*)?(?:(?:await|return)\s+)?\3\s*\.\s*fulfill\s*\("
 )
-JS_ROUTE_END = re.compile(r"\)\s*;?\s*(\}\s*)?,?\s*\)\s*;")
+JS_ROUTE_END = re.compile(
+    r"\)\s*;?\s*(\}\s*)?,?\s*\)[ \t]*(?:;|\n\s*(?!in\b|instanceof\b)[\w$}])"
+)
+JS_OPEN_HEAD = re.compile(r"\b(?:if|for|while|with|else|do)\b")
 BARE_NAME = re.compile(
     r"(?<!expect\()(?<![\w$.])([A-Za-z_$][\w$]*)\b(?!\s*\.)(?:\s*=(?![=>])\s*(page\s*\.)?)?"
 )
@@ -104,6 +109,10 @@ def _js_tests(code: str) -> list[tuple[Span, list[Route]]]:
 def _js_route(code: str, flat: str, body: int, at: int) -> Route | None:
     """The place and address of the route call at an offset when it is a statement of the test body whose handler only fulfils; else None."""
     start = max(flat.rfind(mark, body - 1, at) for mark in ";{}") + 1
+    line = flat.rfind("\n", start, at) + 1
+    last = flat[start:line].rstrip()
+    if last.endswith(")") and not JS_OPEN_HEAD.search(last):
+        start = line
     start += len(flat[start:]) - len(flat[start:].lstrip())
     plain = JS_PLAIN_ROUTE.match(code, start)
     before = flat[body:start]
