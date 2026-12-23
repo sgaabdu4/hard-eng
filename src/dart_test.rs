@@ -75,15 +75,13 @@ fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
         Runner::Flutter(program) => (program, true),
     };
     let mut command = work::tool_command(program, start.package);
-    command
-        .envs(work::TEST_ENV)
-        .env("DART_SUPPRESS_ANALYTICS", "true");
+    command.envs(work::TEST_ENV).arg("--suppress-analytics");
     if let Some(cache) = std::env::var_os("PUB_CACHE") {
         command.env("PUB_CACHE", cache);
     }
     if flutter {
-        command.args(["--suppress-analytics", "--no-version-check"]);
-        command.args(["test", "--no-pub", "--machine", "--coverage"]);
+        command.args(["--no-version-check", "test", "--no-pub"]);
+        command.args(["--machine", "--coverage"]);
     } else {
         command.args(["test", "--reporter=expanded"]);
         command.arg(joined("--file-reporter=json:", report));
