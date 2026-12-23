@@ -441,6 +441,20 @@ def py_case_unresolvable(source: str, raw_node: str) -> bool:
     return "[" in raw_node and _eval_py_parametrize(source, raw_node)[1]
 
 
+def same_py_test(before: str, after: str, raw_node: str) -> bool:
+    """True when both sources hold the test with one syntax tree, its decorators and those of its class included."""
+    if not has_py_test(before, raw_node) or not has_py_test(after, raw_node):
+        return False
+    cls_name, _, func_name = raw_node.partition("[")[0].rpartition("::")
+    dumps: list[list[str]] = []
+    for source in (before, after):
+        found, _ = _find_py_func(ast.parse(source), cls_name or None, func_name)
+        if found is None:
+            return False
+        dumps.append([ast.dump(node) for node in (*found[0], found[3])])
+    return dumps[0] == dumps[1]
+
+
 def _assign_target_names(stmt: ast.stmt) -> set[str]:
     if isinstance(stmt, ast.Assign):
         return {t.id for t in stmt.targets if isinstance(t, ast.Name)}
