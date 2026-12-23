@@ -34,7 +34,8 @@ def verdicts(
     root: Path, base: str, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[str, str, list[tuple[str, str]]]:
     """The refusal of the full check and of the push check, and each replayed test with its fix commit."""
-    found, replays = [], []
+    found: list[str] = []
+    replays: list[tuple[str, str]] = []
     for push in ("", "refs/heads/fix/tax"):
         monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
         with keeping("references"):
