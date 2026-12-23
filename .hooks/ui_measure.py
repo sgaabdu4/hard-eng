@@ -954,10 +954,12 @@ def write_record(
     pointer_held: bool = False,
     navigation_steps: list[str] | None = None,
     manual_start: str | None = None,
+    loaded_url: str = "",
     start_scripts: list[str] | None = None,
     opening: str = "",
     unmoved: bool = False,
 ) -> Path:
+    from browser_notes import loaded_address, opened_route
     from capture_fresh import engine_pins
     from route_privacy import capture_location
 
@@ -982,15 +984,14 @@ def write_record(
         payload["steps"] = list(steps)
     if step_targets:
         payload["step_targets"] = list(step_targets)
-    if navigation_steps:
-        payload["navigation_steps"] = navigation_steps
-    if start_scripts:
-        payload["start_scripts"] = start_scripts
     state = {
         "settle_limit": settle_limit or None,
         "pointer_held": pointer_held or None,
         "unmoved": unmoved or None,
+        "navigation_steps": navigation_steps or None,
+        "start_scripts": start_scripts or None,
         "manual_start": manual_start or None,
+        "loaded_route": opened_route(loaded_address(loaded_url, route)) or None,
         "replay": {"opening": opening} if opening else None,
         "route_redacted": route_redacted if route else None,
     }
