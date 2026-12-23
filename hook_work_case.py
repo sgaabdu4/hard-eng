@@ -6,10 +6,13 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
-from collections.abc import Callable
+import tempfile
+from collections import Counter
+from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
 
 SOURCE = Path(__file__).resolve().parent
@@ -36,6 +39,9 @@ DOCS = {
 }
 
 
+OpenPath = tuple[str, str]
+OpenCounts = Counter[OpenPath]
+MAX_OPEN_LINES = 20
 PUSH_COPY = re.compile(r"^(/hard-eng-pushes-[0-9]+/hard-eng-push-)[a-z0-9_]{8}(?=/|$)")
 SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
@@ -110,6 +116,60 @@ def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
     for pattern, replacement in OPEN_GROUPS.get(scope, ()):
         name = pattern.sub(replacement, name)
     return name
+
+
+def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
+    for scope, root in roots:
+        if path == root or path.startswith(root + "/"):
+            return scope, path[len(root) :]
+    return "", path
+
+
+def open_roots(source: Path) -> tuple[OpenPath, ...]:
+    home = Path.home()
+    temporary = {Path("/tmp"), Path(tempfile.gettempdir())}
+    if folder := os.environ.get("TMPDIR"):
+        temporary.add(Path(folder).absolute())
+    roots = [("~", str(home)), ("~", str(home.resolve()))]
+    for path in temporary:
+        roots.extend((("temp ", str(path)), ("temp ", str(path.resolve()))))
+    roots.sort(key=lambda item: len(item[1]), reverse=True)
+    return (("source ", str(source)), ("tool ", str(SOURCE)), *roots)
+
+
+def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
+    roots = open_roots(source)
+    grouped: OpenCounts = Counter()
+    for (scope, name), count in counts.items():
+        if not scope:
+            scope, name = open_name(name, roots)
+        grouped[scope, grouped_open_name(scope, name)] += count
+    return grouped
+
+
+def display_open(path: OpenPath) -> str:
+    scope, name = path
+    if scope == "unnamed":
+        return "opens without a path"
+    return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
+
+
+def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
+    return ", ".join(
+        f"{side} {sum(counts[path] for path in paths)}"
+        for side, counts in grouped.items()
+    )
+
+
+def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
+    paths = sorted(diffs, key=lambda path: (-diffs[path], path))
+    lines = [
+        f"    {display_open(path)}: {open_columns(grouped, [path])}"
+        for path in paths[:MAX_OPEN_LINES]
+    ]
+    if rest := paths[MAX_OPEN_LINES:]:
+        lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
+    return lines
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
@@ -468,3 +528,18 @@ def standard_case(scratch: Path, sealed: dict[str, str]) -> Path:
     git(case, "add", "README.md")
     git(case, *IDENTITY, "commit", "-q", "-m", "a one-line change")
     return case
+
+
+def lookups_too_long(_signal: int, _frame: object) -> None:
+    raise TimeoutError("the lookups passed their time limit")
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float) -> Generator[None]:
+    """One total time limit for the lookups inside, below the limit of their CI job."""
+    signal.signal(signal.SIGALRM, lookups_too_long)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
