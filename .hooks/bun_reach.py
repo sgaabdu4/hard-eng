@@ -5,6 +5,7 @@ import shlex
 import shutil
 import subprocess
 from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -15,14 +16,18 @@ TEST_ROLES = frozenset({"tests", "tests-behind-utc"})
 BUN_NAMES = frozenset({"bun", "bunx"})
 SHELLS = frozenset({"sh", "bash"})
 PASSED_OVER = frozenset({"exec", "command", "env", "time"})
+SETS_UP = frozenset({"install", "i", "add", "remove", "update", "pm"}) | frozenset(
+    {"--version", "-v", "--revision"}
+)
+MAKES, STARTS = "makes coverage only with", "starts Bun through a shell and needs"
 MISSING_PIN = (
-    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool store "
+    "The tests gate {does} the pinned Bun {pin}, and the tool store "
     "has no bun of it; the gate's own {name} is Bun {found}. Run "
     "`python3 .hooks/hard-eng.py check --full` once with a network connection to "
     "install the pinned tools."
 )
 INCOMPLETE_PIN = (
-    "The tests gate makes coverage only with the pinned Bun {pin}, and the tool "
+    "The tests gate {does} the pinned Bun {pin}, and the tool "
     "store's Bun {pin} is incomplete: its {name} is absent or cannot run. Remove "
     "the folder `{folder}`, then run `python3 .hooks/hard-eng.py check --full` once "
     "with a network connection to install the pinned tools."
@@ -44,7 +49,7 @@ class BunStart(NamedTuple):
 
 
 def script_bun(script: str) -> str | None:
-    """The first command of a shell script that is `bun` or `bunx` without a path."""
+    """The first command of a shell script that is `bunx`, or `bun` with a word that can start tests, both without a path."""
     if "bun" not in script:
         return None
     from workflow_shell import (
@@ -56,7 +61,9 @@ def script_bun(script: str) -> str | None:
 
     for _, line, _ in logical_shell_lines(script):
         for segment in split_shell_segments(line):
-            for word in segment.tokens:
+            for word, after in pairwise([*segment.tokens, ""]):
+                if word == "bun" and after in SETS_UP:
+                    break
                 if word in BUN_NAMES:
                     return word
                 if not (
@@ -78,13 +85,24 @@ def bun_start(command: list[str]) -> BunStart | None:
             # npx runs its own copy of the npm package and does not read PATH.
             version = [first, "--no", "--offline", "bun", "--version"]
             return BunStart("bun", version, command[at + 1 :])
-    elif program in SHELLS and len(command) > 2:
-        flags = command[1]
-        if flags[:1] == "-" and flags[1:].isalpha() and flags[-1] == "c":
-            name = script_bun(command[2])
-            if name is not None:
-                return BunStart(name, [first, flags, f"{name} --version"], None)
+    elif program in SHELLS and any("bun" in word for word in command[2:]):
+        return shell_bun_start(command)
     return None
+
+
+def shell_bun_start(command: list[str]) -> BunStart | None:
+    from update_gates import _shell_script
+
+    script = _shell_script(command)
+    name = script_bun(script) if script else None
+    if script is None or name is None:
+        return None
+    shell = command[: command.index(script)]
+    for before, word in pairwise(shell):
+        # Any other word is a script file, and the rest are its arguments.
+        if word[:1] not in "-+" and before[-1:] not in "oO":
+            return None
+    return BunStart(name, [*shell, f"{name} --version"], None)
 
 
 def starts_bun_tests(role: object, command: list[str]) -> bool:
@@ -151,7 +169,7 @@ def pinned_test_command(
     pin, folder = pinned_bun()
     name, version, words = start
     needed = "bun" if words is not None else name
-    program = folder / needed
+    program, does = folder / needed, STARTS if words is None else MAKES
     if program.is_file() and os.access(program, os.X_OK):
         environment["PATH"] = os.pathsep.join([str(folder), environment["PATH"]])
         if words is None:
@@ -159,7 +177,7 @@ def pinned_test_command(
         return [str(program), *(["x"] if name == "bunx" else []), *words]
     if folder.parent.is_dir():
         raise ValueError(
-            INCOMPLETE_PIN.format(pin=pin, name=needed, folder=folder.parent)
+            INCOMPLETE_PIN.format(does=does, pin=pin, name=needed, folder=folder.parent)
         )
     try:
         answer = subprocess.run(
@@ -174,7 +192,7 @@ def pinned_test_command(
         found = answer.stdout.strip() or "none"
     except OSError:
         found = "none"
-    raise ValueError(MISSING_PIN.format(pin=pin, name=name, found=found))
+    raise ValueError(MISSING_PIN.format(does=does, pin=pin, name=name, found=found))
 
 
 def link_bun_outside_mise(storage: Path, environment: dict[str, str]) -> None:
