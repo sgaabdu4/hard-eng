@@ -23,6 +23,7 @@ from test_update_pr import BRANCH, FakeGh
 from test_update_pr_hygiene import built, gh, remote_branch, world
 from test_update_release_order import NO_NEWER, READY, ROWS, in_row
 from test_update_runner import install_hook
+from update_edit_texts import FORMATTER_EDITS, WAITING_RECORD
 
 __all__ = ["built", "gh", "repairable", "world"]
 
@@ -288,14 +289,7 @@ def test_the_stash_step_of_a_waiting_record_brings_the_edits_back(
     with pytest.raises(ValueError, match="records no old finding of lint") as refused:
         debt_update.judge_update(target, base, NO_GATES, (set(), {}))
     text = str(refused.value)
-    assert (
-        "if you have edits that are not committed, set them aside with `git stash`; run"
-        in text
-    )
-    assert (
-        "then go back with `git switch -`, and if you set edits aside, put them back "
-        "with `git stash pop`" in text
-    )
+    assert WAITING_RECORD in text
     remote = tmp_path / "remote.git"
     git(target, "clone", "-q", "--bare", str(target), str(remote))
     git(target, "remote", "add", "origin", str(remote))
@@ -319,12 +313,7 @@ def test_the_step_of_the_formatter_refusal_keeps_the_edits(
     (repository / "app.ts").write_text("an edit\n")
     with pytest.raises(ValueError, match="would overwrite local changes") as refused:
         update_gates.formatted_changes(tree, repository, {"app.ts"}, legacy=False)
-    assert str(refused.value) == (
-        "would overwrite local changes:  M app.ts. If a person or an agent made these "
-        "edits, commit them on a separate branch, then go back with `git switch -`. If "
-        "nobody made them, a Git hook or a filter of the project makes them in each new "
-        "checkout: change that hook or filter on the shipping base"
-    )
+    assert str(refused.value) == FORMATTER_EDITS
     git(repository, "switch", "-q", "-c", "mine")
     kept = commit(repository, "My edit")
     with monkeypatch.context() as inside:
