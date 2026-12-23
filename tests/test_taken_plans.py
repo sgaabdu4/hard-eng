@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import agent_hooks
+import project_files
 import pytest
 from change_size import size_verdict
 from conftest import (
@@ -24,7 +25,6 @@ from conftest import (
     secrets_gates,
 )
 from gate_config import JsonObject
-from project_files import keeping, left_out
 from test_plan_parent import with_parent
 from test_planned_update import ENTRIES, GAINS, LOCK, manifest
 from test_planned_update import KEPT as OWES_NOTHING
@@ -412,7 +412,7 @@ def test_a_version_update_beside_a_taken_plan_owes_no_debt_fixes(
     helper(root, taken)
     write(root, {"package.json": manifest("1.0.1"), LOCK: GAINS})
     monkeypatch.setattr("project_files.LEFT_OUT", set(taken), raising=False)
-    with keeping("references", "listings"):
+    with project_files.keeping("references", "listings"):
         assert OWES_NOTHING in size_verdict(root)[1]
 
 
@@ -751,7 +751,7 @@ def test_a_second_look_that_fails_gives_the_first_answer(
     assert f"Hard Eng: {WORDS}" in shown.words
     assert "Verification failed; don't claim done." in shown.words
     assert len(runs) == (2 if row.startswith("the check") else 1)
-    assert left_out() == []
+    assert project_files.left_out() == []
 
 
 def test_a_passed_second_look_is_remembered_until_a_file_changes(
