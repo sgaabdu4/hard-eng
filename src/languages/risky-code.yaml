@@ -38,112 +38,43 @@ rules:
               - pattern: ctx.query
               - pattern: ctx.params
               - pattern: context.params
-      - patterns:
+      - &route
+        patterns:
           - pattern-either:
               - pattern-inside: "export async function $METHOD($FIRST, { params }, ...) { ... }"
               - pattern-inside: "export async function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
               - pattern-inside: "export function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
-          - pattern: params
+              - pattern-inside: "export async function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
+              - pattern-inside: "export function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
+          - pattern-either:
+              - pattern: params
+              - pattern: $PART
           - metavariable-regex:
               metavariable: $METHOD
               regex: ^(GET|POST|PUT|PATCH|DELETE)$
-      - patterns:
+      - &given
+        patterns:
           - pattern-either:
-              - pattern-inside: "({ ..., query, ... }, $RES, ...) => $DO"
-              - pattern-inside: "({ ..., query, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "async ({ ..., query, ... }, $RES, ...) => $DO"
-              - pattern-inside: "async ({ ..., query, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "function $NAME({ ..., query, ... }, $RES, ...) { ... }"
-              - pattern-inside: "async function $NAME({ ..., query, ... }, $RES, ...) { ... }"
-          - pattern: query
+              - pattern-inside: "({ ..., $PART, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "({ ..., $PART, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., $PART, ... }: $TYPE, $RES, ...) => { ... }"
+              - pattern-inside: "({ ..., $PART, ... }: $TYPE, $RES, ...) => $DO"
+              - pattern-inside: "function $NAME({ ..., $PART, ... }, $RES, ...) { ... }"
+              - pattern-inside: "function $NAME({ ..., $PART, ... }: $TYPE, $RES, ...) { ... }"
+          - pattern: $PART
+          - metavariable-regex: &parts
+              metavariable: $PART
+              regex: ^(query|params|body|headers|cookies)$
           - metavariable-regex:
               metavariable: $RES
               regex: ^(_?res|response|reply)\b
-      - patterns:
+      - &taken
+        patterns:
           - pattern-inside: |
-              const { ..., query, ... } = $REQ
+              const { ..., $PART, ... } = $REQ
               ...
-          - pattern: query
-          - metavariable-regex:
-              metavariable: $REQ
-              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
-      - patterns:
-          - pattern-either:
-              - pattern-inside: "({ ..., params, ... }, $RES, ...) => $DO"
-              - pattern-inside: "({ ..., params, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "async ({ ..., params, ... }, $RES, ...) => $DO"
-              - pattern-inside: "async ({ ..., params, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "function $NAME({ ..., params, ... }, $RES, ...) { ... }"
-              - pattern-inside: "async function $NAME({ ..., params, ... }, $RES, ...) { ... }"
-          - pattern: params
-          - metavariable-regex:
-              metavariable: $RES
-              regex: ^(_?res|response|reply)\b
-      - patterns:
-          - pattern-inside: |
-              const { ..., params, ... } = $REQ
-              ...
-          - pattern: params
-          - metavariable-regex:
-              metavariable: $REQ
-              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
-      - patterns:
-          - pattern-either:
-              - pattern-inside: "({ ..., body, ... }, $RES, ...) => $DO"
-              - pattern-inside: "({ ..., body, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "async ({ ..., body, ... }, $RES, ...) => $DO"
-              - pattern-inside: "async ({ ..., body, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "function $NAME({ ..., body, ... }, $RES, ...) { ... }"
-              - pattern-inside: "async function $NAME({ ..., body, ... }, $RES, ...) { ... }"
-          - pattern: body
-          - metavariable-regex:
-              metavariable: $RES
-              regex: ^(_?res|response|reply)\b
-      - patterns:
-          - pattern-inside: |
-              const { ..., body, ... } = $REQ
-              ...
-          - pattern: body
-          - metavariable-regex:
-              metavariable: $REQ
-              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
-      - patterns:
-          - pattern-either:
-              - pattern-inside: "({ ..., headers, ... }, $RES, ...) => $DO"
-              - pattern-inside: "({ ..., headers, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "async ({ ..., headers, ... }, $RES, ...) => $DO"
-              - pattern-inside: "async ({ ..., headers, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "function $NAME({ ..., headers, ... }, $RES, ...) { ... }"
-              - pattern-inside: "async function $NAME({ ..., headers, ... }, $RES, ...) { ... }"
-          - pattern: headers
-          - metavariable-regex:
-              metavariable: $RES
-              regex: ^(_?res|response|reply)\b
-      - patterns:
-          - pattern-inside: |
-              const { ..., headers, ... } = $REQ
-              ...
-          - pattern: headers
-          - metavariable-regex:
-              metavariable: $REQ
-              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
-      - patterns:
-          - pattern-either:
-              - pattern-inside: "({ ..., cookies, ... }, $RES, ...) => $DO"
-              - pattern-inside: "({ ..., cookies, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "async ({ ..., cookies, ... }, $RES, ...) => $DO"
-              - pattern-inside: "async ({ ..., cookies, ... }, $RES, ...) => { ... }"
-              - pattern-inside: "function $NAME({ ..., cookies, ... }, $RES, ...) { ... }"
-              - pattern-inside: "async function $NAME({ ..., cookies, ... }, $RES, ...) { ... }"
-          - pattern: cookies
-          - metavariable-regex:
-              metavariable: $RES
-              regex: ^(_?res|response|reply)\b
-      - patterns:
-          - pattern-inside: |
-              const { ..., cookies, ... } = $REQ
-              ...
-          - pattern: cookies
+          - pattern: $PART
+          - metavariable-regex: *parts
           - metavariable-regex:
               metavariable: $REQ
               regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
@@ -295,6 +226,16 @@ rules:
       - pattern: BigInt(...)
       - pattern: +$VALUE
       - pattern: $VALUE.length
+      - pattern: $ONE * $TWO
+      - pattern: $ONE - $TWO
+      - pattern: $ONE / $TWO
+      - pattern: $ONE % $TWO
+      - pattern: new Date(...)
+      - patterns:
+          - pattern: $VALUES.filter(($ONE, ...) => <... $LIST.$HAS($ONE) ...>)
+          - metavariable-regex:
+              metavariable: $HAS
+              regex: ^(has|includes)$
       - pattern: $VALUES.map(() => ...)
       - patterns:
           - pattern: $VALUES.map(($UNUSED, ...) => ...)
@@ -367,6 +308,8 @@ rules:
           - pattern: "`...`"
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
+          - pattern-not-inside: "{ ..., error: $SAID, ... }"
+          - pattern-not-inside: "{ ..., message: $SAID, ... }"
           - pattern-not-inside: console.$SAY(...)
           - pattern-not-inside: logger.$SAY(...)
           - pattern-not-inside: log.$SAY(...)
@@ -380,6 +323,8 @@ rules:
               - pattern: '"$SQL" + $VALUE'
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
+          - pattern-not-inside: "{ ..., error: $SAID, ... }"
+          - pattern-not-inside: "{ ..., message: $SAID, ... }"
           - pattern-not-inside: console.$SAY(...)
           - pattern-not-inside: logger.$SAY(...)
           - pattern-not-inside: log.$SAY(...)
@@ -430,6 +375,26 @@ rules:
       taint_intrafile: true
       taint_assume_safe_functions: true
     pattern-sources:
+      - *route
+      - *given
+      - *taken
+      - pattern-either:
+          - pattern: ctx.query
+          - pattern: ctx.params
+          - pattern: event.queryStringParameters
+          - pattern: event.pathParameters
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.headers["$HEADER"]
+              - pattern: $REQ.headers.get("$HEADER")
+              - pattern: $REQ.header("$HEADER")
+              - pattern: $REQ.get("$HEADER")
+          - metavariable-regex: &names
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx\.req|ctx\.request|c\.req|context\.req|context\.request|event\.request)$
+          - metavariable-regex:
+              metavariable: $HEADER
+              regex: (?i)^(?!host$|origin$|referer$|x-forwarded-)
       - patterns:
           - pattern-either:
               - pattern: $REQ.query
@@ -443,9 +408,7 @@ rules:
               - pattern: new URL($REQ.url, ...).searchParams.get(...)
               - pattern: $REQ.$ONE.query
               - pattern: $REQ.$ONE.body
-          - metavariable-regex: &names
-              metavariable: $REQ
-              regex: ^(req|request|_req|_request|ctx\.req|ctx\.request|c\.req|context\.req|context\.request|event\.request)$
+          - metavariable-regex: *names
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -467,7 +430,19 @@ rules:
       - pattern: parseInt(...)
       - pattern: Number.parseInt(...)
       - pattern: encodeURIComponent(...)
-      - pattern: new URL("...", ...)
+      - patterns:
+          - pattern: new URL("$FIXED", ...)
+          - metavariable-regex:
+              metavariable: $FIXED
+              regex: ^https?://[^/]
+      - patterns:
+          - pattern-either:
+              - pattern: $URL.searchParams.set(..., $VALUE)
+              - pattern: $URL.searchParams.append(..., $VALUE)
+              - pattern: $URL.pathname = $VALUE
+              - pattern: $URL.search = $VALUE
+              - pattern: $URL.hash = $VALUE
+          - focus-metavariable: $VALUE
       - patterns:
           - pattern: $LIST[...]
           - metavariable-regex:
@@ -498,14 +473,38 @@ rules:
           - pattern: $TEXT
           - metavariable-regex:
               metavariable: $TEXT
-              regex: ^([`"'](/[^/]|https?://[^/$"'`]+/)|(`\$\{)?process\.env\.)
+              regex: ^[`"'](/[^/]|https?://[^/?#$"'`]+[/?#])
       - patterns:
-          - pattern-either:
-              - pattern: "`${$START}...${$REST}...`"
-              - pattern: $START + $REST
+          - pattern: $START + $REST
           - metavariable-regex:
               metavariable: $START
-              regex: ^(\$\{)?(env\.|config\.|this\.|[A-Z][A-Z0-9_]*\b|\w*([bB]ase|[aA]pi|[oO]rigin)\w*)
+              regex: ^(?!["'`][^"'`]*["'`]$)(?!.*://["'`]$)
+          - focus-metavariable: $REST
+      - patterns:
+          - pattern: "`${$START}...${$REST}...`"
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^`\$\{[^}]*\}(?!://)
+          - focus-metavariable: $REST
+      - patterns:
+          - pattern: "`...${$START}...${$REST}...`"
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^`https?://[^$`]*\$\{[^}]*\}[^$`]*[/?#:]
+          - focus-metavariable: $REST
+      - patterns:
+          - pattern: $ADDRESS += $REST
+          - pattern-not-inside: |
+              let $ADDRESS = "";
+              ...
+          - pattern-not-inside: |
+              let $ADDRESS = "https://";
+              ...
+          - pattern-not-inside: |
+              let $ADDRESS = "http://";
+              ...
           - focus-metavariable: $REST
       - patterns:
           - pattern-either:
@@ -513,10 +512,36 @@ rules:
                   if (<... $CHECK(..., $VALUE, ...) ...>) $THEN
                   ...
               - pattern-inside: if (<... $CHECK(..., $VALUE, ...) ...>) { ... }
+              - pattern-inside: |
+                  $CHECK($VALUE, ...);
+                  ...
+              - pattern-inside: |
+                  await $CHECK($VALUE, ...);
+                  ...
           - pattern: $VALUE
           - metavariable-regex:
               metavariable: $CHECK
               regex: ^([\w.]*\.)?(is(?=[A-Z_])(?!String|Array|Empty|NaN|Nil|Null|Undefined)|validate|assert|allow|check)\w*$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $VALUE.startsWith("$HOST") ...>) $THEN
+                  ...
+              - pattern-inside: if (<... $VALUE.startsWith("$HOST") ...>) { ... }
+          - pattern: $VALUE
+          - metavariable-regex:
+              metavariable: $HOST
+              regex: ^https?://[^/]+/
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $FORM.test($VALUE) ...>) $THEN
+                  ...
+              - pattern-inside: if (<... $FORM.test($VALUE) ...>) { ... }
+          - pattern: $VALUE
+          - metavariable-regex:
+              metavariable: $FORM
+              regex: ^([A-Z][A-Z0-9_]*$|/\^https\??:\\/\\/[\w(\[])
     pattern-propagators:
       - patterns:
           - pattern-either:
@@ -532,7 +557,26 @@ rules:
           - pattern-either:
               - pattern: fetch($URL, ...)
               - patterns:
-                  - pattern: $LIB($URL, ...)
+                  - pattern-either:
+                      - patterns:
+                          - pattern: $LIB($URL, ...)
+                          - pattern-not: "$LIB({ ... }, ...)"
+                          - pattern-not-inside: |
+                              const $URL = { ... }
+                              ...
+                      - pattern: "$LIB({ ..., url: $URL, ... }, ...)"
+                      - pattern: "$LIB({ ..., baseURL: $URL, ... }, ...)"
+                      - patterns:
+                          - pattern-either:
+                              - pattern-inside: |
+                                  const $SET = { ..., url: $URL, ... }
+                                  ...
+                                  $LIB($SET, ...)
+                              - pattern-inside: |
+                                  const $SET = { ..., baseURL: $URL, ... }
+                                  ...
+                                  $LIB($SET, ...)
+                          - pattern: $URL
                   - metavariable-regex:
                       metavariable: $LIB
                       regex: ^(axios|got|ky)(\.(get|post|put|patch|delete|head|request|stream))?$
@@ -543,6 +587,10 @@ rules:
           - pattern-not-inside: |
               if (<... $LIST.has(<... $URL ...>) ...>) $THEN
               ...
+          - pattern-not-inside: |
+              if (<... $LIST.some($ONE => <... $URL ...>) ...>) $THEN
+              ...
+          - pattern-not-inside: if (<... $LIST.some($ONE => <... $URL ...>) ...>) { ... }
           - pattern-not-inside: |
               if (<... $URL.hostname ...>) $THEN
               ...
@@ -566,6 +614,7 @@ rules:
       taint_intrafile: true
       taint_assume_safe_functions: true
       taint_assume_safe_comparisons: true
+      taint_assume_safe_indexes: true
     pattern-sources:
       - patterns:
           - pattern-either:
@@ -576,11 +625,70 @@ rules:
               - pattern: $REQ.body.$ONE
               - pattern: $REQ.cookies.$ONE
           - metavariable-regex: *names
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  const { ..., $ONE, ... } = $REQ.$PART
+                  ...
+              - pattern-inside: |
+                  const { ..., $KEY: $ONE, ... } = $REQ.$PART
+                  ...
+          - pattern: $ONE
+          - metavariable-regex: *names
+          - metavariable-regex: *parts
     pattern-sanitizers:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $RES.setHeader("$HEADER", $KIND)
+                          ...
+                      - pattern-inside: |
+                          $RES.set("$HEADER", $KIND)
+                          ...
+                      - pattern-inside: |
+                          $RES.header("$HEADER", $KIND)
+                          ...
+                      - pattern-inside: |
+                          $RES.writeHead(..., { ..., "$HEADER": $KIND, ... })
+                          ...
+                      - pattern-inside: |
+                          $RES.set({ ..., "$HEADER": $KIND, ... })
+                          ...
+                  - metavariable-regex:
+                      metavariable: $HEADER
+                      regex: (?i)^content-type$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          $RES.type($KIND)
+                          ...
+                      - pattern-inside: |
+                          $RES.contentType($KIND)
+                          ...
+          - pattern-either:
+              - pattern: $RES.$SEND($TEXT, ...)
+              - pattern: $RES.status(...).$SEND($TEXT, ...)
+          - metavariable-regex:
+              metavariable: $KIND
+              regex: (?i)^["'`](?!\.?x?html|text/html|application/xhtml|image/svg|\.?svg|\$)
+          - focus-metavariable: $TEXT
+      - patterns:
+          - pattern-inside: |
+              $RES.attachment(...)
+              ...
+          - pattern-either:
+              - pattern: $RES.$SEND($TEXT, ...)
+              - pattern: $RES.status(...).$SEND($TEXT, ...)
+          - focus-metavariable: $TEXT
       - pattern: Number(...)
       - pattern: parseInt(...)
       - pattern: parseFloat(...)
       - pattern: $VALUE.length
+      - patterns:
+          - pattern: $SHOWN.$FIELD = $VALUE
+          - focus-metavariable: $VALUE
       - pattern: "{...}"
       - pattern: "[...]"
       - patterns:

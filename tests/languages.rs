@@ -976,7 +976,7 @@ fn a_risky_setup_of_a_server_is_a_finding_in_each_kind_of_file() -> Tested {
 
 fn route(line: &str) -> String {
     format!(
-        "import {{ exec }} from \"node:child_process\";\nimport * as cp from \"child_process\";\nimport {{ promisify }} from \"node:util\";\nimport express from \"express\";\nimport {{ db, sql }} from \"./db\";\n\nconst run = promisify(exec);\nexport const app = express();\napp.get(\"/a\", async (req, res) => {{\n  const {{ name }} = req.query;\n  {line}\n  res.end(name);\n}});\n"
+        "import {{ exec }} from \"node:child_process\";\nimport * as cp from \"child_process\";\nimport {{ promisify }} from \"node:util\";\nimport express from \"express\";\nimport {{ db, sql }} from \"./db\";\n\nconst run = promisify(exec);\nexport const app = express();\napp.get(\"/a\", async (req, res) => {{\n  const {{ name }} = req.query;\n  {line}\n  res.json({{ name }});\n}});\n"
     )
 }
 
@@ -1098,6 +1098,8 @@ fn a_request_in_a_script_is_followed_to_a_shell_a_database_an_address_and_a_page
     assert_eq!(risky(&repo, "server.ts", bad)?, marked(bad));
     let good = include_str!("fixtures/risky/good.ts.txt");
     assert_eq!(risky(&repo, "server.ts", good)?, Vec::<String>::new());
+    let parts = include_str!("fixtures/risky/parts.ts.txt");
+    assert_eq!(risky(&repo, "server.ts", parts)?, marked(parts));
     let line = "export async function a(req: Req, db: Db): Promise<void> {\n  await db.query(`SELECT a FROM t ORDER BY ${req.query.name}`);\n}\n";
     write(&repo.root, "server.ts", line)?;
     has(
@@ -1116,6 +1118,55 @@ fn a_request_in_python_is_followed_to_a_shell_a_redirect_and_a_page() -> Tested 
     assert_eq!(risky(&repo, "server.py", bad)?, marked(bad));
     let good = include_str!("fixtures/risky/good.py.txt");
     assert_eq!(risky(&repo, "server.py", good)?, Vec::<String>::new());
+    let parts = include_str!("fixtures/risky/parts.py.txt");
+    assert_eq!(risky(&repo, "server.py", parts)?, marked(parts));
+    Ok(())
+}
+
+#[test]
+fn a_page_whose_values_are_all_escaped_is_no_open_html() -> Tested {
+    let repo = project("lang-escaped", &[])?;
+    let page = |text: &str| {
+        format!(
+            "const app = express();\napp.get(\"/a\", (req, res) => {{\n  const page = {text};\n  res.json(page);\n}});\n"
+        )
+    };
+    for good in [
+        "`<b>${escapeHtml(req.query.name)}</b>`",
+        "`<b>${he.encode(req.query.name)}</b>`",
+        "`<a href=\"/x?q=${encodeURIComponent(req.query.name)}\">x</a>`",
+    ] {
+        let found = risky(&repo, "page.js", &page(good))?;
+        assert_eq!(found, Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "`<b>${req.query.name}</b>`",
+        "`<b>${show(req.query.name)}</b>`",
+        "`<b>${escapeHtml(req.query.name)} ${req.query.two}</b>`",
+        "`<b>${escapeHtml(req.query.name)}` + req.query.two + \"</b>\"",
+    ] {
+        let found = risky(&repo, "page.js", &page(bad))?;
+        assert_eq!(found, ["3 raw-html-format"], "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_very_long_file_is_judged_function_by_function_and_named() -> Tested {
+    let repo = project("lang-long", &[])?;
+    let filler = "// A line of a long file that holds no code at all.\n".repeat(2_100);
+    let own = "export async function a(req, res) {\n  await fetch(req.query.url);\n  ask(req.query.url);\n}\nasync function ask(url) {\n  await fetch(url);\n}\n";
+    let wanted = "server.js:2 request-in-address";
+    let other = "server.js:6 request-in-address";
+    let long = "each function is judged alone: server.js";
+    write(&repo.root, "server.js", own)?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &[wanted, other]);
+    assert!(!heard.contains(long), "{heard}");
+    write(&repo.root, "server.js", &format!("{own}{filler}"))?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &[wanted, long]);
+    assert!(!heard.contains(other), "{heard}");
     Ok(())
 }
 
@@ -1164,7 +1215,7 @@ fn data_for_search_engines_with_each_bracket_escaped_is_no_open_html() -> Tested
 #[test]
 fn a_log_line_that_only_speaks_of_a_password_passes_and_one_that_shows_it_does_not() -> Tested {
     let repo = project("lang-log", &[])?;
-    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s is %s\", user, given)  # python-logger-credential-disclosure\n";
+    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s is %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s: %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"asked for the password of %s\", DATA[\"password\"])  # python-logger-credential-disclosure\n    logger.info(\"the api key: %s\", os.getenv(\"SHOP_API_KEY\"))  # python-logger-credential-disclosure\n    logger.info(\"password reset for %s, id=%s\", user, given)\n    logger.info(\"the token count for %s is %s\", user, given)\n";
     assert_eq!(risky(&repo, "app.py", text)?, marked(text));
     Ok(())
 }
