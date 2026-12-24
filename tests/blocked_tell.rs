@@ -114,30 +114,76 @@ fn each_cause_names_its_own_step_and_the_step_of_a_person_stands_first() -> Test
          blocked: review: provider one is not signed in\n\
          waits: review, test\n\
          next: a person starts the runner\n\
-         next: a person signs in to the provider\n"
+         next: a person signs in to provider one\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_step_to_sign_in_names_each_provider_that_needs_it() -> Tested {
+    let text = record(
+        vec![model("one", Kind::SignIn), model("two", Kind::SignIn)],
+        &[("review", true)],
+        &[],
+    )?;
+    let told = told(&[&saved("tell-sign-in", &text)?])?;
+    assert!(
+        told.out
+            .ends_with("next: a person signs in to provider one, two\n"),
+        "{}",
+        told.out
     );
     Ok(())
 }
 
 #[test]
 fn each_kind_of_model_stop_has_its_own_words() -> Tested {
-    let mut seen = Vec::new();
-    for (name, kind) in [
-        ("tell-kind-a", Kind::Quota),
-        ("tell-kind-b", Kind::SignIn),
-        ("tell-kind-c", Kind::Connection),
-        ("tell-kind-d", Kind::TimeOut),
-        ("tell-kind-e", Kind::Silence),
+    for (name, kind, words) in [
+        ("tell-kind-a", Kind::Quota, "has no quota left"),
+        ("tell-kind-b", Kind::SignIn, "is not signed in"),
+        ("tell-kind-c", Kind::Connection, "cannot be reached"),
+        (
+            "tell-kind-d",
+            Kind::TimeOut,
+            "took longer than its time limit",
+        ),
+        ("tell-kind-e", Kind::Silence, "gave no answer"),
     ] {
         let text = record(vec![model("two", kind)], &[("review", true)], &[])?;
         let told = told(&[&saved(name, &text)?])?;
-        let first = told.out.lines().next().unwrap_or_default().to_owned();
-        assert!(
-            first.starts_with("blocked: review: provider two "),
-            "{first}"
+        assert_eq!(
+            told.out.lines().next(),
+            Some(format!("blocked: review: provider two {words}").as_str())
         );
-        assert!(!seen.contains(&first), "{first} is said twice");
-        seen.push(first);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_full_output_ends_with_the_promised_code_and_no_panic() -> Tested {
+    let text = record(vec![model("one", Kind::Quota)], &[("review", true)], &[])?;
+    let out = command::program()?
+        .arg("blocked")
+        .arg(saved("tell-full", &text)?)
+        .stdout(fs::OpenOptions::new().write(true).open("/dev/full")?)
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8(out.stderr)?, "");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_is_no_regular_file_or_is_too_large_is_refused() -> Tested {
+    let folder = scratch::scratch("tell-kinds")?;
+    let large = folder.join("large.json");
+    fs::File::create(&large)?.set_len(17 * 1024 * 1024)?;
+    for (file, words) in [
+        (Path::new("/dev/zero"), "is not a regular file"),
+        (large.as_path(), "is larger than 16 MiB"),
+    ] {
+        let told = told(&[file])?;
+        assert_eq!(told.code, Some(2), "{}", told.out);
+        assert!(told.err.contains(words), "{}", told.err);
     }
     Ok(())
 }
@@ -163,6 +209,7 @@ fn a_record_that_cannot_be_trusted_is_refused_and_tells_no_step() -> Tested {
         assert_eq!(told.code, Some(2), "{name}: {}", told.out);
         assert_eq!(told.out, "", "{name}");
         assert!(told.err.contains(words), "{name}: {}", told.err);
+        assert!(told.err.contains("record.json"), "{name}: {}", told.err);
     }
     Ok(())
 }
@@ -173,6 +220,9 @@ fn a_missing_file_and_wrong_words_tell_what_to_type() -> Tested {
     let missing = told(&[&none])?;
     assert_eq!(missing.code, Some(2));
     assert!(missing.err.contains("none.json"), "{}", missing.err);
+    let odd = told(&[&none.with_file_name("a\u{1b}[31m\nblocked: b")])?;
+    assert_eq!(odd.err.lines().count(), 1, "{:?}", odd.err);
+    assert!(!odd.err.contains('\u{1b}'), "{:?}", odd.err);
     for words in [
         &[none.as_path(), none.as_path()][..],
         &[Path::new("--all")][..],
