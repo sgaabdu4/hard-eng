@@ -744,86 +744,7 @@ for (const parent of document.body.querySelectorAll("*")) {
     if (!seenGaps.has(key)) { seenGaps.add(key); gaps.push(gap); }
   }
 }
-const lines = [];
-for (const host of texts) {
-  if (host.closest(CONTROLS) && !host.closest("a[href],[role=link]")) continue;
-  for (const n of host.childNodes) {
-    if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
-    const range = document.createRange();
-    range.selectNodeContents(n);
-    const rects = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1);
-    if (rects.length) lines.push({ n, host, rects });
-  }
-}
-const bands = new Map(), bandsOf = (top, bottom) => Array.from({ length: Math.floor(bottom / 64) - Math.floor(top / 64) + 1 }, (_, k) => Math.floor(top / 64) + k);
-lines.forEach((run, i) => new Set(run.rects.flatMap((r) => bandsOf(r.top, r.bottom))).forEach((k) => (bands.get(k) || bands.set(k, []).get(k)).push(i)));
-const linesBeside = (b) => [...new Set(bandsOf(b.top, b.bottom).flatMap((k) => bands.get(k) || []))].sort((x, y) => x - y).map((i) => lines[i]);
-const reach = [];
-const seenReach = new Set();
-const blockOf = (el) => { let b = el; while (b && ["inline", "contents"].includes(getComputedStyle(b).display)) b = b.parentElement; return b; };
-const REGIONS = "main,nav,aside,header,footer,dialog,form,section[aria-label],section[aria-labelledby],[role=main],[role=navigation],[role=complementary],[role=banner],[role=contentinfo],[role=dialog],[role=region]";
-const regionOf = (el) => (el ? el.closest(REGIONS) : null);
-const banner = (el) => Boolean(el.closest("header")) && !el.closest("main,article,section,aside,[role=main]");
-const pageHead = [...document.querySelectorAll("h1")].find((h) => !banner(h) && shown(h)) || [...document.querySelectorAll("main :is(h1,h2,[role=heading])")].find(shown), headBox = pageHead?.getBoundingClientRect();
-let headRow = pageHead?.parentElement;
-while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
-if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
-const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
-const underTitle = (el, b) => {
-  if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
-  let block = pageHead;
-  while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
-  if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
-  let next = block.nextElementSibling;
-  while (next && !next.getClientRects().length && getComputedStyle(next).display !== "contents") next = next.nextElementSibling;
-  if (!next?.contains(el)) return false;
-  for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
-    const s = getComputedStyle(n);
-    if (opaque(s.backgroundColor) || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
-  }
-  return !lines.some((run) => next.contains(run.n) && run.rects.some((r) => r.bottom <= b.top + 1));
-};
-const grouped = (el, b) => {
-  if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
-  for (let n = el; n; n = n.parentElement) if (n.matches(BARS) && pageBar(n)) return true;
-  return false;
-};
-for (const el of controls) {
-  const at = factName(el);
-  if (!at) continue;
-  const b = el.getBoundingClientRect();
-  if (grouped(el, b)) {
-    reach.push({ at, grouped: true });
-    continue;
-  }
-  const chain = new Map();
-  let depth = 0;
-  for (let p = el.parentElement; p; p = p.parentElement) chain.set(p, depth++);
-  let best = null;
-  const region = regionOf(el.parentElement);
-  let apart = false;
-  for (const run of linesBeside(b)) {
-    if (el.contains(run.n) || !(el.compareDocumentPosition(run.n) & Node.DOCUMENT_POSITION_PRECEDING)) continue;
-    const near = run.rects.filter((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1 && r.right <= b.left + 1);
-    if (!near.length) continue;
-    if (regionOf(run.host) !== region) { apart = true; continue; }
-    let common = run.host;
-    while (common && !chain.has(common)) common = common.parentElement;
-    if (!common) continue;
-    const right = Math.max(...near.map((r) => r.right)), level = chain.get(common);
-    if (!best || level < best.level || (level === best.level && right > best.right)) best = { level, right, common, text: run.n.nodeValue };
-  }
-  const block = best && blockOf(best.common);
-  if (!block) {
-    if (!best && apart) reach.push({ at, grouped: true });
-    continue;
-  }
-  const rect = block.getBoundingClientRect(), s = getComputedStyle(block);
-  const row = rect.width - ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, k) => sum + (parseFloat(s[k]) || 0), 0);
-  const fact = { at, to: firstChars(hide(best.text.replace(/\\s+/g, " ").trim())), gap: Math.max(0, Math.round(b.left - best.right)), row: Math.round(row) };
-  const key = JSON.stringify(fact);
-  if (!seenReach.has(key)) { seenReach.add(key); reach.push(fact); }
-}
+REACH_JS
 const sizes = { controls: [...controlFacts.values()] };
 const isChip = (el) => { const s = getComputedStyle(el); return ownText(el) && (opaque(s.backgroundColor) || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")); };
 const squareHolders = new Set([...controls, ...texts.filter(isChip)]);
@@ -867,11 +788,13 @@ def measure_script(
 ) -> str:
     from browser import FOLD_CHECK_JS, HIDE_JS
     from ui_flash import FLASH_FINDINGS_JS, PRESS_STYLE_JS
+    from ui_reach import REACH_JS
     from ui_rows import row_script
     from ui_tells import TELLS_JS
     from ui_view import view_script
 
     script = MEASURE_SCRIPT.replace("MEMO_JS", MEMO_JS).replace("ROW_JS", row_script())
+    script = script.replace("REACH_JS", REACH_JS)
     script = script.replace("LIMITS_JSON", json.dumps(LIMITS))
     script = script.replace("ACTIONS_JSON", json.dumps(list(actions)))
     script = script.replace("PART_SIDES_JSON", json.dumps(list(SIDES)))
