@@ -591,6 +591,83 @@ fn reads_with_references(
     Ok(Some(read))
 }
 
+struct Above {
+    file: String,
+    /// What the file and those that it extends set, the nearest first.
+    layers: Vec<tsc::Layer>,
+}
+
+impl Above {
+    fn has(&self, key: &str) -> bool {
+        self.layers.iter().any(|(_, layer)| layer.contains_key(key))
+    }
+
+    fn has_option(&self, key: &str) -> bool {
+        let options = self.layers.iter();
+        let mut options = options.filter_map(|(_, layer)| layer.get("compilerOptions"));
+        options.any(|options| options.get(key).is_some())
+    }
+}
+
+/// The settings above that Bun reads at run time. It takes the nearest file, so a new one hides them.
+fn settings_above(root: &Path, package: &str) -> Result<Option<Above>, String> {
+    const AT_RUN_TIME: [&str; 10] = [
+        "baseUrl",
+        "emitDecoratorMetadata",
+        "experimentalDecorators",
+        "jsx",
+        "jsxFactory",
+        "jsxFragmentFactory",
+        "jsxImportSource",
+        "paths",
+        "useDefineForClassFields",
+        "verbatimModuleSyntax",
+    ];
+    let mut above = package;
+    while !above.is_empty() {
+        above = folder_of(above);
+        let mut files = [SETTINGS, SIBLING]
+            .into_iter()
+            .map(|name| graph::join(above, name));
+        if let Some(file) = files.find(|file| git::is_project_file(root, file)) {
+            let layers = tsc::layers(root, &file)?;
+            let found = Above { file, layers };
+            let is_read = AT_RUN_TIME.into_iter().any(|key| found.has_option(key));
+            return Ok(is_read.then_some(found));
+        }
+    }
+    Ok(None)
+}
+
+/// Takes the settings above, without what they say about their own files.
+fn extend(object: &CstObject, above: &Above, package: &str) -> Result<(), String> {
+    let path = CstInputValue::String(from_folder(package, &above.file));
+    object.insert(0, "extends", path);
+    let options = object.object_value("compilerOptions");
+    let options = options.ok_or("it has no compilerOptions")?;
+    let jsx = options.get("jsx").ok_or("it has no jsx")?;
+    if above.has_option("jsx") {
+        jsx.remove();
+    } else if above.has_option("jsxFactory") || above.has_option("jsxFragmentFactory") {
+        jsx.set_value(CstInputValue::String("react".into()));
+    }
+    if above.has_option("composite") {
+        options.append("composite", CstInputValue::Bool(false));
+    }
+    if above.has_option("rootDir") {
+        let top = vec![".."; package.split('/').count()].join("/");
+        options.append("rootDir", CstInputValue::String(top));
+    }
+    if above.has("files") && object.get("files").is_none() {
+        object.append("files", CstInputValue::Array(Vec::new()));
+    }
+    if above.has("exclude") {
+        let own = CstInputValue::String("node_modules".into());
+        object.append("exclude", CstInputValue::Array(vec![own]));
+    }
+    Ok(())
+}
+
 fn new_settings(
     compiler: &Compiler<'_>,
     package: &Package,
@@ -602,6 +679,13 @@ fn new_settings(
         lines.push(format!("setup writes no {own}, because {why}."));
         return Ok(());
     }
+    let above = match settings_above(compiler.root(), &package.name) {
+        Ok(above) => above,
+        Err(why) => {
+            lines.push(format!("setup writes no {own}, because {why}"));
+            return Ok(());
+        }
+    };
     let types = installed_types(compiler.root(), &package.name);
     let types = json!(types).to_string();
     let mut text = format!(
@@ -636,6 +720,10 @@ fn new_settings(
             .map(|file| from_folder(&package.name, file))
             .collect();
         text = in_object(&text, |object| append(object, "files", &listed))
+            .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
+    }
+    if let Some(above) = &above {
+        text = in_object(&text, |object| extend(object, above, &package.name))
             .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
     }
     lines.push(format!(

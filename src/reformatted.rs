@@ -13,8 +13,35 @@ use std::rc::Rc;
 
 pub(crate) type Texts = BTreeMap<String, Vec<u8>>;
 
-/// Formats copies, so the project does not change. Also gives what the tool said about a failure.
+/// Formats copies until the tool changes nothing more, because its second pass can give another text.
+/// Also gives what the tool said about a failure.
 pub(crate) fn formatted(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
+    const PASSES: usize = 4;
+    let (mut tidy, mut heard) = pass(bun, texts)?;
+    let mut moving: Texts = changed(texts, &tidy);
+    for _ in 1..PASSES {
+        if moving.is_empty() {
+            return Ok((tidy, heard));
+        }
+        let (next, _) = pass(bun, &moving)?;
+        moving = changed(&moving, &next);
+        tidy.extend(next);
+    }
+    heard.extend(moving.keys().map(|file| {
+        format!("{file}: the format tool gives another text at each run, so no text of it passes check. Write the part that moves in another way")
+    }));
+    Ok((tidy, heard))
+}
+
+fn changed(old: &Texts, new: &Texts) -> Texts {
+    let is_other = |(file, text): &(&String, &Vec<u8>)| old.get(*file) != Some(*text);
+    let moved = new.iter().filter(is_other);
+    moved
+        .map(|(file, text)| (file.clone(), text.clone()))
+        .collect()
+}
+
+fn pass(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
     const AT_ONCE: usize = 1000;
     let mut heard = Vec::new();
     if texts.is_empty() {
