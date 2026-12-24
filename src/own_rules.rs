@@ -1,8 +1,7 @@
-use crate::git::{self, Added, Change};
+use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location};
-use crate::rules::{self, Engine, PartialFile, Reading};
-use crate::tsc;
+use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,15 +11,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WORKERS: usize = 8;
 const EVIDENCE: &str = "own-rules.evidence.json";
-const NOT_READ: [&str; 6] = [
-    "ui-atomic-layers",
-    "ui-base-elements-in-library",
-    "ui-disclosure-part",
-    "ui-loading-states",
-    "ui-screen-styling",
-    "ui-typed-values",
+const NOTED_FILES: usize = 10;
+const EACH_STACK: &[&str] = &["dart", "javascript", "swift", "typescript"];
+const WEB: &[&str] = &["javascript", "typescript"];
+const NOT_READ: [(&str, &[&str]); 6] = [
+    ("ui-atomic-layers", WEB),
+    ("ui-base-elements-in-library", WEB),
+    ("ui-disclosure-part", WEB),
+    ("ui-loading-states", WEB),
+    ("ui-screen-styling", EACH_STACK),
+    ("ui-typed-values", EACH_STACK),
 ];
 const NOT_READ_WHY: &str = "the project names no screen folders";
+
+const GENERATED: &str = "written by a tool";
+const OVERGROWN: &str = "larger or deeper than the YAML grammar can read";
+const TEMPLATE: &str = "templates and not plain YAML";
+const DIALECT: &str = "with SCSS or Less forms that the CSS grammar cannot read";
 
 pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
@@ -29,25 +36,131 @@ pub(crate) struct Run<'a> {
     pub(crate) tree: &'a str,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
+    pub(crate) texts: BTreeMap<String, Texts>,
+}
+
+pub(crate) fn is_ruled(path: &str) -> bool {
+    !has_modules_folder(path) && rules::reading(path).is_some()
 }
 
 fn ruled(changes: &[Change]) -> impl Iterator<Item = &str> {
     changes
         .iter()
-        .filter(|change| !change.deleted && !has_modules_folder(&change.path))
+        .filter(|change| !change.deleted && is_ruled(&change.path))
         .map(|change| change.path.as_str())
-        .filter(|path| rules::reading(path).is_some())
 }
 
 pub(crate) fn reads(changes: &[Change]) -> bool {
     ruled(changes).next().is_some()
 }
 
-type Texts = BTreeMap<String, String>;
+fn ending(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, end)| end)
+}
+
+/// What an added line in an unread part of the file means.
+#[derive(PartialEq, Eq)]
+enum Unread {
+    Blocks,
+    Named,
+    NotJudged(&'static str),
+}
+
+/// Only a language whose valid files the grammar read in full blocks, see the table in limits.md.
+fn unread_in(path: &str, text: &str) -> Unread {
+    match ending(path) {
+        "dart" => Unread::Blocks,
+        "yml" | "yaml" if is_template(text) => Unread::NotJudged(TEMPLATE),
+        "yml" | "yaml" => Unread::Blocks,
+        "scss" | "less" => Unread::NotJudged(DIALECT),
+        _ => Unread::Named,
+    }
+}
+
+/// A workflow writes its own expressions as `${{ }}`, which are plain YAML.
+fn is_template(text: &str) -> bool {
+    text.contains("{%")
+        || text
+            .match_indices("{{")
+            .any(|(at, _)| !text.get(..at).is_some_and(|before| before.ends_with('$')))
+}
+
+/// The YAML grammar counts lines in 16 bits, stops the program at 254 open blocks and needs a call for each open list.
+fn outgrows(path: &str, text: &str) -> bool {
+    const LINES: usize = 32_767;
+    const DEPTH: usize = 250;
+    if !matches!(ending(path), "yml" | "yaml") {
+        return false;
+    }
+    let is_deep = |line: &str| {
+        let opens = |c: &char| matches!(c, ' ' | '\t' | '-' | '?' | ':');
+        line.chars().take_while(opens).count() >= DEPTH
+    };
+    let mut open = 0_usize;
+    let is_nested = text.chars().any(|c| {
+        match c {
+            '[' | '{' => open += 1,
+            ']' | '}' => open = open.saturating_sub(1),
+            _ => {}
+        }
+        open >= DEPTH
+    });
+    is_nested || text.lines().count() > LINES || text.lines().any(is_deep)
+}
+
+type Sources = BTreeMap<String, String>;
 /// The file, the rule and the trimmed text of the line.
 type Group = (String, String, String);
 
-fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFile>), CheckError> {
+#[derive(Default)]
+struct Scanned {
+    found: Vec<Location>,
+    partial: BTreeMap<String, Part>,
+}
+
+/// The unread parts of one file as first and last lines.
+struct Part {
+    ranges: Vec<(u32, u32)>,
+    why: Option<String>,
+}
+
+impl Part {
+    fn of(file: &PartialFile, text: &str) -> Part {
+        let line = |at: &usize| u32::try_from(*at).unwrap_or(u32::MAX);
+        let ranges: Vec<_> = file
+            .ranges
+            .iter()
+            .map(|range| (line(range.lines.start()), line(range.lines.end())))
+            .collect();
+        if ranges.is_empty() {
+            return Part::whole(text, None);
+        }
+        Part { ranges, why: None }
+    }
+
+    fn whole(text: &str, why: Option<String>) -> Part {
+        let last = u32::try_from(text.lines().count().max(1)).unwrap_or(u32::MAX);
+        Part {
+            ranges: vec![(1, last)],
+            why,
+        }
+    }
+
+    fn shown(&self) -> String {
+        let (first, last) = self.ranges.first().copied().unwrap_or((1, 1));
+        let place = if first == last {
+            format!("line {first}")
+        } else {
+            format!("lines {first} to {last}")
+        };
+        match self.ranges.len() {
+            0 | 1 => place,
+            count => format!("{place}, first of {count} parts"),
+        }
+    }
+}
+
+fn scan(engine: &Engine, texts: &Sources) -> Result<Scanned, CheckError> {
     let files: Vec<(&str, &str)> = texts
         .iter()
         .map(|(path, text)| (path.as_str(), text.as_str()))
@@ -56,29 +169,38 @@ fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFil
     let read = || {
         let mut scans = Vec::new();
         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-            scans.push(engine.scan([*file])?.into_parts());
+            scans.push((*file, engine.scan([*file])));
         }
-        Ok::<_, String>(scans)
+        scans
     };
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let scans = std::thread::scope(|scope| {
         let others: Vec<_> = (1..workers.min(files.len()).min(WORKERS))
             .map(|_| scope.spawn(read))
             .collect();
-        let mut scans = read()?;
+        let mut scans = read();
         for other in others {
-            scans.extend(other.join().map_err(|_| "a rule stopped the scan")??);
+            scans.extend(other.join().map_err(|_| "a rule stopped the scan")?);
         }
         Ok::<_, String>(scans)
     })
     .map_err(CheckError)?;
-    let (mut found, mut partial) = (Vec::new(), Vec::new());
-    for (places, files) in scans {
-        found.extend(places);
-        partial.extend(files);
+    let mut all = Scanned::default();
+    for ((path, text), scan) in scans {
+        match scan.map(rules::Scan::into_parts) {
+            Ok((places, files)) => {
+                all.found.extend(places);
+                let parts = files.iter().map(|file| Part::of(file, text));
+                all.partial
+                    .extend(parts.map(|part| (path.to_owned(), part)));
+            }
+            Err(why) => {
+                let part = Part::whole(text, Some(why));
+                all.partial.insert(path.to_owned(), part);
+            }
+        }
     }
-    partial.sort_by(|a: &PartialFile, b| a.file.cmp(&b.file));
-    let settings: Texts = texts
+    let settings: Sources = texts
         .iter()
         .filter(|(path, _)| rules::reading(path) == Some(Reading::Settings))
         .map(|(path, text)| (path.clone(), text.clone()))
@@ -87,11 +209,11 @@ fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFil
         .scan_project(&settings)
         .map_err(CheckError)?
         .into_parts();
-    found.extend(more);
-    Ok((found, partial))
+    all.found.extend(more);
+    Ok(all)
 }
 
-fn grouped(found: Vec<Location>, texts: &Texts) -> BTreeMap<Group, BTreeSet<u32>> {
+fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u32>> {
     let lines: BTreeMap<&str, Vec<&str>> = texts
         .iter()
         .map(|(path, text)| (path.as_str(), text.split('\n').collect()))
@@ -137,20 +259,32 @@ impl Fresh {
     fn has(&self, file: &str, line: u32) -> bool {
         self.first(file, line, line).is_some()
     }
+
+    fn first_in(&self, file: &str, part: &Part) -> Option<u32> {
+        part.ranges
+            .iter()
+            .find_map(|(first, last)| self.first(file, *first, *last))
+    }
 }
 
 #[derive(Default)]
 struct Judged {
     findings: BTreeSet<(String, u32, String)>,
     old: usize,
-    notes: Vec<String>,
+    files: Vec<String>,
     unread: Vec<Value>,
+    not_judged: BTreeMap<&'static str, BTreeSet<String>>,
 }
 
 impl Judged {
     fn block(&mut self, file: &str, line: u32, rule: &str) {
         self.findings
             .insert((file.to_owned(), line, rule.to_owned()));
+    }
+
+    fn skip(&mut self, file: &str, why: &'static str) {
+        let files = self.not_judged.entry(why).or_default();
+        files.insert(file.to_owned());
     }
 
     fn weigh(
@@ -177,74 +311,169 @@ impl Judged {
         }
     }
 
-    fn unread(&mut self, partial: Vec<PartialFile>, fresh: &Fresh) {
-        for mut file in partial {
-            let name = file.file.clone();
-            let is_judged_elsewhere = tsc::is_source(&name);
-            file.ranges.retain(|range| {
-                let line = |at: &usize| u32::try_from(*at).unwrap_or(u32::MAX);
-                let (first, last) = (line(range.lines.start()), line(range.lines.end()));
-                self.unread
-                    .push(json!({ "file": name, "first": first, "last": last }));
-                match fresh.first(&name, first, last) {
-                    Some(line) if !is_judged_elsewhere => {
-                        self.block(&name, line, "unread-syntax");
-                        false
-                    }
-                    _ => true,
+    /// `was_read` tells that the base file was read in full, so the change itself made the part unreadable.
+    fn unread(
+        &mut self,
+        partial: &BTreeMap<String, Part>,
+        texts: &Sources,
+        fresh: &Fresh,
+        was_read: impl Fn(&str) -> bool,
+    ) {
+        for (file, part) in partial {
+            for (first, last) in &part.ranges {
+                let mut place = json!({ "file": file, "first": first, "last": last });
+                if let Some(why) = &part.why {
+                    place["why"] = json!(why);
                 }
-            });
-            if !file.ranges.is_empty() {
-                self.notes.push(format!(
-                    "own-rules: {file}; a finding that needs this part can be missing"
-                ));
+                self.unread.push(place);
+            }
+            let text = texts.get(file).map_or("", String::as_str);
+            let line = match unread_in(file, text) {
+                Unread::NotJudged(why) => {
+                    self.skip(file, why);
+                    continue;
+                }
+                Unread::Named => None,
+                Unread::Blocks => fresh
+                    .first_in(file, part)
+                    .or_else(|| fresh.first(file, 1, u32::MAX).filter(|_| was_read(file))),
+            };
+            match line {
+                Some(line) => self.block(file, line, "unread-syntax"),
+                None => self
+                    .files
+                    .push(format!("{file} not fully read ({})", part.shown())),
             }
         }
     }
+
+    fn notes(&self) -> Vec<String> {
+        let mut notes: Vec<String> = self.files.iter().take(NOTED_FILES).cloned().collect();
+        if let Some(more) = self.files.len().checked_sub(NOTED_FILES)
+            && more > 0
+        {
+            notes.push(format!("{more} more such files, listed in {EVIDENCE}"));
+        }
+        for (why, files) in &self.not_judged {
+            let word = if files.len() == 1 { "file" } else { "files" };
+            let first = files.first().map_or("", String::as_str);
+            notes.push(format!(
+                "{} {word} not judged, {why}: {first}{}",
+                files.len(),
+                if files.len() == 1 { "" } else { " and others" }
+            ));
+        }
+        if self.old > 0 {
+            let word = if self.old == 1 { "finding" } else { "findings" };
+            notes.push(format!(
+                "{} old {word} on lines that this change does not touch",
+                self.old
+            ));
+        }
+        notes
+            .into_iter()
+            .map(|note| format!("{}: {note}", jobs::OWN_RULES))
+            .collect()
+    }
+
+    fn body(&self, scanned: usize) -> Value {
+        let findings: Vec<Value> = self
+            .findings
+            .iter()
+            .map(|(file, line, rule)| json!({ "file": file, "line": line, "rule": rule }))
+            .collect();
+        let not_judged: Vec<Value> = self
+            .not_judged
+            .iter()
+            .flat_map(|(why, files)| {
+                let place = move |file| json!({ "file": file, "why": why });
+                files.iter().map(place)
+            })
+            .collect();
+        json!({
+            "scanned": scanned,
+            "old": self.old,
+            "findings": findings,
+            "unread": self.unread,
+            "not_judged": not_judged,
+            "rules_not_read": NOT_READ.map(|(rule, languages)| {
+                json!({ "rule": rule, "languages": languages, "why": NOT_READ_WHY })
+            }),
+            "notes": self.notes(),
+        })
+    }
 }
 
-/// The base file of each renamed file that has a finding or an unread part.
-fn moved(run: &Run<'_>, files: &BTreeSet<&str>) -> Result<BTreeMap<String, String>, CheckError> {
+/// The base of each renamed file that has a finding or an unread part.
+fn moved(
+    run: &Run<'_>,
+    files: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, (String, Option<String>)>, CheckError> {
     if files.is_empty() || !run.changes.iter().any(|change| change.deleted) {
         return Ok(BTreeMap::new());
     }
-    let mut found = git::renames(run.root, run.base, run.tree)?;
-    found.retain(|path, _| files.contains(path.as_str()));
-    Ok(found)
+    Ok(git::renamed(run.root, run.base, run.tree, files)?)
 }
 
-pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
-    let engine = Engine::embedded().map_err(CheckError)?;
-    let mut judged = Judged::default();
-    let mut texts = Texts::new();
+/// The text of each file that a rule reads, and the base text that Git gave with it.
+fn read(
+    run: &mut Run<'_>,
+    engine: &Engine,
+    judged: &mut Judged,
+) -> Result<[Sources; 2], CheckError> {
+    let [mut texts, mut bases] = [Sources::new(), Sources::new()];
     for path in ruled(run.changes) {
-        if !git::is_project_file(run.root, path) {
-            judged.notes.push(format!(
-                "own-rules: {path} is no regular file and was not read"
-            ));
+        if !engine.reads_file(path, Context::default()) {
             continue;
         }
-        let bytes = fs::read(run.root.join(path)).map_err(io)?;
-        match String::from_utf8(bytes) {
-            Ok(text) => drop(texts.insert(path.to_owned(), text)),
-            Err(_) => judged.block(path, 1, "unread-file"),
+        let text = if let Some(both) = run.texts.remove(path) {
+            if let Some(before) = both.before {
+                bases.insert(path.to_owned(), before);
+            }
+            Some(both.now)
+        } else if git::is_project_file(run.root, path) {
+            String::from_utf8(fs::read(run.root.join(path)).map_err(io)?).ok()
+        } else {
+            let place = json!({ "file": path, "first": 1, "last": 1, "why": "no regular file" });
+            judged.unread.push(place);
+            judged
+                .files
+                .push(format!("{path} is no regular file and was not read"));
+            continue;
+        };
+        let known = text.as_deref().unwrap_or_default();
+        if rules::is_generated(path, known) {
+            judged.skip(path, GENERATED);
+        } else if outgrows(path, known) {
+            judged.skip(path, OVERGROWN);
+        } else if let Some(text) = text {
+            texts.insert(path.to_owned(), text);
+        } else {
+            judged.block(path, 1, "unread-file");
         }
     }
-    let (found, partial) = scan(&engine, &texts)?;
+    Ok([texts, bases])
+}
+
+pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
+    let engine = Engine::embedded_for(ruled(run.changes)).map_err(CheckError)?;
+    let mut judged = Judged::default();
+    let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
+    let Scanned { found, partial } = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
     let named: BTreeSet<&str> = found
         .iter()
         .map(|place| place.file.as_str())
-        .chain(partial.iter().map(|file| file.file.as_str()))
+        .chain(partial.keys().map(String::as_str))
         .collect();
-    let mut sources = Texts::new();
-    let moved = moved(run, &named)?;
-    for (path, from) in &moved {
-        if let (Some(before), Some(now)) = (base_text(run, from), texts.get(path)) {
+    let mut origins = BTreeMap::new();
+    for (path, (from, before)) in moved(&run, &named)? {
+        if let (Some(before), Some(now)) = (before, texts.get(&path)) {
             let lines = git::inserted_lines(&before, now);
             fresh.0.insert(path.clone(), Some(lines));
-            sources.insert(from.clone(), before);
+            bases.insert(from.clone(), before);
         }
+        origins.insert(path, from);
     }
     for path in named {
         let is_uncounted = |text: &String| rules::has_own_line_ends(text);
@@ -252,64 +481,47 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
             fresh.0.insert(path.to_owned(), None);
         }
     }
-    let from = |path: &str| moved.get(path).map_or(path, String::as_str).to_owned();
+    let from = |path: &str| origins.get(path).map_or(path, String::as_str).to_owned();
     let groups = grouped(found, &texts);
-    for ((file, ..), lines) in &groups {
-        let base_path = from(file);
-        if !sources.contains_key(&base_path)
-            && lines.iter().any(|line| !fresh.has(file, *line))
-            && let Some(before) = base_text(run, &base_path)
-        {
-            sources.insert(base_path, before);
-        }
-    }
-    let held = grouped(scan(&engine, &sources)?.0, &sources);
+    let mut asked: BTreeSet<String> = groups
+        .iter()
+        .filter(|((file, ..), lines)| lines.iter().any(|line| !fresh.has(file, *line)))
+        .map(|((file, ..), _)| from(file))
+        .collect();
+    asked.extend(partial.keys().map(|file| from(file)));
+    bases.retain(|path, text| {
+        asked.contains(path) && !rules::is_generated(path, text) && !outgrows(path, text)
+    });
+    let before = scan(&engine, &bases)?;
+    let held = grouped(before.found, &bases);
     judged.weigh(groups, &fresh, |file, rule, text| {
         let group = (from(file), rule.to_owned(), text.to_owned());
         held.get(&group).map_or(0, BTreeSet::len)
     });
-    judged.unread(partial, &fresh);
-    if judged.old > 0 {
-        let word = if judged.old == 1 {
-            "finding"
-        } else {
-            "findings"
-        };
-        judged.notes.push(format!(
-            "own-rules: {} old {word} on lines that this change does not touch",
-            judged.old
-        ));
-    }
-    let findings: Vec<Value> = judged
-        .findings
-        .iter()
-        .map(|(file, line, rule)| json!({ "file": file, "line": line, "rule": rule }))
-        .collect();
-    let body = json!({
-        "scanned": texts.len(),
-        "old": judged.old,
-        "findings": findings,
-        "unread": judged.unread,
-        "rules_not_read": NOT_READ.map(|rule| json!({ "rule": rule, "why": NOT_READ_WHY })),
+    judged.unread(&partial, &texts, &fresh, |file| {
+        let base = from(file);
+        bases.contains_key(&base) && !before.partial.contains_key(&base)
     });
-    Ok((written(run, &body)?, judged.notes))
-}
-
-/// A base file that cannot be read holds no finding, so each finding of its file is new.
-fn base_text(run: &Run<'_>, path: &str) -> Option<String> {
-    let bytes = git::blob_at(run.root, run.base, path).ok()?;
-    String::from_utf8(bytes).ok()
+    let body = judged.body(texts.len());
+    Ok((written(&run, &body)?, judged.notes()))
 }
 
 fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
-    let evidence = run.dir.join(EVIDENCE);
     let text = body.to_string();
-    fs::write(&evidence, &text).map_err(io)?;
+    let inputs = identity(run.root, jobs::OWN_RULES, std::slice::from_ref(&text), &[]);
+    placed(run.dir, text.as_bytes(), inputs)
+}
+
+fn placed(dir: &Path, report: &[u8], inputs: String) -> Result<Job, CheckError> {
+    let evidence = dir.join(EVIDENCE);
+    fs::write(&evidence, report).map_err(io)?;
     let spec = Format::Json(JsonSpec {
         required: vec![
             ("scanned".into(), JsonType::Number),
             ("old".into(), JsonType::Number),
             ("unread".into(), JsonType::Array),
+            ("not_judged".into(), JsonType::Array),
+            ("notes".into(), JsonType::Array),
             ("rules_not_read".into(), JsonType::Array),
         ],
         findings: "findings".into(),
@@ -323,7 +535,7 @@ fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
         name: jobs::OWN_RULES,
         outcome: report::read(&spec, Some(0), &evidence),
         skipped: false,
-        inputs: identity(run.root, jobs::OWN_RULES, &[text], &[]),
+        inputs,
         evidence,
     })
 }
