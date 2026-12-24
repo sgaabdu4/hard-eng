@@ -838,6 +838,43 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 - A browser that does not start names what this machine lacks: a library, a sandbox or the program file.
 - The browser starts with empty settings, so the user's own agent-browser settings do not count.
 
+## Evals of AI features
+
+An AI feature is code of the project that calls a model. Its answers can get worse with no failing test, for example after a new prompt or model. So a project can declare an eval for it, and the merge decision then asks for a fresh measurement. The program starts no model, uses no network and reads Git only.
+
+**The eval** is a file `hard-eng-eval.json` in any folder of the project, written by hand:
+
+```json
+{"schema_version": 1, "feature": "reply", "model": "<id>", "effort": "low",
+ "files": ["src/reply/send.ts", "src/reply/prompt.ts", "evals/reply/cases.json", "evals/reply/score.ts"],
+ "score": "bun evals/reply/score.ts",
+ "floors": {"test_per_1000": {"least": 900}, "p95_ms": {"most": 4000}}}
+```
+
+`files` names each file that shapes the answers or the marks, as paths from the project root. `effort` can be left out. The floor `test_per_1000` is required, and each other floor has a name of the project.
+
+**To measure:**
+
+1. `hard-eng eval --feature reply` prints a digest of the settings and of the listed files as they are now, and the next step.
+2. The scorer of the project runs all cases at least 3 times and writes `{"digest": "<digest>", "cases": {"late-refund": {"of": 4, "runs": [4, 4, 3]}}, "measured": {"p95_ms": 3120}}`. `of` is the number of checks of the case, and `runs` holds the passed checks of each run.
+3. `hard-eng eval --feature reply --marks <file>` refuses marks with another digest and writes `hard-eng-eval-record.json` beside the eval. Commit it with the change.
+4. `hard-eng eval --base <commit>` judges HEAD as the merge decision does.
+
+About 30 of 100 cases are held out. The hash of the feature name and the case name decides which, so nobody picks them. At least 5 held-out cases are needed. Only their score is compared. The train score is told.
+
+**The judgement.** `hard-eng decide` and `hard-eng merge` judge each feature whose eval, record or listed file differs between the merge base and the head. `check` says nothing, because each edit of a prompt would then ask for a paid run.
+
+| Word | When |
+|---|---|
+| `eval-stale` | The feature was never measured, or a listed file or a setting is another one than in the record. A stricter floor needs no new run |
+| `eval-worse` | The held-out cases pass fewer checks in a run, on average, than at the base minus its noise. The noise is the highest minus the lowest run of the base, at least 1 check. The noise of the change gives it no margin |
+| `eval-floor` | A value misses its floor or was not measured, or the change removes or loosens a floor of the base |
+| `eval-cases` | A held-out case of the base is gone or has fewer checks |
+| `eval-missing` | No eval has the feature name any more, and files that it listed are still there. A file that another eval listed before and lists now does not count |
+| `eval-unreadable` | The eval or the record has a wrong form, two evals have one feature name, or a listed file is missing. A wrong eval is refused in each change, and a wrong record only when the change touches the feature |
+
+A yes of the person can stand in for all of these: a question of the kind `act` with the act `merge-without-eval` and the tree of the head commit as its scope (see Questions and answers). The `allow` line of `decide` names the scores, a listed file that was dropped, cases that were not compared, marks that are equal to those of the base, and such a yes.
+
 ## Dead code, copies and complexity
 
 `fallow::run` and `fallow::read` find unused files, exports and packages, copied code and functions that are too complex. The tool is [Fallow](https://github.com/fallow-rs/fallow) 3.59.1, pinned in `tools.lock.json`. No check starts it yet.

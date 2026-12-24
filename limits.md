@@ -371,6 +371,15 @@ The others have limits:
 - A project with no workspace package gets no run, because the settings of its tests are not known.
 - A merge that brings a test and its fix together from a side that had them in one commit shows no run on the old code, so its row is refused unless it has landed.
 
+## Limits of the evals of AI features
+
+- An eval record shows which files and settings were measured. It cannot show that a scorer or a model ran, that nobody tuned the prompt on held-out cases, or that `files` is complete. An agent can invent marks, as it can invent a review reply. The marks stand in the diff, and a change of a `.json` file is never a small change.
+- A model that the project picks at run time, for example from a database, can change with no diff, so no eval gets stale by it.
+- An eval gets stale by any change of a listed file, also by a comment. Keep the prompt and the call in small files, or ask the person for `merge-without-eval`.
+- A feature that calls a model and has no `hard-eng-eval.json` is not refused.
+- A held-out case that has more checks than at the base is not compared. The `allow` line names it, and the floor `test_per_1000` still counts it.
+- When the merge base holds an eval or a record that cannot be read, only the floors are judged.
+
 ## Review command limits
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
