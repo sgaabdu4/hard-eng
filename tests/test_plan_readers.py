@@ -88,3 +88,44 @@ def test_no_other_plan_reader_holds_a_fence_mark() -> None:
         if any(mark in path.read_text() for mark in (F3, T3))
     ]
     assert holders == ["plan_parent.py"]
+
+
+JOINED = [
+    "- [x] Logic: a → N/A — none. - [ ] Logic: b",
+    "- [x] Logic: a → N/A — none.- [ ] Logic: b",
+    "- [x] Logic: a → N/A — none. - [x] Logic: b",
+    "- [x] Logic: a → N/A — none. * [X] Logic: b",
+    "- [x] Logic: `a` → N/A — none. + [] Logic: `b`",
+]
+NOT_JOINED = [
+    "- [x] Logic: a `- [ ]` mark → N/A — none.",
+    "- [x] Logic: a ``- [x] ` two`` mark → N/A — none.",
+    "- [x] Logic: a [x] in text, a - dash and [link](u) → N/A — none.",
+    "- [x] Logic: a → N/A — none.\n- [x] Logic: b → N/A — none.",
+    f"- [x] Logic: a → N/A — none.\n{F3}\n- [x] a - [ ] b\n{F3}",
+]
+
+
+@pytest.mark.parametrize("rows", JOINED + NOT_JOINED)
+def test_a_row_inside_a_row_is_refused(tmp_path: Path, rows: str) -> None:
+    import plans
+
+    path = tmp_path / "PLAN.md"
+    path.write_text(
+        plan_document().replace(
+            "- [x] Observe the configured command exit → N/A — fixture plan has no product test.",
+            rows,
+        )
+    )
+    if rows in NOT_JOINED:
+        assert plans.validate_plan(path) == "Complete"
+        assert plans.validate_plan(path, changed=False) == "Complete"
+        return
+    with pytest.raises(ValueError) as error:
+        plans.validate_plan(path)
+    line = path.read_text().split("\n").index(rows) + 1
+    assert str(error.value) == (
+        f"line {line} holds a second row mark inside a row, so that row is not "
+        f"judged; put each row on its own line: {rows[:80]}"
+    )
+    assert plans.validate_plan(path, changed=False) == "Complete"
