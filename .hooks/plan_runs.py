@@ -712,6 +712,10 @@ def active_plan_errors(
         newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
+    if changed:
+        from plan_tests import joined_row_errors
+
+        errors.extend(joined_row_errors(content))
     errors.extend(_journey_errors(path, content, changed, soft))
     if status == "Complete":
         if any(
