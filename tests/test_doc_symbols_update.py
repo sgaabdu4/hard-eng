@@ -70,9 +70,10 @@ def test_a_skill_file_that_an_update_drops_gives_no_removed_symbol(
 
 
 def test_a_symbol_that_the_project_removes_is_found_beside_a_dropped_skill_file(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """HE-LIVING-DOCS: the project's own removals still count in the branch of an update, also below `.hooks/` and `.agents/`."""
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=False))
     root = project(
         tmp_path,
         {
@@ -182,11 +183,13 @@ def branch_findings(
 )
 def test_a_removal_by_hand_is_found_in_an_installed_file(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     start: dict[str, str],
     commits: list[dict[str, str | None]],
     found: list[str],
 ) -> None:
     """HE-LIVING-DOCS: only the commit that changes the install record is the update; a symbol that the project removes by hand counts, also in a file that the record lists."""
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=False))
     assert branch_findings(tmp_path, start, *commits) == [
         finding(name, 2) for name in found
     ]
