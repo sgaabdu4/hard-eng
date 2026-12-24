@@ -1,0 +1,326 @@
+#![cfg(target_os = "linux")]
+mod scratch;
+mod ws;
+
+use nix::sys::signal::{Signal, kill, killpg};
+use nix::unistd::Pid;
+use std::error::Error;
+use std::fs::{self, File};
+use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+use ws::{Repo, git, ready, text};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+/// A test that starts one process beside itself and one in a session of its own, and then hangs.
+const HANGS: &str = r#"
+test("hangs", async () => {
+  const beside = Bun.spawn(["sleep", "600"]);
+  const apart = Bun.spawn(["setsid", "sleep", "601"]);
+  await Bun.write(process.env.TMPDIR + "/started", `${beside.pid} ${apart.pid} .`);
+  await Bun.sleep(600_000);
+}, 700_000);
+"#;
+
+struct Killed {
+    repo: Repo,
+    temp: PathBuf,
+    run: Child,
+    beside: i32,
+    apart: i32,
+}
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.run.kill();
+        let _ = self.run.wait();
+        for pid in [self.beside, self.apart] {
+            if command_line(pid).starts_with("sleep") {
+                let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+            }
+        }
+    }
+}
+
+fn command_line(pid: i32) -> String {
+    fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default()
+}
+
+fn runs(pid: i32) -> bool {
+    !command_line(pid).is_empty()
+}
+
+fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> Result<T, Box<dyn Error>> {
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        if let Some(found) = look() {
+            return Ok(found);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(format!("{what} did not come").into())
+}
+
+/// A `verify` whose test has started its two processes and hangs.
+fn hanging(name: &str) -> Result<Killed, Box<dyn Error>> {
+    let repo = ready(name)?;
+    repo.append("packages/shared/src/money.test.ts", HANGS)?;
+    let temp = repo.xdg.with_file_name("tmp");
+    fs::create_dir(&temp)?;
+    repo.run_with_env("check", &[("TMPDIR", hard_eng::git::path_text(&temp)?)])?;
+    let run = ws::command::program()?
+        .args(["verify", "--base", &repo.base])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("TMPDIR", &temp)
+        .current_dir(&repo.root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut killed = Killed {
+        repo,
+        temp,
+        run,
+        beside: 0,
+        apart: 0,
+    };
+    let started = find_started(&killed.temp)?;
+    let mut pids = started.split(' ').map(str::parse);
+    killed.beside = pids.next().ok_or("no process")??;
+    killed.apart = pids.next().ok_or("no process")??;
+    assert!(runs(killed.beside) && runs(killed.apart));
+    let id = hard_eng::work::unique();
+    let folder = format!("hard-eng-reports-{}-{id}", killed.run.id());
+    fs::create_dir_all(killed.temp.join(folder).join("work"))?;
+    Ok(killed)
+}
+
+fn find_started(temp: &Path) -> Result<String, Box<dyn Error>> {
+    let file = temp.join("started");
+    wait_for("the test", || {
+        fs::read_to_string(&file)
+            .ok()
+            .filter(|text| text.ends_with('.'))
+    })
+}
+
+fn left(temp: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(temp)? {
+        let name = hard_eng::git::shown(Path::new(&entry?.file_name()));
+        if name.starts_with("hard-eng-") {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+fn check(repo: &Repo, temp: &Path) -> Tested {
+    let out = repo.run_with_env("check", &[("TMPDIR", hard_eng::git::path_text(temp)?)])?;
+    let said = text(&out.stderr);
+    assert!(!said.contains("Nothing was checked"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn the_next_start_ends_the_processes_and_removes_the_folders_of_a_killed_run() -> Tested {
+    let mut killed = hanging("clean-killed")?;
+    killed.run.kill()?;
+    killed.run.wait()?;
+    assert!(runs(killed.beside), "the case needs a process that stays");
+    assert!(!left(&killed.temp)?.is_empty());
+    check(&killed.repo, &killed.temp)?;
+    wait_for("the end of the process", || {
+        (!runs(killed.beside)).then_some(())
+    })?;
+    assert_eq!(left(&killed.temp)?, Vec::<String>::new());
+    assert!(
+        runs(killed.apart),
+        "a process in a session of its own is not ours to end"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_that_still_works_keeps_its_processes_and_folders() -> Tested {
+    let killed = hanging("clean-live")?;
+    let before = left(&killed.temp)?;
+    assert!(!before.is_empty());
+    check(&killed.repo, &killed.temp)?;
+    assert!(runs(killed.beside) && runs(killed.apart));
+    assert_eq!(left(&killed.temp)?, before);
+    Ok(())
+}
+
+/// The process ID of a program that has ended.
+fn ended() -> Result<u32, Box<dyn Error>> {
+    let mut child = Command::new("true").spawn()?;
+    let pid = child.id();
+    child.wait()?;
+    Ok(pid)
+}
+
+#[test]
+fn a_checkout_of_a_killed_run_leaves_the_folder_and_the_list_of_git() -> Tested {
+    let repo = ready("clean-checkout")?;
+    repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    let id = hard_eng::work::unique();
+    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ended()?));
+    let tree = folder.join("tree");
+    let persons = repo.xdg.with_file_name("persons");
+    fs::create_dir_all(&folder)?;
+    for path in [&tree, &persons] {
+        let path = hard_eng::git::path_text(path)?;
+        git(&repo.root, &["worktree", "add", "-q", "--detach", path])?;
+    }
+    fs::rename(&persons, repo.xdg.with_file_name("away"))?;
+    check(&repo, &temp)?;
+    assert!(!folder.exists());
+    let listed = git(&repo.root, &["worktree", "list", "--porcelain"])?;
+    assert!(!listed.contains("hard-eng-commit"), "{listed}");
+    assert!(listed.contains("/persons"), "{listed}");
+    let before = repo.records(&["js-format"])?.len();
+    repo.run("check")?;
+    assert_eq!((before, repo.records(&["js-format"])?.len()), (1, 1));
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_is_not_surely_of_a_killed_run_stays() -> Tested {
+    let repo = ready("clean-stays")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    let (dead, id) = (ended()?, hard_eng::work::unique());
+    let names = [
+        format!("hard-eng-reports-{}-{id}", std::process::id()),
+        format!("hard-eng-reports-{dead}"),
+        format!("hard-eng-reports-{dead}-2026"),
+        format!("hard-eng-reports-{dead}-{id}-old"),
+        format!("hard-eng-notes-{id}"),
+        format!("my-hard-eng-reports-{dead}-{id}"),
+        format!("other-{dead}-{id}"),
+        format!("hard-eng-locked-{dead}-{id}"),
+        format!("hard-eng-link-{dead}-{id}"),
+    ];
+    let (link, folders) = names.split_last().ok_or("no names")?;
+    for name in folders {
+        fs::create_dir_all(temp.join(name).join("work"))?;
+    }
+    let target = repo.xdg.with_file_name("target");
+    fs::create_dir_all(target.join("work"))?;
+    symlink(&target, temp.join(link))?;
+    let locked = folders.last().ok_or("no names")?;
+    let lock = File::open(temp.join(locked))?;
+    lock.try_lock()?;
+    check(&repo, &temp)?;
+    let lost: Vec<_> = names
+        .iter()
+        .filter(|name| !temp.join(name).join("work").exists())
+        .collect();
+    assert!(lost.is_empty(), "{lost:?} are removed");
+    drop(lock);
+    check(&repo, &temp)?;
+    assert!(!temp.join(locked).exists());
+    Ok(())
+}
+
+#[test]
+fn only_a_process_that_names_a_killed_run_and_its_session_is_ended() -> Tested {
+    let repo = ready("clean-marks")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    let session = nix::unistd::getsid(None)?;
+    let record = |run: u32| format!("hard-eng-run-{run}-{}", hard_eng::work::unique());
+    let (killed, live, ended_by_itself) = (
+        record(ended()?),
+        record(std::process::id()),
+        record(ended()?),
+    );
+    let locked = record(ended()?);
+    for folder in [&killed, &live, &locked] {
+        fs::create_dir_all(temp.join(folder))?;
+    }
+    let lock = File::open(temp.join(&locked))?;
+    lock.try_lock()?;
+    let marks = [
+        format!("{live} {session}"),
+        format!("{locked} {session}"),
+        format!("{ended_by_itself} {session}"),
+        format!("{killed} 1"),
+        format!("{killed} {session} more"),
+        killed.clone(),
+        String::new(),
+        format!("{killed} {session}"),
+    ];
+    let mut others = Vec::new();
+    for mark in &marks {
+        let other = Command::new("sleep")
+            .arg("600")
+            .env("HARD_ENG_RUN", mark)
+            .process_group(0)
+            .spawn()?;
+        others.push(other);
+    }
+    let checked = check(&repo, &temp);
+    let mut gone = Vec::new();
+    for (other, mark) in others.iter_mut().zip(&marks) {
+        if other.try_wait()?.is_some() {
+            gone.push(mark);
+        }
+        let _ = killpg(Pid::from_raw(other.id().try_into()?), Signal::SIGKILL);
+        other.wait()?;
+    }
+    checked?;
+    assert_eq!(gone, [&format!("{killed} {session}")]);
+    Ok(())
+}
+
+#[test]
+fn a_process_of_a_run_that_ended_by_itself_stays() -> Tested {
+    let repo = ready("clean-ended")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    fs::create_dir(&temp)?;
+    let starts = r#"
+test("starts a helper", () => {
+  const helper = Bun.spawn(["bash", "-c", "set -m; sleep 602 >/dev/null 2>&1 & echo -n $! > $TMPDIR/helper"], { stdout: "ignore", stderr: "ignore" });
+  return helper.exited.then(() => undefined);
+});
+"#;
+    repo.append("packages/shared/src/money.test.ts", starts)?;
+    let out = repo.run_with_env("verify", &[("TMPDIR", hard_eng::git::path_text(&temp)?)])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let helper = fs::read_to_string(temp.join("helper"))?.parse()?;
+    let stayed = left(&temp)?;
+    let before = runs(helper);
+    let checked = check(&repo, &temp);
+    let after = runs(helper);
+    if after {
+        kill(Pid::from_raw(helper), Signal::SIGKILL)?;
+    }
+    checked?;
+    assert!(before, "the case needs a helper that stays");
+    assert!(after, "a helper of a run that was not killed is ended");
+    assert_eq!(stayed, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_link_in_a_folder_of_a_killed_run_is_not_followed() -> Tested {
+    let repo = ready("clean-link")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    let id = hard_eng::work::unique();
+    let folder = temp.join(format!("hard-eng-reports-{}-{id}", ended()?));
+    fs::create_dir_all(&folder)?;
+    let persons = repo.xdg.with_file_name("persons");
+    let path = hard_eng::git::path_text(&persons)?;
+    git(&repo.root, &["worktree", "add", "-q", "--detach", path])?;
+    fs::write(persons.join("work"), "not saved")?;
+    symlink(&persons, folder.join("tree"))?;
+    check(&repo, &temp)?;
+    assert!(!folder.exists());
+    assert_eq!(fs::read_to_string(persons.join("work"))?, "not saved");
+    let listed = git(&repo.root, &["worktree", "list", "--porcelain"])?;
+    assert!(listed.contains("/persons"), "{listed}");
+    Ok(())
+}
