@@ -800,3 +800,38 @@ fn a_project_in_a_folder_of_the_repository_has_its_own_first_counts() -> Fine {
     assert!(said.holds("There is no hard-eng.old.json"), "{}", said.text);
     Ok(())
 }
+
+#[test]
+fn a_package_that_the_types_job_refuses_leaves_nothing_stored() -> Fine {
+    let repo = ws::ready("old-refused-types")?;
+    let settings = repo.root.join("packages/app-one/tsconfig.json");
+    let good = fs::read_to_string(&settings)?;
+    let bad = good.replacen('{', "{\n  \"compilerOptions\": { \"checkJs\": false },", 1);
+    fs::write(&settings, bad)?;
+    put(
+        &repo,
+        "packages/shared/src/bad.ts",
+        "export const one: string = 8;\n",
+    )?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let said = whole_with(&repo, &[])?;
+    let line = "stopped: js-types: a part of the project is not judged, the first is packages/app-one/tsconfig.json: checkJs is not on";
+    assert!(said.has(line), "{}", said.text);
+    let refused = old(&repo, &["start"])?;
+    assert_eq!(refused.code, Some(1), "{}", refused.text);
+    assert!(
+        refused.holds("Next step: hard-eng whole, and repair each line that starts with stopped"),
+        "{}",
+        refused.text
+    );
+    fs::write(&settings, good)?;
+    whole(&repo)?;
+    let written = old(&repo, &["start"])?;
+    assert_eq!(written.code, Some(0), "{}", written.text);
+    let held = fs::read_to_string(repo.root.join(FILE))?;
+    assert!(
+        held.contains("{\"rule\":\"js-types TS2322\",\"first\":1,\"counted\":0}"),
+        "{held}"
+    );
+    Ok(())
+}
