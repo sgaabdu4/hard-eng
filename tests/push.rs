@@ -7,6 +7,7 @@ use scratch::scratch;
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use support::write;
@@ -60,7 +61,8 @@ impl Project {
             .current_dir(&self.root)
             .env("XDG_DATA_HOME", &self.xdg)
             .env(SCANNERS.0, SCANNERS.1)
-            .env_remove("CI");
+            .env_remove("CI")
+            .env_remove("GIT_EXEC_PATH");
         for (name, _) in std::env::vars_os() {
             if name.as_encoded_bytes().starts_with(b"GITHUB_") {
                 command.env_remove(name);
@@ -401,6 +403,373 @@ fn a_commit_that_is_not_checked_out_is_refused_with_the_step() -> Fine {
         &project.push_lines(&line)?,
         false,
         &["is not the checked-out commit", "git switch feature"],
+    );
+    Ok(())
+}
+
+const MARK: &str = "# hard-eng pre-push";
+
+fn program_on_path() -> Result<String, Box<dyn Error>> {
+    let program = Path::new(env!("CARGO_BIN_EXE_hard-eng"));
+    let folder = program.parent().ok_or("the program has no folder")?;
+    let old = std::env::var_os("PATH").unwrap_or_default();
+    let all = std::iter::once(folder.to_owned()).chain(std::env::split_paths(&old));
+    let joined = std::env::join_paths(all)?;
+    Ok(hard_eng::git::path_text(Path::new(&joined))?.to_owned())
+}
+
+impl Project {
+    fn install(&self) -> Result<Output, Box<dyn Error>> {
+        let program = env!("CARGO_BIN_EXE_hard-eng");
+        Ok(self.command(program)?.arg("install").output()?)
+    }
+
+    fn check_in_the_shell_that_pushes(&self, command: &str) -> Fine {
+        let path = program_on_path()?;
+        has(&self.run_with_env(command, &[("PATH", &path)])?, true, &[]);
+        Ok(())
+    }
+
+    /// A real `git push` of `HEAD`, which runs the installed hook.
+    fn git_push(&self, words: &[&str], path: &str) -> Result<Output, Box<dyn Error>> {
+        let mut command = Command::new("git");
+        command
+            .current_dir(&self.root)
+            .args(words)
+            .env("PATH", path)
+            .env("XDG_DATA_HOME", &self.xdg)
+            .env(SCANNERS.0, SCANNERS.1)
+            .env_remove("CI")
+            .env_remove("GIT_EXEC_PATH");
+        Ok(command.output()?)
+    }
+
+    fn remote_branch(&self, branch: &str) -> Result<String, Box<dyn Error>> {
+        let bare = self.root.with_file_name("origin.git");
+        git(
+            &bare,
+            &[
+                "for-each-ref",
+                "--format=%(objectname)",
+                &format!("refs/heads/{branch}"),
+            ],
+        )
+    }
+
+    fn read(&self, file: &str) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.root.join(file))?)
+    }
+
+    fn hook(&self, file: &str, content: &str) -> Fine {
+        write(&self.root, file, content)?;
+        let path = self.root.join(file);
+        Ok(fs::set_permissions(
+            path,
+            fs::Permissions::from_mode(0o755),
+        )?)
+    }
+
+    fn hooks_path(&self, folder: &str) -> Fine {
+        git(&self.root, &["config", "core.hooksPath", folder])?;
+        Ok(())
+    }
+}
+
+fn is_executable(path: &Path) -> Result<bool, Box<dyn Error>> {
+    Ok(fs::metadata(path)?.permissions().mode() & 0o111 != 0)
+}
+
+fn marked_line(text: &str) -> Result<&str, Box<dyn Error>> {
+    let mut marked = text.lines().filter(|line| line.contains(MARK));
+    let line = marked.next().ok_or("no marked line")?;
+    assert_eq!(marked.next(), None, "{text}");
+    assert!(line.contains("hard-eng push"), "{line}");
+    Ok(line)
+}
+
+#[test]
+fn the_installed_hook_judges_a_real_push_and_starts_no_test() -> Fine {
+    let (project, _) = workspace("push-real")?;
+    has(&project.install()?, true, &[".git/hooks/pre-push"]);
+    let hook = project.root.join(".git/hooks/pre-push");
+    assert!(is_executable(&hook)?);
+    project.commit_all("set up")?;
+    let marker = change_with_a_marking_test(&project)?;
+    let path = program_on_path()?;
+
+    let refused = project.git_push(&["push", "origin", "feature"], &path)?;
+    has(&refused, false, &["hard-eng push: feature: refused"]);
+    assert_eq!(project.remote_branch("feature")?, "");
+
+    project.check_in_the_shell_that_pushes("check")?;
+    project.check_in_the_shell_that_pushes("verify")?;
+    fs::remove_file(&marker)?;
+    let words = ["-c", "push.followTags=false", "push", "origin", "feature"];
+    has(
+        &project.git_push(&words, &path)?,
+        true,
+        &["hard-eng push: feature: pass"],
+    );
+    assert_eq!(project.remote_branch("feature")?, project.head()?);
+    assert!(!marker.exists(), "a test started");
+
+    let pushed = project.head()?;
+    project.append("packages/shared/src/list.ts", "\n")?;
+    project.commit_all("one more byte")?;
+    has(
+        &project.git_push(&["push", "origin", "feature"], &path)?,
+        false,
+        &["hard-eng push: feature: refused"],
+    );
+    assert_eq!(project.remote_branch("feature")?, pushed);
+    Ok(())
+}
+
+#[test]
+fn a_push_without_the_program_is_stopped_with_a_line() -> Fine {
+    let mut project = plain("push-no-program")?;
+    project.publish_main()?;
+    has(&project.install()?, true, &[]);
+    project.commit_all("set up")?;
+    let path = std::env::var("PATH")?;
+
+    let out = project.git_push(&["push", "origin", "feature"], &path)?;
+    has(&out, false, &["hard-eng is not on PATH"]);
+    assert_eq!(project.remote_branch("feature")?, "");
+    Ok(())
+}
+
+#[test]
+fn install_writes_a_hook_where_none_is_and_a_second_run_changes_nothing() -> Fine {
+    let project = plain("push-install-new")?;
+    has(&project.install()?, true, &[".git/hooks/pre-push"]);
+    let written = project.read(".git/hooks/pre-push")?;
+    assert!(written.starts_with("#!/bin/sh\n"), "{written}");
+    marked_line(&written)?;
+    assert!(is_executable(&project.root.join(".git/hooks/pre-push"))?);
+
+    let again = project.install()?;
+    assert_eq!(said(&again).trim(), "hard-eng install: unchanged");
+    assert_eq!(project.read(".git/hooks/pre-push")?, written);
+    Ok(())
+}
+
+#[test]
+fn an_own_untracked_hook_is_refused_with_the_line_and_accepted_with_it() -> Fine {
+    let project = plain("push-install-own")?;
+    let own = "#!/bin/sh\necho mine\n";
+    project.hook(".git/hooks/pre-push", own)?;
+    let out = project.install()?;
+    has(&out, false, &[".git/hooks/pre-push", MARK]);
+    assert_eq!(project.read(".git/hooks/pre-push")?, own);
+    assert!(!project.root.join("AGENTS.md").exists());
+
+    let told = said(&out);
+    let line = told.lines().find(|line| line.contains(MARK));
+    let line = line.ok_or("no line to add")?.trim();
+    let added = format!("#!/bin/sh\n{line}\necho mine\n");
+    project.hook(".git/hooks/pre-push", &added)?;
+    has(&project.install()?, true, &["AGENTS.md"]);
+    assert_eq!(project.read(".git/hooks/pre-push")?, added);
+    Ok(())
+}
+
+#[test]
+fn a_tracked_hook_gets_one_line_and_still_reads_its_refs() -> Fine {
+    let mut project = plain("push-install-tracked")?;
+    project.hooks_path(".githooks")?;
+    let own = "#!/bin/sh\nset -eu\ncat > \"$(git rev-parse --git-dir)/refs-seen\"\n";
+    project.hook(".githooks/pre-push", own)?;
+    project.commit_all("own hook")?;
+    project.publish_main()?;
+    project.compiled_rules()?;
+
+    let out = project.install()?;
+    has(&out, true, &[".githooks/pre-push", "Commit"]);
+    let written = project.read(".githooks/pre-push")?;
+    let line = marked_line(&written)?;
+    assert_eq!(
+        written,
+        format!(
+            "#!/bin/sh\n{line}\n{}",
+            own.trim_start_matches("#!/bin/sh\n")
+        )
+    );
+    assert_eq!(
+        said(&project.install()?).trim(),
+        "hard-eng install: unchanged"
+    );
+
+    project.commit_all("set up")?;
+    let path = program_on_path()?;
+    project.check_in_the_shell_that_pushes("check")?;
+    has(
+        &project.git_push(&["push", "origin", "feature"], &path)?,
+        true,
+        &["hard-eng push: feature: pass"],
+    );
+    let seen = project.read(".git/refs-seen")?;
+    assert!(seen.contains("refs/heads/feature"), "{seen}");
+    Ok(())
+}
+
+#[test]
+fn a_hook_that_git_skips_or_that_is_no_shell_script_is_refused() -> Fine {
+    for (name, content, mode, told) in [
+        (
+            "push-install-mode",
+            "#!/bin/sh\nexit 0\n",
+            0o644,
+            "chmod +x",
+        ),
+        (
+            "push-install-python",
+            "#!/usr/bin/env python3\n",
+            0o755,
+            "shell",
+        ),
+    ] {
+        let project = plain(name)?;
+        project.hooks_path(".githooks")?;
+        project.hook(".githooks/pre-push", content)?;
+        let path = project.root.join(".githooks/pre-push");
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+        project.commit_all("own hook")?;
+        has(&project.install()?, false, &[".githooks/pre-push", told]);
+        assert_eq!(project.read(".githooks/pre-push")?, content);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_hooks_folder_that_git_ignores_is_told() -> Fine {
+    let project = plain("push-install-ignored")?;
+    project.hooks_path(".local-hooks")?;
+    project.commit(".gitignore", ".local-hooks/\n")?;
+    let out = project.install()?;
+    has(&out, true, &["Git ignores", ".local-hooks/pre-push"]);
+    marked_line(&project.read(".local-hooks/pre-push")?)?;
+    assert!(!project.root.join(".git/hooks/pre-push").exists());
+    Ok(())
+}
+
+#[test]
+fn install_never_writes_the_hook_through_a_link() -> Fine {
+    let linked_file = plain("push-install-link")?;
+    linked_file.hooks_path(".githooks")?;
+    write(&linked_file.root, "../elsewhere", "#!/bin/sh\n")?;
+    fs::create_dir_all(linked_file.root.join(".githooks"))?;
+    symlink(
+        linked_file.root.with_file_name("elsewhere"),
+        linked_file.root.join(".githooks/pre-push"),
+    )?;
+    let linked_folder = plain("push-install-linked-folder")?;
+    linked_folder.hooks_path(".githooks")?;
+    fs::create_dir_all(linked_folder.root.with_file_name("elsewhere"))?;
+    symlink(
+        linked_folder.root.with_file_name("elsewhere"),
+        linked_folder.root.join(".githooks"),
+    )?;
+    for project in [&linked_file, &linked_folder] {
+        has(&project.install()?, false, &["symbolic link"]);
+        assert!(!project.root.join("AGENTS.md").exists());
+    }
+    assert_eq!(linked_file.read("../elsewhere")?, "#!/bin/sh\n");
+    let elsewhere = linked_folder.root.with_file_name("elsewhere");
+    assert_eq!(fs::read_dir(elsewhere)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_hooks_folder_outside_the_repository_is_not_written() -> Fine {
+    let project = plain("push-install-outside")?;
+    let shared = project.root.with_file_name("shared-hooks");
+    fs::create_dir_all(&shared)?;
+    project.hooks_path(hard_eng::git::path_text(&shared)?)?;
+    has(
+        &project.install()?,
+        false,
+        &[
+            "outside the repository",
+            "git config core.hooksPath .githooks",
+        ],
+    );
+    assert_eq!(fs::read_dir(shared)?.count(), 0);
+    assert!(!project.root.join("AGENTS.md").exists());
+    Ok(())
+}
+
+#[test]
+fn a_husky_project_gets_the_line_in_the_file_that_husky_runs() -> Fine {
+    let mut project = plain("push-install-husky")?;
+    // What husky writes: a folder that Git ignores, whose script adds the packages to `PATH`.
+    project.hooks_path(".husky/_")?;
+    write(&project.root, ".husky/_/.gitignore", "*\n")?;
+    let runner = "s=$(dirname \"$(dirname \"$0\")\")/$(basename \"$0\")\n[ -f \"$s\" ] || exit 0\nexport PATH=\"node_modules/.bin:$PATH\"\nsh -e \"$s\" \"$@\"\n";
+    write(&project.root, ".husky/_/h", runner)?;
+    let stub = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"\n";
+    project.hook(".husky/_/pre-push", stub)?;
+    project.publish_main()?;
+    project.compiled_rules()?;
+
+    has(&project.install()?, true, &[".husky/pre-push"]);
+    marked_line(&project.read(".husky/pre-push")?)?;
+    assert_eq!(project.read(".husky/_/pre-push")?, stub);
+    project.commit_all("set up")?;
+    let path = program_on_path()?;
+    project.check_in_the_shell_that_pushes("check")?;
+    has(
+        &project.git_push(&["push", "origin", "feature"], &path)?,
+        true,
+        &["hard-eng push: feature: pass"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_project_below_the_top_is_named_in_its_line_and_judged_from_a_worktree() -> Fine {
+    let mut project = plain("push-install-below")?;
+    project.publish_main()?;
+    project.compiled_rules()?;
+    write(&project.root, "site/readme.txt", "the site\n")?;
+    let program = env!("CARGO_BIN_EXE_hard-eng");
+    let out = project
+        .command(program)?
+        .args(["install", "--root", "site"])
+        .output()?;
+    has(&out, true, &[".git/hooks/pre-push"]);
+    let line = project.read(".git/hooks/pre-push")?;
+    assert!(marked_line(&line)?.contains("--root 'site'"), "{line}");
+
+    project.commit_all("set up")?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    git(
+        &project.root,
+        &["worktree", "add", "-q", "../other", "feature"],
+    )?;
+    let other = Project(Repo {
+        root: project.root.with_file_name("other"),
+        records: project.records.clone(),
+        xdg: project.xdg.clone(),
+        base: project.base.clone(),
+    });
+    let path = program_on_path()?;
+    has(
+        &other.git_push(&["push", "origin", "feature"], &path)?,
+        false,
+        &["hard-eng check --base", "--root site"],
+    );
+    let words = ["check", "--base", &project.base, "--root", "site"];
+    let out = other
+        .command(program)?
+        .args(words)
+        .env("PATH", &path)
+        .output()?;
+    has(&out, true, &[]);
+    has(
+        &other.git_push(&["push", "origin", "feature"], &path)?,
+        true,
+        &["hard-eng push: feature: pass"],
     );
     Ok(())
 }
