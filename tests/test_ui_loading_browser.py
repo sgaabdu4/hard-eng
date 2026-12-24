@@ -704,8 +704,10 @@ def _stub_eval(script: str, events: list[str], mode: list[str]) -> str:
     if "root_px" in script:
         events.append("measure-folds" if "foldCandidates()" in script else "measure")
         return json.dumps(json.dumps({"found": [], "measured": {}, "folds": True}))
+    drawn = json.dumps({"missing": [], "boxes": [], "folds": True})
     replies = (
-        ("data-he-ring", json.dumps({"missing": [], "boxes": [], "folds": True})),
+        ("const before = ((shown)", json.dumps(["Plots", drawn, "Plots"])),
+        ("data-he-ring", drawn),
         ("const NAMES", json.dumps({"blank": False, "parts": {}, "ran": False})),
         ("page.responseStatus", json.dumps([200, False, "http://x/", False])),
         ("__heMode", mode[0]),
