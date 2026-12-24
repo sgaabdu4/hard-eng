@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Iterable, Mapping
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from gate_config import Group
@@ -40,14 +40,6 @@ BUN_MOVED = (
 )
 
 
-class BunStart(NamedTuple):
-    """How a command starts Bun: its name, the command that asks the gate's own Bun for its version, and Bun's own words, or None when a shell starts it."""
-
-    name: str
-    version: list[str]
-    words: list[str] | None
-
-
 def script_bun(script: str) -> str | None:
     """The first command of a shell script that is `bunx`, or `bun` with a word that can start tests, both without a path."""
     if "bun" not in script:
@@ -75,22 +67,25 @@ def script_bun(script: str) -> str | None:
     return None
 
 
-def bun_start(command: list[str]) -> BunStart | None:
+def bun_start(command: list[str]) -> tuple[str, list[str], list[str] | None] | None:
+    """How a command starts Bun: its name, the command that asks the gate's own Bun for its version, and Bun's own words, or None when a shell starts it."""
     first, program = command[0], Path(command[0]).name
     if program in BUN_NAMES:
-        return BunStart(program, [first, "--version"], command[1:])
+        return (program, [first, "--version"], command[1:])
     if program == "npx":
         at = 2 if command[1:2] in (["--yes"], ["-y"]) else 1
         if command[at : at + 1] == ["bun"]:
             # npx runs its own copy of the npm package and does not read PATH.
             version = [first, "--no", "--offline", "bun", "--version"]
-            return BunStart("bun", version, command[at + 1 :])
+            return ("bun", version, command[at + 1 :])
     elif program in SHELLS and any("bun" in word for word in command[2:]):
         return shell_bun_start(command)
     return None
 
 
-def shell_bun_start(command: list[str]) -> BunStart | None:
+def shell_bun_start(
+    command: list[str],
+) -> tuple[str, list[str], list[str] | None] | None:
     from update_gates import _shell_script
 
     script = _shell_script(command)
@@ -102,7 +97,7 @@ def shell_bun_start(command: list[str]) -> BunStart | None:
         # Any other word is a script file, and the rest are its arguments.
         if word[:1] not in "-+" and before[-1:] not in "oO":
             return None
-    return BunStart(name, [*shell, f"{name} --version"], None)
+    return (name, [*shell, f"{name} --version"], None)
 
 
 def starts_bun_tests(role: object, command: list[str]) -> bool:
