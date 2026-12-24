@@ -18,13 +18,20 @@
   const words = (text) => (text ?? "").replace(/\s+/g, " ").trim();
   const ownText = (element) =>
     words([...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" "));
+  const firstText = (element) => {
+    for (const inside of element.querySelectorAll("*")) {
+      if (ownText(inside)) return ownText(inside);
+    }
+    return "";
+  };
+  const shape = (element) =>
+    [...element.querySelectorAll("*")].map((inside) => `${inside.localName} ${inside.getAttribute("d") ?? ""}`).join();
   const traits = (element) => {
     const named = ["id", "role", "name", "aria-label", "alt", "title", "placeholder", "href", "src"]
-      .map((name) => element.getAttribute(name) ?? "");
+      .map((name) => (element.getAttribute(name) ?? "").replaceAll(location.origin, ""));
     const all = [...named, ownText(element)];
     if (all.some(Boolean)) return all;
-    const inside = words(element.textContent);
-    return [inside || (element.getAttribute("class") ?? "")];
+    return [firstText(element) || shape(element) || (element.getAttribute("class") ?? "")];
   };
   const label = (element) => {
     const tag = /^[a-z][a-z0-9-]{0,39}$/.test(element.localName) ? element.localName : "element";
@@ -64,13 +71,25 @@
       if (parts.has(at)) return parts.get(at);
       const kind = kindOf(at);
       if (kind) {
-        const count = (partCounts.get(kind) ?? 0) + 1;
-        partCounts.set(kind, count);
-        parts.set(at, count === 1 ? kind : `${kind}-${count}`);
+        const title = at.getAttribute("aria-label");
+        const name = title && kind in FRAME_PARTS ? `${kind}-${digest(title)}` : kind;
+        const count = (partCounts.get(name) ?? 0) + 1;
+        partCounts.set(name, count);
+        parts.set(at, count === 1 ? name : `${name}-${count}`);
         return parts.get(at);
       }
     }
     return "page";
+  };
+  /** The way to an element for a person: it holds no text of the page. */
+  const way = (element) => {
+    const steps = [];
+    for (let at = element; at && at !== document.body; at = above(at)) {
+      const tag = /^[a-z][a-z0-9-]{0,39}$/.test(at.localName) ? at.localName : "*";
+      const siblings = [...(at.parentElement ?? at.getRootNode()).children];
+      steps.unshift(`${tag}:nth-child(${siblings.indexOf(at) + 1})`);
+    }
+    return ["body", ...steps].join(" > ");
   };
   const places = new Map();
   const labelCounts = new Map();
@@ -126,48 +145,76 @@
       element = root?.querySelector(selector) ?? null;
       root = element?.shadowRoot;
     }
-    return places.get(element) ?? null;
+    return places.has(element) ? { ...places.get(element), way: way(element) } : null;
   };
   const place = (target) => {
     const [first, ...inner] = target;
     const outer = find(first);
     if (!outer || inner.length === 0) return outer;
-    return { part: outer.part, element: `${outer.element}-in-${digest(JSON.stringify(inner))}` };
+    return { ...outer, element: `${outer.element}-in-${digest(JSON.stringify(inner))}` };
   };
 
   const pageWidth = document.documentElement.clientWidth;
   const isShown = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-  const holdsWidth = (element) => {
+  const CONTROLS = "a[href], button, input, select, textarea";
+  const PAGE_EDGE = { left: -scrollX, right: pageWidth - scrollX, isPage: true };
+  /** The box that cuts the element off, or null when a person can scroll to all of it. */
+  const edgeOf = (element) => {
+    let position = getComputedStyle(element).position;
     for (let at = above(element); at && at !== document.body && at !== document.documentElement; at = above(at)) {
-      if (getComputedStyle(at).overflowX !== "visible") return true;
+      const style = getComputedStyle(at);
+      const isHolder = [style.transform, style.filter, style.perspective].some((value) => value !== "none");
+      const isPassed = position === "fixed" || (position === "absolute" && style.position === "static");
+      if (isPassed && !isHolder) continue;
+      position = style.position;
+      if (style.overflowX === "visible" || style.display === "inline") continue;
+      const isReadable = at.clientWidth > 1 && style.textOverflow !== "ellipsis";
+      if (style.overflowX === "auto" || style.overflowX === "scroll" || !isReadable) return null;
+      const left = at.getBoundingClientRect().left + at.clientLeft;
+      return { left, right: left + at.clientWidth, isPage: false };
+    }
+    return PAGE_EDGE;
+  };
+  const isLeftOut = (element) => {
+    for (let at = element; at; at = above(at)) {
+      if (at.inert || at.getAttribute("aria-hidden") === "true") return true;
     }
     return false;
   };
   const past = (element) => {
     const box = element.getBoundingClientRect();
-    if (box.width === 0 || box.height === 0 || box.right <= 0) return 0;
-    return Math.round(box.right + scrollX - pageWidth);
+    const edge = edgeOf(element);
+    if (!edge || box.width === 0 || box.height === 0 || box.right <= edge.left) return 0;
+    const pixels = Math.round(Math.max(box.right - edge.right, edge.left - box.left));
+    if (edge.isPage) return pixels;
+    const isCutOff = pixels > 1 && (element.matches(CONTROLS) || ownText(element) !== "") && !isLeftOut(element);
+    return isCutOff ? pixels : 0;
   };
   const overflow = [];
+  const told = new Map();
   for (const element of everyElement) {
+    const outer = told.get(above(element)) ?? 0;
+    told.set(element, outer);
     if (!isShown(element)) continue;
-    const parent = above(element);
     const edge = past(element);
-    if (edge > 0 && !holdsWidth(element) && !(places.has(parent) && past(parent) >= edge)) {
-      overflow.push({ ...places.get(element), pixels: edge });
+    if (edge > 0 && outer >= edge) continue;
+    if (edge > 0) {
+      told.set(element, edge);
+      overflow.push({ ...places.get(element), way: way(element), pixels: edge });
       continue;
     }
     const style = getComputedStyle(element);
     const extra = element.scrollWidth - element.clientWidth;
     const isCut = style.overflowX === "visible" || style.overflowX === "hidden" || style.overflowX === "clip";
     if (extra > 1 && element.clientWidth > 1 && ownText(element) && isCut && style.textOverflow !== "ellipsis") {
-      overflow.push({ ...places.get(element), pixels: extra });
+      overflow.push({ ...places.get(element), way: way(element), pixels: extra });
     }
   }
 
   const CONTENT = "img, svg, canvas, video, iframe, input, select, textarea, button";
   const isContent = (element) => {
-    if (element === document.body || !isShown(element)) return false;
+    if (!isShown(element)) return false;
+    if (element === document.body) return ownText(element) !== "";
     const box = element.getBoundingClientRect();
     return box.width > 0 && box.height > 0 && (element.matches(CONTENT) || ownText(element) !== "");
   };
@@ -175,6 +222,7 @@
   const visit = performance.getEntriesByType("navigation")[0];
   return JSON.stringify({
     status: visit?.responseStatus ?? 0,
+    origin: location.origin,
     path: location.pathname + location.search,
     width: innerWidth,
     isBlank: !everyElement.some(isContent),

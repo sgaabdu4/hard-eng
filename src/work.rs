@@ -591,7 +591,7 @@ impl TempFolder {
         Self::create_at(path)
     }
 
-    fn create_at(path: PathBuf) -> Result<Self, CheckError> {
+    pub(crate) fn create_at(path: PathBuf) -> Result<Self, CheckError> {
         fs::create_dir(&path).map_err(io)?;
         Ok(TempFolder(path))
     }
