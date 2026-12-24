@@ -33,12 +33,21 @@ pub fn bun_dir() -> io::Result<PathBuf> {
         .join("tools/bun"))
 }
 
+/// The programs that a `check` of a test starts for real.
+pub fn link_tools(tools: &Path) -> io::Result<()> {
+    let bun = bun_dir()?;
+    for name in ["bun", "ruff", "actionlint", "zizmor", "shellcheck"] {
+        let from = bun.with_file_name(name);
+        if from.try_exists()? {
+            link_tree(&from, &tools.join(name))?;
+        }
+    }
+    Ok(())
+}
+
 fn data() -> io::Result<TempFolder> {
     let data = TempFolder::create("test-data").map_err(io::Error::other)?;
-    let bun = bun_dir()?;
-    if bun.try_exists()? {
-        link_tree(&bun, &data.path().join("hard-eng/tools/bun"))?;
-    }
+    link_tools(&data.path().join("hard-eng/tools"))?;
     Ok(data)
 }
 

@@ -14,7 +14,7 @@ The gate runs the format check, the lints as errors, the switch-off scan and the
 
 A push runs `.githooks/pre-push`, which runs `./gate.sh lint`: the quick checks, with no test. The whole gate runs on GitHub for each request, and the branch takes no merge until its check `gate` passed. Before a push, run the test files that your change touches; the whole `./gate.sh` finds the same as GitHub, but takes longer on one machine.
 
-The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned Bun, agent-browser and Fallow installations from the caller's data folder. `tests/screen_browser.rs` needs a Chrome or Chromium: the program file in `HARD_ENG_TEST_BROWSER`, or one in its usual place. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
+The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned installations of Bun, agent-browser, Fallow, Ruff, actionlint, zizmor and ShellCheck from the caller's data folder. `tests/screen_browser.rs` needs a Chrome or Chromium: the program file in `HARD_ENG_TEST_BROWSER`, or one in its usual place. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
 
 ## Get the program
 

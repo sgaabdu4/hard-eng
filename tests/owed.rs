@@ -542,7 +542,7 @@ fn check_prints_one_verify_command_for_both_jobs_and_it_works_verbatim() -> Fine
     let repo = ws::ready("owed-commands")?;
     repo.append(MONEY, EDIT)?;
     let top = repo.root.parent().ok_or("missing parent")?;
-    ws::link_tree(
+    ws::command::link_tree(
         &ws::command::bun_dir()?,
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;
@@ -925,7 +925,7 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
         for host in ["check", "verify"] {
             let mut repo = ws::ready(&format!("owed-{kind}-{host}"))?;
             change(&mut repo, kind)?;
-            ws::link_tree(
+            ws::command::link_tree(
                 &ws::command::bun_dir()?,
                 &repo.xdg.join("hard-eng/tools/bun"),
             )?;

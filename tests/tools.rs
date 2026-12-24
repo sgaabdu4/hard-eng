@@ -342,11 +342,15 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
     assert_eq!(
         lock.tools.keys().collect::<Vec<_>>(),
         [
+            "actionlint",
             "agent-browser",
             "bun",
             "fallow",
             "kingfisher",
-            "osv-scanner"
+            "osv-scanner",
+            "ruff",
+            "shellcheck",
+            "zizmor"
         ]
     );
     for (name, scope, platform, package, binary) in [

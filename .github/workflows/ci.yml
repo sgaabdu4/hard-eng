@@ -116,7 +116,7 @@ jobs:
             /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Install the tools that the tests start
-        run: for tool in bun agent-browser fallow; do cargo run --locked -- tools install "$tool"; done
+        run: for tool in bun agent-browser fallow ruff actionlint zizmor shellcheck; do cargo run --locked -- tools install "$tool"; done
       - name: Install the fixture's locked packages
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
