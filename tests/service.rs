@@ -142,6 +142,7 @@ impl Service {
 }
 
 struct Project {
+    /// The project folder, which is the top of the repository or a folder in it.
     root: PathBuf,
     base: String,
     service: Service,
@@ -156,14 +157,21 @@ impl Project {
     }
 
     fn at_base(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
+        Project::inside(name, "", files)
+    }
+
+    fn inside(name: &str, folder: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
+        let top = scratch(name)?.join("repo");
         let mut project = Project {
-            root: scratch(name)?.join("repo"),
+            root: top.join(folder),
             base: String::new(),
             service: Service::start()?,
         };
         project.write(&[("AGENTS.md", &hard_eng::install::marked_block())])?;
         project.write(files)?;
-        project.git(&["init", "-q", "-b", "main"])?;
+        hard_eng::work::tool_command(Path::new("git"), &top)
+            .args(["init", "-q", "-b", "main"])
+            .output()?;
         project.base = project.commit(&[])?;
         Ok(project)
     }
@@ -813,5 +821,26 @@ fn a_call_from_codex_counts_and_a_row_of_the_base_takes_no_record() -> Tested {
     told.says(0, &[]);
     assert_eq!(told.out, "");
     assert_eq!(settled.records()?.len(), before);
+    Ok(())
+}
+
+#[test]
+fn a_project_in_a_folder_of_the_repository_is_proved_from_its_own_folder() -> Tested {
+    let rows = criteria(&[script_row("pay"), tool_row("orders")]);
+    let project = Project::inside("service-folder", "apps/shop", &[])?;
+    project.commit(&[(CRITERIA, &rows), (SCRIPT, RUNS), (LIB, CALLS)])?;
+    project.service("pay")?.says(0, &["passed"]);
+    project
+        .hook(&project.called(TOOL, &sent(), &answered()))?
+        .says(0, &["recorded for row orders"]);
+    project.verify()?.says(0, &["verified 2 rows"]);
+    let other = json!({"project": "another-ref"});
+    let told = project.hook(&project.called(TOOL, &other, &answered()))?;
+    told.says(0, &[]);
+    assert_eq!(told.out, "");
+    project.commit(&[(LIB, &format!("{CALLS}// later\n"))])?;
+    project
+        .verify()?
+        .says(1, &["row 1 (pay)", "live/lib.ts changed"]);
     Ok(())
 }
