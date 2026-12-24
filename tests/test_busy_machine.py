@@ -6,13 +6,16 @@ import sys
 import time
 from pathlib import Path
 from types import ModuleType
+from typing import cast
 from unittest.mock import Mock
 
 import gate_memory
 import gate_times
 import gitleaks_scan
 import pytest
+import untrusted_input
 from conftest import configure, gate
+from gate_config import Gate, Group
 
 
 @pytest.fixture
@@ -58,6 +61,31 @@ def test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes(
     assert "Hard Eng: this machine is busy (load 640 on 64 cores)." in said
     assert "CPU seconds in its limit of 4s, so it may take up to 12s.\n" in said
     assert "PASS suite" in said
+
+
+@pytest.mark.usefixtures("busy")
+def test_a_run_that_a_busy_machine_held_back_leaves_the_rest_its_time(
+    tmp_path: Path,
+) -> None:
+    left = gate_times.time_left(["scan"], 2)
+    with (tmp_path / "log").open("w+") as log:
+        done = gitleaks_scan.run_gate_command("lint", runs(3), tmp_path, 2, log, log)
+    assert done.returncode == 0
+    assert 1 < left() <= 2
+
+
+@pytest.mark.usefixtures("busy")
+def test_a_project_after_one_that_a_busy_machine_held_back_starts(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        untrusted_input, "typescript_projects", Mock(return_value=[["a"], ["b"]])
+    )
+    group: Group = {"path": ".", "language": "javascript", "checks": []}
+    types = cast(Gate, {"name": "types", "role": "types"})
+    with (tmp_path / "log").open("w+") as log:
+        result = runner.run_projects(group, types, runs(3), tmp_path, 2, log, log)
+    assert result.returncode == 0
 
 
 @pytest.mark.usefixtures("busy")

@@ -6,6 +6,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+import ui_load_frames
 from test_browser import Site, plain_step, session
 from test_ui_loading_browser import HEADER, write_site
 
@@ -255,6 +256,46 @@ def test_a_loaded_page_that_still_shows_the_held_loading_view_keeps_no_record(
     assert captured(tmp_path, site, browser, "fetch('/never.json');") == 1
     assert "still shows the loading view" in capsys.readouterr().err
     assert kept(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        '<div style="width:200px;height:120px;background:linear-gradient(#246,#8ac)"></div>',
+        "<progress value=60 max=100 aria-label='Season goal'></progress>",
+    ],
+    ids=["picture-box", "goal-bar"],
+)
+def test_a_finished_page_with_a_live_channel_keeps_its_record(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    box: str,
+) -> None:
+    served = Site.do_GET
+
+    def polled(handler: Site) -> None:
+        if handler.path.startswith("/live"):
+            time.sleep(60)
+            return
+        served(handler)
+
+    def no_states(*_: object) -> dict[int, dict[str, object]]:
+        return {768: {}}
+
+    monkeypatch.setattr(Site, "do_GET", polled)
+    monkeypatch.setattr(browser, "WIDTHS", (768,))
+    monkeypatch.setattr(ui_load_frames, "state_pages", no_states)
+    body = f"{HEADER}<main><h1>About us</h1><p>We grow beans.</p>{box}</main>"
+    write_site(tmp_path, body, "fetch('/live');")
+    address = f"{site}/plots.html"
+    browser.browser_command(
+        tmp_path, ["capture", address, "--session", session(), "--name", "plots"]
+    )
+    assert kept(tmp_path) == ["plots-768.json"]
+    assert "while a data request is open" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

@@ -155,7 +155,9 @@ def test_one_capture_set_linked_at_three_widths_shows_one_screen(
     assert sum(f"{name}: its route" in problem for name in SCREENS) == 2
 
 
-@pytest.mark.parametrize("start", ["", "N/A — unchanged: "], ids=["pair", "line"])
+@pytest.mark.parametrize(
+    "start", ["", "N/A — unchanged: ", "- "], ids=["pair", "line", "list"]
+)
 def test_pairs_on_more_lines_are_all_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: str
 ) -> None:
