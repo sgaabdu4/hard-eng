@@ -1,4 +1,4 @@
-use super::{judge_rows, no, yes};
+use super::{file, judge, judge_rows, no, said, yes};
 
 const SPEC: &str = r#"[project]
 name = "app"
@@ -45,29 +45,29 @@ requires-dist = [
 name = "blinker"
 version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/21/blinker-1.9.0.tar.gz", hash = "sha256:b1" }
+sdist = { url = "https://files.pythonhosted.org/packages/21/blinker-1.9.0.tar.gz", hash = "sha256:«b1»" }
 
 [[package]]
 name = "flask"
 version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [{ name = "blinker" }]
-sdist = { url = "https://files.pythonhosted.org/packages/d8/flask-3.0.0.tar.gz", hash = "sha256:f1", size = 7 }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/flask-3.0.0.tar.gz", hash = "sha256:«f1»", size = 7 }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/flask-3.0.0-py3-none-any.whl", hash = "sha256:f2" },
+    { url = "https://files.pythonhosted.org/packages/36/flask-3.0.0-py3-none-any.whl", hash = "sha256:«f2»" },
 ]
 
 [[package]]
 name = "idna"
 version = "3.9"
 source = { registry = "https://pypi.org/simple" }
-wheels = [{ url = "https://files.pythonhosted.org/packages/30/idna-3.9-py3-none-any.whl", hash = "sha256:d1" }]
+wheels = [{ url = "https://files.pythonhosted.org/packages/30/idna-3.9-py3-none-any.whl", hash = "sha256:«d1»" }]
 
 [[package]]
 name = "iniconfig"
 version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
-wheels = [{ url = "https://files.pythonhosted.org/packages/ef/iniconfig-2.0.0-py3-none-any.whl", hash = "sha256:c1" }]
+wheels = [{ url = "https://files.pythonhosted.org/packages/ef/iniconfig-2.0.0-py3-none-any.whl", hash = "sha256:«c1»" }]
 "#;
 
 const TOP: &str = "py/pyproject.toml";
@@ -78,11 +78,11 @@ const FLASK: [(&str, &str, &str); 5] = [
     (LOCKED, "\"==3.0.0\"", "\"==3.1.0\""),
     (LOCKED, "version = \"3.0.0\"", "version = \"3.1.0\""),
     (LOCKED, "d8/flask-3.0.0", "89/flask-3.1.0"),
-    (LOCKED, "sha256:f1", "sha256:f3"),
+    (LOCKED, "sha256:«f1»", "sha256:«f3»"),
     (
         LOCKED,
-        "36/flask-3.0.0-py3-none-any.whl\", hash = \"sha256:f2\"",
-        "af/flask-3.1.0-py3-none-any.whl\", hash = \"sha256:f4\"",
+        "36/flask-3.0.0-py3-none-any.whl\", hash = \"sha256:«f2»\"",
+        "af/flask-3.1.0-py3-none-any.whl\", hash = \"sha256:«f4»\"",
     ),
 ];
 
@@ -116,8 +116,8 @@ fn a_move_of_versions_of_a_python_project_is_a_yes() {
                 (LOCKED, "version = \"3.9\"", "version = \"3.10\""),
                 (
                     LOCKED,
-                    "30/idna-3.9-py3-none-any.whl\", hash = \"sha256:d1\" }]",
-                    "31/idna-3.10-py3-none-any.whl\", hash = \"sha256:d2\" }]\ndependencies = [{ name = \"more\", marker = \"x\" }]\n\n[[package]]\nname = \"more\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\nwheels = [{ url = \"https://files.pythonhosted.org/m.whl\", hash = \"sha256:e1\" }]",
+                    "30/idna-3.9-py3-none-any.whl\", hash = \"sha256:«d1»\" }]",
+                    "31/idna-3.10-py3-none-any.whl\", hash = \"sha256:«d2»\" }]\ndependencies = [{ name = \"more\", marker = \"x\" }]\n\n[[package]]\nname = \"more\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\nwheels = [{ url = \"https://files.pythonhosted.org/more-1.0.0-py3-none-any.whl\", hash = \"sha256:«e1»\" }]",
                 ),
             ],
             &[
@@ -216,8 +216,13 @@ fn another_change_of_a_python_lock_is_a_no() {
     let rows = vec![
         no(
             "a hash alone",
-            &with((LOCKED, "sha256:b1", "sha256:b2")),
+            &with((LOCKED, "sha256:«b1»", "sha256:«b2»")),
             "py/uv.lock changes blinker@1.9.0, and its version stays",
+        ),
+        no(
+            "a wheel of another package on the same host",
+            &with((LOCKED, "af/flask-3.1.0", "af/evil-6.6.6")),
+            "py/uv.lock has no known form of flask@3.1.0",
         ),
         no(
             "a version whose hash stays",
@@ -256,7 +261,7 @@ fn another_change_of_a_python_lock_is_a_no() {
             &with((
                 LOCKED,
                 "[[package]]\nname = \"iniconfig\"",
-                "[[package]]\nname = \"evil\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\nwheels = [{ url = \"https://files.pythonhosted.org/e.whl\", hash = \"sha256:e1\" }]\n\n[[package]]\nname = \"iniconfig\"",
+                "[[package]]\nname = \"evil\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\nwheels = [{ url = \"https://files.pythonhosted.org/evil-1.0.0-py3-none-any.whl\", hash = \"sha256:«e1»\" }]\n\n[[package]]\nname = \"iniconfig\"",
             )),
             "py/uv.lock has evil@1.0.0, which no package needs",
         ),
@@ -296,7 +301,7 @@ fn another_change_of_a_python_lock_is_a_no() {
                 &[
                     (LOCKED, "version = \"3.9\"", "version = \"3.8\""),
                     (LOCKED, "idna-3.9", "idna-3.8"),
-                    (LOCKED, "sha256:d1", "sha256:d0"),
+                    (LOCKED, "sha256:«d1»", "sha256:«d0»"),
                 ],
             ]
             .concat(),
@@ -309,7 +314,7 @@ fn another_change_of_a_python_lock_is_a_no() {
                 &[
                     (LOCKED, "version = \"3.9\"", "version = \"3.9.1.1\""),
                     (LOCKED, "idna-3.9", "idna-3.9.1.1"),
-                    (LOCKED, "sha256:d1", "sha256:d0"),
+                    (LOCKED, "sha256:«d1»", "sha256:«d0»"),
                 ],
             ]
             .concat(),
@@ -317,4 +322,65 @@ fn another_change_of_a_python_lock_is_a_no() {
         ),
     ];
     judge_rows(&PROJECT, &[], rows);
+}
+
+#[test]
+fn a_file_of_a_python_package_has_its_name_and_its_version() {
+    let lock = |name: &str, version: &str, file: &str, hash: &str| {
+        crate::full(&format!(
+            r#"version = 1
+[[package]]
+name = "app"
+version = "0.1.0"
+source = {{ virtual = "." }}
+dependencies = [{{ name = "{name}" }}]
+[[package]]
+name = "{name}"
+version = "{version}"
+source = {{ registry = "https://pypi.org/simple" }}
+{} url = "https://files.example.invalid/p/{file}", hash = "sha256:«{hash}»" }}{}
+"#,
+            if file.contains(".whl") {
+                "wheels = [{"
+            } else {
+                "sdist = {"
+            },
+            if file.contains(".whl") { "]" } else { "" },
+        ))
+    };
+    let rows = [
+        ("a-b", "1.2.0", "a_b-1.2.0-py3-none-any.whl", true),
+        (
+            "a-b",
+            "1.2.0",
+            "A.B-1.2-1-cp312-cp312-linux_x86_64.whl",
+            true,
+        ),
+        ("a-b", "2024.7.4", "a-b-2024.07.04.tar.gz", true),
+        ("a-b", "1.2.0", "a_b-1.2.0.zip", true),
+        ("a-b", "1.2.0+cpu", "a_b-1.2.0%2Bcpu-py3-none-any.whl", true),
+        ("a-b", "1.2.0", "a_b-1.2.0.tar.gz#x=1", true),
+        ("a-b", "1.2.0", "a_c-1.2.0-py3-none-any.whl", false),
+        ("a-b", "1.2.0", "a_b-1.2.1-py3-none-any.whl", false),
+        ("a-b", "1.2.0", "a_b-1.20-py3-none-any.whl", false),
+        ("a-b", "1.2.0", "a_b-1.2.0-none-any.whl", false),
+        ("a-b", "1.2.0", "a_b-1.2.0+cpu-py3-none-any.whl", false),
+        ("a-b", "1.2.0", "a_b_c-1.2.0.tar.gz", false),
+        ("a-b", "1.2.0", "a_b-6.6.6.tar.gz", false),
+        ("a-b", "1.2.0", "a_b-1.2.0.exe", false),
+        ("a-b", "1.2.0", "a_b-1.2.0.tar.gz/evil-6.6.6.zip", false),
+        ("a-b", "1.2.0", "evil-6.6.6.zip?a_b-1.2.0.tar.gz", false),
+        ("a-b", "1.2.0", "download/77", false),
+    ];
+    for (name, version, held, is_yes) in rows {
+        let before = lock(name, "0.9.0", "a_b-0.9.0.tar.gz", "01");
+        let after = lock(name, version, held, "02");
+        let got = said(judge(&[file("uv.lock", &before, &after)]));
+        let wanted = if is_yes {
+            Ok(vec![format!("uv.lock: {name} 0.9.0 -> {version}")])
+        } else {
+            Err(format!("uv.lock has no known form of {name}@{version}"))
+        };
+        assert_eq!(got, wanted, "{held}");
+    }
 }

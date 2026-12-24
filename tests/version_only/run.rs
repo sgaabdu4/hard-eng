@@ -1,5 +1,6 @@
 use crate::bump::bump;
 use crate::faults::{NONE_KNOWN, store_list};
+use crate::full;
 use crate::ws::{Repo, git, program, ready, repo, text};
 use hard_eng::record::Outcome;
 use std::error::Error;
@@ -213,12 +214,12 @@ fn a_lock_of_deno_that_stays_behind_is_read_too() -> Fine {
     let lock = |version: &str, hash: &str| {
         format!(
             r#"{{ "version": "5", "specifiers": {{ "npm:a@{version}": "{version}" }},
-              "npm": {{ "a@{version}": {{ "integrity": "{hash}" }} }},
+              "npm": {{ "a@{version}": {{ "integrity": "sha512-{hash}" }} }},
               "workspace": {{ "members": {{ "m": {{ "dependencies": ["npm:a@{version}"] }} }} }} }}"#
         )
     };
     put(&repo, "tools/m/deno.json", &settings("1.0.0"))?;
-    put(&repo, "tools/deno.lock", &lock("1.0.0", "h1"))?;
+    put(&repo, "tools/deno.lock", &lock("1.0.0", &full("‹h1›")))?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-qm", "deno"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
@@ -227,7 +228,7 @@ fn a_lock_of_deno_that_stays_behind_is_read_too() -> Fine {
     let why = "tools/deno.lock does not hold the import npm:a@1.1.0 of tools/m/deno.json";
     let no = format!("hard-eng version-only: no. {why}\n");
     assert_eq!((behind.code, behind.text), (Some(1), no));
-    put(&repo, "tools/deno.lock", &lock("1.1.0", "h2"))?;
+    put(&repo, "tools/deno.lock", &lock("1.1.0", &full("‹h2›")))?;
     let both = version_only(&repo, &["--base", &repo.base])?;
     assert_eq!(both.code, Some(0), "{}", both.text);
     Ok(())

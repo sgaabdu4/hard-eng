@@ -2755,6 +2755,31 @@ fn a_move_of_bun_versions_needs_no_review_and_its_jobs_stay_due() -> Result<(), 
 }
 
 #[test]
+fn a_damaged_review_refuses_a_move_of_versions_too() -> Result<(), Box<dyn Error>> {
+    let case = moved_versions("decide-versions-damaged", "", |repo| {
+        bump(repo, "", "1.4.6")
+    })?;
+    let data = scratch::scratch("decide-versions-damaged-data")?;
+    let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
+    let fake = start(standard(&case)?)?;
+    ask_env(&case, &fake, &[], &env)?.allows(VERSIONS);
+    let mut command = program()?;
+    command.envs(env);
+    reviewed(command, &case.repo.root, &case.repo.base, &case.head, "[]")?;
+    let mut files = Vec::new();
+    collect(&data, &data, &mut files)?;
+    let (name, bytes) = files
+        .iter()
+        .find(|(name, _)| name.contains("/reviews/") && name.ends_with(".json"))
+        .ok_or("no stored review")?;
+    let damaged = text(bytes).replace(&case.head, &case.repo.base);
+    assert_ne!(damaged, text(bytes));
+    fs::write(data.join(name), damaged)?;
+    ask_env(&case, &fake, &[], &env)?.line("review-unreadable: ")?;
+    Ok(())
+}
+
+#[test]
 fn a_move_of_versions_with_one_thing_more_needs_its_review() -> Result<(), Box<dyn Error>> {
     type Edit = fn(&Repo) -> Result<(), Box<dyn Error>>;
     let edits: [(&str, Edit); 4] = [

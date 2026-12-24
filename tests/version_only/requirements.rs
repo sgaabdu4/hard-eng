@@ -13,11 +13,11 @@ gunicorn==21.2.0
 /// As `pip-compile --generate-hashes` writes it.
 const HASHED: &str = r#"# made by pip-compile
 flask==3.0.0 \
-    --hash=sha256:aa11 \
-    --hash=sha256:bb22
+    --hash=sha256:«aa11» \
+    --hash=sha256:«bb22»
     # via -r requirements.in
 numpy==1.26.0 ; python_version < "3.13" \
-    --hash=sha256:cc33
+    --hash=sha256:«cc33»
 "#;
 
 const TOP: &str = "requirements.txt";
@@ -43,8 +43,8 @@ fn a_move_of_pins_of_a_requirements_file_is_a_yes() {
                 (LOCKED, "3.0.0 \\", "3.1.0 \\"),
                 (
                     LOCKED,
-                    "sha256:aa11 \\\n    --hash=sha256:bb22",
-                    "sha256:dd44",
+                    "sha256:«aa11» \\\n    --hash=sha256:«bb22»",
+                    "sha256:«dd44»",
                 ),
             ],
             &["api/requirements-dev.txt: flask 3.0.0 -> 3.1.0"],
@@ -179,7 +179,7 @@ fn another_change_of_a_requirements_file_is_a_no() {
             "a version that loses its hashes",
             &[(
                 LOCKED,
-                "1.26.0 ; python_version < \"3.13\" \\\n    --hash=sha256:cc33",
+                "1.26.0 ; python_version < \"3.13\" \\\n    --hash=sha256:«cc33»",
                 "1.26.1 ; python_version < \"3.13\"",
             )],
             "api/requirements-dev.txt adds or removes the hashes of numpy",
@@ -198,6 +198,32 @@ fn another_change_of_a_requirements_file_is_a_no() {
             &[moved, (LOCKED, "via -r requirements.in", "via me")],
             "api/requirements-dev.txt changes a line that is no pin of the form name==x.y.z: # via me",
         ),
+    ];
+    judge_rows(&PROJECT, &[], rows);
+}
+
+#[test]
+fn a_control_character_that_pip_reads_as_a_new_line_is_a_no() {
+    let held = "requirements.txt holds a control character";
+    let control = |name, new| no(name, &[(TOP, "2.31.0 ; python_version", new)], held);
+    let rows = vec![
+        yes(
+            "a tab between the words",
+            &[(TOP, "2.31.0 ; python_version", "2.32.0 ;\tpython_version")],
+            &["requirements.txt: Requests[socks, security] 2.31.0 -> 2.32.0"],
+        ),
+        yes(
+            "lines that end as on Windows",
+            &[
+                (TOP, "3.0.0\n", "3.0.1\r\n"),
+                (TOP, "21.2.0\n", "21.2.0\r\n"),
+            ],
+            &["requirements.txt: flask 3.0.0 -> 3.0.1"],
+        ),
+        control("a form feed", "2.32.0 ;\u{c}python_version"),
+        control("a carriage return", "2.32.0 ;\rpython_version"),
+        control("a next line", "2.32.0 ;\u{85}python_version"),
+        control("a line separator", "2.32.0 ;\u{2028}python_version"),
     ];
     judge_rows(&PROJECT, &[], rows);
 }

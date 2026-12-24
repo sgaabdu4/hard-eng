@@ -212,6 +212,11 @@ fn a_move_of_versions_of_bun_packages_is_a_yes() {
             &["bun.lock: beta 2.0.0 -> 2.1.0", "bun.lock: theta 1.2.0 is new"],
         ),
         yes(
+            "a package that names a folder of programs",
+            &beta!(r#"{ "dependencies": { "epsilon": "*" }, "binDir": "./bin" }"#),
+            &["bun.lock: beta 2.0.0 -> 2.1.0"],
+        ),
+        yes(
             "another order and other space",
             &[
                 &gamma[..],
@@ -442,6 +447,19 @@ fn a_lock_with_another_change_is_a_no() {
                 r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"], "beta/epsilon": ["epsilon@3.0.0", "", {}, "sha512-other"],"#,
             )),
             "bun.lock changes the entry of epsilon@3.0.0, and its version stays",
+        ),
+        no(
+            "two new entries of one version with other bytes",
+            &[
+                &beta!(r#"{ "dependencies": { "epsilon": "*", "theta": "1.0.0" } }"#)[..],
+                &[(
+                    LOCKED,
+                    r#""own": ["#,
+                    r#""beta/theta": ["theta@1.0.0", "", {}, "sha512-theta"], "theta": ["theta@1.0.0", "", {}, "sha512-other"], "own": ["#,
+                )],
+            ]
+            .concat(),
+            "bun.lock has two different entries of theta@1.0.0",
         ),
         no(
             "an entry that no package needs",
