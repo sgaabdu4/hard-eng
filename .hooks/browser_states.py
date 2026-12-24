@@ -79,6 +79,8 @@ const dialogs = [...document.querySelectorAll(boxes)]
 return JSON.stringify({ dialogs, text: lines(document.body).join("") });
 })()"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
+META_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
+BUILD_ID = re.compile(r"[0-9a-f]{7,64}")
 
 
 class Page(NamedTuple):
@@ -233,10 +235,48 @@ def _control_absent(
     return count.returncode == 0 and count.stdout.strip() == "0"
 
 
+def refuse_other_build(tool: str, root: Path, session: str) -> None:
+    """With `browser.build_meta` set in hard-eng.gates.json, refuse a page whose meta tag of that name does not hold the commit of the checkout, as a server of an older build shows; only a `file:` page, such as an HTML mock, may have no tag."""
+    from browser import output_folder, require, run_tool
+
+    path = root / "hard-eng.gates.json"
+    settings = json.loads(path.read_text()) if path.is_file() else {}
+    section = settings.get("browser") if isinstance(settings, dict) else None
+    name = section.get("build_meta") if isinstance(section, dict) else None
+    if name is None:
+        return
+    if not isinstance(name, str) or not META_NAME.fullmatch(name):
+        raise TypeError("browser.build_meta must be the name of a meta tag")
+    script = (
+        "JSON.stringify([location.protocol, "
+        f"document.querySelector('meta[name=\"{name}\"]')?.content ?? null])"
+    )
+    folder = output_folder(root)
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    protocol, shown = json.loads(json.loads(reply))
+    if shown is None and protocol == "file:":
+        return
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    build = str(shown or "").strip().lower()
+    if BUILD_ID.fullmatch(build) and head.startswith(build):
+        return
+    other = f"names build {build[:12]}" if BUILD_ID.fullmatch(build) else "names none"
+    raise ValueError(
+        f"the meta tag {name} of the page {other}, but the checkout is at commit {head[:12]}. "
+        "No image was kept. Start or build the app again from this commit, then capture again"
+    )
+
+
 def absent_record(root: Path, image: Path, width: int, step: int, opening: str) -> Path:
     """Keep, in place of the image, the record that the click step's control is absent at this commit and width; `keep_replay` adds the steps."""
     from browser import forget
-    from capture_fresh import engine_pins
+    from capture_inputs import recorded_inputs
     from ui_measure import checkout_state
 
     forget([image])
@@ -245,7 +285,7 @@ def absent_record(root: Path, image: Path, width: int, step: int, opening: str) 
         "width": width,
         "viewport_height": 900,
         **checkout_state(root),
-        "engine": engine_pins(),
+        **recorded_inputs(root),
     }
     if opening:
         payload["replay"] = {"opening": opening}
@@ -466,6 +506,7 @@ def _absent_or_error(
     if not _control_absent(tool, folder, args, start, failed.selector):
         require(failed.done)
         raise failed
+    refuse_other_build(tool, root, args.session)
     image = folder / f"{args.name}-{width}.png"
     opening = "" if reused else "fresh"
     return absent_record(root, image, width, failed.step, opening)
