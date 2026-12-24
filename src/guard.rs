@@ -249,7 +249,7 @@ fn shell_texts(words: &[Word], call: &Call) -> Vec<String> {
     // With `-n` a shell only reads the text, and a later `+n` starts it again.
     let is_check = words.iter().any(|word| word.text == "-n")
         && !words.iter().any(|word| word.text.starts_with('+'));
-    if own.is_some() || !call.input.is_empty() || is_check {
+    if own.is_some() || is_check {
         return own.into_iter().collect();
     }
     let takes = shell_text(words, &[Word::default()]).is_some();
