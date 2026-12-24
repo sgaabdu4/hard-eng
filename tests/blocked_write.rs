@@ -329,6 +329,34 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
     let told = lab.blocked(&[])?;
     told.holds(1, &["js-test, changed-lines-covered\n", "waits: review\n"]);
     told.lacks("its runner stopped");
+    let records = lab.data.join("hard-eng/records").join(lab.record()?.tree);
+    fs::remove_dir_all(records.join("js-test.coverage"))?;
+    let told = lab.blocked(&[])?;
+    told.holds(1, &["js-test\n", "can run now: changed-lines-covered\n"]);
+    Ok(())
+}
+
+#[test]
+fn a_second_stopped_runner_takes_the_place_of_the_first_whose_job_still_waits() -> Tested {
+    let lab = Lab::new("blocked-second")?;
+    let settings = "{\"schema_version\":1,\"deploy_units\":[]}";
+    lab.stop("secrets", "runner-stopped", None)?;
+    let none = lab.record()?.settings;
+    let second = lab.stop("switch-offs-added", "runner-stopped", None)?;
+    second.holds(0, &["waits: switch-offs-added, secrets\n"]);
+    second.lacks("blocked: secrets");
+    lab.commit("hard-eng.json", settings)?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    assert_eq!(lab.record()?.settings, none, "the base has no such file");
+    lab.commit("note.txt", "one\nfour\n")?;
+    let base = ["blocked", "--base", "work~1", "--job", "secrets"];
+    lab.start(&[&base[..], &["--cause", "runner-stopped"]].concat())?
+        .holds(0, &["waits: secrets\n"]);
+    let digest = hard_eng::tools::sha256_hex(settings.as_bytes());
+    assert_eq!(lab.record()?.settings, digest);
+    write(&lab.root, "package.json", "{\"workspaces\": 5}")?;
+    lab.stop("review", "quota", Some("claude"))?
+        .refuses(&["no package was found"]);
     Ok(())
 }
 
@@ -581,8 +609,13 @@ fn a_review_that_was_asked_and_has_no_reply_is_told_as_no_answer_yet() -> Tested
 #[test]
 fn a_stop_of_the_asked_review_takes_the_place_of_no_answer_yet() -> Tested {
     let lab = Lab::new("blocked-asked-stop")?;
-    lab.start(&["review", "--base", "main"])?;
-    lab.stop("review", "quota", Some("claude"))?;
+    let brief = lab.start(&["review", "--base", "main"])?;
+    let printed = brief.out.rsplit('`').nth(1).ok_or("no command")?;
+    let printed = printed
+        .replace("<cause>", "quota")
+        .replace("<name>", "claude");
+    let words: Vec<&str> = printed.split(' ').skip(1).collect();
+    lab.start(&words)?.holds(0, &[NO_QUOTA]);
     let told = lab.blocked(&[])?;
     told.holds(1, &[NO_QUOTA]);
     told.lacks("no answer yet");

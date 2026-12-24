@@ -978,6 +978,15 @@ The others have limits:
 
 ## Limits of a stopped run
 
-- No command writes a blocked record yet. `hard-eng blocked` tells a record that another part or a person's tool gives it.
-- It does not compare the tree of the record with the tree of now, so an old record is told as if it still holds. The rule for that is `resume` in `src/blocked.rs`; no command calls it yet.
-- The approved providers and the jobs of now are not read. A step can name a provider that is approved no longer.
+- The program sees no stop by itself. A session has to record it with `hard-eng blocked`. With no record, only a review whose brief was printed and that has no reply is told.
+- The cause is what the caller says. The program does not ask the provider or the runner.
+- The approved providers are one list in the program with one name, `claude`. No setting can change it. The setting has to come from the base commit when it exists.
+- One record holds one stopped runner and one stop for each provider. The job of an earlier stopped runner still waits, but its cause is not told.
+- The key of each job names every file of the repository. After a change of one file, no job of an old record still holds. After a move of the base branch, jobs can still hold.
+- Only records in the default data folder count as done. A run with `--records` is not seen.
+- A coverage record counts as done only while the reports of its test run are beside it.
+- `hard-eng blocked` works out the job list and the keys of now, so it takes as long as a `check` and a `verify` that find everything stored. A project that `check` refuses gets no record of a stop.
+- The session start does not compare the files. It says that a stop is recorded, not that it still holds.
+- A branch with a new name does not see the stop of the old name. A record of a deleted branch stays in the data folder. An open review of a branch that was amended or rebased is not told.
+- The stops are files of one user. Another program of this user can write them, and the digest shows damage only.
+- `hard-eng blocked <record file>` reads only that file. It does not compare the record with the files of now, so an old record is told as if it still holds, and a step can name a provider that is approved no longer.
