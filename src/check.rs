@@ -148,7 +148,13 @@ fn run_checks(
     let tree = hasher
         .hash()
         .inspect_err(|_| ledger.plan_if_missing(&loaded))?;
-    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    let (added, mut texts) = git::added_lines_keeping(
+        &loaded.root,
+        &loaded.base,
+        &loaded.changes,
+        |_| true,
+        own_rules::is_ruled,
+    )?;
     let scope = crate::verify::scope(&loaded)?;
     let expected = jobs::planned(
         !lintable.is_empty(),
@@ -239,7 +245,8 @@ fn run_checks(
             Some(job) => job,
             None if name == jobs::SWITCH_OFFS => switch_off_job(&context, &added)?,
             None if name == jobs::OWN_RULES => {
-                let (job, said) = own_rules::job(&own_rules::Run {
+                let (job, said) = own_rules::job(own_rules::Run {
+                    texts: std::mem::take(&mut texts),
                     root: &context.root,
                     dir: &context.dir,
                     base: &context.base,

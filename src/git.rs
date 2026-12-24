@@ -940,14 +940,14 @@ fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
-fn source_lines(source: Source) -> Option<Vec<(u32, String)>> {
+fn source_lines(source: &Source) -> Option<Vec<(u32, String)>> {
     match source {
         Source::Changed(before, head) => Some(inserted(
             &before.replace("\r\n", "\n"),
             &head.replace("\r\n", "\n"),
         )),
         Source::All(text) => Some(
-            text_lines(&text)
+            text_lines(text)
                 .into_iter()
                 .enumerate()
                 .map(|(index, line)| (u32::try_from(index + 1).unwrap_or(u32::MAX), line))
@@ -967,32 +967,63 @@ pub(crate) fn added_lines_matching(
     changes: &[Change],
     include: impl Fn(&str) -> bool,
 ) -> Result<Added, GitError> {
-    let mut found = Vec::new();
-    let mut unknown = Vec::new();
-    changed_sources(root, base, Some(changes), include, |path, source| {
-        let Some(lines) = source_lines(source) else {
-            unknown.push(path);
-            return Ok(());
-        };
-        found.extend(lines.into_iter().map(|(line, text)| AddedLine {
-            path: path.clone(),
-            line,
-            text,
-        }));
-        Ok(())
-    })?;
-    Ok(Added {
-        lines: found,
-        unknown,
-    })
+    Ok(added_lines_keeping(root, base, changes, include, |_| false)?.0)
 }
 
-/// The file at `base` of each file that Git calls renamed in `tree`, by the path in `tree`.
-pub(crate) fn renames(
+/// A changed file as text, and what the base holds under the same path.
+pub(crate) struct Texts {
+    pub(crate) before: Option<String>,
+    pub(crate) now: String,
+}
+
+/// The added lines, with both texts of each file that `keep` names, so no other reader asks for them again.
+pub(crate) fn added_lines_keeping(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    include: impl Fn(&str) -> bool,
+    keep: impl Fn(&str) -> bool,
+) -> Result<(Added, BTreeMap<String, Texts>), GitError> {
+    let mut added = Added {
+        lines: Vec::new(),
+        unknown: Vec::new(),
+    };
+    let mut kept = BTreeMap::new();
+    changed_sources(root, base, Some(changes), include, |path, source| {
+        let Some(lines) = source_lines(&source) else {
+            added.unknown.push(path);
+            return Ok(());
+        };
+        added
+            .lines
+            .extend(lines.into_iter().map(|(line, text)| AddedLine {
+                path: path.clone(),
+                line,
+                text,
+            }));
+        if keep(&path) {
+            let texts = match source {
+                Source::Changed(before, now) => Texts {
+                    before: Some(before),
+                    now,
+                },
+                Source::All(now) => Texts { before: None, now },
+                Source::Unknown => return Ok(()),
+            };
+            kept.insert(path, texts);
+        }
+        Ok(())
+    })?;
+    Ok((added, kept))
+}
+
+/// The path and the text at `base` of each file in `wanted` that Git calls renamed in `tree`.
+pub(crate) fn renamed(
     root: &Path,
     base: &str,
     tree: &str,
-) -> Result<BTreeMap<String, String>, GitError> {
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
     let options = [
         "diff",
         "--raw",
@@ -1006,19 +1037,36 @@ pub(crate) fn renames(
         &[&options, &DIFF_OPTIONS[1..], &[base, tree, "--"]].concat(),
         None,
     )?;
-    split_nul(&out)?
-        .chunks(3)
-        .map(|record| match record {
-            [meta, from, to] if meta.contains(" R") => Ok((to.clone(), from.clone())),
-            _ => Err(GitError(format!(
+    let words = split_nul(&out)?;
+    let mut moved = Vec::new();
+    for record in words.chunks(3) {
+        let read = match record {
+            [meta, from, to] if meta.contains(" R") => {
+                meta.split(' ').nth(2).map(|id| (id, from, to))
+            }
+            _ => None,
+        };
+        let (id, from, to) = read.ok_or_else(|| {
+            GitError(format!(
                 "git diff printed a rename that cannot be read: {record:?}"
-            ))),
-        })
-        .collect()
+            ))
+        })?;
+        if wanted.contains(to.as_str()) {
+            moved.push((id, from, to));
+        }
+    }
+    let ids: Vec<&str> = moved.iter().map(|(id, ..)| *id).collect();
+    // A base text that cannot be read holds no old finding.
+    let olds = blobs(root, &ids).unwrap_or_default();
+    let mut olds = olds.into_iter().map(|blob| String::from_utf8(blob).ok());
+    Ok(moved
+        .into_iter()
+        .map(|(_, from, to)| (to.clone(), (from.clone(), olds.next().flatten())))
+        .collect())
 }
 
 pub(crate) fn inserted_lines(base: &str, head: &str) -> BTreeSet<u32> {
-    let lines = source_lines(Source::Changed(base.to_owned(), head.to_owned()));
+    let lines = source_lines(&Source::Changed(base.to_owned(), head.to_owned()));
     let numbers = lines.into_iter().flatten().map(|(number, _)| number);
     numbers.collect()
 }
@@ -1731,7 +1779,7 @@ pub(crate) fn added_between_matching(
                 (Some(before), Some(head)) => Source::Changed(before, head),
                 _ => Source::Unknown,
             };
-            source_lines(source).map_or(Between::Unknown, Between::Added)
+            source_lines(&source).map_or(Between::Unknown, Between::Added)
         };
         found.insert(entry.path, change);
     }
