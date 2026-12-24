@@ -323,9 +323,17 @@ def test_a_debt_file_that_holds_more_than_the_record_is_read(
         validate_suppressions(root, "HEAD", full=full)
 
 
-def test_a_debt_file_that_is_no_record_is_read(tmp_path: Path) -> None:
+DEEP = "[" * 200_000 + "]" * 200_000
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"// {HINT}\n{RECORD}", json.dumps({"note": HINT})[:-1] + f', "a": {DEEP}}}'],
+    ids=["no-json", "too-deep"],
+)
+def test_a_debt_file_that_is_no_record_is_read(tmp_path: Path, text: str) -> None:
     root = switch_root(tmp_path, "notes.txt", "")
-    (root / DEBT_FILE).write_text(f"// {HINT}\n{RECORD}")
+    (root / DEBT_FILE).write_text(text)
     with pytest.raises(ValueError, match=f"{DEBT_FILE}:1 adds 'fallow-"):
         validate_suppressions(root, "HEAD")
 
