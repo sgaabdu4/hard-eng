@@ -292,6 +292,43 @@ mod tests {
     }
 
     #[test]
+    fn a_form_that_the_grammar_does_not_know_hides_no_test_beside_it() {
+        let call = "test('sum', () => { a(1 & 2); })";
+        for before in [
+            "const a = <a href=\"/s?q=1&page=2\">b</a>;",
+            "const a = <p title='R&D'>Terms & Conditions &amp; a && b</p>;",
+            "const a = <A title=\"R&D\" />; const b = <A title=\"&\">&</A>;",
+            "type A = import(\"./x\").Y[];",
+            "let a: import(\"bun\").Server<unknown>;",
+            "let a: import(\"./x\").Y[\"z\"];",
+        ] {
+            let source = format!("describe('é', () => {{ {before}\n{call}; }});");
+            for name in ["sum", "é > sum"] {
+                let found = named("a.test.tsx", &source, name);
+                assert_eq!(found, Ok(Calls::One(call)), "{source}");
+            }
+            let other = format!("{before} // sum");
+            let other = named("a.test.tsx", &other, "sum");
+            let is_read = before.contains('&');
+            assert_eq!(other.is_ok(), is_read, "{before}");
+        }
+        let inner = "test('sum', () => { b(<p>Terms & Conditions</p>); })";
+        assert_eq!(named("a.test.tsx", inner, "sum"), Ok(Calls::One(inner)));
+        for faulty in [
+            "test('sum', () => { a(; })",
+            "test('sum', () => {}); test('sum', () => { a(; })",
+            "describe('a', () => { test('sum', () => {});",
+            "const a = 1 & ; const b = \"sum\";",
+        ] {
+            assert_eq!(
+                named("a.test.tsx", faulty, "sum"),
+                Err(NotParsed),
+                "{faulty}"
+            );
+        }
+    }
+
+    #[test]
     fn each_file_ending_has_its_grammar() {
         let element = "test('sum', () => { const a = <b>c</b>; })";
         let cast = "test('sum', () => { const a = <T>c; })";
