@@ -7,12 +7,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import (
-    binds_py_test,
-    has_py_test,
-    same_py_non_test,
-    same_py_test,
-)
+from py_test_boundaries import has_py_test, same_py_non_test, same_py_test
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
@@ -838,6 +833,8 @@ def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
 def holds_test(path: str, text: str | None, node: str) -> bool:
     """Whether a text holds the test of this full title or node, in a language whose test bodies are read."""
     if path.endswith(".py"):
+        from py_test_boundaries import binds_py_test
+
         return binds_py_test(text or "", node)
     is_dart = path.lower().endswith(".dart")
     return match_test_title(text or "", node, is_dart=is_dart) is not None
