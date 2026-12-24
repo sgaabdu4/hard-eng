@@ -260,6 +260,30 @@ fn imported(root: &Path, files: &[String]) -> BTreeSet<String> {
     found
 }
 
+/// The first words of all modules at the root that the files import, also through one another.
+pub(super) fn imported_from_root(
+    root: &Path,
+    files: &[String],
+    all: &[String],
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut next = imported(root, files);
+    while !next.is_empty() {
+        let is_new = |path: &&String| next.contains(module_of(path));
+        let of_next: Vec<String> = all.iter().filter(is_new).cloned().collect();
+        found.append(&mut next);
+        next = imported(root, &of_next);
+        next.retain(|name| !found.contains(name));
+    }
+    found
+}
+
+/// The first word of the import of a file, counted from the root.
+pub(super) fn module_of(path: &str) -> &str {
+    let first = path.split('/').next().unwrap_or(path);
+    first.strip_suffix(".py").unwrap_or(first)
+}
+
 fn has_module(root: &Path, folder: &str, name: &str) -> bool {
     let place = root.join(folder).join(name);
     place.is_dir() || place.with_extension("py").is_file()

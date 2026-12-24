@@ -133,12 +133,24 @@ def pytest_pycollect_makeitem(collector, name, obj):
     if name == "load_tests" and os.environ.get("HARD_ENG_PYTEST_PINNED") and hasattr(obj, "__code__"):
         said = "only unittest starts load_tests. Write its cases as tests with subTest"
         CLASSES[obj] = {"file": str(collector.path), "line": obj.__code__.co_firstlineno, "said": said}
-    if isinstance(obj, type) and obj.__module__ == getattr(collector.obj, "__name__", None) and is_named(name):
-        tests = [getattr(one, "__code__", None) for test, one in vars(obj).items() if test.startswith("test")]
-        lines = [code.co_firstlineno for code in tests if code]
-        if lines:
+    module = getattr(collector.getparent(pytest.Module), "obj", None)
+    if isinstance(obj, type) and obj.__module__ == getattr(module, "__name__", None) and is_named(name):
+        tests = [getattr(getattr(obj, test, None), "__code__", None) for test in dir(obj) if test.startswith("test")]
+        tests = [code for code in tests if code and asserts(code)]
+        if tests:
+            own = [code.co_firstlineno for code in tests if code.co_filename == str(collector.path)]
             said = f"{name} is no test class for pytest. Start its name with Test"
-            CLASSES[obj] = {"file": str(collector.path), "line": min(lines), "said": said}
+            line = min(own) if own else None
+            CLASSES[obj] = {"file": str(collector.path), "line": line, "said": said, "class": name_of(obj)}
+
+
+def asserts(code):
+    """A helper such as `test_connection` checks nothing by itself. pytest writes each `assert` with names of its own."""
+    return any("assert" in name.lower() or name in ("@pytest_ar", "raises", "fail") for name in code.co_names)
+
+
+def name_of(kind):
+    return f"{kind.__module__}:{kind.__qualname__}"
 
 
 def is_named(name):
@@ -207,5 +219,7 @@ def last(text):
 def pytest_sessionfinish(session, exitstatus):
     end_django()
     told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()] + unused()}
+    # A class of another run can be made of one that this run leaves out.
+    told["used"] = sorted({name_of(one) for one in USED if is_named(one.__name__)})
     path = Path(os.environ["HARD_ENG_PYTEST_REPORT"])
     path.write_text(json.dumps({**told, "exit": int(exitstatus)}), encoding="utf-8")
