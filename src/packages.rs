@@ -157,7 +157,7 @@ fn published<'a>(source: &str, parts: &'a [Value]) -> Option<&'a str> {
 }
 
 // `None`: there is no lock and no package that one would hold.
-fn head_lock(root: &Path) -> Result<Option<String>, String> {
+pub(crate) fn head_lock(root: &Path) -> Result<Option<String>, String> {
     let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
     let text = |name: &str| {
         git::read_project_file(root, name)
@@ -201,7 +201,8 @@ fn tool(program: &Path, root: &Path, args: &[OsString]) -> Command {
     command
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Advisory {
     pub package: String,
     pub version: String,
@@ -428,7 +429,7 @@ struct Record {
 
 impl Scanner<'_> {
     // The empty settings file replaces each osv-scanner.toml of the project.
-    fn run(&self, folder: &Path, list: &Path, mode: &[&str]) -> Result<Output, String> {
+    fn command(&self, folder: &Path, list: &Path, mode: &[&str]) -> Command {
         let mut args = vec!["scan", "source"];
         args.extend(mode);
         args.extend([
@@ -445,8 +446,12 @@ impl Scanner<'_> {
         } else {
             tool(self.program, folder, &args)
         };
+        command.env(LIST_VARIABLE, list);
         command
-            .env(LIST_VARIABLE, list)
+    }
+
+    fn run(&self, folder: &Path, list: &Path, mode: &[&str]) -> Result<Output, String> {
+        self.command(folder, list, mode)
             .output()
             .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
     }
@@ -457,17 +462,21 @@ impl Scanner<'_> {
         Ok(read_advisories(&report, run.status.code(), lock))
     }
 
-    // A package from outside a registry is in no list, so it does not make the scan short.
     fn complete(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Vec<Advisory>, String> {
-        let published = Lock {
-            published: lock.published.clone(),
-            other: BTreeSet::new(),
-        };
-        let checked = self.read(folder, list, &published)?;
-        if !checked.unproved.is_empty() {
-            return Err(checked.unproved.join("; "));
-        }
-        Ok(checked.found)
+        let run = self.run(folder, list, &["--offline"])?;
+        complete(run, lock)
+    }
+
+    /// Every advisory for the packages of a lock. `start` runs the command.
+    pub(crate) fn faults(
+        &self,
+        text: &str,
+        lock: &Lock,
+        start: impl FnOnce(Command) -> Result<Output, String>,
+    ) -> Result<Vec<Advisory>, String> {
+        let folder = lock_folder(text)?;
+        let command = self.command(folder.path(), &self.list_folder(), &["--offline"]);
+        complete(start(command)?, lock)
     }
 
     fn list_folder(&self) -> PathBuf {
@@ -475,19 +484,64 @@ impl Scanner<'_> {
     }
 }
 
-fn seconds(time: SystemTime) -> Result<u64, String> {
+// A package from outside a registry is in no list, so it does not make the scan short.
+fn complete(run: Output, lock: &Lock) -> Result<Vec<Advisory>, String> {
+    let published = Lock {
+        published: lock.published.clone(),
+        other: BTreeSet::new(),
+    };
+    let report = String::from_utf8(run.stdout).unwrap_or_default();
+    let checked = read_advisories(&report, run.status.code(), &published);
+    if !checked.unproved.is_empty() {
+        return Err(checked.unproved.join("; "));
+    }
+    Ok(checked.found)
+}
+
+fn lock_folder(text: &str) -> Result<PrivateFolder, String> {
+    PrivateFolder::create(&git::temp_dir(), "hard-eng-lock")
+        .and_then(|folder| {
+            fs::write(folder.path().join(LOCK), text)?;
+            Ok(folder)
+        })
+        .map_err(|error| format!("the lock cannot be stored: {error}"))
+}
+
+pub(crate) fn seconds(time: SystemTime) -> Result<u64, String> {
     time.duration_since(UNIX_EPOCH)
         .map(|since| since.as_secs())
         .map_err(|_| "the clock of this machine is before 1970".to_owned())
 }
 
-// The scanner takes a list with no entry, or with a broken one, and reports no advisory for it.
-fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
-    const NONE: &str = "there is no local advisory list. Next step: download it.";
-    let record: Record = fs::read(list.join(LIST_RECORD))
+fn record(list: &Path) -> Option<Record> {
+    serde_json::from_slice(&fs::read(list.join(LIST_RECORD)).ok()?).ok()
+}
+
+/// What the record of the stored list says, without a read of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Stored {
+    None,
+    Old,
+    Fresh(String),
+}
+
+pub(crate) fn stored(list: &Path, now: SystemTime) -> Stored {
+    let Some(record) = record(list).filter(|_| list.join(LIST_FILE).is_file()) else {
+        return Stored::None;
+    };
+    let age = seconds(now)
         .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or(NONE)?;
+        .and_then(|now| now.checked_sub(record.confirmed));
+    match age {
+        Some(age) if age <= LIST_AGE_LIMIT => Stored::Fresh(record.sha256),
+        _ => Stored::Old,
+    }
+}
+
+// The scanner takes a list with no entry, or with a broken one, and reports no advisory for it.
+pub(crate) fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
+    const NONE: &str = "there is no local advisory list. Next step: download it.";
+    let record = record(list).ok_or(NONE)?;
     let stored = fs::read(list.join(LIST_FILE)).map_err(|_| NONE)?;
     if sha256_hex(&stored) != record.sha256 {
         return Err("the local advisory list is damaged. Next step: download it again.".into());
@@ -697,6 +751,11 @@ pub fn read_release(
     required: u64,
     now: SystemTime,
 ) -> Result<Option<Young>, String> {
+    let published = read_published(report, exit, package)?;
+    judge_age(package, &published, required, now)
+}
+
+fn read_published(report: &str, exit: Option<i32>, package: &Package) -> Result<String, String> {
     let Package {
         name,
         version,
@@ -706,7 +765,7 @@ pub fn read_release(
     if exit != Some(0) {
         return Err(format!("{id}: the registry gave no answer"));
     }
-    let info: Info = serde_json::from_str(report)
+    let mut info: Info = serde_json::from_str(report)
         .map_err(|_| format!("{id}: the registry answer is not in the expected JSON form"))?;
     if info.name != *name || info.version != *version {
         return Err(format!("{id}: the registry answered for another package"));
@@ -717,18 +776,30 @@ pub fn read_release(
             "{id}: the integrity in bun.lock is not the one that the registry gives"
         ));
     }
-    let unknown = || format!("{id}: the registry gives no publish time");
-    let published = info.time.get(version).ok_or_else(unknown)?;
-    let at = unix_seconds(published).ok_or_else(unknown)?;
-    let now = now
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "the clock of this machine is before 1970".to_owned())?
-        .as_secs();
+    let published = info.time.remove(version);
+    published
+        .filter(|time| unix_seconds(time).is_some())
+        .ok_or_else(|| no_time(package))
+}
+
+fn no_time(package: &Package) -> String {
+    let Package { name, version, .. } = package;
+    format!("{name}@{version}: the registry gives no publish time")
+}
+
+pub(crate) fn judge_age(
+    package: &Package,
+    published: &str,
+    required: u64,
+    now: SystemTime,
+) -> Result<Option<Young>, String> {
+    let at = unix_seconds(published).ok_or_else(|| no_time(package))?;
+    let now = seconds(now)?;
     let age = u64::try_from(at).map_or(now, |at| now.saturating_sub(at));
     Ok((age < required).then(|| Young {
-        package: name.clone(),
-        version: version.clone(),
-        published: published.clone(),
+        package: package.name.clone(),
+        version: package.version.clone(),
+        published: published.to_owned(),
         age,
         required,
     }))
@@ -775,7 +846,7 @@ pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn setting(root: &Path) -> Result<Option<ReleaseAge>, String> {
+pub(crate) fn setting(root: &Path) -> Result<Option<ReleaseAge>, String> {
     if fs::symlink_metadata(root.join("bunfig.toml")).is_err() {
         return Ok(None);
     }
@@ -786,7 +857,7 @@ fn setting(root: &Path) -> Result<Option<ReleaseAge>, String> {
 }
 
 // A raise, not a finding: the fault to stop is a young package, and the setting only names an age.
-fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
+pub(crate) fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
     age.filter(|age| !age.excludes_version(&package.name, &package.version))
         .map_or(RELEASE_AGE_FLOOR, |age| age.seconds.max(RELEASE_AGE_FLOOR))
 }
@@ -798,12 +869,18 @@ fn release(
     required: u64,
     now: SystemTime,
 ) -> Result<Option<Young>, String> {
+    let published = ask(bun, root, package)?;
+    judge_age(package, &published, required, now)
+}
+
+/// The publish time that the registry gives for the locked bytes of the package.
+pub(crate) fn ask(bun: &Path, root: &Path, package: &Package) -> Result<String, String> {
     let id = format!("{}@{}", package.name, package.version);
     let run = tool(bun, root, &work::os(&["info", &id, "--json"]))
         .output()
         .map_err(|error| format!("Bun cannot start: {}", error.kind()))?;
     let report = String::from_utf8(run.stdout).unwrap_or_default();
-    read_release(&report, run.status.code(), package, required, now)
+    read_published(&report, run.status.code(), package)
 }
 
 // The versions of the package that only the first lock holds.
@@ -839,25 +916,31 @@ fn fixes(
 ) -> Result<BTreeSet<(String, String)>, String> {
     let list = scanner.list_folder();
     usable(&list, now)?;
-    let stored = PrivateFolder::create(&git::temp_dir(), "hard-eng-base-lock").and_then(|folder| {
-        fs::write(folder.path().join(LOCK), base_text)?;
-        Ok(folder)
-    });
-    let folder = stored.map_err(|error| format!("the base lock cannot be stored: {error}"))?;
+    let folder = lock_folder(base_text)?;
     let before = scanner.complete(folder.path(), &list, base)?;
     let after = scanner.complete(root, &list, head)?;
+    Ok(fixed(base, &before, head, &after))
+}
+
+/// Name and version of each package that takes the place of faulty ones.
+pub(crate) fn fixed(
+    base: &Lock,
+    before: &[Advisory],
+    head: &Lock,
+    after: &[Advisory],
+) -> BTreeSet<(String, String)> {
     let mut fixes = BTreeSet::new();
     for new in &head.published {
         let gone = only_in(base, head, &new.name);
         // More new versions than old ones: which one takes the place of a faulty one is not known.
         let replaces = !gone.is_empty() && only_in(head, base, &new.name).len() <= gone.len();
-        let brought = advisories_of(&after, new);
-        let mut old = gone.iter().map(|old| advisories_of(&before, old));
+        let brought = advisories_of(after, new);
+        let mut old = gone.iter().map(|old| advisories_of(before, old));
         if replaces && old.all(|old| is_fix(&old, &brought)) {
             fixes.insert((new.name.clone(), new.version.clone()));
         }
     }
-    Ok(fixes)
+    fixes
 }
 
 /// Holds each package that the change adds to `bun.lock` to a release age. A version that fixes

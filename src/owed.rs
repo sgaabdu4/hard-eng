@@ -20,6 +20,10 @@ pub enum Why {
     OtherTree,
     OtherBase,
     NotRun,
+    NoTool,
+    NoList,
+    OldList,
+    NoReleaseTime,
     NeedsJob(String),
     Unreadable(String),
 }
@@ -35,6 +39,10 @@ impl Why {
             Self::OtherTree => "other-tree",
             Self::OtherBase => "other-base",
             Self::NotRun => "not-run",
+            Self::NoTool => "no-tool",
+            Self::NoList => "no-list",
+            Self::OldList => "old-list",
+            Self::NoReleaseTime => "no-release-time",
             Self::NeedsJob(_) => "needs-job",
             Self::Unreadable(_) => "unreadable",
         }

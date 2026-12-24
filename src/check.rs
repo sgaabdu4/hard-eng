@@ -11,6 +11,7 @@ use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules;
 use crate::store::{Lookup, Store};
+use crate::supply::Answer;
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
@@ -163,14 +164,22 @@ pub(crate) fn run_checks(
         own_rules::is_ruled,
     )?;
     let scope = crate::verify::scope(&loaded)?;
-    let expected = jobs::planned(
+    let mut expected = jobs::planned(
         !lintable.is_empty(),
         scope.runs(),
         covered::has_added_source(&loaded, &added)?,
         loaded.has_types(),
         &loaded.changes,
     );
-    ledger.plan(&loaded.asked_base, expected);
+    if !expected.iter().any(|item| item.job == jobs::PACKAGES)
+        && crate::supply::is_due(&loaded.root, store.as_ref())
+    {
+        expected.push(jobs::Expected {
+            workflow: jobs::WORKFLOW.to_owned(),
+            job: jobs::PACKAGES.to_owned(),
+        });
+    }
+    ledger.plan(&loaded.asked_base, expected.clone());
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let is_emptied = loaded.is_emptied();
     let has_types = loaded.has_types();
@@ -230,13 +239,13 @@ pub(crate) fn run_checks(
         ],
     };
     let mut notes = Vec::new();
-    let rules_key = |context: &Context<'_>| {
+    let own_key = |context: &Context<'_>, name: &str| {
         let disk = store.as_ref().and(context.disk().as_ref().ok())?;
         let (tree, base) = (&context.tree, &context.base);
-        Some(diff_key(jobs::OWN_RULES, tree, base, &diff_identity, disk))
+        Some(diff_key(name, tree, base, &diff_identity, disk))
     };
     let first_rules_key = own_rules::reads(&context.changes)
-        .then(|| rules_key(&context))
+        .then(|| own_key(&context, jobs::OWN_RULES))
         .flatten();
 
     if let Ok(disk) = context.disk()
@@ -336,6 +345,44 @@ pub(crate) fn run_checks(
         }
         finished.push((job, hit, saved));
     }
+    let secrets_key = own_key(&context, jobs::SECRETS);
+    let answers = crate::supply::run(&crate::supply::Run {
+        root: &context.root,
+        dir: &context.dir,
+        base: &context.base,
+        added: &added,
+        changes: &context.changes,
+        store: store.as_ref(),
+        key: secrets_key.clone(),
+        expected: &expected,
+        options,
+    });
+    if answers.is_err() && refusal.is_none() {
+        context.save_finished(&finished);
+    }
+    for answer in answers? {
+        is_tree_checked = false;
+        match answer {
+            Answer::Done { job, hit, note } => {
+                ledger.note_failure(&job);
+                passed &= job.outcome == Outcome::Pass;
+                ran += 1;
+                lines.extend(describe(&job));
+                notes.extend(note);
+                finished.push((job, hit, None));
+            }
+            Answer::Owed {
+                name,
+                why,
+                said,
+                command,
+            } => {
+                passed = false;
+                lines.push(format!("{name}: not run, {said}. Next step: run {command}"));
+                ledger.owes(name, why, command);
+            }
+        }
+    }
     if let Some((job, ..)) = finished.last()
         && !is_tree_checked
         && hasher.hash()? != context.tree
@@ -359,7 +406,10 @@ pub(crate) fn run_checks(
             return Ok(changed(job.name, ledger));
         }
     }
-    let rules_key = first_rules_key.filter(|key| rules_key(&context).as_ref() == Some(key));
+    let rules_key =
+        first_rules_key.filter(|key| own_key(&context, jobs::OWN_RULES).as_ref() == Some(key));
+    let secrets_key =
+        secrets_key.filter(|key| own_key(&context, jobs::SECRETS).as_ref() == Some(key));
     if rules_key.is_none()
         && finished
             .iter()
@@ -367,13 +417,23 @@ pub(crate) fn run_checks(
     {
         return Ok(changed(jobs::OWN_RULES, ledger));
     }
+    if secrets_key.is_none()
+        && finished
+            .iter()
+            .any(|(job, hit, _)| *hit && job.name == jobs::SECRETS)
+    {
+        return Ok(changed(jobs::SECRETS, ledger));
+    }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
     for (mut job, hit, entry) in finished {
-        if matches!(job.name, jobs::SWITCH_OFFS | jobs::OWN_RULES)
+        if !KEYED.contains(&job.name)
             && let Ok(disk) = context.disk()
         {
             job.inputs = diff_key(job.name, &context.tree, &context.base, &diff_identity, disk);
+            if job.name == jobs::PACKAGES {
+                job.inputs = crate::supply::packages_key(&job.inputs);
+            }
         }
         let record = if hit {
             let evidence = Evidence::StoreHit {
@@ -385,8 +445,12 @@ pub(crate) fn run_checks(
             if let (Some(entry), None) = (&entry, refusal) {
                 context.save(&job, &entry.format, &compiled);
             }
-            if let (Some(store), Some(key), None) = (&store, &rules_key, refusal)
-                && job.name == jobs::OWN_RULES
+            let own = match job.name {
+                jobs::OWN_RULES => &rules_key,
+                jobs::SECRETS => &secrets_key,
+                _ => &None,
+            };
+            if let (Some(store), Some(key), None) = (&store, own, refusal)
                 && !matches!(job.outcome, Outcome::Invalid(_))
                 && let Ok(report) = fs::read(&job.evidence)
             {
@@ -900,7 +964,18 @@ struct Owner<'a> {
 impl Owner<'_> {
     fn diff_job(&self, name: &str) -> String {
         let diff = &self.loaded.diff_identity;
-        diff_key(name, self.tree, self.base, diff, self.disk)
+        let key = diff_key(name, self.tree, self.base, diff, self.disk);
+        if name == jobs::PACKAGES {
+            return crate::supply::packages_key(&key);
+        }
+        key
+    }
+
+    fn supply_jobs(&self) -> impl Iterator<Item = &'static str> {
+        let changes = &self.loaded.changes;
+        let secrets = crate::supply::has_new_text(changes).then_some(jobs::SECRETS);
+        let packages = crate::supply::has_package_file(changes).then_some(jobs::PACKAGES);
+        secrets.into_iter().chain(packages)
     }
 
     fn job_key(
@@ -961,6 +1036,9 @@ pub(crate) fn prior(
     if own_rules::reads(&loaded.changes) {
         ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
     }
+    for name in owner.supply_jobs() {
+        ledger.prior(stamp.dir, name, owner.diff_job(name));
+    }
     let hash = Ok(bun_hash(bun)?);
     for name in KEYED {
         if let Some(key) = owner.job_key(&hash, name) {
@@ -1017,7 +1095,8 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     let hash = bun_hash(bun);
     let mut jobs = BTreeMap::new();
     let ruled = own_rules::reads(&loaded.changes).then_some(jobs::OWN_RULES);
-    for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled) {
+    let supply = owner.supply_jobs();
+    for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(supply) {
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
     }
     for name in KEYED {
