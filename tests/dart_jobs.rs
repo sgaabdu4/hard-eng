@@ -437,6 +437,39 @@ fn a_dart_test_for_a_device_or_a_browser_is_named_and_not_missed() -> Fine {
 }
 
 #[test]
+fn a_dart_test_for_another_system_is_named_and_stops_no_change() -> Fine {
+    let noted = "@TestOn('ios || android')\nlibrary;\nvoid main() {}\n";
+    let each = "void main() {\n  test('a', () {}, testOn: 'ios');\n}\n";
+    let base = [
+        APP,
+        &[("test/b_test.dart", noted), ("test/c_test.dart", each)],
+    ]
+    .concat();
+    let project = Project::new("dart-jobs-system", &base, &[("lib/a.dart", CODE)])?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let said = project.run("verify", 0)?;
+    assert!(
+        said.contains("not judged by tests: another operating system runs these Dart tests and no job starts them, 2 test files, first test/b_test.dart"),
+        "{said}"
+    );
+    let own = match std::env::consts::OS {
+        "macos" => "mac-os",
+        other => other,
+    };
+    write(
+        &project.root,
+        "test/b_test.dart",
+        &noted.replace("ios", own),
+    )?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("test/b_test.dart has no test case in the report"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
     let project = Project::new("dart-jobs-unresolved", APP, &[("lib/a.dart", CODE)])?;
     fs::remove_dir_all(project.root.join(".dart_tool"))?;

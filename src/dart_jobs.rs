@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use yaml_serde::Value;
 
+mod platform;
 mod reach;
 mod resolved;
 mod tests_run;
+use platform::Place;
 pub(crate) use tests_run::{Ran, merged, run};
 
 const PUBSPEC: &str = "pubspec.yaml";
@@ -30,20 +32,6 @@ const SETTINGS: [&str; 7] = [
 /// A package below a folder of this name is data of a test, often broken on purpose.
 const DATA: [&str; 3] = ["test", "tests", "fixtures"];
 const SECTIONS: [&str; 3] = ["dependencies", "dev_dependencies", "dependency_overrides"];
-/// The words of a `@TestOn` line that no test on the Dart virtual machine meets.
-const BROWSERS: [&str; 10] = [
-    "browser",
-    "chrome",
-    "firefox",
-    "safari",
-    "edge",
-    "js",
-    "node",
-    "dart2js",
-    "dart2wasm",
-    "blink",
-];
-
 /// The libraries that the Dart virtual machine does not have.
 const BROWSER_LIBRARIES: [&str; 11] = [
     "dart:html",
@@ -76,6 +64,8 @@ pub(crate) struct Scope {
     vanished: Vec<String>,
     /// Tests that need a device or a browser.
     elsewhere: BTreeSet<String>,
+    /// Tests that only another system runs.
+    foreign: BTreeSet<String>,
     /// Changed sources that import a library of the browser.
     browser: BTreeSet<String>,
     /// Changed files that the settings of the analyzer leave out.
@@ -172,16 +162,6 @@ fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>)
         .collect();
     let own = spec.get("name").and_then(Value::as_str).map(str::to_owned);
     Ok((own, needs))
-}
-
-/// True when no part of the test file runs on the virtual machine.
-fn needs_browser(text: &str) -> bool {
-    graph::test_on(text).is_some_and(|expression| {
-        let words = expression.split(['|', '&', ' ', '(', ')']);
-        words
-            .filter(|word| !word.is_empty())
-            .all(|word| BROWSERS.contains(&word))
-    })
 }
 
 /// True for an import that always counts. One with `if (…)` has another file for the virtual machine.
@@ -297,15 +277,19 @@ impl Scope {
             {
                 if scope.is_data(file) {
                     scope.data_tests.insert(file.clone());
-                } else if text(file).is_some_and(|text| needs_browser(&text)) {
-                    scope.elsewhere.insert(file.clone());
-                } else {
-                    let tests = scope.tests.entry(dir.clone()).or_default();
-                    tests.insert(file.clone());
+                    continue;
                 }
+                let place = text(file).map_or(Place::Here, |text| platform::of(&text));
+                let tests = match place {
+                    Place::Here => scope.tests.entry(dir.clone()).or_default(),
+                    Place::Browser => &mut scope.elsewhere,
+                    Place::OtherSystem => &mut scope.foreign,
+                };
+                tests.insert(file.clone());
             }
         }
-        let reached = reach::reached(files, packages, &scope.tests, &scope.elsewhere);
+        let idle = scope.elsewhere.union(&scope.foreign).cloned().collect();
+        let reached = reach::reached(files, packages, &scope.tests, &idle);
         if let Some(reached) = reached {
             for (dir, tests) in &mut scope.tests {
                 let before = tests.len();
@@ -391,12 +375,17 @@ impl Scope {
             &self.elsewhere,
             changes,
         );
+        let foreign = crate::unjudged::left(
+            "another operating system runs these Dart tests and no job starts them",
+            &self.foreign,
+            changes,
+        );
         let data = crate::unjudged::left(
             "these Dart tests lie below test/ in a package of their own, which counts as data",
             &self.data_tests,
             changes,
         );
-        let tests = tests.into_iter().chain(data);
+        let tests = tests.into_iter().chain(foreign).chain(data);
         let sources = crate::unjudged::browser_only(&self.browser);
         let left_out = crate::unjudged::left_out(&self.left_out);
         tests.chain(sources).chain(left_out).collect()
