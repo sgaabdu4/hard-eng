@@ -158,8 +158,8 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
         },
     };
     for (job, workers) in [
-        (jobs::TEST, 4),
-        (jobs::PY_TEST, 4),
+        (jobs::TEST, 2),
+        (jobs::PY_TEST, 2),
         (jobs::DART_TEST, 2),
         (jobs::LINT, 1),
         (jobs::COVERED, 1),
@@ -168,7 +168,7 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
         assert_eq!(first.workers, workers, "{job}");
         // The guess is booked, so another job sees the memory as taken.
         if job == jobs::TEST {
-            assert_eq!(first.booked, 10 * 1024 * 1024 + 256 * 1024);
+            assert_eq!(first.booked, 8 * 1024 * 1024 + 384 * 1024);
             let beside = s.acquire("two", jobs::TEST)?;
             assert_eq!((beside.workers, beside.booked), (1, 512 * 1024));
             beside.finish(Cost::default())?;
@@ -189,6 +189,22 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
     }
     fs::remove_dir_all(s.dir)?;
     Ok(())
+}
+
+#[test]
+fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
+    let gib = |hard: u64, cpus| Facts {
+        hard: hard * 1024 * 1024,
+        cpus,
+    };
+    let workers = |facts, used| first_run(facts, jobs::TEST, used).1;
+    // A small machine, one processor, and a machine where another job holds 1 GiB.
+    assert_eq!(workers(gib(12, 4), 0), 1);
+    assert_eq!(workers(gib(15, 1), 0), 1);
+    assert_eq!(workers(gib(15, 4), 1024 * 1024), 1);
+    assert_eq!(workers(gib(15, 4), 0), 2);
+    // 44.8 GiB are shared. Ten such workers need 40.875 GiB and 2 GiB stay free, eleven do not fit.
+    assert_eq!(workers(gib(64, 32), 0), 10);
 }
 
 #[test]

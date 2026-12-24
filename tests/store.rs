@@ -2862,6 +2862,14 @@ fn a_probe_setting_that_cannot_be_named_keeps_coverage_out_of_the_store() -> Fin
 
 const BOOKING_OFF: &str = "memory booking is off on this platform";
 
+/// Whether a job started with nothing measured. The memory of the machine decides if a test run gets one worker or the guess of 3.25 GiB for each of more.
+fn is_first(line: &str) -> bool {
+    line.contains(" 1 worker(s), shared 0, per worker 0,")
+        || line.contains("starts, js-test ")
+            && !line.contains(" 1 worker(s)")
+            && line.contains(" shared 0, per worker 3407872,")
+}
+
 #[test]
 fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
     let repo = ready("booking-units")?;
@@ -2884,10 +2892,7 @@ fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
             .lines()
             .find(|s| s.contains("starts, js-test "))
             .ok_or("no booking")?;
-        assert!(
-            line.contains("1 worker(s)") && line.contains("per worker 0"),
-            "{line}"
-        );
+        assert!(is_first(line), "{line}");
     }
     Ok(())
 }
@@ -2953,7 +2958,8 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
                     "{cold}"
                 );
             }
-            assert_eq!(cold.matches("1 worker(s)").count(), names.len(), "{cold}");
+            let firsts = cold.lines().filter(|line| is_first(line)).count();
+            assert_eq!(firsts, names.len(), "{cold}");
             let saved = fs::read(&path)?;
             let value: serde_json::Value = serde_json::from_slice(&saved)?;
             assert_eq!(value["leases"], serde_json::json!({}));
