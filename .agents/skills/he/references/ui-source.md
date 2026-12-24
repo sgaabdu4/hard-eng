@@ -12,6 +12,7 @@ Only the library styles a part. The full check reads the stylesheets of each web
 
 - Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part.
   - A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it. A state class that the library styles only together with another class (`.active` in `.tab.active`) belongs to no part alone.
+  - A selector such as `a.btn` also names an element. It belongs to no part whose `.tsx` or `.jsx` file plainly draws only other elements.
   - To fix it, delete the rule. Then use a variant that the part has, or add a variant to the part.
   - A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. A rule that sets only custom properties (`--name`) also passes.
 - Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. The class of the part is one that no screen uses. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules.
