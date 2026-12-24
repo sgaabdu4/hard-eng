@@ -1508,6 +1508,39 @@ fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
 }
 
 #[test]
+fn the_base_follows_a_rebase_and_a_new_branch() -> Tested {
+    let repo = workspace("hook-base-follows")?;
+    let root = &repo.root;
+    git(root, &["switch", "-q", "-c", "task"])?;
+    repo.append("packages/shared/src/index.ts", "\nexport const own = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "own"])?;
+    let session = Session::new(Client::Codex, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append("packages/shared/src/index.ts", "\nexport const next = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "next"])?;
+    assert_eq!(session.turn_end()?, Value::Null);
+
+    git(root, &["switch", "-q", "-c", "theirs", "origin/main"])?;
+    repo.append(LIST, "\nexport const   theirs = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "theirs"])?;
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(root, &["switch", "-q", "task"])?;
+    git(root, &["rebase", "-q", "origin/main"])?;
+    assert_eq!(session.turn_end()?, Value::Null, "after a rebase");
+
+    repo.append(LIST, "\nexport const   lands = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "of another task"])?;
+    git(root, &["update-ref", "refs/remotes/origin/develop", "HEAD"])?;
+    git(root, &["switch", "-q", "-c", "from-develop"])?;
+    let map = "{\"schema_version\": 1, \"base_branch\": \"develop\"}";
+    write(root, "hard-eng.json", map)?;
+    assert_eq!(session.turn_end()?, Value::Null, "on a new branch");
+    repo.append(LIST, "\nexport const   own = 1;\n")?;
+    assert!(session.blocked()?.contains("list.ts format"));
+    Ok(())
+}
+
+#[test]
 fn two_refusals_that_differ_in_a_number_are_no_repeat() -> Tested {
     let (root, data) = plain("hook-two-refusals")?;
     let session = Session::new(Client::Codex, &root, &data);
