@@ -187,7 +187,7 @@ impl Loaded {
     pub(crate) fn names_playwright(&self) -> bool {
         *self
             .names_playwright
-            .get_or_init(|| graph::names_playwright(&self.head_packages, |file| self.text(file)))
+            .get_or_init(|| graph::names_playwright(&self.listed, |file| self.text(file)))
     }
 
     pub(crate) fn known_packages(&self) -> BTreeSet<String> {

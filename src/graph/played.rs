@@ -1,7 +1,7 @@
 //! The test files that Playwright runs. Bun loads such a file too, and Playwright then refuses the call of `test`.
 
 use super::impact::{literal, relative, script_grammar, visit};
-use super::{ONE_PACKAGE, join};
+use crate::work::has_modules_folder;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -15,15 +15,15 @@ struct Sources {
     has_other_runner: bool,
 }
 
-pub(crate) fn names_playwright(
-    packages: &BTreeSet<String>,
+/// Every manifest counts, also one of a folder that is installed on its own and is no package of the project.
+pub(crate) fn names_playwright<'a>(
+    files: impl IntoIterator<Item = &'a String>,
     read: impl Fn(&str) -> Option<String>,
 ) -> bool {
-    let is_named = |dir: &str| {
-        let manifest = read(&join(dir, "package.json"));
-        manifest.is_some_and(|text| text.contains(PLAYWRIGHT))
-    };
-    is_named(ONE_PACKAGE) || packages.iter().any(|dir| is_named(dir))
+    files
+        .into_iter()
+        .filter(|file| file.rsplit('/').next() == Some("package.json") && !has_modules_folder(file))
+        .any(|file| read(file).is_some_and(|text| text.contains(PLAYWRIGHT)))
 }
 
 /// The files of `tests` whose `test` comes from Playwright: from the package itself, or by relative paths through helper files.

@@ -162,7 +162,7 @@ fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
             .flatten();
         bytes.and_then(|bytes| String::from_utf8(bytes).ok())
     };
-    if !loaded.names_playwright() && !graph::names_playwright(&loaded.base_packages, read) {
+    if !loaded.names_playwright() && !graph::names_playwright(&loaded.base_files, read) {
         return BTreeSet::new();
     }
     let files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
