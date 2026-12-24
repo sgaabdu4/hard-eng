@@ -354,9 +354,14 @@ fn a_file_of_a_skill_has_no_risk_score_and_stops_no_run() -> Fine {
         cover.insert(file.to_owned(), (1..=18).map(|line| (line, 0)).collect());
     }
     let judged = files.map(str::to_owned).into();
-    let outcome = run(&tool("fallow")?, &root, &judged, &cover, |mut command| {
-        command.output()
-    })?;
+    let outcome = run(
+        &tool("fallow")?,
+        &root,
+        &judged,
+        &cover,
+        |_, _, _| true,
+        |mut command| command.output(),
+    )?;
     let named: Vec<String> = named(outcome)?.into_iter().map(|(file, ..)| file).collect();
     assert_eq!(named, ["src/a.ts"]);
     Ok(())

@@ -649,24 +649,31 @@ fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
     }
 }
 
-/// The settings with each hidden folder that holds one of the files, because Fallow leaves these
-/// folders out by their name.
+/// The settings with each folder of the files that lies in a hidden folder, because Fallow leaves
+/// hidden folders out by their name. A folder beside it stays out, as that of a skill.
 pub(crate) fn settings(text: &str, files: &BTreeSet<String>) -> Result<String, CheckError> {
     let bad = |error: serde_json::Error| CheckError(format!("the settings of Fallow: {error}"));
     let mut settings: Value = serde_json::from_str(text).map_err(bad)?;
-    let folders: BTreeSet<&str> = files.iter().flat_map(|file| hidden_folders(file)).collect();
+    let folders: BTreeSet<String> = files
+        .iter()
+        .filter_map(|file| hidden_folder(file))
+        .map(|folder| folder.replace(['*', '?', '[', ']', '{', '}', '!', '\\'], "?"))
+        .collect();
     if let Some(patterns) = settings["ignorePatterns"].as_array_mut() {
-        patterns.extend(folders.iter().map(|name| format!("!**/{name}/**").into()));
+        patterns.extend(folders.iter().map(|name| format!("!{name}/*").into()));
     }
     // A text that Fallow does not read starts the scripts of such a folder.
-    let starts: Vec<String> = folders.iter().map(|name| format!("**/{name}/**")).collect();
+    let starts: Vec<String> = folders.iter().map(|name| format!("{name}/*")).collect();
     settings["entry"] = starts.into();
     Ok(settings.to_string())
 }
 
-fn hidden_folders(file: &str) -> impl Iterator<Item = &str> {
-    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-    folder.split('/').filter(|name| name.starts_with('.'))
+fn hidden_folder(file: &str) -> Option<&str> {
+    let (folder, _) = file.rsplit_once('/')?;
+    folder
+        .split('/')
+        .any(|name| name.starts_with('.'))
+        .then_some(folder)
 }
 
 pub(crate) fn command(fallow: &Path, root: &Path, settings: &Path) -> Command {
