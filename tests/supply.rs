@@ -392,6 +392,49 @@ fn a_secret_that_is_staged_and_then_deleted_in_the_folder_blocks() -> Fine {
 }
 
 #[test]
+fn a_secret_file_that_git_ignores_later_and_that_stays_on_the_disk_blocks() -> Fine {
+    let repo = project("supply-secret-ignored")?;
+    let added = commit(&repo, "local.env", Some(&format!("{PLANTED}\n")))?;
+    git(&repo.root, &["rm", "-q", "--cached", "local.env"])?;
+    repo.append(".gitignore", "local.env\n")?;
+    git(&repo.root, &["add", ".gitignore"])?;
+    git(&repo.root, &["commit", "-qm", "ignore"])?;
+    assert!(repo.root.join("local.env").exists());
+    let line = format!(
+        "local.env:1 test.planted in commit {}",
+        added.get(..12).ok_or("short")?
+    );
+    has(&check(&repo)?, false, &[&line]);
+    Ok(())
+}
+
+#[test]
+fn a_staged_secret_in_a_repository_with_no_commit_blocks() -> Fine {
+    let repo = project("supply-secret-first")?;
+    fs::remove_dir_all(repo.root.join(".git"))?;
+    git(&repo.root, &["init", "-q"])?;
+    let note = repo.root.join("notes.txt");
+    fs::write(&note, format!("{PLANTED}\n"))?;
+    git(&repo.root, &["add", "-A"])?;
+    fs::write(&note, "a\n")?;
+    let base = ["--base", "4b825dc642cb6eb9a060e54bf8d69288fbee4904"];
+    let mut program = ws::program()?;
+    program
+        .arg("check")
+        .args(base)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root);
+    let out = program.output()?;
+    has(
+        &out,
+        false,
+        &["notes.txt:1 test.planted in the staged text"],
+    );
+    assert!(!said(&out).contains("bad revision"), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
 fn a_staged_text_that_the_file_or_the_base_holds_too_is_told_one_time() -> Fine {
     let mut repo = project("supply-secret-staged-twice")?;
     let note = repo.root.join("notes.txt");
@@ -560,7 +603,10 @@ fn a_faulty_package_in_the_lock_of_an_inner_folder_blocks() -> Fine {
     inner(&repo, &[("left-pad", "1.3.0"), ("chalk", "4.0.0")])?;
     has(&check(&repo)?, false, &["packages (no-release-time) run"]);
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    forget_records(&repo)?;
     has(&check(&repo)?, true, &["packages: 1 old fault"]);
+    // The lock of the root did not change.
+    assert_eq!(count(&repo, "packages", "packages")?, 2);
     inner(&repo, &[("left-pad", "1.3.0"), ("brand-new", "9.0.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     has(

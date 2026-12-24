@@ -2654,9 +2654,10 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
     assert!(warm.status.success(), "{}", say(&warm));
     covered_hit(&repo)?;
     let calls = fs::read_to_string(log)?;
+    // One against the base, and one for what is only staged.
     assert_eq!(
         calls.lines().filter(|l| l.contains(" diff ")).count(),
-        1,
+        2,
         "{calls}"
     );
     assert_eq!(
@@ -2744,10 +2745,10 @@ fn a_repeated_check_reads_the_old_files_of_each_kind_in_one_start() -> Fine {
 }
 
 #[test]
-fn a_repeated_check_starts_git_sixteen_times() -> Fine {
+fn a_repeated_check_starts_git_seventeen_times() -> Fine {
     let (out, calls) = check_again("again-all", ":")?;
     assert!(out.status.success(), "{}", say(&out));
-    assert_eq!(calls.len(), 16, "{calls:#?}");
+    assert_eq!(calls.len(), 17, "{calls:#?}");
     Ok(())
 }
 
@@ -2771,7 +2772,7 @@ fn a_file_that_changes_after_the_last_stored_result_voids_the_check() -> Fine {
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(
         calls.len(),
-        16,
+        17,
         "a tool ran, so the results were not stored ones: {calls:#?}"
     );
     Ok(())

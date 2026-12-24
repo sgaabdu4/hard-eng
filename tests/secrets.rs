@@ -895,6 +895,15 @@ fn a_value_behind_a_type_or_as_a_fallback_is_also_given_behind_its_name()
     let report = answer(&[("./n/1", 2), ("./m/1", 2)], &sizes, 1);
     project.answer("report.json", &report)?;
     assert_eq!(project.scan(&added(&[("src/a.ts", 2)], &[])), Outcome::Pass);
+    let before = String::from_utf8(project.given("m/1")?)?;
+    assert_eq!(before.trim_matches('\n'), same.trim_end_matches("\nb\n"));
+    // The value keeps its line when the call goes on behind it.
+    let call = format!("a = os.getenv(\n  \"TOKEN\",\n  \"{value}\",\n)\nb\n");
+    project.write("src/a.py", call.as_bytes())?;
+    project.scan(&added(&[("src/a.py", 3)], &[]));
+    let given = String::from_utf8(project.given("n/1")?)?;
+    let wanted = format!("\na = \n\n\"{value}\"; TOKEN = \"{value}\"\n\nb\n");
+    assert_eq!(given.trim_end_matches('\n'), wanted.trim_end_matches('\n'));
     Ok(())
 }
 
@@ -978,6 +987,15 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
         "SERVICE_API_TOKEN = ",
         "paid: x, token: ",
         "secret_grid = ",
+        "VAULT_SECRET_ID=",
+        "HASHNODE_TOKEN = ",
+        "REDIS_CACHE_TOKEN = ",
+        "cacheAccessKey: ",
+        "cacheApiKey = ",
+        "getAgentKey = ",
+        "HASH_SECRET = ",
+        "PASSWORD_HASH_KEY = ",
+        "fingerprintSecret = ",
     ] {
         assert!(is_found(code, front, id)?, "{front}");
         assert!(is_found(test, front, hash)?, "{front}");
