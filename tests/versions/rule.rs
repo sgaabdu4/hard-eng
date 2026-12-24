@@ -240,3 +240,27 @@ fn a_barred_release_is_left_out_and_the_next_one_counts() {
         due("1.1.0", TODAY - 1, false)
     );
 }
+
+#[test]
+fn a_repair_with_no_date_is_due_at_once_but_not_for_malware() {
+    for date in [None, Some(READ + 1)] {
+        let mut known = known("1.1.0", &[("1.0.0", 100 * DAY), ("1.1.0", 0)]);
+        known.releases.insert("1.1.0".into(), date);
+        known.faults.insert("1.0.0".into(), faults(&["GHSA-1"]));
+        let wanted = Verdict::Fault {
+            to: "1.1.0".into(),
+            faults: faults(&["GHSA-1"]),
+        };
+        assert_eq!(of("1.0.0", &known), wanted);
+        // A repair with a date goes first.
+        known.releases.insert("1.0.5".into(), Some(MIDNIGHT));
+        known.judged.insert("1.0.5".into());
+        assert!(matches!(of("1.0.0", &known), Verdict::Fault { to, .. } if to == "1.0.5"));
+        known.releases.remove("1.0.5");
+        known.malware.insert("1.0.0".into());
+        assert!(matches!(of("1.0.0", &known), Verdict::NotKnown(_)));
+        known.malware.clear();
+        known.judged.remove("1.1.0");
+        assert!(matches!(of("1.0.0", &known), Verdict::NotKnown(_)));
+    }
+}
