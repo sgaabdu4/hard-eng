@@ -24,6 +24,8 @@ pub(super) struct Packages {
     pub(super) roots: BTreeMap<PathBuf, PathBuf>,
     real: BTreeSet<PathBuf>,
     libraries: BTreeMap<String, Url>,
+    /// The folder of the list, which is the workspace root for Dart.
+    holder: PathBuf,
     top: PathBuf,
 }
 
@@ -82,6 +84,7 @@ impl Packages {
             real: roots.values().cloned().collect(),
             roots,
             libraries,
+            holder: holder.to_owned(),
             top: top.to_owned(),
         })
     }
@@ -231,18 +234,26 @@ impl Scope {
             app: app.to_owned(),
             excluded: Vec::new(),
         };
-        let Some(path) = app
-            .ancestors()
-            .map(|dir| dir.join(OPTIONS))
-            .find(|path| there(path))
-        else {
+        let first = |dir: &Path| {
+            dir.ancestors()
+                .map(|dir| dir.join(OPTIONS))
+                .find(|path| there(path))
+        };
+        let judged = |path: &Path| {
+            if !path.starts_with(&packages.top) {
+                return Err(Repair::ProjectFile
+                    .refuse(format!("{} lies above the repository", git::shown(path))));
+            }
+            packages.settings(path, &mut BTreeSet::new())
+        };
+        let Some(path) = first(app) else {
             return Ok(scope);
         };
-        if !path.starts_with(&packages.top) {
-            return Err(Repair::ProjectFile
-                .refuse(format!("{} lies above the repository", git::shown(&path))));
+        let settings = judged(&path)?;
+        // Dart takes the exclude list of the workspace root too.
+        if let Some(root) = first(&packages.holder).filter(|root| *root != path) {
+            judged(&root)?;
         }
-        let settings = packages.settings(&path, &mut BTreeSet::new())?;
         let exclude = settings
             .get("analyzer")
             .and_then(|analyzer| analyzer.get("exclude"));
