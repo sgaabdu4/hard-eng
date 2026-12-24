@@ -206,6 +206,12 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "npm publish",
         "dart pub publish --force",
         "gcloud run deploy app",
+        "aws s3 cp dist s3://site --recursive --acl public-read",
+        "aws s3 sync s3://staging s3://live",
+        "aws s3 sync dist $BUCKET",
+        "gsutil -m rsync -r dist gs://site",
+        "scp -i key app.tar host:/srv",
+        "rsync -a out/ ${{ secrets.HOST }}",
     ] {
         assert!(is_script(text), "{text}");
     }
@@ -225,6 +231,15 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "npm publish --dry-run",
         "supabase db push --local",
         "kubectl get pods",
+        "aws s3 cp s3://fixtures/seed.json seed.json",
+        "aws s3 cp --recursive s3://fixtures/a . --quiet",
+        "aws s3 cp $BUCKET/seed.json ./seed.json",
+        "gsutil cp gs://fixtures/seed.json .",
+        "scp -i key host:/srv/file .",
+        "rsync -a host:/srv/ ./srv --delete",
+        "supabase db push --db-url postgresql://postgres:postgres@localhost:5432/postgres",
+        "docker push localhost:5000/app",
+        "docker push 127.0.0.1:5000/app",
     ] {
         assert!(!is_script(text), "{text}");
     }
@@ -236,6 +251,12 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "smoke after deploy",
         "test-deploy",
         "release notes",
+        "Get deploy URL",
+        "Read the deploy URL",
+        "Download the deploy artifact",
+        "Await deploy",
+        "Comment deploy link",
+        "Deploy URL",
     ] {
         assert!(!is_name(text), "{text}");
     }

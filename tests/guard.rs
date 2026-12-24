@@ -2125,6 +2125,22 @@ fn a_deploy_from_this_machine_is_refused_and_a_local_form_passes() -> Tested {
             "kubectl get pods -n prod",
             "gh secret list",
             "gh workflow run deploy.yml",
+            "gh workflow run deploy.yml --ref develop -f environment=production",
+            "gh workflow run deploy.yml --ref refs/heads/main",
+            "gh workflow run deploy.yml --ref v1.4.0",
+            "gh workflow run deploy.yml --ref refs/tags/x",
+            "gh workflow run deploy.yml --ref task -f environment=staging",
+            "gh workflow run ci.yml --ref task",
+            "gh workflow run e2e.yml --ref \"$branch\"",
+            "gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=main",
+            "gh api repos/o/r/actions/workflows/ci.yml/dispatches -f ref=task",
+            "wrangler d1 execute shop --local --command 'delete from a'",
+            "wrangler d1 execute shop --remote --command 'select id from a'",
+            "wrangler d1 migrations list shop --remote",
+            "supabase migration up",
+            "supabase migration up --db-url postgresql://postgres@localhost:5432/postgres",
+            "supabase migration list --linked",
+            "firebase firestore:indexes",
             "npm run deploy",
             "npm run supabase -- db push",
             "npx vitest deploy",
@@ -2879,4 +2895,41 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
         None,
     ));
     judge("answers", &rows)
+}
+
+#[test]
+fn a_deploy_of_work_that_is_not_merged_is_not_started_on_the_host() -> Tested {
+    let rows = all(
+        &[
+            "gh workflow run deploy.yml --ref task",
+            "gh workflow run deploy.yml --ref task -f environment=production",
+            "gh workflow run release.yml -r task --raw-field target=prod",
+            "gh workflow run 1234 --ref=task -F environment=production",
+            "gh workflow run 'Deploy the app' --ref refs/heads/task",
+            "gh workflow run deploy.yml --ref \"$(git branch --show-current)\"",
+            "gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=task",
+            "gh api repos/o/r/actions/workflows/7/dispatches -f ref=task -f 'inputs[environment]=production'",
+            "gh api repos/o/r/actions/workflows/7/dispatches --input - <<'EOF'\n{\"ref\": \"task\", \"inputs\": {\"environment\": \"production\"}}\nEOF",
+        ],
+        Some("starts a deploy of work that is not merged"),
+    );
+    judge("deploy-start", &rows)
+}
+
+#[test]
+fn a_write_to_a_live_database_through_the_command_of_the_host_is_refused() -> Tested {
+    let rows = all(
+        &[
+            "wrangler d1 execute shop --remote --command \"delete from a\"",
+            "npx wrangler d1 execute shop --remote --command='update a set b = 1'",
+            "wrangler d1 execute shop --remote --file scripts/fix.sql",
+            "wrangler d1 migrations apply shop --remote",
+            "supabase migration up --linked",
+            "supabase migration up --db-url \"$URL\"",
+            "firebase firestore:delete --all-collections --force",
+            "firebase database:remove /users",
+        ],
+        Some("changes what runs outside this machine"),
+    );
+    judge("deploy-data", &rows)
 }

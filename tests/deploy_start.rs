@@ -689,3 +689,107 @@ fn a_name_in_quotes_and_two_jobs_keep_their_own_lines() {
         .collect();
     assert_eq!(found, [("deploy: production", 1), ("last", 7)]);
 }
+
+#[test]
+fn a_value_that_the_matrix_excludes_is_no_deploy() {
+    let text = |rest: &str| {
+        format!(
+            "on:\n  push:\n    branches: [main, develop]\njobs:\n  ship:\n    strategy:\n      matrix:\n        env: [staging, production]\n        os: [a, b]\n{rest}    runs-on: ubuntu-latest\n    environment: ${{{{ matrix.env }}}}\n    steps:\n      - run: ./deploy.sh\n"
+        )
+    };
+    for (rest, wanted) in [
+        ("", vec![DEVELOP]),
+        ("        exclude:\n          - env: production\n", vec![]),
+        (
+            "        exclude:\n          - env: staging\n",
+            vec![DEVELOP],
+        ),
+        (
+            "        exclude:\n          - env: production\n            os: a\n",
+            vec![MAYBE_DEVELOP],
+        ),
+        (
+            "        exclude:\n          - env: production\n        include:\n          - env: production\n",
+            vec![DEVELOP],
+        ),
+        (
+            "        exclude: ${{ fromJSON(vars.X) }}\n",
+            vec![MAYBE_DEVELOP],
+        ),
+    ] {
+        let text = text(rest);
+        let judged = judged_in(&[(WORKFLOW, &text)], Some("develop"));
+        assert_eq!(ways(&judged), wanted, "{text}");
+    }
+}
+
+#[test]
+fn a_request_that_starts_the_deploy_of_another_workflow_is_named() {
+    let by_hand = |environment: &str| {
+        format!(
+            "name: Ship it\non: workflow_dispatch\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: {environment}\n    steps:\n      - run: ./deploy.sh\n"
+        )
+    };
+    let starter = |on: &str, run: &str| {
+        format!(
+            "on: {on}\njobs:\n  go:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          {run}\n"
+        )
+    };
+    let run = "gh workflow run deploy.yml --ref \"$GITHUB_HEAD_REF\"";
+    for (on, run, environment, wanted) in [
+        ("pull_request", run, "production", vec!["? a pull request"]),
+        (
+            "pull_request",
+            "gh workflow run 'Ship it'",
+            "production",
+            vec!["? a pull request"],
+        ),
+        (
+            "pull_request",
+            "gh api repos/o/r/actions/workflows/deploy.yml/dispatches -f ref=x",
+            "production",
+            vec!["? a pull request"],
+        ),
+        (
+            "pull_request",
+            "curl -X POST https://api.github.com/repos/o/r/actions/workflows/deploy.yml/dispatches",
+            "production",
+            vec!["? a pull request"],
+        ),
+        ("push", run, "production", vec!["? a push to any branch"]),
+        ("{ push: { branches: [main] } }", run, "production", vec![]),
+        ("pull_request", run, "staging", vec![]),
+        (
+            "pull_request",
+            run,
+            "${{ inputs.to }}",
+            vec!["? a pull request"],
+        ),
+        (
+            "pull_request",
+            "echo gh workflow run deploy.yml",
+            "production",
+            vec![],
+        ),
+        (
+            "pull_request",
+            "gh workflow run e2e.yml",
+            "production",
+            vec![],
+        ),
+    ] {
+        let (starter, by_hand) = (starter(on, run), by_hand(environment));
+        let files = [
+            (".github/workflows/a.yml", &*starter),
+            (WORKFLOW, &*by_hand),
+        ];
+        let judged = judged_in(&files, Some("develop"));
+        assert_eq!(ways(&judged), wanted, "{starter}{by_hand}");
+    }
+}
+
+#[test]
+fn a_mark_at_the_start_of_the_file_changes_nothing() {
+    let text = format!("\u{feff}{}", workflow("  push:\n", "", "production"));
+    assert_eq!(ways(&judged_in(&[(WORKFLOW, &text)], None)), [ANY]);
+}
