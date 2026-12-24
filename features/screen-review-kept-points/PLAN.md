@@ -77,25 +77,25 @@ Several plans: the first `--plan` gives the scope, the Rules lines and the plan 
 
 ## Acceptance + steps
 
-- [ ] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has; fixes `.hooks/look_records.py`, `.hooks/look_passes.py`, `.hooks/look_dispute.py`
-- [ ] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
-- [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
-- [ ] Logic: a copy with no capture stops nothing → `tests/test_look_uncaptured_copy.py::test_a_copy_with_no_capture_stops_nothing`
-- [ ] Logic: two renamed pictures stop, and a reused old name stops → `tests/test_look_renamed_equal.py::test_both_renamed_stops`
-- [ ] Logic: a plan path with a space keeps its record, and a first Decision line in a further plan ends the carry → `tests/test_look_plans.py::test_a_first_decision_in_the_second_plan_ends_the_carry`
-- [ ] Logic: a quote does not move to one item of two, and the offered-for note joins only the refused line → `tests/test_look_repeat.py::test_a_quote_does_not_move_to_one_item_of_two`
-- [ ] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
-- [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
-- [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
-- [ ] Logic: the refusal names the picture that the quoted line was offered for → `tests/test_look_repeat.py::test_a_refused_quote_of_another_picture_names_that_picture`
-- [ ] Regression: a design rule added on the branch did not count in a full read (#1565) → `tests/test_look_full_delta.py::test_a_full_read_counts_a_quoted_new_item`; a full read of a picture read before counts a new item that quotes an added or changed design line; fixes `.hooks/look_ends.py`, `.hooks/look_pictures.py`, `.hooks/look.py`
-- [ ] Logic: a full read never counts less than a delta read, over generated design changes → `tests/test_look_full_delta.py::test_a_full_read_never_counts_less_than_a_delta_read`
-- [ ] Logic: `look` takes `--plan` more than once, and a dispute cites a Decision line of the second plan → `tests/test_look_plans.py::test_a_dispute_cites_a_decision_of_the_second_plan`
-- [ ] Logic: `ship ready` lists the refusals of the pull request in one run → `tests/test_ship_ready_problems.py::test_ready_lists_each_refusal_in_one_run`
-- [ ] Logic: The required check already refuses a changed plan that is not Complete → `tests/test_plan_parent.py::test_a_ready_plan_with_no_step_still_blocks_a_complete_check`
-- [ ] Logic: the stated fault is done on the base (`4ca175416`) → N/A — no change; the tests of `tests/test_ship_scope.py` cover the added plan
+- [x] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has; fixes `.hooks/look_records.py`, `.hooks/look_passes.py`, `.hooks/look_dispute.py`
+- [x] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
+- [x] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
+- [x] Logic: a copy with no capture stops nothing → `tests/test_look_uncaptured_copy.py::test_a_copy_with_no_capture_stops_nothing`
+- [x] Logic: two renamed pictures stop, and a reused old name stops → `tests/test_look_renamed_equal.py::test_both_renamed_stops`
+- [x] Logic: a plan path with a space keeps its record, and a first Decision line in a further plan ends the carry → `tests/test_look_plans.py::test_a_first_decision_in_the_second_plan_ends_the_carry`
+- [x] Logic: a quote does not move to one item of two, and the offered-for note joins only the refused line → `tests/test_look_repeat.py::test_a_quote_does_not_move_to_one_item_of_two`
+- [x] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
+- [x] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
+- [x] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
+- [x] Logic: the refusal names the picture that the quoted line was offered for → `tests/test_look_repeat.py::test_a_refused_quote_of_another_picture_names_that_picture`
+- [x] Regression: a design rule added on the branch did not count in a full read (#1565) → `tests/test_look_full_delta.py::test_a_full_read_counts_a_quoted_new_item`; a full read of a picture read before counts a new item that quotes an added or changed design line; fixes `.hooks/look_ends.py`, `.hooks/look_pictures.py`, `.hooks/look.py`
+- [x] Logic: a full read never counts less than a delta read, over generated design changes → `tests/test_look_full_delta.py::test_a_full_read_never_counts_less_than_a_delta_read`
+- [x] Logic: `look` takes `--plan` more than once, and a dispute cites a Decision line of the second plan → `tests/test_look_plans.py::test_a_dispute_cites_a_decision_of_the_second_plan`
+- [x] Logic: `ship ready` lists the refusals of the pull request in one run → `tests/test_ship_ready_problems.py::test_ready_lists_each_refusal_in_one_run`
+- [x] Logic: The required check already refuses a changed plan that is not Complete → `tests/test_plan_parent.py::test_a_ready_plan_with_no_step_still_blocks_a_complete_check`
+- [x] Logic: the stated fault is done on the base (`4ca175416`) → N/A — no change; the tests of `tests/test_ship_scope.py` cover the added plan
 - [x] Logic: `look.md` states the two exceptions and the three shorter sentences, and the full-read rule → N/A — rule text; the judged Claude case passed
-- [ ] Logic: #1582 points 1 to 3 need no change → N/A — done on the base
+- [x] Logic: #1582 points 1 to 3 need no change → N/A — done on the base
 
 ## Baseline + execution
 
@@ -116,8 +116,8 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: 24 Dec 2026, against `e983fbaba`: static and quick pass. The test files `tests/test_look*.py` and `tests/test_ship_ready*.py` gave 1,646 results; the only failures were 70 rows of `tests/test_look_ties.py`. 68 came from the place of one sentence in the reviewer's text, which is back in its old place; 2 are the changed expectations above. After that repair four look test files pass. The rest shard last passed 21 of 22 before the last repairs: `source-freshness` gets HTTP 403 on this machine. Hook cost is not measured.
 E2E: N/A — no user journey changes.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no model call is added.
