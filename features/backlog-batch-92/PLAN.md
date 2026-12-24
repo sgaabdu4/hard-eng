@@ -80,7 +80,7 @@ These rules also hold for a line with no `rendered by` at all, such as `/a; also
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the base `39e9b3cc5`, before an edit: `python3 .hooks/hard-eng.py check --base 39e9b3cc5 --static --plan-stage Draft` passed with exit code 0, and it ran the secret scan only, as no package read the change. Both faults were reproduced with `_names` and `surface_routes_or_problem`.
+Evidence: On the join of `main` before an edit: `python3 .hooks/hard-eng.py check --base HEAD --static --plan-stage Draft` passed with exit code 0, and it ran the secret scan only, as no package read the change. Both faults were reproduced with `_names` and `surface_routes_or_problem`.
 Execution: One builder; all failing tests come first, then the fixes.
 
 ## Risks + recovery
