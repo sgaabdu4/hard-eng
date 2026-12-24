@@ -107,9 +107,9 @@ The CI form of a row does not change: existing tests and installed plans hold ro
 - [x] #1472: a long line with many open quotes is read in linear time → `tests/test_plan_skip_marks.py::test_a_line_with_many_open_quotes_is_read_in_linear_time`
 - [x] #1798: each text on the real run names the project's own test project before a request to the person; each text says that a name from the agent's own change is no approval → `tests/test_own_test_project.py::test_each_text_names_the_projects_own_test_project_first`
 - [x] #1798: the rule names the way for a new optional field → `tests/test_own_test_project.py::test_the_rule_names_the_way_for_a_new_field`
-- [x] #1394: HE Build holds one direct line for a blocked item → N/A — rule text, read in the file; the judged case is owed
+- [x] #1394: HE Build holds one direct line for a blocked item → N/A — rule text, read in the file; the judged Claude case passed
 - [x] #1518: the shared rules hold one line on the source of a fact, within the byte limit → `tests/test_agent_hooks.py::test_shared_agent_rules_stay_within_the_released_size`
-- [x] #1728: the review text tells the reviewer to check quoted words → N/A — rule text, read in the file; the judged case is owed
+- [x] #1728: the review text tells the reviewer to check quoted words → N/A — rule text, read in the file; the judged Claude case passed
 
 ## Baseline + execution
 
@@ -142,7 +142,7 @@ Rule text removed from `AGENTS.md`: `Explain additions in updates` (the line "Be
 Two tests of `tests/test_push_text_checks.py` and one smudge test of `tests/test_pr_text_local.py` fail on this machine, on the base commit too.
 The Writing Great Skills Reader did not read the changed texts: the builder may start no agent. That read is owed.
 Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only".
-The judged Claude case is owed; the coordinator thread runs it.
+Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 15 of 15 points with the new texts, 10 of 15 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 E2E: N/A — no user journey; the tests run the real Stop entry on a real Git repository.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
