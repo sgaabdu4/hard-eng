@@ -1,3 +1,4 @@
+mod own;
 mod scratch;
 
 use hard_eng::git::{TreeHasher, temp_dir};
@@ -92,9 +93,12 @@ fn a_locked_index_from_another_pid_namespace_survives_cleanup() -> Result<(), Bo
     fs::write(&index, "index")?;
     fs::write(&pending, "pending")?;
     let mut run = std::process::Command::new(std::env::current_exe()?);
-    run.args(["--exact", "interrupted_hash_removes_its_copy"])
-        .env("HASH_TEST_ROOT", &root)
-        .env("TMPDIR", &dir);
+    run.args([
+        "--exact",
+        &own::name(module_path!(), "interrupted_hash_removes_its_copy"),
+    ])
+    .env("HASH_TEST_ROOT", &root)
+    .env("TMPDIR", &dir);
     assert!(run.output()?.status.success());
     assert!(
         index.exists() && pending.exists() && guard.exists(),
@@ -149,9 +153,12 @@ PATH=${{PATH#*:}} exec git "$@"
     } else {
         std::process::Command::new(std::env::current_exe()?)
     };
-    run.args(["--exact", "interrupted_hash_removes_its_copy"])
-        .env("HASH_TEST_ROOT", &root)
-        .env("TMPDIR", &dir);
+    run.args([
+        "--exact",
+        &own::name(module_path!(), "interrupted_hash_removes_its_copy"),
+    ])
+    .env("HASH_TEST_ROOT", &root)
+    .env("TMPDIR", &dir);
     let path = std::env::var("PATH")?;
     let out = run
         .env("PATH", format!("{}:{path}", hard_eng::git::shown(&dir)))

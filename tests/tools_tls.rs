@@ -1,3 +1,4 @@
+mod own;
 mod scratch;
 
 use hard_eng::tools::{Artifact, Https, Lock, Tool, content_hash, install, sha256_hex};
@@ -329,7 +330,10 @@ fn a_named_certificate_installs_the_file_that_has_the_pinned_sha_256() -> Result
     child
         .args([
             "--exact",
-            "a_named_certificate_installs_the_file_that_has_the_pinned_sha_256",
+            &own::name(
+                module_path!(),
+                "a_named_certificate_installs_the_file_that_has_the_pinned_sha_256",
+            ),
         ])
         .env(CHILD, &root);
     proxy.route(&mut child, Some(&bundle));

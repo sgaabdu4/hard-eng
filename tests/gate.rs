@@ -13,11 +13,13 @@ type Tested = Result<(), Box<dyn Error>>;
 const CARGO: &str = r#"#!/bin/sh
 echo "$*" >> "$CALLS"
 case "$*" in
-    metadata*) cat "$METADATA"; exit "${LISTED:-0}" ;;
-    *--list*) echo "${SAMPLE-sample: test}" ;;
+    *--list*) cat "$TESTS"; exit "${LISTED:-0}" ;;
     fmt*) exit "${FMT:-0}" ;;
     *--doc*) exit "${DOC:-0}" ;;
     clippy*) exit "${CLIPPY:-0}" ;;
+    *--lib*) exit "${LIBRARY:-0}" ;;
+    *--exact*screen_browser::*) exit "${BROWSER:-0}" ;;
+    *--exact*) exit "${FILES:-0}" ;;
 esac
 "#;
 
@@ -32,17 +34,14 @@ struct Ran {
 }
 
 impl World {
-    fn new(name: &str, targets: &[(&str, &str)]) -> Result<World, Box<dyn Error>> {
+    /// A project whose program of tests names these.
+    fn new(name: &str, tests: &[&str]) -> Result<World, Box<dyn Error>> {
         let dir = scratch::scratch(name)?;
         let cargo = dir.join("cargo");
         fs::write(&cargo, CARGO)?;
         fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))?;
-        let targets: Vec<Value> = targets
-            .iter()
-            .map(|(kind, name)| json!({"kind": [kind], "crate_types": ["bin"], "name": name, "src_path": format!("/x/{name}.rs"), "test": true}))
-            .collect();
-        let metadata = json!({"packages": [{"name": "hard-eng", "targets": targets}]});
-        fs::write(dir.join("metadata"), metadata.to_string())?;
+        let listed: String = tests.iter().map(|test| format!("{test}: test\n")).collect();
+        fs::write(dir.join("tests"), listed)?;
         Ok(World { dir })
     }
 
@@ -64,7 +63,7 @@ impl World {
             .args(words)
             .env("PATH", std::env::join_paths(dirs)?)
             .env("CALLS", &calls)
-            .env("METADATA", self.dir.join("metadata"))
+            .env("TESTS", self.dir.join("tests"))
             .envs(more.iter().copied())
             .output()?;
         Ok(Ran {
@@ -77,32 +76,27 @@ impl World {
         })
     }
 
-    /// The test targets that each part runs, as cargo is told.
+    /// The tests that each part runs, as cargo is told. "library" stands for those inside src/.
     fn parts(&self, count: usize) -> Result<Vec<Vec<String>>, Box<dyn Error>> {
         (1..=count)
             .map(|part| {
                 let ran = self.gate(&["tests", &format!("{part}/{count}")], &[])?;
                 assert_eq!(ran.code, Some(0), "{}", ran.err);
-                let told = ran
-                    .calls
-                    .iter()
-                    .find(|call| {
-                        call.starts_with("test ")
-                            && !call.contains("--list")
-                            && !call.contains("--doc")
-                    })
-                    .ok_or("no test run")?;
-                let words = told
-                    .strip_prefix("test --locked ")
-                    .ok_or("a part names its files")?;
+                let mut told = Vec::new();
+                for call in &ran.calls {
+                    if let Some(names) = call.strip_prefix("test --locked --test all -- --exact ") {
+                        told.extend(names.split(' ').map(str::to_owned));
+                    } else if call == "test --locked --lib --bins" {
+                        told.push("library".to_owned());
+                    }
+                }
                 let doc = ran.calls.iter().any(|call| call.contains("--doc"));
-                assert_eq!(doc, part == 1, "one part runs the examples of the text");
-                Ok(words
-                    .replace("--lib --bins", "library")
-                    .replace("--test ", "")
-                    .split(' ')
-                    .map(str::to_owned)
-                    .collect())
+                assert_eq!(
+                    doc,
+                    told.iter().any(|name| name == "library"),
+                    "one part runs the examples of the text"
+                );
+                Ok(told)
             })
             .collect()
     }
@@ -130,34 +124,53 @@ fn test_files() -> Result<BTreeSet<String>, Box<dyn Error>> {
     Ok(names)
 }
 
+fn one_test_of_each(files: &BTreeSet<String>) -> Vec<String> {
+    files.iter().map(|name| format!("{name}::works")).collect()
+}
+
+fn world_of(name: &str, tests: &[String]) -> Result<World, Box<dyn Error>> {
+    World::new(name, &tests.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
 #[test]
-fn the_parts_together_run_every_test_file_one_time_also_a_new_one() -> Tested {
-    let files = test_files()?;
-    let mut targets = vec![("lib", "hard_eng"), ("bin", "hard-eng")];
-    targets.extend(files.iter().map(|name| ("test", name.as_str())));
-    targets.push(("test", "a_new_file"));
-    let world = World::new("gate-parts", &targets)?;
+fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
+    let mut tests = one_test_of_each(&test_files()?);
+    tests.push("a_new_file::works".into());
+    tests.push("a_new_file::deep::works_too".into());
+    tests.push("new_file::works".into());
+    let world = world_of("gate-parts", &tests)?;
+    tests.push("library".into());
+    tests.sort();
     for count in [1, 2, 4, 9] {
         let mut ran: Vec<String> = world.parts(count)?.concat();
         ran.sort();
-        let mut wanted: Vec<String> = files.iter().cloned().collect();
-        wanted.extend(["a_new_file".to_owned(), "library".to_owned()]);
-        wanted.sort();
-        assert_eq!(ran, wanted, "{count} parts");
+        assert_eq!(ran, tests, "{count} parts");
     }
     Ok(())
 }
 
 #[test]
+fn the_one_program_holds_every_test_file() -> Tested {
+    let text = include_str!("all/main.rs");
+    let wanted: String = test_files()?
+        .iter()
+        .map(|name| format!("#[path = \"../{name}.rs\"]\nmod {name};\n"))
+        .collect();
+    assert_eq!(text, wanted, "tests/all/main.rs lists each file of tests/");
+    Ok(())
+}
+
+#[test]
 fn the_work_of_the_four_parts_is_even() -> Tested {
-    let files = test_files()?;
-    let targets: Vec<(&str, &str)> = files.iter().map(|name| ("test", name.as_str())).collect();
     let known = seconds()?;
-    let loads: Vec<u32> = World::new("gate-even", &targets)?
+    let loads: Vec<u32> = world_of("gate-even", &one_test_of_each(&test_files()?))?
         .parts(4)?
         .iter()
         .map(|names| {
-            let of = |name: &String| known.iter().find(|(known, _)| known == name);
+            let of = |name: &String| {
+                let file = name.split("::").next();
+                known.iter().find(|(known, _)| Some(known.as_str()) == file)
+            };
             names
                 .iter()
                 .map(|name| of(name).map_or(3, |one| one.1))
@@ -186,7 +199,7 @@ fn the_table_of_seconds_names_only_test_files_that_exist() -> Tested {
 
 #[test]
 fn a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test() -> Tested {
-    let world = World::new("gate-words", &[("test", "one")])?;
+    let world = World::new("gate-words", &["one::works"])?;
     for words in [
         &["tests"][..],
         &["tests", "0/4"],
@@ -202,7 +215,9 @@ fn a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test() -> T
         assert_eq!(ran.code, Some(2), "{words:?}");
         assert!(!ran.err.is_empty(), "{words:?}");
         assert!(
-            !ran.calls.iter().any(|call| call.starts_with("test")),
+            !ran.calls
+                .iter()
+                .any(|call| call.starts_with("test") && !call.contains("--list")),
             "{words:?}"
         );
     }
@@ -210,32 +225,24 @@ fn a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test() -> T
 }
 
 #[test]
-fn a_part_that_cannot_know_the_test_files_starts_no_test() -> Tested {
-    let whole = World::new("gate-metadata", &[("test", "one"), ("test", "two")])?;
-    let none = World::new("gate-no-files", &[("lib", "hard_eng")])?;
-    let silent = World::new("gate-metadata-silent", &[])?;
-    fs::write(silent.dir.join("metadata"), "")?;
-    for (world, listed) in [
-        (&whole, "101"),
-        (&silent, "101"),
-        (&silent, "0"),
-        (&none, "0"),
-    ] {
+fn a_part_that_cannot_know_the_tests_starts_no_test() -> Tested {
+    let whole = World::new("gate-list", &["one::works", "two::works"])?;
+    let none = World::new("gate-no-tests", &[])?;
+    for (world, listed) in [(&whole, "101"), (&none, "101"), (&none, "0")] {
         for part in ["1/1", "1/2", "2/2"] {
             let ran = world.gate(&["tests", part], &[("LISTED", listed)])?;
-            assert_ne!(ran.code, Some(0), "{part}");
+            assert_eq!(ran.code, Some(1), "{part}");
             assert_eq!(ran.calls.len(), 1, "{part}: {:?}", ran.calls);
         }
     }
-    let empty = whole.gate(&["tests", "1/1"], &[("SAMPLE", "")])?;
-    assert_eq!(empty.code, Some(1));
+    let empty = none.gate(&["tests", "1/1"], &[])?;
     assert!(empty.err.contains("no test is listed"), "{}", empty.err);
     Ok(())
 }
 
 #[test]
 fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
-    let world = World::new("gate-switch-off", &[("test", "one")])?;
+    let world = World::new("gate-switch-off", &["one::works"])?;
     let root = world.dir.join("project");
     fs::create_dir_all(root.join("src"))?;
     fs::copy(
@@ -258,7 +265,7 @@ fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
 
 #[test]
 fn the_lint_part_runs_no_test_and_the_whole_gate_runs_both() -> Tested {
-    let world = World::new("gate-lint", &[("test", "one")])?;
+    let world = World::new("gate-lint", &["one::works"])?;
     let lint = [
         "fmt --all --check",
         "clippy --locked --all-targets -- -D warnings",
@@ -273,10 +280,18 @@ fn the_lint_part_runs_no_test_and_the_whole_gate_runs_both() -> Tested {
     }
     let whole = world.gate(&[], &[])?;
     assert_eq!(whole.code, Some(0));
-    let tests = ["test --locked -- --list --format terse", "test --locked"];
-    assert_eq!(whole.calls, [lint, tests].concat());
-    let doc = world.gate(&["tests", "1/1"], &[("DOC", "101")])?;
-    assert_eq!(doc.code, Some(101));
+    let tests = [
+        "test --locked --test all -- --list --format terse",
+        "test --locked --lib --bins",
+        "test --locked --doc",
+        "test --locked --test all -- --exact one::works",
+    ];
+    assert_eq!(whole.calls, [&lint[..], &tests].concat());
+    for step in ["DOC", "LIBRARY", "FILES"] {
+        let ran = world.gate(&["tests", "1/1"], &[(step, "101")])?;
+        assert_eq!(ran.code, Some(101), "{step}");
+        assert_eq!(ran.calls, tests, "{step}: one failure hides no other");
+    }
     Ok(())
 }
 
@@ -329,6 +344,25 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     for bad in ["failure", "cancelled", "skipped", ""] {
         assert!(!judged(bad, "success")?, "lint {bad}");
         assert!(!judged("success", bad)?, "tests {bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_fault_in_the_file_that_runs_beside_the_others_fails_its_part() -> Tested {
+    let world = World::new("gate-beside", &["one::works", "screen_browser::works"])?;
+    let ran = world.gate(&["tests", "1/1"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let of = |name: &str| {
+        ran.calls
+            .iter()
+            .filter(|call| call.ends_with(&format!("--exact {name}::works")))
+            .count()
+    };
+    assert_eq!((of("one"), of("screen_browser")), (1, 1), "{:?}", ran.calls);
+    for step in ["BROWSER", "FILES"] {
+        let ran = world.gate(&["tests", "1/1"], &[(step, "101")])?;
+        assert_eq!(ran.code, Some(101), "{step}");
     }
     Ok(())
 }

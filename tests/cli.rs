@@ -1,4 +1,5 @@
 mod command;
+mod own;
 mod scratch;
 
 use std::error::Error;
@@ -28,7 +29,10 @@ fn tool_children_cannot_fall_back_to_the_callers_data() -> Result<(), Box<dyn Er
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "tool_children_cannot_fall_back_to_the_callers_data",
+            &own::name(
+                module_path!(),
+                "tool_children_cannot_fall_back_to_the_callers_data",
+            ),
         ])
         .env("HOME", &guard)
         .env("CHILD_GUARD_PROBE", &guard)
@@ -81,7 +85,7 @@ fn the_gate_reports_shared_entries_and_preserves_clean_test_status() -> Result<(
         r#"#!/bin/sh
 case "$*" in
     *--list*) echo 'sample: test' ;;
-    'test --locked')
+    *' --exact '*)
         case "$PROBE" in
             entries) mkdir "$XDG_DATA_HOME/cache"; touch "$XDG_DATA_HOME/.hidden" ;;
             lookup) "$PROGRAM" tools path "$XDG_DATA_HOME/bun" 2>/dev/null ;;
