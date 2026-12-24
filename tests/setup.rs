@@ -188,7 +188,8 @@ fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> F
     let over = Arc::clone(&is_over);
     let person = std::thread::spawn(move || {
         while !records.exists() && !over.load(Ordering::Relaxed) {
-            std::thread::yield_now();
+            // A loop that only yields can lose the processor for the whole run on a busy machine.
+            std::thread::sleep(Duration::from_millis(1));
         }
         // The text never stands still, so the first and the last look at the files always differ.
         let mut edit = 0;
@@ -196,16 +197,16 @@ fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> F
             fs::write(root.join("notes.txt"), format!("mine {edit}\n"))?;
             edit += 1;
             if over.load(Ordering::Relaxed) {
-                return Ok::<(), std::io::Error>(());
+                return Ok::<i32, std::io::Error>(edit);
             }
             std::thread::sleep(Duration::from_millis(1));
         }
     });
     let ran = setup(&repo);
     is_over.store(true, Ordering::Relaxed);
-    person.join().map_err(|_| "the person stopped")??;
+    let edits = person.join().map_err(|_| "the person stopped")??;
     let (code, said) = ran?;
-    assert_eq!(code, Some(1), "{said}");
+    assert_eq!(code, Some(1), "{edits} edits: {said}");
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(made(&repo)?, "0");
     assert_eq!(fs::read_to_string(repo.root.join(SHARED))?, OLD);
