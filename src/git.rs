@@ -299,12 +299,8 @@ fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output
     .map_err(cannot_start)
 }
 
-/// The bytes of each blob, in the order of `ids`, from one start of Git.
-fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let args = ["cat-file", "--batch"];
+/// One start of Git that reads `asked`.
+fn fed(root: &Path, args: &[&str], asked: String) -> Result<Output, GitError> {
     let mut child = git_command(root)?
         .args(args)
         .stdin(Stdio::piped())
@@ -312,14 +308,32 @@ fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(cannot_start)?;
-    let asked = ids.join("\n") + "\n";
     let stdin = child.stdin.take();
-    let output = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(asked.as_bytes())));
         child.wait_with_output()
     })
-    .map_err(cannot_start)?;
-    let told = succeeded(&args, output)?;
+    .map_err(cannot_start)
+}
+
+/// The paths that Git ignores and does not track.
+pub(crate) fn ignored(root: &Path, paths: &[String]) -> Result<BTreeSet<String>, GitError> {
+    let args = ["check-ignore", "-z", "--stdin"];
+    let asked = paths.iter().map(|path| format!("{path}\0")).collect();
+    let output = fed(root, &args, asked)?;
+    if output.status.code() == Some(1) {
+        return Ok(BTreeSet::new());
+    }
+    Ok(split_nul(&succeeded(&args, output)?)?.into_iter().collect())
+}
+
+/// The bytes of each blob, in the order of `ids`, from one start of Git.
+fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = ["cat-file", "--batch"];
+    let told = succeeded(&args, fed(root, &args, ids.join("\n") + "\n")?)?;
     let mut rest = told.as_slice();
     ids.iter()
         .map(|id| {
