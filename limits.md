@@ -539,7 +539,7 @@ The others have limits:
 
 ## Limits of what no job judges
 
-- A project in another language has no type job and no test job yet. Its check can pass while its code does not build.
+- A project in another language than Python has no type job, and no such project has a test job yet. Its check can pass while its code does not build.
 - A comment `// @ts-check` in a JavaScript file does not make the type job run. Only the settings files are read.
 - The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
 - A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
