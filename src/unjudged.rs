@@ -263,7 +263,10 @@ pub(crate) fn lines(
             && graph::owner(packages.iter(), path)
                 .is_some_and(|package| has_dot_folder(package, path))
     };
-    let shown = places("changed", &changed(&is_not_run));
+    let gone = |path: &&str| changes.iter().any(|one| one.deleted && one.path == **path);
+    let mut files = changed(&is_not_run);
+    files.retain(|path| !gone(path));
+    let shown = places("changed", &files);
     lines.extend(shown.map(|shown| {
         format!("{START}tests: Bun looks for tests in no folder that starts with a dot, {shown}")
     }));
