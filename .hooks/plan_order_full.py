@@ -430,8 +430,9 @@ def row_order_problems(
     kind: str,
     ticked: Ticked | None = None,
     whole: Branch | None = None,
+    last: bool = False,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. An own moved test has no replay. With `whole`, the last pass, an own moved test or repair row is not refused. `ticked` holds one mark for each Regression row."""
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. An own moved test has no replay. In the `last` pass an own moved test or repair row is not refused. `whole` is the unfiltered range. `ticked` holds one mark for each Regression row."""
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
@@ -449,13 +450,16 @@ def row_order_problems(
             judged, tests = fresh, again
             problem, changed_at = _late_ordered(fresh, plan, row, again, kind)
         issues += [problem] if problem else []
-        droppable = whole is not None if issues else changed_at is not None
-        if kind == "regression" and new and droppable:
-            base = whole or branch
-            if moved_test(base, plan, row) and own_test(base, row):
+        if (
+            kind == "regression"
+            and new
+            and (last if issues else changed_at is not None)
+        ):
+            every = whole or branch
+            if moved_test(every, plan, row) and own_test(every, row):
                 continue
-            if whole is not None and problem:
-                later = repair_change(whole, judged, plan, row, tests)
+            if problem:
+                later = repair_change(every, judged, plan, row, tests)
                 if later is not None:
                     issues.remove(problem)
                     problem, changed_at = None, later
@@ -478,6 +482,7 @@ def full_regression_first(
     causes: dict[str, str],
     ticked: Ticked | None,
     whole: Branch | None = None,
+    last: bool = False,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -491,7 +496,7 @@ def full_regression_first(
                 "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
             )
         found, ready = row_order_problems(
-            branch, plan, rows, "regression", ticked, whole
+            branch, plan, rows, "regression", ticked, whole, last
         )
         problems += found
         candidates += ready
@@ -590,13 +595,13 @@ def _full_order_problems(
             if k not in landed or rows
         }
         fix_issues, candidates = full_regression_first(
-            judged, fixes, found.causes, found.ticked
+            judged, fixes, found.causes, found.ticked, branch
         )
         if pin_issues:
             pin_issues = pin_first(judged, found.pins)
     if fix_issues:
         fix_issues, candidates = full_regression_first(
-            judged, fixes, found.causes, found.ticked, branch
+            judged, fixes, found.causes, found.ticked, branch, last=True
         )
     if (own := branch.own_shas(unlanded)) is None:
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
