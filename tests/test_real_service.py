@@ -456,3 +456,90 @@ def test_a_call_that_moved_to_the_background_gives_no_record(
     answer = "the job moved to the background as task t1"
     done = mcp_record(root, moved + [use("call-3"), result("call-3", content=answer)])
     assert done.returncode == 0, done.stderr
+
+
+def agent_log(
+    root: Path, rows: list[Row], name: str = "agent-a1.jsonl", session: str = SESSION
+) -> None:
+    log = root.parent / f"home/.claude/projects/repo/{session}/subagents/{name}"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+@pytest.mark.parametrize("name", ["agent-a1.jsonl", "workflows/wf_1/agent-b2.jsonl"])
+def test_a_call_of_a_subagent_of_the_session_is_recorded(
+    tmp_path: Path, name: str
+) -> None:
+    root, _, head = said_passed(tmp_path)
+    agent_log(root, [use("call-1"), result("call-1")], name)
+    done = mcp_record(root, [said("the subagent ran the query")])
+    assert done.returncode == 0, done.stderr
+    [entry] = records(root)
+    assert (entry["commit"], entry["mcp"], entry["called"]) == (head, SQL, LATER)
+    stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
+    assert SECRET not in stored + done.stdout + done.stderr
+
+
+def ran(call: str, returned: str, **extra: object) -> list[Row]:
+    return [use(call), result(call, **extra) | {"timestamp": returned}]
+
+
+FIRST = "2999-01-01T00:00:01.000Z"
+SECOND = "2999-01-01T00:00:02.000Z"
+
+
+def test_the_last_returned_call_of_the_session_decides(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    cases: dict[str, tuple[list[Row], list[Row], bool]] = {
+        "a subagent failed later": (
+            ran("call-1", FIRST),
+            ran("call-2", SECOND, is_error=True),
+            False,
+        ),
+        "a subagent failed at the same time": (
+            ran("call-1", FIRST),
+            ran("call-2", FIRST, is_error=True),
+            False,
+        ),
+        "a subagent's call moved later": (
+            ran("call-1", FIRST),
+            ran("call-2", SECOND, content=MOVED[1]),
+            False,
+        ),
+        "the session failed later": (
+            ran("call-1", SECOND, is_error=True),
+            ran("call-2", FIRST),
+            False,
+        ),
+        "a subagent passed later": (
+            ran("call-1", FIRST, is_error=True),
+            ran("call-2", SECOND),
+            True,
+        ),
+        "the session passed later": (
+            ran("call-1", SECOND),
+            ran("call-2", FIRST, is_error=True),
+            True,
+        ),
+    }
+    for case, (session, agent, recorded) in cases.items():
+        (root / ".git/hard-eng/real-service.jsonl").unlink(missing_ok=True)
+        agent_log(root, agent)
+        done = mcp_record(root, session)
+        assert (done.returncode == 0) is recorded, (case, done)
+        assert len(records(root)) == recorded, case
+
+
+def test_a_log_of_another_session_is_not_read(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    other = "9f9f9f9f-1111-2222-3333-444455556666"
+    agent_log(root, ran("call-9", SECOND), session=other)
+    done = mcp_record(root, [said("no call here")])
+    assert done.returncode == 1 and records(root) == [], done
+    beside = root.parent / "home/.claude/projects/repo/agent-c3.jsonl"
+    beside.write_text("".join(json.dumps(r) + "\n" for r in ran("call-8", SECOND)))
+    done = mcp_record(root, [said("no call here")])
+    assert done.returncode == 1 and records(root) == [], done
+    agent_log(root, ran("call-9", SECOND, is_error=True), session=other)
+    done = mcp_record(root, ran("call-1", FIRST))
+    assert done.returncode == 0, done.stderr
