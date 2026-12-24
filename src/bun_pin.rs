@@ -192,3 +192,27 @@ pub(crate) fn repair(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::exact;
+
+    #[test]
+    fn only_a_whole_version_is_a_pin_and_a_range_is_none() {
+        for (text, version) in [
+            ("1.4.5", Some("1.4.5")),
+            ("=1.4.5", Some("1.4.5")),
+            ("v1.4.5", Some("1.4.5")),
+            ("1.4.5-canary.1", Some("1.4.5-canary.1")),
+            ("1.4", None),
+            ("1", None),
+            ("^1.4.5", None),
+            (">=1.4.5", None),
+            ("1.4.x", None),
+            ("1.4.5 || 1.5.0", None),
+            ("latest", None),
+        ] {
+            assert_eq!(exact(text), version, "{text}");
+        }
+    }
+}

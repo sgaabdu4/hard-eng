@@ -4,7 +4,7 @@ mod ws;
 
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -875,6 +875,21 @@ fn a_file_outside_the_root_dir_of_the_settings_is_named_and_not_added() -> Fine 
     Ok(())
 }
 
+/// The fixture has no types of Node, and Git ignores this folder.
+fn types_of_node(repo: &Repo) -> Fine {
+    let folder = repo.root.join("node_modules/@types/node");
+    support::write(
+        &folder,
+        "package.json",
+        "{ \"name\": \"@types/node\", \"version\": \"1.0.0\" }\n",
+    )?;
+    support::write(
+        &folder,
+        "index.d.ts",
+        "declare const process: { readonly pid: number };\n",
+    )
+}
+
 #[test]
 fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine {
     const TESTED: &str = "import { expect, test } from \"bun:test\";\ntest(\"one is one\", () => {\n  expect(1).toBe(1);\n});\n";
@@ -909,6 +924,7 @@ fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine
             &format!("setup-widen-types-{name}"),
             &[("tsconfig.json", &held), (file, content)],
         )?;
+        types_of_node(&repo)?;
         let (_, said) = setup(&repo)?;
         assert!(!said.contains("cannot be trusted"), "{name}: {said}");
         let now = parsed(&repo, "tsconfig.json")?;
@@ -929,6 +945,7 @@ fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine
             ("tests/a.test.ts", TESTED),
         ],
     )?;
+    types_of_node(&repo)?;
     let (_, said) = setup(&repo)?;
     let now = parsed(&repo, "tsconfig.json")?;
     assert_eq!(
@@ -936,5 +953,35 @@ fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine
         serde_json::json!(["node", "bun"]),
         "{said}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_place_that_git_ignores_or_that_holds_a_link_gets_no_new_settings_file() -> Fine {
+    let mut repo = widening("setup-covered-place", &[])?;
+    fs::remove_file(repo.root.join(SHARED))?;
+    fs::write(
+        repo.root.join(".gitignore"),
+        "node_modules\npackages/shared/tsconfig.json\n",
+    )?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("Git ignores packages/shared/tsconfig.json"),
+        "{said}"
+    );
+    assert!(!repo.root.join(SHARED).exists(), "{said}");
+
+    fs::write(repo.root.join(".gitignore"), "node_modules\n")?;
+    symlink("nowhere.json", repo.root.join(SHARED))?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("packages/shared/tsconfig.json is no regular file"),
+        "{said}"
+    );
+    assert!(fs::symlink_metadata(repo.root.join(SHARED))?.is_symlink());
     Ok(())
 }
