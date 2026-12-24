@@ -157,7 +157,7 @@ All else is exactly as on the base.
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the first base of this branch, `d9f225779`, a scratch run of `order_problem` in fixture projects shows #1614 in both paths, #1586 as a replay candidate and as a refusal of #1611, and the ID `3a9b1c2` as a file of a row. The branch is now rebased on `origin/develop` `6f4e47b32`. The two faults of the second read have red tests on the code before their fix.
+Evidence: On the first base of this branch a scratch run of `order_problem` in fixture projects shows #1614 in both paths, #1586 as a replay candidate and as a refusal of #1611, and the ID `3a9b1c2` as a file of a row. The branch is now rebased on `origin/develop` `6f4e47b32`. The two faults of the second read have red tests on the code before their fix.
 Execution: One builder. Order: this plan, all red tests, then one fix commit for each issue, then the rule text and the record. All red tests come first because the rows name the same files. The repairs after the second and the third read each add red tests first and then one commit for each fix. The coordinator runs the review.
 
 ## Risks + recovery
