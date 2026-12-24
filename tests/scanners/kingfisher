@@ -5,6 +5,7 @@ for arg in "$@"; do
     shift
     case "$arg" in
     --output=*) output=${arg#--output=} ;;
+    --rule-cache-dir=*) mkdir -p "${arg#*=}" && : > "${arg#*=}/rules.vscdb" ;;
     ./*) set -- "$@" "$arg" ;;
     esac
 done

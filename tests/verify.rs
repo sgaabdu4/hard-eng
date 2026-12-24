@@ -481,6 +481,7 @@ fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_co
         tools: Tools {
             bun: stub.into(),
             store: None,
+            is_turn_end: false,
         },
     })?;
     assert!(!summary.passed, "{summary:?}");
@@ -1989,6 +1990,7 @@ fn owner_keys(repo: &Repo, reports: &Reports) -> Result<Keys, Box<dyn Error>> {
                 move || Ok(pin.clone()),
             ),
             store: Some(repo.records.with_file_name("no-store")),
+            is_turn_end: false,
         },
     };
     Ok(hard_eng::verify::keys(&options, reports)?)

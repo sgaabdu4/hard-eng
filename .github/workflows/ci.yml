@@ -232,7 +232,7 @@ jobs:
           key: advisories-${{ runner.os }}-${{ steps.day.outputs.day }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/kingfisher
+          path: ~/.local/share/hard-eng/secret-rules
           key: secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}
       - name: Fetch the fault list and release times that check needs
         env:

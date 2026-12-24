@@ -1019,6 +1019,7 @@ fn a_stopped_check_keeps_its_finished_jobs_and_not_the_one_that_was_stopped() ->
             tools: hard_eng::check::Tools {
                 bun: stub.into(),
                 store: Some(repo.store()),
+                is_turn_end: false,
             },
         };
         let stopped = hard_eng::check::run_as(&options, Writer::DeveloperMachine {}, None)?;
@@ -1062,6 +1063,7 @@ fn a_different_tool_binary_is_a_miss() -> Fine {
             tools: hard_eng::verify::Tools {
                 bun: stub.into(),
                 store: Some(repo.store()),
+                is_turn_end: false,
             },
         })
     };
@@ -1533,6 +1535,7 @@ fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
         tools: hard_eng::verify::Tools {
             bun: stub.into(),
             store: Some(repo.store()),
+            is_turn_end: false,
         },
     };
     let starts = || fs::read_to_string(&counter).map_or(0, |text| text.lines().count());
@@ -1711,6 +1714,7 @@ fn pin_misses(
                     move || Ok(pin.clone()),
                 ),
                 store: Some(repo.store()),
+                is_turn_end: false,
             },
         };
         let result = run(&options)?;
@@ -1944,6 +1948,7 @@ fn a_check_input_edited_during_the_run_voids_the_snapshot() -> Fine {
         tools: hard_eng::check::Tools {
             bun: stub.into(),
             store: Some(repo.store()),
+            is_turn_end: false,
         },
     };
     let summary = hard_eng::check::run(&options)?;
@@ -2446,6 +2451,7 @@ done
         tools: hard_eng::verify::Tools {
             bun: stub.into(),
             store: Some(repo.store()),
+            is_turn_end: false,
         },
     };
     let run = hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None)?;
@@ -2534,6 +2540,7 @@ fn a_probe_editing_an_ignored_input_voids_both_records_even_when_tests_hit() -> 
         tools: hard_eng::verify::Tools {
             bun: stub.into(),
             store: Some(repo.store()),
+            is_turn_end: false,
         },
     };
     let run = || hard_eng::verify::run_as(&options, Writer::DeveloperMachine {}, None);

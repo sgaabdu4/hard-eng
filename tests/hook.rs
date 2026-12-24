@@ -185,7 +185,14 @@ fn workspace(name: &str) -> Result<Repo, Box<dyn Error>> {
     name_the_base(&repo.root)?;
     let bun = repo.xdg.join("hard-eng/tools/bun");
     link_tree(&ws::command::bun_dir()?, &bun)?;
+    let rules = compiled_rules(&repo);
+    write(&rules, "rules.vscdb", "")?;
     Ok(repo)
+}
+
+fn compiled_rules(repo: &Repo) -> PathBuf {
+    let scanner = Path::new(ws::command::SCANNERS.1).join("kingfisher");
+    hard_eng::secrets::rules_folder(&repo.xdg.join("hard-eng"), &scanner)
 }
 
 const LIST: &str = "packages/shared/src/list.ts";
@@ -1856,5 +1863,27 @@ fn a_question_card_that_offers_a_skip_is_refused_unless_the_question_is_stored()
     drop(stdin);
     assert!(child.wait()?.success());
     assert_eq!(session.reply(&card)?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_turn_end_without_compiled_secret_rules_names_the_step_beside_the_other_findings() -> Tested {
+    let repo = workspace("hook-no-rules")?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    fs::remove_dir_all(compiled_rules(&repo))?;
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let step = "secrets (no-rules) run hard-eng tools install kingfisher";
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains("list.ts format") && reason.contains(step),
+        "{reason}"
+    );
+    git(&repo.root, &["checkout", "--", LIST])?;
+    repo.append(LIST, "\nexport const clean = 1;\n")?;
+    assert!(session.blocked()?.contains(step));
+    write(&compiled_rules(&repo), "rules.vscdb", "")?;
+    let after = session.turn_end()?;
+    assert!(!after.to_string().contains("(no-rules)"), "{after}");
+    assert_ne!(after["decision"], "block", "{after}");
     Ok(())
 }

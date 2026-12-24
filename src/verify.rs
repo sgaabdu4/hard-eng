@@ -19,6 +19,8 @@ use crate::written::{self, Moved};
 pub struct Tools {
     pub bun: work::Tool,
     pub store: Option<PathBuf>,
+    /// The turn end stops after some seconds, so work of a minute is owed there.
+    pub is_turn_end: bool,
 }
 
 pub type Options = work::Options<Tools>;

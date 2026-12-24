@@ -448,6 +448,7 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
         tools: hard_eng::check::Tools {
             bun: stub.into(),
             store: None,
+            is_turn_end: false,
         },
     })?;
     assert!(!summary.passed, "{summary:?}");
@@ -1146,6 +1147,7 @@ fn a_compiler_run_with_no_report_is_invalid_even_when_another_run_has_statistics
         tools: hard_eng::check::Tools {
             bun: stub.into(),
             store: None,
+            is_turn_end: false,
         },
     })?;
     assert!(!summary.passed, "{summary:?}");

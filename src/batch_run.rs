@@ -393,7 +393,11 @@ impl Checks<'_> {
                 root: PathBuf::new(),
                 base,
                 records: PathBuf::new(),
-                tools: verify::Tools { bun, store: None },
+                tools: verify::Tools {
+                    bun,
+                    store: None,
+                    is_turn_end: false,
+                },
             },
         })
     }
