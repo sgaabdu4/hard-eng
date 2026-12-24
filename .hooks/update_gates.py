@@ -691,7 +691,7 @@ def formatted_changes(
     edited = files.intersection(listing.split("\0"))
     if edited and (dirty := local_state(root, sorted(edited))):
         raise ValueError(
-            f"would overwrite local changes: {', '.join(dirty)}. If a person or an agent made these edits, commit them on a separate branch, then go back with `git switch -`. If nobody made them, a Git hook or a filter of the project makes them in each new checkout: change that hook or filter on the shipping base"
+            f"would overwrite local changes: {', '.join(dirty)}. If a person or an agent made these edits, commit them on a separate branch, then go back with `git checkout -`. If nobody made them, a Git hook or a filter of the project makes them in each new checkout: change that hook or filter on the shipping base"
         )
     output = {name: (tree / name).read_bytes().decode("utf-8") for name in edited}
     if legacy:
