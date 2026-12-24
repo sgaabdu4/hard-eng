@@ -127,6 +127,7 @@ REFUSED = {
     "request picks production": f"${{{{ {PR} && {PICK}",
     "push picks staging": f"${{{{ {PUSH} && 'staging' || 'production' }}}}",
     "upper case request": "${{ github.event_name == 'Pull_Request' && " + PICK,
+    "inside a call": f"${{{{ matrix.go == toJSON({PUSH}) && {PICK}",
     "compared again": f"${{{{ ({PUSH}) == false && {PICK}",
     "negated": f"${{{{ !({PUSH}) && {PICK}",
     "another name": f"${{{{ {PUSH} && 'production' || vars.TARGET }}}}",

@@ -289,7 +289,8 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
     for job_id in deploying:
         job = child(jobs, job_id)
         own = inline(child(job, "if"))
-        picks, skips = chosen(child(job, "environment"), release)
+        environment = child(job, "environment")
+        picks, skips = chosen(environment, release)
         results = [judged(own, release), picks]
         gates = [own]
         needed = listed(child(job, "needs"))
@@ -297,7 +298,13 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
             gates += [inline(child(child(jobs, n), "if")) for n in needed]
             results += [judged(gate, release) for gate in gates[1:]]
         reach = [
-            w for w in reached if w != "a pull request" or not push_only(gates, events)
+            w
+            for w in reached
+            if w != "a pull request"
+            or not all(
+                push_only([*gates, *tests], events)
+                for tests in production_tests(environment)
+            )
         ]
         ways = all_of(results)
         ways = reach if ways is None else within(ways, reach)
@@ -348,11 +355,84 @@ def outside_negations(text: str) -> str:
     return text
 
 
+def written_name(environment: Node | None) -> str:
+    return inline(environment) or inline(child(environment, "name"))
+
+
+def negated(tests: list[str]) -> list[str]:
+    """What all holds when the tests of an arm do not, for one `&&` or one `||` chain; nothing for tests the reader cannot turn around."""
+    if tests[:1] == ["("] and tests[-1:] == [")"]:
+        tests = tests[1:-1]
+    joints = set(tests[1::2])
+    if {"(", ")"}.intersection(tests) or len(joints) > 1:
+        return []
+    turned = [
+        t.replace(" != ", " == ") if " != " in t else t.replace(" == ", " != ")
+        for t in tests[::2]
+    ]
+    return [" || ".join(turned)] if joints == {"&&"} else turned
+
+
+def expression_arms(value: str) -> list[tuple[list[str], str]] | None:
+    """The `||` arms of one whole `${{ … }}`, each as its `==` and `!=` tests and the quoted name it gives; None for any other form."""
+    import re
+
+    text = unquoted(value)
+    if not (text.startswith("${{") and text.endswith("}}")):
+        return None
+    name, quoted = r"[A-Za-z_][\w.-]*", r"'[\w./ -]*'"
+    words = rf"({name})\s*(==|!=)\s*({quoted}|{name})|({quoted})|(&&|\|\||[()])|(\S)"
+    arms: list[list[str]] = [[]]
+    depth = 0
+    for left, op, right, literal, joint, other in re.findall(words, text[3:-2]):
+        call = joint == "(" and arms[-1][-1:] not in ([], ["("], ["&&"], ["||"])
+        if (
+            other
+            or call
+            or any(
+                "event_name" in side.lower() and side != "github.event_name"
+                for side in (left, right)
+                if not side.startswith("'")
+            )
+        ):
+            return None
+        if left == "github.event_name":
+            right = right.lower()
+        depth += {"(": 1, ")": -1}.get(joint, 0)
+        if joint == "||" and depth == 0:
+            arms.append([])
+        else:
+            arms[-1].append(joint or literal or f"{left} {op} {right}")
+    found: list[tuple[list[str], str]] = []
+    for arm in arms:
+        given = arm.pop() if arm and arm[-1].startswith("'") else ""
+        joined = not given or not arm or arm.pop() == "&&"
+        if not joined or not (arm or given) or any(w.startswith("'") for w in arm):
+            return None
+        found.append((arm, given))
+    return found
+
+
+def production_tests(environment: Node | None) -> list[list[str]]:
+    """For each arm of the environment's expression that names production, the tests that all hold when it is picked, in the words `push_only` reads; one arm with no test for a value the reader cannot split."""
+    arms = expression_arms(written_name(environment))
+    if arms is None:
+        return [[]]
+    found: list[list[str]] = []
+    earlier: list[str] = []
+    for tests, given in arms:
+        if production({VALUE: given.strip("'")}):
+            found.append([" ".join(tests), *earlier])
+        if given != "''":
+            earlier += negated(tests)
+    return found
+
+
 def chosen(
     environment: Node | None, release: str
 ) -> tuple[list[str] | None, list[str]]:
     """Where an expression such as `${{ cond && 'production' || 'staging' }}` picks production, and the ways where `${{ cond && 'staging' || 'production' }}` picks the other name; a choice the reader cannot split is a limit it cannot read."""
-    value = inline(environment) or inline(child(environment, "name"))
+    value = written_name(environment)
     if "${{" not in value:
         return None, []
     for quote in "'\"":
