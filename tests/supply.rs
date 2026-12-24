@@ -7,6 +7,7 @@ use hard_eng::record::{Evidence, Outcome};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 use ws::{Repo, git, ready, text};
@@ -362,6 +363,29 @@ fn a_newer_fault_list_starts_the_job_again_and_counts_without_blocking() -> Fine
     has(&newer, true, &["packages: 1 old fault"]);
     assert!(started(&newer, "packages"), "{}", said(&newer));
     assert!(!started(&check(&repo)?, "packages"));
+    Ok(())
+}
+
+/// Each scanner ends only when the other one has started.
+#[test]
+fn the_two_scans_run_side_by_side() -> Fine {
+    let repo = project("supply-together")?;
+    let scanners = scratch("supply-together-scanners")?;
+    let known = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scanners");
+    for (own, other) in [("kingfisher", "osv-scanner"), ("osv-scanner", "kingfisher")] {
+        let script = format!(
+            "#!/bin/sh\ntouch \"$HOME/{own}.on\"\nfor _ in $(seq 100); do\n[ -f \"$HOME/{other}.on\" ] && exec {}/{own} \"$@\"\nsleep 0.1\ndone\nexit 9\n",
+            hard_eng::git::path_text(&known)?
+        );
+        fs::write(scanners.join(own), script)?;
+        fs::set_permissions(scanners.join(own), fs::Permissions::from_mode(0o755))?;
+    }
+    symlink(known.join("bun"), scanners.join("bun"))?;
+    lock(&repo, &[("left-pad", "1.3.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    let folder = hard_eng::git::path_text(&scanners)?;
+    let env = [("HARD_ENG_TEST_SCANNERS", folder), ("HOME", folder)];
+    has(&repo.run_with_env("check", &env)?, true, &[]);
     Ok(())
 }
 

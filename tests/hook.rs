@@ -1,3 +1,4 @@
+mod faults;
 mod scratch;
 mod support;
 mod ws;
@@ -1244,6 +1245,47 @@ fn a_failure_with_settings_that_no_key_covers_is_not_stored() -> Tested {
     );
     fs::remove_dir(&results)?;
     assert!(!results.exists(), "{:?}", ws::single_entry(&results)?);
+    Ok(())
+}
+
+/// A newer list only counts old faults, so it can wait for the next check.
+#[test]
+fn a_newer_fault_list_starts_no_scan_at_a_turn_end() -> Tested {
+    let repo = workspace("hook-newer-list")?;
+    let entry = "    \"lodash\": [\"lodash@4.17.20\", \"\", {}, \"sha512-lodash\"],\n";
+    repo.edit("bun.lock", |text| {
+        text.replacen(
+            "  \"packages\": {\n",
+            &format!("  \"packages\": {{\n{entry}"),
+            1,
+        )
+    })?;
+    git(&repo.root, &["commit", "-qam", "packages"])?;
+    name_the_base(&repo.root)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    repo.append(LIST, "\nexport const fine = 1;\n")?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    let ran = || -> Result<Vec<String>, Box<dyn Error>> {
+        let records = ws::single_entry(&repo.xdg.join("hard-eng/records"))?.ok_or("no records")?;
+        let names = fs::read_dir(records)?.map(|file| Ok(file?.file_name().into_string()));
+        names
+            .map(|name: std::io::Result<_>| name?.map_err(|_| "a name".into()))
+            .collect()
+    };
+    session.told()?;
+    let jobs = ran()?;
+    assert!(jobs.contains(&"secrets.json".to_owned()), "{jobs:?}");
+    assert!(!jobs.contains(&"packages.json".to_owned()), "{jobs:?}");
+
+    repo.edit("bun.lock", |text| {
+        text.replacen("\"sha512-lodash\"", "\"sha512-other\"", 1)
+    })?;
+    let _ = session.turn_end()?;
+    let said = session.turn_end()?.to_string();
+    assert!(
+        said.contains("packages"),
+        "a changed lock is judged: {said}"
+    );
     Ok(())
 }
 
