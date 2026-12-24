@@ -24,6 +24,21 @@ const NOT_READ: [(&str, &[&str]); 6] = [
 ];
 const NOT_READ_WHY: &str = "the project names no screen folders";
 
+/// Rules whose findings on real code were mostly wrong in one language. The engine still reads them.
+const OFF: [(&str, &str, &str); 2] = [
+    (
+        "hot-path-sequential-awaits",
+        "dart",
+        "most findings on real code were waits in an order that the code needs",
+    ),
+    (
+        "ui-loading-states",
+        "json",
+        "a text in a translation file does not tell how the screen shows it",
+    ),
+];
+const REGEX: &str = "hot-path-regex-in-function";
+
 const GENERATED: &str = "not judged, written by a tool";
 const OVERGROWN: &str = "not judged, larger or deeper than the YAML grammar can read";
 const FAILED: &str = "not judged, the engine gave an error";
@@ -135,6 +150,18 @@ fn outgrows(path: &str, text: &str) -> bool {
         }
     }
     false
+}
+
+/// Bun makes a regular expression literal once for each function, so only a constructor costs time on each call.
+fn is_wrong(place: &Location, line: &str) -> bool {
+    let rule = place.rule.as_deref().unwrap_or_default();
+    let end = match ending(&place.file) {
+        "arb" => "json",
+        other => other,
+    };
+    OFF.iter()
+        .any(|(off, language, _)| *off == rule && *language == end)
+        || rule == REGEX && crate::tsc::is_source(&place.file) && !line.contains("RegExp")
 }
 
 type Sources = BTreeMap<String, String>;
@@ -257,6 +284,9 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
             .get(place.file.as_str())
             .and_then(|lines| lines.get(usize::try_from(line).ok()?.checked_sub(1)?))
             .map_or("", |text| text.trim());
+        if is_wrong(&place, text) {
+            continue;
+        }
         let group = (place.file, place.rule.unwrap_or_default(), text.to_owned());
         groups.entry(group).or_default().insert(line);
     }
@@ -426,15 +456,20 @@ impl Judged {
                 files.iter().map(place)
             })
             .collect();
+        let screens = NOT_READ.map(|(rule, languages)| {
+            json!({ "rule": rule, "languages": languages, "why": NOT_READ_WHY })
+        });
+        let off = OFF.map(
+            |(rule, language, why)| json!({ "rule": rule, "languages": [language], "why": why }),
+        );
+        let not_read = [&screens[..], &off[..]].concat();
         json!({
             "scanned": scanned,
             "old": self.old,
             "findings": findings,
             "unread": self.unread,
             "not_judged": not_judged,
-            "rules_not_read": NOT_READ.map(|(rule, languages)| {
-                json!({ "rule": rule, "languages": languages, "why": NOT_READ_WHY })
-            }),
+            "rules_not_read": not_read,
             "notes": self.notes(),
         })
     }

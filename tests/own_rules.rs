@@ -168,6 +168,35 @@ fn the_evidence_is_read_back_and_the_owner_of_keys_gives_the_key_of_the_record()
     Ok(())
 }
 
+#[test]
+fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_stay() -> Fine {
+    let repo = ready("own-off")?;
+    put(
+        &repo,
+        "packages/shared/src/match.ts",
+        "export const digits = (text: string) => /[0-9]/.test(text);\nexport const word = (text: string) => new RegExp(\"a+\").test(text);\nexport const both = async (one: () => Promise<number>, two: () => Promise<number>) => {\n  const a = await one();\n  const b = await two();\n  return a + b;\n};\n",
+    )?;
+    put(
+        &repo,
+        "app/lib/wait.dart",
+        "Future<void> f() async {\n  final a = await g();\n  final b = await h();\n}\n",
+    )?;
+    put(
+        &repo,
+        "app/lib/l10n/app_en.arb",
+        "{\"wait\":\"Loading...\"}\n",
+    )?;
+    let wanted = [
+        regex_at("packages/shared/src/match.ts", 2),
+        at(
+            "packages/shared/src/match.ts",
+            4,
+            "hot-path-sequential-awaits",
+        ),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
 const VALID: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
 
 fn at(path: &str, line: usize, rule: &str) -> String {
@@ -1261,7 +1290,20 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
                 (Some(_), Some(path)) => format!("each/{}-{number}/{path}", rule.name),
                 _ => place(&engine, rule, bad, number)?,
             };
-            let lines = bad.lines.iter().copied().collect();
+            let is_literal = |line: &u32| {
+                let text = bad.source.lines().nth((*line as usize).saturating_sub(1));
+                text.is_some_and(|text| !text.contains("RegExp"))
+            };
+            let is_free = rule.head.id == "hot-path-regex-in-function"
+                && [".js", ".ts"].iter().any(|end| path.ends_with(end));
+            let lines: BTreeSet<u32> = bad.lines.iter().copied().collect();
+            let lines: BTreeSet<u32> = lines
+                .into_iter()
+                .filter(|line| !(is_free && is_literal(line)))
+                .collect();
+            if lines.is_empty() {
+                continue;
+            }
             places.insert((path, rule.head.id.clone()), lines);
         }
         assert!(!places.is_empty(), "{} has no bad example", rule.name);
