@@ -356,12 +356,12 @@ fn start(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let refuse = |why: String| Err(CheckError(format!("no first count is written, {why}")));
     if is_there(root) {
         return refuse(format!(
-            "because {FILE} is there already, and no command raises a first count"
+            "because {FILE} is there already, and old start raises no first count"
         ));
     }
     if git::file_at(root, "HEAD", FILE)?.is_some() {
         return refuse(format!(
-            "because the last commit holds {FILE}, and no command raises a first count. Next step: git checkout HEAD -- {FILE}"
+            "because the last commit holds {FILE}, and old start raises no first count. Next step: git checkout HEAD -- {FILE}"
         ));
     }
     if git::is_ignored(root, Path::new(FILE))? {
