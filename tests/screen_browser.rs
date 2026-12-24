@@ -1198,6 +1198,12 @@ fn a_view_without_its_data_is_judged_like_the_full_page() -> Fine {
 #[test]
 fn the_error_view_is_judged_after_the_last_try_and_a_missing_one_is_told() -> Fine {
     let again = "let left=2;const ask=()=>fetch('/a.txt').then(()=>{d.textContent='full'}).catch(()=>{if(left-->0)setTimeout(ask,1000);else fail()});ask()";
+    let trying = again
+        .replace(
+            "setTimeout(ask",
+            "{d.textContent='trying again';setTimeout(ask",
+        )
+        .replace(";else", "}else");
     let state = "const r=new XMLHttpRequest();r.open('GET','/a.txt');r.onreadystatechange=()=>{if(r.readyState===4)r.status===0?fail():d.textContent='full'};r.send()";
     let never = "fetch('/a.txt').then(()=>{d.textContent='full'},()=>{})";
     let app = |wide: &str| {
@@ -1206,23 +1212,33 @@ fn the_error_view_is_judged_after_the_last_try_and_a_missing_one_is_told() -> Fi
                 "<div id=d>wait</div><script>const fail=()=>{{d.innerHTML=`<b {wide}>failed</b>`}};{script}</script>"
             ))
         };
-        let pages = [("/again", again), ("/state", state), ("/never", never)];
+        let pages = [
+            ("/again", again),
+            ("/trying", &trying),
+            ("/state", state),
+            ("/never", never),
+        ];
         let pages = pages.map(|(path, script)| (path, page(script)));
         let data = ("/a.txt", Page::Shown("full".into()));
         serve(pages.into_iter().chain([data]).collect())
     };
     let words = [
-        "--route", "/again", "--route", "/state", "--route", "/never", "--views",
+        "--route", "/again", "--route", "/trying", "--route", "/state", "--route", "/never",
+        "--views",
     ];
     let plan = plan(&app("")?, &app("class=wide style='display:block'")?, &words)?;
     let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
     let lines = told.new_lines();
-    for path in ["/again", "/state"] {
-        let start = format!("{path} in state data-fails at 390 px");
+    for (path, view) in [
+        ("/again", "data-fails"),
+        ("/trying", "data-fails-late"),
+        ("/state", "data-fails"),
+    ] {
+        let start = format!("{path} in state {view} at 390 px");
         let own = lines.iter().filter(|line| line.starts_with(&start));
         assert_eq!(own.count(), 1, "{lines:?}");
     }
-    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines.len(), 3, "{lines:?}");
     let never = ("/never".to_owned(), Some("data-fails".to_owned()), 390);
     assert_eq!(told.no_error_view, [never]);
     Ok(())

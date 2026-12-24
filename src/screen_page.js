@@ -248,6 +248,7 @@
     overflow,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
+    mayAskAgain: window[Symbol.for("hard-eng")]?.mayAskAgain ?? false,
     elements: isListed ? (await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf))).filter(([way]) => way.length <= LONGEST) : [],
   });
 })(TARGETS)

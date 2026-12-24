@@ -19,7 +19,7 @@ pub(crate) const START_SCRIPT: &str = include_str!("screen_start.js");
 /// The views that `--views` adds to each route.
 pub(crate) const VIEWS: [&str; 2] = ["data-waits", "data-fails"];
 
-/// `data-fails` once more, with time for each further try of the page. It is told as `data-fails`.
+/// `data-fails` once more, with time for each further try of the page.
 pub(crate) const LATE_VIEW: &str = "data-fails-late";
 /// Ends when the page has made its last try to get its data.
 pub(crate) const LAST_TRY_SCRIPT: &str = "window[Symbol.for('hard-eng')].quiet()";
@@ -493,6 +493,9 @@ struct PageData {
     objects: Vec<String>,
     /// Each script, style and image that the page did not use, although it got it.
     refused: Vec<RefusedData>,
+    /// In the view of failed data, the page has set a timer after the failure.
+    #[serde(default)]
+    may_ask_again: bool,
     #[serde(default, deserialize_with = "by_way")]
     elements: BTreeMap<String, String>,
 }
@@ -623,6 +626,7 @@ pub struct Capture {
     pub ways: BTreeMap<String, String>,
     /// The box and the look of each element, by its way.
     pub shapes: Shapes,
+    pub may_ask_again: bool,
 }
 
 pub(crate) fn place_key(part: &str, element: &str) -> String {
@@ -740,6 +744,7 @@ pub fn capture(
         dead_look: None,
         ways,
         shapes: page.elements,
+        may_ask_again: page.may_ask_again,
     })
 }
 
