@@ -15,8 +15,8 @@ from test_turn_text import claude_log, said
 ROW = "- Header font: Proposal — use one font for the header; yes — "
 ASKED = "Use one font for the header?"
 OTHER = "11111111-1111-4111-8111-111111111111"
-UNQUOTED = "quotes none of the person's words"
-MADE_UP = "quotes words that the person did not give"
+UNQUOTED = "holds no words in double quotes on this line"
+MADE_UP = "does not stand, word for word,"
 
 
 def stop_reason(
@@ -57,7 +57,11 @@ def stop_reason(
         ([], "user, chat of 4 March (docs/adr/0003-fonts.md)", UNQUOTED),
         ([], "user, my AGENTS.md", UNQUOTED),
         ([], "user, chat of 4 March, 'yes, one font'", UNQUOTED),
+        ([], "user, chat of 4 March, „yes, one font“", UNQUOTED),
+        ([], 'user, chat of 4 March,\n  "yes, one font"', UNQUOTED),
         ([said("Yes.")], 'user, chat, "yes" and "one font"', MADE_UP),
+        ([said("Yes, use one font.")], 'user, chat, "yes ... one font"', MADE_UP),
+        ([asked(ASKED), answered((ASKED, "Yes"))], 'user, card, "Yes"', MADE_UP),
         ([said("Yes, one font.")], 'user, chat of 4 March, "yes, one font"', ""),
         ([said("Yes, one font.")], "user, chat of 4 March, “yes, one font”", ""),
         ([said("ok")], 'user, chat of 4 March, "ok"', ""),
@@ -108,11 +112,41 @@ def test_a_row_from_before_the_session_is_not_judged(repository: Path) -> None:
     assert UNQUOTED not in reason
 
 
+def test_the_refusal_of_other_words_is_true_for_each_case(repository: Path) -> None:
+    reason = stop_reason(repository, [said("Yes, one font.")], ROW + 'user, chat, "ye"')
+    assert (
+        "but a text that it holds in double quotes does not stand, word for word, in "
+        "a message that the person typed in this session or in a session that the row "
+        "cites, or is not the whole answer to the question that the row quotes after "
+        "`asked`. A shortened quote does not match.\n"
+    ) in reason
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_row_that_only_moves_is_not_judged(repository: Path, edited: bool) -> None:
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    old = repository / "features/demo/PLAN.md"
+    old.parent.mkdir(parents=True)
+    text = f"# Demo\n\n## Sources + coverage\n\n{ROW}user, chat of 4 March\n"
+    old.write_text(text)
+    commit(repository, "plan")
+    log = claude_log(repository.parent / "session.jsonl", said("Go on."))
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    assert agent_hooks.record_session(repository, payload)
+    new = repository / "features/other/PLAN.md"
+    new.parent.mkdir(parents=True)
+    old.rename(new)
+    new.write_text(text.replace("4 March", "5 March") if edited else text)
+    reason = str(agent_hooks.completion(repository, payload).get("reason", ""))
+    assert ("holds a yes of the user" in reason) is edited
+
+
 def test_the_refusal_gives_one_step_for_each_case(repository: Path) -> None:
     row = ROW + "user, chat of 4 March"
     assert (
         f"- features/demo/PLAN.md: the row `{row[:80]}` holds a yes of the user, but "
-        "it quotes none of the person's words, so the yes cannot be compared.\n"
+        "it holds no words in double quotes on this line, so the yes cannot be "
+        "compared.\n"
         "  - The person typed the yes in this session: end the row with `; yes — "
         'user, <place>, "<the person\'s words>"`. For a short answer, or an answer '
         'in a question dialog, write `; yes — user, <place>, asked "<your whole '
