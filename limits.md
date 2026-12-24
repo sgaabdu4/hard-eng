@@ -556,14 +556,16 @@ The others have limits:
 
 ## Limits of the build and fetch step
 
-- The lock file proves that the bytes are the ones it names. It does not prove who built them: there is no signature.
+- The lock file proves that the bytes are the ones it names. It does not prove who built them. The archives of a tag carry an attestation of GitHub for that, and `fetch.sh` does not read it.
+- The tag path, with the draft and the attestation, never ran on GitHub: it needs a tag. Whoever may push a tag can start it, and the attestation is a public record from that moment, before the draft is published.
+- `try.sh` walks `install`, `check` and `verify` only. The hooks inside an agent program, the review and the merge are not part of it.
 - The Linux build needs glibc 2.35 or newer. Alpine and other systems with musl cannot start it.
 - There is no build for Linux on ARM, for a Mac with an Intel processor and for Windows.
-- The code compiles for macOS, but no build was linked or started on a Mac yet, and the `build` workflow never ran on GitHub. The memory booking and the process reader are not written for macOS.
+- The memory booking and the process reader are not written for macOS.
 - A fetch that is killed can leave a folder `.hard-eng-fetch.*` beside the program. A stop signal is answered when the running download ends.
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two builds of one commit were not compared byte for byte.
-- The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
+- The version is `0.0.0` in each build that is no release, so only the SHA-256 tells two such builds apart.
 
 ## Limits of what a killed run leaves behind
 
