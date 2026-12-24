@@ -119,6 +119,14 @@ pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
     tools::binary_path(&lock, name, platform, &data).map_err(failed)
 }
 
+/// Work that an installed tool needs one time on a machine.
+pub(crate) fn prepare(name: &str, program: &Path) -> Result<(), String> {
+    if name == SECRETS_TOOL {
+        return secrets::compile_rules(program);
+    }
+    Ok(())
+}
+
 fn scanner(name: &str) -> Result<PathBuf, Owed> {
     program(name).map_err(|said| Owed {
         why: Why::NoTool,
@@ -190,11 +198,20 @@ fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         Ok(program) => program,
         Err(owed) => return Ok(Err(owed)),
     };
+    let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
+    let rules = secrets::rules_folder(&data, &program);
+    if run.options.tools.is_turn_end && !secrets::has_rules(&rules) {
+        return Ok(Err(Owed {
+            why: Why::NoRules,
+            said: "the secret scanner has no compiled rules on this machine, and they take about a minute".into(),
+            command: format!("hard-eng tools install {SECRETS_TOOL}"),
+        }));
+    }
     let stopped = RefCell::new(None);
     let (outcome, files) = booking::run(run.root, name, BTreeSet::<&str>::new(), |lease| {
         Ok(secrets::scan_by(run.root, run.added, |folder, args| {
             let mut command = work::tool_command(&program, folder);
-            command.args(args);
+            command.args(args).arg(secrets::rules_flag(&rules));
             let done = lease
                 .output(command)
                 .map_err(|error| not_run(&stopped, SECRETS_TOOL, error))?;

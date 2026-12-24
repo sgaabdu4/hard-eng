@@ -24,6 +24,7 @@ pub enum Why {
     NoList,
     OldList,
     NoReleaseTime,
+    NoRules,
     NeedsJob(String),
     Unreadable(String),
 }
@@ -41,6 +42,7 @@ impl Why {
             Self::NotRun => "not-run",
             Self::NoTool => "no-tool",
             Self::NoList => "no-list",
+            Self::NoRules => "no-rules",
             Self::OldList => "old-list",
             Self::NoReleaseTime => "no-release-time",
             Self::NeedsJob(_) => "needs-job",

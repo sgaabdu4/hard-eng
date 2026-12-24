@@ -74,7 +74,10 @@ pub fn run(args: &[String]) -> ExitCode {
                 base,
                 records: None,
             };
-            let options = prepare_job(args, bun_tools)?;
+            let options = prepare_job(args, |installed| verify::Tools {
+                is_turn_end: true,
+                ..bun_tools(installed)
+            })?;
             check::run(&options).map_err(|error| error.to_string())
         }),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
@@ -138,16 +141,24 @@ fn tools_install(only: Option<&str>) -> ExitCode {
     let mut code = ExitCode::SUCCESS;
     for (name, done) in done {
         match done {
-            Ok(done) => println!(
-                "{name} {} {}: {}",
-                done.version,
-                if done.fresh {
-                    "installed"
-                } else {
-                    "already installed"
-                },
-                crate::git::shown(&done.path)
-            ),
+            Ok(done) => {
+                println!(
+                    "{name} {} {}: {}",
+                    done.version,
+                    if done.fresh {
+                        "installed"
+                    } else {
+                        "already installed"
+                    },
+                    crate::git::shown(&done.path)
+                );
+                if only.is_some()
+                    && let Err(why) = crate::supply::prepare(&name, &done.path)
+                {
+                    eprintln!("hard-eng: {name}: {why}");
+                    code = ExitCode::FAILURE;
+                }
+            }
             Err(error) => {
                 eprintln!("hard-eng: {name}: {error}");
                 code = ExitCode::FAILURE;
@@ -311,6 +322,7 @@ fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
     verify::Tools {
         bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
         store: Some(crate::store::results(&installed.data)),
+        is_turn_end: false,
     }
 }
 

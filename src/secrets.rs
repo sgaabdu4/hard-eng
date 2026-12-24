@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 use zip::ZipArchive;
@@ -436,6 +436,53 @@ pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outc
         within(command.args(args), limit).map(|status| status.code())
     })
     .0
+}
+
+/// The folder of the compiled rules. They belong to one set of rules and one scanner program.
+pub fn rules_folder(data: &Path, scanner: &Path) -> PathBuf {
+    let key = sha256_hex(format!("{}\n{RULES}", git::shown(scanner)).as_bytes());
+    data.join("secret-rules").join(key)
+}
+
+/// The scanner compiles its rules at its first start, for about a minute.
+pub(crate) fn has_rules(folder: &Path) -> bool {
+    fs::read_dir(folder).is_ok_and(|entries| {
+        let mut names = entries.flatten().map(|entry| entry.file_name());
+        names.any(|name| {
+            Path::new(&name)
+                .extension()
+                .is_some_and(|end| end == "vscdb")
+        })
+    })
+}
+
+pub(crate) fn rules_flag(folder: &Path) -> OsString {
+    let mut flag = OsString::from("--rule-cache-dir=");
+    flag.push(folder);
+    flag
+}
+
+/// Lets the scanner compile its rules, with one small file to read.
+pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
+    let data = crate::tools::data_dir_from_env().map_err(|error| error.to_string())?;
+    let folder = rules_folder(&data, scanner);
+    if has_rules(&folder) {
+        return Ok(());
+    }
+    let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-rules")
+        .map_err(|error| format!("there is no folder for the rules: {error}"))?;
+    write(temp.path(), RULES_FILE, RULES.as_bytes())?;
+    write(temp.path(), "n/0", b"a\n")?;
+    let mut command = work::tool_command(scanner, temp.path());
+    command.args(FLAGS).arg("./n").arg(rules_flag(&folder));
+    within(&mut command, TIME_LIMIT)?;
+    if has_rules(&folder) {
+        return Ok(());
+    }
+    Err(format!(
+        "the scanner left no compiled rules in {}",
+        git::shown(&folder)
+    ))
 }
 
 /// `start` starts the scanner in the folder with the arguments and gives its exit code. The second
