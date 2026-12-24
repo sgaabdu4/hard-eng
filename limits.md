@@ -386,6 +386,11 @@ The others have limits:
 - `hard-eng review` takes no brief and no reply in a clone that lacks objects of the diff, such as a partial clone; the refusal names the `git diff` that gets them. When only an older read head lacks objects, its rounds do not count, and the brief says that Git cannot compare them.
 - The review brief shows no content of a binary file, and Git takes a file as binary when it has a NUL byte near its start. For a submodule it shows only the two commit ids.
 - An escape in the review brief, such as `\u{1b}`, looks the same as a file that holds these characters as text.
+- The question about hidden errors comes from the form of the code. On 180 places that one reader had judged, it came for 23 of 26 real faults, 34 of 39 doubtful places and 33 of 115 harmless ones. The reviewer decides which is which.
+- The question does not come for a handler with more than one step, such as a log line and then `return null`, for a handler that is a named function (`.catch(ignore)`), for `.then(ok, failed)` or `.onError`, or for an error that is hidden in another way than `catch`, `except` or `.catch`. It also does not come when the awaited value is a plain name (`await started`), or for a Python call with no `await` other than the reads, web clients and `subprocess` that README.md names.
+- The question looks at the lines of the handler. A new outside call in an old `try` with an unchanged handler gives none, and a handler with only a new indent gives one. A file that moved with no change gives none; in a file that moved and also changed, each handler counts as added.
+- A cleanup, a body read and a web client are known by their names, so `deleteAccount` counts as cleanup, and an own function with the name `parse` counts as a parse.
+- A handler in a part of a file that the grammar cannot read gives no question. Neither does a file that is not UTF-8 or that has a NUL byte. The brief does not say so.
 - `hard-eng review` takes the answer of `git status` with the settings of the repository, the person and the machine. A new file that an ignore file or `status.showUntrackedFiles` hides there, and a submodule change that an `ignore` setting hides there, does not stop the brief, and the reviewer does not see it.
 
 ## Agent hooks
