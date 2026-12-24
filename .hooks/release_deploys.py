@@ -35,6 +35,15 @@ RELEASE_SIDES = {"github.event.repository.default_branch", "$CI_DEFAULT_BRANCH"}
 NARROWING = ("ref", "needs.", "inputs.", "vars.", "env.", "steps.", "$CI_", "$")
 STATUS_CALLS = ("always()", "cancelled()", "failure()", "!success()")
 UNREADABLE = ["a limit the reader cannot follow"]
+NOT_BY_REQUEST = {
+    "push",
+    "workflow_dispatch",
+    "schedule",
+    "release",
+    "repository_dispatch",
+}
+CALLER = "*"
+PRODUCTION_NAMES = {"production", "prod", "prd", "live"}
 ANY = "a push to any branch"
 ITEMS = "-"
 NODES = "-:"
@@ -264,6 +273,12 @@ def pushed_branches(triggers: Node | None, release: str) -> tuple[list[str], set
     return found, pr_events
 
 
+def request_starts(triggers: Node | None) -> set[str]:
+    """Each event of the workflow that a pull request can start, such as a review or a merge queue; a called workflow has the event name of its caller, which no test here can name."""
+    events = set(listed(triggers) or keys(triggers)) - NOT_BY_REQUEST
+    return {CALLER if e == "workflow_call" else e for e in events}
+
+
 def findings(name: str, job_id: str, ways: list[str], release: str) -> list[str]:
     return [
         f"{name}: job `{job_id}` deploys to production on {way}; only a push to `{release}` may start it"
@@ -280,7 +295,9 @@ def within(ways: list[str], reach: list[str]) -> list[str]:
 
 def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
     """The findings, and the first production job, of one workflow."""
-    reached, events = pushed_branches(child(doc, "on"), release)
+    triggers = child(doc, "on")
+    reached, events = pushed_branches(triggers, release)
+    started = request_starts(triggers)
     hits: list[str] = []
     jobs = child(doc, "jobs")
     deploying = [
@@ -301,8 +318,9 @@ def github_hits(name: str, doc: Node, release: str) -> tuple[list[str], str]:
             w
             for w in reached
             if w != "a pull request"
-            or not all(
-                push_only([*gates, *tests], events)
+            or not push_only(gates, events)
+            and not all(
+                push_only([*gates, *tests], started)
                 for tests in production_tests(environment)
             )
         ]
@@ -415,13 +433,16 @@ def expression_arms(value: str) -> list[tuple[list[str], str]] | None:
 
 def production_tests(environment: Node | None) -> list[list[str]]:
     """For each arm of the environment's expression that names production, the tests that all hold when it is picked, in the words `push_only` reads; one arm with no test for a value the reader cannot split."""
-    arms = expression_arms(written_name(environment))
+    named = environment if inline(environment) else child(environment, "name")
+    goes_on = len(named or {}) > 1
+    arms = None if goes_on else expression_arms(written_name(environment))
     if arms is None:
         return [[]]
     found: list[list[str]] = []
     earlier: list[str] = []
     for tests, given in arms:
-        if production({VALUE: given.strip("'")}):
+        words = environment_words({VALUE: given.strip("'")})
+        if not PRODUCTION_NAMES.isdisjoint(words):
             found.append([" ".join(tests), *earlier])
         if given != "''":
             earlier += negated(tests)
