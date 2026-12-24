@@ -486,7 +486,7 @@ The token in `GITHUB_TOKEN` needs the rights `pull-requests: read` and `actions:
 
 ## Finished worktrees
 
-`hard-eng tidy [--root <dir>] [--dry-run]` removes each linked worktree of the repository whose work is done. It prints one line for each: `removed`, or `kept` with the reason and the next step. It never touches the main checkout and never deletes a branch on a remote. `--dry-run` prints the same lines and changes nothing.
+`hard-eng tidy [--root <dir>] [--dry-run]` removes each linked worktree of the repository whose work is done. A bare repository is refused. It prints one line for each: `removed`, or `kept` with the reason and the next step. It never touches the main checkout and never deletes a branch on a remote. `--dry-run` prints the same lines and changes nothing.
 
 A worktree goes only when all of these hold:
 
