@@ -2033,6 +2033,21 @@ fn owner_rows(repo: &Repo, job: &str, class: Class) -> Result<Vec<String>, Box<d
             "key equal: no, other base",
         ),
         (
+            "the record names another tree and the owner key",
+            moved(Some(&"c".repeat(40)), None),
+            Ok(keys_of(&tree, &[(job, Ok(&key))], None)),
+            "key equal: no, other tree",
+        ),
+        (
+            "the record names another base and the owner key",
+            moved(None, Some(A40)),
+            Ok(keys_of(&tree, &[(job, Ok(&key))], None)),
+            match class {
+                Class::Diff => "key equal: no, other base",
+                _ => "key equal: yes",
+            },
+        ),
+        (
             "the record names the same tree and base and another key",
             record.clone(),
             Ok(keys_of(&tree, &[(job, Ok(&other))], None)),
