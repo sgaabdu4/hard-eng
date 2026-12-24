@@ -36,20 +36,20 @@ TESTS_LINE = (
     "hard-eng.debt.json cannot record; fix it on this branch"
 )
 ONLY_FREE = (
-    "web/fallow was blocked because web/tests failed: only its findings that need no "
-    "coverage count; its new complexity findings are missing from hard-eng.debt.json."
+    "web/fallow was blocked because web/tests failed. Only its findings that need no "
+    "coverage count. Its new complexity findings are missing from hard-eng.debt.json."
 )
 KEPT_LINES = (
-    "web/fallow was blocked because web/tests failed: its new findings are missing "
-    "from hard-eng.debt.json; its recorded lines stay."
+    "web/fallow was blocked because web/tests failed. Its new findings are missing "
+    "from hard-eng.debt.json. Its recorded lines stay."
 )
 MISSING = (
-    "web/fallow was blocked because web/tests failed: its findings are missing from "
+    "web/fallow was blocked because web/tests failed. Its findings are missing from "
     "hard-eng.debt.json."
 )
 NAMED_CAUSE = (
     "HE-DEBT-SHRINK-ONLY: the update's hard-eng.debt.json differs from this scan only "
-    "in web/fallow, blocked because web/tests failed; fix web/tests first"
+    "in web/fallow, because web/tests failed. Fix web/tests first"
 )
 
 
@@ -235,6 +235,19 @@ def test_a_record_that_lacks_the_preview_lines_gets_them_from_the_printed_comman
     assert project.adopt() == DEAD
     project.amend()
     assert project.refusal(base) == TESTS_LINE
+
+
+def test_a_check_that_the_release_already_proved_derives_the_same_lines(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project(runner, tmp_path, monkeypatch)
+    base = project.update("b")
+    assert project.adopt() == DEAD
+    project.amend()
+    debt.OUTPUTS.clear()
+    with pytest.raises(Failures) as refused:
+        runner.adopt(judged=base)
+    assert str(refused.value) == TESTS_LINE
 
 
 def test_a_later_update_with_passing_tests_records_the_full_gate(
