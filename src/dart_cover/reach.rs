@@ -1,3 +1,4 @@
+use super::arms::{arm_row, counts_default, element_row, is_null_aware};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Tree, TreeCursor};
 
@@ -7,7 +8,7 @@ pub const UNLISTED: &str =
 pub const CROWDED: &str = "a test reaches only some of the callbacks and branches that start on one line with this one, and the coverage report does not say which";
 pub const NO_MAKER: &str = "coverage never lists this initializer: give the class a constructor or a method that a test runs";
 
-const SKIPPED: [&str; 3] = ["annotation", "comment", "documentation_comment"];
+pub const SKIPPED: [&str; 3] = ["annotation", "comment", "documentation_comment"];
 const FUNCTIONS: [&str; 7] = [
     "function_declaration",
     "getter_declaration",
@@ -82,6 +83,7 @@ struct Region {
     row: u32,
     kind: Kind,
     outer: Owner,
+    choice: Option<usize>,
 }
 
 #[derive(Default)]
@@ -104,20 +106,20 @@ pub struct Reach {
     pub always_listed: bool,
 }
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
+pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
     node.children(&mut cursor).collect()
 }
 
-fn holds(node: Node<'_>, kind: &str) -> bool {
+pub fn holds(node: Node<'_>, kind: &str) -> bool {
     children(node).iter().any(|child| child.kind() == kind)
 }
 
-fn line_of(row: usize) -> u32 {
+pub fn line_of(row: usize) -> u32 {
     u32::try_from(row).map_or(u32::MAX, |row| row.saturating_add(1))
 }
 
-fn start(node: Node<'_>) -> u32 {
+pub fn start(node: Node<'_>) -> u32 {
     line_of(node.start_position().row)
 }
 
@@ -190,11 +192,27 @@ impl<'t> Walk<'t> {
 
     fn region(&mut self, row: u32, kind: Kind, outer: Owner) -> Owner {
         let index = self.reach.regions.len();
-        self.reach.regions.push(Region { row, kind, outer });
-        if matches!(kind, Kind::Function | Kind::Block | Kind::Chained) {
+        self.reach.regions.push(Region {
+            row,
+            kind,
+            outer,
+            choice: None,
+        });
+        if !matches!(
+            kind,
+            Kind::Step { .. } | Kind::Lazy | Kind::Label | Kind::Late
+        ) {
             self.reach.crowd.entry(row).or_default().push(index);
         }
         Owner::Region(index)
+    }
+
+    fn arm(&mut self, row: u32, kind: Kind, outer: Owner, choice: Option<Node<'t>>) -> Owner {
+        let own = self.region(row, kind, outer);
+        if let Some(region) = self.reach.regions.last_mut() {
+            region.choice = choice.map(|node| node.id());
+        }
+        own
     }
 
     fn is_label(&self, owner: Owner) -> bool {
@@ -259,17 +277,23 @@ impl<'t> Walk<'t> {
                 for part in children(node) {
                     self.pending.push((part, own, class));
                     if part.kind() == "=>" {
-                        own = self.region(start(part), Kind::Arm, owner);
+                        own = self.arm(start(part), Kind::Arm, owner, node.parent());
                     }
                 }
             }
             "if_statement" | "if_element" | "for_statement" | "while_statement"
-            | "do_statement" | "try_statement" | "finally_clause" => {
+            | "do_statement" | "try_statement" | "finally_clause" | "for_element" => {
                 self.branches(node, owner, class);
             }
             "catch_clause" => {
                 let own = self.region(start(node), Kind::Label, owner);
                 self.all(children(node), own, class);
+            }
+            _ if is_null_aware(node) => {
+                if let Some(row) = element_row(node) {
+                    self.region(row, Kind::Arm, owner);
+                }
+                self.all(children(node), owner, class);
             }
             _ if node.child_count() > 0 => self.all(children(node), owner, class),
             _ => {
@@ -416,6 +440,7 @@ impl<'t> Walk<'t> {
 
     fn branches(&mut self, node: Node<'t>, owner: Owner, class: Option<usize>) {
         let mut cursor: TreeCursor<'t> = node.walk();
+        let choice = node.kind().starts_with("if_").then_some(node);
         let mut more = cursor.goto_first_child();
         while more {
             let part = cursor.node();
@@ -423,13 +448,14 @@ impl<'t> Walk<'t> {
                 Some("consequence" | "alternative" | "body") => true,
                 _ => part.kind() == "block",
             };
-            let own = if taken {
+            let row = taken.then(|| arm_row(node, part)).flatten();
+            let own = if let Some(row) = row {
                 let kind = match (part.kind(), cursor.field_name()) {
                     ("block", _) => Kind::Block,
                     ("if_statement", Some("alternative")) => Kind::Chained,
                     _ => Kind::Arm,
                 };
-                self.region(start(part), kind, owner)
+                self.arm(row, kind, owner, choice)
             } else {
                 owner
             };
@@ -440,7 +466,9 @@ impl<'t> Walk<'t> {
 
     fn cases(&mut self, node: Node<'t>, owner: Owner, class: Option<usize>, text: &str) {
         let mut group = None;
-        for case in children(node) {
+        let cases = children(node);
+        let default_counts = counts_default(&cases);
+        for case in cases {
             if !matches!(
                 case.kind(),
                 "switch_statement_case" | "switch_statement_default"
@@ -448,7 +476,9 @@ impl<'t> Walk<'t> {
                 self.pending.push((case, owner, class));
                 continue;
             }
-            let row = *group.get_or_insert(start(case));
+            let is_default = case.kind() == "switch_statement_default";
+            let (row, is_counted) =
+                *group.get_or_insert((start(case), !is_default || default_counts));
             let label = self.region(row, Kind::Label, owner);
             let mut parts = children(case).into_iter();
             for part in parts.by_ref() {
@@ -459,7 +489,11 @@ impl<'t> Walk<'t> {
             }
             let body: Vec<Node<'t>> = parts.collect();
             if body.iter().any(Node::is_named) {
-                let own = self.region(row, Kind::Arm, owner);
+                let own = if is_counted {
+                    self.arm(row, Kind::Arm, owner, Some(node))
+                } else {
+                    owner
+                };
                 self.sequence(body, own, class, text);
                 group = None;
             }
@@ -578,8 +612,20 @@ impl Reach {
         }
         let crowd = self.crowd.get(&region.row)?;
         let holds_all = || crowd.iter().all(|other| self.is_inside(*other, index));
-        let short = u64::try_from(crowd.len()).is_ok_and(|starts| *count < starts);
+        let short = u64::try_from(self.starts(crowd)).is_ok_and(|starts| *count < starts);
         (short && !holds_all()).then_some(CROWDED)
+    }
+
+    fn starts(&self, crowd: &[usize]) -> usize {
+        let regions = || crowd.iter().filter_map(|index| self.regions.get(*index));
+        let is_arm = |region: &&Region| region.kind == Kind::Arm && region.choice.is_some();
+        let bodies: Vec<_> = regions().filter(|region| !is_arm(region)).collect();
+        let arms: BTreeSet<_> = regions()
+            .filter(is_arm)
+            .map(|region| region.choice)
+            .filter(|choice| bodies.iter().all(|body| body.choice != *choice))
+            .collect();
+        bodies.len() + arms.len()
     }
 
     fn started(&self, index: usize, first: u32, last: u32, listed: &Listed) -> Option<bool> {
