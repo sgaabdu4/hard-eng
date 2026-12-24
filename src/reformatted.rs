@@ -13,8 +13,7 @@ use std::rc::Rc;
 
 pub(crate) type Texts = BTreeMap<String, Vec<u8>>;
 
-/// The new text of each file, and what the format tool said about a file that it cannot read. It
-/// works on copies, so nothing in the project changes before each new text is known.
+/// Formats copies, so the project does not change. Also gives what the tool said about a failure.
 pub(crate) fn formatted(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
     const AT_ONCE: usize = 1000;
     let mut heard = Vec::new();
@@ -61,14 +60,12 @@ impl Sides {
         added(&self.tidy) < added(&self.base)
     }
 
-    /// Byte for byte, so line ends that the format rewrites count, and a base that the tool cannot
-    /// read never stands for its own format.
+    /// Byte for byte, so rewritten line ends count and an unreadable base never matches.
     pub(crate) fn is_format_only(&self) -> bool {
         self.head == self.tidy && self.head != self.base
     }
 
-    /// Of the added lines with one text, as many stay as the diff with the formatted base has,
-    /// when those are not more.
+    /// For each line text, the diff with the formatted base decides when it has not more lines.
     fn real(&self, added: &[&AddedLine]) -> Vec<AddedLine> {
         let head = self.head.replace("\r\n", "\n");
         let head: Vec<&str> = head.split('\n').collect();
@@ -126,8 +123,7 @@ impl<'a> Reformatted<'a> {
         }
     }
 
-    /// Each file of `wanted` that is a changed script file. The format tool starts one time for all
-    /// files that it has not seen, and not at all for none.
+    /// The format tool starts one time for all unseen files, and not at all for none.
     pub(crate) fn sides(
         &self,
         wanted: &BTreeSet<&str>,

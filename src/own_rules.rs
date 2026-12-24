@@ -598,8 +598,7 @@ fn read(
     Ok([texts, bases])
 }
 
-/// Where only the format changed a line of a blamed file, that line is not fresh. The findings of
-/// its formatted base are the old ones too.
+/// A line that only the format changed is not fresh, and the formatted base holds old findings.
 fn reformat(
     run: &Run<'_>,
     engine: &Engine,

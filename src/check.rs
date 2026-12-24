@@ -157,8 +157,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
     })
 }
 
-/// The types job of `check` by itself, for a caller that needs no other answer. It stores nothing
-/// and reads no stored answer. `None` stands for a project that the job does not apply to.
+/// The types job of `check` alone, with no stored answer. `None`: the job does not apply.
 pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() || !loaded.has_types() {
@@ -1018,8 +1017,7 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
 
 const FORMAT_ONLY: &str = "format_only";
 
-/// The lint judges a whole file, so it leaves out each file that has no change but the format. The
-/// report counts them, so a stored answer says it too.
+/// The lint judges whole files; the report counts what is left out, so a stored answer says it too.
 fn without_format_only(
     context: &Context<'_>,
     report: &[u8],
