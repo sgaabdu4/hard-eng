@@ -45,6 +45,12 @@ const RULES_FILE: &str = "rules.yml";
 /// The rule of the scanner for a password in an address.
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
+const PASSWORD: &str = "hard-eng.password";
+/// The endings of program text. Settings in a folder of tests can hold a password that works.
+const PROGRAM_TEXT: [&str; 22] = [
+    "c", "cjs", "cpp", "cs", "cts", "dart", "ex", "exs", "go", "java", "js", "jsx", "kt", "mjs",
+    "mts", "php", "py", "rb", "rs", "swift", "ts", "tsx",
+];
 const DATABASE: &str = "hard-eng.database-address";
 const FLAGS: [&str; 12] = [
     "scan",
@@ -257,7 +263,7 @@ fn has_candidate(
     let results = results(text, exit, files)?;
     if results
         .iter()
-        .any(|finding| finding.rule_id != first_scan::GENERIC)
+        .any(|finding| ![first_scan::GENERIC, PASSWORD].contains(&finding.rule_id.as_str()))
     {
         return Ok(true);
     }
@@ -428,7 +434,14 @@ fn places(
             );
             if is_before {
                 before.insert(at);
-            } else if finding.rule_id != ADDRESS || is_local(place) != Some(true) {
+                continue;
+            }
+            let is_made_up = match finding.rule_id.as_str() {
+                ADDRESS => is_local(place) == Some(true),
+                PASSWORD => is_example(&file.path),
+                _ => false,
+            };
+            if !is_made_up {
                 now.push((file, finding.rule_id.as_str(), at));
             }
         }
@@ -454,6 +467,27 @@ fn places(
         places.insert((file.path.clone(), line, rule.to_owned()));
     }
     Ok(places)
+}
+
+/// A test signs in with a password that it made up, and a skill text shows one. The rule for a
+/// plain password cannot tell it from a real one; each rule for a real key still counts there.
+fn is_example(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let mut folders: Vec<&str> = path.split('/').collect();
+    let name = folders.pop().unwrap_or_default();
+    let Some((stem, ending)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let is_in = |names: &[&str]| folders.iter().any(|folder| names.contains(folder));
+    if ending == "md" {
+        return is_in(&["skills"]);
+    }
+    let is_test_name = [".test", ".spec", "_test", "_spec"]
+        .iter()
+        .any(|end| stem.ends_with(end))
+        || stem.starts_with("test_") && ending == "py";
+    PROGRAM_TEXT.contains(&ending)
+        && (is_test_name || is_in(&["test", "tests", "__tests__", "integration_test"]))
 }
 
 /// The caller puts it in the key of a stored result, beside the version of the scanner.
