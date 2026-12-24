@@ -14,6 +14,7 @@ RECORDS = "hard-eng/real-service.jsonl"
 RUN_SECONDS = 600
 TARGET = "a test project file in environments/, or with none, the approved test account"
 HOW = "python3 .hooks/hard-eng.py real-service --plan {plan} --target <target> -- <command>"
+MCP = "mcp__"
 
 
 def _git(root: Path, *arguments: str) -> str | None:
@@ -23,9 +24,9 @@ def _git(root: Path, *arguments: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _records(root: Path) -> Path | None:
+def _records(root: Path, records: str = RECORDS) -> Path | None:
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return None if common is None else Path(common.strip()) / RECORDS
+    return None if common is None else Path(common.strip()) / records
 
 
 def _target(root: Path, name: str) -> str | None:
@@ -47,14 +48,19 @@ def _target(root: Path, name: str) -> str | None:
     return f"{TEST_ENVIRONMENTS}/{name}.json" if tests else None
 
 
+def checkout_head() -> tuple[Path, str]:
+    """The top folder and the head commit of the checkout that holds the current folder."""
+    top = _git(Path.cwd(), "rev-parse", "--show-toplevel")
+    head = _git(Path.cwd(), "rev-parse", "HEAD")
+    if top is None or head is None:
+        raise ValueError("run it inside a Git repository with a commit")
+    return Path(top.strip()), head.strip()
+
+
 def command(args: Namespace) -> int:
     words = args.words[1:] if args.words[:1] == ["--"] else args.words
     try:
-        top = _git(Path.cwd(), "rev-parse", "--show-toplevel")
-        head = _git(Path.cwd(), "rev-parse", "HEAD")
-        if top is None or head is None:
-            raise ValueError("run it inside a Git repository with a commit")
-        root = Path(top.strip())
+        root, head = checkout_head()
         plan = Path(args.plan).resolve().relative_to(root.resolve()).as_posix()
         if not (root / plan).is_file():
             raise ValueError(f"--plan {args.plan} is not a file of this repository")
@@ -64,18 +70,103 @@ def command(args: Namespace) -> int:
     except ValueError as error:
         print(f"real-service: {error}", file=sys.stderr)
         return 2
-    return _run(root, plan, (args.target, target), words, head.strip())
+    return _run(root, plan, (args.target, target), words, head)
+
+
+def _session_call(root: Path, tool: str) -> str:
+    """When this session's log shows that the MCP tool's last call started, for a call after the head commit, with no code change left open, that the host did not mark as an error; ValueError says why none counts."""
+    from capture_fresh import status_entries
+    from person_words import cited_log, last_call
+
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if (data := cited_log({}, session)) is None:
+        raise ValueError("no Claude Code log of this session was found")
+    if (call := last_call(data, tool)) is None:
+        raise ValueError(f"this session's log holds no returned call of {tool}")
+    at, returned = call
+    if not returned:
+        raise ValueError(f"the last call of {tool} returned an error")
+    raw = _git(root, "status", "--porcelain=v1", "-z", "-uall") or ""
+    for _, edit in status_entries(raw):
+        if not edit.endswith(".md"):
+            raise ValueError(
+                f"{edit} is not committed; commit it if it belongs to the change, else move it out of the repository, then call {tool} again"
+            )
+    committed = _git(root, "log", "-1", "--format=%ct")
+    try:
+        called = datetime.fromisoformat(at).timestamp()
+    except ValueError:
+        called = 0
+    if committed is None or called < int(committed):
+        raise ValueError(
+            f"the last call of {tool} ran before the head commit; call it again"
+        )
+    return at
+
+
+def _add_records(
+    kind: tuple[str, str],
+    root: Path,
+    head: str,
+    proved: list[tuple[str, str]],
+    proof: dict[str, object],
+) -> int:
+    """Add a record with this proof for each `(plan, target)` to the records file of this `(label, records)` kind."""
+    label, records = kind
+    if (path := _records(root, records)) is None:
+        print(f"{label}: the Git folder was not found; no record was written")
+        return 1
+    branch = (_git(root, "branch", "--show-current") or "").strip()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as file:
+        for plan, target in proved:
+            entry = {
+                "commit": head,
+                "branch": branch,
+                "plan": plan,
+                "target": target,
+                **proof,
+                "time": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+            file.write(json.dumps(entry) + "\n")
+    return 0
 
 
 def _run(
     root: Path, plan: str, target: tuple[str, str | None], words: list[str], head: str
 ) -> int:
     name, file = target
-    named = {"HARD_ENG_TARGET": file} if file else {}
+    kind, proved = ("real-service", RECORDS), [(plan, name)]
+    if len(words) == 1 and words[0].startswith(MCP):
+        try:
+            called = _session_call(root, words[0])
+        except ValueError as error:
+            print(f"real-service: {error}, so no record was written", file=sys.stderr)
+            return 1
+        proof: dict[str, object] = {"mcp": words[0], "called": called}
+        code = _add_records(kind, root, head, proved, proof)
+    else:
+        named = {"HARD_ENG_TARGET": file} if file else {}
+        code = recorded_run(kind, root, (root, words, named), head, proved)
+    if not code:
+        print(f"real-service: recorded the run of {plan} on {name} at {head[:12]}")
+    return code
+
+
+def recorded_run(
+    kind: tuple[str, str],
+    root: Path,
+    run: tuple[Path, list[str], dict[str, str]],
+    head: str,
+    proved: list[tuple[str, str]],
+) -> int:
+    """Run one command and, when it exits 0, add a record for each `(plan, target)` to the records file of this `(label, records)` kind."""
+    label = kind[0]
+    cwd, words, named = run
     try:
         done = subprocess.run(
             words,
-            cwd=root,
+            cwd=cwd,
             env=os.environ | named,
             capture_output=True,
             timeout=RUN_SECONDS,
@@ -83,7 +174,7 @@ def _run(
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         print(
-            f"real-service: `{shlex.join(words)}` did not finish, so no record was written: {error}",
+            f"{label}: `{shlex.join(words)}` did not finish, so no record was written: {error}",
             file=sys.stderr,
         )
         return 1
@@ -93,27 +184,12 @@ def _run(
     sys.stderr.flush()
     if done.returncode:
         print(
-            f"real-service: the run exited {done.returncode}, so no record was written",
+            f"{label}: the run exited {done.returncode}, so no record was written",
             file=sys.stderr,
         )
         return done.returncode
-    entry = {
-        "commit": head,
-        "branch": (_git(root, "branch", "--show-current") or "").strip(),
-        "plan": plan,
-        "target": name,
-        "command": words,
-        "digest": hashlib.sha256(done.stdout + done.stderr).hexdigest(),
-        "time": datetime.now(UTC).isoformat(timespec="seconds"),
-    }
-    if (path := _records(root)) is None:
-        print("real-service: the Git folder was not found; no record was written")
-        return 1
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a") as file:
-        file.write(json.dumps(entry) + "\n")
-    print(f"real-service: recorded the run of {plan} on {name} at {head[:12]}")
-    return 0
+    digest = hashlib.sha256(done.stdout + done.stderr).hexdigest()
+    return _add_records(kind, root, head, proved, {"command": words, "digest": digest})
 
 
 def _passed_line(text: str) -> str | None:
@@ -187,7 +263,9 @@ def record_problem(root: Path, plan: str, base: str | None) -> str | None:
         return None
     return (
         f"{plan}: no record of this run; run it with `{HOW.format(plan=plan)}`, "
-        f"where the target is {TARGET}; it records a run that exits 0 (HE-REAL-SERVICE-RUN)"
+        f"where the target is {TARGET}; it records a run that exits 0, and a line equal to the one at the base needs no record. "
+        "For a service reached only through an MCP tool, call it after the last commit and put "
+        "`-- mcp__<server>__<tool>` in place of the command (HE-REAL-SERVICE-RUN)"
     )
 
 

@@ -236,7 +236,7 @@ DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
 RESTORE_MOVED = "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
 AFTER_CAPTURE = (
     RESTORE_MOVED
-    + "JSON.stringify([location.href, innerHeight, performance.timeOrigin])"
+    + "JSON.stringify([location.href, innerHeight, performance.timeOrigin, performance.getEntriesByType('navigation')[0]?.name])"
 )
 
 
@@ -628,7 +628,7 @@ def shoot_page(
         require(run_tool(tool, folder, session, "screenshot", "--full", str(image)))
         unread_frames(tool, folder, session, width)
         require_readable_document(tool, folder, session, masked=True)
-        route, viewport_height, loaded_at = json.loads(
+        route, viewport_height, loaded_at, loaded = json.loads(
             json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
         )
         if after_shot is not None:
@@ -638,14 +638,17 @@ def shoot_page(
 
             findings += fold_findings(tool, folder, session)
         if loading is not None:
+            from ui_late import late_findings
             from ui_load_frames import state_extra
 
             findings += state_extra("loading", *loading, findings)
+            findings += late_findings(tool, folder, session)
         findings += frames or []
         actions = session_actions(folder, session)
-        start, opened_at, context, scripts = measure_start(
-            folder, session, loaded_at, manual
+        start, opened_at, context, scripts, loaded = measure_start(
+            folder, session, loaded_at, manual, loaded
         )
+        before = [verb for stamp, verb in actions if opened_at <= stamp <= loaded_at]
         write_record(
             root,
             image,
@@ -659,15 +662,9 @@ def shoot_page(
             **noted_steps(folder, session, loaded_at),
             settle_limit=settle_limit,
             pointer_held=held_pointer,
-            navigation_steps=(
-                (
-                    [verb for stamp, verb in actions if opened_at <= stamp <= loaded_at]
-                    + context
-                )[-MAX_NOTED_STEPS:]
-                if manual
-                else None
-            ),
+            navigation_steps=(before + context)[-MAX_NOTED_STEPS:] if manual else None,
             manual_start=start,
+            loaded_url=loaded,
             start_scripts=scripts,
             opening=opening,
             unmoved=page_result.get("unmoved") is True,
@@ -826,15 +823,12 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
             for width in WIDTHS:
                 images.append(capture_stepped_page(tool, root, args, width))
             return images
-        from ui_load_frames import (
-            add_states,
-            frames_before_code,
-            state_pages,
-            tool_steps,
-        )
+        import ui_load_frames as load
 
-        step, measure, probe = tool_steps(tool, root, args.session, check_folds=True)
-        before = frames_before_code(
+        step, measure, probe = load.tool_steps(
+            tool, root, args.session, check_folds=True
+        )
+        before = load.frames_before_code(
             step, args.url, args.state, args.session, bool(args.steps)
         )
         places: dict[int, tuple[Path, str, str]] = {}
@@ -842,10 +836,10 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
             image, landed, held = capture_page(tool, root, args, width, before[width])
             images.append(image)
             places[width] = (image.with_suffix(".json"), landed, held)
-        add_states(
-            state_pages(step, measure, args.url, places, probe, args.steps, args.state),
-            places,
+        pages = load.state_pages(
+            step, measure, args.url, places, probe, args.steps, args.state
         )
+        load.add_states(pages, places)
     except BaseException:
         forget(images)
         raise

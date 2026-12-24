@@ -556,19 +556,34 @@ def reply_candidates(
     return found
 
 
-HOME_ROOTS = ("/home/", "/Users/")
+HOME_ROOTS = ("/home/", "/Users/", "\\Users\\")
 
 
 def has_home_root(text: str) -> bool:
-    return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text
+    return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text or HOME_ROOTS[2] in text
 
 
-def text_home_paths(name: str, text: str) -> list[str]:
+def text_home_paths(name: str, text: str, document: bool = False) -> list[str]:
     if not has_home_root(text):
         return []
     from secret_text import home_paths
 
-    return home_paths(name, enumerate(text.splitlines(), 1))
+    return home_paths(name, enumerate(text.splitlines(), 1), document)
+
+
+def private_body_text(body: str) -> list[str]:
+    """The refusals of private text in a pull request body; the closing footer that Claude Code writes keeps its session link, which `reject_attribution` judges."""
+    from agent_hooks import without_attribution_footer
+    from plan_private import marked_lines
+
+    lines = body.rstrip().splitlines()
+    end = len(lines)
+    # A tool can write a hidden comment after the footer; the comment itself is judged.
+    while end and (not lines[end - 1].strip() or lines[end - 1].startswith("<!--")):
+        end -= 1
+    kept = without_attribution_footer("\n".join(lines[:end])).splitlines()
+    judged = [*enumerate(kept, 1), *enumerate(lines[end:], end + 1)]
+    return text_home_paths("PR body", body) + marked_lines("PR body", judged)
 
 
 def home_diff_headers(diff: str) -> Iterator[str]:

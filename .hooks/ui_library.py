@@ -49,8 +49,14 @@ COMPONENT_EXPORT = re.compile(
 SCRIPT_EXPORT = re.compile(
     r"^export\s+(?:async\s+)?(?:function|const|class)\s+(\w+)", re.MULTILINE
 )
+TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)*>"
+LINE_PARAMETERS = TYPE_PARAMETERS.replace("[^<>]", r"[^<>\n]")
+DART_MODIFIERS = "base|final|interface"
+KOTLIN_MODIFIERS = "public|internal|private|inline|expect"
 DART_PART = re.compile(
-    r"^class\s+([A-Z]\w*)(?:<[^>]+>)?\s+extends\s+\w*Widget\b", re.MULTILINE
+    rf"^(?:(?:{DART_MODIFIERS})[ \t]+)?class\s+([A-Z]\w*)(?:{TYPE_PARAMETERS})?"
+    r"\s+extends\s+(?:(?P<prefix>\w+)\.)?\w*Widget\b",
+    re.MULTILINE,
 )
 FILE_PARTS = (".vue", ".svelte", ".astro")
 NATIVE_PART_FILES = (".swift", ".kt")
@@ -61,8 +67,8 @@ SWIFT_PART = re.compile(
 )
 KOTLIN_PART = re.compile(
     r"^(?P<notes>(?:@[\w.]+(?:\((?:[^()]|\([^()]*\))*\))?\s+)+)"
-    r"(?P<mods>(?:(?:public|internal|private|inline)[ \t]+)*)"
-    r"fun[ \t]+(?:<[^<>\n]*>[ \t]+)?(?:[A-Z][\w.]*(?:<[^<>\n]*>)?\.)?(?P<name>[A-Z]\w*)[ \t]*\(",
+    rf"(?P<mods>(?:(?:{KOTLIN_MODIFIERS})[ \t]+)*)"
+    rf"fun[ \t]+(?:{LINE_PARAMETERS}[ \t]+)?(?:[A-Z][\w.]*(?:{LINE_PARAMETERS})?\.)?(?P<name>[A-Z]\w*)[ \t]*\(",
     re.MULTILINE,
 )
 COMPONENT_NAME = re.compile(r"[A-Z][A-Za-z0-9]*")
@@ -101,6 +107,13 @@ def _code(text: str) -> str:
     )
 
 
+def _pdf_prefix(prefix: str | None, code: str) -> bool:
+    """Whether this import prefix names the PDF package, whose widgets draw no screen."""
+    return prefix is not None and bool(
+        re.search(rf"import\s+['\"]package:pdf/[^'\"]*['\"]\s+as\s+{prefix}\b", code)
+    )
+
+
 def _declared(name: str, code: str) -> list[tuple[str, int]]:
     pattern = _declarations(name)
     if pattern is None:
@@ -113,7 +126,19 @@ def _declared(name: str, code: str) -> list[tuple[str, int]]:
             and not PREVIEW.search(hit["notes"])
             and "private" not in hit["mods"]
         ]
-    return [(hit[1], hit.start()) for hit in pattern.finditer(code)]
+    return [
+        (hit[1], hit.start())
+        for hit in pattern.finditer(code)
+        if pattern is not DART_PART or not _pdf_prefix(hit["prefix"], code)
+    ]
+
+
+def _body_elsewhere(name: str, text: str, part: str) -> bool:
+    """Whether the Kotlin part is an `expect` function: its `actual` bodies are in other files, so this file cannot show what it renders."""
+    return name.endswith(".kt") and any(
+        hit["name"] == part and "expect" in hit["mods"]
+        for hit in KOTLIN_PART.finditer(_code(text))
+    )
 
 
 def library_parts(name: str, text: str) -> list[str]:
@@ -207,6 +232,8 @@ def _role_findings(
 
     def builds_on(part: str, holders: set[str]) -> bool:
         for name in parts[part]:
+            if _body_elsewhere(name, files[name], part):
+                return True
             if name not in file_renders:
                 file_renders[name] = _file_renders(name, files[name], render)
             if (file_renders[name].get(part, set()) & holders) - {part}:

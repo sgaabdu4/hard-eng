@@ -3,6 +3,7 @@
 import re
 from collections.abc import Iterable
 from datetime import date
+from pathlib import Path
 from typing import NamedTuple
 
 from plans import SECTION_HEADING
@@ -22,6 +23,7 @@ SPOKEN = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 AGREEMENT = r"(?:yes|yep|yup|yeah|okay|ok|sure|approved?|agreed|go ahead|go|do it|please do|correct|confirmed)"
 AGREED = re.compile(rf"{AGREEMENT}(?: {AGREEMENT})*(?: (?:please|thanks|thank you))?")
 DAY = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+REFUSING = frozenset({"no", "not", "never", "nope", "nah", "cannot", "dont"})
 
 
 def folded(text: str) -> str:
@@ -60,12 +62,26 @@ def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
     return all(any(f" {normal(name)} " in text for text in texts) for name in names)
 
 
+def refuses(said: str, names: Iterable[str]) -> bool:
+    """True when the words in normal form, outside the names, hold a word of refusal or an `n't`."""
+    rest = f" {said} "
+    # longest first: a short name must not break a longer name that holds it
+    for name in sorted(map(normal, names), key=lambda one: (-len(one), one)):
+        rest = rest.replace(f" {name} ", " | ")
+    words = rest.split()
+    return any(
+        word in REFUSING or (word == "t" and before.endswith("n"))
+        for before, word in zip(["", *words], words)
+    )
+
+
 def answered_names(decision: "Decision") -> frozenset[str]:
-    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, each answer to an asked question is a whole phrase of agreement (see `AGREED`), with at most `please` or `thanks` after it, and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
+    """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, each answer to an asked question is a whole phrase of agreement (see `AGREED`), with at most `please` or `thanks` after it, an answer with no asked question holds no word of refusal outside the names (see `refuses`), and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
     answers, questions = owner_quotes(decision.approval)
     names = quoted_names(decision.choice)
     declined = any(
-        NOT_GIVEN.match(answer) or (questions and not AGREED.fullmatch(answer))
+        NOT_GIVEN.match(answer)
+        or (not AGREED.fullmatch(answer) if questions else refuses(answer, names))
         for answer in answers
     )
     if declined or not (
@@ -224,3 +240,22 @@ def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
             )
         found.append((f"{name}:{number}", line, decision.dated))
     return found
+
+
+def print_decisions(root: Path, words: list[str]) -> int:
+    """Print each readable `Decision:` line of the project's plans that holds every word, after its plan and line number, so an agent can cite the owner's earlier words."""
+    from plans import plan_files
+
+    wanted = [folded(word) for word in words]
+    found = False
+    for path in plan_files(root):
+        text = path.read_text(errors="replace")
+        for number, line, decision in scan_decisions(text):
+            if decision and all(word in folded(line) for word in wanted):
+                print(f"{path.relative_to(root).as_posix()}:{number}: {line}")
+                found = True
+    if not found:
+        print(
+            "No Decision line in the `ux_reference` part of a plan holds these words."
+        )
+    return 0

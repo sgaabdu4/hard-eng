@@ -148,6 +148,8 @@ class Walk:
     done: set[tuple[object, ...]] = field(default_factory=set)
     forks: int = 1
     written: set[str] = field(default_factory=set)
+    playwright_runs: dict[str, list[Run]] = field(default_factory=dict)
+    playwright_doubts: dict[str, list[Run]] = field(default_factory=dict)
 
     def take(self, picked: Picked, place: Place) -> None:
         picked = picked.doubted() if self.doubtful or place.cwd is None else picked
@@ -447,6 +449,17 @@ class Walk:
     def evaluated(self, _: str, words: list[str], place: Place) -> None:
         self.script_text(" ".join(words), place, named=False)
 
+    def note_playwright(self, head: str, picked: Picked, run: Run) -> None:
+        """Keep the Playwright commands that run or may run each file, for the config that they name."""
+        if head != "playwright":
+            return
+        for runs, names in (
+            (self.playwright_runs, picked.sure),
+            (self.playwright_doubts, picked.maybe),
+        ):
+            for name in names:
+                runs.setdefault(name, []).append(run)
+
     def runner(self, head: str, words: list[str], place: Place) -> None:
         kind, select = RUNNERS[head]
         if place.cwd is None:
@@ -462,10 +475,12 @@ class Walk:
         if ONLY_TELLS & {*words}:
             return
         key = (head, place.cwd, *words)
+        run = Run(words, place.cwd, self.project)
         if key not in self.picks:
-            self.picks[key] = select(Run(words, place.cwd, self.project))
+            self.picks[key] = select(run)
         picked = self.picks[key]
         self.take(picked, place)
+        self.note_playwright(head, picked, run)
         named = [word for word in words if word[:1] != "-"]
         needs_test = head in {"playwright", "deno", "flutter", "dart"}
         if head in {"flutter", "dart"} and named[:1] == ["run"]:

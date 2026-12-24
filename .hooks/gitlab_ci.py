@@ -833,9 +833,13 @@ def _parse_pipeline(*texts: str) -> dict[object, object]:
 
 
 def gitlab_workflow_hits(
-    name: str, text: str, *, require_sharded: bool = False
+    name: str,
+    text: str,
+    *,
+    require_sharded: bool = False,
+    config: str | Path | None = None,
 ) -> list[str]:
-    """Findings for a .gitlab-ci.yml that runs Hard Eng checks."""
+    """Findings for a .gitlab-ci.yml that runs Hard Eng checks; with a sharded gate, which the caller knows or `config` tells, the join is judged too."""
     try:
         data = _parse_pipeline(text)
     except ImportError:
@@ -875,6 +879,12 @@ def gitlab_workflow_hits(
     )
     if not covered:
         found.append(f"{name}:1 holds no blocking Hard Eng check job: {FIX}")
+    if not found and "--shard" in text and (require_sharded or config):
+        from workflow_blocking import pipeline_job, pipeline_lines
+
+        jobs, stages = _gitlab_jobs(data), data.get("stages")
+        facts = {key: pipeline_job(job, stages) for key, job in jobs.items()}
+        found = pipeline_lines(name, facts, None if require_sharded else config)
     return found
 
 

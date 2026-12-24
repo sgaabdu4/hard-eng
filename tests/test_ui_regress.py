@@ -412,7 +412,8 @@ def test_a_head_taken_after_steps_gets_the_measure_steps_for_its_base(
     root = screen(tmp_path, every(WHOLE), None)
     captures(root, "after", every(WHOLE), steps=["click"])
     found = problem(root)
-    assert "take the same steps (click)" in found and "browser measure" in found
+    assert "browser --session <fresh-name> click '<target>'`" in found
+    assert "browser measure" in found
 
 
 @pytest.mark.parametrize("given", ["main", None])
@@ -463,8 +464,9 @@ def test_positional_manual_recovery_uses_a_direct_measurement() -> None:
         "viewport_height": 900,
     }
     steps = _base_steps("abc123", "orders", head, positional=True)
-    assert "set a fresh session to 1280 x 900, open /saved" in steps
-    assert "browser measure --session <name> --name orders-base" in steps
+    assert "browser --session <fresh-name> set viewport 1280 900`" in steps
+    assert "browser --session <fresh-name> open '<url>/saved'`" in steps
+    assert "browser measure --session <fresh-name> --name orders-base" in steps
 
 
 def ordinary_history(tmp_path: Path) -> tuple[Path, str, str]:

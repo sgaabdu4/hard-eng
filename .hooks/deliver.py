@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, spec-run, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
 
 import sys
 import time
@@ -13,6 +13,7 @@ DELIVER_COMMANDS = frozenset(
         "bug-audit",
         "candidate",
         "challenge",
+        "decisions",
         "env-config",
         "local-stack",
         "ship",
@@ -21,6 +22,7 @@ DELIVER_COMMANDS = frozenset(
         "hot-paths",
         "live-change",
         "real-service",
+        "spec-run",
         "reuse",
         "tool-pins",
         "shard-times",
@@ -75,6 +77,39 @@ def add_candidate_command(add_parser: Callable[..., ArgumentParser]) -> None:
     )
 
 
+def add_spec_run_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] in (["spec-run"], ["-h"], ["--help"]):
+        running = add_parser(
+            "spec-run",
+            help="Run browser specs that no gate runs; a run that exits 0 is recorded for the head",
+        )
+        running.add_argument(
+            "words",
+            nargs=REMAINDER,
+            help="The spec files; after --, the command that runs them, when it is not the runner of their package",
+        )
+
+
+def add_lookup_commands(add_parser: Callable[..., ArgumentParser]) -> None:
+    add_parser(
+        "decisions",
+        help="Print each Decision line of the plans that holds every given word",
+    ).add_argument("words", nargs="*")
+    add_parser(
+        "hot-paths",
+        help="List known slow patterns in the named files, else the whole repository",
+    ).add_argument("paths", nargs="*")
+
+
+def add_reuse_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
+        reusing = add_parser(
+            "reuse",
+            help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
+        )
+        reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+
+
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     add_parser(
@@ -100,10 +135,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "shard-times",
         help="Rewrite hard-eng.shard-times.json from the JUnit files or folders of CI runs",
     ).add_argument("runs", nargs="*", type=Path)
-    add_parser(
-        "hot-paths",
-        help="List known slow patterns in the named files, else the whole repository",
-    ).add_argument("paths", nargs="*")
+    add_lookup_commands(add_parser)
     mutating = add_parser(
         "mutation",
         help="Report changed lines whose tests miss small deliberate bugs",
@@ -200,12 +232,8 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         service.add_argument(
             "words", nargs=REMAINDER, help="After --: the command to run"
         )
-    if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
-        reusing = add_parser(
-            "reuse",
-            help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
-        )
-        reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+    add_spec_run_command(add_parser)
+    add_reuse_command(add_parser)
     add_candidate_command(add_parser)
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
@@ -273,6 +301,10 @@ def _deliver_audit(root: Path, args: Namespace) -> int | None:
 
 
 def _deliver_service(root: Path, args: Namespace) -> int | None:
+    if args.command == "decisions":
+        from decision_lines import print_decisions
+
+        return print_decisions(root, args.words)
     if args.command == "live-change":
         from live_change import live_change_command
 
@@ -281,6 +313,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from real_service import command
 
         return command(args)
+    if args.command == "spec-run":
+        from unrun_tests import spec_run_command
+
+        return spec_run_command(args.words)
     if args.command == "local-stack":
         from local_stack_setup import local_stack_command
 

@@ -9,10 +9,8 @@ from itertools import takewhile
 from pathlib import Path, PurePosixPath
 
 from gate_config import Gate, Group, JsonObject, JsonValue, json_file
-from project_files import JSONC, biome_formatters
 
 OPENING_BRACE = re.compile(r"\{(\s*)")
-TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 
 DECLARATIONS = Path(".hooks/untrusted-input.d.ts")
 CAST_RULE = "--only=nursery/noUnsafeTypeAssertion"
@@ -192,6 +190,8 @@ def validate_biome_typing(command: list[str], language: str) -> None:
 
 
 def jsonc_config(name: str, text: str) -> dict[str, object]:
+    from json_layout import JSONC, TRAILING_COMMA
+
     stripped = JSONC.sub(lambda match: match[1] or "", text)
     try:
         config = json.loads(TRAILING_COMMA.sub(r"\1", stripped))
@@ -429,6 +429,8 @@ def biome_edit(
     entries: tuple[str, ...],
 ) -> str | None:
     """The text with the Hard Eng entries in files.includes; None when they are there."""
+    from json_layout import JSONC
+
     masked = JSONC.sub(lambda match: match[1] or " " * len(match[0]), text)
     top = value_starts(masked, masked.index("{"))
     files = config.get("files")
@@ -488,6 +490,8 @@ def biome_ignores_hooks(root: Path, changes: dict[str, str]) -> None:
     entries = biome_entries(root, changes)
     try:
         config = jsonc_config(name, text)
+        from json_layout import biome_formatters
+
         formatter, own = biome_formatters(root / name, set())
         updated = biome_edit(text, config, {**formatter, **own}, entries)
         if updated is not None:

@@ -24,7 +24,7 @@ flowchart LR
 
 Hard Eng blocks bad code instead of printing ignorable warnings:
 
-- **Whole-repo scope:** Full `check` scans every tracked file and non-ignored new file. Stop-hook quick checks inspect only this session's edits.
+- **Whole-repo scope:** Full `check` scans every tracked file and non-ignored new file. Stop-hook quick checks inspect only this session's edits. When a `Regression:` row of a plan names a file that the branch changed, they also judge the commit order of the branch and prove that row.
 - **No switch-offs:** Inline suppressions, skipped or focused tests, retries, and weakened configs fail across all supported tools, Rust, Deno, and CI ([HE-NO-SWITCH-OFF](.agents/skills/he/references/requirements.md#he-no-switch-off)). Generated output and installed Hard Eng folders (`.hooks/`, `.agents/`, `.claude/`) stay exempt.
 - **Fix the root cause:** Known slow patterns ([HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path)) and dragging builds or tests ([HE-SLOWNESS-BUG](.agents/skills/he/references/requirements.md#he-slowness-bug)) fail as bugs to fix first.
 - **Zero clutter, single-pass errors:** Multi-line comment blocks, `TODO`/`FIXME`/`HACK`/`XXX` comments ([HE-COMMENT-LINES](.agents/skills/he/references/requirements.md#he-comment-lines)), and unreferenced Markdown files ([HE-NAMED-MARKDOWN](.agents/skills/he/references/requirements.md#he-named-markdown)) fail. Static, plan, and PR checks list every fault in one pass.
@@ -147,9 +147,9 @@ Details: [setup.sh](setup.sh) · [setup.py](setup.py) · [new_project.py](new_pr
 **Small change criteria** (docs-only, or **all four** hold):
 
 - **Size:** ≤20 changed lines across ≤3 non-doc files.
-- **Files:** No added, deleted, renamed, or binary files.
+- **Files:** No added, deleted, renamed, or binary files. Exception: up to 3 files renamed with no edit, when import lines of app code follow them. Those lines do not count. A move, a test file, a file that a tool may find by its name or folder (such as `index`, or a file below `api`, `app` or `pages`) and a file beside another of the old or new name stay big.
 - **Protected paths:** No edits to dependencies, CI, Hard Eng folders, gate/instruction files, or database/backend configs (`Deno`, `Prisma`, `Appwrite`, `Supabase`, `*.sql`, `migrations/`).
-- **Tests:** No removed test lines (blank lines and non-test imports excluded).
+- **Tests:** No removed test lines (blank lines and non-test imports excluded). Exception: a line replaced in place, when only a quoted text differs. App code must change that text in the same way at a place that a person sees: in a common HTML element, in its `title`, `alt`, `label`, `aria-label` or `placeholder`, or in a Dart `Text`. Each other changed line of app code must be such a change too. A text in a constant, a locale file or Python does not count.
 
 **[HE Plan](.agents/skills/he-plan/SKILL.md) steps:**
 
@@ -313,7 +313,7 @@ flowchart LR
 - **Self-hosted runners:** Default to `ubuntu-latest` (and `macos-latest` for Swift). Private repos may set `CI_RUNS_ON` or `CI_MACOS_RUNS_ON`; keep both unset in public repos. A self-hosted runner may set the environment variable `HARD_ENG_GATE_STORE` to a folder that stays between jobs: the check then keeps the record of passed gates in its own subfolder for each repository, so a new PR reuses earlier passes, and the workflow skips the steps that restore and save that record. Every job that can write to that folder can also write a pass that later checks accept, so set it only on a runner whose jobs are all trusted to give gate verdicts.
 - **Swift job split:** Flutter repos with custom Swift split into `hard-eng-linux`, `hard-eng-apple` (only when Swift changes), and aggregator `hard-eng`.
 - **Caches & bootstrap:** Workflows pin Bun, reuse pre-exported `MISE_*` and `BUN_INSTALL_CACHE_DIR` caches, install Python scanners in parallel, and require `GITHUB_TOKEN` on `mise` steps.
-- **Stop-hook quick checks:** Run format, lint, types, and current-files Gitleaks (plus install/`generated` when needed). Dart analyzes changed files first and escalates on findings or config/deletion edits. In changed files they also apply the full check's one-file text rules: comment markers and constraint phrases, test clocks, fixed waits and positional selectors, journey backend writes, stacked AI retries and workflow token, secret-upload and reuse faults.
+- **Stop-hook quick checks:** Run format, lint, types, and current-files Gitleaks (plus install/`generated` when needed). Dart analyzes changed files first and escalates on findings or config/deletion edits. In changed files they also apply the full check's one-file text rules: comment markers and constraint phrases, test clocks, fixed waits and positional selectors, journey backend writes, stacked AI retries and workflow token, secret-upload and reuse faults. A `Regression:` row that names a changed file of the branch also gets its commit order judged and, once its test is committed and its fix is written, its proof.
 - **Fast `pre-push`:** Enforces local `challenge` first, caches remote base lookups in one call, reads `.gitmodules` instead of walking trees, skips absent ADR scans, and runs local-cache `gitleaks` outside CI.
 - **Advisory audits:** `python3 .hooks/hard-eng.py bloat-audit` ranks test-only modules and thin wrappers; `python3 .hooks/hard-eng.py bug-audit` ranks bug-fix hotspots lacking property-based tests.
 - **Mutation reports:** Report-only mutation pass flags untested changed lines after pre-push checks pass (`pre_push_mutation_seconds`: 120 s); under `pre_push_checks: "ci"`, neither pre-push nor CI runs it. Run anytime via `python3 .hooks/hard-eng.py mutation --base <ref>`.
@@ -342,7 +342,7 @@ More detail: [gates](.agents/skills/he/references/gates.md) · [testing](.agents
 | --- | --- |
 | **Session start** | Last update status + background update + idle branch and Rust build cleanup. |
 | **Shell / tool hooks** | Blocks foreground sleep polling ([HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll)) and unguarded `gh`/`glab` merges (PreToolUse + Codex rules). Claude Code also adds preview notes to Artifact calls and warns after 3 repeated tool failures. |
-| **Agent stops** | Plan handoff validation + quick checks on this session's edits. |
+| **Agent stops** | Plan handoff validation + quick checks on this session's edits + commit order and proof of each `Regression:` row that names a changed file of the branch. |
 | **`git push`** | Blocks direct base pushes and enforces local `challenge` on big `Complete`-plan branches. Runs isolated worktree checks (or, when `pre_push_checks` is `"ci"` on branch and remote base, commit-history secrets, newly pushed plan/text/local `Complete` UI checks, with no mutation report). |
 | **`git worktree add`** | Symlinks ignored local env/settings, copies ignored hook folders, initializes submodules. |
 | **CI (GitHub / GitLab)** | Affected packages, dependents, and shared scans; blocks merges on any failure. |
@@ -378,6 +378,7 @@ flowchart LR
 | `python3 .hooks/hard-eng.py look <images>` | Fresh cross-agent visual review (`--plan`, `--dispute`, `--critique --refs`). |
 | `python3 .hooks/hard-eng.py ui-library --write` | Write or update `UI-LIBRARY.md` from `ui_library` folders. |
 | `python3 .hooks/hard-eng.py text-walls` | List UI text over caps (`--stdin` for server-built strings). |
+| `python3 .hooks/hard-eng.py decisions <words>...` | Print the `Decision:` lines that hold every given word, from the `ux_reference` sections of the plans, with file and line number. |
 | `python3 .hooks/hard-eng.py hot-paths` | List `HE-HOT-PATH` and SQL RLS findings. |
 | `python3 .hooks/hard-eng.py tool-pins` | In this repository: list each pinned tool or action that trails its newest stable release, unless a dated hold names it. |
 | `python3 .hooks/hard-eng.py shard-times <run folder or junit file>...` | Rewrite `hard-eng.shard-times.json`, the shard weights, from the mean time of each test file in CI runs; a file in no run keeps its weight or scales by size. |
@@ -414,7 +415,7 @@ Canonical definitions live in the [requirement registry](.agents/skills/he/refer
 | [HE-UNTRUSTED-JSON](.agents/skills/he/references/requirements.md#he-untrusted-json) | Parsed JS/TS/Deno JSON stays `unknown` until validated (no casts except `as const`). | Check |
 | [HE-ADR-SCOPE](.agents/skills/he/references/requirements.md#he-adr-scope) | Active ADRs list `Applies to:` path prefixes and update when covered files disappear. | Check |
 | [HE-NO-FOREGROUND-POLL](.agents/skills/he/references/requirements.md#he-no-foreground-poll) | Long jobs run in the background; hooks block foreground sleep polling. | Check |
-| [HE-REAL-APP-PREVIEW](.agents/skills/he/references/requirements.md#he-real-app-preview) | Edits to existing screens use real-app before/after captures, not mocks. | Check |
+| [HE-REAL-APP-PREVIEW](.agents/skills/he/references/requirements.md#he-real-app-preview) | Edits to existing screens use real-app before/after captures, not mocks. A redesign that the person asks for may start as a free mockup. | Check |
 | [HE-HOT-PATH](.agents/skills/he/references/requirements.md#he-hot-path) | 60 Semgrep rules, Flutter frame-deferral checks, and SQL RLS checks block slow patterns. | Check |
 | [HE-PR-COMMITS](.agents/skills/he/references/requirements.md#he-pr-commits) | Shipping-base PRs cap at 100 commits and warn from 80. | Check |
 | [HE-SOURCE-COVERAGE](.agents/skills/he/references/requirements.md#he-source-coverage) | Plans trace every supplied source item with status rows and second-reader checks. | Check |

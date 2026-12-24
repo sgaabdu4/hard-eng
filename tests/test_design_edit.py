@@ -1,4 +1,4 @@
-"""HE-UI-SOURCE: a change to the project DESIGN.md needs the person's yes in a plan row."""
+"""HE-UI-SOURCE: a change to the project DESIGN.md needs the person's yes in a plan of the branch."""
 
 import json
 from pathlib import Path
@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 import ui_whole
 from comments import validate_suppressions
-from conftest import commit, git, init
+from conftest import commit, git, init, plan_document, plan_stage
+from test_ui_quality import REAL_UX
 
 POLICY: dict[str, object] = {
     "base": "main",
@@ -206,3 +207,143 @@ def test_a_quoted_proposal_in_an_in_scope_row_is_not_a_yes(tmp_path: Path) -> No
     row = "- Training notes: In scope — A DESIGN.md example reads `x: Proposal — a; yes — user, chat`"
     (root / "PLAN.md").write_text(PLAN.format(row=row))
     assert "record their yes" in refused(root)
+
+
+SOURCES = {
+    "single-request": "Sources: N/A — the request is the only source.\n",
+    "sources": (
+        "Sources: the owner, read in full\nReviewer: N/A — one small source.\n"
+        "Deliverables: None\n\n"
+        "- Serif: In scope — Observe the configured command exit\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("sources", list(SOURCES))
+def test_the_printed_step_followed_word_for_word_passes_the_plan_check(
+    tmp_path: Path, sources: str
+) -> None:
+    """HE-UI-SOURCE: the line that the refusal prints, with the day filled in, goes into the full section, passes the plan check and records the yes."""
+    root = project(tmp_path / "app")
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    message = refused(root)
+    assert "A ux_reference section that is `N/A` must first become" in message
+    line = message.split("`Decision: ")[1].split("`")[0]
+    line = "Decision: " + line.replace("<YYYY-MM-DD>", "2026-12-22")
+    none = "N/A — fixture commands have no visual interface.\n"
+    text = plan_document().replace(none, f"{REAL_UX}\n{line}\n")
+    text = text.replace(SOURCES["single-request"], SOURCES[sources])
+    assert plan_stage(tmp_path, text) == "Complete"
+    (root / "PLAN.md").write_text(text)
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "<place of the answer>",
+        "TBD",
+        "TODO",
+        "pending",
+        "awaiting the reply of the owner",
+        "chat of <date>",
+        "<https://github.com/o/r/issues/5> of <date>",
+        "<https://github.com/o/r/issues/TBD>",
+        "<https://TODO>",
+    ],
+    ids=[
+        "placeholder",
+        "tbd",
+        "todo",
+        "pending",
+        "awaiting",
+        "half-filled",
+        "link-and-placeholder",
+        "tbd-in-a-link",
+        "todo-as-a-link",
+    ],
+)
+def test_a_row_with_no_real_place_is_not_a_yes(tmp_path: Path, place: str) -> None:
+    """HE-UI-SOURCE: a yes with a placeholder or a pending word as its place is no answer of a person."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    row = f"- DESIGN.md serif face: Proposal — add a serif face; yes — user, {place}"
+    (root / "PLAN.md").write_text(PLAN.format(row=row))
+    assert "record their yes" in refused(root)
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        "<https://github.com/o/r/issues/5#issuecomment-1>",
+        "comment <http://example.com/thread> of 11 December",
+        "<https://example.com/todos/tbdx/5>",
+    ],
+    ids=["https", "http", "longer-words"],
+)
+def test_a_link_in_angle_brackets_is_a_real_place(tmp_path: Path, place: str) -> None:
+    """HE-UI-SOURCE: Markdown writes a link in angle brackets, which is no placeholder."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    row = f"- DESIGN.md serif face: Proposal — add a serif face; yes — user, {place}"
+    (root / "PLAN.md").write_text(PLAN.format(row=row))
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+
+
+CLOSED = (
+    'Decision: change "DESIGN.md" — asked "Change DESIGN.md?", '
+    'the owner said "yes" 2026-12-22'
+)
+
+
+def stated(status: str, row: str = "", line: str = "") -> str:
+    return (
+        PLAN.replace("# Plan\n", f"# Plan\n\nStatus: {status}\n").format(row=row)
+        + f"\n## ux_reference\n\n{line}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "yes", [{"row": YES}, {"line": CLOSED}], ids=["row", "closed-form"]
+)
+def test_a_yes_in_a_draft_plan_that_rides_along_is_not_a_yes(
+    tmp_path: Path, yes: dict[str, str]
+) -> None:
+    """HE-UI-SOURCE: the plan check does not judge a Draft beside the plan of the branch, so its yes records nothing."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(stated("Ready"))
+    (root / "features/later").mkdir(parents=True)
+    (root / "features/later/PLAN.md").write_text(stated("Draft", **yes))
+    assert "record their yes" in refused(root)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        CLOSED.replace("Change DESIGN.md?", "Change the colours?"),
+        CLOSED.replace('said "yes"', 'said "no"'),
+        CLOSED.replace("Decision: change", "Decision: add"),
+        CLOSED.replace('"DESIGN.md" —', '"UI-LIBRARY.md" —'),
+        CLOSED.replace("2026-12-22", "<YYYY-MM-DD>"),
+        CLOSED,
+    ],
+    ids=["question", "answer", "verb", "name", "no-day", "closed-form"],
+)
+def test_only_the_closed_form_is_a_yes_for_design_md(tmp_path: Path, line: str) -> None:
+    """HE-UI-SOURCE: the one closed line records the yes, also with no coverage row."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(stated("Ready", line=line))
+    if line == CLOSED:
+        assert "DESIGN.md" in validate_suppressions(root, "HEAD")
+    else:
+        assert "record their yes" in refused(root)
+
+
+def test_a_yes_in_the_only_draft_plan_of_the_branch_counts(tmp_path: Path) -> None:
+    """HE-UI-SOURCE: with only Drafts the branch cannot ship, so a later stage judges the plan."""
+    root = project(tmp_path)
+    (root / "DESIGN.md").write_text(EDITS["a colour"])
+    (root / "PLAN.md").write_text(stated("Draft", line=CLOSED))
+    assert "DESIGN.md" in validate_suppressions(root, "HEAD")

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable
+from itertools import takewhile
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -381,34 +383,239 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
+LINK_STARTS = ("](", "](<")
+LINK_ATTRIBUTES = ("href=", "src=", "to=", "action=")
+ROUTE_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
+SHARED_ACCOUNTS = frozenset(
+    [
+        "linuxbrew",
+        "node",
+        "runner",
+        "Shared",
+        "Public",
+        "site",
+        "app",
+        "appuser",
+        "vscode",
+        "codespace",
+        "gitpod",
+        "ubuntu",
+        "debian",
+        "ec2-user",
+        "azureuser",
+        "vagrant",
+        "circleci",
+        "jenkins",
+        "travis",
+        "vsts",
+        "jovyan",
+        "runneradmin",
+        "Default",
+        "Administrator",
+        "ContainerAdministrator",
+        "ContainerUser",
+    ]
+)
+DISK_FOLDERS = frozenset(
+    [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Library",
+        "Movies",
+        "Music",
+        "Pictures",
+        "Videos",
+        "repos",
+        "src",
+        "workspace",
+    ]
+)
+PATH_ENDS = frozenset(")>\"'`|]?#")
+WEB_SUFFIXES = frozenset(
+    [
+        "html",
+        "htm",
+        "php",
+        "asp",
+        "aspx",
+        "jsp",
+        "css",
+        "js",
+        "png",
+        "jpg",
+        "jpeg",
+        "gif",
+        "svg",
+        "webp",
+        "avif",
+        "ico",
+        "mp4",
+        "webm",
+        "pdf",
+        "xml",
+    ]
+)
+DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
 
 
-def home_paths(name: str, lines: Iterable[tuple[int, str]]) -> list[str]:
+def after_link_or_variable(before: str) -> bool:
+    """The text before a path is the start of a link target, or ends with a variable."""
+    if before.endswith(LINK_STARTS) or (before.endswith("}") and "{" in before):
+        return True
+    if before[-1:] in {'"', "'", "`"} and before[:-1].removesuffix("{").endswith(
+        LINK_ATTRIBUTES
+    ):
+        return True
+    if before.rstrip(" <").endswith("]:") and before.lstrip().startswith("["):
+        return True
+    if before.endswith(")"):
+        _, call, inside = before[:-1].rpartition("$(")
+        return bool(call) and ")" not in inside
+    _, mark, name = before[:-1].rpartition("%")
+    return before.endswith("%") and bool(mark) and name.isidentifier()
+
+
+def inside_web_address(before: str) -> bool:
+    """The path is the fragment or a query value of an `http` address."""
+    word = before.split()[-1] if before[-1:] in {"#", "=", "!"} else ""
+    _, scheme, address = word.rpartition("://")
+    return bool(scheme) and not set(address) & set("<>()\"'`|,;")
+
+
+def on_disk(root: str, rest: str) -> bool:
+    """A path below an account that a file system has and a web route has not: anything below `/Users/<name>/`; below `/home/<name>/` a dot folder, a folder of `DISK_FOLDERS`, or a file with a line number or a suffix that no web page has."""
+    path = "".join(
+        takewhile(lambda sign: not sign.isspace() and sign not in PATH_ENDS, rest)
+    )
+    parts = [part for part in path.split("/") if part]
+    if not parts or root == "/Users/":
+        return bool(parts)
+    name, _, place = parts[-1].partition(":")
+    stem, _, suffix = name.rpartition(".")
+    return (
+        any(part.startswith(".") or part in DISK_FOLDERS for part in parts)
+        or place[:1].isdigit()
+        or (bool(stem) and not suffix.isdigit() and suffix.lower() not in WEB_SUFFIXES)
+    )
+
+
+def web_route(line: str, found: re.Match[str]) -> bool:
+    """A match that is a route of a web site: after an HTTP method, or in a link, an address or after a variable without the shape of a file path."""
+    before = line[: found.start()]
+    words = before.rstrip(" |`").split()
+    if words and words[-1].strip("|`*(\"'") in ROUTE_METHODS:
+        return True
+    return (after_link_or_variable(before) or inside_web_address(before)) and (
+        not on_disk(found[1], line[found.end() :])
+    )
+
+
+# The end of a folder name of a project path, as in `src/[locale]/home/page.tsx`.
+PROJECT_FOLDER = re.compile(r"[)\]@]$|/\*$")
+
+
+def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
+    """A home-folder match that is no private path. `found[1]` is `/home/` or `/Users/`; it is empty for the drive forms, where a plan and a PR body pass a shared account too."""
+    account = found[2].rstrip(".")
+    shared = account in SHARED_ACCOUNTS or (
+        account == "All" and line.startswith(" Users", found.end())
+    )
+    if not document:
+        return shared and not found[1]
+    return (
+        shared
+        or bool(PROJECT_FOLDER.search(line, 0, found.start()))
+        or account in PLACEHOLDER_ACCOUNTS
+        or account.isdigit()
+        or (bool(found[1]) and web_route(line, found))
+    )
+
+
+def home_paths(
+    name: str, lines: Iterable[tuple[int, str]], document: bool = False
+) -> list[str]:
+    """The refusal of each line that holds a home-folder path; a `document` (Markdown or a commit message) passes placeholder, shared and all-digit accounts and web routes."""
     global HOME_PATH_RE
     if HOME_PATH_RE is None:
         from source_scan import HOME_ROOTS
 
-        roots = "|".join(map(re.escape, HOME_ROOTS))
+        roots = "|".join(map(re.escape, HOME_ROOTS[:2]))
+        mount = r"(?<![\w.~-])(?:/mnt)?/[A-Za-z]/Users/"
+        windows = r"(?<![A-Za-z0-9_])[A-Za-z]:\\{1,2}Users\\{1,2}"
         HOME_PATH_RE = re.compile(
-            rf"(?<![\w.~-])(?:{roots})[A-Za-z0-9_][A-Za-z0-9._-]*"
+            rf"(?:(?<![\w.~-])({roots})|{mount}|{windows})([A-Za-z0-9_][A-Za-z0-9._-]*)"
+        )
+    forms = "`~/…`"
+    if document:
+        forms += (
+            " or `/home/user/…`, and a web route with its host, as `example.com/home/…`"
         )
     return [
-        f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
+        f"{name}:{number} holds a home-folder path; write the path relative to the project, or as {forms}"
         for number, line in lines
-        if HOME_PATH_RE.search(line)
+        if any(
+            not passing_home(line, found, document)
+            for found in HOME_PATH_RE.finditer(line)
+        )
     ]
 
 
-def plan_home_paths(
-    added: dict[str, list[tuple[int, str]]], candidates: set[str]
+def moved_places(
+    added: dict[str, list[tuple[int, str]]], removed: dict[str, list[tuple[int, str]]]
+) -> tuple[str, ...]:
+    """The `name:number ` start of each added line that the same change removes somewhere; each removed line covers one added line of the same text."""
+    gone = Counter(line for lines in removed.values() for _, line in lines)
+    places: list[str] = []
+    for name, lines in sorted(added.items()):
+        for number, line in lines:
+            if gone[line]:
+                gone[line] -= 1
+                places.append(f"{name}:{number} ")
+    return tuple(places)
+
+
+def private_text(
+    root: Path,
+    added: dict[str, list[tuple[int, str]]],
+    removed: dict[str, list[tuple[int, str]]],
+    candidates: set[str],
+    point: str,
 ) -> list[str]:
-    if not candidates:
-        return []
+    """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line. A moved line is an old line, but a plan never holds a home path."""
     from plans import is_plan_path
+    from project_files import UNOWNED
 
-    return [
-        problem
-        for name in sorted(candidates)
-        if is_plan_path(Path(name))
-        for problem in home_paths(name, added[name])
-    ]
+    problems: list[str] = []
+    always: set[str] = set()
+    plans: dict[str, list[tuple[int, str]]] = {}
+    for name, lines in sorted(added.items()):
+        if is_plan_path(Path(name)):
+            plans[name] = lines
+            if name in candidates:
+                always.update(refused := home_paths(name, lines))
+                problems += refused
+        elif (
+            name in candidates
+            and name.lower().endswith(DOCUMENT_SUFFIXES)
+            and not name.startswith(UNOWNED)
+        ):
+            problems += home_paths(name, lines, True)
+    if plans:
+        from plan_private import plan_refusals
+
+        problems += plan_refusals(root, plans, point)
+    if len(problems) > len(always):
+        judged = {
+            name: lines
+            for name, lines in added.items()
+            if any(problem.startswith(f"{name}:") for problem in problems)
+        }
+        moved = moved_places(judged, removed)
+        problems = [
+            problem
+            for problem in problems
+            if problem in always or not problem.startswith(moved)
+        ]
+    return problems

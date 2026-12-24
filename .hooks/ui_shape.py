@@ -57,7 +57,18 @@ const tapBox = (el) => {
     height = Math.max(height, parseFloat(s.height) || 0);
   }
   return { width, height };
-};"""
+};
+const spotsSeen = new Map();
+const FRAME = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
+const PAGE_OWN = "main,article,aside,section,dialog,[role=main],[role=article],[role=complementary],[role=region],[role=dialog],[aria-modal=true]";
+const frameRegion = (el) => {
+  let part = null;
+  for (let n = el.closest(FRAME); n; n = n.parentElement && n.parentElement.closest(FRAME)) part = n;
+  if (!part || part.closest(PAGE_OWN)) return "";
+  return part.matches("footer,[role=contentinfo]") ? "footer" : part.matches("nav,[role=navigation]") ? "nav" : "header";
+};
+const markSpot = (el, item) => { spotsSeen.set(item.at, (spotsSeen.get(item.at) || new Set()).add(frameRegion(el))); return item; };
+const sharedParts = () => Object.fromEntries([...spotsSeen].filter(([, kinds]) => kinds.size === 1 && !kinds.has("")).map(([at, kinds]) => [at, [...kinds][0]]));"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
 const firstText = (el, pick) => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -256,7 +267,7 @@ const report = (item, keyItem = item) => {
 SHAPE_JS = r"""if (SCALE.rounded.length) {
   for (const [el, e] of box) {
     const off = e.c.filter((k) => k.px > 0 && !k.clamped && !near(SCALE.rounded, k.px));
-    if (off.length) report({ rule: "off-scale-radius", at: gist(el), px: Math.max(...off.map((k) => k.px)), scale: SCALE.rounded });
+    if (off.length) report(markSpot(el, { rule: "off-scale-radius", at: gist(el), px: Math.max(...off.map((k) => k.px)), scale: SCALE.rounded }));
   }
 }
 const CORNER_SIDES = [["left", "top"], ["right", "top"], ["right", "bottom"], ["left", "bottom"]];
@@ -273,7 +284,7 @@ for (const [el, e] of box) {
     const over = r.px - (R - Math.min(ix, iy)) - LIMITS.scale_px;
     if (over > 0 && (!worst || over > worst.over)) worst = { over, px: r.px, outer: R, inset: Math.round(Math.min(ix, iy)) };
   });
-  if (worst) report({ rule: "nested-radius", at: gist(el), px: worst.px, outer: worst.outer, inset: worst.inset });
+  if (worst) report(markSpot(el, { rule: "nested-radius", at: gist(el), px: worst.px, outer: worst.outer, inset: worst.inset }));
 }
 const radiiIn = new Map();
 for (let i = els.length - 1; i >= 0; i--) {

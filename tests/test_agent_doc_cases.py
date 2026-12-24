@@ -125,6 +125,10 @@ QUESTION_REFERENCES = {
     "update-removed-lines": "/tmp/project/.agents/skills/he/references/requirements.md",
     "debt-record-switch-off": "/tmp/project/.agents/skills/he/references/switch-offs.md",
     "traefik-network-label": "/tmp/project/.agents/skills/he/references/env-config.md",
+    "capture-load-shapes": "/tmp/project/.agents/skills/e2e/references/browser.md",
+    "capture-width-ends": "/tmp/project/.agents/skills/e2e/references/browser.md",
+    "library-part-style": "/tmp/project/.agents/skills/he/references/ui-source.md",
+    "redesign-mockup-words": "/tmp/project/.agents/skills/he-plan/references/ux.md",
 }
 
 

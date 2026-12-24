@@ -294,10 +294,10 @@ def test_server_and_image_code_keep_token_values_only(tmp_path: Path) -> None:
     assert [
         line.strip() for line in screen_findings(root, "app/twitter-image.tsx")
     ] == [
-        "app/twitter-image.tsx:2: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
+        "app/twitter-image.tsx:2: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in the plan first"
     ]
     assert [
         line.strip() for line in screen_findings(root, "app/api/mail/route.ts")
     ] == [
-        "app/api/mail/route.ts:1: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in a plan row first"
+        "app/api/mail/route.ts:1: a colour typed in the file (#123456). Use a token of the design source (a custom property or a theme colour). A colour that no token holds changes DESIGN.md: ask the person and record their yes in the plan first"
     ]

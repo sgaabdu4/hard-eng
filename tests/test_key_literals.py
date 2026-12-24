@@ -70,7 +70,7 @@ def test_only_added_roots_in_plans_reach_the_pattern(
     other.write_text("Title\n")
     commit(root, "Add another plan")
     (root / "PLAN.md").write_text("Updated\n")
-    (root / "README.md").write_text(path + "\n")
+    (root / "notes.txt").write_text(path + "\n")
     other.write_text(f"Title\n++ heading\n{path}\n")
     calls: list[str] = []
 

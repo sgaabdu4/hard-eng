@@ -8,14 +8,34 @@ The full check also judges the whole project, old lines included, for UI files i
 
 It also names each HTML entry of a client-rendered web app (a page that loads a module script or Flutter's bootstrap) whose body shows nothing before the code runs. A static shell in the body, a server outlet comment or a known prerender tool in the package passes.
 
-An edit of the project `DESIGN.md`, in a project with `ui_paths`, fails unless a plan of the same branch has a `Proposal` row of Sources + coverage that names `DESIGN.md` and holds the person's yes. First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
+Only the library styles a part. The full check reads the stylesheets of each web app for two faults:
+
+- Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part.
+  - A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it. A state class that the library styles only together with another class (`.active` in `.tab.active`) belongs to no part alone.
+  - A selector such as `a.btn` also names an element. It belongs to no part whose `.tsx` or `.jsx` file plainly draws only other elements.
+  - To fix it, delete the rule. Then use a variant that the part has, or add a variant to the part.
+  - A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. A rule that sets only custom properties (`--name`) also passes.
+- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. The class of the part is one that no screen uses. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules.
+  - Two things pass: a switch that changes only token values, and any switch whose name or value holds `dark`, `light` or `contrast`, or has the word `dir`, `rtl`, `ltr`, `lang` or `locale`.
+
+The two rules do not read: `@apply`, a `<style>` block, a CSS module, a Less mixin, an `@at-root` block, a part class inside `:is()` or `:where()`, a tag selector such as `.hero button`, a class that a screen gives to a part from a package import, and a rule for print or forced colours. The rule for a page style also does not read a theme or token file.
+
+In Dart, a library part is a public class that extends a class whose name ends in `Widget`. It may have the word `base`, `final` or `interface` before `class`. It may have type parameters. The base may have an import prefix (`w.StatelessWidget`).
+
+In Kotlin, a library part is a public or internal top-level composable. An `expect` function is the part, and its `actual` functions are not second parts. In Swift, a library part is a top-level `struct` with `View` on its line.
+
+Not listed: a private or abstract part, a widget whose base has the import prefix of `package:pdf`, a Dart class whose base name does not end in `Widget`, a function or value inside a class or object, and a function that returns a widget.
+
+An edit of the project `DESIGN.md`, in a project with `ui_paths`, needs a person's yes in a plan of the same branch; without it the check fails. Write it in the `ux_reference` section, in the form that the refusal prints: `Decision: change "DESIGN.md" — asked "Change DESIGN.md?", the owner said "yes" <YYYY-MM-DD>`. Or end a `Proposal` row of Sources + coverage that names `DESIGN.md` with `; yes — user, <where the person answered>` (or `client`). If the branch changes a Ready or Complete plan, a Draft plan gives no yes.
+
+First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
 The full check also asks for a person's yes to each new library part and library folder. It compares the branch with its start: the commit where the branch left its base. These findings cannot go into `hard-eng.debt.json`.
 
 - New part = a part name in a changed library file, when no changed library file held that name at the start. Names are compared within one language. A renamed part is new, and so is a part that moves in from a page file. A part that moves from one library file to another is not new. In a folder that the branch adds to `ui_library`, the parts that its files held at the start are not new. A removed part needs no yes.
 - In a web library, a name that draws nothing on the screen belongs in a `.ts` file. There it is no part and needs no yes.
 - New folder = an entry that the branch adds to `ui_library`. Show the person the folder and the parts in it. One yes for the folder is enough for the parts that its files held at the start. Each new part in the folder still needs its own yes, in a new file or in an old one.
-- Yes = one `Decision:` line in the `ux_reference` section of a plan that you edited on the same branch, in this form. If the branch changes a Ready or Complete plan, a Draft plan gives no yes and no `new` entry. `add` and the quoted names stand before the dash, and nothing else does. The quoted question is the one below, word for word, and you ask the person that question. A yes to another question does not count: ask again with this one.
+- Yes for a part or folder = one `Decision:` line in the `ux_reference` section of a plan that you edited on the same branch, in this form. If the branch changes a Ready or Complete plan, a Draft plan gives no yes and no `new` entry. `add` and the quoted names stand before the dash, and nothing else does. The quoted question is the one below, word for word, and you ask the person that question. A yes to another question does not count: ask again with this one.
   - One part: `Decision: add "<part>" — asked "Add the new part <part>?", the owner said "yes" <YYYY-MM-DD>`
   - Two parts in one question: `Decision: add "<part A>", "<part B>" — asked "Add the new parts <part A> and <part B>?", the owner said "yes" <YYYY-MM-DD>`. Three or more parts go in one line in the same way: `Decision: add "<part A>", "<part B>", "<part C>" — asked "Add the new parts <part A>, <part B> and <part C>?", the owner said "yes" <YYYY-MM-DD>`. The question names the parts in the order of the line.
   - One folder in each line: `Decision: add "<entry>" — asked "Add the folder <entry> to the library?", the owner said "yes" <YYYY-MM-DD>`

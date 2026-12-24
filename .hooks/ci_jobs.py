@@ -828,14 +828,13 @@ def shell_runs_it(raw: str, text: str, start: int) -> bool:
 
 def step_runs_check(job: object, step: object, scope: str = "") -> bool:
     """The step runs `check` whole, or the one `scope` of its shards, and neither the job, the step nor the shell line turns a failure into a pass."""
-    from workflow_blocking import SAFE_FALSE
+    from workflow_blocking import SAFE_FALSE, read_run
 
     if not isinstance(job, dict) or not isinstance(step, dict):
         return False
     if any(n.get("continue-on-error", False) not in SAFE_FALSE for n in (job, step)):
         return False
-    raw = str(step.get("run")).replace("\\\n", " ")
-    text = "\n".join(without_comment(line) for line in raw.splitlines())
+    raw, text = read_run(step)
     return any(
         whole_check_arguments(m[0])
         and check_scope(m[0]) == scope
@@ -908,11 +907,10 @@ def ci_check_gap(root: Path, sharded: bool = False) -> str | None:
         from gitlab_ci import gitlab_ci_check_gap
 
         return gitlab_ci_check_gap(root, sharded)
-    return workflow_gap(
-        parse_workflows(
-            {path.name: path.read_text() for path in project_workflows(root)}
-        ),
-        sharded,
+    from workflow_blocking import policy_gap
+
+    return policy_gap(
+        {path.name: path.read_text() for path in project_workflows(root)}, sharded
     )
 
 

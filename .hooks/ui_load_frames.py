@@ -5,6 +5,8 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
 from typing import cast
 
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
@@ -23,6 +25,18 @@ FRAME_PARTS = (
 )
 CONTENT = "article,section,aside,dialog,li,[role=dialog]"
 MOVE_PX = 1
+END_WIDTHS = {390: 320, 1280: 3840}
+END_RULES = frozenset(
+    [
+        "overflow",
+        "clipped-control",
+        "clipped-chrome",
+        "clipped-box",
+        "clipped-menu",
+        "tap-size",
+        "long-line",
+    ]
+)
 MOVES = 3
 WAIT_READY_JS = """(async () => {
 const sel = SEL_JSON;
@@ -58,8 +72,45 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
   parts[`${name} ${counts[name]}`] = [box.left, box.top + scrollY, box.right, box.bottom + scrollY].map(Math.round);
 }
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
-return JSON.stringify({ blank, parts, ran });
+const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
+BUSY_JS
+return JSON.stringify({ blank, parts, ran, holds, busy });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
+BUSY_JS = """const animated = (root) => root.getAnimations({ subtree: true }).some((a) => a.playState === "running" || a.pending);
+const onTop = (root) => root.querySelector(":modal,:popover-open,:fullscreen") !== null;
+const unjudged = (root) => animated(root) || onTop(root) || [root, ...root.querySelectorAll("*")].some((el) => el.shadowRoot && unjudged(el.shadowRoot));
+const busy = [], busyCounts = {}, regions = (window.__heBusy = {});
+for (const el of document.querySelectorAll('[aria-busy="true"]')) {
+  const count = (busyCounts[el.localName] = (busyCounts[el.localName] || 0) + 1);
+  if (!unjudged(el)) busy.push(`${el.localName} ${count}`);
+  regions[`${el.localName} ${count}`] = el;
+}"""
+PAINT_REGION = """(() => {
+const region = window.__heBusy?.[AT];
+if (!region) return false;
+window.__heStyle = region.getAttribute("style");
+region.style.setProperty("transition", "none", "important");
+for (const [name, value] of Object.entries(PAINT)) region.style.setProperty(name, value, "important");
+return true;
+})()"""
+RESTORE_REGION = """(() => {
+const region = window.__heBusy?.[AT], own = window.__heStyle;
+if (!region) return false;
+const kept = region.isConnected && Object.keys(PAINT).every((name) => region.style.getPropertyPriority(name) === "important");
+region.style.cssText = `${own || ""};transition:none!important`;
+getComputedStyle(region).opacity;
+region.style.cssText = own || "";
+if (region.getAttribute("style") !== own) {
+  if (own === null) region.removeAttribute("style");
+  else region.setAttribute("style", own);
+}
+return kept;
+})()"""
+MARK = {"background": "#f0f"}
+CORNER = {"background": "linear-gradient(#f0f, #f0f) 100% 100% / 2px 2px no-repeat"}
+HIDE = {"opacity": "0", "visibility": "hidden"}
+WHOLE_PAGE = "--full"
+WATCH = (3, 30)
 
 Finding = dict[str, object]
 Frame = dict[str, object]
@@ -94,9 +145,10 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, and whether a script file loaded."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and the name of each busy region in which the browser lists no running animation, since a picture of one shows a single moment, and no open modal dialog, popover or full-screen part, since hiding the region may leave it on the screen."""
     return (
-        FRAME_SCRIPT.replace("BLANK_JS", BLANK_JS)
+        FRAME_SCRIPT.replace("BUSY_JS", BUSY_JS)
+        .replace("BLANK_JS", BLANK_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
     )
@@ -177,7 +229,7 @@ def frames_before_code(
 
 
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
-    """A blank page or a missing frame part before the code runs, and a frame part that is missing or moved while the data loads."""
+    """A blank page or a missing frame part before the code runs, a frame part that is missing or moved while the data loads, and a busy region that shows nothing then."""
     parts = cast(dict[str, list[int]], loaded["parts"])
     early = cast(dict[str, list[int]], before["parts"])
     held = cast(dict[str, list[int]], loading["parts"])
@@ -196,7 +248,65 @@ def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding
         if part not in held
         or any(abs(a - b) > MOVE_PX for a, b in zip(box, held[part], strict=True))
     ]
-    return found + moved
+    return found + moved + empty_busy(loading)
+
+
+def picture(step: Callable[..., str], file: Path, *options: str) -> bytes:
+    """One picture of the held page; it shows page data, so its file goes at once."""
+    step("screenshot", *options, str(file))
+    data = file.read_bytes()
+    file.unlink()
+    return data
+
+
+def painted_picture(
+    step: Callable[..., str], file: Path, at: str, paint: dict[str, str], *options: str
+) -> bytes | None:
+    """The picture with one style forced on the region, which then gets its own style back; None when the region left the page or lost the forced style, so the picture proves nothing."""
+    region, forced = json.dumps(at), json.dumps(paint)
+    step("eval", PAINT_REGION.replace("[AT]", f"[{region}]").replace("PAINT", forced))
+    try:
+        data = picture(step, file, *options)
+    finally:
+        restore = RESTORE_REGION.replace("[AT]", f"[{region}]")
+        kept = json.loads(step("eval", restore.replace("PAINT", forced)))
+    return data if kept else None
+
+
+def proven_empty(step: Callable[..., str], held: Frame) -> list[str]:
+    """The busy regions of the held page that a mark shows on the screen (so in view, on a page that does not move), that are not cut off (a mark in the last corner changes the whole page) and show nothing (hiding them changes no byte of the whole page). A region that changes the screen when it hides needs no picture of the whole page. No region gets a finding when the last pictures, for the seconds and the pictures of `WATCH`, see the page change."""
+    if not held.get("holds") or not held["busy"]:
+        return []
+    empty: list[str] = []
+    with TemporaryDirectory(prefix="hard-eng-look-") as folder:
+        file = Path(folder) / "held.png"
+        screen, page = picture(step, file), None
+        for at in cast(list[str], held["busy"]):
+            if painted_picture(step, file, at, MARK) in (None, screen):
+                continue
+            if painted_picture(step, file, at, HIDE) != screen:
+                continue
+            page = page or picture(step, file, WHOLE_PAGE)
+            if painted_picture(step, file, at, CORNER, WHOLE_PAGE) in (None, page):
+                continue
+            if painted_picture(step, file, at, HIDE, WHOLE_PAGE) == page:
+                empty.append(at)
+        if not empty or picture(step, file) != screen:
+            return []
+        seconds, pictures = WATCH
+        end, taken = monotonic() + seconds, 0
+        while picture(step, file, WHOLE_PAGE) == page:
+            taken += 1
+            if taken >= pictures and monotonic() >= end:
+                return empty
+    return []
+
+
+def empty_busy(held: Frame) -> list[Finding]:
+    return [
+        {"rule": "empty-busy", "at": at}
+        for at in cast(list[str], held.get("empty", []))
+    ]
 
 
 StatePage = tuple[bool, list[Finding]]
@@ -288,7 +398,9 @@ def held_page(
             f"close session {session} and capture again"
         )
     loading, found = page_frame(step), measure()
-    return held[0], loading, found, json.loads(step("eval", PAGE_TEXT))
+    text = json.loads(step("eval", PAGE_TEXT))
+    loading["empty"] = proven_empty(step, loading)
+    return held[0], loading, found, text
 
 
 def check_settled(step: Callable[..., str], width: int) -> tuple[str, bool]:
@@ -387,6 +499,25 @@ def _judge_state(
     return None if found is None else (page[0], found)
 
 
+def end_page(
+    step: Callable[..., str],
+    measure: Callable[[], tuple[list[Finding], bool]],
+    url: str,
+    landed: str,
+    end: int,
+    wait_steps: Sequence[Sequence[str]],
+    auth_state: str | None,
+) -> StatePage | None:
+    """The loaded page at one end of the screen range: measured only, with no picture, and opened again, since the captured page holds fixed boxes in place of its frames."""
+    if wait_steps:
+        fresh_open(step, end, auth_state)
+    else:
+        step("set", "viewport", str(end), "900")
+    opened = _wait_ready(step, state_open(step, url, (), ""), wait_steps)
+    page = _judge_state(step, measure, landed, list, opened)
+    return page and (False, [item for item in page[1] if item["rule"] in END_RULES])
+
+
 def state_pages(
     step: Callable[..., str],
     measure: Callable[[], tuple[list[Finding], bool]],
@@ -396,8 +527,13 @@ def state_pages(
     wait_steps: Sequence[Sequence[str]],
     auth_state: str | None,
 ) -> dict[int, dict[str, StatePage | None]]:
-    """At each width, the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
+    """At each width, the ends of the screen range (`END_WIDTHS`), each kept with the nearest captured width under a state named after the end, then the page with every data request failed, then with every list in its JSON data replies emptied; taken after every loaded capture, so a page that signs out or keeps the empty list cannot change them, and the error first, so a kept empty list cannot show in it. A page that lands elsewhere than the loaded page, never reaches its wait step, never moves past the held page or leaves while it is measured is None."""
     pages: dict[int, dict[str, StatePage | None]] = {width: {} for width in places}
+    for width in sorted(END_WIDTHS.keys() & places):
+        end, landed = END_WIDTHS[width], places[width][1]
+        pages[width][f"{end} px"] = end_page(
+            step, measure, url, landed, end, wait_steps, auth_state
+        )
     if not wait_steps:
         step(*FAIL_DATA)
     for state, setup in (("error", ()), ("empty", EMPTY_ON)):
@@ -438,6 +574,8 @@ def add_states(
         for state, page in pages[width].items():
             if page is None:
                 missed.append(state)
+            elif state.endswith(" px"):
+                payload["findings"] += end_only(state, page[1], loaded)
             else:
                 payload["findings"] += state_extra(state, *page, loaded)
         if missed:
@@ -450,6 +588,16 @@ def add_states(
                 file=sys.stderr,
             )
         record.write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def end_only(state: str, found: list[Finding], loaded: list[Finding]) -> list[Finding]:
+    """The findings of an end of the screen range that the captured width does not show at the same place, whatever their sizes."""
+    seen = {(item["rule"], item.get("at")) for item in loaded}
+    return [
+        {**item, "state": state}
+        for item in found
+        if (item["rule"], item.get("at")) not in seen
+    ]
 
 
 def state_only(

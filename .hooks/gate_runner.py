@@ -356,15 +356,6 @@ def prepared_command(
     return command
 
 
-def print_covered(gate: Gate, started: float) -> None:
-    reason = (
-        ": uv.lock locks no third-party package to scan"
-        if gate.get("role") == "vulnerabilities"
-        else " by selected child checks"
-    )
-    print(f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s")
-
-
 def run_limited_gate(
     group: Group,
     gate: Gate,
@@ -374,15 +365,14 @@ def run_limited_gate(
     related_base: str | None = None,
 ) -> bool:
     started = time.monotonic()
-    result = None
+    result = report_path = coverage_path = None
     print(f"CHECK {group['path']}/{gate['name']}", flush=True)
     try:
-        report_path = coverage_path = None
         directory = ROOT / group["path"]
         expected_sources: set[Path] = set()
         command = prepared_command(group, gate, timeout, groups)
         if not command:
-            print_covered(gate, started)
+            gate_times.print_covered(gate, started)
             return False
         from process_group import (
             gate_status_line,
@@ -393,7 +383,6 @@ def run_limited_gate(
         from reports import (
             SCANNERS,
             dart_test_failure,
-            judge_test_reports,
             related_command,
             scanner_result,
         )
@@ -492,9 +481,15 @@ def run_limited_gate(
                 timeout,
             )
         )
-        if result.returncode == 0 and coverage_path is not None:
-            judge_test_reports(
-                (report_path, coverage_path), kind, tests, directory, expected_sources
+        if coverage_path is not None and report_path is not None:
+            from perf_split import judge_tests
+
+            result = judge_tests(
+                result,
+                (ROOT, group, gate),
+                (report_path, coverage_path),
+                expected_sources,
+                timeout,
             )
         after_run(
             group,

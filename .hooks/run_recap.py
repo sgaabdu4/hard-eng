@@ -1,19 +1,59 @@
-"""The regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
+"""The tests gate and the language of a test, the regression proofs that a check owes, and the recap of every failure of a failed check (#1634)."""
 
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from gate_config import Gate, Group
+from gate_config import TEST_FOLDERS, Gate, Group
 from gate_schedule import CI_LEAVES
 from gate_times import gate_key
 
+JS_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"})
 NO_OWNER = "no tests gate of this check runs tests at its path in its language"
 SWIFT_LOCK = (
     "its fix changes Podfile.lock or Package.resolved, and Hard Eng does not run "
     "a Swift test before such a fix"
 )
 PASSES = "a check in which it passes proves it"
+NO_DART = "Hard Eng proves a Dart row in the full check, not at the fix"
+NO_RUN = "(no run): Hard Eng cannot build a run of this one test"
 LOCKFILE = f"a lockfile gate failed in this check; {PASSES}"
+PASSED, FAILED, ERROR, SKIPPED, NOT_RUN = (
+    "passed",
+    "failed",
+    "error",
+    "skipped",
+    "not run",
+)
+EXPECTED = "expected failure"
+FIX_HEAD = "make it pass at the head first"
+HEAD_ENDS = {
+    FAILED: ("fails at the head", FIX_HEAD),
+    ERROR: ("ends with an error at the head", FIX_HEAD),
+    SKIPPED: (
+        "is skipped at the head",
+        "remove the skip, or run this check where the test runs",
+    ),
+    EXPECTED: (
+        "is marked as an expected failure at the head",
+        f"remove the mark and {FIX_HEAD}",
+    ),
+}
+SKIPS = "the runner reports this test as skipped"
+RUNNERS = {
+    "python": "`pytest`",
+    "javascript": "`bun test`",
+    "swift": "`swift test` or `xcodebuild test`",
+}
+WHY = {
+    ERROR: "the runner reports an error for this test or its file",
+    SKIPPED: f"{SKIPS}; only a check in which it runs can prove it",
+    NOT_RUN: "its result does not name this test",
+    EXPECTED: "the runner reports an expected failure of this test",
+}
+MARKED = (
+    f"{WHY[EXPECTED]}, not a failure; remove the expected-failure mark or call, so "
+    "that the test fails before the fix"
+)
 Candidate = tuple[str, str, str, frozenset[str], str]
 Others = tuple[list[str], list[str], list[str], list[str], bool]
 BLOCK = "Hard Eng: every failure of this run"
@@ -28,16 +68,57 @@ GATE, FAULT, RULE, PROOF, SKIP, JUDGE = LABELS = (
 EDITS = "a gate changed pushed files"
 
 
+def _test_language(test_path: str) -> str | None:
+    suffix = PurePosixPath(test_path).suffix.lower()
+    if suffix == ".py":
+        return "python"
+    if suffix in JS_SUFFIXES:
+        return "javascript"
+    if suffix == ".dart":
+        return "dart"
+    if suffix == ".swift":
+        return "swift"
+    return None
+
+
+def _all_test_groups(groups: list[Group]) -> list[tuple[Group, Gate]]:
+    return [
+        (group, gate)
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") == "tests"
+    ]
+
+
+def _is_test_input(rel: str) -> bool:
+    path = PurePosixPath(rel)
+    if {"vendor", "node_modules"} & set(path.parts):
+        return False
+    return (
+        any(p.lower() in TEST_FOLDERS or p.endswith("Tests") for p in path.parts[:-1])
+        or path.name == "conftest.py"
+        or path.name.startswith("test_")
+        or path.name.endswith("Tests.swift")
+        or path.stem.endswith(("_test", ".test", ".spec"))
+    )
+
+
 @dataclass
 class Tally:
     owed: dict[str, dict[tuple[str, str, str], str]] = field(default_factory=dict)
     elsewhere: dict[int, set[tuple[str, str, str]]] = field(default_factory=dict)
     ran: int = 0
     kept: int = 0
+    quick: bool = False
+    building: bool = False
+    unproved: dict[Candidate, tuple[str, str]] = field(default_factory=dict)
 
-    def owe(self, reason: str, cand: Candidate) -> None:
+    def owe(self, reason: str, cand: Candidate, state: str = "") -> None:
+        """Name a proof that this check does not give; `state` is the result of the test run that gave none."""
         path, _, node, _, fix = cand
         self.owed.setdefault(reason, {})[(path, node, fix)] = f"{path}::{node}"
+        if state:
+            self.unproved[cand] = (reason, state)
 
     def other_job(
         self, root: Path, owner: tuple[Group, Gate], cand: Candidate, shard: str | None
@@ -80,6 +161,75 @@ class Tally:
                 f"{failed} failed, {owed} owed.",
                 flush=True,
             )
+
+
+def head_refusal(test: str, end: tuple[str, str]) -> str:
+    ends, step = end
+    return f"{test} {ends}, so it cannot prove the fix; {step}"
+
+
+def many_classes(path: str, names: list[str]) -> tuple[str, str]:
+    """The end of a row whose name more than one class of the test file defines."""
+    shown = ", ".join(f"`{name}`" for name in names)
+    leaf = names[0].rpartition("::")[2]
+    return (
+        f"is defined by more than one class ({shown})",
+        f"write the class in the row: `{path}::<Class>::{leaf}`",
+    )
+
+
+def no_form(group: Group, gate: Gate) -> tuple[str, str]:
+    """The end of a row whose tests gate cannot run one test."""
+    key, runner = gate_key(group, gate, None), RUNNERS[group.get("language", "")]
+    return (
+        f"has no run of its own, as its tests gate {key} has no form that runs this one test",
+        f"make that gate run this file with {runner}",
+    )
+
+
+def no_stop(where: str) -> tuple[str, str]:
+    """The end of a run that wrote its report and passed the time limit."""
+    return (
+        f"wrote its report {where}, but its run did not stop within the time limit",
+        "make the run of this one test stop by itself first",
+    )
+
+
+def no_start(error: OSError) -> tuple[str, str]:
+    return (
+        f"has no run at the head ({error})",
+        "repair that error and run this check again",
+    )
+
+
+def owed_why(state: str, clash: tuple[str, str] | None, *, expected: bool) -> str:
+    """Why the result of a test proves nothing."""
+    if clash:
+        said, run = clash
+        return f"the report says that this test {said}, but its run {run}"
+    return WHY[EXPECTED if expected and state == NOT_RUN else state]
+
+
+def clash_end(said: str, run: str) -> tuple[str, str]:
+    """The end at the head of a test whose report says one thing and whose run says another."""
+    clean = "make the run of this one test end with exit code 0 first"
+    ends = f"{said} at the head by its report, but its run {run}"
+    return ends, FIX_HEAD if said == FAILED else clean
+
+
+def passes_before(path: str, name: str, pre_fix: str) -> str:
+    return (
+        f"`{path}::{name}` passes on the code before the fix at "
+        f"`{pre_fix[:12]}`; it does not reproduce the bug."
+    )
+
+
+def not_red(path: str, name: str, pre_fix: str, code: int, output: str) -> str:
+    tail = " ".join(output.strip().splitlines()[-3:])[:200]
+    return (
+        f"`{path}::{name}` did not run and fail on the pre-fix tree at "
+        f"`{pre_fix[:12]}` (exit {code}): {tail}"
+    )
 
 
 def no_gate() -> str:

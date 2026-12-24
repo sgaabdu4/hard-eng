@@ -45,6 +45,30 @@ def state_key(root: Path, point: str, plans: list[Path]) -> tuple[Path, str] | N
     return Path(lines[2]) / "hard-eng" / "branch-checks" / name, name
 
 
+def branch_blobs(root: Path, point: str) -> list[tuple[str, dict[str, list[str]]]]:
+    """Each commit of the branch, oldest first, with the blob id of each file that it changed, before and after it; a missing file has an empty id."""
+    log = ["log", "--reverse", "--raw", "--no-abbrev", "--no-renames", "-z"]
+    log += ["--no-show-signature", "--format=%x01%H", f"{point}..HEAD"]
+    done = subprocess.run(
+        ["git", *log],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=True,
+    )
+    commits: list[tuple[str, dict[str, list[str]]]] = []
+    for chunk in done.stdout.split("\x01")[1:]:
+        sha, *parts = (part.lstrip("\n") for part in chunk.split("\0"))
+        blobs = {
+            name: [blob.strip("0") and blob for blob in facts.split()[2:4]]
+            for facts, name in zip(parts[::2], parts[1::2], strict=False)
+            if facts.startswith(":")
+        }
+        commits.append((sha, blobs))
+    return commits
+
+
 def passed(key: tuple[Path, str] | None) -> bool:
     return key is not None and key[0].is_file()
 

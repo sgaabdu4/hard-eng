@@ -154,3 +154,16 @@ def test_a_setup_rerun_keeps_the_old_name_in_sources_and_the_cov_value(
     tests = next(gate for gate in package["checks"] if gate["role"] == "tests")
     assert package["sources"] == ["oldname"]
     assert "--cov=oldname" in tests["command"]
+
+
+def test_a_branch_that_two_joined_lcov_records_hold_counts_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = "SF:lib/a.dart\nDA:1,1\nBRDA:1,0,0,{}\nBRDA:1,0,1,-\nend_of_record\n"
+    path = tmp_path / "lcov.info"
+    path.write_text(record.format("-") + record.format(3))
+    source = tmp_path / "lib/a.dart"
+    source.parent.mkdir()
+    source.write_text("int a() => 1;\n")
+    line_coverage(path, "dart-tests", tmp_path, {source})
+    assert "Branch coverage: 1/2 (50.00%; informational)" in capsys.readouterr().out

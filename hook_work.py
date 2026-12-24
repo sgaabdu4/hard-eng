@@ -411,6 +411,7 @@ class Measured(NamedTuple):
     timed: str | None = None
     linked: "Measured | None" = None
     stored: bool = False
+    recount: str = ""
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -589,32 +590,42 @@ def unlike_ends(counted: Counted) -> tuple[str, str] | None:
     return None
 
 
-def stored_holds(
+def head_doubt(
     clones: dict[str, Clone],
     counted: Counted,
     opened: dict[str, OpenCounts],
     source: Path,
-) -> bool:
-    """A stored base judges head only where head raises no doubt: it passes and loads the same outside files."""
-    return (
-        not blocker(counted, clones["base"].entry.gates)
-        and not unlike_ends(counted)
-        and counts_fit(counted)
-        and not sampler_excess(counted)
-        and outside_names(opened["head"], source)
-        == outside_names(opened["base"], source)
-    )
+) -> str:
+    """Why head cannot be judged by a stored base, or nothing: head must pass and load the same outside files."""
+    unlike = unlike_ends(counted)
+    if reason := blocker(counted, clones["base"].entry.gates) or (unlike and unlike[1]):
+        return reason
+    if names := misfits(counted):
+        return "; ".join(
+            f"head has more {name} ({low['head']}, stored base {low['base']}, noise {noise(counted, name)})"
+            for name in sorted(names)
+            for low in [lows(counted, name)]
+        )
+    head, base = (outside_names(opened[side], source) for side in ("head", "base"))
+    if head != base:
+        return f"head opens other outside files: {sorted(head ^ base)}"
+    return ""
 
 
 SAMPLED = ("sampler reads", "sampler scans")
 
 
-def base_moved(held: Record, work: dict[str, int]) -> bool:
-    """This machine no longer counts in the unmeasured base run what it counted before the record was stored: calls may move by the noise, the sampler counts, which follow the run time, by their noise, and no other count at all."""
+def base_doubt(held: Record, warm: dict[str, Once]) -> str:
+    """Why this machine no longer counts what it counted before the record was stored, or nothing: calls may move by the noise, the sampler counts, which follow the run time, by their noise, and no other count at all."""
+    for side in BASES:
+        if warm[side].ending != (ending := held.counted[side][0]["ending"]):
+            return f'{side} ended as "{warm[side].ending}", stored "{ending}"'
+    work = warm["base"].work
     allowed = {name: noise(held.counted, name) for name in ("calls", *SAMPLED)}
-    return any(
-        abs(work[name] - held.unmeasured[name]) > allowed.get(name, 0)
+    return "; ".join(
+        f"{name} of base moved from {held.unmeasured[name]} to {work[name]} (allowed {allowed.get(name, 0)})"
         for name in COUNTS
+        if abs(work[name] - held.unmeasured[name]) > allowed.get(name, 0)
     )
 
 
@@ -630,16 +641,13 @@ def count_form(
         for side in SIDES
     }
     held = load_record(record, count_runs, (*COUNTS, "ending")) if record else None
-    if held and (
-        any(warm[side].ending != held.counted[side][0]["ending"] for side in BASES)
-        or base_moved(held, warm["base"].work)
-    ):
-        held = None
-    if held:
+    doubt = base_doubt(held, warm) if held else ""
+    if held and not doubt:
         counted, last_lines, opened = counted_runs(clones, count_runs, ("head",))
         counted.update(held.counted)
         opened.update(held.opened)
-        if stored_holds(clones, counted, opened, source):
+        doubt = head_doubt(clones, counted, opened, source)
+        if not doubt:
             return Measured(counted, None, last_lines, opened, stored=True)
         again, lines, names = counted_runs(clones, count_runs, BASES)
         counted.update({side: again[side] for side in BASES})
@@ -651,7 +659,7 @@ def count_form(
         if unlike := unlike_ends(counted):
             side, why = unlike
             last_lines[side] = str(counted[side][-1]["last line"])
-            return Measured(counted, None, last_lines, opened, why)
+            return Measured(counted, None, last_lines, opened, why, recount=doubt)
         if record:
             kept = Record(
                 {side: counted[side] for side in BASES},
@@ -659,7 +667,7 @@ def count_form(
                 warm["base"].work,
             )
             save_record(record, kept)
-    return Measured(counted, None, last_lines, opened)
+    return Measured(counted, None, last_lines, opened, recount=doubt)
 
 
 def measure(
@@ -711,6 +719,8 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
     ]
     if measured.stored:
         lines.insert(1, "  base and control counts: stored by an earlier run")
+    if measured.recount:
+        lines.insert(1, f"  stored counts not used: {measured.recount}")
     for count in COUNTS:
         low = lows(counted, count)
         lines.append(

@@ -574,7 +574,7 @@ def test_indexeddb_wait_capture_restores_every_start(
         "states_not_reached" not in json.loads(image.with_suffix(".json").read_text())
         for image in images
     )
-    assert len(opened) == 21 and all(opened)
+    assert len(opened) == 23 and all(opened)
 
 
 def test_indexeddb_click_capture_restores_each_width(

@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -146,3 +147,99 @@ def failure_detail(error: str | None, printed: str, place: str) -> str:
         text = WHITESPACE_RUN.sub(" ", printed).strip()
         return ": " + f"{text[:PRINT_LIMIT]} ({place})".strip()
     return ": " + WHITESPACE_RUN.sub(" ", error).strip()[:300]
+
+
+def dart_json_verdict(output: str) -> str | None:
+    """Return `'fail'`, `'pass'`, or `None` from Dart `--reporter=json` output."""
+    loader_ids: set[int] = set()
+    passed = failed = 0
+    for event in dart_event_lines(output):
+        kind = event.get("type")
+        if kind == "testStart" and isinstance(t := event.get("test"), dict):
+            if (
+                isinstance(tid := t.get("id"), int)
+                and t.get("line") is None
+                and t.get("root_line") is None
+                and not t.get("groupIDs")
+                and str(t.get("name") or "").startswith("loading ")
+            ):
+                loader_ids.add(tid)
+        elif kind == "testDone":
+            tid = event.get("testID")
+            if (
+                event.get("hidden")
+                or event.get("skipped")
+                or (isinstance(tid, int) and tid in loader_ids)
+            ):
+                continue
+            result = event.get("result")
+            passed += int(result == "success")
+            failed += int(result in {"failure", "error"})
+    return "fail" if failed > 0 else ("pass" if passed > 0 else None)
+
+
+def dart_test_state(
+    output: str, exact: str, in_file: Callable[[str], bool]
+) -> tuple[str, bool]:
+    """The result of one named test in the events of a finished run, and whether the report as a whole proves it: a pass needs a last word that says that the run passed."""
+    from run_recap import ERROR, FAILED, NOT_RUN, PASSED, SKIPPED
+
+    suites: dict[object, str] = {}
+    tests: dict[object, tuple[str, str]] = {}
+    seen: set[str] = set()
+    events = dart_event_lines(output)
+    for event in events:
+        kind = event.get("type")
+        if kind == "suite" and isinstance(suite := event.get("suite"), dict):
+            suites[suite.get("id")] = str(suite.get("path") or "")
+        elif kind == "testStart" and isinstance(test := event.get("test"), dict):
+            place = suites.get(test.get("suiteID"), "")
+            tests[test.get("id")] = (place, str(test.get("name") or ""))
+        elif kind == "testDone" and event.get("hidden") is False:
+            place, name = tests.get(event.get("testID"), ("", ""))
+            passed = event.get("result") == "success"
+            if name == exact and in_file(place):
+                skipped = event.get("skipped") is not False
+                seen.add(SKIPPED if skipped else PASSED if passed else FAILED)
+            elif not passed:
+                seen.add(ERROR)
+    if not events or events[-1].get("type") != "done":
+        return NOT_RUN, False
+    order = (FAILED, SKIPPED, PASSED, ERROR)
+    state = next((state for state in order if state in seen), NOT_RUN)
+    won = events[-1].get("success") is True
+    return state, state == FAILED or won and state == PASSED
+
+
+def _dart_no_start(
+    path: str, name: str, pre_fix: str, code: int, output: str, copies: Sequence[str]
+) -> str:
+    return (
+        f"`{path}::{name}` could not start on the pre-fix tree at `{pre_fix[:12]}` "
+        f"(exit {code}): {start_error(output) or 'no output'}"
+        f"{stale_copies(copies)}"
+    )
+
+
+def _dart_passes(path: str, name: str, pre_fix: str, copies: Sequence[str]) -> str:
+    from run_recap import passes_before
+
+    if not copies:
+        return passes_before(path, name, pre_fix)
+    return (
+        f"`{path}::{name}` passes on the pre-fix tree at `{pre_fix[:12]}`, but that "
+        "tree holds generated files copied from the checkout while its Dart "
+        "sources differ, so they may hold fixed code: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )
+
+
+def stale_copies(copies: Sequence[str]) -> str:
+    """The sentence that names the generated files a pre-fix tree that could not start got as copies."""
+    if not copies:
+        return ""
+    return (
+        " That tree holds generated files copied from the checkout while its "
+        "Dart sources differ, so they may be stale: "
+        + ", ".join(f"`{copy}`" for copy in copies[:5])
+    )

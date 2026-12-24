@@ -353,7 +353,7 @@ def _plan_state(
     problems = [Problem("", text) for text in (*unread_problems, *syntax_problems)]
     if unchanged:
         problems += _unchanged_plans_problem(
-            root, evidence, unchanged, head, base_branch, edits
+            root, evidence, unchanged, head, base_branch, edits, visible
         )
     return unchanged, plan_routes, problems
 

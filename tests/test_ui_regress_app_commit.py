@@ -485,15 +485,17 @@ def test_the_before_steps_repeat_a_manual_opening_at_each_width(
         for item in re.findall(r"`([^`]+)`", refusal)
         if item.startswith(("git switch", "python3 .hooks/hard-eng.py browser"))
     ]
-    assert len(commands) == 3 * len(WIDTHS), refusal
+    assert len(commands) == 6 * len(WIDTHS), refusal
     for index, width in enumerate(WIDTHS):
-        switch, take, back = commands[3 * index : 3 * index + 3]
-        assert f"{width} x 900, open /account/?tab=summary" in refusal
-        assert switch == f"git switch --detach {first[:12]}" and back == "git switch -"
-        assert take == f"{measure} before"
-        run_printed(root, switch, site)
-        measure_opening(root, site, width, take)
-        run_printed(root, back, site)
+        block = commands[6 * index : 6 * index + 6]
+        assert block[0] == f"git switch --detach {first[:12]}"
+        assert block[-1] == "git switch -"
+        assert block[1].endswith(f"set viewport {width} 900")
+        assert block[2].endswith("open '<url>/account/?tab=summary'")
+        assert block[3] == f"{measure.replace('<name>', '<fresh-name>')} before"
+        name = session()
+        for command in block:
+            run_printed(root, command.replace("<fresh-name>", name), site)
     assert head_of(root) == head
     assert proof(root) == ""
 

@@ -1,6 +1,8 @@
 # Branch checks
 
-These rules read the branch's commits, from the branch point to the tip. `check` and CI run them. `check --quick` skips them; the Stop hook runs that quick form. A branch whose plan set is empty is not judged by them. A pass is kept in the git folder for its commit, base tip and plan text; a repeat `check` at that state, with no other uncommitted change, skips them. Plan and build so that each rule holds.
+These rules read the branch's commits, from the branch point to the tip. `check` and CI run them. `check --quick`, which the Stop hook runs, judges them only when a `Regression:` row of a plan names a file that the branch changed. It gives no fault for a row whose test no commit of the branch adds; the full check judges that row. When no `Regression:` row names a changed file, the quick check skips these rules.
+
+A branch whose plan set is empty is not judged by them. A pass is kept in the git folder for its commit, base tip and plan text; a repeat `check` at that state, with no other uncommitted change, skips them. Plan and build so that each rule holds.
 
 A test, screen change or new route, screen or message file never fails when its commit is older than the rules. Plan and mock lines in older commits still count. Mock first judges the first newer screen change. Older means that its author date is before the commit date of the commit in this project's history that added `.hooks/plan_order.py`. A rebase keeps author dates.
 

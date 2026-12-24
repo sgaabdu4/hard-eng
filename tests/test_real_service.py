@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -276,3 +277,159 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
             ci.setattr(plans, "default_branch_point", no_lookup)
             assert record_problem(root, PLAN, base) is None
             assert record_problems(root, None) == []
+
+
+SESSION = "0a1b2c3d-1111-2222-3333-444455556666"
+SQL = "mcp__database__execute_sql"
+SECRET = "row-secret-8841"
+Row = dict[str, object]
+
+
+LATER = "2999-01-01T00:00:00.000Z"
+EARLIER = "2000-01-01T00:00:00.000Z"
+
+
+def use(call: str, tool: str = SQL, at: str = LATER) -> Row:
+    part = {
+        "type": "tool_use",
+        "id": call,
+        "name": tool,
+        "input": {"query": SECRET},
+    }
+    return {"type": "assistant", "timestamp": at, "message": {"content": [part]}}
+
+
+def result(call: str, **extra: object) -> Row:
+    part = {"type": "tool_result", "tool_use_id": call, "content": SECRET, **extra}
+    return {"type": "user", "timestamp": LATER, "message": {"content": [part]}}
+
+
+def said(text: str) -> Row:
+    part = {"type": "text", "text": text}
+    return {"type": "assistant", "message": {"content": [part]}}
+
+
+def mcp_record(
+    root: Path, rows: list[Row] | None, tool: str = SQL
+) -> subprocess.CompletedProcess[str]:
+    home = root.parent / "home"
+    log = home / f".claude/projects/repo/{SESSION}.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.unlink(missing_ok=True)
+    if rows is not None:
+        log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    words = ["--plan", PLAN, "--target", "staging", "--", tool]
+    return subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "real-service", *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=os.environ | {"HOME": str(home), "CLAUDE_CODE_SESSION_ID": SESSION},
+    )
+
+
+def said_passed(tmp_path: Path) -> tuple[Path, str, str]:
+    """A task branch whose plan says Passed, with its base and head commits."""
+    root, base = project(tmp_path, REQUIRED)
+    (root / PLAN).write_text(plan_text(LINES[0]))
+    return root, base, commit(root, "the run line says Passed")
+
+
+def test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from real_service import record_problem
+
+    local_run(monkeypatch)
+    root, base, _ = said_passed(tmp_path)
+    problem = record_problem(root, PLAN, base) or ""
+    assert "a line equal to the one at the base needs no record" in problem
+    assert "-- mcp__<server>__<tool>`" in problem
+
+
+def test_a_returned_mcp_call_of_the_session_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from real_service import record_problem
+
+    local_run(monkeypatch)
+    root, base, head = said_passed(tmp_path)
+    called = use("call-1")
+    done = mcp_record(root, [called, result("call-1")])
+    assert done.returncode == 0, done.stderr
+    [entry] = records(root)
+    assert set(entry) == {
+        "commit",
+        "branch",
+        "plan",
+        "target",
+        "mcp",
+        "called",
+        "time",
+    }
+    assert (entry["commit"], entry["mcp"], entry["called"]) == (
+        head,
+        SQL,
+        called["timestamp"],
+    )
+    stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
+    assert SECRET not in stored + done.stdout + done.stderr
+    assert record_problem(root, PLAN, base) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "recorded"),
+    [("app.py", False), ("new.py", False), (PLAN, True), ("notes.md", True)],
+)
+def test_a_call_beside_an_uncommitted_code_change_is_not_recorded(
+    tmp_path: Path, name: str, recorded: bool
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    (root / "app.py").write_text("one = 1\n")
+    commit(root, "code")
+    with (root / name).open("a") as file:
+        file.write("\n")
+    done = mcp_record(root, [use("call-1"), result("call-1")])
+    assert (done.returncode == 0) is recorded, done
+    assert len(records(root)) == recorded
+    if not recorded:
+        assert f"{name} is not committed" in done.stderr
+        assert "commit it if it belongs to the change" in done.stderr
+
+
+def test_a_renamed_file_is_named_with_both_names(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    (root / "notes.txt").write_text("one note\n" * 9)
+    commit(root, "notes")
+    git(root, "mv", "notes.txt", "notes.md")
+    done = mcp_record(root, [use("call-1"), result("call-1")])
+    assert done.returncode == 1 and records(root) == []
+    assert "real-service: notes.txt is not committed" in done.stderr
+
+
+def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    claimed = json.dumps([use("call-1"), result("call-1")])
+    cases: dict[str, list[Row] | None] = {
+        "failed": [use("call-1"), result("call-1", is_error=True)],
+        "failed last": [
+            use("call-1"),
+            result("call-1"),
+            use("call-2"),
+            result("call-2", is_error=True),
+        ],
+        "no result": [use("call-1")],
+        "before the head commit": [use("call-1", at=EARLIER), result("call-1")],
+        "only words": [said(f"I called {SQL}: {claimed}")],
+        "output of a shell": [
+            use("call-1", "Bash"),
+            result("call-1") | {"toolUseResult": claimed},
+        ],
+        "another tool": [use("call-1", "mcp__database__list"), result("call-1")],
+        "no session log": None,
+    }
+    for case, rows in cases.items():
+        done = mcp_record(root, rows)
+        assert done.returncode == 1 and "no record" in done.stderr, (case, done)
+        assert records(root) == [], case
