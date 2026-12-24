@@ -757,6 +757,31 @@ fn a_lock_that_only_loses_packages_needs_no_list() -> Fine {
 }
 
 #[test]
+fn a_lock_that_only_loses_a_package_of_another_registry_needs_no_list() -> Fine {
+    let mut repo = based_on("supply-lost-private", &[("left-pad", "1.3.0")])?;
+    let private = |name: &str, host: &str| {
+        let at = format!("https://{host}/{name}/-/{name}-1.0.0.tgz");
+        entry(name, "1.0.0").replace("\"\"", &format!("\"{at}\""))
+    };
+    let put = |old: &str, new: &str| repo.edit("bun.lock", |text| text.replacen(old, new, 1));
+    let (one, two) = (
+        private("own-one", "npm.shop.test"),
+        private("own-two", "npm.shop.test"),
+    );
+    let head = "  \"packages\": {\n";
+    put(head, &format!("{head}{one}{two}"))?;
+    git(&repo.root, &["commit", "-qam", "private packages"])?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&two, "")?;
+    repo.base = base;
+    has(&check(&repo)?, true, &[]);
+    let put = |old: &str, new: &str| repo.edit("bun.lock", |text| text.replacen(old, new, 1));
+    put(&one, &private("own-one", "npm.other.test"))?;
+    has(&check(&repo)?, false, &["packages (no-list) run"]);
+    Ok(())
+}
+
+#[test]
 fn an_old_fault_is_counted_and_a_new_one_blocks() -> Fine {
     let repo = based_on("supply-faults", &[("lodash", "4.17.20")])?;
     let faults = format!("{LODASH} GHSA-old CWE-79\nleft-pad@1.3.0 GHSA-new CWE-79\n");
