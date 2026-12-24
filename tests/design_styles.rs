@@ -158,3 +158,52 @@ fn a_module_sheet_that_changes_alone_is_judged_by_the_parts_that_get_its_class()
     assert_eq!(ran.found(), [line], "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn an_old_style_in_a_renamed_folder_is_old_and_a_new_line_there_is_new() -> Fine {
+    let old = format!("{APP}/shop/view.tsx");
+    let text = view(PAINTED);
+    let mut files = base_files();
+    files.push((&old, &text));
+    let repo = based("design-style-renamed", &folders(), &files)?;
+    let app = repo.root.join(APP);
+    std::fs::rename(app.join("shop"), app.join("store"))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    let more = "export const more = <Button style={{ color: \"red\" }}>more</Button>;\n";
+    let new = format!("{APP}/store/view.tsx");
+    repo.append(&new, more)?;
+    let ran = check(&repo)?;
+    let line = text.lines().count() + 1;
+    assert_eq!(
+        ran.found(),
+        [format!("{new}:{line} part-style")],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
+fn a_part_behind_a_pattern_in_the_exports_of_a_package_is_a_part() -> Fine {
+    let button = format!("{UI}/kit/button.tsx");
+    let files = [(button.as_str(), BUTTON)];
+    let repo = based("design-style-exports", &folders(), &files)?;
+    repo.edit("packages/shared/package.json", |text| {
+        let pattern = "\"exports\": {\n    \"./*\": \"./src/ui/kit/*.tsx\",";
+        text.replace("\"exports\": {", pattern)
+    })?;
+    let shop = format!("{APP}/shop/view.tsx");
+    let text = format!(
+        "import {{ Button }} from \"@fixture/shared/button\";\nexport const view = <Button style={{{{ color: \"red\" }}}}>buy</Button>;\n"
+    );
+    put(&repo, &shop, &text)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{shop}:2 part-style")],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}

@@ -283,3 +283,23 @@ fn a_file_of_the_pages_folder_that_shows_no_page_of_its_own_needs_no_template() 
     assert_eq!(ran.found(), [about], "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_page_drawn_with_its_own_styled_parts_blocks_and_a_markdown_page_is_named() -> Fine {
+    let config = "export default { pageExtensions: [\"ts\", \"tsx\", \"mdx\"] };\n";
+    let mut files = base_files();
+    files[0] = ("packages/app-one/next.config.mjs", config);
+    let repo = based("design-page-styled", &folders(), &files)?;
+    // The name of an installed package stands for that of the styling package.
+    let styled = "import styled from \"@types/bun\";\nconst Wrap = styled.main`padding: 9px;`;\nconst Title = styled(Wrap)`color: red;`;\nexport default function Page() {\n  return (\n    <Wrap>\n      <Title>bill</Title>\n    </Wrap>\n  );\n}\n";
+    put(&repo, &page("billing"), styled)?;
+    put(&repo, &format!("{APP}/terms/page.mdx"), "# Terms\n")?;
+    let ran = check(&repo)?;
+    let wanted = [format!("{} page-template", page("billing"))];
+    assert_eq!(ran.found(), wanted, "{}", ran.said);
+    let named = ran.told();
+    let named = named.lines().find(|line| line.contains("not judged"));
+    let is_named = named.is_some_and(|line| line.contains("terms/page.mdx"));
+    assert!(is_named, "{}", ran.said);
+    Ok(())
+}
