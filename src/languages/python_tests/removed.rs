@@ -229,7 +229,14 @@ impl Bench<'_> {
         }
         let mut failed = BTreeMap::new();
         for ((file, _, report), output) in starts.iter().zip(self.outputs(&tests, &starts)?) {
-            let findings = match read(self.root, self.folder, file, &output, report) {
+            let findings = match read(
+                self.root,
+                self.folder,
+                file,
+                &output,
+                report,
+                &BTreeSet::new(),
+            ) {
                 Ok((findings, _)) => findings,
                 Err(why) => return Ok(Err(why)),
             };
@@ -400,6 +407,10 @@ fn lost_words(loaded: &Loaded, before: &BTreeMap<String, Vec<u8>>) -> BTreeSet<S
 
 /// Whether a test failed only because it names what the change took away.
 fn names_lost(said: &str, lost: &BTreeSet<String>) -> bool {
+    // The code gives nothing now, so the name after it says nothing about what is gone.
+    if said.contains("'NoneType' object has no attribute") {
+        return false;
+    }
     GONE.iter().any(|start| {
         let name = said
             .split_once(start)

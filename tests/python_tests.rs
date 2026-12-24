@@ -773,8 +773,21 @@ fn settings_of_a_tool_and_steps_of_a_migration_need_no_python_test_and_own_code_
 -> Tested {
     let repo = project("py-tools", &[])?;
     let own = "def workers() -> int:\n    return 2\n";
-    for file in ["noxfile.py", "docs/source/conf.py", "gunicorn.conf.py"] {
+    for file in ["docs/source/conf.py", "gunicorn.conf.py"] {
         judge(&repo, file, own, None)?;
+    }
+    for (file, first) in [
+        ("noxfile.py", "import nox"),
+        ("setup.py", "from setuptools import setup"),
+        ("alembic/env.py", "from alembic import context"),
+        (
+            "manage.py",
+            "from django.core.management import execute_from_command_line",
+        ),
+    ] {
+        judge(&repo, file, &format!("{first}\n\n\n{own}"), None)?;
+        let other = format!("app/{}", file.rsplit('/').next().unwrap_or(file));
+        judge(&repo, &other, own, Some(&format!("{other}:1 not-covered")))?;
     }
     judge(&repo, "app/conf.py", own, Some("app/conf.py:1 not-covered"))?;
     let alembic = "\"\"\"Add a table.\"\"\"\n\nfrom alembic import op\n\nrevision: str = \"1\"\ndown_revision = None\n\n\ndef upgrade() -> None:\n    op.execute(\"create table a (b int)\")\n\n\ndef downgrade() -> None:\n    op.execute(\"drop table a\")\n";
@@ -807,7 +820,7 @@ fn settings_of_a_tool_and_steps_of_a_migration_need_no_python_test_and_own_code_
 #[test]
 fn a_python_file_with_types_only_needs_no_test_and_one_that_does_something_does() -> Tested {
     let repo = project("py-types-only", &[])?;
-    let types = "\"\"\"Types.\"\"\"\n\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Literal, Protocol, TypedDict, TypeVar\n\nT = TypeVar(\"T\")\nMode = Literal[\"a\", \"b\"]\nKey = int | str | None\nRows = dict[str, int]\n\n\nclass Order(TypedDict, total=False):\n    \"\"\"One.\"\"\"\n\n    a: int\n\n\n@dataclass(frozen=True)\nclass Place:\n    line: int\n\n\nclass Reader(Protocol):\n    def read(self) -> str: ...\n";
+    let types = "\"\"\"Types.\"\"\"\n\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Literal, Protocol, TypedDict, TypeVar\n\nT = TypeVar(\"T\")\nMode = Literal[\"a\", \"b\"]\nKey = int | str | None\nRows = dict[str, int]\n\n\nclass Order(TypedDict, total=False):\n    \"\"\"One.\"\"\"\n\n    a: int\n\n\n@dataclass(frozen=True)\nclass Place:\n    line: int\n\n\nclass Reader(Protocol):\n    def read(self) -> str: ...\n\n\nclass Color(StrEnum):\n    RED = \"red\"\n    BLUE = auto()\n\n\n__all__ = [\"Color\", \"Reader\"]\n";
     judge(&repo, "kinds.py", types, None)?;
     for more in [
         "LIMIT = 5\n",
@@ -815,6 +828,9 @@ fn a_python_file_with_types_only_needs_no_test_and_one_that_does_something_does(
         "class Shop:\n    size = compute()\n",
         "def one() -> int:\n    return 1\n",
         "print(1)\n",
+        "class Pay:\n    def charge(self) -> None:\n        \"\"\"Take the money.\"\"\"\n",
+        "class Shade(StrEnum):\n    RED = find()\n",
+        "__all__ = find()\n",
         "@register\nclass Hook:\n    name: str\n",
     ] {
         judge(
@@ -915,7 +931,23 @@ fn a_test_class_that_pytest_does_not_collect_is_a_finding_and_a_shared_one_is_no
     judge(&repo, file, &class("CartBaseTests", one), None)?;
     judge(&repo, file, &class("FakeClient", one), None)?;
     let wanted = "test_cart.py:2 test-left-out: CartTests is no test class for pytest";
-    judge(&repo, file, &class("CartTests", one), Some(wanted))
+    judge(&repo, file, &class("CartTests", one), Some(wanted))?;
+    let parent = "class CartBase:\n    def test_two(self) -> None:\n        assert True\n\n\nclass CartTests(CartBase):\n    extra = 1\n";
+    let wanted_child = "test-left-out: CartTests is no test class for pytest";
+    judge(&repo, file, &format!("{parent}{one}"), Some(wanted_child))?;
+    let inside = "class TestCart:\n    def test_one(self) -> None:\n        assert True\n\n    class EmptyTests:\n        def test_two(self) -> None:\n            assert True\n";
+    let wanted_inside = "test_cart.py:6 test-left-out: EmptyTests is no test class";
+    judge(&repo, file, inside, Some(wanted_inside))?;
+    let helper = "class ServiceUnderTest:\n    def test_connection(self) -> bool:\n        return True\n\n\ndef test_service() -> None:\n    assert ServiceUnderTest().test_connection()\n";
+    judge(&repo, file, helper, None)?;
+    write(&repo.root, "test_shop.py", &class("ShopTests", one))?;
+    for number in 0..9 {
+        let child =
+            "from test_shop import ShopTests\n\n\nclass TestChild(ShopTests):\n    extra = 1\n";
+        write(&repo.root, &format!("test_child_{number}.py"), child)?;
+    }
+    verify(&repo, 0)?;
+    Ok(())
 }
 
 #[test]
@@ -1075,6 +1107,27 @@ fn a_removed_python_test_that_the_new_code_breaks_is_a_finding() -> Tested {
 }
 
 #[test]
+fn a_removed_python_test_whose_function_gives_nothing_now_is_a_finding() -> Tested {
+    let old = "class Cart:\n    total = 3\n\n\ndef cart(size: int) -> Cart | None:\n    if size > 1:\n        return Cart()\n    found = Cart()\n    found.total = size\n    return found\n";
+    let new = "class Cart:\n    count = 3\n\n\ndef cart(size: int) -> Cart | None:\n    if size > 1:\n        return None\n    return Cart()\n";
+    let gone =
+        "from cart import cart\n\n\ndef test_big() -> None:\n    assert cart(2).total == 3\n";
+    let kept = "from cart import cart\n\n\ndef test_small() -> None:\n    assert cart(1)\n";
+    let files = [
+        ("cart.py", old),
+        ("test_big.py", gone),
+        ("test_small.py", kept),
+    ];
+    let repo = project("py-removed-none", &files)?;
+    change(&repo, &[("cart.py", Some(new)), ("test_big.py", None)])?;
+    has(
+        &verify(&repo, 1)?,
+        &["test_big.py:4 removed-test: test_big"],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_removed_python_test_can_go_with_its_code_or_when_it_failed_before() -> Tested {
     let more = format!("{MONEY}{SUBTRACT}");
     let old =
@@ -1161,6 +1214,7 @@ fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() 
     let util = "def double(one: int) -> int:\n    return one * 2\n";
     let files = [
         ("common/util.py", util),
+        ("deploy.py", "SIZE = 1\n"),
         ("services/api/requirements.txt", "# none\n"),
         ("services/api/main.py", main),
         ("services/api/test_main.py", test),
@@ -1169,6 +1223,17 @@ fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() 
         ("services/alone/test_start.py", own),
     ];
     let repo = bare("py-shared", &files)?;
+    let script = "def deploy() -> int:\n    return 1\n";
+    write(&repo.root, "deploy.py", script)?;
+    let heard = verify(&repo, 0)?;
+    has(
+        &heard,
+        &["not judged by tests: Python, 1 changed file, first deploy.py"],
+    );
+    git(&repo.root, &["checkout", "-q", "--", "deploy.py"])?;
+    let more = format!("{util}\n\n{script}");
+    write(&repo.root, "common/util.py", &more)?;
+    has(&verify(&repo, 1)?, &["common/util.py:6 not-covered"]);
     write(&repo.root, "common/util.py", &util.replace("* 2", "+ one"))?;
     has(&verify(&repo, 0)?, &["(2 jobs)"]);
     write(&repo.root, "common/util.py", &util.replace("* 2", "* 3"))?;

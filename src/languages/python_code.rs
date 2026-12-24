@@ -11,12 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Only its tool reads such a file.
-const TOOL_SETTINGS: [&str; 5] = [
-    "conftest.py",
-    "noxfile.py",
-    "setup.py",
-    "hatch_build.py",
-    "gunicorn.conf.py",
+const TOOL_SETTINGS: [&str; 2] = ["conftest.py", "gunicorn.conf.py"];
+/// Such a name says too little, so the file has to name its tool as well.
+const TOOL_FILES: [(&str, &[&str]); 5] = [
+    ("env.py", &["from alembic import context"]),
+    ("hatch_build.py", &["hatchling"]),
+    ("manage.py", &["execute_from_command_line"]),
+    ("noxfile.py", &["nox"]),
+    ("setup.py", &["setuptools", "distutils", "skbuild"]),
 ];
 /// Sphinx reads `conf.py` in one of these folders.
 const DOCUMENTS: [&str; 3] = ["doc", "docs", "documentation"];
@@ -85,15 +87,24 @@ fn has_test(root: &Path, path: &str) -> bool {
 }
 
 /// The settings of a tool, as `eslint.config.js` in JavaScript.
-pub(super) fn is_settings(path: &str) -> bool {
+pub(super) fn is_settings(root: &Path, path: &str) -> bool {
     let mut folders = path.split('/').rev().skip(1);
-    TOOL_SETTINGS.contains(&name_of(path))
+    let tool = TOOL_FILES.iter().find(|(name, _)| *name == name_of(path));
+    let names_tool = |words: &[&str]| {
+        let text = text_of(root, path).unwrap_or_default();
+        words.iter().any(|word| text.contains(word))
+    };
+    tool.is_some_and(|(_, words)| names_tool(words))
+        || TOOL_SETTINGS.contains(&name_of(path))
         || name_of(path) == "conf.py" && folders.any(|one| DOCUMENTS.contains(&one))
 }
 
 /// A test must reach the lines of this file.
 pub(super) fn is_code(root: &Path, path: &str) -> bool {
-    path.ends_with(".py") && !is_test_file(path) && !is_settings(path) && !is_generated(root, path)
+    path.ends_with(".py")
+        && !is_test_file(path)
+        && !is_settings(root, path)
+        && !is_generated(root, path)
 }
 
 /// The tool whose program runs the steps of this file, by the place of the file and by its own names.
@@ -216,7 +227,7 @@ pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
     Some(Code {
         arms: arms(&top, &lines),
         lines,
-        has_only_types: top.children().all(|one| is_type(&one)),
+        has_only_types: top.children().all(|one| is_type(&one, false)),
         is_migration: migration.is_some(),
     })
 }
@@ -253,13 +264,55 @@ fn makes_type(node: &Node<'_>) -> bool {
     }
 }
 
-fn is_body_of_types(node: &Node<'_>) -> bool {
-    node.field("body")
-        .is_some_and(|body| body.children().all(|one| is_type(&one)))
+/// A child class writes the methods of such a class.
+const OPEN_CLASSES: [&str; 3] = ["ABC", "ABCMeta", "Protocol"];
+
+fn has_parent(node: &Node<'_>, is_wanted: impl Fn(&str) -> bool) -> bool {
+    node.field("superclasses").is_some_and(|parents| {
+        let mut words = parents.dfs().filter(|one| one.kind() == "identifier");
+        words.any(|word| is_wanted(&word.text()))
+    })
 }
 
-/// The statement does nothing but name a type.
-fn is_type(node: &Node<'_>) -> bool {
+fn is_class_of_types(node: &Node<'_>) -> bool {
+    let is_open = has_parent(node, |name| OPEN_CLASSES.contains(&name));
+    let is_choice = has_parent(node, |name| {
+        name.ends_with("Enum") || name.ends_with("Flag")
+    });
+    let is_part = |one: Node<'_>| is_type(&one, is_open) || is_choice && is_fixed(&one);
+    node.field("body")
+        .is_some_and(|body| body.children().all(is_part))
+}
+
+/// `NAME = "text"`, `NAME = 1` or `NAME = auto()`.
+fn is_fixed(node: &Node<'_>) -> bool {
+    let is_value = |right: Node<'_>| match right.kind().as_ref() {
+        "string" => !right.dfs().any(|part| part.kind() == "interpolation"),
+        "integer" => true,
+        "call" => right
+            .field("function")
+            .is_some_and(|name| last_word(&name) == "auto"),
+        _ => false,
+    };
+    node.children()
+        .all(|one| one.kind() == "assignment" && one.field("right").is_some_and(is_value))
+}
+
+/// `__all__ = ["Name"]`
+fn is_list_of_names(node: &Node<'_>) -> bool {
+    let is_all = |left: Node<'_>| left.text() == "__all__";
+    let is_list = |right: Node<'_>| {
+        ["list", "tuple"].contains(&right.kind().as_ref())
+            && right
+                .children()
+                .filter(|one| one.is_named())
+                .all(|one| one.kind() == "string")
+    };
+    node.field("left").is_some_and(is_all) && node.field("right").is_some_and(is_list)
+}
+
+/// The statement does nothing but name a type. `is_open` says that its empty methods are written by another class.
+fn is_type(node: &Node<'_>, is_open: bool) -> bool {
     match node.kind().as_ref() {
         "comment"
         | "import_statement"
@@ -269,14 +322,17 @@ fn is_type(node: &Node<'_>) -> bool {
         | "type_alias_statement" => true,
         "expression_statement" => node.children().all(|one| match one.kind().as_ref() {
             "string" | "ellipsis" => true,
-            "assignment" => one.field("right").is_none_or(|right| makes_type(&right)),
+            "assignment" => {
+                is_list_of_names(&one) || one.field("right").is_none_or(|right| makes_type(&right))
+            }
             _ => false,
         }),
         "if_statement" => {
             let is_checking = |one: Node<'_>| last_word(&one) == "TYPE_CHECKING";
             node.field("condition").is_some_and(is_checking) && node.field("alternative").is_none()
         }
-        "class_definition" => is_body_of_types(node),
+        "class_definition" => is_class_of_types(node),
+        "function_definition" if !is_open => false,
         "function_definition" => node.field("body").is_some_and(|body| {
             let is_empty = |one: Node<'_>| {
                 one.kind() == "pass_statement"
@@ -294,10 +350,19 @@ fn is_type(node: &Node<'_>) -> bool {
                 let is_data = one.text().trim_start_matches('@').starts_with("dataclass");
                 is_data || name.is_some_and(|name| TYPE_MARKS.contains(&name.as_str()))
             };
-            node.children()
+            let marks: Vec<Node<'_>> = node
+                .children()
                 .filter(|one| one.kind() == "decorator")
-                .all(|one| is_mark(&one))
-                && node.field("definition").is_some_and(|one| is_type(&one))
+                .collect();
+            let leaves_open = |one: &Node<'_>| {
+                let name = one.child(1).map(|name| last_word(&name));
+                name.is_some_and(|name| ["abstractmethod", "overload"].contains(&name.as_str()))
+            };
+            let is_open = is_open || marks.iter().any(leaves_open);
+            marks.iter().all(is_mark)
+                && node
+                    .field("definition")
+                    .is_some_and(|one| is_type(&one, is_open))
         }
         _ => false,
     }
