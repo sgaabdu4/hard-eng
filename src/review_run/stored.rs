@@ -10,10 +10,18 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Stored {
     Clean,
-    Open { branch: String, points: usize },
-    Outdated { branch: String, read: String },
+    Open {
+        branch: String,
+        points: usize,
+    },
+    /// The last round read another diff, and left this many points open.
+    Outdated {
+        branch: String,
+        read: String,
+        points: usize,
+    },
     Missing,
-    Unreadable(PathBuf),
+    Unreadable(Vec<PathBuf>),
 }
 
 /// A round counts for the diff that starts at `start` and ends in the tree of `head`.
@@ -28,7 +36,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     let stands_here = |branch: &str| {
         git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == head)
     };
-    let (mut clean, mut open, mut outdated) = (false, None, None);
+    let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &String, usize)>);
     for Record { branch, lives, .. } in &records {
         for life in lives {
             let Some(Round {
@@ -53,7 +61,10 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                     points => open = Some((branch, points)),
                 }
             } else if own.contains(read) || stands_here(branch) {
-                outdated = Some((branch, read));
+                let points = open_points(life)?;
+                if outdated.is_none_or(|(.., most)| points >= most) {
+                    outdated = Some((branch, read, points));
+                }
             }
         }
     }
@@ -63,9 +74,10 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
             branch: branch.clone(),
             points,
         },
-        (_, _, Some((branch, read))) => Stored::Outdated {
+        (_, _, Some((branch, read, points))) => Stored::Outdated {
             branch: branch.clone(),
             read: read.clone(),
+            points,
         },
         _ => Stored::Missing,
     })
@@ -83,15 +95,15 @@ fn open_points(life: &Life) -> Result<usize, String> {
     })
 }
 
-/// The record of each branch, or the first file that is not one.
-fn records(root: &Path) -> Result<Result<Vec<Record>, PathBuf>, Refusal> {
+/// The record of each branch, or each file that is not one.
+fn records(root: &Path) -> Result<Result<Vec<Record>, Vec<PathBuf>>, Refusal> {
     let folder = shelf_folder(root)?;
     let unread = |error| Refusal(format!("{} cannot be read: {error}", git::shown(&folder)));
     let entries = match fs::read_dir(&folder) {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Ok(Vec::new())),
         entries => entries.map_err(unread)?,
     };
-    let mut records = Vec::new();
+    let (mut records, mut damaged) = (Vec::new(), Vec::new());
     for entry in entries {
         let file = entry.map_err(unread)?.path();
         if file.extension().is_none_or(|kind| kind != "json") {
@@ -104,8 +116,12 @@ fn records(root: &Path) -> Result<Result<Vec<Record>, PathBuf>, Refusal> {
         let record = fs::read(&file).ok().and_then(|bytes| Record::read(&bytes));
         match record.filter(named) {
             Some(record) => records.push(record),
-            None => return Ok(Err(file)),
+            None => damaged.push(file),
         }
+    }
+    if !damaged.is_empty() {
+        damaged.sort();
+        return Ok(Err(damaged));
     }
     records.sort_by(|left, right| left.branch.cmp(&right.branch));
     Ok(Ok(records))

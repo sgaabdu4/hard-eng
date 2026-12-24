@@ -1862,6 +1862,15 @@ pub(crate) fn branches_checked_out(
     Ok(found)
 }
 
+/// Whether the folder of a working tree of the clone is gone.
+pub(crate) fn has_lost_worktree(root: &Path) -> Result<bool, GitError> {
+    let out = git(root, &["worktree", "list", "--porcelain", "-z"], None)?;
+    let mut folders = out
+        .split(|byte| *byte == 0)
+        .filter_map(|line| line.strip_prefix(b"worktree "));
+    Ok(folders.any(|folder| !Path::new(OsStr::from_bytes(folder)).is_dir()))
+}
+
 /// The branch that HEAD names, or none for a detached HEAD.
 pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
     let args = ["symbolic-ref", "--quiet", "HEAD"];

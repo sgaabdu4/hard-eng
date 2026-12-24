@@ -233,8 +233,8 @@
 - `decide` does not know who wrote a review reply or who declined a point.
 - A change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
 - A criteria file outside the folder of `--root` is not judged.
-- The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small. A line can have any length.
-- A base branch that moved to a new commit makes each stored proof count no more, because the proof names the base commit. The review still counts while the merge base and the tree stay the same.
+- The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small, and so does a build or test setting in a source file whose name does not show it. A line can have any length.
+- An amended or rebased head, and a base branch that moved to a new commit, make each stored proof count no more, because the proof names both commits. The review still counts while the merge base and the tree stay the same.
 - One damaged file in the review folder of the clone hides the reviews of all its branches, because the program cannot tell what the file said.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.
 

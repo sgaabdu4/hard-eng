@@ -53,8 +53,7 @@ pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, Che
             Fault::Fails(why) => {
                 let why = why.split(". Next step: ").next().unwrap_or_default();
                 let next = place.at_head(None, &words)?;
-                let why =
-                    format!("{why}. Next step: {next}, and repair what it prints in a new commit.");
+                let why = format!("{why}. Next step: {next}, and repair what it prints.");
                 Reason::ProofFailed { file, why }
             }
         });
@@ -78,6 +77,7 @@ impl Place<'_> {
                 ));
             }
             Stored::Open { .. } => return Ok(None),
+            Stored::Outdated { points, .. } if *points > 0 => return Ok(None),
             _ => {}
         }
         let edits = git::edits_between(self.root, start, self.head)?;
@@ -87,7 +87,8 @@ impl Place<'_> {
             .filter_map(|file| file.strip_suffix("/package.json"))
             .map(|folder| git::plain_path(folder.as_bytes()))
             .collect();
-        if let Some(why) = small(&edits, &packages) {
+        let may_be_small = !matches!(found, Stored::Unreadable(_));
+        if may_be_small && let Some(why) = small(&edits, &packages) {
             return Ok(Some(format!("not needed for {why}")));
         }
         let tree = git::tree_of(self.root, self.head)?;
@@ -107,7 +108,7 @@ impl Place<'_> {
             Stored::Missing => Reason::ReviewMissing {
                 next: self.review(None)?,
             },
-            Stored::Outdated { branch, read } => Reason::ReviewOutdated {
+            Stored::Outdated { branch, read, .. } => Reason::ReviewOutdated {
                 next: self.review(Some(&branch))?,
                 read,
             },
@@ -115,13 +116,17 @@ impl Place<'_> {
                 next: self.review(Some(&branch))?,
                 points,
             },
-            Stored::Unreadable(file) => Reason::ReviewUnreadable {
-                next: format!(
-                    "run `rm {}`, and then the same command again.",
-                    shell_word(&file)
-                ),
-                file: shown(&file),
-            },
+            Stored::Unreadable(files) => {
+                let words: Vec<String> = files.iter().map(|file| shell_word(file)).collect();
+                let names: Vec<String> = files.iter().map(|file| shown(file)).collect();
+                Reason::ReviewUnreadable {
+                    next: format!(
+                        "run `rm {}`, and then the same command again.",
+                        words.join(" ")
+                    ),
+                    file: names.join(", "),
+                }
+            }
         }))
     }
 
@@ -148,13 +153,24 @@ impl Place<'_> {
                 run(&folder.components().collect::<PathBuf>())
             ));
         }
-        let own = format!("review-{head}");
-        let switch = match wanted.or(stands(&own).then_some(&own)) {
+        let mut own = format!("review-{head}");
+        let mut count = 1;
+        while !stands(&own) && git::resolve(root, &format!("refs/heads/{own}")).is_ok() {
+            count += 1;
+            own = format!("review-{head}-{count}");
+        }
+        let switch = match wanted.or(stands(&own).then_some(&*own)) {
             Some(branch) => shell_word(Path::new(branch)),
             None => format!("-c {own} {head}"),
         };
+        // A working tree whose folder is gone still holds its branch.
+        let prune = if git::has_lost_worktree(root)? {
+            format!("`git -C {} worktree prune`, then ", shell_word(root))
+        } else {
+            String::new()
+        };
         Ok(format!(
-            "run `git -C {} switch {switch}`, and then {}",
+            "run {prune}`git -C {} switch {switch}`, and then {}",
             shell_word(root),
             run(root)
         ))

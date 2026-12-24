@@ -17,7 +17,7 @@ pub(crate) enum Fault {
     Fails(String),
 }
 
-/// The place and the text of the record that all rows of one criteria file hold for one tree and one base.
+/// The place and the text of the record that all rows of one criteria file hold for one commit and one base.
 #[derive(PartialEq)]
 struct Proof {
     place: PathBuf,
@@ -27,11 +27,11 @@ struct Proof {
 impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
         let text = serde_json::json!({
-            "format": 1,
+            "format": 2,
             "project": git::prefix(root)?,
             "file": file.strip_prefix("./").unwrap_or(file),
             "base": git::resolve(root, base)?,
-            "tree": git::tree_of(root, head)?,
+            "head": git::resolve(root, head)?,
         })
         .to_string();
         let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
@@ -80,8 +80,7 @@ fn is_criteria(file: &str, body: &[u8]) -> bool {
     let has = |value: serde_json::Value| {
         value["criteria"].is_array() && !value["schema_version"].is_null()
     };
-    file.rsplit('/').next() == Some("criteria.json")
-        || file.ends_with(".json") && serde_json::from_slice(body).is_ok_and(has)
+    file.rsplit('/').next() == Some("criteria.json") || serde_json::from_slice(body).is_ok_and(has)
 }
 
 /// Each criteria file that the change from `start` to `head` adds or edits, with the reason why it is not proved.
@@ -95,6 +94,9 @@ pub(crate) fn judge(
     let mut judged = Vec::new();
     let mut checkout = None;
     for file in regression_run::changed(root, start, head)? {
+        if !file.ends_with(".json") {
+            continue;
+        }
         let name = git::name_of(&file).unwrap_or_default();
         let body = git::file_at(root, head, &name)?;
         if !body.is_some_and(|body| is_criteria(&file, &body)) {
