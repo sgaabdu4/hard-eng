@@ -30,7 +30,7 @@ from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
 from gate_times import RuleTimes
-from generated_marks import copy_findings, generated_sources
+from generated_marks import RECORD, copy_findings, generated_sources, record_skip
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
@@ -846,8 +846,8 @@ def whole_kinds(
 
     names = listed_names(root)
     texts = text_files(root, project_names(root, names, legacy_hooks=False))
-    owned = [name for name in texts if not name.startswith(UNOWNED)]
-    skipped = generated_sources(root, owned)
+    skipped = generated_sources(root, [n for n in texts if not n.startswith(UNOWNED)])
+    skipped |= record_skip(root) if RECORD in texts else set()
     sources = source_names(root, texts)
     lap = (times or RuleTimes()).lap
     lap("Reading the files", [])

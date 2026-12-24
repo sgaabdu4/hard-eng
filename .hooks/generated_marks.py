@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Container
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -619,12 +620,27 @@ def marked_by_git(
     }
 
 
+RECORD = "hard-eng.debt.json"
+
+
+def record_skip(root: Path) -> set[str]:
+    """The debt record while it holds the record alone: its lines only repeat tool output, so HE-NO-SWITCH-OFF does not read it as source."""
+    from debt import holds_record_only
+
+    return {RECORD} if holds_record_only(root / RECORD) else set()
+
+
 def generated_sources(
     root: Path,
     names: list[str],
     generated_only: bool = False,
     temp_dir: str | None = None,
+    record_in: Container[str] = (),
 ) -> set[str]:
+    """The `names` that are generated, and the debt record that HE-NO-SWITCH-OFF leaves out when `record_in` holds it."""
+    if RECORD in record_in:
+        found = generated_sources(root, names, generated_only, temp_dir)
+        return found | record_skip(root)
     if not names:
         return set()
     listed, generated = LISTED.get(root, (frozenset(), set()))
