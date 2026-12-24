@@ -1,5 +1,6 @@
 //! Which versions fell behind, told from a dated copy of what the registries said. No job reads it.
 
+mod actions;
 mod packages;
 mod refresh;
 pub mod rule;
@@ -9,6 +10,7 @@ mod tree;
 mod unread;
 
 use crate::git::shell_word;
+use crate::plain::one_line;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -66,7 +68,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         }
         Some(Ok(said)) => {
             for line in said.lines {
-                println!("{}", told(&line));
+                println!("{}", one_line(&line));
             }
             if said.is_late {
                 ExitCode::FAILURE
@@ -75,22 +77,10 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             }
         }
         Some(Err(why)) => {
-            eprintln!("hard-eng versions: {}", told(&why));
+            eprintln!("hard-eng versions: {}", one_line(&why));
             ExitCode::from(NOT_KNOWN)
         }
     }
-}
-
-const WIDTH: usize = 400;
-
-/// Text of a registry is data: one line with no control character, and not without an end.
-fn told(line: &str) -> String {
-    let line = crate::plain::one_line(line);
-    if line.chars().count() <= WIDTH {
-        return line;
-    }
-    let cut: String = line.chars().take(WIDTH).collect();
-    format!("{cut}...")
 }
 
 /// The second in Unix time. A test gives its own.

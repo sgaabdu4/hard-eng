@@ -1,6 +1,6 @@
-use super::rule::{Next, Verdict, judge};
+use super::rule::{Known, Next, Verdict, judge};
 use super::store::{self, Copy, Stored};
-use super::tree::{Found, Held, Tree};
+use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, now};
 use crate::git;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +17,7 @@ enum Word {
     Overdue,
     Due,
     Soon,
+    Differs,
     NoRepair,
     NotKnown,
     Newest,
@@ -29,6 +30,7 @@ impl Word {
             Word::Overdue => "overdue",
             Word::Due => "due",
             Word::Soon => "soon",
+            Word::Differs => "pin and comment differ",
             Word::NoRepair => "no repair",
             Word::NotKnown => "not known",
             Word::Newest => "newest",
@@ -89,42 +91,58 @@ pub(super) fn run(asked: &Asked) -> Result<Said, String> {
     Ok(verdict(&copy, &here, base.as_ref(), &asked.repair()))
 }
 
+/// The lines that differ only in their place are one line with all places.
+type Rows = BTreeMap<(Word, String, String), Vec<String>>;
+
 fn verdict(copy: &Copy, here: &Found, base: Option<&Found>, repair: &str) -> Said {
-    let mut rows: BTreeSet<(Word, String)> = BTreeSet::new();
-    let mut counts: BTreeMap<Word, usize> = BTreeMap::new();
+    let mut rows = Rows::new();
     let mut is_late = false;
     let mut unjudged = BTreeSet::new();
     for held in &here.held {
         let key = held.key();
-        let (word, detail) = match copy.names.get(&key) {
-            None => (
-                Word::NotKnown,
-                format!(": the last refresh did not ask for it. {repair}"),
-            ),
-            Some(Err(why)) => (Word::NotKnown, format!(": {why}")),
-            Some(Ok(known)) => {
-                is_late |= known.malware.contains(&held.version);
-                if !known.judged.contains(&held.version) {
-                    unjudged.insert(format!("{key} {}", held.version));
-                }
-                let verdict = judge(&held.version, known, &BTreeSet::new(), copy.read);
-                let open = known.faults.get(&held.version);
-                told(held, verdict, open)
-            }
+        let mut add = |word: Word, detail: String| {
+            is_late |= matches!(word, Word::Fault | Word::Overdue);
+            let places = rows.entry((word, key.clone(), detail)).or_default();
+            places.push(held.place());
         };
-        is_late |= matches!(word, Word::Fault | Word::Overdue);
-        *counts.entry(word).or_default() += 1;
-        if word != Word::Newest {
-            let advice = match word {
-                Word::NoRepair | Word::NotKnown => "",
-                _ => base.map_or("", |base| advice(held, base)),
-            };
-            let line = format!("{} {key} in {}{detail}{advice}", word.text(), held.file);
-            rows.insert((word, line));
+        let known = match copy.names.get(&key) {
+            None => {
+                add(
+                    Word::NotKnown,
+                    format!(": the last refresh did not ask for it. {repair}"),
+                );
+                continue;
+            }
+            Some(Err(why)) => {
+                add(Word::NotKnown, format!(": {why}"));
+                continue;
+            }
+            Some(Ok(known)) => known,
+        };
+        let verdict = judge(&held.version, known, &BTreeSet::new(), copy.read);
+        let (word, mut detail) = told(held, verdict, known);
+        if matches!(word, Word::Fault | Word::Overdue | Word::Due | Word::Soon) {
+            detail.push_str(base.map_or("", |base| advice(held, base)));
+        }
+        add(word, detail);
+        if let Some(detail) = differs(held, known) {
+            add(Word::Differs, detail);
+        }
+        is_late |= known.malware.contains(&held.version);
+        if held.kind == Kind::Package && !known.judged.contains(&held.version) {
+            unjudged.insert(format!("{key} {}", held.version));
         }
     }
-    let mut lines: Vec<String> = rows.into_iter().map(|(_, line)| line).collect();
-    lines.extend(here.unread.iter().map(|line| format!("not read {line}")));
+    let mut counts: BTreeMap<Word, usize> = BTreeMap::new();
+    let mut lines = Vec::new();
+    for ((word, key, detail), places) in rows {
+        *counts.entry(word).or_default() += 1;
+        if word != Word::Newest {
+            let places = places.join(", ");
+            lines.push(format!("{} {key} in {places}{detail}", word.text()));
+        }
+    }
+    lines.extend(here.notes.iter().cloned());
     if let Some(why) = &copy.no_faults {
         lines.push(format!("the known faults are not read: {why}"));
     } else if let Some(first) = unjudged.first() {
@@ -150,16 +168,41 @@ fn verdict(copy: &Copy, here: &Found, base: Option<&Found>, repair: &str) -> Sai
     Said { lines, is_late }
 }
 
-fn told(held: &Held, verdict: Verdict, open: Option<&BTreeSet<String>>) -> (Word, String) {
+/// A pin whose comment names another commit, or none that is there.
+fn differs(held: &Held, known: &Known) -> Option<String> {
+    let From::Host { commit } = &held.from else {
+        return None;
+    };
+    let tag = &held.version;
+    match known.commits.get(tag) {
+        Some(named) if named.eq_ignore_ascii_case(commit) => None,
+        Some(named) => Some(format!(
+            ": {tag} is the commit {named}, and the pin is {commit}"
+        )),
+        None => Some(format!(
+            ": the commit of {tag} is not known, because the tag is gone or came after the last refresh, and the pin is {commit}"
+        )),
+    }
+}
+
+fn told(held: &Held, verdict: Verdict, known: &Known) -> (Word, String) {
     let from = &held.version;
-    let stays = open.map_or_else(String::new, |faults| {
+    let commit = |tag: &str| {
+        let commit = known.commits.get(tag);
+        commit.map_or_else(String::new, |commit| format!(" ({commit})"))
+    };
+    let stays = known.faults.get(from).map_or_else(String::new, |faults| {
         format!(", and {from} has the known fault {}", listed(faults))
     });
     match verdict {
         Verdict::Newest => (Word::Newest, String::new()),
         Verdict::Soon(Next { to, day }) => (
             Word::Soon,
-            format!(": {from} -> {to}, due from {}{stays}", date(day)),
+            format!(
+                ": {from} -> {to}{}, due from {}{stays}",
+                commit(&to),
+                date(day)
+            ),
         ),
         Verdict::Due {
             to,
@@ -173,7 +216,11 @@ fn told(held: &Held, verdict: Verdict, open: Option<&BTreeSet<String>>) -> (Word
             });
             (
                 word,
-                format!(": {from} -> {to}, due since {}{next}{stays}", date(since)),
+                format!(
+                    ": {from} -> {to}{}, due since {}{next}{stays}",
+                    commit(&to),
+                    date(since)
+                ),
             )
         }
         Verdict::Fault { to, faults } => (

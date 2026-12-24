@@ -34,8 +34,6 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
             0 => String::new(),
             more => format!(" and {more} more"),
         };
-        found
-            .unread
-            .insert(format!("{shown}{end}: no reader for {kind}"));
+        found.leave(format!("{shown}{end}: no reader for {kind}"));
     }
 }

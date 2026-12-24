@@ -1,11 +1,14 @@
 //! The only step of this command that sends a request.
-use super::packages;
 use super::rule::{Known, order};
 use super::store::{self, Copy};
 use super::tell::Said;
 use super::tree::{From, Held, Tree};
+use super::{actions, packages};
+use crate::cli;
 use crate::git;
+use crate::host::Host;
 use crate::packages::{Advisory, Scanner, lock, usable};
+use crate::plain;
 use crate::registry;
 use crate::supply;
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +48,7 @@ pub(super) fn run(root: &Path) -> Result<Said, String> {
     for one in &held {
         asked.entry(one.key()).or_default().push(one);
     }
-    let mut names = ask_all(&root, &asked)?;
+    let mut names = ask_all(&root, &asked, read)?;
     let known = names.values().filter(|answer| answer.is_ok()).count();
     if known == 0
         && let Some((name, Err(why))) = names.first_key_value()
@@ -83,7 +86,9 @@ pub(super) fn run(root: &Path) -> Result<Said, String> {
     })
 }
 
-fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
+fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
+    let host = cli::access("read the releases of public repositories")
+        .map(|access| Host::new(access.api, access.loopback, access.token));
     let bun = supply::program("bun")
         .map_err(|why| format!("{why}. Next step: run hard-eng tools install bun."));
     let registries = match &bun {
@@ -96,6 +101,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
             From::Bun { folder, .. } => {
                 let elsewhere = all.iter().find_map(|one| match &one.from {
                     From::Bun { elsewhere, .. } => elsewhere.as_deref(),
+                    From::Host { .. } => None,
                 });
                 let registry = registries
                     .get(&(folder.as_str(), registry::scope(&first.name)))
@@ -107,6 +113,10 @@ fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
                     registry,
                 )
             }
+            From::Host { .. } => {
+                let host = host.as_ref().map_err(Clone::clone)?;
+                actions::ask(host, &first.name, all, read)
+            }
         }
     };
     let all: Vec<(&String, &Vec<&Held>)> = asked.iter().collect();
@@ -114,7 +124,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
     let work = || {
         let mut answers = Names::new();
         while let Some((key, held)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-            answers.insert((*key).clone(), one(held));
+            answers.insert((*key).clone(), one(held).map_err(|why| cut(&why)));
         }
         answers
     };
@@ -128,6 +138,16 @@ fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
         }
         Ok(names)
     })
+}
+
+/// The words of a registry are data: one line, and not without an end.
+fn cut(why: &str) -> String {
+    const WIDTH: usize = 400;
+    let line = plain::one_line(why);
+    match line.char_indices().nth(WIDTH) {
+        Some((at, _)) => format!("{}...", line.get(..at).unwrap_or_default()),
+        None => line,
+    }
 }
 
 /// A folder that only the default branch has is not there.
@@ -146,7 +166,9 @@ type Registries<'a> = BTreeMap<(&'a str, &'a str), Result<String, String>>;
 fn registries<'a>(bun: &Path, root: &Path, asked: &Asked<'a>) -> Registries<'a> {
     let mut found = Registries::new();
     for held in asked.values().flatten() {
-        let From::Bun { folder, .. } = &held.from;
+        let From::Bun { folder, .. } = &held.from else {
+            continue;
+        };
         found
             .entry((folder, registry::scope(&held.name)))
             .or_insert_with_key(|(folder, scope)| registry::asked(bun, &at(root, folder), scope));

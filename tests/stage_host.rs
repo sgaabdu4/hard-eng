@@ -2003,7 +2003,9 @@ const SELF: &str = "";
 
 const RUN_REQUESTS: &str = "the stage step prints how many requests the run lists; the reader takes the request from the requests of the pushed commit, so no part of this list reaches a witness";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 16] = [
+const VERSIONS: &str = "only `hard-eng versions refresh` asks for the releases and tags of an action or a tool; no stage step does";
+
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 23] = [
     (
         "pulls[].base.sha",
         "the base of a push is the commit before it, so the reader does not use the base that the request names; the host still needs the field to read the reply, as the fact row of a request with no base commit shows",
@@ -2056,6 +2058,13 @@ const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 16] = [
         "runs.workflow_runs[].referenced_workflows",
         "absent, null or empty means the run called no other workflow; each entry has its rows",
     ),
+    ("releases[].tag_name", VERSIONS),
+    ("releases[].draft", VERSIONS),
+    ("releases[].prerelease", VERSIONS),
+    ("releases[].published_at", VERSIONS),
+    ("tag.object", VERSIONS),
+    ("tag.object.type", VERSIONS),
+    ("tag.object.sha", VERSIONS),
 ];
 
 struct Values {
@@ -2330,6 +2339,8 @@ fn declared_fields() -> Vec<Declared> {
         walk(&structs, kind, root, &mut out);
     }
     walk(&structs, "CommitPull", "pulls[]", &mut out);
+    walk(&structs, "Release", "releases[]", &mut out);
+    walk(&structs, "Tag", "tag", &mut out);
     out
 }
 
@@ -2519,7 +2530,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 75);
+    assert_eq!(declared.len(), 82);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
@@ -2548,6 +2559,9 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
             "jobs",
             "artifacts",
             "compare",
+            "releases",
+            "latest_release",
+            "tag_commit",
             "download"
         ],
         "a new host call needs its reply type among the roots of the field table"

@@ -1,4 +1,4 @@
-use super::{packages, unread};
+use super::{actions, packages, unread};
 use crate::git;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -6,12 +6,14 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Kind {
     Package,
+    Action,
 }
 
 impl Kind {
     pub(super) fn word(self) -> &'static str {
         match self {
             Kind::Package => "package",
+            Kind::Action => "action",
         }
     }
 }
@@ -25,6 +27,8 @@ pub(super) enum From {
         folder: String,
         elsewhere: Option<String>,
     },
+    /// An action of a repository of the host, pinned to this commit.
+    Host { commit: String },
 }
 
 /// One version in use, with the file that names it.
@@ -33,6 +37,8 @@ pub(super) struct Held {
     pub(super) kind: Kind,
     pub(super) name: String,
     pub(super) file: String,
+    /// The line of a pin that stands in its file alone.
+    pub(super) line: Option<usize>,
     pub(super) version: String,
     pub(super) from: From,
 }
@@ -42,13 +48,32 @@ impl Held {
     pub(super) fn key(&self) -> String {
         format!("{} {}", self.kind.word(), self.name)
     }
+
+    pub(super) fn place(&self) -> String {
+        match self.line {
+            Some(line) => format!("{}:{line}", self.file),
+            None => self.file.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Found {
     pub(super) held: BTreeSet<Held>,
-    /// What is there and is not read, one line each.
-    pub(super) unread: BTreeSet<String>,
+    /// What is there and is not judged, one line each.
+    pub(super) notes: Vec<String>,
+}
+
+impl Found {
+    pub(super) fn leave(&mut self, line: String) {
+        self.note(format!("not read {line}"));
+    }
+
+    pub(super) fn note(&mut self, line: String) {
+        if !self.notes.contains(&line) {
+            self.notes.push(line);
+        }
+    }
 }
 
 /// The files of a commit, or the present ones.
@@ -88,6 +113,7 @@ impl<'a> Tree<'a> {
     pub(super) fn read(&self) -> Found {
         let mut found = Found::default();
         packages::read(self, &mut found);
+        actions::read(self, &mut found);
         unread::read(self, &mut found);
         found
     }
