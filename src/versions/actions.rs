@@ -1,12 +1,12 @@
 //! The actions that workflow files pin, and what their repository says about one.
 use super::rule::{Known, Next, Verdict, judge, order};
 use super::tree::{Found, From, Held, Kind, Tree};
-use crate::host::{Host, Release, is_repo_name};
+use crate::host::{Host, is_repo_name};
 use crate::packages::unix_seconds;
 use crate::version_only::split;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 const FOLDER: &str = ".github/workflows";
@@ -140,14 +140,7 @@ fn is_step(pair: &Node<'_>, text: &str) -> bool {
 
 /// The releases of the repository, and the commits of the tags that the verdict can name.
 pub(super) fn ask(host: &Host, repo: &str, held: &[&Held], read: u64) -> Result<Known, String> {
-    let failed = |error: crate::host::HostError| error.0;
-    let releases = host.releases(repo).map_err(failed)?;
-    let latest = host.latest_release(repo).map_err(failed)?;
-    let mut known = Known {
-        latest: Some(latest.tag_name),
-        releases: stable(releases),
-        ..Known::default()
-    };
+    let mut known = listed(host, repo, "")?;
     let mut tags: BTreeSet<String> = BTreeSet::new();
     for one in held {
         tags.insert(one.version.clone());
@@ -164,21 +157,31 @@ pub(super) fn ask(host: &Host, repo: &str, held: &[&Held], read: u64) -> Result<
     }
     for tag in tags {
         // A tag that went away leaves the pin with nothing to compare.
-        if let Some(commit) = host.tag_commit(repo, &tag).map_err(failed)? {
+        if let Some(commit) = host.tag_commit(repo, &tag).map_err(|error| error.0)? {
             known.commits.insert(tag, commit);
         }
     }
     Ok(known)
 }
 
-fn stable(releases: Vec<Release>) -> BTreeMap<String, Option<u64>> {
-    releases
+/// The releases by what their tags hold behind the prefix.
+pub(super) fn listed(host: &Host, repo: &str, prefix: &str) -> Result<Known, String> {
+    let releases = host.releases(repo).map_err(|error| error.0)?;
+    let latest = host.latest_release(repo).map_err(|error| error.0)?;
+    let version = |tag: &str| tag.strip_prefix(prefix).map(str::to_owned);
+    let stable = releases
         .into_iter()
         .filter(|one| !one.draft && !one.prerelease)
-        .filter(|one| order(&one.tag_name).is_some_and(|version| version.is_release()))
-        .map(|one| {
+        .filter_map(|one| {
+            let version = version(&one.tag_name)?;
             let at = one.published_at.as_deref().and_then(unix_seconds);
-            (one.tag_name, at.and_then(|at| u64::try_from(at).ok()))
-        })
-        .collect()
+            order(&version)
+                .is_some_and(|order| order.is_release())
+                .then(|| (version, at.and_then(|at| u64::try_from(at).ok())))
+        });
+    Ok(Known {
+        releases: stable.collect(),
+        latest: version(&latest.tag_name),
+        ..Known::default()
+    })
 }

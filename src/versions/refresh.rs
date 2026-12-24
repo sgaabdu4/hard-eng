@@ -2,6 +2,7 @@
 use super::rule::{Known, order};
 use super::store::{self, Copy};
 use super::tell::Said;
+use super::tools::{self, Source};
 use super::tree::{From, Held, Tree};
 use super::{actions, packages};
 use crate::cli;
@@ -101,7 +102,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
             From::Bun { folder, .. } => {
                 let elsewhere = all.iter().find_map(|one| match &one.from {
                     From::Bun { elsewhere, .. } => elsewhere.as_deref(),
-                    From::Host { .. } => None,
+                    From::Host { .. } | From::Tool(_) => None,
                 });
                 let registry = registries
                     .get(&(folder.as_str(), registry::scope(&first.name)))
@@ -117,6 +118,16 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
                 let host = host.as_ref().map_err(Clone::clone)?;
                 actions::ask(host, &first.name, all, read)
             }
+            From::Tool(_) => tools::ask(
+                root,
+                all,
+                bun.as_deref().map_err(Clone::clone),
+                host.as_ref().map_err(Clone::clone),
+                |name| {
+                    let at = registries.get(&("", registry::scope(name)));
+                    at.ok_or("its registry is not known")?.clone()
+                },
+            ),
         }
     };
     let all: Vec<(&String, &Vec<&Held>)> = asked.iter().collect();
@@ -166,12 +177,21 @@ type Registries<'a> = BTreeMap<(&'a str, &'a str), Result<String, String>>;
 fn registries<'a>(bun: &Path, root: &Path, asked: &Asked<'a>) -> Registries<'a> {
     let mut found = Registries::new();
     for held in asked.values().flatten() {
-        let From::Bun { folder, .. } = &held.from else {
-            continue;
+        let own: Vec<(&str, &str)> = match &held.from {
+            From::Bun { folder, .. } => vec![(folder, &held.name)],
+            From::Host { .. } => Vec::new(),
+            From::Tool(sources) => {
+                let names = sources.iter().filter_map(Source::package);
+                names.map(|name| ("", name)).collect()
+            }
         };
-        found
-            .entry((folder, registry::scope(&held.name)))
-            .or_insert_with_key(|(folder, scope)| registry::asked(bun, &at(root, folder), scope));
+        for (folder, name) in own {
+            found
+                .entry((folder, registry::scope(name)))
+                .or_insert_with_key(|(folder, scope)| {
+                    registry::asked(bun, &at(root, folder), scope)
+                });
+        }
     }
     found
 }
