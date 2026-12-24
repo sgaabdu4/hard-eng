@@ -1,5 +1,6 @@
 mod archives;
 mod fake_host;
+mod own;
 mod scratch;
 mod sealed;
 
@@ -184,7 +185,7 @@ fn the_git_of_these_tests_does_not_read_the_home_settings_of_the_machine()
         "[init]\n\tdefaultBranch = hostile\n",
     )?;
     let done = std::process::Command::new(std::env::current_exe()?)
-        .args(["--exact", test])
+        .args(["--exact", &own::name(module_path!(), test)])
         .env("SEALED_TEST", test)
         .env("HOME", &home)
         .output()?;

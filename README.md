@@ -10,7 +10,7 @@ This branch is the from-scratch rebuild. It starts empty. The version that proje
 ./gate.sh
 ```
 
-The gate runs the format check, the lints as errors, the switch-off scan and the tests. `./gate.sh lint` runs all but the tests. `./gate.sh tests <part>/<parts>` runs one part of the test files. CI runs the same file in these parts, side by side. A test file that cargo knows is always in exactly one part; `tests/seconds.txt` only makes the parts even.
+The gate runs the format check, the lints as errors, the switch-off scan and the tests. `./gate.sh lint` runs all but the tests. `./gate.sh tests <part>/<parts>` runs one part of the test files. CI runs the same file in these parts, side by side. A test file is always in exactly one part; `tests/seconds.txt` only makes the parts even. The gate builds all files of `tests/` as one program, `tests/all/main.rs`, which lists each file. `cargo test --test <file>` builds and runs one file alone. The gate needs `python3` and `jq`.
 
 The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned Bun, agent-browser and Fallow installations from the caller's data folder. `tests/screen_browser.rs` needs a Chrome or Chromium: the program file in `HARD_ENG_TEST_BROWSER`, or one in its usual place. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
 

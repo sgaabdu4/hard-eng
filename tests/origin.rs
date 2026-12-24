@@ -1,3 +1,4 @@
+mod own;
 mod scratch;
 mod ws;
 
@@ -192,7 +193,10 @@ fn a_started_tool_sees_no_variable_of_the_host() -> Result<(), Box<dyn Error>> {
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "a_started_tool_sees_no_variable_of_the_host",
+            &own::name(
+                module_path!(),
+                "a_started_tool_sees_no_variable_of_the_host",
+            ),
             "--nocapture",
             "--test-threads=1",
         ])
@@ -287,8 +291,14 @@ fn each_fixture_test_names_the_setup_step_when_bun_is_missing() -> Result<(), Bo
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "a_run_in_github_actions_writes_the_workflow_run_and_attempt",
-            "a_run_outside_github_actions_writes_the_developer_machine",
+            &own::name(
+                module_path!(),
+                "a_run_in_github_actions_writes_the_workflow_run_and_attempt",
+            ),
+            &own::name(
+                module_path!(),
+                "a_run_outside_github_actions_writes_the_developer_machine",
+            ),
         ])
         .env("HARD_ENG_TEST_DATA_HOME", &empty)
         .output()?;

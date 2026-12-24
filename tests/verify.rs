@@ -1,6 +1,7 @@
 mod data;
 mod isolated;
 mod locks;
+mod own;
 mod scratch;
 mod ws;
 
@@ -174,7 +175,7 @@ fn a_changed_function_that_no_test_reaches_is_refused_with_its_lines() -> Result
 
 #[test]
 fn verification_keeps_the_callers_data_folder_free_of_test_results() -> Result<(), Box<dyn Error>> {
-    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join("verify-caller/xdg");
+    let data = scratch::path("verify-caller/xdg");
     if std::env::var_os("XDG_DATA_HOME").as_deref() == Some(data.as_os_str()) {
         let repo = ready("verify-child")?;
         repo.append(
@@ -190,7 +191,10 @@ fn verification_keeps_the_callers_data_folder_free_of_test_results() -> Result<(
     let out = std::process::Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "verification_keeps_the_callers_data_folder_free_of_test_results",
+            &own::name(
+                module_path!(),
+                "verification_keeps_the_callers_data_folder_free_of_test_results",
+            ),
         ])
         .env("XDG_DATA_HOME", &data)
         .output()?;

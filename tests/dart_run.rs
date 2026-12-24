@@ -1,3 +1,4 @@
+mod own;
 mod scratch;
 mod support;
 
@@ -130,7 +131,7 @@ fn the_package_cache_folder_of_the_machine_reaches_the_test_run() -> Fine {
     if std::env::var_os("PUB_CACHE").as_deref() != Some(OsStr::new(CACHE)) {
         let name = "the_package_cache_folder_of_the_machine_reaches_the_test_run";
         let run = Command::new(std::env::current_exe()?)
-            .args(["--exact", name])
+            .args(["--exact", &own::name(module_path!(), name)])
             .env("PUB_CACHE", CACHE)
             .output()?;
         let text = String::from_utf8(run.stdout)?;

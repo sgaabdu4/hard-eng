@@ -1,6 +1,7 @@
 mod archives;
 mod command;
 mod fake_host;
+mod own;
 mod scratch;
 mod sealed;
 
@@ -550,7 +551,7 @@ fn the_git_of_these_tests_does_not_read_the_home_settings_of_the_machine()
         "[init]\n\tdefaultBranch = hostile\n",
     )?;
     let done = std::process::Command::new(std::env::current_exe()?)
-        .args(["--exact", test])
+        .args(["--exact", &own::name(module_path!(), test)])
         .env("SEALED_TEST", test)
         .env("HOME", &home)
         .output()?;
@@ -5413,8 +5414,7 @@ fn a_part_whose_covered_output_is_not_written_is_printed_as_run() -> Result<(), 
         BRANCH,
     ];
     let records = |part: &str| {
-        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("stage-run-output-lost-{part}"));
+        let folder = scratch::path(&format!("stage-run-output-lost-{part}"));
         let keys = files_below(&folder)?
             .into_iter()
             .filter_map(|path| {

@@ -1,13 +1,12 @@
 use std::error::Error;
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 
 pub fn ran_in_child() -> Result<bool, Box<dyn Error>> {
     let thread = std::thread::current();
     let name = thread.name().ok_or("test has no name")?;
-    let folder = format!("library-{name}");
-    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&folder);
+    let folder = format!("library-{}", name.replace("::", "-"));
+    let data = super::scratch::path(&folder);
     if std::env::var_os("XDG_DATA_HOME").as_deref() == Some(data.as_os_str()) {
         fs::write(data.join("ran"), "")?;
         return Ok(false);

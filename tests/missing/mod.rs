@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use crate::ws::{self, git, repo, text};
+use super::ws::{self, git, repo, text};
 
 type Fine = Result<(), Box<dyn Error>>;
 

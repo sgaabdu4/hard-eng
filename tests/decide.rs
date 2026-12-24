@@ -2142,7 +2142,7 @@ fn a_damaged_proof_counts_as_none() -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn a_run_during_which_the_head_moved_proves_nothing() -> Result<(), Box<dyn Error>> {
-    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("decide-proof-moved/ws");
+    let root = scratch::path("decide-proof-moved/ws");
     let root = hard_eng::git::path_text(&root)?;
     let moves = format!(
         "Bun.spawnSync([\"git\", \"-C\", \"{root}\", \"checkout\", \"-q\", \"--detach\", \"late\"]);"
