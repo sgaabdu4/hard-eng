@@ -1,6 +1,6 @@
 # Small fixes: language setup readers (#1721, #1491, #1616, #1804)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -124,6 +124,7 @@ Execution: One builder for the first build, in the order #1721, #1491, #1616, #1
 - Limit: a shell with `--rcfile <file>`, or with another word between `-c` and the script, keeps the result of the base.
 - Limit: the types gate does not read `project-includes`, so a dot folder file outside them is added.
 - Limit: a project's own Python file inside an installed skill folder stays unread, as on the base.
+- The new setting also leaves out each installed skill at its `.claude/skills` link → `tests/test_types_gate.py::test_setup_writes_the_dot_folder_settings_only_for_a_new_package`.
 - Limit: a project from before this change gets no new setting. Its owner adds the two settings by hand and fixes the findings in that pull request. A project that already has `disable-project-excludes-heuristics = true` gets its dot folders checked after the update, and new findings can stop that update.
 - Limit: only the package that holds the dot folder reads it. With no Python package at the root, the root's `.github/scripts` stays unread.
 - Recovery: revert the fix commit of the fault. No stored format changes.
@@ -134,13 +135,16 @@ N/A — nonvisual work: hooks, messages of commands and settings files.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The red replay ran each of the 6 regression tests on the code before its fix: `bad: 0`, `order: None`, and each test failed there. The tests of the repairs failed before their fixes: 11 in `tests/test_types_gate.py`, then 1 and 13 in `tests/test_bootstrap_bun.py`. After the repairs, 29 test files that call the changed functions gave 1,424 passes and 1 fail; `tests/test_gate_speed.py`, `tests/test_gitlab_ci.py` and two hook text tests gave 97 passes and 1 fail. Format, lint, complexity, annotations, types, dead code, declarations, duplicates and `hot-paths` pass. `check --quick` passes at stage Ready. At the first build, on two projects that the real setup installed, the real Pyrefly 1.5.3 gave: new project, one finding, the planted fault, in the gate and by hand; old project, no finding. A real `sh` and `bash` ran 21 command forms with a stand-in Bun; the reader sees no start of Bun in a form that starts none, and leaves 3 rare forms as on the base (`--rcfile <file>`, `-c -e`, `-c --`).
 Not passed here, and not on the base on this machine: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` and `tests/test_doc_checks.py::test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message`.
-Not run: a real login shell, the real pinned Bun in a shell gate, a real update that moves the pin, `check --static`, the `rest` shard and the hook cost comparison.
+Not run: a real login shell, the real pinned Bun in a shell gate and a real update that moves the pin.
+Real projects: none of 34 installed projects sets `disable-project-excludes-heuristics` in a tracked TOML file, so none gets new findings from #1804.
+Joined run: this part was first checked together with three other parts, then cut out onto the newest `develop` alone. The checks of this branch are in its pull request.
 E2E: N/A — no user journey.
 Real service: N/A — the changed code calls no outside service.
 AI calls: N/A — none.
+Retro: Escaped bugs on the base branch: a project hook was lost → `tests/test_hook_chain.py::test_a_project_hook_is_chained_in_each_spelling_of_its_folder`; a shell gate ran another Bun → `tests/test_bootstrap_bun.py::test_a_shell_tests_gate_gets_the_store_bun_first_on_path`; the types gate skipped dot folders → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`; the Dart message named no step → `tests/test_dart_coverage.py::test_the_dart_reader_without_network_names_its_step`. The second reader found that a project's own excludes were ignored → `tests/test_types_gate.py::test_the_types_gate_leaves_out_what_a_project_excludes_itself`. A new class made each session start do more work → a step: run `hook_work.py` on the joined head before the first review.
 
 Delivery target: Merge
-Delivery: Pending — the coordinator joins the branches and delivers them.
+Delivery: Pending — required remote proof.
