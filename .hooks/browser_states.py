@@ -373,7 +373,7 @@ def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
     return line, bool(found or missing)
 
 
-def refuse_route_scripts(folder: Path, session: str) -> None:
+def refuse_route_scripts(folder: Path, session: str, between: bool) -> None:
     from browser import INIT_SCRIPTS
     from browser_notes import ROUTE_FLAG, route_scripts
 
@@ -382,9 +382,14 @@ def refuse_route_scripts(folder: Path, session: str) -> None:
 
         own = os.environ.get(INIT_SCRIPTS, "").split(",")
         ready = ",".join(dict.fromkeys(name for name in (*own, *scripts) if name))
+        closes = (
+            "between pages or widths, and the first close ends them"
+            if between
+            else "to restore the IndexedDB of the saved state, and that close ends them"
+        )
         raise ValueError(
             f"session {session} holds start scripts from {ROUTE_FLAG}. This capture closes "
-            "the session between pages or widths, and the first close ends them, so nothing "
+            f"the session {closes}, so nothing "
             f"was captured. Set {INIT_SCRIPTS}={quote(ready)} and capture with "
             "another session name; then they run at every width and page."
         )
@@ -419,8 +424,9 @@ def run_capture(root: Path, argv: list[str]) -> int:
         args.state = CaptureState(str(Path(args.state).resolve()))
     tool, folder = ensure_tool(), output_folder(root)
     args.reused = limit_sessions(tool, folder, args.session)
-    if len(pages) > 1 or pages[0].steps:
-        refuse_route_scripts(folder, args.session)
+    between = len(pages) > 1 or bool(pages[0].steps)
+    if between or (args.state and args.state.copy):
+        refuse_route_scripts(folder, args.session, between)
     found = False
     try:
         for index, page in enumerate(pages):
