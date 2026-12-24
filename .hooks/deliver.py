@@ -159,6 +159,15 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         metavar="TOKEN",
         help="In the reviewing session: hand in the review on standard input",
     )
+    for flag, text in (
+        ("--send", "Write the open request to a file for a session in another clone"),
+        ("--take", "In another clone: check a request file and print the review task"),
+        (
+            "--receive",
+            "In the asking checkout: record the answer file of the other clone",
+        ),
+    ):
+        by_host.add_argument(flag, metavar="FILE", help=text)
     changing = add_parser(
         "live-change",
         help="Change listed live rows: a dry run, then with --yes apply and compare snapshots; fail and print the undo when a row outside the list changed",
@@ -291,6 +300,21 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
     return None
 
 
+def _deliver_challenge(root: Path, args: Namespace) -> int:
+    if args.send or args.take or args.receive:
+        import challenge_away
+
+        if args.send:
+            return challenge_away.send(root, args.send)
+        if args.take:
+            return challenge_away.take(root, args.take)
+        return challenge_away.receive(root, args.receive)
+    from challenge_host import host_review
+
+    step = (args.local, args.task or "", args.answer or "")
+    return host_review(root, args.base, args.host, step)
+
+
 def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
     if args.command == "adopt":
         from process_group import drop_git_location
@@ -314,10 +338,7 @@ def deliver(root: Path, args: Namespace, adopt: Callable[[bool], int]) -> int:
 
         return file_gap(root, args.text)
     if args.command == "challenge":
-        from challenge_host import host_review
-
-        step = (args.local, args.task or "", args.answer or "")
-        return host_review(root, args.base, args.host, step)
+        return _deliver_challenge(root, args)
     import ship_status
     from tool_setup import ensure_python_runtime
 
