@@ -1,11 +1,12 @@
-use super::{InstallError, Target, read};
+use super::{InstallError, Target, failed, pin, read};
 use crate::git::{self, GitError, shell_word, shown};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 const MARKER: &str = "# hard-eng pre-push";
-const OURS: &str = "command -v hard-eng >/dev/null || ";
+/// How the line of each version starts.
+const OURS: [&str; 2] = ["hard_eng=", "command -v hard-eng >/dev/null || "];
 const FILE: &str = "pre-push";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
@@ -38,10 +39,12 @@ fn line_of(prefix: &str) -> (String, String) {
         let root = format!(" --root {}", shell_word(Path::new(prefix)));
         (root, format!("{MARKER} {prefix}"))
     };
+    let program = shell_word(&Path::new(prefix).join(pin::PROGRAM));
     let line = format!(
-        "{OURS}{{ echo \"pre-push: hard-eng is not on PATH, so nothing is pushed. Install it or \
+        "hard_eng={program}; [ -x \"$hard_eng\" ] || hard_eng=hard-eng; \
+         command -v \"$hard_eng\" >/dev/null || {{ echo \"pre-push: hard-eng is not on PATH, so nothing is pushed. Install it or \
          put it on PATH, then push again.\" >&2; exit 1; }}; if hard_eng_refs=$(mktemp) && \
-         cat >\"$hard_eng_refs\" && hard-eng push{root} \"$@\" <\"$hard_eng_refs\" && \
+         cat >\"$hard_eng_refs\" && \"$hard_eng\" push{root} \"$@\" <\"$hard_eng_refs\" && \
          exec <\"$hard_eng_refs\" && rm -f \"$hard_eng_refs\"; then :; else \
          rm -f \"$hard_eng_refs\"; exit 1; fi {mark}"
     );
@@ -118,10 +121,6 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
         },
         note,
     }))
-}
-
-fn failed(error: GitError) -> InstallError {
-    InstallError::new(error.0, "repair that fault".into())
 }
 
 fn is_run(name: &str, permissions: &fs::Permissions) -> Result<(), InstallError> {
@@ -262,7 +261,7 @@ impl Held<'_> {
         let new = format!("{line}\n");
         let called = lines.iter().position(|held| {
             let held = plain(held);
-            held == line || (held.starts_with(OURS) && held.ends_with(mark))
+            held == line || (is_ours(&held) && held.ends_with(mark))
         });
         if let Some(at) = called {
             if !lines.iter().take(at).all(|held| reads_no_refs(held)) {
@@ -285,7 +284,7 @@ impl Held<'_> {
         let ours = lines.iter().enumerate().all(|(at, held)| {
             held.trim().is_empty()
                 || (at == 0 && held.starts_with("#!"))
-                || (held.starts_with(OURS) && held.contains(MARKER))
+                || (is_ours(held) && held.contains(MARKER))
         });
         if !ours && !self.tracked {
             return Err(InstallError::new(
@@ -311,11 +310,14 @@ impl Held<'_> {
     }
 }
 
+fn is_ours(line: &str) -> bool {
+    OURS.iter().any(|start| line.starts_with(start))
+}
+
 /// Whether the line leaves the refs, the arguments and the next line to the line of Hard Eng.
 fn reads_no_refs(line: &str) -> bool {
     let line = line.trim();
-    if line.is_empty() || line.starts_with('#') || (line.starts_with(OURS) && line.contains(MARKER))
-    {
+    if line.is_empty() || line.starts_with('#') || (is_ours(line) && line.contains(MARKER)) {
         return true;
     }
     // Two commands, a command inside a value, a redirection, or a value that goes on below.

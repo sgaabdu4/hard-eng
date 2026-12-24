@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::Path;
 
-const FILE: &str = "hard-eng.json";
+pub(crate) const FILE: &str = "hard-eng.json";
 const ROOT: &str = ".";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

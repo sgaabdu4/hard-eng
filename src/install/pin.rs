@@ -1,0 +1,252 @@
+use super::{Existing, InstallError, Target, failed, read, refuse_no_folder, words_digest};
+use crate::git::{self, shell_word, shown};
+use crate::jobs::WORKFLOW;
+use crate::project::{self, Project};
+use crate::tools::{platform, sha256_hex};
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+const FOLDER: &str = ".hard-eng";
+pub(crate) const LOCK: &str = ".hard-eng/hard-eng.lock";
+pub(super) const PROGRAM: &str = ".hard-eng/hard-eng";
+const FETCH: &str = ".hard-eng/fetch.sh";
+const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
+const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
+const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
+const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
+        run: '"$(.hard-eng/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
+"#;
+const PLATFORMS: [&str; 2] = ["linux-x64", "darwin-arm64"];
+const HOSTED: &str = "linux-x64";
+const GITLAB: &str = ".gitlab-ci.yml";
+
+/// What a project with a lock file gets beside the files of each project.
+pub(super) struct Pin {
+    pub files: Vec<Target>,
+    /// What install left out, with the next step.
+    pub open: Option<String>,
+}
+
+/// `None` where the project holds no lock file, so its program comes from the PATH.
+pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
+    refuse_no_folder(root, FOLDER)?;
+    let Some(lock) = read(&root.join(LOCK), LOCK)? else {
+        return Ok(None);
+    };
+    let builds = builds(&lock.text).map_err(|why| {
+        InstallError::new(
+            format!("{LOCK} is not a lock file of Hard Eng: {why}."),
+            format!("take {LOCK} again from the release that you want"),
+        )
+    })?;
+    is_this_program(&builds)?;
+    let mut files = vec![
+        own_file(root, FETCH, FETCH_TEXT, 0o644)?,
+        own_file(root, PROGRAM, LAUNCH_TEXT, 0o755)?,
+    ];
+    let open = match workflow(root, &builds)? {
+        Ok(more) => {
+            files.extend(more);
+            None
+        }
+        Err(why) => Some(format!("{WORKFLOW} is not written: {why}")),
+    };
+    Ok(Some(Pin { files, open }))
+}
+
+/// The program of each platform, by the rules of `release/fetch.sh`.
+fn builds(text: &str) -> Result<BTreeMap<&str, &str>, String> {
+    let is_sha256 = |word: &str| {
+        word.len() == 64
+            && word
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    };
+    let mut lines = text.lines();
+    if lines.next() != Some("hard-eng-lock 1") {
+        return Err("its first line is not `hard-eng-lock 1`".into());
+    }
+    let mut builds = BTreeMap::new();
+    for line in lines {
+        let words: Vec<&str> = line.split(' ').collect();
+        match *words {
+            [name, archive, program, address]
+                if PLATFORMS.contains(&name)
+                    && is_sha256(archive)
+                    && is_sha256(program)
+                    && address.starts_with("https://") =>
+            {
+                if builds.insert(name, program).is_some() {
+                    return Err(format!("it has two lines for {name}"));
+                }
+            }
+            _ => return Err(format!("it holds the line {line:?}")),
+        }
+    }
+    Ok(builds)
+}
+
+fn is_this_program(builds: &BTreeMap<&str, &str>) -> Result<(), InstallError> {
+    let again = || {
+        format!(
+            "run `sh {FETCH} {LOCK} <new file>` with the two files of the release, and start install with that file"
+        )
+    };
+    let bytes = std::env::current_exe().and_then(fs::read).map_err(|why| {
+        InstallError::new(
+            format!("the running program cannot be read: {why}."),
+            again(),
+        )
+    })?;
+    let own = sha256_hex(&bytes);
+    let pinned = platform().and_then(|name| builds.get(name));
+    if pinned.is_some_and(|pinned| *pinned == own) {
+        return Ok(());
+    }
+    Err(InstallError::new(
+        format!(
+            "{LOCK} names another program than the one that runs now, so its files would not fit."
+        ),
+        again(),
+    ))
+}
+
+/// A file that only install writes, so its text always becomes the text of this version.
+fn own_file(root: &Path, name: &str, text: &str, mode: u32) -> Result<Target, InstallError> {
+    let path = root.join(name);
+    let old = read(&path, name)?;
+    let is_right =
+        |old: &Existing| old.text == text && old.permissions.mode() & 0o111 == mode & 0o111;
+    let new = (!old.as_ref().is_some_and(is_right))
+        .then(|| (text.to_owned(), Some(fs::Permissions::from_mode(mode))));
+    Ok(Target {
+        name: name.to_owned(),
+        path,
+        old,
+        new,
+    })
+}
+
+/// The workflow and the settings that it needs, or why this project gets none.
+fn workflow(
+    root: &Path,
+    builds: &BTreeMap<&str, &str>,
+) -> Result<Result<Vec<Target>, String>, InstallError> {
+    let Ok(place) = root.canonicalize() else {
+        return Ok(Err("the project folder cannot be read".into()));
+    };
+    if git::repository(&place).ok().as_deref() != Some(place.as_path()) {
+        return Ok(Err(
+            "the project folder is not the top of its Git repository, and GitHub reads workflows only there".into(),
+        ));
+    }
+    if fs::symlink_metadata(root.join(GITLAB)).is_ok() {
+        return Ok(Err(format!(
+            "this project runs its checks on GitLab, by {GITLAB}"
+        )));
+    }
+    if !builds.contains_key(HOSTED) {
+        return Ok(Err(format!(
+            "{LOCK} has no build for {HOSTED}, which the hosted machine needs"
+        )));
+    }
+    let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
+    if !is_there("package.json") && is_there("pubspec.yaml") {
+        return Ok(Err(
+            "the hosted machine has no Dart or Flutter yet, so `check` would refuse there".into(),
+        ));
+    }
+    let named = Project::base_branch(root)
+        .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
+    let mut files = Vec::new();
+    let base = match named {
+        Some(base) => base,
+        None => {
+            let Some(base) = git::origin_default(root).map_err(failed)? else {
+                return Ok(Err(format!(
+                    "the base branch is not known. Next step: name it in {}: {{\"schema_version\": 1, \"base_branch\": \"<branch>\"}}. Then run install again",
+                    project::FILE
+                )));
+            };
+            if !is_there(project::FILE) {
+                files.push(own_file(root, project::FILE, &settings(&base), 0o644)?);
+            }
+            base
+        }
+    };
+    files.push(owned_workflow(root, &base, is_there("package.json"))?);
+    Ok(Ok(files))
+}
+
+fn settings(base: &str) -> String {
+    let base = serde_json::Value::from(base);
+    format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}\n}}\n")
+}
+
+fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target, InstallError> {
+    let folders = [".github", ".github/workflows"];
+    for folder in folders {
+        refuse_no_folder(root, folder)?;
+    }
+    let packages = if has_packages { PACKAGES } else { "" };
+    let body = WORKFLOW_TEXT
+        .replace("@BASE@", &serde_json::Value::from(base).to_string())
+        .replace("@PACKAGES@", packages);
+    let text = format!("{}\n{body}", stamp(&body));
+    let path = root.join(WORKFLOW);
+    let old = read(&path, WORKFLOW)?;
+    if let Some(old) = &old {
+        let (first, rest) = old.text.split_once('\n').unwrap_or((&old.text, ""));
+        if first.trim_end() != stamp(rest) {
+            return Err(InstallError::new(
+                format!(
+                    "{WORKFLOW} is not the file that install wrote, or it was changed after that. The program trusts only a run of this file, so it holds the jobs of Hard Eng alone."
+                ),
+                format!(
+                    "move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
+                    shell_word(Path::new(".github/workflows/project.yml"))
+                ),
+            ));
+        }
+    }
+    let new = old
+        .as_ref()
+        .is_none_or(|old| words_digest(&old.text) != words_digest(&text))
+        .then(|| (text, old.as_ref().map(|old| old.permissions.clone())));
+    Ok(Target {
+        name: WORKFLOW.to_owned(),
+        path,
+        old,
+        new,
+    })
+}
+
+fn stamp(body: &str) -> String {
+    format!(
+        "# Written by `hard-eng install`, sha256:{}. Keep your own jobs in another file.",
+        words_digest(body)
+    )
+}
+
+/// The word that starts the pinned program from any folder of the project, with links and worktrees followed.
+pub(super) fn from_top(root: &Path) -> Result<String, InstallError> {
+    let below = root.canonicalize().ok().and_then(|root| {
+        let top = git::repository(&root).ok()?;
+        root.strip_prefix(top).ok().map(Path::to_owned)
+    });
+    let below = below.unwrap_or_default();
+    let prefix = git::path_text(&below).map_err(failed)?;
+    if prefix.contains(|c: char| c.is_control() || "\"$`\\".contains(c)) {
+        return Err(InstallError::new(
+            format!(
+                "the path of the project folder, {}, holds a sign that a shell reads.",
+                shown(&below)
+            ),
+            "rename that folder".into(),
+        ));
+    }
+    let gap = if prefix.is_empty() { "" } else { "/" };
+    Ok(format!("{prefix}{gap}{PROGRAM}"))
+}

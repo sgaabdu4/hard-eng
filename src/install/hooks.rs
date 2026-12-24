@@ -1,4 +1,4 @@
-use super::InstallError;
+use super::{InstallError, pin};
 use crate::guard;
 use crate::hook;
 use crate::plain;
@@ -14,6 +14,9 @@ pub(super) const CODEX: &str = ".codex/hooks.json";
 pub(super) const ANTIGRAVITY: &str = ".agents/hooks.json";
 pub(super) const TRUST: &str = "Codex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.";
 const COMMAND: &str = "hard-eng hook";
+/// Where a client starts from another folder than the project, these lead to the top of its files.
+const CLAUDE_TOP: &str = "\"$CLAUDE_PROJECT_DIR/";
+const GIT_TOP: &str = "\"$(git rev-parse --show-toplevel)/";
 /// The name of the group of events that Antigravity shows for Hard Eng.
 const NAME: &str = "hard-eng";
 const SHORT: u32 = 10;
@@ -22,13 +25,35 @@ fn turn_end_seconds() -> String {
     (hook::LIMIT * 2).as_secs().to_string()
 }
 
-fn handler(seconds: String) -> CstInputValue {
-    json!({ "type": "command", "command": COMMAND, "timeout": (CstInputValue::Number(seconds)) })
+/// The command of the project's own program, or of the one on the PATH.
+fn command_of(name: &str, from_top: Option<&str>) -> String {
+    match from_top {
+        None => COMMAND.to_owned(),
+        // Claude Code reads its file only where the project folder is its own.
+        Some(_) if name == CLAUDE => format!("{CLAUDE_TOP}{}\" hook", pin::PROGRAM),
+        Some(program) => format!("{GIT_TOP}{program}\" hook"),
+    }
+}
+
+fn is_pinned(command: &str) -> bool {
+    let after = [CLAUDE_TOP, GIT_TOP]
+        .iter()
+        .find_map(|top| command.strip_prefix(top));
+    let below = after.and_then(|rest| rest.strip_suffix("\" hook"));
+    below
+        .and_then(|below| below.strip_suffix(pin::PROGRAM))
+        .is_some_and(|below| {
+            (below.is_empty() || below.ends_with('/')) && !below.contains(['"', '$', '`', '\\'])
+        })
+}
+
+fn handler(command: &str, seconds: String) -> CstInputValue {
+    json!({ "type": "command", "command": command, "timeout": (CstInputValue::Number(seconds)) })
 }
 
 /// The events of one file, each with its tool. Only Claude Code has the question tool.
-fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
-    let short = || handler(SHORT.to_string());
+fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
+    let short = || handler(command, SHORT.to_string());
     let tools = match name {
         CLAUDE => "Bash|AskUserQuestion|Artifact",
         _ => "Bash",
@@ -44,7 +69,7 @@ fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
         (
             "Stop",
             "",
-            json!({ "hooks": [(handler(turn_end_seconds()))] }),
+            json!({ "hooks": [(handler(command, turn_end_seconds()))] }),
         ),
     ];
     if name == CLAUDE {
@@ -58,7 +83,12 @@ fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
 }
 
 /// The text of a hook file with the hooks of Hard Eng, and each other byte as it was where the form allows it.
-pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, InstallError> {
+pub(super) fn place(
+    name: &str,
+    existing: Option<&str>,
+    from_top: Option<&str>,
+) -> Result<String, InstallError> {
+    let command = command_of(name, from_top);
     let text = existing.filter(|text| !text.is_empty()).unwrap_or("{}\n");
     if text.starts_with('\u{feff}') {
         return Err(InstallError::new(
@@ -85,14 +115,14 @@ pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, Instal
         ));
     }
     if name == ANTIGRAVITY {
-        place_antigravity(&object, &value)?;
+        place_antigravity(&object, &value, &command)?;
         return Ok(root.to_string());
     }
     check_shape(name, &value)?;
     let hooks = object
         .object_value_or_create("hooks")
         .ok_or_else(|| shape(name, "hooks"))?;
-    for (event, tool, group) in wanted(name) {
+    for (event, tool, group) in wanted(name, &command) {
         let groups = hooks
             .array_value_or_create(event)
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
@@ -145,14 +175,14 @@ fn check_antigravity(value: &Value) -> Result<(), InstallError> {
     Ok(())
 }
 
-fn place_antigravity(object: &CstObject, value: &Value) -> Result<(), InstallError> {
+fn place_antigravity(object: &CstObject, value: &Value, command: &str) -> Result<(), InstallError> {
     check_antigravity(value)?;
     let hooks = object.properties().into_iter().filter_map(|property| {
         let name = property.name()?.decoded_value().ok()?;
         Some((name, property.object_value()?))
     });
     let hooks: Vec<_> = hooks.collect();
-    let short = || handler(SHORT.to_string());
+    let short = || handler(command, SHORT.to_string());
     for (event, tool, wanted) in [
         ("SessionStart", "", short()),
         (
@@ -160,7 +190,7 @@ fn place_antigravity(object: &CstObject, value: &Value) -> Result<(), InstallErr
             "run_command",
             json!({ "matcher": "run_command", "hooks": [(short())] }),
         ),
-        ("Stop", "", handler(turn_end_seconds())),
+        ("Stop", "", handler(command, turn_end_seconds())),
     ] {
         let mut is_there = false;
         for (name, hook) in &hooks {
@@ -269,7 +299,9 @@ fn is_hook(words: &[String]) -> bool {
 
 fn is_own(handler: &CstNode) -> bool {
     let command = command(&value(handler));
-    guard::is_pair(&command) && matches!(&*guard::programs(&command), [only] if is_hook(only))
+    is_pinned(&command)
+        || guard::is_pair(&command)
+            && matches!(&*guard::programs(&command), [only] if is_hook(only))
 }
 
 /// Whether the entry runs for each event of its kind, or for the tool that Hard Eng needs.

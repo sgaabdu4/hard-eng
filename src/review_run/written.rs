@@ -9,8 +9,11 @@ pub(super) fn written(change: &Change, args: &Args) -> Result<Vec<String>, GitEr
     let Change {
         top, start, head, ..
     } = change;
-    let folder = git::prefix(Path::new(args.root.as_deref().unwrap_or(".")))?;
+    let root = Path::new(args.root.as_deref().unwrap_or("."));
+    let folder = git::prefix(root)?;
     let place = |name: &str| format!("{folder}{name}");
+    let pin = git::file_at(top, head, &place(install::pin::LOCK))?;
+    let pinned = pin.is_some().then_some(root);
     let folder = git::plain_path(folder.as_bytes());
     let mut found = Vec::new();
     for edit in git::edits_between(top, start, head)? {
@@ -22,7 +25,7 @@ pub(super) fn written(change: &Change, args: &Args) -> Result<Vec<String>, GitEr
         let new = git::file_at(top, head, &place(name))?;
         let is_same_mode = edit.is_edit || old.is_none();
         let made = match old.map(String::from_utf8).transpose() {
-            Ok(old) => install::text_of(name, old.as_deref()),
+            Ok(old) => install::text_of(name, old.as_deref(), pinned),
             Err(_) => None,
         };
         let is_made = made.is_some() && made.map(String::into_bytes) == new;
