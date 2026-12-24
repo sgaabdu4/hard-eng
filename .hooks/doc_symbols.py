@@ -511,6 +511,92 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     return sorted(found)
 
 
+def _texts_at(
+    root: Path, revision: str | None, paths: dict[str, str]
+) -> dict[str, list[str]]:
+    """The lines of each path at `revision`, there perhaps still under its old name, or in the checkout; a missing file has none."""
+    from plan_texts import batch_git_blobs
+
+    if revision is None:
+        read = {p: (root / p).read_bytes() for p in paths if (root / p).is_file()}
+    else:
+        both = [name for pair in paths.items() for name in dict.fromkeys(pair)]
+        blobs = batch_git_blobs(root, [f"{revision}:{name}" for name in both])
+        read = {
+            path: blobs.get(f"{revision}:{path}", blobs.get(f"{revision}:{old}", b""))
+            for path, old in paths.items()
+        }
+    return {p: read.get(p, b"").decode(errors="replace").splitlines() for p in paths}
+
+
+def _update_steps(root: Path, base: str) -> list[tuple[str, str | None]]:
+    """The spans of this branch that no update made, each from a start to an end revision, None for the checkout; an update is a change of the install record, committed or still in the checkout. Empty with no update."""
+    from project_files import SOURCE_FILE, git_file, git_stdout
+
+    log = ["log", "--reverse", "--topo-order", "--format=%H", f"{base}..HEAD"]
+    updates = (git_stdout(root, *log, "--", SOURCE_FILE) or "").split()
+    marker = root / SOURCE_FILE
+    now = marker.read_text(errors="replace") if marker.is_file() else None
+    waiting = now != git_file(root, "HEAD", SOURCE_FILE)
+    if not updates and not waiting:
+        return []
+    ends = [*(f"{update}^" for update in updates), "HEAD" if waiting else None]
+    return list(zip([base, *updates], ends, strict=True))
+
+
+def _removed_by_hand(
+    root: Path, steps: list[tuple[str, str | None]], paths: dict[str, str]
+) -> dict[str, list[tuple[int, str]]]:
+    """The lines that each path, given with its old name, lost in the spans outside the updates."""
+    by_hand: dict[str, list[tuple[int, str]]] = {path: [] for path in paths}
+    for start, end in steps:
+        after = _texts_at(root, end, paths)
+        for path, lines in _texts_at(root, start, paths).items():
+            left = set(after[path])
+            by_hand[path] += [
+                (number, line)
+                for number, line in enumerate(lines, 1)
+                if line not in left
+            ]
+    return by_hand
+
+
+def _listed_by_record(root: Path, base: str, names: set[str]) -> set[str]:
+    """The names that the install record at `base` lists: a removed line stood there, so a newer record cannot claim its file."""
+    import json
+
+    from project_files import SOURCE_FILE, git_file, scan_exclusions
+
+    try:
+        record = json.loads(git_file(root, base, SOURCE_FILE) or "null")
+    except ValueError:
+        return set()
+    if not isinstance(record, dict):
+        return set()
+    files, folders = scan_exclusions(root, legacy_hooks=True, record=record)
+    return {name for name in names if name in files or name.startswith(folders)}
+
+
+def _written_by_update(root: Path, base: str, names: set[str]) -> set[str]:
+    """The names that a verified update of this branch wrote exactly, such as a generated workflow that no record lists."""
+    from local_edits import setup_may_write
+    from project_files import SOURCE_FILE, keeping
+
+    if not (candidates := {name for name in names if setup_may_write(name)}):
+        return set()
+    from update import update_since, update_wrote
+
+    if (found := update_since(root, base)) is None:
+        return set()
+    # One proof per file: a project's own file must not void the proof of the others.
+    with keeping("references", "listings"):
+        return {
+            name
+            for name in candidates
+            if name in update_wrote(root, base, {name, SOURCE_FILE}, found)
+        }
+
+
 def removed_symbol_hits(
     root: Path,
     listed: list[str],
@@ -518,8 +604,9 @@ def removed_symbol_hits(
     docs: list[str],
     removed: dict[str, list[tuple[int, str]]],
     renames: dict[str, str] | None = None,
+    base: str | None = None,
 ) -> list[str]:
-    """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
+    """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources; lines that a Hard Eng update since `base` took out of its own files do not count."""
     from doc_checks import doc_lines
 
     flags, names, scoped = _extract_candidates(removed, renames)
@@ -546,8 +633,21 @@ def removed_symbol_hits(
             text_files(root, unread), named_flags, set(), set()
         )
         present_flags = named_flags - still_gone
-    return [
+    hits = [
         f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
         for doc, number, item in matches
         if item not in present_flags
     ]
+    if base is None or not hits:
+        return hits
+    origin = {path: (renames or {}).get(path, path) for path in removed}
+    steps, names = _update_steps(root, base), set(origin.values())
+    installed = _listed_by_record(root, base, names) if steps else set()
+    paths = {path: old for path, old in origin.items() if old in installed}
+    removed = {**removed, **_removed_by_hand(root, steps, paths)}
+    hits = removed_symbol_hits(root, listed, texts, docs, removed, renames)
+    if hits and (written := _written_by_update(root, base, names - installed)):
+        paths = {path: old for path, old in origin.items() if old in written}
+        removed = {**removed, **_removed_by_hand(root, steps, paths)}
+        hits = removed_symbol_hits(root, listed, texts, docs, removed, renames)
+    return hits

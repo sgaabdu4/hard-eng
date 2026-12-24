@@ -2,11 +2,19 @@
 
 import fnmatch
 import json
+import re
 import subprocess
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
-from plans import CAPTURES, is_plan_capture, is_plan_path, is_test_name
+from plans import (
+    CAPTURES,
+    TEST_FOLDERS,
+    is_plan_capture,
+    is_plan_path,
+    is_test_name,
+)
 from project_files import git_stdout, keep
 
 TAKING_FILES = frozenset(
@@ -39,6 +47,14 @@ TAKING_FILES = frozenset(
     )
 )
 REPORT_FOLDER = "docs/client-report/"
+STYLE_SUFFIXES = frozenset((".css", ".scss", ".sass", ".less", ".styl"))
+NAMING_SUFFIXES = (
+    *("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro"),
+    *("css", "scss", "sass", "less", "styl", "html", "htm", "mdx"),
+    *("erb", "hbs", "njk", "liquid", "ejs", "pug"),
+    *("dart", "py", "swift", "kt", "java", "go", "rb", "php"),
+)
+MARKDOWN_GLOB = r"\*\.([@+?*]?[{(]([^})]*[,|])? *)?[mM][dD]($|[^[:alnum:]_-])"
 ENGINE_MOVED = "the browser engine pins"
 TOOL_SETUP = ".hooks/tool_setup.py"
 TOOL_FILES = frozenset(
@@ -69,11 +85,13 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
 
 
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether a changed file cannot change what a capture shows: a test-named file, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except a test-named one."""
+    """Whether the name of a changed file says that it cannot change what a capture shows (`screen_changes` also asks whether app code loads it): a test-named file that is no stylesheet, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except such a test-named one."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
-    if is_test_name(path) or name.startswith(REPORT_FOLDER):
+    if name.startswith(REPORT_FOLDER) or (
+        is_test_name(path) and path.suffix.lower() not in STYLE_SUFFIXES
+    ):
         return True
     if name in TAKING_FILES or any(
         fnmatch.fnmatchcase(name, item) for item in patterns
@@ -93,6 +111,121 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
             and not any(name.startswith(ui_root(item)) for item in patterns)
         )
     )
+
+
+def load_word(name: str) -> str:
+    """The word that code writes to load a file that only its name can make screen-neutral: the file name of a Markdown file, the name without its last ending of a test-named file; else the empty text."""
+    from update import maybe_installed
+
+    path = PurePosixPath(name)
+    if (
+        name.startswith(REPORT_FOLDER)
+        or is_plan_path(Path(name))
+        or maybe_installed(name)
+    ):
+        return ""
+    if path.suffix.lower() == ".md":
+        return path.name
+    return path.stem if is_test_name(path) else ""
+
+
+def matching_lines(root: Path, rev: str, pattern: str) -> dict[str, list[str]] | None:
+    """The lines that match this extended pattern in each code and page file outside each test folder, without Hard Eng's own, at `rev` (in the checkout when it is empty); None when git cannot search. The pattern goes through standard input, so a long one fits."""
+    from update import maybe_installed
+
+    done = subprocess.run(
+        ["git", "grep", "-a", "-z", "-E", *([] if rev else ["--untracked"])]
+        + ["-f", "-", *([rev] if rev else [])]
+        + ["--", *(f":(glob,icase)**/*.{suffix}" for suffix in NAMING_SUFFIXES)],
+        cwd=root,
+        input=f"{pattern}\n",
+        capture_output=True,
+        text=True,
+        errors="surrogateescape",
+        check=False,
+    )
+    if done.returncode not in (0, 1):
+        return None
+    found: dict[str, list[str]] = {}
+    for row in done.stdout.split("\n"):
+        hit, _, line = row.partition("\0")
+        found.setdefault(hit.removeprefix(f"{rev}:") if rev else hit, []).append(line)
+    return {
+        hit: lines
+        for hit, lines in found.items()
+        if hit
+        and not TEST_FOLDERS.intersection(PurePosixPath(hit).parts[:-1])
+        and not maybe_installed(hit)
+    }
+
+
+def named_in(
+    root: Path, rev: str, words: Mapping[str, str]
+) -> dict[str, set[str]] | None:
+    """For each of these files that a code or page file names, the files that hold its word as a whole file name; None when git cannot search. One search serves all words."""
+    escaped = "|".join(
+        "".join(f"\\{char}" if char in "[]\\.^$*+?(){}|" else char for char in word)
+        for word in sorted(set(words.values()))
+    )
+    edge = "[^[:alnum:]_-]"
+    lines = matching_lines(root, rev, f"(^|{edge})({escaped})($|{edge})")
+    if lines is None:
+        return None
+    found: dict[str, set[str]] = {}
+    for hit, texts in lines.items():
+        text = "\n".join(texts)
+        for name, word in words.items():
+            if word in text and re.search(
+                rf"(?<![A-Za-z0-9_-]){re.escape(word)}(?![A-Za-z0-9_-])", text
+            ):
+                found.setdefault(name, set()).add(hit)
+    return found
+
+
+def app_loaded(root: Path, rev: str, words: Mapping[str, str]) -> set[str]:
+    """Which of these files, each with its load word, app code names, also through test-named files that it names in turn; all of them when git cannot search. It searches once for each level of such files."""
+    named_by: dict[str, set[str]] = {}
+    seen, level = set(words), dict(words)
+    while level:
+        if any("\n" in word for word in level.values()):
+            return set(words)
+        if (found := named_in(root, rev, level)) is None:
+            return set(words)
+        named_by.update(found)
+        hits = set[str]().union(*found.values()) - seen
+        seen |= hits
+        level = {hit: word for hit in hits if (word := load_word(hit))}
+    names: dict[str, set[str]] = {}
+    for name, hits in named_by.items():
+        for hit in hits:
+            names.setdefault(hit, set()).add(name)
+    loaded: set[str] = set()
+    todo = [hit for hit in names if not is_test_name(PurePosixPath(hit))]
+    while todo:
+        new = names.get(todo.pop(), set()) - loaded
+        loaded |= new
+        todo += new
+    return loaded & set(words)
+
+
+def screen_changes(
+    root: Path,
+    names: Sequence[str],
+    patterns: Sequence[str],
+    folders: set[Path],
+    rev: str = "",
+) -> list[str]:
+    """The changed files that can change what a capture shows: each one whose name does not make it neutral, and each test-named or Markdown file that app code loads at `rev`, or through a pattern for Markdown files, such as `*.md`, under `ui_paths`."""
+    screen = {n for n in names if not screen_neutral(n, patterns, folders)}
+    words = {n: word for n in names if n not in screen and (word := load_word(n))}
+    screen |= app_loaded(root, rev, words)
+    if pages := [n for n in words if n.lower().endswith(".md")]:
+        globs = matching_lines(root, rev, MARKDOWN_GLOB)
+        if globs is None or any(
+            fnmatch.fnmatchcase(hit, item) for hit in globs for item in patterns
+        ):
+            screen.update(pages)
+    return [n for n in names if n in screen]
 
 
 def ui_root(pattern: str) -> str:
@@ -198,30 +331,151 @@ def status_entries(raw: str) -> list[tuple[str, str]]:
     return [(code, path) for code, path in found if path]
 
 
-def screen_dirty(root: Path, head: str) -> bool:
-    """Whether a changed file that is not screen-neutral, or an untracked one under `ui_paths`, is in the checkout; committed UI code cannot import an untracked file outside `ui_paths` without failing the build. One git status."""
+def screen_state(root: Path, head: str) -> dict[str, object]:
+    """The `dirty` flag of a capture record and the hash that Git gives the bytes of each changed file, the empty text for a deleted one: `dirty_files` for the files that can change the screen (see `screen_changes`), `dirty_others` for the test-named and Markdown files that no app code names, since a page can load one with no name. The record is dirty when a screen file is changed, or untracked under `ui_paths` or loaded by app code; other committed code cannot import an untracked file by its name without failing the build, but a changed file can, so a dirty record holds those too. A failed git status counts as dirty. With no hashes, as for a symlink or a submodule, a record has neither field."""
     done = subprocess.run(
-        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+        ["git", "status", "--porcelain", "-z", "--untracked-files=all"]
+        + ["--ignore-submodules=none"],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    entries = status_entries(done.stdout if done.returncode == 0 else "")
-    if not entries:
-        return False
+    if done.returncode:
+        return {"dirty": True}
+    if not (entries := status_entries(done.stdout)):
+        return {"dirty": False, "dirty_files": {}}
     patterns = ui_patterns(root)
-    names = [
-        name
-        for code, name in entries
-        if code != "??" or any(fnmatch.fnmatchcase(name, item) for item in patterns)
-    ]
+    names = sorted({name for _, name in entries})
     folders = (
         committed_plan_folders(root, head)
         if head and any(Path(name).suffix.lower() in CAPTURES for name in names)
         else set()
     )
-    return any(not screen_neutral(name, patterns, folders) for name in names)
+    changed = screen_changes(root, names, patterns, folders)
+    if not any(
+        name in changed
+        and (
+            code != "??"
+            or any(fnmatch.fnmatchcase(name, item) for item in patterns)
+            or screen_neutral(name, patterns, folders)
+        )
+        for code, name in entries
+    ):
+        return {"dirty": False, "dirty_files": {}}
+    others = [name for name in names if name not in changed and load_word(name)]
+    if (shown := disk_hashes(root, [*changed, *others])) is None:
+        return {"dirty": True}
+    return {
+        "dirty": True,
+        "dirty_files": {name: shown[name] for name in changed},
+        "dirty_others": {name: shown[name] for name in others},
+    }
+
+
+def disk_hashes(root: Path, names: Sequence[str]) -> dict[str, str] | None:
+    """For each name, the hash that Git would store for the file in the checkout, the empty text when there is none; None when one is no plain file or git cannot say."""
+    found = dict.fromkeys(names, "")
+    files: list[str] = []
+    for name in found:
+        path = root / name
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            return None
+        if path.is_file():
+            if "\n" in name or name.startswith('"'):
+                return None
+            files.append(name)
+    if files:
+        done = subprocess.run(
+            ["git", "hash-object", "--stdin-paths"],
+            cwd=root,
+            input="\n".join([*files, ""]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        hashes = done.stdout.split()
+        if done.returncode or len(hashes) != len(files):
+            return None
+        found.update(zip(files, hashes, strict=True))
+    return found
+
+
+def commit_hashes(root: Path, commit: str, names: Sequence[str]) -> dict[str, str]:
+    """For each name, the hash of the file that the commit holds, the empty text when it holds none; a symlink or a submodule, or a git failure, gives a text that no record holds. It reads the whole tree, so no file name reaches git as a pattern or fills its command line."""
+
+    def read() -> dict[str, str] | None:
+        done = subprocess.run(
+            ["git", "ls-tree", "-r", "-z", "--full-tree", commit],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            errors="surrogateescape",
+            check=False,
+        )
+        if done.returncode:
+            return None
+        found: dict[str, str] = {}
+        for entry in filter(None, done.stdout.split("\0")):
+            facts, _, name = entry.partition("\t")
+            mode, _, digest = facts.split()
+            found[name] = digest if mode.startswith("100") else "?"
+        return found
+
+    if not names:
+        return {}
+    tree = keep("records", ("commit_hashes", str(root), commit), read)
+    if tree is None:
+        return dict.fromkeys(names, "?")
+    return {name: tree.get(name, "") for name in names}
+
+
+class Edits(NamedTuple):
+    """The uncommitted screen edits of a checkout: the visible UI files, and the newest change time, which judges a record with no hashes."""
+
+    names: tuple[str, ...]
+    mtime_ns: int
+
+
+def predates_edit(
+    root: Path, record: Mapping[str, object], path: Path, edits: Edits | None
+) -> str | None:
+    """None when the record, kept at `path`, shows the edited checkout or the checkout has no screen edit; else the words that name the files that it does not show. A record with hashes is judged by the bytes of each edited file and each `ui_paths` file of its `dirty_files`, since a screen file can be put back, else by the file time of the record."""
+    from update import COMMIT_ID
+
+    if edits is None:
+        return None
+    shown = record.get("dirty_files")
+    commit = record.get("commit")
+    if (
+        isinstance(shown, dict)
+        and isinstance(commit, str)
+        and COMMIT_ID.fullmatch(commit)
+    ):
+        patterns = ui_patterns(root)
+        screens = {
+            name
+            for name in map(str, shown)
+            if any(fnmatch.fnmatchcase(name, item) for item in patterns)
+        }
+        names = sorted({*edits.names, *screens})
+        now = keep(
+            "records",
+            ("disk_hashes", str(root), *names),
+            lambda: disk_hashes(root, names),
+        )
+        if now is not None:
+            clean = commit_hashes(root, commit, [n for n in names if n not in shown])
+            then = {**clean, **shown}
+            differ = [name for name in names if now[name] != then[name]]
+            return f" of {named(differ)}" if differ else None
+    return "" if path.stat().st_mtime_ns < edits.mtime_ns else None
+
+
+def named(names: Sequence[str]) -> str:
+    return ", ".join(names[:3]) + (
+        f" and {len(names) - 3} more" if len(names) > 3 else ""
+    )
 
 
 def engine_pins() -> dict[str, str]:
@@ -238,12 +492,16 @@ def engine_pins() -> dict[str, str]:
 def carry_changes(
     root: Path, record: Mapping[str, object], head: str
 ) -> list[str] | None:
-    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; None when the record cannot carry: a dirty tree, a commit that is not a full id or that git does not know."""
+    """The files that can change the screen and changed between the record's commit and the head, judged once for each pair of commits and `ui_paths`; for a dirty record, those of them and of its hashed files whose bytes at the head are not the bytes that it showed. None when the record cannot carry: a dirty tree with no hashes, a commit that is not a full id or that git does not know."""
     from update import COMMIT_ID
 
     taken = record.get("commit")
+    shown = record.get("dirty_files") if record.get("dirty") else dict[str, str]()
+    others = record.get("dirty_others") if shown else dict[str, str]()
     if (
-        record.get("dirty")
+        not isinstance(shown, dict)
+        or not isinstance(others, dict)
+        or (record.get("dirty") and not shown)
         or not isinstance(taken, str)
         or not COMMIT_ID.fullmatch(taken)
         or not COMMIT_ID.fullmatch(head)
@@ -265,15 +523,20 @@ def carry_changes(
             else set()
         )
         SCREEN_CHANGES[key] = tuple(
-            name for name in names if not screen_neutral(name, patterns, folders)
+            screen_changes(root, names, patterns, folders, head)
         )
-    return list(SCREEN_CHANGES[key])
+    if not shown:
+        return list(SCREEN_CHANGES[key])
+    shown = {**shown, **others}
+    checked = sorted({*SCREEN_CHANGES[key], *map(str, shown)})
+    held = commit_hashes(root, head, checked)
+    return [name for name in checked if shown.get(name) != held[name]]
 
 
 def capture_current(
     root: Path, record: Mapping[str, object], head: str, *, allow_dirty: bool = False
 ) -> bool:
-    """Whether a capture record counts at the head: it was taken at the head (from a clean tree, or from any tree when allow_dirty), or at an earlier clean commit from which only files that cannot change the screen changed since. Every reader of a capture's commit asks this."""
+    """Whether a capture record counts at the head: it was taken at the head (from a clean tree, or from any tree when allow_dirty), or at an earlier commit from which only files that cannot change the screen changed since, a dirty one when the head also holds the bytes that it showed (see `carry_changes`). Every reader of a capture's commit asks this."""
     if record.get("commit") == head:
         return allow_dirty or not record.get("dirty")
     return carry_changes(root, record, head) == []
@@ -315,8 +578,10 @@ def newest_captures[T: Mapping[str, object]](
             and branch_without_tool(root, base, head, commit)
         ):
             continue
-        if capture_current(root, record, base, allow_dirty=allow_dirty) and (
-            not require_ancestor or commit == base or ancestor(root, commit, base)
+        if (
+            (commit == base or not record.get("dirty"))
+            and capture_current(root, record, base, allow_dirty=allow_dirty)
+            and (not require_ancestor or commit == base or ancestor(root, commit, base))
         ):
             ordinary.append(record)
         elif record.get("dirty") is False:
@@ -642,15 +907,25 @@ def committed_engine(root: Path, commit: str) -> dict[str, str] | None:
         return None
 
 
+def recovery(root: Path, record: Mapping[str, object], head: str) -> str:
+    """What makes a refused capture count, with the files behind the refusal: a commit is enough for a dirty capture of the head that holds the hashes of what it showed."""
+    if record.get("commit") == head and record.get("dirty_files"):
+        return "commit exactly what it showed, and it counts"
+    return f"commit, then capture again{not_current_reason(root, record, head)}"
+
+
 def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> str:
     """The files behind a refusal of a capture of an earlier commit, or an empty text when the capture was not of a commit that could carry."""
     changed = carry_changes(root, record, head)
     if not changed:
         return ""
-    named = ", ".join(changed[:3]) + (
-        f" and {len(changed) - 3} more" if len(changed) > 3 else ""
-    )
+    commit = str(record["commit"])[:12]
+    if record.get("dirty"):
+        return (
+            f"; it was taken with uncommitted changes on commit {commit}, and the head does not hold what it showed ({named(changed)}). "
+            "A dirty capture carries to a commit that holds the bytes that it showed"
+        )
     return (
-        f"; it was taken at an earlier commit ({str(record['commit'])[:12]}), and files that can change the screen changed since ({named}). "
+        f"; it was taken at an earlier commit ({commit}), and files that can change the screen changed since ({named(changed)}). "
         "A capture carries across commits that change only test files, plans and Hard Eng files"
     )

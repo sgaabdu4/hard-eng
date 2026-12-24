@@ -432,6 +432,7 @@ def doc_hits(
     changed: set[str] | None,
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
+    base: str | None = None,
 ) -> list[str]:
     docs = sorted(name for name in texts if is_core(name))
     gone = removed_paths(root, changed) if changed else set()
@@ -440,7 +441,9 @@ def doc_hits(
     if removed and docs:
         from doc_symbols import removed_symbol_hits
 
-        symbol_hits = removed_symbol_hits(root, names, texts, docs, removed, renames)
+        symbol_hits = removed_symbol_hits(
+            root, names, texts, docs, removed, renames, base
+        )
     return [
         *dead_link_hits(root, names, texts, docs),
         *(removed_name_hits(root, texts, docs, gone, set(names)) if gone else []),

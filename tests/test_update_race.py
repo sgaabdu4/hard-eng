@@ -172,7 +172,7 @@ def test_the_updater_honors_the_checkout_that_holds_its_branch(
     assert git(holder, "status", "--porcelain") == status
     if dirty:
         assert str(holder) in done.stdout
-        assert "stash push --include-untracked" in done.stdout
+        assert "switch --detach" in done.stdout
         assert git(holder, "rev-parse", "HEAD") == held
         assert edit.read_text() == "Work in progress.\n"
         assert marker.read_text() == previous + "\n"
@@ -310,12 +310,12 @@ def test_update_recovery_preserves_intent_to_add_and_staged_edits(
     (update_checkout / "staged.txt").write_text("Keep this staged\n")
     git(update_checkout, "add", "staged.txt")
     refusal = str(checkout_state.save_worktree_edits(update_checkout))
-    recovery = refusal.split("`")[1].replace("<branch>", "saved-edits")
+    recovery = refusal.split("`")[1]
     attempt = subprocess.run(
         ["bash", "-c", recovery], capture_output=True, text=True, check=False
     )
     assert attempt.returncode == 0, attempt.stderr
-    assert git(update_checkout, "branch", "--show-current") == "saved-edits"
+    assert git(update_checkout, "branch", "--show-current") == ""
     assert (update_checkout / name).read_text() == "Save this text\n"
     assert git(update_checkout, "diff", "--diff-filter=A", "--name-only") == name
     assert git(update_checkout, "show", ":staged.txt") == "Keep this staged"
@@ -429,7 +429,7 @@ def test_update_does_not_report_ready_after_a_successful_hook_leaves_edits(
         'test -z "$(git branch --show-current)" || echo "Hook edit" >> release.txt\n',
     )
 
-    with pytest.raises(checkout_state.UpdateWorktreeBlocked, match="stash push"):
+    with pytest.raises(checkout_state.UpdateWorktreeBlocked, match="switch --detach"):
         checkout_state.land_prepared_update(
             repository, update_checkout, candidate, start
         )

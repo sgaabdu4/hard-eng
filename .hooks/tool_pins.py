@@ -147,9 +147,15 @@ def stale_pins(
     holds: list[JsonObject],
     actions: Sequence[Pin] = (),
 ) -> tuple[list[Row], list[str]]:
+    """The trailing pins of the tool table and of these actions."""
+    return trailing([*sorted(PINS.items()), *actions], fetch, now, holds)
+
+
+def trailing(
+    pins: list[Pin], fetch: Fetch, now: datetime, holds: list[JsonObject]
+) -> tuple[list[Row], list[str]]:
     """(tool, pin, newest release past the cutoff) for each pin that trails with no hold, and one line for each failed lookup."""
     validate_holds(holds, now.date())
-    pins = [*sorted(PINS.items()), *actions]
     tools = list(dict(pins))
 
     def look(tool: str) -> str | None | Exception:
@@ -205,6 +211,22 @@ def pin_check(
         f"({len(PINS) + len(actions)} checked)"
     )
     return 0
+
+
+def action_notice(root: Path, fetch: Fetch, now: datetime) -> None:
+    """Tell a CI run which action pins of the project's own workflow files trail; it changes no result."""
+    from action_pins import project_action_pins
+
+    behind, failed = trailing(project_action_pins(root), fetch, now, TOOL_HOLDS)
+    for line in failed:
+        print(line)
+    if behind:
+        moves = "; ".join(f"{name} {old} → {new}" for name, old, new in behind)
+        print(
+            f"::notice title=Action pins behind::{moves}. Each target is the newest stable "
+            "release that is at least 2 days old. Move the commit and the version comment "
+            "of each pin. This notice fails no check."
+        )
 
 
 def pin_form(tool: str, version: str) -> re.Pattern[str]:

@@ -30,7 +30,7 @@ from dependency_graph import is_workflow
 from fallow_settings import SETTINGS_FILES, settings_switch_offs
 from flutter_screens import flutter_packages
 from gate_times import RuleTimes
-from generated_marks import copy_findings, generated_sources
+from generated_marks import RECORD, copy_findings, generated_sources, record_skip
 from gitleaks_rules import DEFAULT_RULE_IDS
 from gitleaks_scan import config_variable_hits
 from plans import _is_test as is_test_path
@@ -833,14 +833,10 @@ def whole_kinds(
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
     times: RuleTimes | None = None,
+    base: str | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
-    from doc_checks import (
-        DOC_HEADER,
-        SKILL_HEADER,
-        doc_hits,
-        skill_hits,
-    )
+    from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -850,8 +846,8 @@ def whole_kinds(
 
     names = listed_names(root)
     texts = text_files(root, project_names(root, names, legacy_hooks=False))
-    owned = [name for name in texts if not name.startswith(UNOWNED)]
-    skipped = generated_sources(root, owned)
+    skipped = generated_sources(root, [n for n in texts if not n.startswith(UNOWNED)])
+    skipped |= record_skip(root) if RECORD in texts else set()
     sources = source_names(root, texts)
     lap = (times or RuleTimes()).lap
     lap("Reading the files", [])
@@ -887,7 +883,7 @@ def whole_kinds(
                 *long_reference_hits(root, texts, changed, added, removed, names),
             ],
         ),
-        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
+        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames, base)),
         lap(SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
@@ -940,8 +936,9 @@ def whole_kinds(
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):
-        setup = ui[0].startswith("UI files found")
-        kinds.append(("", ui[:1]) if setup else (UI_HEADER, ui))
+        from ui_whole import ui_kind
+
+        kinds.append(ui_kind(UI_HEADER, texts, ui))
     lap(UI_HEADER, ui)
     return kinds
 
@@ -978,7 +975,7 @@ def whole_blocks(
     times: RuleTimes | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed, added, removed, renames, times)
+    kinds = whole_kinds(root, changed, added, removed, renames, times, base)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

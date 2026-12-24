@@ -469,6 +469,82 @@ def test_fixed_compose_names_and_a_script_without_stop_fail(tmp_path: Path) -> N
     ]
 
 
+def _compose_hits(root: Path, compose: str) -> list[str]:
+    _write(root, "appwrite/docker-compose.yml", compose)
+    return _findings(root)
+
+
+def _label_hit(value: str) -> str:
+    return (
+        f"appwrite/docker-compose.yml:1 sets the label `traefik.docker.network` to the fixed name `{value}`, "
+        "but each checkout's stack names its own networks; write `${COMPOSE_PROJECT_NAME}_<network>`, "
+        "where `<network>` is the network's key under `networks:`"
+    )
+
+
+def _labelled(labels: str, networks: str = "") -> str:
+    return COMPOSE.replace("  redis:\n", f"    labels:\n{labels}  redis:\n") + networks
+
+
+def test_a_fixed_traefik_network_label_fails_naming_the_working_value(
+    tmp_path: Path,
+) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    fixed = _labelled(
+        "      - traefik.docker.network=appwrite\n", "networks:\n  appwrite:\n"
+    )
+    _complete(root, APPWRITE_SCRIPT, {"appwrite/docker-compose.yml": fixed})
+    assert _findings(root) == [_label_hit("appwrite")]
+    working = fixed.replace("=appwrite", "=${COMPOSE_PROJECT_NAME}_appwrite")
+    assert _compose_hits(root, working) == []
+
+
+def test_each_form_of_a_fixed_traefik_network_label_is_read(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    _complete(root, APPWRITE_SCRIPT)
+    for labels in (
+        "      - traefik.docker.network=web\n",
+        '      - "traefik.docker.network=web"\n',
+        "      - 'traefik.docker.network=web'  # the proxy\n",
+        "      traefik.docker.network: web\n",
+        '      "traefik.docker.network": "web"\n',
+        "      traefik.docker.network: 'web' # the proxy\n",
+    ):
+        assert _compose_hits(root, _labelled(labels)) == [_label_hit("web")], labels
+    twice = _labelled(
+        "      - traefik.docker.network=web\n      - traefik.docker.network=web\n"
+        "      - traefik.docker.network=back\n"
+    )
+    assert _compose_hits(root, twice) == [_label_hit("web"), _label_hit("back")]
+    kept = _labelled(
+        "      - traefik.docker.network=web\n", "networks:\n  web:\n    name: web\n"
+    )
+    assert _compose_hits(root, kept) == [
+        "appwrite/docker-compose.yml:1 fixes a container, network or volume name; remove `container_name:` and fixed `name:` lines so each checkout's stack gets its own names",
+        _label_hit("web"),
+    ]
+
+
+def test_a_traefik_label_that_needs_no_change_passes(tmp_path: Path) -> None:
+    root = _hosted_app(tmp_path, {"appwrite.config.json": '{"projectId": "app"}\n'})
+    _complete(root, APPWRITE_SCRIPT)
+    label = "      - traefik.docker.network=proxy\n"
+    for compose in (
+        _labelled('      traefik.docker.network: "${PROXY_NETWORK}"\n'),
+        _labelled("      # - traefik.docker.network=proxy\n"),
+        _labelled(label, "networks:\n  proxy:\n    external: true\n"),
+        _labelled(label, "networks:\n  proxy: {external: true}\n"),
+    ):
+        assert _compose_hits(root, compose) == [], compose
+    renamed = _labelled(
+        label,
+        "networks:\n  edge:\n    name: proxy  # shared\n    external: true\n",
+    )
+    assert not any("traefik" in hit for hit in _compose_hits(root, renamed))
+    other = _labelled(label, "networks:\n  proxy:\n  shared:\n    external: true\n")
+    assert _compose_hits(root, other) == [_label_hit("proxy")]
+
+
 FLAGS = "--trace=retain-on-failure --output=test-results"
 RUN = "bun run test:e2e"
 XVFB = "xvfb-run --auto-servernum --server-args='-screen 0 1280x720x24'"
@@ -569,7 +645,8 @@ SHELL_FORMS = [
     (f"log=$({RUN} --trace=retain-on-failure --output=test-results)", False),
     (f"{RUN} --trace=retain-on-failure --output=test-results && next", False),
     (f"{RUN} --trace=retain-on-failure --output=test-results | tee log", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results& wait $!", False),
+    (f"{RUN} --trace=retain-on-failure --output=test-results|tee log", False),
     (f'exec {RUN} --trace=retain-on-failure "--output=test-results"', False),
     (f"exec {RUN} --trace=retain-on-failure '--output=test-results'", False),
-    (f"exec {RUN} --trace=retain-on-failure --output=test-results", False),
 ]

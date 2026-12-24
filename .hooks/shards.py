@@ -38,6 +38,7 @@ DART_TEST_USAGE = re.compile(
 COLLECTED_FILE = re.compile(r"^(\S.*): [0-9]+$", re.MULTILINE)
 KEPT = "coverage/shards"
 ASSIGNED: dict[tuple[str, str, str], tuple[Path, dict[str, str]]] = {}
+SECOND_RUNS: dict[tuple[str, str, str], list[str]] = {}
 PROVEN = "proven.txt"
 FALLOW_STEP = "      - name: Keep the Fallow report"
 RAN = "ran.txt"
@@ -124,15 +125,40 @@ UNSPLIT_NOTE = (
 )
 
 
-def split(sizes: dict[str, int], count: int) -> list[list[str]]:
-    """Largest file first, each to the lightest shard; a tie goes to the lowest shard."""
+def split_runs(
+    sizes: dict[str, int], count: int, again: frozenset[str] = frozenset()
+) -> tuple[list[list[str]], list[list[str]]]:
+    """The files of each shard, and the files that each shard runs a second time. The largest goes first, each to the lightest shard; a tie goes to the lowest. A second run never goes to the shard of its first run, so a file slower than its weight costs two shards one time each. A shard with no first run runs no tests: it takes the first run of one of its own second runs, else the smallest file of a shard with files to spare, and only when no shard has one it gives its second runs back."""
     parts: list[list[str]] = [[] for _ in range(count)]
+    seconds: list[list[str]] = [[] for _ in range(count)]
     loads = [0] * count
-    for path, size in sorted(sizes.items(), key=lambda item: (-item[1], item[0])):
-        lightest = loads.index(min(loads))
-        parts[lightest].append(path)
-        loads[lightest] += size
-    return [sorted(part) for part in parts]
+    home: dict[str, int] = {}
+    runs = [(-size, path, False) for path, size in sizes.items()]
+    runs += [(-sizes[path], path, True) for path in again]
+    for size, path, second in sorted(runs):
+        others = [n for n in range(count) if not second or n != home[path]]
+        lightest = min(others or [0], key=loads.__getitem__)
+        if not second:
+            home[path] = lightest
+        (seconds if second else parts)[lightest].append(path)
+        loads[lightest] -= size
+    for number in range(count):
+        if parts[number] or not seconds[number]:
+            continue
+        spare = [path for path in home if len(parts[home[path]]) > 1]
+        if not spare:
+            for path in seconds[number]:
+                seconds[home[path]].append(path)
+            seconds[number] = []
+            continue
+        given = min(spare, key=lambda path: (path not in seconds[number], sizes[path]))
+        if given in seconds[number]:
+            seconds[number].remove(given)
+            seconds[home[given]].append(given)
+        parts[home[given]].remove(given)
+        parts[number].append(given)
+        home[given] = number
+    return [sorted(part) for part in parts], [sorted(part) for part in seconds]
 
 
 def _load_shard_times(root: Path, group: Group, base: Path) -> dict[str, int]:
@@ -155,18 +181,10 @@ def _load_shard_times(root: Path, group: Group, base: Path) -> dict[str, int]:
 
 
 def shard_weights(
-    root: Path,
-    group: Group,
-    base: Path,
-    sizes: dict[str, int],
-    repeated: frozenset[str] = frozenset(),
+    root: Path, group: Group, base: Path, sizes: dict[str, int]
 ) -> dict[str, int]:
-    """Use committed deterministic millisecond weights when present; a file with no time weighs the 90th percentile of them, and a file that CI runs a second time counts twice."""
-    weights = scaled_weights(_load_shard_times(root, group, base), sizes)
-    return {
-        name: weight * 2 if name in repeated else weight
-        for name, weight in weights.items()
-    }
+    """Use committed deterministic millisecond weights when present; a file with no time weighs the 90th percentile of them."""
+    return scaled_weights(_load_shard_times(root, group, base), sizes)
 
 
 def second_run_files(
@@ -177,7 +195,7 @@ def second_run_files(
     base: Path,
     sizes: dict[str, int],
 ) -> frozenset[str]:
-    """The files of the split that CI runs again in the job of their shard: the ones `rerun_behind_utc` picks, when it can narrow the command."""
+    """The files of the split that CI runs again: the ones `rerun_behind_utc` picks, when it can narrow the command."""
     from project_files import keep
     from zone_rerun import changed_test_files, narrowed_command
 
@@ -213,23 +231,10 @@ def scaled_weights(times: dict[str, int], sizes: dict[str, int]) -> dict[str, in
     return {name: known.get(name, slow) for name in sizes}
 
 
-def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float]:
-    """Worker seconds of each test file in one run: a JUnit file, or a folder of them."""
-    seconds: dict[str, float] = {}
-    for path in [run] if run.is_file() else sorted(run.rglob(Path(report).name)):
-        for case in junit_root(path).iter("testcase"):
-            parts = case.get("classname", "").split(".")
-            while parts and "/".join(parts) + ".py" not in names:
-                parts.pop()
-            if parts:
-                name = "/".join(parts) + ".py"
-                seconds[name] = seconds.get(name, 0.0) + float(case.get("time", 0))
-    return seconds
-
-
 def shard_times_command(root: Path, runs: list[Path]) -> int:
     """Rewrite the committed weights from the mean time of each file over the given runs; a file in no run keeps its weight, else it has none and is named."""
     from gate_config import parse_config
+    from shard_times import measured_seconds
 
     config = parse_config(
         (root / "hard-eng.gates.json").read_text(), require_impact_review=False
@@ -265,6 +270,12 @@ def shard_times_command(root: Path, runs: list[Path]) -> int:
         f"{len(set(previous) - set(times))} removed.",
         flush=True,
     )
+    if len(runs) == 1:
+        print(
+            "The times come from one run only, and runner speed differs a lot between "
+            "runs; give shard-times the folders of three or more CI runs.",
+            flush=True,
+        )
     if missing := sorted(set(sizes) - set(times)):
         print(
             f"{len(missing)} test file(s) have no recorded time; "
@@ -342,9 +353,11 @@ def shard_needs_dart(
             if against:
                 KEPT["references"][("freshness base",)] = (root, against)
             again = second_run_files(root, group, gate, gate["command"], base, sizes)
-        names = split(shard_weights(root, group, base, sizes, again), count)[
-            int(part) - 1
-        ]
+        weights = shard_weights(root, group, base, sizes)
+        first, second = (
+            lists[int(part) - 1] for lists in split_runs(weights, count, again)
+        )
+        names = [*first, *second]
     else:
         names = sorted(sizes)
     return any(_code_uses_dart(base / name) for name in names)
@@ -594,8 +607,14 @@ def part_command(
         root, group, gate, command, timeout
     )
     repeated = second_run_files(root, group, gate, command, base, sizes)
-    parts = split(shard_weights(root, group, base, sizes, repeated), gate["shards"])
-    ASSIGNED[(str(root), group["path"], gate["name"])] = (
+    weights = shard_weights(root, group, base, sizes)
+    parts, seconds = split_runs(weights, gate["shards"], repeated)
+    key = (str(root), group["path"], gate["name"])
+    here, folder = base.resolve(), (root / group["path"]).resolve()
+    SECOND_RUNS[key] = [
+        os.path.relpath(here / name, folder) for name in seconds[int(gate["part"]) - 1]
+    ]
+    ASSIGNED[key] = (
         base,
         {name: str(number) for number, part in enumerate(parts, 1) for name in part},
     )
@@ -766,6 +785,7 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
     report, count = gate["report"], gate["shards"]
     tests: list[Path] = []
     coverage: list[dict[str, object]] = []
+    lists: list[list[str]] = []
     for number in range(1, count + 1):
         folder = shard_folder(root, str(number), group)
         listed = folder / "shard-files.txt"
@@ -778,10 +798,15 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
                 ".github/workflows/hard-eng.yml (setup writes it), then rerun all jobs of the workflow."
             )
         if not empty:
+            lists.append(listed.read_text().splitlines())
             tests.append(kept[0])
             coverage.append(json.loads(kept[1].read_text()))
     directory = root / group["path"]
     merge_junit(tests, directory / report["tests"])
+    if stored := _load_shard_times(root, group, root):
+        from shard_times import name_slow_files
+
+        name_slow_files(stored, lists, directory / report["tests"])
     merged = merge_coverage(coverage)
     (directory / report["coverage"]).write_text(json.dumps(merged))
     minimum, origin, precision = coverage_minimum(directory, command)

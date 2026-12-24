@@ -22,7 +22,7 @@ from agent_actions import (
     codex_subagent_actions,
 )
 from challenge import without_host_markers
-from models import local_override_path, role_config
+from models import SHIPPED_MODELS, local_override_path, role_config
 from process_group import STOPPED, run_in_group, stop_groups
 from turn_text import REVIEWER
 
@@ -473,6 +473,15 @@ def claude_preflight() -> Ready:
     )
 
 
+def claude_model() -> str:
+    """The reasoning model of the settings; a broken local overlay leaves the shipped one, so a Claude run still starts."""
+    try:
+        return role_config("claude", "reasoning")["model"]
+    except (ValueError, TypeError):
+        shipped = json.loads(SHIPPED_MODELS.read_text())
+        return shipped["hosts"]["claude"]["reasoning"]["model"]
+
+
 def preserve_model_overlay() -> None:
     """Take only the caller's model settings into the sealed fixture config."""
     caller = local_override_path()
@@ -492,7 +501,7 @@ CLIENTS = {
         "codex exec; workspace-write sandbox plus writable .git; fresh CODEX_HOME sharing only the login; fixture trusted; project hooks run without review; an approved case adds --approve-for-me",
     ),
     "claude": Client(
-        "claude-opus-5-5",
+        claude_model,
         claude_preflight,
         claude_run,
         "claude --print; project and local settings only; user plugins off; no MCP; acceptEdits with sandboxed, network-less Bash; an approved case runs in auto mode with no sandbox",

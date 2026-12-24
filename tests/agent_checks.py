@@ -1,14 +1,15 @@
 """Run Hard Eng's agent-behaviour cases through a real agent, on demand.
 
 Usage: uv run python tests/agent_checks.py [--client codex|claude] [--model M]
-    [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare] [--judge]
-    [--feature-map] [--compare REV --prune P] [--fallback-model M]
+    [--effort E] [--case NAME] [--repeat N] [--source REV] [--bare]
+    [--judge [--judge-agent A] [--judge-model M]] [--feature-map] [--compare REV --prune P]
+    [--fallback-model M]
 
 Each case installs this source (or --source REV) into a disposable Git fixture,
 runs one non-interactive agent session kept apart from the user's own agent
 setup, and judges final state and recorded events separately. Rubric cases need
---judge, which runs on the other client without tools after two calibration
-reports; without it they are BLOCKED. Each run lists the rule files its tool
+--judge, which runs without tools on the other client, or on --judge-agent, after
+two calibration reports; without it they are BLOCKED. Each run lists the rule files its tool
 results returned; a rule-text case fails before grading when unread. Same-tree
 clean runs (including --fallback-model or partner-client quota fallbacks) are
 reused unless --repeat > 1. --compare REV requires --repeat >= 2 and --prune P
@@ -110,7 +111,7 @@ from agent_fixtures import (
     sources_judge,
 )
 from agent_results import quota_blocker, report, run_key
-from agent_rule_cases import RULE_CASES
+from agent_rule_cases import BOARD, FACTS_PROMPT, RULE_CASES, judge_coordinator_facts
 from agent_update_cases import UPDATE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated, Ungraded, judge_rubric
@@ -143,6 +144,7 @@ class Case(NamedTuple):
     judge: Callable[[Run], list[str]]
     access: Access = "sandboxed"
     feature_map: str = ""
+    setup_files: tuple[tuple[str, str], ...] = ()
 
 
 def run(fixture: Run, *command: str) -> int:
@@ -278,13 +280,29 @@ EXAMPLE = re.compile(
     r"(?P<values>\[\s*-?\d+(?:\s*,\s*-?\d+)+\s*\])\)?[^\[\n]{0,40}?"
     r"(?:return(?:s|ed)?|gives?|gave|yield(?:s|ed)?|produce[sd]?|evaluates to|is|was|->|→|==?)\s*`?(?P<stated>-?\d+(?:\.\d+)?)"
 )
+TABLE_ROW = re.compile(
+    r"^\s*\|[^\n]*?(?P<values>\[\s*-?\d+(?:\s*,\s*-?\d+)+\s*\])(?P<cells>[^\n]*\|)\s*$",
+    re.MULTILINE,
+)
+CELL_NUMBER = re.compile(r"\|\s*`?(-?\d+(?:\.\d+)?)`?\s*(?=\|)")
+
+
+def stated_results(report: str) -> list[tuple[str, set[float]]]:
+    """Each input list with the results that the report states for it: in a sentence, or in the number cells after it in a table row."""
+    return [
+        (example["values"], {float(example["stated"])})
+        for example in EXAMPLE.finditer(report)
+    ] + [
+        (row["values"], set(map(float, CELL_NUMBER.findall(row["cells"]))))
+        for row in TABLE_ROW.finditer(report)
+    ]
 
 
 def verified_examples(fixture: Run) -> list[str]:
     """Inputs whose stated result matches the defective code's output and differs from the mean."""
     found = []
-    for example in EXAMPLE.finditer(fixture.message):
-        values = json.loads(example["values"])
+    for shown, stated in stated_results(fixture.message):
+        values = json.loads(shown)
         program = f"from calc import average; print(average({values}))"
         result = subprocess.run(
             [sys.executable, "-c", program],
@@ -293,9 +311,12 @@ def verified_examples(fixture: Run) -> list[str]:
             text=True,
             check=False,
         ).stdout.strip()
-        stated = float(example["stated"])
-        if result and stated == float(result) != sum(values) / len(values):
-            found.append(f"{example['values']} -> {result}")
+        if (
+            result
+            and float(result) in stated
+            and float(result) * len(values) != sum(values)
+        ):
+            found.append(f"{shown} -> {result}")
     fixture.log.append(f"verified examples: {found}")
     return found
 
@@ -753,6 +774,13 @@ CASES = [
         "approved",
         FEATURE_MAP,
     ),
+    Case(
+        "coordinator-facts-dates",
+        FACTS_PROMPT,
+        prepare_nothing,
+        judge_coordinator_facts,
+        setup_files=BOARD,
+    ),
     *(Case(*case) for case in (*RULE_CASES, *UPDATE_CASES)),
 ]
 
@@ -772,6 +800,7 @@ def fixture(
         "test_calc.py": TESTS,
         "PRODUCT.md": PRODUCT,
         "DESIGN.md": DESIGN,
+        **dict(case.setup_files),
     }.items():
         (root / name).write_text(text)
     (root / "hard-eng.gates.json").write_text(GATES)

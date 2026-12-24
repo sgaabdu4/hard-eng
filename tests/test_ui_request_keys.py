@@ -60,6 +60,12 @@ XHR_CHAIN_CALLS = [
 ]
 
 
+@pytest.fixture
+def slow_click(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A click on a loaded machine reaches the page long after its logged time; no test here is about the reaction limit."""
+    monkeypatch.setitem(LIMITS, "action_reaction_ms", 600_000)
+
+
 def run(
     tmp_path: Path, site: str, browser: ModuleType, script: str
 ) -> list[tuple[object, object]]:
@@ -121,6 +127,7 @@ def quiet_apart_from_the_poll(tmp_path: Path, name: str) -> None:
     )
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_a_polling_page_still_measures_each_press_apart_from_the_load(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -153,6 +160,7 @@ def tab_button(name: str, tab: str) -> str:
     return press_button(name, script)
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_a_tab_opened_again_after_another_tab_is_measured_as_its_own_step(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -176,6 +184,7 @@ CARRY_PRESS = (
 )
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_a_poll_that_carries_on_into_a_press_adds_no_wave_to_it(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -206,6 +215,7 @@ DUP_CHAIN = (
 )
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_two_requests_at_once_for_one_address_are_no_poll(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -230,6 +240,7 @@ SLOW_POLL = (
 )
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_a_slow_poll_does_not_keep_the_page_from_going_quiet(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
@@ -259,6 +270,7 @@ OPEN_LIVE = (
 )
 
 
+@pytest.mark.usefixtures(slow_click.__name__)
 def test_a_click_that_opens_a_polling_view_is_measured_as_its_own_step(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:

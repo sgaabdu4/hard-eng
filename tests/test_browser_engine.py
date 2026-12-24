@@ -33,6 +33,10 @@ def shell_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         item = zipfile.ZipInfo(f"{browser_engine.SHELL}-{name}/{browser_engine.SHELL}")
         item.external_attr = (stat.S_IFREG | 0o755) << 16
         bundle.writestr(item, "#!/bin/sh\necho shell\n")
+        bundle.writestr(
+            f"{browser_engine.SHELL}-{name}/deb.deps",
+            "libnspr4 (>= 2:4.9-2~)\nlibnss3 (>= 2:3.35)\n",
+        )
     monkeypatch.setattr(browser_engine, "SHELL_URL", archive.as_uri())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     monkeypatch.setitem(SHELL_SHA256, name, digest)

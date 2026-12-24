@@ -77,7 +77,9 @@ def test_a_spinner_outside_a_wrapper_and_a_fill_beside_a_progressbar_are_found(
     items = motion(tmp_path, site, browser, body, SPIN)
     assert sorted((item["at"], item["why"]) for item in items) == [
         ("A", "endless"),
+        ("A", "reduced-motion"),
         ("B", "endless"),
+        ("B", "reduced-motion"),
         ("Beside", "width"),
     ]
 
@@ -177,7 +179,7 @@ NUDGED = "<div class=box>First box</div><div class='box moved'>Second box</div>"
     [
         (8, 0, "", [], "duration"),
         (0, 8, "forwards", [[24, 32], [25, 33]], "duration"),
-        (8, 0, "infinite", [[24, 32], [25, 33]], "endless"),
+        (8, 0, "infinite", [[24, 32], [25, 33]], "endless reduced-motion"),
     ],
     ids=["ends-in-place", "ends-off", "endless"],
 )
@@ -194,7 +196,7 @@ def test_the_measure_waits_for_a_finite_animation_and_not_for_an_endless_one(
     css = NUDGE.replace("{a}", str(a)).replace("{b}", str(b)).replace("{more}", more)
     record = measure_html(tmp_path, site, browser, NUDGED, css)
     assert [item["edges"] for item in found(record, "near-edge")] == edges
-    assert [item["why"] for item in found(record, "motion-limits")] == [why]
+    assert [item["why"] for item in found(record, "motion-limits")] == why.split()
 
 
 STAGGER = (
@@ -465,3 +467,125 @@ def test_the_reduced_motion_check_leaves_no_layout_shift(
             assert found(json.loads(file.read_text()), "layout-shift") == []
     finally:
         plain_step(tmp_path, tab, "close")
+
+
+KEPT_MOVING = (
+    "<div class='box drift'>Drifts</div><div class='box turn'>Turns</div>"
+    "<div class='box drift stopped'>Stopped</div><div class='box drift faded'>Faded</div>"
+    "<div class='box slide'>Redefined</div><div class='box drift killed'>Killed</div>"
+    "<div class='box drift paused'>Paused</div><div class='box glow'>Glows</div>"
+    "<div class='box brief'>Brief</div>"
+    "<div role=status><div class='box turn'>Waiting</div></div>"
+)
+KEPT_MOVING_CSS = (
+    "@keyframes drift{to{translate:40px 0}}@keyframes turn{to{transform:rotate(1turn)}}"
+    "@keyframes slide{to{transform:translateX(40px)}}@keyframes fade{to{opacity:.4}}"
+    "@keyframes glow{to{opacity:.4}}"
+    ".box{width:200px;height:24px;margin:0 0 8px;background:#eee}"
+    ".drift{animation:drift 400ms 60 alternate}.turn{animation:turn 1s linear infinite}"
+    ".slide{animation:slide 400ms 60 alternate}.glow{animation:glow 400ms 60 alternate}"
+    ".brief{animation:slide 300ms}"
+    "@media (prefers-reduced-motion:reduce){"
+    "@keyframes slide{to{opacity:.4}}"
+    ".stopped{animation:none}.faded{animation-name:fade}"
+    ".killed{animation-duration:.01ms;animation-iteration-count:1}"
+    ".paused{animation-play-state:paused}}"
+)
+
+
+def test_an_undeclared_animation_that_keeps_moving_under_reduced_motion_is_found(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    items = motion(tmp_path, site, browser, KEPT_MOVING, KEPT_MOVING_CSS)
+    assert sorted((str(item["at"]), str(item["why"])) for item in items) == [
+        ("Drifts", "reduced-motion"),
+        ("Turns", "endless"),
+        ("Turns", "reduced-motion"),
+    ]
+
+
+LOOP = (
+    "<div id=m class=box>Looped</div><script>let x=0;const step=()=>{x=(x+1)%40;"
+    "m.style.transform=`translateX(${x}px)`;requestAnimationFrame(step)};step()</script>"
+)
+
+
+@pytest.mark.parametrize(
+    ("body", "unchecked"),
+    [
+        (LOOP, True),
+        (
+            (
+                "<div id=m class=box>Animated</div><script>m.animate([{transform:'none'},"
+                "{transform:'translateX(40px)'}],{duration:400,iterations:Infinity})</script>"
+            ),
+            True,
+        ),
+        (
+            (
+                "<div class=box style='transform:translateX(8px)'>Placed</div>"
+                "<div id=m class=box>Entered</div><script>m.animate([{transform:'translateY(8px)'},"
+                "{transform:'none'}],{duration:200})</script>"
+            ),
+            False,
+        ),
+        (f"<div role=status>{LOOP}</div>", False),
+        (
+            (
+                "<div class=box style='animation:turn 1s linear infinite'>Styled</div>"
+                "<style>@keyframes turn{to{transform:rotate(1turn)}}</style>"
+            ),
+            False,
+        ),
+    ],
+    ids=["frame-loop", "web-animation", "still-transforms", "status-loop", "css-only"],
+)
+def test_motion_that_script_drives_is_reported_as_not_checked(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, unchecked: bool
+) -> None:
+    from look_facts import measured_text
+    from look_records import measure_verdict
+
+    record = measure_html(tmp_path, site, browser, body, ".box{width:100px}")
+    measured = cast(dict[str, object], record["measured"])
+    assert ("motion by script: not checked" in measured_text(measured)) is unchecked
+    verdict = measure_verdict(tmp_path, str(record["commit"]), [str(record["sha256"])])
+    assert ("motion by script not checked" in verdict[1]) is (
+        unchecked and not record["findings"]
+    ), verdict
+
+
+PULSES = (
+    "<div class=box aria-hidden=true><div class='bar skeleton-row'></div></div>"
+    "<span class='box bar' data-slot=skeleton></span>"
+    "<p class='box bar animate-pulse'></p>"
+    "<section class='box bar loadingshimmer'></section>"
+    "<i class='animate-pulse dot'></i>"
+    "<div class='box animate-pulse'>Live</div>"
+    "<div class='box glow'>Spinner</div>"
+    "<div role=status><em class='box bar skeleton-row'></em></div>"
+)
+PULSES_CSS = (
+    "@keyframes pulse{50%{opacity:.4}}.box{display:block;width:200px;margin:0 0 8px}.bar{height:16px;background:#ddd}"
+    ".skeleton-row,[data-slot=skeleton],.animate-pulse,.loadingshimmer,.glow{animation:pulse 2s infinite}"
+    ".dot{display:block;width:8px;height:8px;border-radius:4px;background:#c00}"
+    "@media (prefers-reduced-motion:reduce){.unused{color:red}}"
+)
+
+
+def test_an_endless_finding_on_a_skeleton_names_it_and_gives_the_fix(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    items = motion(tmp_path, site, browser, PULSES, PULSES_CSS)
+    fix = "a skeleton: put it inside the loading region that has role=status"
+    assert sorted(
+        (str(item["at"]), str(item["why"]), item.get("fix")) for item in items
+    ) == [
+        ("Live", "endless", None),
+        ("Spinner", "endless", None),
+        ("div", "endless", fix),
+        ("i", "endless", None),
+        ("p", "endless", fix),
+        ("section", "endless", fix),
+        ("span", "endless", fix),
+    ]

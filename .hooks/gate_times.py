@@ -285,6 +285,13 @@ def job_minutes(ci_seconds: float) -> int:
     return math.ceil(max(ci_seconds * 2, ci_seconds + 300) / 60)
 
 
+def old_job_minutes(ci_seconds: float) -> int:
+    """The limit that an older setup wrote: no more time than the gate itself has."""
+    import math
+
+    return math.ceil(ci_seconds / 60)
+
+
 def lock_limit(root: Path) -> float:
     """How long an update recording waits for a held check lock: the gate budget for each configured gate, as a stopped holder never frees it. The count comes from the config alone, so package folders are checked only under the lock."""
     from gate_config import config_groups, parse_config

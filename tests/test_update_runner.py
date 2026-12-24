@@ -135,6 +135,32 @@ def test_start_detaches_worker_without_inherited_pipes(
     )
 
 
+def test_a_quoted_ready_says_when_it_was_true(installed: Path, spawned: Path) -> None:
+    """The session start reads no release, so it cannot say that the branch is still ready."""
+    quoted = f"earlier: {update_runner.ready_message('b' * 40)}"
+    result = installed / update_runner.RESULT_FILE
+    result.parent.mkdir(exist_ok=True)
+    result.write_text(quoted + "\n")
+    message = update_runner.start_update(installed)
+    assert worker_record(spawned)
+    assert message.endswith(
+        f"Last: {quoted} That was true then. If the base branch took another Hard Eng "
+        "release since, run `python3 .hooks/hard-eng.py update` first."
+    )
+
+
+def test_a_quoted_ready_is_judged_before_the_lines_after_it(
+    installed: Path, spawned: Path
+) -> None:
+    ready = f"earlier: {update_runner.ready_message('b' * 40)}"
+    result = installed / update_runner.RESULT_FILE
+    result.parent.mkdir(exist_ok=True)
+    result.write_text(f"{ready}\nTidy: removed 1 branches\n")
+    message = update_runner.start_update(installed)
+    assert worker_record(spawned)
+    assert f"{ready}{update_runner.READY_THEN}\nTidy: removed" in message
+
+
 def test_running_update_is_reported_not_duplicated(
     installed: Path, spawned: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -696,7 +722,8 @@ def test_the_note_says_pull_when_the_update_is_already_on_the_base(
         f"{update_runner.UPDATE_BRANCH}:main",
     )
     note = update_runner.freshness_note(target)
-    assert "already on origin/main" in note and "git rebase origin/main" in note
+    assert "already on the default branch of origin" in note
+    assert "git rebase origin/HEAD" in note
     assert "update-pr" not in note
 
 

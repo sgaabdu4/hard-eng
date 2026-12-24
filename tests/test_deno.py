@@ -507,7 +507,7 @@ def test_deno_switch_offs_and_untrusted_json(tmp_path: Path) -> None:
 def _ensure_deno() -> str:
     if found := shutil.which("deno"):
         return found
-    tool_setup.provision_batch(["deno@latest"], 120)
+    tool_setup.provision_batch([tool_setup.package_spec("deno")], 120)
     found = shutil.which("deno")
     assert found is not None
     return found

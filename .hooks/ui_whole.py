@@ -677,6 +677,17 @@ def ui_findings_whole(
     )
 
 
+def ui_kind(
+    header: str, texts: dict[str, str], hits: list[str]
+) -> tuple[str, list[str]]:
+    """The header and the lines of the UI findings; a missing `ui_paths` is one line with no header, and a loading finding adds the shared skeleton part to the header."""
+    if hits[0].startswith("UI files found"):
+        return "", hits[:1]
+    from ui_loading import skeleton_note
+
+    return header + skeleton_note(texts, hits), hits
+
+
 HOLDER = re.compile(
     r"""^(?:(export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:(?:cn|clsx|classNames|twMerge)\(([^)]*)\)|\{((?:(?!^export\b).)*?)(?:\}(?:\s*as\s+const)?\s*;?\s*$|^\})|((["'`])(?:\\.|(?!\6)[^\\])*\6))|export\s+default\s+((["'`])(?:\\.|(?!\8)[^\\])*\8))""",
     re.MULTILINE | re.DOTALL,

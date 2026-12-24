@@ -20,8 +20,24 @@ from source_scan import blank_spans, line_starts, newline_offsets, scanned_spans
 
 POSITIONAL_TAIL = "use a role and accessible name, a label or a data attribute"
 SELECTOR_KEYWORDS = frozenset({"selector"})
-UI_ONLY_CALLS = frozenset({"closest", "matches", "find"})
-FIRST_ARG_CALLS = frozenset({"click", "hover", "evaluate"})
+UI_ONLY_CALLS = frozenset({"closest", "matches", "find", "contains"})
+FIRST_ARG_CALLS = frozenset(
+    ("click", "hover", "evaluate", "contains", "$", "$$", "$eval", "$$eval", "$x")
+)
+NEW_CALLS = frozenset(
+    ("contains", "$", "$$", "$eval", "$$eval", "$x", "waitForXPath", "xpath object")
+    + ("find_element_by_xpath", "find_elements_by_xpath")
+)
+SELECTOR_MODES = {
+    "className": "class",
+    "xpath": "xpath",
+    "evaluate": "xpath",
+    "$x": "xpath",
+    "xpath object": "xpath",
+    "waitForXPath": "xpath",
+    "find_element_by_xpath": "xpath",
+    "find_elements_by_xpath": "xpath",
+}
 FIND_ELEMENT_CALLS = frozenset(
     {"find_element", "find_elements", "findElement", "findElements"}
 )
@@ -34,6 +50,8 @@ PY_SELECTOR_METHODS = frozenset(
         "wait_for_selector",
         "find_element",
         "find_elements",
+        "find_element_by_xpath",
+        "find_elements_by_xpath",
         "click",
         "hover",
     }
@@ -55,11 +73,17 @@ SKIPPED_PY_TOKENS = frozenset(
     {tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT}
 )
 NTH_SELECTOR = re.compile(r":(nth-child|nth-of-type)\s*\([^)]*\)?")
-XPATH_HEAD = re.compile(r"^\s*(?:\(\s*)?(?:xpath=|(?<!:)\.?//[A-Za-z_*][\w:-]*)")
+XPATH_HEAD = re.compile(
+    r"^\s*(?:\(\s*)?(?:xpath[=/]|(?<!:)\.?//[A-Za-z_*][\w:-]*)|.*::-p-xpath\("
+)
 NUMERIC_PREDICATE = re.compile(r"\[\s*(?:\d+|last\s*\(\s*\))\s*\]")
 HASHED_CSS_MODULE = re.compile(
     r"\.[A-Za-z][A-Za-z0-9-]*(?:_[A-Za-z0-9-]+)+___?(?:[A-Za-z0-9_]|-(?!-)){5,}(?![A-Za-z0-9_-])"
     r"|\._[A-Za-z](?:[A-Za-z0-9-]|_(?!_))*_[A-Za-z0-9]{5,}_\d+(?![A-Za-z0-9_-])"
+)
+HASH_MARK = re.compile(r"[A-Z0-9]")
+XPATH_OBJECT = re.compile(
+    r"\s*(?=\{)(?:\{\s*(['\"]?)xpath\1\s*:|\{[^{}]*?\busing['\"]?\s*:\s*(['\"`])xpath\2)"
 )
 QUOTED_VALUE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 CY_CALL = re.compile(r"\bcy\s*\.")
@@ -67,12 +91,14 @@ MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
 TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 SELECTOR_CALL = re.compile(
     r"(?:\b(?P<by>By)\s*\.\s*(?P<by_method>css|xpath|className)"
-    r"|\bcy\s*\.\s*(?P<cy_method>get)"
+    r"|\bcy\s*\.\s*(?P<cy_method>get|xpath)"
+    r"|\b(?:cy|Cypress|\w*[pP]age|\w*[bB]rowser|\w*[fF]rame)\s*\??\.\s*"
+    r"(?P<dollar>\$x|\$\$?(?:eval)?)"
     r"|\b(?P<doc>document)\s*\.\s*(?P<doc_method>evaluate)"
     r"|\.\s*(?P<method>locator|frameLocator|frame_locator"
-    r"|querySelector(?:All)?|query_selector(?:_all)?|waitForSelector"
+    r"|querySelector(?:All)?|query_selector(?:_all)?|waitForSelector|waitForXPath"
     r"|wait_for_selector|find_elements?|findElements?"
-    r"|closest|matches|find|click|hover))(?:\s*<[^<>()\n]+>)?\s*\("
+    r"|closest|matches|find|contains|click|hover))(?:\s*<[^<>()\n]+>)?\s*\("
 )
 
 
@@ -314,7 +340,9 @@ def _python_hits(
         args = _python_call_args(text, tokens, index, starts)
         for offset, literal, is_raw, mode in _selected_strings(method, args):
             hits.extend(
-                _literal_selector_hits(comment_blanked, literal, offset, is_raw, mode)
+                _literal_selector_hits(
+                    comment_blanked, literal, offset, is_raw, mode, method in NEW_CALLS
+                )
             )
     return hits
 
@@ -432,7 +460,9 @@ def _first_arg_strings(
         )
         if named and named.string:
             return [(*named.string, "default")]
-    mode = "xpath" if call_name == "evaluate" else "default"
+    if call_name == "contains" and (len(args) < 2 or args[1].raw.startswith("{")):
+        return []
+    mode = SELECTOR_MODES.get(call_name, "default")
     return [(*args[0].string, mode)] if args[0].string and not args[0].keyword else []
 
 
@@ -445,7 +475,7 @@ def _selected_strings(
         return _first_arg_strings(call_name, args)
     if call_name in FIND_ELEMENT_CALLS:
         return _find_element_strings(args)
-    mode = {"className": "class", "xpath": "xpath"}.get(call_name, "default")
+    mode = SELECTOR_MODES.get(call_name, "default")
     return [
         (*arg.string, mode)
         for arg in args
@@ -468,6 +498,7 @@ def _literal_selector_hits(
     offset: int,
     is_raw: bool = False,
     mode: str = "default",
+    new_call: bool = False,
 ) -> list[tuple[int, str]]:
     decoded = literal
     offsets: list[int] = []
@@ -510,6 +541,7 @@ def _literal_selector_hits(
                 "hashed CSS-module class",
             )
             for match in HASHED_CSS_MODULE.finditer(segment)
+            if not new_call or HASH_MARK.search(match[0].split("__", 1)[-1])
         )
     return found
 
@@ -520,8 +552,8 @@ def _slash_call_name(kind: str, call: re.Match[str], is_ui: bool) -> str | None:
     if kind != "javascript":
         method = call["method"]
         return method if method and method not in UI_ONLY_CALLS else None
-    if call["cy_method"]:
-        return call["cy_method"]
+    if call["cy_method"] or call["dollar"]:
+        return call["cy_method"] or call["dollar"]
     method = call["method"]
     return None if method in UI_ONLY_CALLS and not is_ui else method
 
@@ -540,12 +572,23 @@ def _slash_selector_hits(
         call_name = _slash_call_name(kind, call, is_ui)
         if call_name is None:
             continue
-        args = _slash_call_args(suffix, context.text, context.masked, call.end() - 1)
+        opened = call.end() - 1
+        if call_name in FIND_ELEMENT_CALLS and (
+            strategy := XPATH_OBJECT.match(context.text, call.end())
+        ):
+            call_name = "xpath object"
+            opened = context.text.index("{", strategy.start())
+        args = _slash_call_args(suffix, context.text, context.masked, opened)
         hits.extend(
             hit
             for offset, literal, is_raw, mode in _selected_strings(call_name, args)
             for hit in _literal_selector_hits(
-                context.comment_blanked, literal, offset, is_raw, mode
+                context.comment_blanked,
+                literal,
+                offset,
+                is_raw,
+                mode,
+                call_name in NEW_CALLS,
             )
         )
     return hits

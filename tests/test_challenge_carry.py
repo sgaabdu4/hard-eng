@@ -13,7 +13,7 @@ import push_text
 import pytest
 import update
 from conftest import commit, git
-from test_challenge import big
+from test_challenge import big, record_of
 from test_challenge_host import ASKER, session
 from test_quick_dart_analysis import write_parts
 
@@ -88,9 +88,8 @@ def carries(
 
 def carries_as_a_same_change_rebase(branch: Path) -> None:
     """After `carries` gave the clean result: no reviewer request was made, and the head carries only because its delta round has nothing to read."""
-    head = git(branch, "rev-parse", "HEAD")
     assert challenge_host.requests(branch) == []
-    record = challenge_host.finished(branch, head)
+    record = record_of(branch)
     assert record["outcome"] == "clean"
     assert record["carried_reason"] == "same-change-rebase"
 
@@ -123,7 +122,7 @@ def test_a_clean_review_carries_across_a_rebase_onto_a_base_that_gained_only_har
     assert challenge_host.requests(branch) == []
     point = git(branch, "merge-base", "HEAD", "main")
     assert push_text._has_clean_challenge(branch, head, point)
-    record = challenge_host.finished(branch, head)
+    record = record_of(branch)
     assert (record["covers"], record["carried_from"]) == (point, old)
 
 
@@ -591,7 +590,7 @@ def test_all_findings_answered_by_plan_lines_settle_clean_in_code(
     assert challenge.shipping_note(branch, head, verdict=(False, "big")) == (
         f"Independent review by codex, settled in code from {first[:12]}: clean, closing round"
     )
-    record = challenge_host.finished(branch, head)
+    record = record_of(branch)
     assert record["outcome"] == "clean"
     assert record["closing"] == "yes"
     assert Path(record["output"]).read_text().endswith("VERDICT: clean\n")
@@ -936,7 +935,7 @@ def test_a_clean_review_of_a_long_branch_carries_across_many_unrelated_base_comm
     code, shown = asked(branch, monkeypatch, capsys)
     assert code == 0
     assert f"Carried from the clean review at {head}" in shown
-    assert challenge_host.finished(branch, new)["carried_from"] == head
+    assert record_of(branch)["carried_from"] == head
 
 
 def test_a_review_does_not_carry_when_the_base_changed_another_part_of_a_file_of_the_change(

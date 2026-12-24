@@ -22,7 +22,11 @@ COMMAND = [sys.executable, "-m", "pytest", "--junitxml=j.xml"]
 SIZES = {"alpha": 900, "beta": 700, "gamma": 500, "delta": 300, "epsilon": 100}
 TIMES = {"alpha": 9000, "beta": 3000, "gamma": 6000, "delta": 2000, "epsilon": 1000}
 ONCE = {"1": ["alpha"], "2": ["gamma"], "3": ["beta", "delta", "epsilon"]}
-BETA_TWICE = {"1": ["alpha"], "2": ["beta", "delta"], "3": ["epsilon", "gamma"]}
+BETA_TWICE = {
+    "1": ["alpha"],
+    "2": ["gamma", "beta again"],
+    "3": ["beta", "delta", "epsilon"],
+}
 BYTES = {"1": ["alpha"], "2": ["beta", "epsilon"], "3": ["delta", "gamma"]}
 NEW_FILE = {"1": ["alpha", "delta"], "2": ["epsilon", "zeta"], "3": ["beta", "gamma"]}
 NESTED = "inner_pkg/nested"
@@ -90,7 +94,9 @@ def lists(
         chosen = shards.shard_groups([group], part)[0]
         shards.part_command(root, chosen, chosen["checks"][0], command, None, 300)
         listed = (root / "coverage/shards" / part / "shard-files.txt").read_text()
+        again = shards.SECOND_RUNS[(str(root), ".", "tests")]
         found[part] = [short_name(line) for line in listed.splitlines()]
+        found[part] += [f"{short_name(name)} again" for name in again]
     return found
 
 
@@ -131,8 +137,8 @@ def test_a_file_the_second_run_leaves_out_counts_once(
     judge_against(monkeypatch, tmp_path, "main", {file_name("beta"), *left_out})
     assert lists(tmp_path) == {
         "1": ["alpha"],
-        "2": [NESTED, "beta"],
-        "3": ["delta", "epsilon", "gamma"],
+        "2": ["gamma", "beta again"],
+        "3": [NESTED, "beta", "delta", "epsilon"],
     }
 
 
@@ -251,7 +257,7 @@ def test_every_test_file_of_this_repository_is_in_one_shard() -> None:
     group = config["packages"][0]
     base, sizes = shards.discover_test_files(SOURCE, group, config["packages"])
     weights = shards.shard_weights(SOURCE, group, base, sizes)
-    parts = shards.split(weights, shards.shard_count(config))
+    parts = shards.split_runs(weights, shards.shard_count(config))[0]
     on_disk = sorted(
         path.relative_to(SOURCE).as_posix()
         for path in (SOURCE / "tests").rglob("test_*.py")
@@ -302,7 +308,10 @@ def test_shard_times_names_each_file_with_no_recorded_time(
     assert shards.shard_times_command(tmp_path, [run]) == 0
     assert capsys.readouterr().out == (
         f"Wrote 1 weights to {shards.SHARD_TIMES_FILE}: 1 from the runs, 0 kept, "
-        "1 removed.\n" + NAMES.format(2) + "  tests/test_b.py\n  tests/test_c.py\n"
+        "1 removed.\nThe times come from one run only, and runner speed differs a lot "
+        "between runs; give shard-times the folders of three or more CI runs.\n"
+        + NAMES.format(2)
+        + "  tests/test_b.py\n  tests/test_c.py\n"
     )
     written = json.loads((tmp_path / shards.SHARD_TIMES_FILE).read_text())
     assert written == {"tests/test_a.py": 5000}
@@ -340,19 +349,20 @@ def test_shard_times_names_nothing_when_every_file_has_a_time(
 
 def watch_repeated(monkeypatch: pytest.MonkeyPatch) -> list[frozenset[str]]:
     counted: list[frozenset[str]] = []
-    real_weights = shards.shard_weights
+    real_files = shards.second_run_files
 
     def spy(
         root: Path,
         group: gate_config.Group,
+        gate: gate_config.Gate,
+        command: list[str],
         base: Path,
         sizes: dict[str, int],
-        repeated: frozenset[str] = frozenset(),
-    ) -> dict[str, int]:
-        counted.append(repeated)
-        return real_weights(root, group, base, sizes, repeated)
+    ) -> frozenset[str]:
+        counted.append(real_files(root, group, gate, command, base, sizes))
+        return counted[-1]
 
-    monkeypatch.setattr(shards, "shard_weights", spy)
+    monkeypatch.setattr(shards, "second_run_files", spy)
     return counted
 
 
@@ -402,9 +412,9 @@ def test_the_dart_check_of_a_shard_follows_the_list_that_the_shard_runs(
     judge_against(monkeypatch, tmp_path, "", set())
     assert dart_parts(tmp_path, group) == ["3"]
     judge_against(monkeypatch, tmp_path, "main", {file_name("beta")})
-    assert dart_parts(tmp_path, group) == ["2"]
+    assert dart_parts(tmp_path, group) == ["2", "3"]
     monkeypatch.setitem(KEPT, "references", {})
-    assert dart_parts(tmp_path, group, "main") == ["2"]
+    assert dart_parts(tmp_path, group, "main") == ["2", "3"]
 
 
 def test_a_repository_reached_through_a_link_gets_the_answers_of_its_real_path(
@@ -422,8 +432,8 @@ def test_a_repository_reached_through_a_link_gets_the_answers_of_its_real_path(
         seen[root.name] = (lists(root), dart_parts(root, group), set(counted))
     twice = {frozenset({file_name("beta")})}
     assert seen == {
-        "real": (BETA_TWICE, ["2"], twice),
-        "link": (BETA_TWICE, ["2"], twice),
+        "real": (BETA_TWICE, ["2", "3"], twice),
+        "link": (BETA_TWICE, ["2", "3"], twice),
     }
 
 
@@ -451,7 +461,7 @@ def monorepo(real: Path, path: str) -> gate_config.Group:
 
 def observe(
     monkeypatch: pytest.MonkeyPatch, root: Path, group: gate_config.Group
-) -> tuple[set[str], list[str], set[str]]:
+) -> tuple[set[str], list[str], list[str]]:
     from zone_rerun import rerun_behind_utc
 
     prefix = "" if group["path"] == "." else f"{group['path']}/"
@@ -477,8 +487,9 @@ def observe(
         twice = {Path(name).name for names in counted for name in names}
         counted.clear()
         dart = dart_parts(root, group)
-    files = {Path(word).name for command in ran for word in command}
-    return twice, dart, files & {Path(file_name(name)).name for name in SIZES}
+    files = [Path(word).name for command in ran for word in command]
+    tests = {Path(file_name(name)).name for name in SIZES}
+    return twice, dart, [name for name in files if name in tests]
 
 
 @pytest.mark.parametrize(
@@ -505,7 +516,7 @@ def test_every_form_of_the_repository_path_gets_the_answer_of_its_real_path(
         with monkeypatch.context() as local:
             local.chdir(real)
             answers[name] = observe(local, root, group)
-    expected = ({"test_beta.py"}, ["2"], {"test_beta.py"})
+    expected = ({"test_beta.py"}, ["2", "3"], ["test_beta.py"])
     assert answers == dict.fromkeys(forms, expected)
 
 

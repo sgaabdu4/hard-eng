@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path, PurePosixPath
 
 from challenge import (
@@ -35,12 +36,15 @@ from challenge_carry import SUBMODULES
 from challenge_tree import (
     LINE_OPTIONS,
     PRINTED_OPTIONS,
+    ZERO_DIFF,
     MergePatch,
     inherited_tips,
     new_lines,
     review_tree,
     start_moved,
 )
+from comments import changed_lines
+from hidden_errors import HANDLER_WORD, hidden_error_question
 from plan_texts import batch_git_blobs
 from plans import SECTION_HEADING, _is_test
 from ship_record import diff_sections, join_history, join_merges, merge_patches
@@ -348,6 +352,10 @@ def closing_prompt(
     hunt = (
         NO_NEW_HUNT if listed == [] else HUNT_IN.format(where=where, revision=span[1])
     )
+    if patches is None:
+        hunt += hidden_error_question(
+            root, Counter(scope) - Counter(points), span[1]
+        ).lstrip()
     return task + template.format(
         nonce=nonce,
         revision=span[1],
@@ -481,6 +489,25 @@ def cited_rules(root: Path, plan_texts: list[tuple[str, str]]) -> list[str]:
 def not_extra(root: Path, plan_texts: list[tuple[str, str]]) -> str:
     """The brief's line that a part a cited rule requires is not extra work, when the changed plans cite a rule."""
     return NOT_EXTRA if cited_rules(root, plan_texts) else ""
+
+
+def more(
+    root: Path, plan_texts: list[tuple[str, str]], start: str, revision: str
+) -> str:
+    """The parts of an open round's brief that depend on the change: `not_extra`, then the question about hidden errors, which a join does not get."""
+    diff = (
+        ""
+        if review_tree(start)
+        else _git_output(root, *ZERO_DIFF[1:], SUBMODULES, start, revision)
+    )
+    places = [
+        f"{name}:{line}"
+        for name, added in changed_lines(diff)[0].items()
+        if any(HANDLER_WORD.search(text) for _, text in added)
+        for line, _ in added
+    ]
+    asked = hidden_error_question(root, places, revision)
+    return not_extra(root, plan_texts) + asked
 
 
 def _rules_part(root: Path, plan_texts: list[tuple[str, str]]) -> str:

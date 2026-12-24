@@ -58,12 +58,6 @@ PNPM_MISE_CHECK_STEP = re.compile(
     r"          -- (?P<check>uv run --no-project --with pyyaml python "
     r'\.hooks/hard-eng\.py check --base "\$BASE_SHA")\n'
 )
-JOB_TIMEOUTS = {
-    jobs: re.compile(
-        rf"(?ms)(^  (?:{jobs}):\n(?:(?!^  \S).)*?^    timeout-minutes: )\d+$"
-    )
-    for jobs in ("linux|apple", "hard-eng")
-}
 
 MAINTENANCE_EVENTS = {"schedule", "workflow_dispatch"}
 TEMPLATE = ".github/hard-eng.yml"
@@ -181,16 +175,24 @@ def migrate_workflow_triggers(root: Path, source: Path, content: str) -> str:
     return content.replace(alone, triggers, 1)
 
 
-def workflow_budget(root: Path, content: str) -> str:
-    from gate_times import job_minutes
+def workflow_budget(root: Path, content: str, *, update: bool = False) -> str:
+    """Give each job that runs gates its limit; an update replaces only the number that an older setup wrote for the same budget."""
+    from gate_times import job_minutes, old_job_minutes
     from shipping import load_policy
 
     policy = load_policy(root, required=False)
     if policy is None:
         return content
-    jobs = "linux|apple" if "\n  apple:\n" in content else "hard-eng"
-    minutes = str(job_minutes(policy["ci_seconds"]))
-    return JOB_TIMEOUTS[jobs].sub(lambda match: match[1] + minutes, content)
+    jobs = "hard-eng"
+    for name, pair in (("apple", "linux|apple"), ("checks", "checks|tests")):
+        header = f"\n  {name}:\n    name: hard-eng-{name}\n"
+        jobs = pair if header in content else jobs
+    number = old_job_minutes(policy["ci_seconds"]) if update else r"\d+"
+    return re.sub(
+        rf"(?ms)(^  (?:{jobs}):\n(?:(?!^  \S).)*?^    timeout-minutes: ){number}$",
+        rf"\g<1>{job_minutes(policy['ci_seconds'])}",
+        content,
+    )
 
 
 def migrate_workflow_pins(content: str) -> str:
@@ -809,7 +811,9 @@ def _adapt_hard_eng_workflow(
                 )
             )
         )
-        migrated = split_test_shards(config, migrated)
+        migrated = split_test_shards(
+            config, workflow_budget(root, migrated, update=True)
+        )
         migrated = add_local_stack_job(
             root, template_text(source), migrated, config, changes
         )

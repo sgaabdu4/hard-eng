@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -556,6 +557,32 @@ def ended(copy: Path) -> bool:
 def locked(copy: Path) -> bool:
     """A new-format copy whose owner still holds its lock; a copy with no lock file is legacy or starting."""
     return (copy / OWNER_LOCK).exists() and not ended(copy)
+
+
+def left_behind(path: Path) -> bool:
+    """A temporary folder of an ended Hard Eng run: a real folder of this account, unchanged for a day, that is itself no Git checkout (the debt check makes one itself), and no process holds its lock."""
+    found = path.lstat()
+    entry = path / ".git"
+    checkout = entry.exists() and not (
+        entry.is_dir() and path.name.startswith("hard-eng-debt-base-")
+    )
+    return (
+        stat.S_ISDIR(found.st_mode)
+        and found.st_uid == os.getuid()
+        and idle(found.st_mtime)
+        and not checkout
+        and not locked(path)
+    )
+
+
+def remove_left_behind(path: Path) -> None:
+    """Remove the folder, and first the red-proof tree in it with its entry in the repository that made it; Git never gets a linked tree, because it would remove the folder behind the link."""
+    tree = path / "tree"
+    if (tree / ".git").is_file() and not tree.is_symlink():
+        with suppress(TidyStop):
+            remove = ("git", "worktree", "remove", "--force", "--force")
+            tidy_run(tree, 120, *remove, str(tree))
+    shutil.rmtree(path)
 
 
 def push_copies(root: Path) -> Path:

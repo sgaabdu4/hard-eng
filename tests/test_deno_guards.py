@@ -1,7 +1,6 @@
 """Deno command allowlist, lockfile, gitignore, checkJs, jscpd, workspace, and TS reference guards."""
 
 import json
-import shutil
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,8 +10,8 @@ import deno_setup
 import gate_config
 import pytest
 import suite_filters
-import tool_setup
 from conftest import SOURCE, commit, init
+from test_deno import _ensure_deno
 
 
 def _seed(directory: Path, files: dict[str, str]) -> Path:
@@ -23,15 +22,6 @@ def _seed(directory: Path, files: dict[str, str]) -> Path:
         dest.write_text(content, encoding="utf-8")
     commit(directory, "seed")
     return directory
-
-
-def _deno_bin() -> str:
-    found = shutil.which("deno")
-    if found is None:
-        tool_setup.provision_batch(["deno@latest"], 120)
-        found = shutil.which("deno")
-    assert found is not None
-    return found
 
 
 def test_deno_aliases_directory_globs_and_bare_test(tmp_path: Path) -> None:
@@ -211,7 +201,7 @@ def test_ts_references_preserve_inherited_excludes(
 
 def test_real_deno_parity_for_gitignore_checkjs_and_v8_flags(tmp_path: Path) -> None:
     """Real Deno confirms .gitignore skips tracked files, JS needs checkJs + ./ specifier, and --v8-flags skips check."""
-    deno = _deno_bin()
+    deno = _ensure_deno()
     dts = (SOURCE / ".hooks/untrusted-input.d.ts").read_text(encoding="utf-8")
     gi = _seed(
         tmp_path / "gitignored-deno",

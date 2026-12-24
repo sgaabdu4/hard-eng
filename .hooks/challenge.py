@@ -436,10 +436,18 @@ def newest_decisions(declined: list[str]) -> list[str]:
     return declined
 
 
+def _blocks(said: str) -> bool:
+    if "worth fixing" not in said or "must fix" not in said:
+        return "worth fixing" not in said
+    from challenge_label import must_fix_counts
+
+    return must_fix_counts(said)
+
+
 def finding_lines(text: str) -> list[tuple[str, str, bool]]:
-    """Each finding line of a review with its file:line and whether it blocks: only a line that says `worth fixing` and not `must fix` does not block."""
+    """Each finding line of a review with its file:line and whether it blocks: a line that says `worth fixing` does not, unless it also says `must fix` as a label."""
     return [
-        (hit[1], line, "worth fixing" not in (low := line.lower()) or "must fix" in low)
+        (hit[1], line, _blocks(line[hit.end() :].lower()))
         for line in text.splitlines()
         if (hit := FINDING_START.match(line))
     ]
@@ -481,7 +489,7 @@ def prompt_for(
         closing_prompt,
         closing_scope,
         history_block,
-        not_extra,
+        more,
         open_bundle,
         open_head,
         open_join_patches,
@@ -520,7 +528,7 @@ def prompt_for(
         if tree
         else f"the change on this branch: `git diff {point} {revision}`"
     )
-    prompt = PROMPT.format(target=target) + not_extra(root, texts)
+    prompt = PROMPT.format(target=target) + more(root, texts, branch or point, revision)
     if branch and branch.startswith(JOIN_CONFLICT):
         prompt += (
             " Inspect the join's merge commits and their parents for hand resolutions."
@@ -929,8 +937,7 @@ def checked_review(
     cover: str | None = None,
     diff: tuple[list[str], list[str]] | None = None,
 ) -> str | dict[str, str] | None:
-    from challenge_carry import carried
-    from challenge_tree import join_verdict, review_cover, review_tree
+    from challenge_tree import join_verdict, review_at, review_cover, review_tree
 
     branch_start = default_branch_point(root) if point is None else point
     covers = cover or review_cover(root, revision, branch_start)
@@ -942,15 +949,15 @@ def checked_review(
     small, reason = size_verdict(root) if verdict is None else verdict
     if small:
         return None
-    path = store(root, revision).with_suffix(".json")
-    if not path.is_file() and not (
-        path.parent.is_dir() and carried(root, revision, covers=covers)
-    ):
+    path = store(root, revision)
+    record = review_at(root, path, covers)
+    if not record and (stored := path.with_suffix(".json")).is_file():
+        record = json.loads(stored.read_text())
+    if not record:
         raise ValueError(
             f"This change is big ({reason}) and revision {revision} has no independent "
             "review. Run `python3 .hooks/hard-eng.py challenge` first."
         )
-    record = json.loads(path.read_text())
     if record.get("revision") != revision or record.get("covers") != covers:
         scope = "the join's edits" if tree else f"the whole branch from {branch_start}"
         raise ValueError(

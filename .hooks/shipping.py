@@ -133,6 +133,7 @@ class _PullRequest:
     default_branch: str | None = field(default=None, compare=False)
     base_sha: str | None = field(default=None, compare=False)
     created_at: str | None = field(default=None, compare=False)
+    stack: JsonValue = field(default=None, compare=False)
 
 
 def _run(
@@ -495,6 +496,7 @@ def _pull(root: Path, owner: str, name: str, number: int) -> _PullRequest:
             None if base.get("sha") is None else _sha(base.get("sha"), "PR base")
         ),
         created_at=_optional_text(data, "created_at", "PR"),
+        stack=data.get("stack"),
     )
 
 
@@ -796,7 +798,14 @@ def remote_ref(name: str) -> str:
 
 def _fetch_remote_base(root: Path, base: str, remote_url: str, *others: str) -> str:
     specs = [f"refs/heads/{name}:{remote_ref(name)}" for name in (base, *others)]
-    git(root, "fetch", "--no-tags", remote_url, *specs, timeout=FETCH_TIMEOUT)
+    fetch = ("fetch", "--no-tags", remote_url, *specs)
+    try:
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
+    except ShippingError as error:
+        if error.__cause__ is not None:
+            raise
+        # A fetch in a linked worktree can move the shared ref in between.
+        git(root, *fetch, timeout=FETCH_TIMEOUT)
     return remote_ref(base)
 
 
@@ -876,6 +885,7 @@ def _ready_state(
     identity: tuple[str, str, int],
 ) -> bool:
     """Verify the open PR; True when only an author-unsatisfiable review blocks it."""
+    from review_bypass import merge_bypass
     from ship_actions import require_checkout
     from ship_record import route
     from ship_scope import ready_threads_and_text, run_parallel_when
@@ -890,18 +900,7 @@ def _ready_state(
         lambda: _current_with_base(root, identity, pull, policy["base"]),
         lambda: ready_threads_and_text(root, pull, identity, found, needs_rebase_check),
     )
-    if pull.mergeable is not True or pull.mergeable_state != "clean":
-        _checks(root, "/".join(identity[:2]), pull.head_sha, policy, True)
-    bypass = pull.mergeable is True and pull.mergeable_state == "blocked"
-    if bypass:
-        from review_bypass import bypass_problem
-
-        problem = bypass_problem(root, *identity, pull.head_sha)
-        if problem is not None:
-            raise ShippingError(f"PR mergeability is not clean: blocked: {problem}")
-    elif pull.mergeable is not True or pull.mergeable_state != "clean":
-        raise ShippingError(f"PR mergeability is not clean: {pull.mergeable_state}")
-    return bypass
+    return merge_bypass(root, identity, pull, policy)
 
 
 def verify(root: Path, plan: Path | None, pr_url: str, stage: str) -> Shipment:

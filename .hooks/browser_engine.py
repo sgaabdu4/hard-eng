@@ -57,14 +57,30 @@ class NativeTarget(NamedTuple):
 
 LINUX_SHELLS = f"@{{HOME}}/.agent-browser/browsers/{SHELL}-*/{SHELL}-linux*/{SHELL}"
 CHROME_PROFILE = Path("/etc/apparmor.d/agent-browser-chrome")
+LOADED_PROFILES = Path("/sys/kernel/security/apparmor/policy/profiles")
+LOADER_FOLDERS = ("/usr/sbin", "/sbin")
 PROFILE = (
     "abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile agent-browser-chrome "
     "{shells} flags=(unconfined) {{\\n  userns,\\n}}\\n"
 )
+FETCH_WAITS = (2, 4, 8, 16)
+FETCH_AGAIN = 75
 FETCH = (
-    "import shutil, sys, urllib.request\n"
-    "with urllib.request.urlopen(sys.argv[1], timeout=60) as reply, open(sys.argv[2], 'wb') as out:\n"
-    "    shutil.copyfileobj(reply, out, 1 << 20)"
+    "import errno, http.client, shutil, socket, ssl, sys, urllib.error, urllib.request\n"
+    "lost = (ConnectionError, TimeoutError, socket.gaierror, ssl.SSLEOFError, http.client.IncompleteRead)\n"
+    "try:\n"
+    "    with urllib.request.urlopen(sys.argv[1], timeout=60) as reply, open(sys.argv[2], 'wb') as out:\n"
+    "        shutil.copyfileobj(reply, out, 1 << 20)\n"
+    "        if out.tell() < int(reply.headers.get('Content-Length') or 0):\n"
+    "            raise ConnectionError('the connection closed before the end of the file')\n"
+    "except (OSError, http.client.HTTPException) as error:\n"
+    "    status = getattr(error, 'code', 0)\n"
+    "    cause = error.reason if isinstance(error, urllib.error.URLError) else error\n"
+    "    unreached = getattr(cause, 'errno', None) in (errno.ENETUNREACH, errno.EHOSTUNREACH)\n"
+    "    if status == 429 or 500 <= status < 600 or unreached or isinstance(cause, lost):\n"
+    "        print(f'{type(error).__name__}: {error}', file=sys.stderr)\n"
+    f"        sys.exit({FETCH_AGAIN})\n"
+    "    raise"
 )
 
 
@@ -239,8 +255,69 @@ def shell_path() -> Path:
     return browsers_folder() / f"{SHELL}-{SHELL_VERSION}" / name / SHELL
 
 
+def _download(url: str, archive: Path, timeout: float) -> None:
+    """Fetch the URL in a child process; a refused or lost try is repeated after each wait that still fits in the total time limit."""
+    deadline = time.monotonic() + timeout
+    for tries, wait in enumerate((*FETCH_WAITS, float("inf")), 1):
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", FETCH, url, str(archive)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=deadline - time.monotonic(),
+        )
+        if not done.returncode:
+            return
+        if done.returncode != FETCH_AGAIN or wait >= deadline - time.monotonic():
+            reason = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
+            count = f" ({tries} tries)" if tries > 1 else ""
+            raise ValueError(f"browser: {url} did not download: {reason}{count}")
+        time.sleep(wait)
+
+
+def check_libraries(shell: Path) -> None:
+    """Refuse a shell whose shared libraries this Linux lacks, in one line with the install step; a pass is noted beside the shell, so ldd does not run again for it."""
+    import shlex
+
+    note = shell.parent / ".libraries-found"
+    current_os = sys.platform
+    if current_os != "linux" or note.is_file():
+        return
+    try:
+        done = subprocess.run(
+            ["ldd", str(shell)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return
+    lines = done.stdout.splitlines()
+    missing = dict.fromkeys(
+        line.split()[0] for line in lines if line.endswith("=> not found")
+    )
+    if not missing:
+        if not done.returncode:
+            with suppress(OSError):
+                note.touch()
+        return
+    deps = shell.parent / "deb.deps"
+    if deps.is_file() and shutil.which("apt-get"):
+        step = (
+            "Ask the user to run once: sudo apt-get update && sudo apt-get satisfy "
+            f'"$(paste -sd, {shlex.quote(str(deps))})"'
+        )
+    else:
+        step = "Ask the user to install the packages that hold them."
+    raise ValueError(
+        f"browser: {SHELL} cannot start, because this machine lacks {', '.join(missing)}. {step}"
+    )
+
+
 def install_shell(timeout: float) -> bool:
-    """Download the pinned shell in a child process with a total time limit when it is missing, check its sha256, unpack it beside its folder and move it in whole; True when it was installed now."""
+    """Download the pinned shell in a child process with a total time limit when it is missing, check its sha256, unpack it beside its folder and move it in whole, then check its libraries; True when it was installed now."""
     import tempfile
     import zipfile
 
@@ -248,6 +325,7 @@ def install_shell(timeout: float) -> bool:
 
     path = shell_path()
     if path.is_file():
+        check_libraries(path)
         return False
     folder = path.parent.parent
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -255,16 +333,7 @@ def install_shell(timeout: float) -> bool:
     url = SHELL_URL.format(version=SHELL_VERSION, platform=name)
     with tempfile.TemporaryDirectory(dir=folder.parent) as work:
         archive, unpacked = Path(work) / "shell.zip", Path(work) / "unpacked"
-        done = subprocess.run(
-            [sys.executable, "-I", "-c", FETCH, url, str(archive)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=timeout,
-        )
-        if done.returncode:
-            reason = (done.stderr.strip().splitlines() or ["no reason given"])[-1]
-            raise ValueError(f"browser: {url} did not download: {reason}")
+        _download(url, archive, timeout)
         with archive.open("rb") as data:
             digest = hashlib.file_digest(data, "sha256").hexdigest()
         if digest != SHELL_SHA256[name]:
@@ -277,23 +346,34 @@ def install_shell(timeout: float) -> bool:
                 if mode := item.external_attr >> 16 & 0o777:
                     (unpacked / item.filename).chmod(mode)
         unpacked.rename(folder)
+    check_libraries(path)
     return True
 
 
 def profile_current() -> bool:
-    """The AppArmor profile is there and lets the pinned headless shell keep its sandbox."""
+    """The AppArmor profile file lets the pinned headless shell keep its sandbox, and the kernel loaded it. Only root reads the kernel's one-file list, so this lists the folder of each loaded profile; when it cannot, the file decides."""
     try:
-        return LINUX_SHELLS in CHROME_PROFILE.read_text()
+        if LINUX_SHELLS not in CHROME_PROFILE.read_text():
+            return False
     except OSError:
         return False
+    try:
+        loaded = os.listdir(LOADED_PROFILES)
+    except OSError:
+        return True
+    return any(name.startswith(f"{CHROME_PROFILE.name}.") for name in loaded)
 
 
 def root_step() -> str:
-    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor."""
-    return (
+    """The one-time step that lets the downloaded headless shell keep its sandbox under AppArmor; with no loader it installs the package that holds it first."""
+    step = (
         f"printf '{PROFILE.format(shells=LINUX_SHELLS)}' | sudo tee {CHROME_PROFILE} >/dev/null"
         f" && sudo apparmor_parser -r {CHROME_PROFILE}"
     )
+    search = os.pathsep.join((os.environ.get("PATH", os.defpath), *LOADER_FOLDERS))
+    if shutil.which("apparmor_parser", path=search):
+        return step
+    return f"sudo apt-get update && sudo apt-get install -y apparmor && {step}"
 
 
 def read_site(error: BaseException) -> str:

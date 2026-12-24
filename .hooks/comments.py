@@ -12,7 +12,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
-from generated_marks import generated_sources
+from generated_marks import RECORD, generated_sources, record_skip
 from plans import _is_test as is_test_path
 from plans import default_branch_point, design_edit_refusals
 from project_files import GIT_LISTING, UNOWNED, instruction_lint
@@ -668,6 +668,7 @@ def security_switch_offs(
 ) -> list[str]:
     names = sorted(name for name in added if not name.startswith(UNOWNED))
     skipped = generated_sources(root, names)
+    skipped |= record_skip(root) if RECORD in names else set()
     found = [
         hit
         for name in names
@@ -914,6 +915,7 @@ def validate_suppressions(
         ) from error
     names = scoped_names(added, removed)
     skipped = generated_sources(root, names)
+    skipped |= record_skip(root) if RECORD in {*added, *removed} else set()
     lost, gained = assertion_balance(root, added, removed, skipped, point, gone)
     found = (
         [] if full else added_switch_offs(root, added, names, skipped, removed, point)

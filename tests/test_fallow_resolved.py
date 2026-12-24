@@ -15,9 +15,9 @@ SCAN = ["fallow", "--only", "dead-code,dupes,health", "--fail-on-issues"]
 
 def need_fallow() -> None:
     if shutil.which("fallow") is None:
-        from tool_setup import PACKAGES, provision_batch
+        from tool_setup import package_spec, provision_batch
 
-        provision_batch([PACKAGES["fallow"] + "@latest"], 900)
+        provision_batch([package_spec("fallow")], 900)
 
 
 def gate(role: str = "dead-code-duplicates") -> Gate:

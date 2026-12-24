@@ -10,6 +10,7 @@ import challenge_bundle
 import challenge_carry
 import challenge_host
 import challenge_label
+import challenge_tree
 import change_size
 import models
 import push_text
@@ -198,8 +199,18 @@ def test_a_same_model_result_on_a_big_change_is_used_up_for_the_local_path_only(
 ) -> None:
     big(branch)
     head = same_model_review(branch, tmp_path, monkeypatch)
-    assert challenge_host.finished(branch, head)["reviewer"] == "claude"
-    assert challenge_host.finished(branch, head, local=True) == {}
+    assert (
+        challenge_tree.review_at(branch, challenge.store(branch, head), None)[
+            "reviewer"
+        ]
+        == "claude"
+    )
+    assert (
+        challenge_tree.review_at(
+            branch, challenge.store(branch, head), None, local=True
+        )
+        == {}
+    )
 
 
 def test_a_same_model_result_on_a_small_change_is_shown_again_for_the_same_head(
@@ -207,7 +218,12 @@ def test_a_same_model_result_on_a_small_change_is_shown_again_for_the_same_head(
 ) -> None:
     small(branch)
     head = same_model_review(branch, tmp_path, monkeypatch)
-    assert challenge_host.finished(branch, head)["reviewer"] == "claude"
+    assert (
+        challenge_tree.review_at(branch, challenge.store(branch, head), None)[
+            "reviewer"
+        ]
+        == "claude"
+    )
 
 
 def test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_same_model_one(
@@ -218,7 +234,7 @@ def test_a_later_run_tries_the_other_agents_first_and_their_result_replaces_the_
     assert challenge.reviewers_for("claude", branch) == ("codex", "agy")
     fake_cli(tmp_path / "bin", "codex", "Fine.\nVERDICT: clean")
     assert challenge.challenge(branch, None, None) == 0
-    record = challenge_host.finished(branch, head)
+    record = challenge_tree.review_at(branch, challenge.store(branch, head), None)
     assert (record["reviewer"], "fresh" in record) == ("codex", False)
 
 

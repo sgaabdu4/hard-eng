@@ -336,6 +336,51 @@ def test_own_workflow_is_the_generated_shard_form() -> None:
     assert list(yaml.safe_load(expected)["jobs"]) == ["checks", "tests", "hard-eng"]
 
 
+LIMIT = re.compile(r"(?m)^    timeout-minutes: (\d+)$")
+
+
+@pytest.mark.parametrize(
+    ("minutes", "after"),
+    [(5, 10), (10, 10), (4, 4), (45, 45)],
+    ids=["old number", "new number", "shorter", "longer"],
+)
+@pytest.mark.parametrize("form", ["one job", "split", "apple"])
+def test_an_update_replaces_only_the_old_generated_job_limit(
+    tmp_path: Path, form: str, minutes: int, after: int
+) -> None:
+    config = suite_config(2 if form == "split" else None, 300)
+    if form == "apple":
+        config["packages"].append(
+            {"path": "ios", "language": "swift", "sources": ["App.swift"], "checks": []}
+        )
+    made = generated(tmp_path, SOURCE, config)
+    jobs = LIMIT.findall(made)
+    assert {"5", "10"} == set(jobs) | {"5"}
+    workflow = tmp_path / "project" / OLD_PATH
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    workflow.write_text(made.replace("minutes: 10\n", f"minutes: {minutes}\n"))
+    changes: dict[str, str] = {}
+    configure_ci(tmp_path / "project", SOURCE, config, changes)
+    expected = [str(after) if number == "10" else number for number in jobs]
+    text = changes.get(OLD_PATH, workflow.read_text())
+    assert LIMIT.findall(text) == expected
+
+
+@pytest.mark.parametrize("own", ["checks", "apple"])
+def test_an_update_keeps_the_limit_of_a_job_that_the_project_added(
+    tmp_path: Path, own: str
+) -> None:
+    config = suite_config(None, 300)
+    made = generated(tmp_path, SOURCE, config).replace("minutes: 10\n", "minutes: 5\n")
+    workflow = tmp_path / "project" / OLD_PATH
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    mine = f"  {own}:\n    runs-on: x\n    timeout-minutes: 5\n    steps: [run: y]\n"
+    workflow.write_text(f"{made.rstrip()}\n{mine}")
+    changes: dict[str, str] = {}
+    configure_ci(tmp_path / "project", SOURCE, config, changes)
+    assert LIMIT.findall(changes[OLD_PATH]) == ["10", "5"]
+
+
 def test_an_edit_under_github_selects_the_package_checks(repository: Path) -> None:
     config = json.loads(OWN_GATES.read_text())
     groups: list[Group] = [
@@ -383,6 +428,7 @@ def test_a_workflow_from_before_the_fallow_report_step_gains_it(
     path = tmp_path / "project" / OLD_PATH
     path.parent.mkdir(parents=True)
     path.write_text(old)
+    template = template.replace("minutes: 10\n", "minutes: 20\n")
     assert generated(tmp_path, SOURCE, config) == template
     config = suite_config(2)
     path.write_text(shards.split_job(old, "1, 2") or "")
@@ -417,7 +463,7 @@ def test_shard_weights_balance_by_committed_times_and_weigh_unknown_files(
     assert weighted["tests/test_small_slow.py"] == 9500
     assert weighted["tests/test_big_fast.py"] == 500
     assert weighted["tests/test_new.py"] == 9500
-    parts = shards.split(weighted, 2)
+    parts = shards.split_runs(weighted, 2)[0]
     assert parts == [
         ["tests/test_big_fast.py", "tests/test_new.py"],
         ["tests/test_small_slow.py"],
@@ -522,9 +568,9 @@ def test_discover_test_files_matches_pytest_collection_and_limits_dart_to_dart_s
         for number in range(1, count + 1)
         if any(
             _ast_uses_dart(base / name)
-            for name in shards.split(
+            for name in shards.split_runs(
                 shards.shard_weights(SOURCE, pkg, base, discovered), count
-            )[number - 1]
+            )[0][number - 1]
         )
     ]
     assert dart_shards == expected_dart_shards
@@ -886,7 +932,8 @@ def test_the_shards_that_ci_runs_split_evenly() -> None:
     assert left_out and len(sizes) < len(found)
     weights = shards.shard_weights(SOURCE, group, SOURCE, sizes)
     loads = [
-        sum(weights[name] for name in part) for part in shards.split(weights, count)
+        sum(weights[name] for name in part)
+        for part in shards.split_runs(weights, count)[0]
     ]
     mean = sum(loads) / count
     assert max(loads) < 1.1 * mean, (

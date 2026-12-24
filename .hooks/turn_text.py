@@ -59,6 +59,15 @@ def last_message(payload: JsonObject) -> str:
     return ""
 
 
+def pushed_files(root: Path, session: tuple[str, list[str], str]) -> list[str]:
+    """The files of the session's own pushed commits: none, with nothing asked, while the session base is still the commit where the session started."""
+    if session[0] == session[2]:
+        return []
+    from turn_rules import own_since
+
+    return own_since(root, session[0], session[2])
+
+
 def with_turn_problems(
     payload: JsonObject,
     output: JsonObject,
@@ -74,10 +83,8 @@ def with_turn_problems(
     lowered = message.lower()
     plans = [n for n in session[1] if n.lower().endswith("plan.md")] if session else []
     widened: tuple[str, list[str]] | None = None
-    if session and session[2] != session[0] and root is not None:
-        from turn_rules import own_since
-
-        moved = own_since(root, session[0], session[2])
+    if session and root is not None:
+        moved = pushed_files(root, session)
         if found := [n for n in moved if n.lower().endswith("plan.md")]:
             widened = (session[2], list(dict.fromkeys([*plans, *found])))
     asked = judged(lowered)
@@ -114,3 +121,12 @@ def with_problem(output: JsonObject, text: str) -> JsonObject:
     if output.get("decision") == "block":
         return {**output, "reason": f"{output.get('reason', '')}\n\n{text}"}
     return {**output, "decision": "block", "reason": text}
+
+
+def small_pass(output: str) -> str:
+    """The words after a passed check of a small change: with no gate that ran, nothing passed."""
+    from plans import NO_GATES, QUICK_PASS
+
+    if NO_GATES in output:
+        return "Hard Eng: no quick check applies to this change; the full check runs the tests and the other gates."
+    return QUICK_PASS

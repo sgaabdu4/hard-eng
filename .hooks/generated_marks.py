@@ -619,6 +619,16 @@ def marked_by_git(
     }
 
 
+RECORD = "hard-eng.debt.json"
+
+
+def record_skip(root: Path) -> set[str]:
+    """The debt record while it holds the record alone: its lines only repeat tool output, so HE-NO-SWITCH-OFF does not read it as source."""
+    from debt import holds_record_only
+
+    return {RECORD} if holds_record_only(root / RECORD) else set()
+
+
 def generated_sources(
     root: Path,
     names: list[str],

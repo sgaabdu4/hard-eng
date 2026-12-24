@@ -110,6 +110,8 @@ OUTPUT_REPORTS = {None, "import-linter", "performance-junit"}
 PLACED_REPORTS = frozenset({"fallow", "dart-decimate"})
 OUTPUTS: dict[str, str] = {}
 RAN: dict[str, bool] = {}
+# Each blocked coverage reader: the tests gate that failed, and what its preview found when one ran.
+BLOCKED: dict[str, tuple[str, Counter[str] | None]] = {}
 LATE: list[tuple[Path, str]] = []
 AFTER_RUN: list[bool] = []
 HELD: list[tuple[list[str], list[str], list[str], ValueError]] = []
@@ -381,6 +383,22 @@ def parse(debt: object) -> Record:
     )
 
 
+def holds_record_only(path: Path) -> bool:
+    """The file is the debt record and nothing else: each field is one of the record's own with the value it keeps, and no key comes twice."""
+
+    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        if len(found := dict(pairs)) != len(pairs):
+            raise ValueError("a key comes twice")
+        return found
+
+    try:
+        data = json.loads(path.read_text(), object_pairs_hook=once)
+        kept: dict[str, object] = json.loads(parse(data).text())
+    except (OSError, ValueError, RecursionError):
+        return False
+    return cast("dict[str, object]", data).items() <= kept.items()
+
+
 def conflicted(root: Path) -> bool:
     path = root / DEBT_FILE
     return path.is_file() and any(
@@ -528,7 +546,8 @@ def print_new(
 
 def judge_later(root: Path, base: str) -> bool:
     """With no scaffold proof the check runs its gates first; the judge then takes the findings of the changed gates that run held."""
-    RAN.clear()
+    for held in (RAN, BLOCKED):
+        held.clear()
     LATE[:] = [(root, base)]
     return False
 
@@ -659,6 +678,7 @@ def settled_run(
     judged: str | None = None,
 ) -> None:
     """Run the gates; when they fixed files, record what the fixed code still fails with. A counted PR whose record holds no gate line runs none, since it can add none. `judged`: the base CI judges an update against."""
+    from debt_blocked import start_recording
     from debt_change import Waiting, recording_base, refuse_new_debt
 
     base = refuse_new_debt(root, judged)
@@ -666,6 +686,7 @@ def settled_run(
         before, updating, merged = recording_base(root, base, update)
     except Waiting:
         return
+    start_recording(root, updating)
     current = before if merged or conflicted(root) else load_record(root)
     if current is not None and not current.gates and before and not updating:
         return
@@ -676,7 +697,8 @@ def settled_run(
     before = worktree(root)
     run()
     if worktree(root) != before:
-        OUTPUTS.clear()
+        for held in (OUTPUTS, BLOCKED):
+            held.clear()
         run()
 
 
@@ -729,6 +751,7 @@ def record(
     update: bool = False,
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
+    from debt_blocked import report_blocked
     from debt_change import UPDATE_ALONE, Waiting, beside_other_work, recording_base
     from plans import default_branch_point
 
@@ -750,6 +773,7 @@ def record(
     )
     from gate_times import STOPPED_AT_LIMIT
 
+    report_blocked(groups if ran is None else ran, updating and head is not None)
     first: list[str] = refused if head is None else []
     if blocked := first + sorted((STOPPED_AT_LIMIT & failed) - set(first)):
         print(
@@ -781,17 +805,16 @@ def derived(
     scan_rules: bool = True,
 ) -> tuple[Record, list[str], Counter[str], Counter[str], list[str]]:
     """The lines `adopt` records on this tree plus unrecordable rule counts and setup notes; an update keeps the head's lines of each gate it did not run or cannot record."""
+    from debt_blocked import update_lines
     from debt_rules import known_rule_lines
 
-    groups, ran = run
     gates, refused, left_out = recorded_gates(
-        root, groups, *found, None if limit is None else limit.gates
+        root, run[0], *found, None if limit is None else limit.gates
     )
     if refused and head is None:
         return Record(gates, {}), refused, left_out, Counter(), []
     if head is not None and limit is None:
-        for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
-            gates.update({key: head.gates[key]} if key in head.gates else {})
+        update_lines(root, run, found[0], gates, refused, head)
     rules, rule_counts, notes = (
         known_rule_lines(root, base, limit, left_out)
         if scan_rules

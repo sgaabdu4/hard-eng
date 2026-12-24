@@ -119,7 +119,18 @@ def set_marker(checkout: Path, revision: str, subject: str) -> str:
 
 
 def hold_release(checkout: Path, revision: str) -> str:
-    return set_marker(checkout, revision, f"{update_runner.UPDATE_SUBJECT}{revision}")
+    return set_marker(checkout, revision, f"{update_pr.UPDATE_SUBJECT}{revision}")
+
+
+def updater_commit(work: Path, revision: str) -> str:
+    """The commit of the updater itself, so it says what the updater says."""
+    marker = json.loads((work / MARKER).read_text())
+    changes: dict[str, str | None] = {
+        MARKER: json.dumps({**marker, "revision": revision}),
+        ".hooks/note.md": f"{revision}\n",
+    }
+    update_runner.commit_update(work, changes, {}, revision)
+    return git(work, "rev-parse", "HEAD")
 
 
 def build_the_branch(target: Path, row: Row, revision: str) -> str:
@@ -127,7 +138,7 @@ def build_the_branch(target: Path, row: Row, revision: str) -> str:
     git(target, "fetch", "-q", "origin")
     work = target.parent / "work"
     git(target, "worktree", "add", "-q", "-b", BRANCH, str(work), "origin/main")
-    built = hold_release(work, revision)
+    built = updater_commit(work, revision)
     if row.branch == "none":
         (work / MARKER).write_text("{")
         commit(work, "Damage the release marker")
@@ -280,16 +291,24 @@ def test_an_older_update_with_a_commit_of_a_person_is_not_published(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    source, target, remote = feature
+    _, target, remote = feature
     gh = use_fake_gh(monkeypatch)
+    fixed_and_overtaken(feature, monkeypatch)
+    _, printed = update_pr_says(target, monkeypatch, capsys)
+    assert on_origin(remote) == "", printed
+    assert gh.calls == []
+
+
+def fixed_and_overtaken(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person fixes the prepared update, and the base takes a newer release."""
+    source, target, _ = feature
     newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
     fix_update_branch(target)
     git(target, "worktree", "remove", "--force", str(target.parent / "fixing"))
     base_takes_the_next(feature, monkeypatch)
-    _, printed = update_pr_says(target, monkeypatch, capsys)
-    assert on_origin(remote) == "", printed
-    assert gh.calls == []
 
 
 def base_takes_the_next(
@@ -399,9 +418,9 @@ def test_the_steps_for_a_checkout_that_holds_the_update_branch_work(
     assert code == refused, printed
     assert on_origin(remote) == ""
     if edited:
-        step = f"git -C {holder} stash push --include-untracked"
-        assert f"Save the edits in {holder} with `{step}`" in printed
-        git(target, *step.split()[1:])
+        assert f"The checkout {holder} has edits that are not committed." in printed
+        assert "switch --detach`; the edits stay in" in printed
+        git(holder, "stash", "push", "--include-untracked")
         code, printed = update_pr_says(target, monkeypatch, capsys)
         assert code == (state == "older" or place == "main"), printed
     if state == "older":

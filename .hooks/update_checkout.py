@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from gate_config import DEBT_FILE, SOURCE_FILE
+from local_edits import edits_back, edits_stay, leave_step
 from project_files import UPDATE_BRANCH, UPDATE_REF, git_folder, update_branch_tip
 from submodules import MovedPin, query
 from update_runner import (
@@ -18,6 +19,7 @@ from update_runner import (
     fetch_base,
     landed,
     last_result,
+    moved_from,
     ready_message,
     revision_at,
     source_reader,
@@ -73,19 +75,19 @@ class UpdateWorktreeBlocked(ValueError):
 
 
 class Releases(NamedTuple):
-    """The release of the base, of the update branch, and the one that this branch had before its own update."""
+    """The release of the base, of the update branch, and the one that this branch had before its own update. `update` names the commit of that update when its words do not prove the move."""
 
     base: str | None
     branch: str | None
     before: str | None
+    update: str | None = None
 
 
 class RemovedUpdateSubmodule(UpdateWorktreeBlocked):
     def __init__(self, checkout: Path, holder: Path) -> None:
         self.checkout = checkout
-        step = f"git -C {shlex.quote(str(holder))} switch -c <branch>"
         super().__init__(
-            f"The update drops {checkout}. Keep its checkout with `{step}`, then rerun `python3 .hooks/hard-eng.py update`."
+            f"The update drops {checkout}. Keep its checkout with `{leave_step(holder)}`, then rerun `python3 .hooks/hard-eng.py update`."
         )
 
 
@@ -136,13 +138,17 @@ def registered_update_checkout(root: Path, folder: Path) -> bool:
 
 
 def branch_releases(read: Callable[[str], str | None], base: str | None) -> Releases:
-    """The older commits are read only for a branch with another release than the base."""
+    """The older commits are read only for a branch with another release than the base, when no update commit says that it moved this release."""
     branch = before = read(UPDATE_REF)
+    if base is None or branch is None or base == branch:
+        return Releases(base, branch, before)
+    if moved_from(read, branch, base):
+        return Releases(base, branch, base)
     steps = 0
-    while base is not None and before is not None and before == branch != base:
+    while before == branch:
         steps += 1
         before = read(f"{UPDATE_REF}~{steps}")
-    return Releases(base, branch, before)
+    return Releases(base, branch, before, f"{UPDATE_REF}~{steps - 1}")
 
 
 def held_releases(root: Path, tip: str) -> Releases:
@@ -152,12 +158,14 @@ def held_releases(root: Path, tip: str) -> Releases:
 
 
 def older_release(root: Path, releases: Releases, again: str = "") -> bool:
-    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that started at the release of the base is newer; the Hard Eng repository is asked for each other one. `again` ends the step when `update` itself asks."""
+    """The base holds a newer release than the update branch. The updater moves a branch only forward, so a branch that it moved from the release of the base is newer: the update commit says so, or for an older Hard Eng the reflog of this clone. The Hard Eng repository is asked for each other one. `again` ends the step when `update` itself asks."""
     from update import REPOSITORY
     from update_pr import revision_follows
 
-    base, branch, before = releases
-    if base is None or branch is None or base in (branch, before):
+    base, branch, before, update = releases
+    if base is None or branch is None or base == branch:
+        return False
+    if before == base and (update is None or updater_wrote(root, update)):
         return False
     try:
         return revision_follows(base, branch)
@@ -412,7 +420,6 @@ def save_worktree_edits(
         return UpdateWorktreeBlocked(
             f"Finish the Git operation in {worktree}, then rerun `python3 .hooks/hard-eng.py update`."
         )
-    keep_branch = f"git -C {shlex.quote(str(holder))} switch -c <branch>"
     for path in submodule_names(worktree, None):
         nested = worktree / path
         if not (nested / ".git").exists():
@@ -439,20 +446,11 @@ def save_worktree_edits(
                 "--",
                 path,
             ):
-                return UpdateWorktreeBlocked(
-                    f"Keep the staged submodule change at {nested} on its own branch with `{keep_branch}`, then rerun `python3 .hooks/hard-eng.py update`."
-                )
+                return UpdateWorktreeBlocked(edits_stay(worktree, holder))
             return UpdateWorktreeBlocked(
                 f"Save the commit in {nested} on a branch and restore its recorded checkout, then rerun `python3 .hooks/hard-eng.py update`."
             )
-    if has_intent_to_add(worktree):
-        step = f"Keep the intent-to-add edits in {worktree} on their own branch with `{keep_branch}`"
-    else:
-        command = stash_command(worktree)
-        step = f"Save the edits in {worktree} with `{command}`"
-    return UpdateWorktreeBlocked(
-        f"{step}, then rerun `python3 .hooks/hard-eng.py update`."
-    )
+    return UpdateWorktreeBlocked(edits_stay(worktree, holder))
 
 
 PREPARED_UPDATE = "Hard Eng prepared update"
@@ -627,7 +625,7 @@ def reattachment_step(worktree: Path) -> str:
         "--ignore-submodules=all",
     )
     if edits:
-        attach = f"{stash_command(worktree)} && {attach}"
+        return f"Run `{stash_command(worktree)} && {attach}` to restore the update checkout, then {edits_back(worktree)}"
     return f"Run `{attach}` to restore the update checkout."
 
 
@@ -693,6 +691,12 @@ def prepared_update_tip(root: Path, tip: str, *, legacy: bool = False) -> bool:
             return False
         tip = previous
     return False
+
+
+def updater_wrote(root: Path, commit: str) -> bool:
+    return prepared_update_tip(
+        root, (query(None, root, "rev-parse", commit) or "").strip()
+    )
 
 
 def recorded_debt_amendment(root: Path, previous: str, tip: str, action: str) -> bool:

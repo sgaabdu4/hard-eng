@@ -6,11 +6,12 @@ from collections import Counter
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from local_ui_proof import (
     VisibleContext,
     _active_plan_texts,
-    _dirty_ui_mtime_ns,
+    _dirty_ui_edits,
     _local_browser_proof,
     _local_look_problem,
     _opened_sets_problem,
@@ -37,6 +38,9 @@ from ui_proof import (
     reference_problem,
     reference_section,
 )
+
+if TYPE_CHECKING:
+    from capture_fresh import Edits
 
 NOT_SLUG = re.compile(r"[^A-Za-z0-9]+")
 
@@ -161,8 +165,7 @@ def _route_groups(
     evidence: Path,
     head: str,
     plan_routes: dict[str, tuple[str, ...]],
-    dirty_ui: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
     split: bool,
     new_findings: NewFindings,
 ) -> tuple[RouteGroup, ...]:
@@ -182,8 +185,7 @@ def _route_groups(
             evidence,
             head,
             list(routes),
-            dirty_ui,
-            min_mtime_ns,
+            edits,
             name,
             new_findings,
         )
@@ -265,8 +267,7 @@ def _web_evidence(
     active: dict[str, str],
     plan_routes: dict[str, tuple[str, ...]],
     visible: list[str],
-    dirty_ui: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
     new_findings: NewFindings,
     point: partial[str],
 ) -> tuple[UiEvidence | str | None, tuple[RouteGroup, ...]]:
@@ -281,8 +282,7 @@ def _web_evidence(
         evidence,
         head,
         plan_routes,
-        dirty_ui,
-        min_mtime_ns,
+        edits,
         library is not None,
         new_findings,
     )
@@ -299,7 +299,7 @@ def _web_evidence(
                     library,
                     routes if plan_routes else None,
                     point,
-                    allow_dirty=dirty_ui,
+                    allow_dirty=edits is not None,
                     named={
                         route
                         for group in groups
@@ -344,16 +344,16 @@ def _plan_state(
     evidence: Path,
     active: dict[str, str],
     visible: list[str],
-    when: tuple[str, str, bool, int],
+    when: "tuple[str, str, Edits | None]",
 ) -> tuple[list[tuple[str, str, list[str]]], dict[str, tuple[str, ...]], Problems]:
     """The unchanged plans, the routes of the other plans and the problems of all of them that no capture fixes: a Surface line that cannot be read, and an unchanged pair that does not hold."""
-    head, base_branch, dirty_ui, min_mtime_ns = when
+    head, base_branch, edits = when
     unchanged, unread_problems = _unchanged_plans(active)
     plan_routes, syntax_problems = _plan_routes(active, visible)
     problems = [Problem("", text) for text in (*unread_problems, *syntax_problems)]
     if unchanged:
         problems += _unchanged_plans_problem(
-            root, evidence, unchanged, head, base_branch, dirty_ui, min_mtime_ns
+            root, evidence, unchanged, head, base_branch, edits
         )
     return unchanged, plan_routes, problems
 
@@ -373,9 +373,9 @@ def ui_evidence(
     ):
         return problem
     evidence = evidence_root(root)
-    dirty_ui, min_mtime_ns = _dirty_ui_mtime_ns(root, patterns, visible)
+    edits = _dirty_ui_edits(root, patterns, visible)
     unchanged, plan_routes, plan_problems = _plan_state(
-        root, evidence, active, visible, (head, base_branch, dirty_ui, min_mtime_ns)
+        root, evidence, active, visible, (head, base_branch, edits)
     )
     if not plan_routes:
         if plan_problems:
@@ -396,8 +396,7 @@ def ui_evidence(
             active,
             plan_routes,
             visible,
-            dirty_ui,
-            min_mtime_ns,
+            edits,
             new_findings,
             point,
         )
@@ -421,14 +420,13 @@ def ui_evidence(
         head,
         [set[str]().union(*group.clean.values()) for group in groups],
         not groups,
-        min_mtime_ns,
+        edits.mtime_ns if edits else 0,
         lambda opened: _opened_sets_problem(
             root,
             evidence,
             head,
             listed,
-            dirty_ui,
-            min_mtime_ns,
+            edits,
             opened,
             new_findings,
         ),

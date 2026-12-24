@@ -1,16 +1,24 @@
 """The case that a `hook-work` run measures: the standard case it builds when none is named, and each clone of a case with the hooks under test installed."""
 
+import argparse
 import compileall
 import contextlib
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
-from collections.abc import Callable
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
@@ -18,6 +26,16 @@ OWNED = (".hooks", ".agents")
 SKILLS = ".agents/skills"
 GITLINK = "160000"
 SOURCE_MARKER = ".hooks/hard-eng-source.json"
+PROXIES = (
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "all_proxy",
+)
+DEAD_PORT = "http://127.0.0.1:9"
+FIXED_REVISION = "0" * 40
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
 CASE_BASE = "develop"
 SHIPPING: dict[str, object] = {
@@ -34,6 +52,156 @@ DOCS = {
     "PRODUCT.md": "# Product\n\n## Users\n\nDevelopers who measure hook work.\n\n## Problem\n\nA hook change needs a case that a real hook accepts.\n\n## Product Purpose\n\nA small project for hook work runs.\n\n## Boundaries\n\nNo app code and no outside service.\n",
     "DESIGN.md": "# Design\n\n## Overview\n\nNo screens.\n\n## Components\n\nNone.\n\n## Do's and Don'ts\n\nKeep the case small.\n",
 }
+
+
+OpenPath = tuple[str, str]
+OpenCounts = Counter[OpenPath]
+MAX_OPEN_LINES = 20
+COUNTER = """import sys
+
+_names = set()
+_opened = []
+_state = {
+    "calls": 0, "opens": 0, "sampler_reads": 0, "sampler_scans": 0,
+    "starts": 0, "git": 0, "regex": 0, "gates": 0,
+}
+_live = [True]
+_sampler_name = "resident_by_session"
+_sampler_file = "/gate_memory.py"
+
+
+def _chain():
+    here = __file__.rsplit("/", 1)[0]
+    for entry in sys.path:
+        if not entry or entry.rstrip("/") == here:
+            continue
+        path = entry + "/sitecustomize.py"
+        try:
+            with open(path) as handle:
+                source = handle.read()
+        except OSError:
+            continue
+        exec(compile(source, path, "exec"), {"__name__": "sitecustomize", "__file__": path})
+        return
+
+
+def _program(event, args):
+    if event == "subprocess.Popen":
+        command = args[1]
+        return command if isinstance(command, str) else command[0]
+    return args[0]
+
+
+def _sampler_read(path):
+    if isinstance(path, bytes):
+        path = bytes.decode(path, "utf-8", "surrogateescape")
+    if not isinstance(path, str) or not path.endswith("/stat"):
+        return False
+    root, _, pid = path[:-5].rpartition("/")
+    if root != "/proc" or not pid.isascii() or not pid.isdecimal():
+        return False
+    frame = sys._getframe().f_back.f_back
+    while frame is not None:
+        code = frame.f_code
+        if code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _audit(event, args):
+    if not _live[0]:
+        return
+    if event == "import":
+        _names.add(args[0])
+    elif event == "open":
+        if args and _sampler_read(args[0]):
+            _state["sampler_reads"] += 1
+            return
+        _state["opens"] += 1
+        if args and isinstance(args[0], (str, bytes)):
+            writing = len(args) > 2 and bool(args[2] & (_posix.O_WRONLY | _posix.O_RDWR))
+            name = args[0]
+            if writing and args[1] is None and isinstance(name, str):
+                frame = sys._getframe().f_back
+                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
+                    name = name.rsplit("/", 1)[0] + "/<probe>"
+            _opened.append((name, writing))
+        else:
+            _opened.append(None)
+    elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
+        _state["starts"] += 1
+        if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
+            _state["git"] += 1
+        if event == "os.exec":
+            _flush(False)
+            _reset()
+    elif event.startswith("_thread.start"):
+        threading = sys.modules.get("threading")
+        if threading is not None:
+            threading.setprofile(_profile)
+
+
+def _profile(frame, event, argument):
+    if event != "call" and event != "c_call":
+        return
+    code = frame.f_code
+    if code.co_filename.startswith("<frozen importlib"):
+        return
+    _state["calls"] += 1
+    if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
+        _state["regex"] += 1
+    elif event == "call":
+        if code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
+            _state["gates"] += 1
+        elif code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
+            _state["sampler_scans"] += 1
+
+
+def _reset():
+    _names.clear()
+    _opened.clear()
+    for key in _state:
+        _state[key] = 0
+    _live[0] = True
+
+
+def _flush(last=True):
+    _live[0] = False
+    posix = sys.modules["posix"]
+    path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
+    line = "%d %d %d %d %d %d %d %d %d\\n" % (
+        _state["calls"], len(_names), _state["opens"], _state["sampler_reads"], _state["sampler_scans"],
+        _state["starts"], _state["git"], _state["regex"], _state["gates"],
+    )
+    with open(path, "a") as out:
+        out.write(line)
+        for opened in _opened:
+            if opened is None:
+                out.write("unnamed\\n")
+            else:
+                name, writing = opened
+                if isinstance(name, bytes):
+                    kind, raw = "b", bytes.hex(name)
+                else:
+                    kind, raw = "s", str.encode(name, "utf-8", "surrogatepass").hex()
+                out.write(f"{kind} {int(writing)} {raw}\\n")
+    if last:
+        posix.unlink(path + ".live")
+
+
+_chain()
+_posix = sys.modules["posix"]
+if b"HOOK_WORK_OUT" in _posix.environ:
+    open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
+    import atexit
+
+    atexit.register(_flush)
+    del sys.modules["atexit"]
+    del atexit
+    sys.addaudithook(_audit)
+    sys.setprofile(_profile)
+"""
 
 
 PUSH_COPY = re.compile(r"^(/hard-eng-pushes-[0-9]+/hard-eng-push-)[a-z0-9_]{8}(?=/|$)")
@@ -110,6 +278,252 @@ def grouped_open_name(scope: str, name: str, *, writing: bool = False) -> str:
     for pattern, replacement in OPEN_GROUPS.get(scope, ()):
         name = pattern.sub(replacement, name)
     return name
+
+
+def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
+    for scope, root in roots:
+        if path == root or path.startswith(root + "/"):
+            return scope, path[len(root) :]
+    return "", path
+
+
+def open_roots(source: Path) -> tuple[OpenPath, ...]:
+    home = Path.home()
+    temporary = {Path("/tmp"), Path(tempfile.gettempdir())}
+    if folder := os.environ.get("TMPDIR"):
+        temporary.add(Path(folder).absolute())
+    roots = [("~", str(home)), ("~", str(home.resolve()))]
+    for path in temporary:
+        roots.extend((("temp ", str(path)), ("temp ", str(path.resolve()))))
+    roots.sort(key=lambda item: len(item[1]), reverse=True)
+    return (("source ", str(source)), ("tool ", str(SOURCE)), *roots)
+
+
+def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
+    roots = open_roots(source)
+    grouped: OpenCounts = Counter()
+    for (scope, name), count in counts.items():
+        if not scope:
+            scope, name = open_name(name, roots)
+        grouped[scope, grouped_open_name(scope, name)] += count
+    return grouped
+
+
+def display_open(path: OpenPath) -> str:
+    scope, name = path
+    if scope == "unnamed":
+        return "opens without a path"
+    return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
+
+
+def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
+    return ", ".join(
+        f"{side} {sum(counts[path] for path in paths)}"
+        for side, counts in grouped.items()
+    )
+
+
+def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
+    paths = sorted(diffs, key=lambda path: (-diffs[path], path))
+    lines = [
+        f"    {display_open(path)}: {open_columns(grouped, [path])}"
+        for path in paths[:MAX_OPEN_LINES]
+    ]
+    if rest := paths[MAX_OPEN_LINES:]:
+        lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
+    return lines
+
+
+def _stop_as_exit(number: int, _frame: object) -> None:
+    raise SystemExit(128 + number)
+
+
+@contextlib.contextmanager
+def stops_exit() -> Generator[None]:
+    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers come back after."""
+    held = {
+        number: signal.signal(number, _stop_as_exit)
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
+    }
+    try:
+        yield
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
+
+
+def parser(entries: list[str]) -> argparse.ArgumentParser:
+    command = argparse.ArgumentParser(
+        prog="hook_work.py",
+        description="Run the real command line of a hook entry with the hook code of a base ref and a head ref, each installed in its own clone of the case. Count calls, imports, file opens, process starts and regex compiles in every Python process, then time both beside a control copy of the base.",
+    )
+    command.add_argument(
+        "--base", required=True, help="Git ref of the hook code to compare against"
+    )
+    command.add_argument(
+        "--head", default="HEAD", help="Git ref of the hook code under test"
+    )
+    command.add_argument(
+        "--source",
+        type=Path,
+        default=SOURCE,
+        help="Repository that holds the hook code (default: this one)",
+    )
+    command.add_argument(
+        "--case",
+        type=Path,
+        help="Repository the entries run on: its HEAD, over its --case-base branch (default: a small project that this checkout's setup installs, with a one-line change that a real Stop and pre-push accept)",
+    )
+    command.add_argument(
+        "--case-base",
+        help="Branch of the case that the change is measured from (default: develop, main or master)",
+    )
+    command.add_argument(
+        "--entry",
+        action="append",
+        choices=entries,
+        help="Entry to run; repeat for more (default: all)",
+    )
+    command.add_argument(
+        "--samples",
+        type=int,
+        help="Timed runs for each side in one pass (default: 3 for stop and pre-push, 40 for the others)",
+    )
+    command.add_argument("--runs", type=int, default=2, help="Passes of timed runs")
+    command.add_argument(
+        "--count-runs", type=int, default=5, help="Counted runs for each side"
+    )
+    return command
+
+
+KEPT_RECORDS = 40
+TOOLS = ("git", "uv", "uvx", "mise", "node", "npm", "npx", "bun", "gitleaks")
+# The shell and the temp folder change these between two equal runs.
+PASSING_NAMES = ("PWD", "OLDPWD", "SHLVL", "_", "TMPDIR", "TMP", "TEMP")
+
+
+def tool_versions() -> list[str]:
+    """The tools on the path, by file, and the entries of the folder that holds the installed ones."""
+    from tool_setup import shared_tool_folder
+
+    found: list[str] = []
+    for name in TOOLS:
+        if path := shutil.which(name):
+            real = os.path.realpath(path)
+            facts = os.stat(real)
+            found.append(f"{name} {real} {facts.st_size} {facts.st_mtime_ns}")
+    store = shared_tool_folder()
+    return found + (sorted(os.listdir(store)) if store.is_dir() else [])
+
+
+def case_history(clone: Path) -> dict[str, object]:
+    return {
+        "refs": git(clone, "for-each-ref", "--format=%(refname) %(tree) %(*tree)"),
+        "history": git(clone, "log", "--format=%T%n%B", "HEAD"),
+    }
+
+
+def standard_history(clone: Path) -> dict[str, object]:
+    """The trees of the install and the change, and every commit of the clone without the install folders, which the standard case takes from the checkout of the tool."""
+    commits = git(
+        clone,
+        "log",
+        "--all",
+        "--full-history",
+        "--sparse",
+        "--raw",
+        "--no-abbrev",
+        "--format=%x00%D%n%B",
+        "--",
+        ".",
+        *(f":(exclude){name}" for name in OWNED),
+    )
+    return {
+        "newest": git(clone, "log", "-2", "--format=%T", "HEAD"),
+        "history": sorted(commits.split("\0")),
+    }
+
+
+def record_path(
+    source: Path,
+    case_ids: list[str],
+    settings: dict[str, str],
+    clone: Path,
+    run: list[str],
+) -> Path:
+    """Where the base counts of one entry are kept, under the common git folder of `source`; the name holds all that can change them."""
+    parts = {
+        "run": run,
+        "case": case_ids,
+        **(case_history(clone) if case_ids else standard_history(clone)),
+        "python": [sys.version, sys.executable, platform.platform(), os.cpu_count()],
+        "tool": [
+            (SOURCE / name).read_text()
+            for name in ("hook_work.py", "hook_work_case.py")
+        ],
+        "tools": tool_versions(),
+        "environment": {
+            name: "" if "SESSION" in name else value
+            for name, value in settings.items()
+            if name not in (*PASSING_NAMES, "CLAUDE_PROJECT_DIR")
+        },
+    }
+    digest = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+    common = git(source, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common) / "hard-eng/hook-work" / f"{digest}.json"
+
+
+class Record(NamedTuple):
+    """The counted runs and the named opens of the base and the control, and the counts of the unmeasured base run before them."""
+
+    counted: dict[str, list[dict[str, int | str | bool]]]
+    opened: dict[str, OpenCounts]
+    unmeasured: dict[str, int]
+
+
+def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None:
+    """The stored record, or None when there is none or any part of it is not whole."""
+    try:
+        held = json.loads(path.read_text())
+        counted = {side: held["counted"][side] for side in ("base", "control")}
+        needed = set(fields)
+        for side in counted.values():
+            if len(side) != runs or any(needed - run.keys() for run in side):
+                return None
+        opened = {
+            side: Counter(
+                {(scope, name): count for scope, name, count in held["opened"][side]}
+            )
+            for side in counted
+        }
+        unmeasured = {name: int(count) for name, count in held["unmeasured"].items()}
+        if needed - {"ending"} - unmeasured.keys():
+            return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return Record(counted, opened, unmeasured)
+
+
+def save_record(path: Path, record: Record) -> None:
+    """Write the record whole, and keep only the newest ones; a store that cannot be written costs a later run its saving only."""
+    opened = {
+        side: [[scope, name, count] for (scope, name), count in counts.items()]
+        for side, counts in record.opened.items()
+    }
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(f".{os.getpid()}")
+        partial.write_text(json.dumps({**record._asdict(), "opened": opened}))
+        partial.replace(path)
+        held = sorted(path.parent.glob("*.json"), key=os.path.getmtime, reverse=True)
+        for old in held[KEPT_RECORDS:]:
+            old.unlink(missing_ok=True)
+
+
+def outside_names(opened: OpenCounts, source: Path) -> set[OpenPath]:
+    """The files a run opened outside its own clone and temp folders; they name the versions of what it loaded."""
+    grouped = open_groups(opened, source)
+    return {path for path in grouped if path[0] not in ("clone ", "temp ")}
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
@@ -459,6 +873,11 @@ def standard_case(scratch: Path, sealed: dict[str, str]) -> Path:
         raise ValueError(
             f"the standard case setup failed: {(done.stderr or done.stdout).strip()[-400:]}"
         )
+    marker = case / SOURCE_MARKER
+    installed = json.loads(marker.read_text())
+    marker.write_text(json.dumps({**installed, "revision": FIXED_REVISION}) + "\n")
+    git(case, "add", "-f", SOURCE_MARKER)
+    git(case, *IDENTITY, "commit", "-q", "--amend", "--no-edit")
     offline_gates(case)
     git(case, "add", "-A")
     git(case, *IDENTITY, "commit", "-q", "-m", "the standard case")
@@ -468,3 +887,21 @@ def standard_case(scratch: Path, sealed: dict[str, str]) -> Path:
     git(case, "add", "README.md")
     git(case, *IDENTITY, "commit", "-q", "-m", "a one-line change")
     return case
+
+
+def lookups_too_long(_signal: int, _frame: object) -> None:
+    raise TimeoutError("the lookups passed their time limit")
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float) -> Generator[None]:
+    """One total time limit for the lookups inside, below the limit of their CI job."""
+    held = signal.signal(signal.SIGALRM, lookups_too_long)
+    outer, again = signal.setitimer(signal.ITIMER_REAL, seconds)
+    began = time.monotonic()
+    try:
+        yield
+    finally:
+        left = max(outer - (time.monotonic() - began), 0.001) if outer else 0
+        signal.signal(signal.SIGALRM, held)
+        signal.setitimer(signal.ITIMER_REAL, left, again)

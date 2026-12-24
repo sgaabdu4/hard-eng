@@ -144,14 +144,14 @@ def static_pass(path: Path, directory: Path, gate: Gate, command: list[str]) -> 
 
 
 def without_coverage(gate: Gate, directory: Path) -> Gate:
-    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the Fallow command of its `bun run <script>` package script when that script is one command that the Fallow check reads, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
+    """A Fallow gate as one native Fallow command without its coverage option: its own command, or the Fallow command of its `bun run <script>` package script, with the words the gate adds, when that script is one command that the Fallow check reads, as Hard Eng runs its own Fallow for both. Fallow then reads a coverage file it finds or estimates coverage, which changes only the CRAP score."""
     from command_words import expanded
 
     words = gate["command"]
     if gate.get("report", {}).get("type") != "fallow":
         return gate
     if not native_fallow_command(words):
-        script = len(words) == 3 and words[:2] == ["bun", "run"]
+        script = words[:2] == ["bun", "run"]
         found = native_fallow_command(expanded(words, directory)) if script else None
         if found is None:
             return gate
@@ -167,24 +167,41 @@ def without_coverage(gate: Gate, directory: Path) -> Gate:
     return {**gate, "command": command}
 
 
-def run_preview(run: Callable[[Group, Gate], bool], group: Group, gate: Gate) -> None:
-    """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked."""
+def preview_gate(gate: Gate, root: Path, directory: Path) -> Gate | None:
+    """The one native command that runs a blocked Fallow gate without coverage; None when it needs coverage."""
+    if gate.get("report", {}).get("type") != "fallow":
+        return None
+    preview = without_coverage(gate, directory)
+    return None if names_coverage(preview["command"], root, directory) else preview
+
+
+def run_preview(
+    run: Callable[[Group, Gate], bool], group: Group, gate: Gate, tests: str
+) -> None:
+    """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked, and `adopt` reads what was found."""
+    from debt import BLOCKED
+    from debt_blocked import preview_findings
     from gate_schedule import STATIC_RUN
 
+    key = f"{group['path']}/{gate['name']}"
+    BLOCKED[key] = (tests, None)
     named = KEPT.get("references", {}).get(("freshness base",))
-    if not isinstance(named, tuple) or gate.get("report", {}).get("type") != "fallow":
+    if not isinstance(named, tuple):
         return
     root = cast("tuple[Path, str]", named)[0]
     directory = root / group["path"]
-    preview = without_coverage(gate, directory)
-    if names_coverage(preview["command"], root, directory):
+    if (preview := preview_gate(gate, root, directory)) is None:
         return
     print(f"{gate['name']}: preview; coverage scores not checked", flush=True)
+    report = directory / gate.get("report", {}).get("path", "")
+    if report.is_file() and report.resolve().is_relative_to(directory.resolve()):
+        report.unlink()
     STATIC_RUN.preview.on = True
     try:
-        run(group, {**preview, "name": f"{gate['name']}-preview"})
+        failed = run(group, {**preview, "name": f"{gate['name']}-preview"})
     finally:
         STATIC_RUN.preview.on = False
+    BLOCKED[key] = (tests, preview_findings(report, directory, failed))
 
 
 def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:

@@ -161,3 +161,18 @@ def announce(revision: str, record: dict[str, object] | dict[str, str]) -> None:
             if not review_tree(str(record.get("covers"))):
                 print(COUNTS_FOR)
     print(f"Reviewer output: {record['output']}")
+
+
+def must_fix_counts(said: str) -> bool:
+    """Whether the lower-case text after the place of a finding, which holds both labels, blocks: `worth fixing` decides only when it stands right after the place, other text comes before `must fix`, and no further file:line follows, since that can be the place of a second fault."""
+    before, _, after = said.partition("worth fixing")
+    between = after.partition("must fix")[0]
+    words = "".join(c if c.isalpha() else " " for c in between).split()
+    # A place in brackets, quotes or a link counts too, so this reads letters, a colon and a digit in one word.
+    placed = any(
+        word[at - 1 : at] == ":" and any(map(str.isalpha, word[:at]))
+        for word in after.split()
+        for at, char in enumerate(word)
+        if char.isdigit()
+    )
+    return any(map(str.isalpha, before)) or set(words) <= {"or", "and"} or placed

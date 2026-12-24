@@ -1,4 +1,4 @@
-"""Compare arms with early pruning, cross-client judging, and fallback-model run reuse for agent_checks."""
+"""Compare arms with early pruning, the judge of a run, and fallback-model run reuse for agent_checks."""
 
 import argparse
 import json
@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import Protocol
 
 from agent_clients import Client
-from agent_results import matching_runs, other_client, same_runs
+from agent_results import (
+    graded_itself,
+    judge_program,
+    matching_runs,
+    other_client,
+    same_runs,
+    self_judge_note,
+)
 from judge_cache import Calibrated
 
 
@@ -42,7 +49,16 @@ def parse_options(
         help="remove Hard Eng's instructions, skills and hooks; keep its checks",
     )
     parser.add_argument(
-        "--judge", action="store_true", help="grade diagnoses with the other client"
+        "--judge", action="store_true", help="grade diagnoses with a judge run"
+    )
+    parser.add_argument(
+        "--judge-agent",
+        choices=sorted(clients),
+        help="the program that grades; default: the other program than --client",
+    )
+    parser.add_argument(
+        "--judge-model",
+        help="the judge's model; default: the reasoning role of the judge's program in .agents/models.json",
     )
     parser.add_argument(
         "--feature-map",
@@ -63,6 +79,10 @@ def parse_options(
         help="reuse an earlier graded run on this clean tree from this fallback model",
     )
     options = parser.parse_args()
+    if options.judge_agent and not options.judge:
+        parser.error("--judge-agent requires --judge")
+    if options.judge_model and not options.judge:
+        parser.error("--judge-model requires --judge")
     if options.repeat < 1:
         parser.error("--repeat must be at least 1")
     if options.prune is not None and not options.compare:
@@ -90,12 +110,16 @@ def cross_client_grader(
     calibration_fn: Callable[[argparse.Namespace, str], Calibrated],
     ungraded_exc: type[Exception],
 ) -> tuple[Callable[[str, str], dict[str, object] | None] | None, Calibrated | None]:
-    """Build a grader that runs on the other client, or raises `ungraded_exc` when that client is blocked."""
+    """Build a grader that runs on the judge's program, or raises `ungraded_exc` when that program is blocked."""
     if not options.judge:
         return None, None
-    judge_name = other_client(options.client)
+    judge_name = judge_program(options)
     judge_client = clients[judge_name]
-    blocker = judge_client.preflight().blocker or blocker_fn(source, judge_name)
+    model = options.judge_model or judge_client.model
+    # The usage-limit record is about the default model of the program only.
+    blocker = judge_client.preflight().blocker or (
+        blocker_fn(source, judge_name) if model == judge_client.model else None
+    )
     if blocker is not None:
 
         def blocked_grade(_prompt: str, _name: str) -> dict[str, object] | None:
@@ -104,7 +128,7 @@ def cross_client_grader(
         return blocked_grade, None
     judge_opts = argparse.Namespace(
         client=judge_name,
-        model=judge_client.model,
+        model=model,
         effort=options.effort,
         timeout=options.timeout,
     )
@@ -112,7 +136,9 @@ def cross_client_grader(
     def grade(prompt: str, name: str) -> dict[str, object] | None:
         return grade_fn(judge_client, judge_opts, evidence, prompt, name)
 
-    return grade, calibration_fn(judge_opts, judge_opts.model)
+    # An alias can move to a new model, so controls of a name with no version are not kept; `[1m]` is a context size.
+    versioned = any(map(str.isdigit, model.partition("[")[0]))
+    return grade, calibration_fn(judge_opts, model) if versioned else None
 
 
 def _matches_other_client(
@@ -127,10 +153,14 @@ def _matches_other_client(
     got = earlier.get("client")
     if not isinstance(want, dict) or not isinstance(got, dict):
         return False
+    # A program that graded its own work does not stand in for the other, nor the other for it.
+    if graded_itself(want) or graded_itself(got):
+        return False
     return (
         got.get("name") == fallback_client
         and got.get("requested_effort") == want.get("requested_effort")
         and got.get("judge") == want.get("judge")
+        and got.get("judge_model") == want.get("judge_model")
     )
 
 
@@ -284,11 +314,12 @@ def run_compare[C: NamedCase, O: GradedOutcome](
         "runs": rows,
     }
     (output / "results.json").write_text(json.dumps(doc, indent=2) + "\n")
+    note = self_judge_note(key)
     for row in rows:
         found = row["reasons"]
         reasons = "; ".join(map(str, found)) if isinstance(found, list) else ""
         print(
-            f"{str(row['status']).upper():8} {row['arm']} {row['case']} #{row['run']}  {reasons}"
+            f"{str(row['status']).upper():8} {row['arm']} {row['case']} #{row['run']}  {reasons}{note}"
         )
     print(f"Results: {output / 'results.json'}")
     return 0 if all(candidate_passed) else 1

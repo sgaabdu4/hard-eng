@@ -252,9 +252,9 @@ def test_stdlib_discovery_matches_pytest_collection_and_falls_back_when_ambiguou
     )
     assert {"web/integration/test_api.py", ".ci/tests/test_ci.py"} <= set(old_sizes)
     assert log_lines(shard_project) == ["collect"]
-    old_split = shards.split(
+    old_split = shards.split_runs(
         shards.shard_weights(shard_project, group, old_base, old_sizes), 2
-    )
+    )[0]
 
     def forbid_collect(*_args: object) -> tuple[Path, dict[str, int]]:
         raise AssertionError("unambiguous shard must not run pytest --collect-only")

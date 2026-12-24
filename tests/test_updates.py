@@ -25,6 +25,7 @@ from legacy_command import script_operand
 from shipping import ShippingPolicy
 from test_setup import repository as setup_repository
 from test_setup import snapshot
+from tool_setup import TOOL_VERSIONS
 
 
 def test_installer_preserves_native_mcp_settings_on_rerun(
@@ -113,7 +114,7 @@ def test_installed_hooks_survive_project_ruff_settings(tmp_path: Path) -> None:
     )
     for command in (["format", "--check", "."], ["check", "."]):
         result = subprocess.run(
-            ["uvx", "ruff@latest", *command, "--no-cache"],
+            ["uvx", f"ruff@{TOOL_VERSIONS['ruff']}", *command, "--no-cache"],
             cwd=tmp_path,
             capture_output=True,
             text=True,

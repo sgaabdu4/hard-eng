@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from gate_config import BASE_FIRST, SOURCE_FILE
-from project_files import UPDATE_BRANCH, UPDATE_REF, update_branch_tip
+from project_files import UPDATE_BRANCH, UPDATE_REF, moved_from, update_branch_tip
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -28,7 +28,9 @@ FAILURE_FILE = ".hard-eng/update-failure.json"
 LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
-UPDATE_SUBJECT = "Update Hard Eng to "
+WAITING = f"{UPDATE_BRANCH} holds Hard Eng update {{}}. This note cannot tell if it can be published: run `python3 .hooks/hard-eng.py update`, which names the next step if there is one."
+ON_DEFAULT = "Hard Eng update {} is already on the default branch of origin; this checkout does not hold it yet. On that branch: `git pull`. On another branch: `git rebase origin/HEAD`."
+READY_THEN = " That was true then. If the base branch took another Hard Eng release since, run `python3 .hooks/hard-eng.py update` first."
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 NO_NEWER = "No newer CI-verified Hard Eng revision is available"
 UP_TO_DATE = "Hard Eng already matches the verified source."
@@ -85,7 +87,7 @@ def last_result(root: Path) -> str:
 
 
 @contextmanager
-def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
+def source_reader(root: Path) -> Generator[Callable[..., str | None]]:
     """One Git process gives the source revision at each ref when it is asked."""
     git = subprocess.Popen(
         ["git", "cat-file", "--batch"],
@@ -95,16 +97,17 @@ def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
     )
     stdin, stdout = git.stdin, git.stdout
 
-    def read(ref: str) -> str | None:
+    def read(ref: str, path: str = f":{SOURCE_FILE}") -> str | None:
         if stdin is None or stdout is None:
             return None
-        name = f"{ref}:{SOURCE_FILE}\n".encode()
+        name = f"{ref}{path}\n".encode()
         with suppress(OSError, ValueError, AttributeError):
             stdin.write(name)
             stdin.flush()
             fields = stdout.readline().split()
             if len(fields) == 3 and fields[2].isdigit():
-                revision = json.loads(stdout.read(int(fields[2]) + 1)).get("revision")
+                body = stdout.read(int(fields[2]) + 1)
+                revision = json.loads(body).get("revision") if path else ref
                 return revision if isinstance(revision, str) else None
         return None
 
@@ -119,14 +122,13 @@ def revision_at(root: Path, ref: str) -> str | None:
         return read(ref)
 
 
-def shipping_base(root: Path) -> str:
+def shipping_base(root: Path) -> str | None:
     try:
-        base = json.loads((root / "hard-eng.gates.json").read_text())["shipping"][
-            "base"
-        ]
+        gates = json.loads((root / "hard-eng.gates.json").read_text())
+        base = gates["shipping"]["base"]
     except (OSError, ValueError, KeyError, TypeError):
-        return "main"
-    return base if isinstance(base, str) else "main"
+        return None
+    return base if isinstance(base, str) else None
 
 
 def waiting_note(root: Path) -> str | None:
@@ -135,10 +137,17 @@ def waiting_note(root: Path) -> str | None:
         waiting = read(f"refs/heads/{UPDATE_BRANCH}")
         if waiting is None or waiting == installed_revision(root):
             return None
-        base = shipping_base(root)
-        landed = read(f"refs/remotes/origin/{base}")
-    if landed != waiting:
-        return ready_message(waiting)
+        order = (named,) if (named := shipping_base(root)) else ("HEAD", "main")
+        found = ((name, read(f"refs/remotes/origin/{name}")) for name in order)
+        base, landed = next((pair for pair in found if pair[1]), ("main", None))
+        # The base is clear when it is the named one; with no name, when `origin/main` agrees with `origin/HEAD`, or this clone has no `origin/HEAD`.
+        head = read("refs/remotes/origin/HEAD", "") if base == "main" else None
+        clear = base == named if named else next(found, ("", head))[1] in (None, landed)
+        ready = clear and moved_from(read, waiting, landed)
+    if not clear or landed != waiting:
+        return ready_message(waiting) if ready else WAITING.format(waiting)
+    if base == "HEAD":
+        return ON_DEFAULT.format(waiting)
     return (
         f"Hard Eng update {waiting} is already on origin/{base}; this checkout does not "
         f"hold it yet. On {base}: `git pull`. On another branch: `git rebase origin/{base}`."
@@ -321,15 +330,17 @@ def commit_update(
     revision: str,
 ) -> None:
     from hook_chain import keep_copy_mode
+    from project_files import UPDATE_ORIGIN, UPDATE_SUBJECT
     from update import write_changes, write_links
 
+    origin = f"{UPDATE_ORIGIN}{installed_revision(root)}."
     names = sorted({*changes, *links})
     write_links(root, links)
     write_changes(root, changes)
     keep_copy_mode(root, names)
     stage = ["git", "--literal-pathspecs", "add", "--force", "--", *names]
     subprocess.run(stage, cwd=root, check=True)
-    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}")
+    git_commit(root, names, changes, f"{UPDATE_SUBJECT}{revision}\n\n{origin}")
 
 
 def uv_run(source: Path) -> list[str]:
@@ -762,17 +773,19 @@ def existing_update(
         ready = ready_message(revision_at(root, UPDATE_REF) or "")
         first, sep, tail = last_result(root).partition("\n")
         return ready + sep + tail if sep and ready in first else ready
-    if worktree is not None and update_worktree_dirty(worktree):
+    # Before the edits: their step takes the checkout off the branch, and the next run would no longer see this commit of a person.
+    unrecorded = (
+        generated
+        and worktree is not None
+        and (not primary or update_worktree_dirty(worktree))
+        and unrecorded_update(root, tip, commits)
+        and not landed_on_default(root, default)
+    )
+    if not unrecorded and worktree is not None and update_worktree_dirty(worktree):
         raise save_worktree_edits(worktree)
     if unavailable is not None:
         raise unavailable
-    if unfinished or (
-        generated
-        and worktree is not None
-        and not primary
-        and unrecorded_update(root, tip, commits)
-        and not landed_on_default(root, default)
-    ):
+    if unfinished or unrecorded:
         if worktree is not None:
             raise UpdateWorktreeBlocked(
                 f"{worktree} holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`."
@@ -967,9 +980,11 @@ def start_update(root: Path) -> str:
                 start_new_session=True,
             )
         status = "Hard Eng update started in the background"
+    first, end, rest = last_result(root).partition("\n")
+    then = READY_THEN if f" ready on {UPDATE_BRANCH} " in first else ""
     return (
         f"{status} ({LOG_FILE}); installed gates apply; next start reports it; no setup meanwhile. "
-        f"Last: {last_result(root)}"
+        f"Last: {first}{then}{end}{rest}"
     )
 
 

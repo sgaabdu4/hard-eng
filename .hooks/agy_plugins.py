@@ -40,6 +40,7 @@ SECRET_HEADERS = frozenset(
 SECRET_ENV_FINDING = "embeds secret env `"
 SECRET_HEADER_FINDING = "embeds sensitive header `"
 PLUGIN_SECRET_FINDINGS = (SECRET_ENV_FINDING, SECRET_HEADER_FINDING)
+CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 
 
@@ -233,6 +234,19 @@ def valid_agy_oauth(value: JsonValue) -> JsonObject | None:
     if not isinstance(value, dict) or not value or not valid_oauth_client_id(value):
         return None
     return dict(value)
+
+
+def valid_claude_oauth(value: JsonValue) -> JsonObject | None:
+    valid = valid_agy_oauth(value)
+    if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
+        return None
+    if "callbackPort" in valid and (
+        isinstance(port := valid["callbackPort"], bool)
+        or not isinstance(port, int)
+        or port <= 0
+    ):
+        return None
+    return valid
 
 
 def _agy_oauth_errors(rel_cfg: str, server: str, entry: JsonObject) -> list[str]:
@@ -435,6 +449,21 @@ def peer_transport_target(settings: JsonObject) -> tuple[str, str] | None:
     if url and transport in (None, "http"):
         return ("http", url)
     return None
+
+
+def peer_base(
+    settings: JsonValue, blocked_keys: tuple[str, ...]
+) -> tuple[JsonObject, str, str] | None:
+    if (
+        not isinstance(settings, dict)
+        or is_disabled_entry(settings)
+        or uses_plugin_vars(settings)
+        or settings.get("authProviderType") == AGY_AUTH_PROVIDER
+        or any(bool(settings.get(key)) for key in blocked_keys)
+    ):
+        return None
+    resolved = peer_transport_target(settings)
+    return None if resolved is None else (settings, resolved[0], resolved[1])
 
 
 def _copy_agy_common_fields(source: JsonObject, target: JsonObject) -> None:

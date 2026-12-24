@@ -6,11 +6,14 @@ import pytest
 from agent_checks import CASES, Run, fixture
 from agent_update_cases import (
     CONTROLS,
+    EDIT_CONTROLS,
+    EDIT_KEYS,
     FIX_CONTROLS,
     FIX_KEYS,
     KEYS,
     OLDER_COMMITS,
     STRAY_COMMITS,
+    judge_edit_texts,
     judge_fix_texts,
     judge_update_texts,
 )
@@ -67,3 +70,21 @@ def test_the_fix_case_asks_about_the_printed_words_and_waits_for_a_judge(
         return {**dict.fromkeys(FIX_KEYS, True), "adopt": prompt.endswith(sound)}
 
     assert judge_fix_texts(run._replace(grade=grade)) == []
+
+
+def test_the_edit_case_waits_for_a_judge_and_each_control_differs(
+    tmp_path: Path,
+) -> None:
+    """`test_update_edits_kept` and `test_update_branch_history` compare these words with what the code prints."""
+    [case] = [case for case in CASES if case.name == "update-edit-texts"]
+    root = tmp_path / "project"
+    sound = EDIT_CONTROLS["sound"][0]
+    run = Run(root, fixture(root, case), sound, [], [])
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_edit_texts(run)
+
+    def grade(prompt: str, _name: str) -> dict[str, object]:
+        return {**dict.fromkeys(EDIT_KEYS, True), "back": prompt.endswith(sound)}
+
+    assert judge_edit_texts(run._replace(grade=grade)) == []
+    assert all(text != sound for text, passes in EDIT_CONTROLS.values() if not passes)

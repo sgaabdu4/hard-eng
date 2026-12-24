@@ -2,12 +2,12 @@
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
 import resource
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -16,12 +16,17 @@ from collections import Counter
 from collections.abc import Callable, Generator
 from fractions import Fraction
 from pathlib import Path
-from types import FrameType
 from typing import NamedTuple
 
 from hook_work_case import (
+    COUNTER,
+    DEAD_PORT,
+    PROXIES,
     SKILLS,
     SOURCE_MARKER,
+    OpenCounts,
+    OpenPath,
+    Record,
     build_clone,
     case_branch,
     copy_tree,
@@ -29,9 +34,20 @@ from hook_work_case import (
     extract_tree,
     git,
     grouped_open_name,
+    link_submodules,
+    load_record,
+    open_groups,
+    open_lines,
+    open_name,
+    open_roots,
+    outside_names,
+    parser,
+    record_path,
     resolve,
+    save_record,
     share_tool_store,
     standard_case,
+    stops_exit,
 )
 
 INSTALLED = (".hooks", SKILLS)
@@ -44,15 +60,6 @@ CRASH = "Traceback (most recent call last):"
 FAILED_GATE = re.compile(r"^Failed gates: (.+)$", re.MULTILINE)
 FOOTER = re.compile(r"^(Pre-push verification: )\d+(?:\.\d+)?s$")
 GATE_RESULT = re.compile(r"^(?:PASS|FAIL) ([^\s:(]+)(?:.* @ (\S+))?$", re.MULTILINE)
-PROXIES = (
-    "HTTPS_PROXY",
-    "HTTP_PROXY",
-    "ALL_PROXY",
-    "https_proxy",
-    "http_proxy",
-    "all_proxy",
-)
-DEAD_PORT = "http://127.0.0.1:9"
 
 
 def prepare_trees(
@@ -86,151 +93,6 @@ COUNTS = (
     "gate runs",
 )
 SESSION_ID = "hook-work"
-COUNTER = """import sys
-
-_names = set()
-_opened = []
-_state = {
-    "calls": 0, "opens": 0, "sampler_reads": 0, "sampler_scans": 0,
-    "starts": 0, "git": 0, "regex": 0, "gates": 0,
-}
-_live = [True]
-_sampler_name = "resident_by_session"
-_sampler_file = "/gate_memory.py"
-
-
-def _chain():
-    here = __file__.rsplit("/", 1)[0]
-    for entry in sys.path:
-        if not entry or entry.rstrip("/") == here:
-            continue
-        path = entry + "/sitecustomize.py"
-        try:
-            with open(path) as handle:
-                source = handle.read()
-        except OSError:
-            continue
-        exec(compile(source, path, "exec"), {"__name__": "sitecustomize", "__file__": path})
-        return
-
-
-def _program(event, args):
-    if event == "subprocess.Popen":
-        command = args[1]
-        return command if isinstance(command, str) else command[0]
-    return args[0]
-
-
-def _sampler_read(path):
-    if isinstance(path, bytes):
-        path = bytes.decode(path, "utf-8", "surrogateescape")
-    if not isinstance(path, str) or not path.endswith("/stat"):
-        return False
-    root, _, pid = path[:-5].rpartition("/")
-    if root != "/proc" or not pid.isascii() or not pid.isdecimal():
-        return False
-    frame = sys._getframe().f_back.f_back
-    while frame is not None:
-        code = frame.f_code
-        if code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
-            return True
-        frame = frame.f_back
-    return False
-
-
-def _audit(event, args):
-    if not _live[0]:
-        return
-    if event == "import":
-        _names.add(args[0])
-    elif event == "open":
-        if args and _sampler_read(args[0]):
-            _state["sampler_reads"] += 1
-            return
-        _state["opens"] += 1
-        if args and isinstance(args[0], (str, bytes)):
-            writing = len(args) > 2 and bool(args[2] & (_posix.O_WRONLY | _posix.O_RDWR))
-            name = args[0]
-            if writing and args[1] is None and isinstance(name, str):
-                frame = sys._getframe().f_back
-                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
-                    name = name.rsplit("/", 1)[0] + "/<probe>"
-            _opened.append((name, writing))
-        else:
-            _opened.append(None)
-    elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
-        _state["starts"] += 1
-        if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
-            _state["git"] += 1
-        if event == "os.exec":
-            _flush(False)
-            _reset()
-    elif event.startswith("_thread.start"):
-        threading = sys.modules.get("threading")
-        if threading is not None:
-            threading.setprofile(_profile)
-
-
-def _profile(frame, event, argument):
-    if event != "call" and event != "c_call":
-        return
-    code = frame.f_code
-    if code.co_filename.startswith("<frozen importlib"):
-        return
-    _state["calls"] += 1
-    if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
-        _state["regex"] += 1
-    elif event == "call":
-        if code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
-            _state["gates"] += 1
-        elif code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
-            _state["sampler_scans"] += 1
-
-
-def _reset():
-    _names.clear()
-    _opened.clear()
-    for key in _state:
-        _state[key] = 0
-    _live[0] = True
-
-
-def _flush(last=True):
-    _live[0] = False
-    posix = sys.modules["posix"]
-    path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
-    line = "%d %d %d %d %d %d %d %d %d\\n" % (
-        _state["calls"], len(_names), _state["opens"], _state["sampler_reads"], _state["sampler_scans"],
-        _state["starts"], _state["git"], _state["regex"], _state["gates"],
-    )
-    with open(path, "a") as out:
-        out.write(line)
-        for opened in _opened:
-            if opened is None:
-                out.write("unnamed\\n")
-            else:
-                name, writing = opened
-                if isinstance(name, bytes):
-                    kind, raw = "b", bytes.hex(name)
-                else:
-                    kind, raw = "s", str.encode(name, "utf-8", "surrogatepass").hex()
-                out.write(f"{kind} {int(writing)} {raw}\\n")
-    if last:
-        posix.unlink(path + ".live")
-
-
-_chain()
-_posix = sys.modules["posix"]
-if b"HOOK_WORK_OUT" in _posix.environ:
-    open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
-    import atexit
-
-    atexit.register(_flush)
-    del sys.modules["atexit"]
-    del atexit
-    sys.addaudithook(_audit)
-    sys.setprofile(_profile)
-"""
 
 
 class Entry(NamedTuple):
@@ -250,10 +112,6 @@ def padded_tree(entry: Entry) -> tuple[str, tuple[str, ...], bool]:
         if entry.keeps_marker
         else ("-hooks", INSTALLED, False)
     )
-
-
-OpenPath = tuple[str, str]
-OpenCounts = Counter[OpenPath]
 
 
 class Once(NamedTuple):
@@ -364,13 +222,6 @@ def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
         time.sleep(0.02)
 
 
-def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
-    for scope, root in roots:
-        if path == root or path.startswith(root + "/"):
-            return scope, path[len(root) :]
-    return "", path
-
-
 def read_counts(
     folder: Path, roots: tuple[OpenPath, ...]
 ) -> tuple[dict[str, int], OpenCounts]:
@@ -460,6 +311,7 @@ class Clone(NamedTuple):
     scratch: Path
     counter: Path
     roots: tuple[OpenPath, ...] = ()
+    home: Path | None = None
 
     @property
     def state(self) -> Path:
@@ -500,7 +352,9 @@ class Clone(NamedTuple):
             counts.mkdir()
         self.restore_state()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
-        env = environment(self.path, self.counter if count else None, counts)
+        counter = self.counter if count else None
+        env = environment(self.home or self.path, counter, counts)
+        env["CLAUDE_PROJECT_DIR"] = str(self.path)
         done = subprocess.run(
             self.command(),
             cwd=self.path,
@@ -535,6 +389,7 @@ class Clone(NamedTuple):
 
 
 SIDES = ("base", "head", "control")
+BASES = ("base", "control")
 STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
 SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
@@ -554,6 +409,8 @@ class Measured(NamedTuple):
     last_lines: dict[str, str]
     opened: dict[str, OpenCounts]
     timed: str | None = None
+    linked: "Measured | None" = None
+    stored: bool = False
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -582,10 +439,10 @@ def noise(counted: Counted, name: str) -> int:
     """What two copies of the base do not agree on: the spread of each and the gap between them."""
     spreads = [
         max(values(counted, side, name)) - min(values(counted, side, name))
-        for side in ("base", "control")
+        for side in BASES
     ]
-    low = lows(counted, name)
-    return max(*spreads, abs(low["control"] - low["base"]))
+    base, control = (min(values(counted, side, name)) for side in BASES)
+    return max(*spreads, abs(control - base))
 
 
 def outcomes(counted: Counted, side: str) -> str:
@@ -624,32 +481,82 @@ def sampler_excess(counted: Counted) -> bool:
     return head > base + max(abs(base - control), spread)
 
 
-def verdict(
-    name: str, counted: Counted, timing: Timings | None, timed: str | None
-) -> str:
-    if reason := timed or blocker(counted, ENTRIES[name].gates):
-        return f"{name}: no verdict, {reason}"
-    assert timing is not None
+def calls_fit(counted: Counted) -> bool:
     low = lows(counted, "calls")
-    fewer = low["head"] <= low["base"] + noise(counted, "calls") and all(
-        lows(counted, strict)["head"] <= lows(counted, strict)["base"]
+    return low["head"] <= low["base"] + noise(counted, "calls")
+
+
+def strict_over(counted: Counted) -> set[str]:
+    return {
+        strict
         for strict in STRICT
-    )
-    excess = sampler_excess(counted)
-    reason = "; sampler reads per scan above the allowed spread" if excess else ""
+        if lows(counted, strict)["head"] > lows(counted, strict)["base"]
+    }
+
+
+def counts_fit(counted: Counted) -> bool:
+    return calls_fit(counted) and not strict_over(counted)
+
+
+def misfits(counted: Counted) -> set[str]:
+    """Each count, and the sampler reads, that do not allow a `yes` in one form of checkout."""
+    noisy = {"calls": not calls_fit(counted), "sampler reads": sampler_excess(counted)}
+    return strict_over(counted) | {name for name, over in noisy.items() if over}
+
+
+def linked_alone(counted: Counted, linked: Counted) -> bool:
+    """The linked worktree fails what the plain clone passes; each count is judged by itself, so one failure of the plain clone hides no other."""
+    return bool(misfits(linked) - misfits(counted))
+
+
+def differs(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """The linked worktree says something that the plain clone does not, so its counts are shown."""
+    if linked.timed or blocker(linked.counted, gates):
+        return True
+    return linked_alone(counted, linked.counted)
+
+
+def linked_in_doubt(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """Only the linked calls or sampler reads do not fit. Two runs often show no noise, so one normal step can look like more work."""
+    if linked.timed or blocker(linked.counted, gates) or misfits(counted):
+        return False
+    return not strict_over(linked.counted) and bool(misfits(linked.counted))
+
+
+def verdict(
+    name: str,
+    counted: Counted,
+    timing: Timings | None,
+    timed: str | None,
+    linked: Measured | None = None,
+) -> str:
+    gates = ENTRIES[name].gates
+    if reason := timed or blocker(counted, gates):
+        return f"{name}: no verdict, {reason}"
+    forms = [counted]
+    if linked is not None:
+        if reason := linked.timed or blocker(linked.counted, gates):
+            return f"{name}: no verdict, in a linked worktree {reason}"
+        forms.append(linked.counted)
+    assert timing is not None
+    fewer = all(map(counts_fit, forms))
+    excess = any(map(sampler_excess, forms))
+    only_linked = any(linked_alone(counted, form) for form in forms)
+    reason = "; more work in a linked worktree" if only_linked else ""
+    reason += "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
     return f"{name}: counts head <= base: {'yes' if fewer and not excess else 'no'}; CPU difference inside the control band: {'yes' if inside else 'no'}{reason}"
 
 
 def counted_runs(
-    clones: dict[str, Clone], count_runs: int
+    clones: dict[str, Clone], count_runs: int, sides: tuple[str, ...] = SIDES
 ) -> tuple[Counted, dict[str, str], dict[str, OpenCounts]]:
     """The counts in turn order, last lines of unusual outcomes and named opens from each lowest file-open count."""
     counted: Counted = {side: [] for side in SIDES}
     last_lines: dict[str, str] = {}
     opened: dict[str, OpenCounts] = {}
     for round_number in range(count_runs):
-        for side in turn(round_number):
+        for side in filter(sides.__contains__, turn(round_number)):
             done = clones[side].once(count=True)
             if not counted[side] or done.work[FILE_OPENS] < min(
                 values(counted, side, FILE_OPENS)
@@ -682,18 +589,91 @@ def unlike_ends(counted: Counted) -> tuple[str, str] | None:
     return None
 
 
-def measure(
-    clones: dict[str, Clone], samples: int, repeats: int, count_runs: int
+def stored_holds(
+    clones: dict[str, Clone],
+    counted: Counted,
+    opened: dict[str, OpenCounts],
+    source: Path,
+) -> bool:
+    """A stored base judges head only where head raises no doubt: it passes and loads the same outside files."""
+    return (
+        not blocker(counted, clones["base"].entry.gates)
+        and not unlike_ends(counted)
+        and counts_fit(counted)
+        and not sampler_excess(counted)
+        and outside_names(opened["head"], source)
+        == outside_names(opened["base"], source)
+    )
+
+
+SAMPLED = ("sampler reads", "sampler scans")
+
+
+def base_moved(held: Record, work: dict[str, int]) -> bool:
+    """This machine no longer counts in the unmeasured base run what it counted before the record was stored: calls may move by the noise, the sampler counts, which follow the run time, by their noise, and no other count at all."""
+    allowed = {name: noise(held.counted, name) for name in ("calls", *SAMPLED)}
+    return any(
+        abs(work[name] - held.unmeasured[name]) > allowed.get(name, 0)
+        for name in COUNTS
+    )
+
+
+def count_form(
+    clones: dict[str, Clone],
+    count_runs: int,
+    record: Path | None = None,
+    source: Path = SOURCE,
 ) -> Measured:
-    for side in SIDES:
-        clones[side].once(count=False)
-    counted, last_lines, opened = counted_runs(clones, count_runs)
-    if blocker(counted, clones["base"].entry.gates):
-        return Measured(counted, None, last_lines, opened)
-    if unlike := unlike_ends(counted):
-        side, why = unlike
-        last_lines[side] = str(counted[side][-1]["last line"])
-        return Measured(counted, None, last_lines, opened, why)
+    """One unmeasured run of each side of one form of checkout, then its counted runs; no timing. A stored record of the base and control takes the place of their counted runs, unless in doubt."""
+    warm = {
+        side: clones[side].once(count=side == "base" and record is not None)
+        for side in SIDES
+    }
+    held = load_record(record, count_runs, (*COUNTS, "ending")) if record else None
+    if held and (
+        any(warm[side].ending != held.counted[side][0]["ending"] for side in BASES)
+        or base_moved(held, warm["base"].work)
+    ):
+        held = None
+    if held:
+        counted, last_lines, opened = counted_runs(clones, count_runs, ("head",))
+        counted.update(held.counted)
+        opened.update(held.opened)
+        if stored_holds(clones, counted, opened, source):
+            return Measured(counted, None, last_lines, opened, stored=True)
+        again, lines, names = counted_runs(clones, count_runs, BASES)
+        counted.update({side: again[side] for side in BASES})
+        last_lines.update(lines)
+        opened.update(names)
+    else:
+        counted, last_lines, opened = counted_runs(clones, count_runs)
+    if not blocker(counted, clones["base"].entry.gates):
+        if unlike := unlike_ends(counted):
+            side, why = unlike
+            last_lines[side] = str(counted[side][-1]["last line"])
+            return Measured(counted, None, last_lines, opened, why)
+        if record:
+            kept = Record(
+                {side: counted[side] for side in BASES},
+                {side: opened[side] for side in BASES},
+                warm["base"].work,
+            )
+            save_record(record, kept)
+    return Measured(counted, None, last_lines, opened)
+
+
+def measure(
+    clones: dict[str, Clone],
+    samples: int,
+    repeats: int,
+    count_runs: int,
+    record: Path | None = None,
+    source: Path = SOURCE,
+) -> Measured:
+    form = count_form(clones, count_runs, record, source)
+    counted, _, last_lines, opened = form[:4]
+    if form.timed or blocker(counted, clones["base"].entry.gates):
+        return form
     bests: Bests = []
     control_readings: list[float] = []
     for _ in range(repeats):
@@ -712,57 +692,7 @@ def measure(
                 best[side] = min(best[side], done.cpu)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return Measured(counted, Timings(bests, band), last_lines, opened)
-
-
-MAX_OPEN_LINES = 20
-
-
-def open_roots(source: Path) -> tuple[OpenPath, ...]:
-    home = Path.home()
-    temporary = {Path("/tmp"), Path(tempfile.gettempdir())}
-    if folder := os.environ.get("TMPDIR"):
-        temporary.add(Path(folder).absolute())
-    roots = [("~", str(home)), ("~", str(home.resolve()))]
-    for path in temporary:
-        roots.extend((("temp ", str(path)), ("temp ", str(path.resolve()))))
-    roots.sort(key=lambda item: len(item[1]), reverse=True)
-    return (("source ", str(source)), ("tool ", str(SOURCE)), *roots)
-
-
-def open_groups(counts: OpenCounts, source: Path = SOURCE) -> OpenCounts:
-    roots = open_roots(source)
-    grouped: OpenCounts = Counter()
-    for (scope, name), count in counts.items():
-        if not scope:
-            scope, name = open_name(name, roots)
-        grouped[scope, grouped_open_name(scope, name)] += count
-    return grouped
-
-
-def display_open(path: OpenPath) -> str:
-    scope, name = path
-    if scope == "unnamed":
-        return "opens without a path"
-    return repr(f"~{name}") if scope == "~" else f"{scope}{name!r}"
-
-
-def open_columns(grouped: dict[str, OpenCounts], paths: list[OpenPath]) -> str:
-    return ", ".join(
-        f"{side} {sum(counts[path] for path in paths)}"
-        for side, counts in grouped.items()
-    )
-
-
-def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
-    paths = sorted(diffs, key=lambda path: (-diffs[path], path))
-    lines = [
-        f"    {display_open(path)}: {open_columns(grouped, [path])}"
-        for path in paths[:MAX_OPEN_LINES]
-    ]
-    if rest := paths[MAX_OPEN_LINES:]:
-        lines.append(f"    ... {len(rest)} more paths: {open_columns(grouped, rest)}")
-    return lines
+    return form._replace(timing=Timings(bests, band))
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
@@ -779,6 +709,8 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
         ),
         f"  {'count':<16}{'base':>12}{'head':>12}{'control':>12}{'noise':>10}",
     ]
+    if measured.stored:
+        lines.insert(1, "  base and control counts: stored by an earlier run")
     for count in COUNTS:
         low = lows(counted, count)
         lines.append(
@@ -811,50 +743,6 @@ def cpu_lines(name: str, timing: Timings | None) -> list[str]:
     ]
 
 
-def parser() -> argparse.ArgumentParser:
-    command = argparse.ArgumentParser(
-        prog="hook_work.py",
-        description="Run the real command line of a hook entry with the hook code of a base ref and a head ref, each installed in its own clone of the case. Count calls, imports, file opens, process starts and regex compiles in every Python process, then time both beside a control copy of the base.",
-    )
-    command.add_argument(
-        "--base", required=True, help="Git ref of the hook code to compare against"
-    )
-    command.add_argument(
-        "--head", default="HEAD", help="Git ref of the hook code under test"
-    )
-    command.add_argument(
-        "--source",
-        type=Path,
-        default=SOURCE,
-        help="Repository that holds the hook code (default: this one)",
-    )
-    command.add_argument(
-        "--case",
-        type=Path,
-        help="Repository the entries run on: its HEAD, over its --case-base branch (default: a small project that this checkout's setup installs, with a one-line change that a real Stop and pre-push accept)",
-    )
-    command.add_argument(
-        "--case-base",
-        help="Branch of the case that the change is measured from (default: develop, main or master)",
-    )
-    command.add_argument(
-        "--entry",
-        action="append",
-        choices=sorted(ENTRIES),
-        help="Entry to run; repeat for more (default: all)",
-    )
-    command.add_argument(
-        "--samples",
-        type=int,
-        help="Timed runs for each side in one pass (default: 3 for stop and pre-push, 40 for the others)",
-    )
-    command.add_argument("--runs", type=int, default=2, help="Passes of timed runs")
-    command.add_argument(
-        "--count-runs", type=int, default=5, help="Counted runs for each side"
-    )
-    return command
-
-
 def timed_samples(chosen: int | None, name: str) -> int:
     """Each Stop and pre-push run runs real gates for seconds, so these entries take fewer timed runs than the ones that end in milliseconds."""
     if chosen is not None:
@@ -864,6 +752,13 @@ def timed_samples(chosen: int | None, name: str) -> int:
 
 def changed_files(clone: Path, branch: str) -> list[str]:
     return git(clone, "diff", "--name-only", f"{branch}..HEAD").splitlines()
+
+
+LINKED = ("session", "stop", "pre-push")
+# Enough to drop one odd run; the plain clone holds the full count of runs.
+LINKED_RUNS = 2
+# Before linked calls alone say `no`: at least this many runs.
+LINKED_DOUBT_RUNS = 5
 
 
 def prepare(
@@ -922,15 +817,45 @@ def scratch_folder() -> Generator[Path]:
             time.sleep(0.25)
 
 
-def stop_with_cleanup(number: int, _frame: FrameType | None) -> None:
-    """A timeout, a hang-up or a kill that the process can catch ends the run through the exit path that removes its folder."""
-    raise SystemExit(128 + number)
+def in_worktree(case: Path, clone: Clone) -> Clone:
+    """The same clone as a linked worktree of it, where agents work; it keeps the clone's name, so its state, and its temp folder."""
+    path = clone.scratch / "linked" / clone.path.name
+    if not path.exists():
+        git(clone.path, "worktree", "add", "-q", "--force", str(path), "hook-work")
+        link_submodules(case, path)
+    roots = (("clone ", str(clone.path)), *clone.roots)
+    return clone._replace(path=path, home=clone.path, roots=roots)
 
 
+def measure_entry(
+    name: str,
+    case: Path,
+    clones: dict[str, Clone],
+    args: argparse.Namespace,
+    record: Callable[[Path, list[str]], Path],
+) -> Measured:
+    """The entry in the plain clones and, for the entries that agents run in worktrees, the counts in linked ones too."""
+    samples = timed_samples(args.samples, name)
+    kept = record(clones["base"].path, [name, "plain", str(args.count_runs)])
+    source = args.source.resolve()
+    done = measure(clones, samples, args.runs, args.count_runs, kept, source)
+    if name in LINKED and done.timing:
+        beside = {side: in_worktree(case, clone) for side, clone in clones.items()}
+
+        def linked_form(runs: int) -> Measured:
+            kept = record(beside["base"].path, [name, "linked", str(runs)])
+            return count_form(beside, runs, kept, source)
+
+        linked = linked_form(min(args.count_runs, LINKED_RUNS))
+        if linked_in_doubt(done.counted, linked, ENTRIES[name].gates):
+            linked = linked_form(max(args.count_runs, LINKED_DOUBT_RUNS))
+        done = done._replace(linked=linked)
+    return done
+
+
+@stops_exit()
 def main(argv: list[str]) -> int:
-    args = parser().parse_args(argv)
-    for name in ("SIGTERM", "SIGHUP", "SIGALRM"):
-        signal.signal(getattr(signal, name), stop_with_cleanup)
+    args = parser(sorted(ENTRIES)).parse_args(argv)
     source = args.source.resolve()
     names = args.entry or list(ENTRIES)
     try:
@@ -943,15 +868,12 @@ def main(argv: list[str]) -> int:
         measured: dict[str, Measured] = {}
         unmeasured: set[str] = set()
         with scratch_folder() as scratch:
-            case = (
-                args.case.resolve()
-                if args.case
-                else standard_case(
-                    scratch, environment(scratch / "case", None, scratch)
-                )
-            )
+            sealed = environment(scratch / "case", None, scratch)
+            case = args.case.resolve() if args.case else standard_case(scratch, sealed)
             branch = case_branch(case, args.case_base)
             case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
+            case_ids = [case_base, case_head] if args.case else []
+            record = functools.partial(record_path, source, case_ids, sealed)
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
@@ -966,12 +888,7 @@ def main(argv: list[str]) -> int:
                     and not (clones["base"].path / SOURCE_MARKER).exists()
                 ):
                     unmeasured.add(name)
-                measured[name] = measure(
-                    clones,
-                    timed_samples(args.samples, name),
-                    args.runs,
-                    args.count_runs,
-                )
+                measured[name] = measure_entry(name, case, clones, args, record)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
@@ -980,6 +897,9 @@ def main(argv: list[str]) -> int:
     )
     for name in names:
         print("\n".join(count_lines(name, measured[name], source)))
+        linked = measured[name].linked
+        if linked and differs(measured[name].counted, linked, ENTRIES[name].gates):
+            print("\n".join(count_lines(f"{name}-linked", linked, source)))
         if name in unmeasured:
             print(UPDATE_NOT_MEASURED)
     print(
@@ -989,7 +909,8 @@ def main(argv: list[str]) -> int:
         print("\n".join(cpu_lines(name, measured[name].timing)))
     print()
     for name in names:
-        print(verdict(name, *measured[name][:2], measured[name].timed))
+        done = measured[name]
+        print(verdict(name, *done[:2], done.timed, done.linked))
     return 0
 
 

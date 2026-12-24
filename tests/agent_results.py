@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+from agent_clients import CLIENTS
 from challenge import common_dir, delayed_reviewers
 from models import local_override_path, role_config, trusted_base_ref
 
@@ -15,6 +16,33 @@ def other_client(name: str) -> str:
     if partner is None:
         raise ValueError(f"Unknown client: {name}")
     return partner
+
+
+def judge_program(options: argparse.Namespace) -> str:
+    """The program that grades: the one `--judge-agent` names, or else the other one."""
+    return options.judge_agent or other_client(options.client)
+
+
+def judge_model_key(options: argparse.Namespace) -> dict[str, str]:
+    """The judge's model in a run's key: the named one, or the default, which the local overlay can move on the same tree."""
+    if options.judge_model:
+        return {"judge_model": options.judge_model}
+    if options.judge:
+        return {"judge_default_model": CLIENTS[judge_program(options)].model}
+    return {}
+
+
+def graded_itself(client: object) -> bool:
+    """Whether the run of this client record is graded by the program of its own agent."""
+    return isinstance(client, dict) and client.get("judge_client") == client.get("name")
+
+
+def self_judge_note(key: dict[str, object]) -> str:
+    """What each result line adds when the agent and the judge are the same program."""
+    client = key.get("client")
+    if not isinstance(client, dict) or not graded_itself(client):
+        return ""
+    return f"  agent and judge are both {client['name']}"
 
 
 def quota_blocker(root: Path, client: str) -> str | None:
@@ -52,7 +80,8 @@ def run_key(
             "requested_effort": options.effort,
             "isolation": client[1],
             "judge": options.judge,
-            "judge_client": other_client(options.client) if options.judge else None,
+            "judge_client": judge_program(options) if options.judge else None,
+            **judge_model_key(options),
         },
     }
 
@@ -117,12 +146,13 @@ def report(
     (output / "results.json").write_text(
         json.dumps({**key, "runs": rows}, indent=2) + "\n"
     )
+    note = self_judge_note(key)
     for row in rows:
         found = row["reasons"]
         reasons = "; ".join(map(str, found)) if isinstance(found, list) else ""
         same_as = f"  same run as {row['same_run']}" if "same_run" in row else ""
         print(
-            f"{str(row['status']).upper():8} {row['case']} #{row['run']}  {reasons}{same_as}"
+            f"{str(row['status']).upper():8} {row['case']} #{row['run']}  {reasons}{same_as}{note}"
         )
     print(f"Results: {output / 'results.json'}")
     return 0 if all(row["status"] == "pass" for row in rows) else 1

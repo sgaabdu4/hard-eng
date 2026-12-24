@@ -6,11 +6,14 @@ import re
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Concatenate, cast
+from typing import TYPE_CHECKING, Concatenate, cast
 
 from gate_config import ALL_ZERO_OBJECT_ID, JsonValue
 from plans import _is_test as is_test_path
 from project_files import git_stdout as _git_stdout
+
+if TYPE_CHECKING:
+    from capture_fresh import Edits
 
 PLAN_ROUTE_TOKEN = re.compile(
     r"(?:^|[\s`(])(/(?:[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*/?))(?=$|[\s`),.;:?#])"
@@ -184,17 +187,20 @@ def _dirty_ui_paths(root: Path, patterns: list[str], visible: list[str]) -> list
     return [item for item in candidates if item in visible_set or item in extra_visible]
 
 
-def _dirty_ui_mtime_ns(
+def _dirty_ui_edits(
     root: Path, patterns: list[str], visible: list[str]
-) -> tuple[bool, int]:
+) -> "Edits | None":
+    """The visible UI files with uncommitted changes and the newest change time of the visible ones; None when there is no such change."""
     dirty_ui = _dirty_ui_paths(root, patterns, visible)
     if not dirty_ui:
-        return False, 0
+        return None
+    from capture_fresh import Edits
+
     existing_visible = [name for name in visible if (root / name).exists()]
     mtimes = [_path_mtime_ns(root, name) for name in {*dirty_ui, *existing_visible}]
     if any(not (root / name).exists() for name in dirty_ui):
         mtimes.append(_git_index_mtime_ns(root))
-    return True, max(mtimes, default=0)
+    return Edits(tuple(dirty_ui), max(mtimes, default=0))
 
 
 def _local_browser_proof(
@@ -202,8 +208,7 @@ def _local_browser_proof(
     evidence: Path,
     head: str,
     routes: list[str],
-    dirty_tree: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
     name: str,
     new_findings: NewFindings,
 ) -> tuple[dict[str, set[str]], str | None]:
@@ -229,8 +234,8 @@ def _local_browser_proof(
         by_image,
         head=head,
         routes=routes,
-        allow_dirty=dirty_tree,
-        min_mtime_ns=min_mtime_ns,
+        allow_dirty=edits is not None,
+        edits=edits,
         new_findings=new_findings,
     )
     clean: dict[str, set[str]] = {}
@@ -264,8 +269,7 @@ def _opened_sets_problem(
     evidence: Path,
     head: str,
     routes: list[str],
-    dirty_tree: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
     opened: set[str],
     new_findings: NewFindings,
 ) -> str | None:
@@ -274,8 +278,8 @@ def _opened_sets_problem(
         head,
         sorted(opened),
         routes,
-        allow_dirty=dirty_tree,
-        min_mtime_ns=min_mtime_ns,
+        allow_dirty=edits is not None,
+        edits=edits,
         evidence=evidence,
         new_findings=new_findings,
     )
@@ -290,6 +294,7 @@ def _single_local_look_problem(
     route_hashes: list[set[str]],
     native: bool,
     min_mtime_ns: int,
+    hashed: set[str],
 ) -> tuple[str | None, set[str]]:
     if problem := look_base_problem(record, head, design, wanted):
         return problem, set()
@@ -300,7 +305,7 @@ def _single_local_look_problem(
             "Look review: the record opened no After image; run `look` on the After images",
             set(),
         )
-    if min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns:
+    if min_mtime_ns and path.stat().st_mtime_ns < min_mtime_ns and not opened <= hashed:
         return (
             "Look review: the record predates the latest UI edit; run `look` again",
             set(),
@@ -352,6 +357,14 @@ def _local_look_problem(
         return f"Look review: no record for {head[:12]}; run `python3 .hooks/hard-eng.py look <After images>`"
     design = look.design_state(root)
     wanted = [name for name, _ in usability_rules()]
+    # The capture check judges these images by their bytes, so their look needs no file time.
+    hashed = {
+        str(record["sha256"])
+        for _, record in (
+            browser_record_files(evidence) if min_mtime_ns and not native else []
+        )
+        if "dirty_files" in record
+    }
     clean: list[tuple[int, set[str]]] = []
     stray: list[tuple[int, set[str]]] = []
     first_problem: str | None = None
@@ -365,6 +378,7 @@ def _local_look_problem(
             route_hashes,
             native,
             min_mtime_ns,
+            hashed,
         )
         if problem is not None:
             first_problem = first_problem or problem
@@ -471,8 +485,7 @@ def _unchanged_plans_problem(
     items: list[tuple[str, str, list[str]]],
     head: str,
     base_branch: str,
-    dirty_ui: bool,
-    min_mtime_ns: int,
+    edits: "Edits | None",
 ) -> Problems:
     from ui_unchanged import unchanged_problem
 
@@ -490,8 +503,8 @@ def _unchanged_plans_problem(
                 head,
                 base_sha,
                 routes=routes,
-                allow_dirty_after=dirty_ui,
-                min_mtime_ns=min_mtime_ns,
+                allow_dirty_after=edits is not None,
+                edits=edits,
                 evidence=evidence,
             )
         )

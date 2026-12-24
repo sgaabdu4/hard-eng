@@ -1,17 +1,20 @@
 """The generated workflow asks setup-bun for an exact version a runner can reuse."""
 
+import json
 import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 
+import bun_reach
 import pytest
 import tool_setup
+import update
 import yaml
 from ci_jobs import bootstrap_bun
 from conftest import WORKFLOW_TEMPLATE
-from gate_config import Group
+from gate_config import Gate, Group
 from gitleaks_scan import run_gate_command
 from test_apple_jobs import generated, migrate
 from test_swift import app_config, impact_module
@@ -174,12 +177,9 @@ def test_a_tests_gate_that_does_not_start_bun_keeps_its_path(
     assert gate_output("performance", ["bun", "test"], tmp_path) == "1.0.0"
 
 
-def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
-    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del store
+def tool_batches(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The tools of each batch that a check asks for, with none installed."""
     batches: list[list[str]] = []
-    before = os.environ["PATH"]
 
     def batch(selected: list[str], timeout: float) -> None:
         del timeout
@@ -187,6 +187,15 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
 
     monkeypatch.setattr(tool_setup, "provision_batch", batch)
     monkeypatch.setattr(sys, "argv", ["hard-eng.py", "check"])
+    return batches
+
+
+def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
+    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del store
+    batches = tool_batches(monkeypatch)
+    before = os.environ["PATH"]
     lint = {"name": "format-lint", "command": ["biome", "ci", "."]}
 
     def group(language: str, tests: list[str]) -> Group:
@@ -204,8 +213,6 @@ def test_the_tool_batch_gets_the_pinned_bun_only_for_a_bun_tests_gate(
 def test_a_store_bun_already_on_path_stays_there(
     store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
-
     store.mkdir(parents=True)
     monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{store}")
     before = os.environ["PATH"]
@@ -267,7 +274,6 @@ def test_a_store_folder_without_a_runnable_bun_stops_with_the_incomplete_line(
 def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
     tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
     import shlex
     import shutil
     import subprocess
@@ -311,7 +317,6 @@ def test_the_incomplete_store_step_makes_the_full_check_install_the_pinned_bun(
 def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import bun_reach
     import process_group
     import ship_actions
     import shipping
@@ -350,8 +355,6 @@ def test_the_stop_step_keeps_the_tests_gate_when_ci_owns_full_checks(
 
 
 def test_the_added_paths_leave_out_the_store_bun(store: Path) -> None:
-    import json
-
     data = store.parents[3]
     biome = data / "installs" / "npm-biomejs-biome" / "2.0.0" / "bin"
     for folder in (biome, store):
@@ -360,3 +363,196 @@ def test_the_added_paths_leave_out_the_store_bun(store: Path) -> None:
     listed = json.dumps({"PATH": os.pathsep.join([str(biome), str(store), before])})
     tool_setup.export_tool_paths(listed, data)
     assert os.environ["PATH"] == os.pathsep.join([str(biome.resolve()), before])
+
+
+SHELL_FORMS = [
+    ["sh", "-c", "bun test --coverage"],
+    ["bash", "-c", "cd . && CI=1 bun test"],
+    ["/bin/sh", "-ec", "exec bun test"],
+    ["bash", "-c", "(bunx vitest)"],
+    ["sh", "-c", "if true; then bun test; fi"],
+    ["sh", "-c", "true\nenv A=1 bun test"],
+    ["sh", "-c", "bun -v >/dev/null && bun i >/dev/null && bun run test"],
+    ["bash", "-e", "-c", "bun test"],
+    ["bash", "-euo", "pipefail", "-c", "bun test"],
+]
+NPX_FORMS = [
+    ["npx", "bun", "test"],
+    ["npx", "--yes", "bun", "test"],
+    ["npx", "-y", "bun", "test"],
+]
+LOGIN_FORMS = [["bash", "-lc", "bun test"], ["bash", "--login", "-c", "bun test"]]
+
+
+@pytest.mark.parametrize("command", SHELL_FORMS, ids=" ".join)
+def test_a_shell_tests_gate_gets_the_store_bun_first_on_path(
+    tmp_path: Path, store: Path, command: list[str]
+) -> None:
+    """Regression #1616: a Bun that a shell starts was the one first on PATH, so its coverage differed from CI."""
+    stand_in(store, "pinned")
+    assert gate_output("tests", command, tmp_path) == "pinned"
+    assert gate_output("performance", command, tmp_path) == "1.0.0"
+
+
+@pytest.mark.parametrize("command", NPX_FORMS, ids=" ".join)
+def test_an_npx_bun_tests_gate_starts_the_store_bun(
+    tmp_path: Path, store: Path, command: list[str]
+) -> None:
+    """Regression #1616: npx runs its own copy of the npm package `bun` and does not read PATH, so the gate starts the store's Bun itself."""
+    bun = says_arguments(stand_in(store, "pinned"))
+    assert gate_output("tests", command, tmp_path) == f"pinned test {bun}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["sh", "-c", "echo bun"],
+        ["sh", "-c", "cat docs/bun/readme"],
+        ["sh", "-c", "./tools/bun test"],
+        ["sh", "-c", "pytest # && bun test"],
+        ["sh", "-c", "echo 'x && bun test'"],
+        ["sh", "-c", "bundle exec rspec"],
+        ["sh", "bun", "test"],
+        ["sh", "--norc", "bun test"],
+        ["bash", "run.sh", "-c", "bun test"],
+        ["sh", "-c", "bun install --frozen-lockfile && pytest"],
+        ["sh", "-c", "bun i; bun add x; bun remove x; bun update; pytest"],
+        ["sh", "-c", "bun pm ls && pytest"],
+        ["sh", "-c", "if bun --version; then pytest; fi"],
+        ["sh", "-c", "bun -v; bun --revision; command -v bun; pytest"],
+        ["sh", "-c", 'case "$PM" in\n bun) pytest;;\n *) tox;;\nesac'],
+        ["sh", "-c", 'case "$PM" in\n bun|bunx) pytest;;\nesac'],
+        ["sh", "-c", "bun() { pytest; }; pytest"],
+        ["npx", "vitest", "bun"],
+        ["npx", "bun@1.3.0", "test"],
+        ["npx", "bunx", "vitest"],
+        ["npx", "--package", "bun", "bun", "test"],
+        ["npx"],
+        ["pytest", "-k", "bun"],
+    ],
+    ids=" ".join,
+)
+def test_a_command_that_only_names_bun_is_not_a_bun_tests_gate(
+    command: list[str],
+) -> None:
+    gate: Gate = {"name": "tests", "role": "tests", "command": command}
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+    assert bun_reach.bun_tests_batch([group]) == []
+
+
+@pytest.mark.parametrize(
+    "command", [*SHELL_FORMS, *NPX_FORMS, *LOGIN_FORMS], ids=" ".join
+)
+def test_each_form_that_starts_bun_puts_the_pin_in_the_tool_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: list[str]
+) -> None:
+    batches = tool_batches(monkeypatch)
+    gate: Gate = {"name": "tests", "role": "tests", "command": command}
+    group: Group = {"path": ".", "language": "javascript", "checks": [gate]}
+    tool_setup.provision_tools(tmp_path, [group], 30)
+    assert batches == [[f"bun@{BUN}"]]
+    assert tool_setup.required_native_packages(tmp_path, [group]) == [f"bun@{BUN}"]
+
+
+MAKES, STARTS = "makes coverage only with", "starts Bun through a shell and needs"
+NPX_VERSION = "npx --no --offline bun --version"
+
+
+@pytest.mark.parametrize(
+    ("command", "does", "name", "found"),
+    [
+        (["sh", "-c", "bun test"], STARTS, "bun", "1.0.0"),
+        (["bash", "-c", "bunx vitest"], STARTS, "bunx", "1.0.0"),
+        (["bash", "-euo", "pipefail", "-c", "bun test"], STARTS, "bun", "1.0.0"),
+        (["npx", "--yes", "bun", "test"], MAKES, "bun", NPX_VERSION),
+    ],
+)
+def test_a_shell_or_npx_tests_gate_stops_when_the_store_has_no_pinned_bun(
+    tmp_path: Path, store: Path, command: list[str], does: str, name: str, found: str
+) -> None:
+    npx = tmp_path / "other/npx"
+    npx.write_text('#!/bin/sh\necho npx "$@"\n')
+    npx.chmod(0o755)
+    says = f"The tests gate {does} the pinned Bun {BUN}"
+    step = "`python3 .hooks/hard-eng.py check --full` once with a network connection"
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", command, tmp_path, 30, None, sys.stderr)
+    assert str(stop.value) == (
+        f"{says}, and the tool store has no bun of it; the gate's own {name} is Bun "
+        f"{found}. Run {step} to install the pinned tools."
+    )
+    stand_in(store, "pinned")
+    (store / name).unlink()
+    with pytest.raises(ValueError) as stop:
+        run_gate_command("tests", command, tmp_path, 30, None, sys.stderr)
+    assert str(stop.value) == (
+        f"{says}, and the tool store's Bun {BUN} is incomplete: its {name} is absent "
+        f"or cannot run. Remove the folder `{store.parent}`, then run {step} to "
+        "install the pinned tools."
+    )
+
+
+def config_of(*commands: list[str]) -> str:
+    gates = [
+        {"name": f"t{at}", "role": "tests", "command": command}
+        for at, command in enumerate(commands)
+    ]
+    group = {"name": "a", "path": ".", "language": "javascript", "checks": gates}
+    return json.dumps({"version": 1, "packages": [group], "shared": []})
+
+
+def test_an_update_that_moves_the_pinned_bun_says_which_gates_use_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1616: the text of the update that moves the pin of a project whose tests gate starts Bun holds the line one time, so a background update shows it too; nothing else prints it."""
+    pin_file, gates_file = ".hooks/tool_setup.py", "hard-eng.gates.json"
+
+    def pin(version: str) -> str:
+        return f'TOOL_VERSIONS: dict[str, str] = {{"bun": "{version}"}}\n'
+
+    def nothing(*_: object) -> None:
+        return None
+
+    planned: dict[str, str | None] = {}
+
+    def plan(
+        *_: object, **__: object
+    ) -> tuple[
+        dict[str, str | None], dict[str, str | None], tuple[str, str], list[str]
+    ]:
+        return planned, {}, ("hook", ""), []
+
+    (tmp_path / ".hooks").mkdir()
+    (tmp_path / pin_file).write_text(pin("1.4.3"))
+    monkeypatch.setattr(update, "update_plan", plan)
+    for name in ("commit_update", "local_settings", "retire_local_generation"):
+        monkeypatch.setattr(update, name, nothing)
+    monkeypatch.setattr(update, "install_planned_hook", nothing)
+
+    updated = (
+        "Updated Hard Eng to abc; created an isolated local commit without pushing."
+    )
+
+    def added(gates: str, changes: dict[str, str | None]) -> str:
+        (tmp_path / gates_file).write_text(gates)
+        planned.clear()
+        planned.update(changes)
+        text = update.install_revision(tmp_path, tmp_path, tmp_path, "abc")
+        assert capsys.readouterr().out == ""
+        assert text.startswith(updated)
+        return text.removeprefix(updated)
+
+    bun, other = ["bun", "test"], ["pytest"]
+    line = (
+        "\nHard Eng moves its pinned Bun from 1.4.3 to 1.4.5. It gives that Bun to "
+        "these tests gates: {}. Other gates use the Bun on PATH."
+    )
+    moved: dict[str, str | None] = {pin_file: pin("1.4.5")}
+    three = config_of(bun, other, ["sh", "-c", "bun test"])
+    assert added(three, moved) == line.format("./t0, ./t2")
+    assert added(three, {pin_file: pin("1.4.3")}) == ""
+    assert added(three, {"a.txt": "x"}) == ""
+    assert added(config_of(other), moved) == ""
+    assert added(config_of(other), {**moved, gates_file: config_of(bun)}) == (
+        line.format("./t0")
+    )

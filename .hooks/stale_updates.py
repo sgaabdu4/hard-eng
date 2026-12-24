@@ -26,6 +26,7 @@ from tidy_guards import (
     idle,
     idle_worktree,
     inside,
+    left_behind,
     locked,
     logged_ids,
     make_scratch,
@@ -37,6 +38,7 @@ from tidy_guards import (
     push_copies,
     quiet_folders,
     reflog_time,
+    remove_left_behind,
     same_place,
     save_commits,
     tidy_git,
@@ -45,9 +47,9 @@ from tidy_guards import (
 )
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
-TEMPORARY = re.compile(
-    r"hard-eng-(?:update|push|gate|gitleaks|dart-parser|scaffold-check|mutation|tidy|seal(?:-\d+)?|look|challenge|rules)-[a-z0-9_]{8}"
-)
+# `hard-eng-live-change-` is missing on purpose: a person undoes a live change from it.
+TEMPORARY_KINDS = " update push gate gitleaks dart-parser scaffold-check mutation tidy seal seal- look challenge rules | critique debt-base decimate dispute entries fallow fold head join jscpd look-fix merge pubspec red rev-update tidy-code workflow-check zone "
+TEMPORARY = re.compile(r"hard-eng-([a-z-]+|seal-\d+)-[a-z0-9_]{8}")
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (
     ("target", "cargo target", cargo_target),
@@ -90,14 +92,18 @@ def sweep_temporary() -> None:
         with suppress(OSError):
             for path in list(folder.iterdir()):
                 with suppress(OSError):
-                    if (
-                        TEMPORARY.fullmatch(path.name)
-                        and path.is_dir()
-                        and not path.is_symlink()
-                        and time.time() - path.stat().st_mtime > 24 * 3600
-                        and not locked(path)
-                    ):
-                        shutil.rmtree(path)
+                    kind = TEMPORARY.fullmatch(path.name)
+                    if kind is None:
+                        continue
+                    word = f" {kind[1].rstrip('0123456789')} "
+                    first, _, later = TEMPORARY_KINDS.partition("|")
+                    # A person can also name a folder with one of the later words, or date it.
+                    known = word in first or (
+                        word in later
+                        and not (path.name[-8:].isalpha() or path.name[-8:].isdigit())
+                    )
+                    if known and left_behind(path):
+                        remove_left_behind(path)
 
 
 def stop_idle_watcher(worktree: Path) -> None:

@@ -25,7 +25,6 @@ SECRET_FLAG_WORDS = frozenset(
 HEADER_FLAGS = frozenset({"-h", "--header", "--headers"})
 REDACT_HEADERS = agy_plugins.SECRET_HEADERS | {"proxy-authorization"}
 SECRET_VALUE_PREFIXES = ("bearer ", "basic ", "token ")
-CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
 CLAUDE_UNSUPPORTED_KEYS = (
     "enabled_tools",
     "disabled_tools",
@@ -41,36 +40,8 @@ CODEX_UNSUPPORTED_KEYS = ("tools", "oauth", "headersHelper")
 McpOccurrence = tuple[str, str, str, JsonObject]
 
 
-def _valid_claude_oauth(value: JsonValue) -> JsonObject | None:
-    valid = agy_plugins.valid_agy_oauth(value)
-    if valid is None or not (valid.keys() <= CLAUDE_OAUTH_KEYS):
-        return None
-    if "callbackPort" in valid and (
-        isinstance(port := valid["callbackPort"], bool)
-        or not isinstance(port, int)
-        or port <= 0
-    ):
-        return None
-    return valid
-
-
-def _peer_base(
-    settings: JsonValue, blocked_keys: tuple[str, ...]
-) -> tuple[JsonObject, str, str] | None:
-    if (
-        not isinstance(settings, dict)
-        or agy_plugins.is_disabled_entry(settings)
-        or agy_plugins.uses_plugin_vars(settings)
-        or settings.get("authProviderType") == agy_plugins.AGY_AUTH_PROVIDER
-        or any(bool(settings.get(key)) for key in blocked_keys)
-    ):
-        return None
-    resolved = agy_plugins.peer_transport_target(settings)
-    return None if resolved is None else (settings, resolved[0], resolved[1])
-
-
 def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    base = _peer_base(settings, CLAUDE_UNSUPPORTED_KEYS)
+    base = agy_plugins.peer_base(settings, CLAUDE_UNSUPPORTED_KEYS)
     if base is None or base[0].get("environment_id") not in (None, "", "local"):
         return None
     cfg, kind, target = base
@@ -85,14 +56,14 @@ def claude_server_from_peer(settings: JsonValue) -> JsonObject | None:
     if headers is not None:
         mirrored["headers"] = headers
     if cfg.get("oauth"):
-        if (oauth := _valid_claude_oauth(cfg.get("oauth"))) is None:
+        if (oauth := agy_plugins.valid_claude_oauth(cfg.get("oauth"))) is None:
             return None
         mirrored["oauth"] = oauth
     return mirrored
 
 
 def codex_server_from_peer(settings: JsonValue) -> JsonObject | None:
-    base = _peer_base(settings, CODEX_UNSUPPORTED_KEYS)
+    base = agy_plugins.peer_base(settings, CODEX_UNSUPPORTED_KEYS)
     if base is None:
         return None
     cfg, kind, target = base
@@ -987,13 +958,31 @@ def _missing_provider_hits(
     return hits
 
 
+def _double_transport_hits(sources: list[McpOccurrence]) -> list[str]:
+    """Each Codex entry with both transport keys: Codex refuses its whole config for it, also for a switched-off entry or an empty value."""
+    return [
+        f"{fname}:{_transport_line(content, server)} server `{server}` has both "
+        "`command` and `url`, and Codex cannot load such an entry; keep only one of them"
+        for fname, provider, content, servers in sources
+        if provider == "codex"
+        for server, entry in servers.items()
+        if isinstance(entry, dict) and "command" in entry and "url" in entry
+    ]
+
+
+def _transport_line(content: str, server: str) -> int:
+    header, block = _toml_server_block(content, content.splitlines(), server)
+    return next(iter(_field_span(block, True, "url", server)), header)
+
+
 def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
-    """Detect target/version mismatches and missing compatible MCP entries across present providers."""
+    """Detect a Codex entry with two transports, then target/version mismatches and missing compatible MCP entries across present providers."""
     sources, present_providers = _parsed_mcp_sources(texts)
+    hits = _double_transport_hits(sources)
     if len(sources) < 2:
-        return []
+        return hits
     occurrences = _collect_mcp_occurrences(sources)
-    hits = _target_mismatch_hits(occurrences)
+    hits.extend(_target_mismatch_hits(occurrences))
     if len(present_providers) >= 2:
         hits.extend(_missing_provider_hits(occurrences, present_providers))
     return hits

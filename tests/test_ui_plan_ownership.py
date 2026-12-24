@@ -156,3 +156,93 @@ def test_the_refusal_names_the_plan_line_that_owns_the_files() -> None:
     plans["features/b/PLAN.md"] += "Surface: src/pages/\n"
     both = str(plans_reference_problem(plans, [BUTTON, "src/pages/Home.tsx"]))
     assert "on `Owners: src/components/` and `Surface: src/pages/`" in both
+
+
+OTHER = "src/screens/other.tsx"
+
+
+@pytest.mark.parametrize(
+    ("written", "owned"),
+    [
+        ("`src/screens/{one,two}.tsx`", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        ("src/screens/{one, two}.tsx", ["src/screens/one.tsx", "src/screens/two.tsx"]),
+        (
+            "src/{screens,parts}/{one,two}.tsx",
+            ["src/screens/one.tsx", "src/screens/two.tsx"],
+        ),
+        (
+            "(src/screens/{one,two}.tsx).",
+            ["src/screens/one.tsx", "src/screens/two.tsx"],
+        ),
+        ("src/screens/{one,{two}}.tsx", []),
+        ("src/screens/{one,two", []),
+        ("src/screens/one,two}.tsx", []),
+        ("src/screens/{}", []),
+        ("src/screens/{one,}.tsx", []),
+        ("src/screens/{id}", []),
+        ("src/screens/{one two,three}", []),
+        ("src/screens/{one,two}/", []),
+        ("src/screens/{one, and src/screens/other.tsx", [OTHER]),
+    ],
+)
+def test_a_brace_form_names_its_paths_and_never_its_folder(
+    written: str, owned: list[str]
+) -> None:
+    from ui_plan_owner import owner_lines
+
+    files = ["src/screens/one.tsx", "src/screens/two.tsx", OTHER]
+    assert list(owner_lines(f"Owners: {written}\n", files)) == owned
+
+
+UNREAD = "names no changed file; write each path in full"
+
+
+@pytest.mark.parametrize(
+    ("written", "word"),
+    [
+        ("src/{screens,parts}", "src/{screens,parts}"),
+        ("`src/{screens,parts}`, and more", "src/{screens,parts}"),
+        ("(src/{screens,parts}).", "(src/{screens,parts})."),
+        ("src/screens/{one,{two}}.tsx", "src/screens/{one,{two}}.tsx"),
+        ("src/screens/{one,two", "src/screens/{one,two"),
+        ("src/screens/{id}", "src/screens/{id}"),
+        ("src/screens/{one,two}", "src/screens/{one,two}"),
+        ("src/{screens,parts}/one", "src/{screens,parts}/one"),
+        ("{src,lib}/screens", ""),
+        ("src/screens/{}", "src/screens/{}"),
+        ("src/screens/" + "{a,b}" * 14 + ".tsx", "{a,b}{a,b}"),
+        ("src/screens/{two,three}.tsx", ""),
+        ("src/screens/{one,two}.tsx and src/screens/{id}", ""),
+        ("src/{parts,hooks}", ""),
+        ("lib/{a,{b}}.py", ""),
+        ("the route /src/screens/{id}", ""),
+        ("the object {id} of src/api.py", ""),
+    ],
+)
+def test_a_brace_form_that_cannot_be_read_is_refused_with_a_step(
+    written: str, word: str
+) -> None:
+    from ui_plan_owner import plans_reference_problem
+
+    screen = "src/screens/one.tsx"
+    plans = {
+        "features/a/PLAN.md": f"{NA_PLAN}\nOwners: {written}\n",
+        "features/b/PLAN.md": f"{NA_PLAN}\nOwners: src/api.py\n",
+    }
+    problem = str(plans_reference_problem(plans, [screen]))
+    assert (UNREAD in problem) is bool(word)
+    if word:
+        assert word in problem and "in features/a/PLAN.md" in problem
+    alone = {"features/a/PLAN.md": plans["features/a/PLAN.md"]}
+    assert UNREAD not in str(plans_reference_problem(alone, [screen]))
+
+
+def test_many_brace_groups_in_one_row_are_not_multiplied() -> None:
+    from ui_plan_owner import owner_lines
+
+    row = "- [ ] Logic: " + ",".join('{"a":1,"b":2}' for _ in range(40))
+    text = f"## Acceptance + steps\n\n{row} in src/screens/one.tsx\n"
+    files = ["src/screens/one.tsx", "src/screens/two.tsx"]
+    assert list(owner_lines(text, files)) == files[:1]
+    many = "Owners: src/screens/one.tsx " + "src/screens/{a,b}{c,d}.tsx " * 40
+    assert list(owner_lines(many, files)) == files[:1]

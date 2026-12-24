@@ -148,7 +148,7 @@ def _commit_update_branch(
         (repo / "stray.txt").write_text("stray\n")
         commit(repo, "project work under update")
     subject = (
-        f"{update_runner.UPDATE_SUBJECT}{NEW_REV}"
+        f"{update_pr.UPDATE_SUBJECT}{NEW_REV}"
         if upgrade
         else update_runner.REPAIR_SUBJECT
     )

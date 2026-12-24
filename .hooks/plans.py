@@ -2,7 +2,7 @@
 
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
@@ -23,6 +23,7 @@ SMALL_SIZE = "Size: small ("
 QUICK_PASS = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
+NO_GATES = "Hard Eng: 0 gates ran"
 STATIC_PASS = (
     "Hard Eng: static checks passed; the quick check runs format, lint and types, "
     "and the full check runs the tests."
@@ -154,7 +155,7 @@ def report_stage(
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
         return
     if ran == 0:
-        print("Hard Eng: 0 gates ran; no gate verified this change.")
+        print(f"{NO_GATES}; no gate verified this change.")
     elif stage == "Ready":
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
@@ -427,27 +428,39 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
         return fault_entries(error), True
 
 
-def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
-    paths = plan_files(root)
-    selected = [path for path in paths if str(path.relative_to(root)) in changed]
-    messages = []
+def planning_feedback(
+    root: Path, changed: set[str], pushed: Collection[str] = ()
+) -> tuple[str, bool]:
+    """The notice of the Draft plans, and whether one holds the turn; a waiting plan that is not in `changed` or in the session's own `pushed` files is only counted."""
+    paths = {str(path.relative_to(root)): path for path in plan_files(root)}
+    selected = changed.intersection(paths)
+    messages: list[str] = []
+    waiting: list[str] = []
     unfinished = False
-    for path in selected or paths:
+    for name, path in paths.items():
+        own = name in changed or name in pushed
+        if selected and not own:
+            continue
         content = path.read_text()
         if plan_status(content) != "Draft":
             continue
         errors, stuck = _draft_errors(content)
-        if stuck and not selected:
+        if stuck and name not in changed:
             from change_size import held_by_base
 
-            if held_by_base(root, path):
+            if selected or held_by_base(root, path):
                 continue
-        unfinished |= (noted := design_notice(root, path, errors, stuck))[1]
-        messages.append(f"{path.relative_to(root)}: {noted[0]}")
-    notice = (
-        "Hard Eng: Planning incomplete — " + " | ".join(messages) if messages else ""
-    )
-    return notice, unfinished
+        noted, holds = design_notice(root, path, errors, stuck)
+        if holds or own:
+            unfinished |= holds
+            messages.append(f"{name}: {noted}")
+        else:
+            waiting.append(name)
+    if messages:
+        return "Hard Eng: Planning incomplete — " + " | ".join(messages), unfinished
+    shown = ", ".join(waiting[:3]) + (", …" if len(waiting) > 3 else "")
+    text = f"Hard Eng: plans that wait for an answer, outside this session's open changes: {len(waiting)} ({shown})"
+    return text if waiting else "", False
 
 
 def build_in_progress(root: Path, changed: set[str]) -> bool:

@@ -445,6 +445,10 @@ def measured_text(measured: dict[str, object]) -> str:
         lines.append(
             "frame checks (blank-main, frame-remount, page-loading): not checked: canvas app; the page draws its content into one canvas"
         )
+    if measured.get("script_motion"):
+        lines.append(
+            "motion by script: not checked; a Web Animation or an inline transform moves the page"
+        )
     return "\n".join(lines)
 
 
@@ -583,6 +587,18 @@ def _centred(element: str, measured: dict[str, object]) -> tuple[bool, str] | No
     if not held or any(row["centred"] for row in held):
         return None
     return True, f"text-align {held[0].get('align')}, not centred in its parent"
+
+
+def true_centred(element: str, claim: str, measured: dict[str, object]) -> bool:
+    """A centred claim that every measured text of the element confirms. It names no measured fault, so only the reviewer's reading stands behind it."""
+    if claimed_state("align", claim) != "centred":
+        return False
+    held = [
+        row["centred"]
+        for row in _held(measured, "texts", _at, element)
+        if isinstance(row.get("centred"), bool)
+    ]
+    return bool(held) and all(held)
 
 
 def _touch(element: str, measured: dict[str, object]) -> tuple[bool, str] | None:

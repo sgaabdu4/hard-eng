@@ -632,10 +632,10 @@ def test_recovering_a_dirty_update_submodule_preserves_the_work(
     nested = tree / "component"
     if state == "added":
         git(tree, "submodule", "add", "-q", (tmp_path / "library").as_uri(), "added")
-        assert "switch -c" in str(update_checkout.save_worktree_edits(tree))
+        assert "switch --detach" in str(update_checkout.save_worktree_edits(tree))
         assert not update_checkout.land_prepared_update(project, tree, candidate, start)
         assert (tree / "added/.git").exists()
-        git(tree, "switch", "-q", "-c", "preserve-submodule")
+        git(tree, "switch", "-q", "--detach")
         assert update_checkout.land_prepared_update(project, None, candidate, start)
         assert (tree / "added/.git").exists()
         assert "added" in git(tree, "diff", "--cached", "--name-only")
@@ -658,8 +658,8 @@ def test_recovering_a_dirty_update_submodule_preserves_the_work(
         if state == "staged":
             git(project, "config", "submodule.component.ignore", "all")
             git(tree, "add", "component")
-            assert "switch -c" in str(update_checkout.save_worktree_edits(tree))
-            git(tree, "switch", "-q", "-c", "preserve-staged-pin")
+            assert "switch --detach" in str(update_checkout.save_worktree_edits(tree))
+            git(tree, "switch", "-q", "--detach")
             assert update_checkout.land_prepared_update(project, None, candidate, start)
             assert git(tree, "rev-parse", ":component") == second
             assert sub_head(tree) == second
@@ -693,11 +693,11 @@ def test_removing_a_submodule_preserves_its_checkout_before_advancing_the_ref(
     cache = nested / "cache.txt"
     cache.write_text("local data")
 
-    with pytest.raises(update_checkout.UpdateWorktreeBlocked, match="switch -c"):
+    with pytest.raises(update_checkout.UpdateWorktreeBlocked, match="switch --detach"):
         update_checkout.land_prepared_update(project, tree, candidate, start)
     assert git(tree, "rev-parse", "HEAD") == start
     assert git(tree, "branch", "--show-current") == "hard-eng/update"
-    git(tree, "switch", "-qc", "keep-submodule")
+    git(tree, "switch", "-q", "--detach")
     assert update_checkout.land_prepared_update(project, None, candidate, start)
     assert (nested / "a.txt").read_text() == "one"
     assert cache.read_text() == "local data"

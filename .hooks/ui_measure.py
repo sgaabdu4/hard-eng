@@ -842,7 +842,7 @@ TELLS_JSFN
 VIEW_JS
 const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
 const route = found.some((item) => item.element_path) ? location.href : "";
-return JSON.stringify({ found, measured, route, folds: FOLDS_EXPR });
+return JSON.stringify({ found, measured: { ...measured, ...(await window.__heMotionNote?.()) }, route, reduced: window.__heReduced?.scheme, folds: FOLDS_EXPR });
 })()"""
 
 
@@ -924,8 +924,8 @@ def same_element_script(axe_selectors: list[str], paths: list[str]) -> str:
 
 
 def checkout_state(root: Path) -> dict[str, object]:
-    """The commit a capture was taken from and whether the checkout had a change that can change the screen."""
-    from capture_fresh import screen_dirty
+    """The commit a capture was taken from, whether the checkout had a change that can change the screen, and the hashes of those changes."""
+    from capture_fresh import screen_state
 
     done = subprocess.run(
         ["git", "rev-parse", "HEAD"],
@@ -935,7 +935,7 @@ def checkout_state(root: Path) -> dict[str, object]:
         check=False,
     )
     commit = done.stdout.strip() if done.returncode == 0 else ""
-    return {"commit": commit, "dirty": screen_dirty(root, commit)}
+    return {"commit": commit, **screen_state(root, commit)}
 
 
 def write_record(
@@ -956,6 +956,7 @@ def write_record(
     manual_start: str | None = None,
     start_scripts: list[str] | None = None,
     opening: str = "",
+    unmoved: bool = False,
 ) -> Path:
     from capture_fresh import engine_pins
     from route_privacy import capture_location
@@ -981,15 +982,14 @@ def write_record(
         payload["steps"] = list(steps)
     if step_targets:
         payload["step_targets"] = list(step_targets)
-    if settle_limit:
-        payload["settle_limit"] = True
-    if pointer_held:
-        payload["pointer_held"] = True
     if navigation_steps:
         payload["navigation_steps"] = navigation_steps
     if start_scripts:
         payload["start_scripts"] = start_scripts
     state = {
+        "settle_limit": settle_limit or None,
+        "pointer_held": pointer_held or None,
+        "unmoved": unmoved or None,
         "manual_start": manual_start or None,
         "replay": {"opening": opening} if opening else None,
         "route_redacted": route_redacted if route else None,

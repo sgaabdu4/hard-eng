@@ -1,6 +1,8 @@
 """A project's own pre-push hook is kept and runs before Hard Eng's."""
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -420,3 +422,113 @@ def test_an_untracked_project_post_checkout_hook_is_not_chained_for_a_commit(
     (repository / "hooks-here/post-checkout").write_text("#!/bin/sh\necho owner\n")
     assert hook_chain.chain_worktree_hook(repository) == {}
     assert not (repository / "hooks-here/post-checkout.project").exists()
+
+
+@pytest.fixture
+def spelled(repository: Path, tmp_path: Path) -> Path:
+    """The repository through a linked parent folder; it tracks a project hook in `hooks-here`."""
+    folder = repository / "hooks-here"
+    folder.mkdir()
+    (folder / "post-merge").write_text(PROJECT_HOOK)
+    (repository / "linked-hooks").symlink_to("hooks-here")
+    commit(repository, "A tracked project hook")
+    alias = tmp_path / "alias"
+    alias.symlink_to(repository.parent, target_is_directory=True)
+    return alias / repository.name
+
+
+def test_a_project_hook_is_chained_in_each_spelling_of_its_folder(
+    repository: Path, spelled: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression #1721: a hook folder and a root that spell one place in two ways dropped the hook with no message."""
+    monkeypatch.chdir(repository.parent)
+    wanted = {
+        "hooks-here/post-merge": hook_launchers.WORKTREE_LAUNCHER,
+        "hooks-here/post-merge.project": PROJECT_HOOK,
+    }
+    for root, setting in (
+        (repository, "hooks-here"),
+        (repository, str(repository / "hooks-here")),
+        (repository, str(spelled / "hooks-here")),
+        (spelled, str(repository / "hooks-here")),
+        (spelled, str(spelled / "hooks-here")),
+        (Path(repository.name), str(repository / "hooks-here")),
+        (repository, "linked-hooks"),
+        (spelled, str(repository / "linked-hooks")),
+    ):
+        git(repository, "config", "core.hooksPath", setting)
+        found = hook_chain.chain_one_hook(root, None, "post-merge")
+        assert (str(root), setting, found) == (str(root), setting, wanted)
+
+
+def test_the_committed_hook_names_are_real_places_in_the_work_tree(
+    repository: Path, spelled: Path
+) -> None:
+    hooks = [
+        (repository / "hooks-here/post-merge", True),
+        (spelled / "hooks-here/post-merge", False),
+        (repository / "linked-hooks/post-merge", False),
+        (repository / ".git/hooks/post-merge", True),
+    ]
+    wanted = ["hooks-here/post-merge", "hooks-here/post-merge.project"]
+    wanted += ["hooks-here/post-merge"] * 2
+    for root in (repository, spelled):
+        assert hook_chain.committed_hook_names(root, hooks) == wanted
+    (repository / ".gitignore").write_text("hooks-here/\n")
+    git(repository, "rm", "-q", "--cached", "hooks-here/post-merge")
+    assert hook_chain.committed_hook_names(spelled, hooks) == []
+
+
+def test_a_hook_folder_outside_the_repository_is_not_chained(
+    repository: Path, spelled: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "post-merge").write_text(PROJECT_HOOK)
+    beside = repository.with_name(repository.name + "-more")
+    beside.mkdir()
+    (beside / "post-merge").write_text(PROJECT_HOOK)
+    (repository / "leaves").symlink_to(outside)
+    commit(repository, "A link that leaves the repository")
+    for root in (repository, spelled):
+        for setting in (str(outside), str(beside), "leaves"):
+            git(repository, "config", "core.hooksPath", setting)
+            assert hook_chain.chain_one_hook(root, None, "post-merge") == {}
+            hook = root / setting / "post-merge"
+            assert hook_chain.committed_hook_names(root, [(hook, True)]) == []
+
+
+def test_the_husky_hook_is_the_file_that_husky_runs(
+    repository: Path, tmp_path: Path
+) -> None:
+    """Regression #1721: the leaf name of the folder ended the check before the two files were compared; each row is run by git with Husky's own two-step lookup."""
+    shims = husky_shims(repository).with_name("_")
+    project = repository / ".husky/post-checkout"
+    project.write_text("echo ran > ran.txt\n")
+    (repository / ".husky/linked").symlink_to("_")
+    (repository / "hk").symlink_to(".husky/_")
+    (tmp_path / "alias").symlink_to(repository.parent, target_is_directory=True)
+    (shims / "h").write_text(
+        'n=$(basename "$0")\ns=$(dirname "$(dirname "$0")")/$n\n'
+        '[ ! -f "$s" ] && exit 0\nsh -e "$s" "$@"\n'
+    )
+    other = tmp_path / "other/.husky/_"
+    shutil.copytree(shims, other)
+    for setting, runs in (
+        (".husky/_", True),
+        (".husky/_/.", True),
+        (".husky/_/", True),
+        (".husky//_", True),
+        (".husky/linked", True),
+        (".husky/linked/.", True),
+        (str(tmp_path / "alias" / repository.name / ".husky/linked"), True),
+        ("hk", False),
+        (str(other), False),
+    ):
+        git(repository, "config", "core.hooksPath", setting)
+        (repository / "ran.txt").unlink(missing_ok=True)
+        git(repository, "checkout", "-q", "HEAD")
+        assert (setting, (repository / "ran.txt").exists()) == (setting, runs)
+        hook = os.path.join(repository, setting, "post-checkout")
+        found = hook_launchers.project_hook(repository, repository, hook)
+        assert (setting, found) == (setting, str(project) if runs else hook)

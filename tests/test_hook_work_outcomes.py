@@ -16,6 +16,7 @@ from test_hook_work import (
     case_repository,
     command_line,
     count_table,
+    counts_answer,
     entry_lines,
     hooks_repository,
     logged_run,
@@ -635,7 +636,7 @@ def test_a_gate_entry_with_no_sample_count_takes_three_timed_runs_on_each_side(
     words += ["--head", head, "--runs", "1", "--count-runs", "1", "--entry", entry]
     assert hook_work.main(words) == 0
     assert verdicts(capsys.readouterr().out.splitlines()).keys() == {entry}
-    assert log.read_text().splitlines().count(entry) == 3 * (1 + 1 + 3)
+    assert log.read_text().splitlines().count(entry) == 3 * (1 + 1 + 3 + 1 + 1)
 
 
 def test_a_gate_that_fails_on_one_side_is_named(
@@ -697,3 +698,9 @@ def test_a_timed_run_that_skips_one_package_gate_gives_no_verdict(
     lines = entry_lines(tmp_path, capsys, "pre-push")
     assert verdicts(lines) == {}, lines
     assert no_verdict_line(lines, "pre-push", "a timed run of "), lines
+
+
+def test_python_calls_above_the_noise_are_more_work() -> None:
+    base = {**dict.fromkeys(hook_work.COUNTS, 10), "calls": 2_072_320}
+    assert counts_answer(base, base) == "yes"
+    assert counts_answer({**base, "calls": base["calls"] + 37}, base) == "no"

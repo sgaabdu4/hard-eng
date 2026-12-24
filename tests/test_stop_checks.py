@@ -45,7 +45,7 @@ def test_a_stop_lists_the_untracked_files_while_it_finds_the_session_base(
         assert scoped.wait(timeout=5), "the listing ended before the base search"
         return untracked(root)
 
-    def scope(root: Path, base: str, recorded: bool) -> tuple[str, str]:
+    def scope(root: Path, base: str, recorded: bool) -> tuple[str, str, str]:
         assert listing.wait(timeout=5), "the base search waited for the listing"
         scoped.set()
         return session_scope(root, base, recorded)
@@ -216,7 +216,7 @@ def searched(repository: Path, base: str) -> tuple[tuple[str, str], int]:
     found: list[tuple[str, str]] = []
 
     def search() -> int:
-        found.append(agent_hooks.session_scope(repository, base))
+        found.append(agent_hooks.session_scope(repository, base)[:2])
         return 0
 
     started = len(git_starts(search))
@@ -236,6 +236,8 @@ def test_the_base_search_asks_git_one_time_at_the_branch_point(
     (repository / "work.py").write_text("value = 2\n")
     second = commit(repository, "More of this task")
     assert searched(repository, first) == ((first, second), 2)
+    # With no point there is no second compare, so such a Stop starts nothing more.
+    assert agent_hooks.session_scope(repository, first) == (first, second, "")
 
 
 def test_the_base_search_gives_the_base_and_the_commit_of_each_history(
@@ -797,7 +799,7 @@ def test_stop_does_not_block_a_small_change_for_an_unfinished_draft_plan_of_the_
     )
     assert "decision" not in response
     assert "Planning incomplete" not in str(response)
-    assert "quick checks passed" in str(response)
+    assert "no quick check applies to this change" in str(response)
 
 
 def test_stop_still_blocks_when_the_branch_holds_its_own_unfinished_draft_plan(
@@ -822,7 +824,7 @@ def test_stop_shows_the_quick_check_line_for_a_small_change_when_the_base_holds_
         .replace("## Verification\nResult: Passed", "## Verification\nResult: Pending")
     )
     message = str(small_edit_after_plan(repository, plan, own_plan=False))
-    assert "quick checks passed" in message
+    assert "no quick check applies to this change" in message
     assert "planning checks passed" not in message
 
 

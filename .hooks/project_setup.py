@@ -728,12 +728,6 @@ def drop_unanchored_excludes(config: GateConfig) -> None:
             gate["command"] = [part for part in gate["command"] if part not in stale]
 
 
-def refresh_scanner_gates(config: GateConfig) -> None:
-    drop_unanchored_excludes(config)
-    for group in config_groups(config):
-        strict_scanner_flags(group)
-
-
 FLUTTER_TESTS = [
     "flutter",
     "test",
