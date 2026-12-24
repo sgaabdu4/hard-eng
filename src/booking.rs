@@ -204,7 +204,9 @@ impl Scheduler {
                     let (used, holders) = table.occupied(&self.dir)?;
                     let history = table.costs.get(&key);
                     let cost = history.map(|record| record.cost).unwrap_or_default();
-                    if history.is_none() || matches!(job, jobs::COVERED | jobs::ANALYZE) {
+                    if history.is_none()
+                        || matches!(job, jobs::COVERED | jobs::ANALYZE | jobs::DART_FORMAT)
+                    {
                         facts.cpus = 1;
                     }
                     let decision = decide(facts, cost, used);
@@ -467,7 +469,7 @@ fn unbooked_workers(job: &str, dir: &Path) -> u64 {
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
     if !WAITS_FOR_MEMORY {
         share::workers(dir, cpus)
-    } else if job == jobs::TEST {
+    } else if matches!(job, jobs::TEST | jobs::DART_TEST) {
         1
     } else {
         cpus

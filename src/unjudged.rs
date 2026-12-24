@@ -204,6 +204,12 @@ pub(crate) fn places(kind: &str, files: &[&str]) -> Option<String> {
 }
 
 pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
+    let why = "Playwright runs these files and no job starts it";
+    left(why, files, changes)
+}
+
+/// The tests that no job starts, and those of them that changed.
+pub(crate) fn left(why: &str, files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
     let all: Vec<&str> = files.iter().map(String::as_str).collect();
     let shown = places("test", &all)?;
     let paths = changes.iter().map(|change| &change.path);
@@ -215,8 +221,25 @@ pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<Str
         [] => String::new(),
         names => format!(", changed: {}", names.join(", ")),
     };
+    Some(format!("{START}tests: {why}, {shown}{changed}"))
+}
+
+/// The changed Dart sources that no test on the Dart virtual machine can load.
+pub(crate) fn browser_only(files: &BTreeSet<String>) -> Option<String> {
+    let all: Vec<&str> = files.iter().map(String::as_str).collect();
+    let shown = places("changed", &all)?;
     Some(format!(
-        "{START}tests: Playwright runs these files and no job starts it, {shown}{changed}"
+        "{START}tests: only a browser loads these Dart files, so no line of them needs a test, {shown}"
+    ))
+}
+
+/// The changed Dart files that an `exclude` of the settings keeps from the analyzer.
+pub(crate) fn left_out(files: &BTreeSet<String>) -> Option<String> {
+    let all: Vec<&str> = files.iter().map(String::as_str).collect();
+    let shown = places("changed", &all)?;
+    Some(format!(
+        "{START}{}: exclude in analysis_options.yaml leaves these Dart files out, {shown}",
+        crate::jobs::ANALYZE
     ))
 }
 
@@ -226,7 +249,7 @@ pub(crate) fn lines(
     changes: &[Change],
     packages: &BTreeSet<String>,
     untyped: &[Untyped],
-    is_dart_app: bool,
+    dart: &crate::dart_jobs::Scope,
 ) -> Vec<String> {
     let changed = |is_one: &dyn Fn(&str) -> bool| -> Vec<&str> {
         changes
@@ -237,17 +260,14 @@ pub(crate) fn lines(
     };
     let mut lines = foreign::lines(root, changes);
     let judged = |files: &[&str]| {
-        let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(root, path));
+        let is_ruled = files.iter().any(|path| own_rules::is_ruled(root, path));
         if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
     };
     for (name, endings) in LANGUAGES {
-        if is_dart_app && name == "Dart" {
-            continue;
-        }
-        let files = changed(&|path| endings.contains(&ending(path)));
+        let files = changed(&|path| endings.contains(&ending(path)) && !dart.owns(path));
         let (typed, files): (Vec<_>, Vec<_>) = files
             .into_iter()
-            .partition(|path| !is_dart_app && languages::is_typed(path));
+            .partition(|path| languages::is_typed(path));
         let shown = places("changed", &typed);
         lines.extend(shown.map(|shown| format!("{START}tests: {name}, {shown}")));
         let what = judged(&files);

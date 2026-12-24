@@ -11,7 +11,8 @@ const NO_ANSWER: &str = "with no answer of the types job";
 const NO_PACKAGE: &str = "with no types job, no package owns it";
 const REFUSED: &str = "with no types job, the type settings of its package are refused";
 const TOOL: &str = "with no types job, a setting that a tool reads";
-const NO_ANALYZER: &str = "with no analyzer, it is in no app at the root";
+const NO_ANALYZER: &str = "with no analyzer, no Dart package owns it";
+const NOT_ANALYZED: &str = "with no analyzer, the analyzer did not run";
 const NO_FORMAT: &str = "with no format, written by a tool or marked";
 const ONLY_SECRETS: &str = "read only by the secret scan";
 const NO_JOB: &str = "read by no job";
@@ -38,6 +39,7 @@ impl Unread {
         };
         let types = told(jobs::TYPES).filter(|told| !matches!(told, Outcome::Invalid(_)));
         let packages = graph::packages(root);
+        let dart = crate::dart_jobs::packages(root)?;
         let refused = refused_packages(types, &packages);
         let sources = work::lintable(root, changes);
         let mut found = Unread::default();
@@ -65,10 +67,11 @@ impl Unread {
             let has_script_job = [jobs::FORMAT, jobs::LINT, jobs::TYPES]
                 .iter()
                 .any(|job| told(job).is_some());
+            let is_owned = is_dart && crate::dart_jobs::is_owned(&dart, path);
             let is_other = languages::is_read(root, path, |job| told(job).is_some());
             if !is_other
                 && !is_ruled
-                && !(is_dart && has_analyzer)
+                && !(is_owned && has_analyzer)
                 && !(is_script && has_script_job)
             {
                 if path == "bun.lock" && answered(jobs::PACKAGES) {
@@ -79,8 +82,10 @@ impl Unread {
                 }
                 continue;
             }
-            if is_dart && !has_analyzer {
+            if is_dart && !is_owned {
                 found.leave(NO_ANALYZER, path);
+            } else if is_dart && !has_analyzer {
+                found.leave(NOT_ANALYZED, path);
             }
             if is_script {
                 let why = match (types, graph::owner(packages.iter(), path)) {

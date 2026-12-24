@@ -1,5 +1,6 @@
 //! A project with no JavaScript package, and a package with no compiler settings. What no job judges is named.
 
+mod dart_sdk;
 mod locks;
 mod scratch;
 mod support;
@@ -9,7 +10,6 @@ use hard_eng::record::Outcome;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use support::write;
 use ws::{Repo, git, text};
 
@@ -235,9 +235,11 @@ fn dart_app(name: &str) -> Result<Repo, Box<dyn Error>> {
 fn check_with_dart(repo: &Repo, code: i32) -> Result<String, Box<dyn Error>> {
     let sdk = repo.root.with_file_name("sdk");
     write(&sdk, "version", "3.14.1")?;
-    let dart = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
-    write(&sdk, "bin/dart", dart)?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let clean = "echo '{\"version\":1,\"diagnostics\":[]}'\n";
+    dart_sdk::dart(&sdk.join("bin/dart"), clean)?;
+    let packages = "{\"configVersion\":2,\"packages\":[]}";
+    write(&repo.root, ".dart_tool/package_config.json", packages)?;
+    write(&repo.root, ".git/info/exclude", ".dart_tool/\n")?;
     let path = format!("{}/bin:/usr/bin:/bin", hard_eng::git::path_text(&sdk)?);
     let out = repo.run_with_env("check", &[("PATH", &path)])?;
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
@@ -249,10 +251,8 @@ fn check_with_dart(repo: &Repo, code: i32) -> Result<String, Box<dyn Error>> {
 fn a_dart_app_does_not_lose_its_analyzer() -> Tested {
     let repo = dart_app("other-dart")?;
     write(&repo.root, "package.json", "{\"private\": true}\n")?;
-    assert!(said(&repo, "check", 1)?.contains(LOST_APP));
-    write(&repo.root, "tool.js", "export const a = 1;\n")?;
-    assert!(said(&repo, "check", 1)?.contains(LOST_APP));
-    fs::remove_file(repo.root.join("tool.js"))?;
+    check_with_dart(&repo, 0)?;
+    assert!(jobs(&repo)?.contains("dart-analyze"), "beside a package");
     fs::remove_file(repo.root.join("package.json"))?;
     fs::remove_file(repo.root.join("pubspec.yaml"))?;
     assert!(said(&repo, "check", 1)?.contains(LOST_APP));
@@ -276,19 +276,28 @@ fn a_dart_app_may_become_a_package_when_no_dart_file_stays_and_may_live_beside_o
     let mut both = project("other-dart-beside", &[("package.json", "{}\n")])?;
     write(&both.root, "pubspec.yaml", "name: a\n")?;
     write(&both.root, "lib/a.dart", "void a() {}\n")?;
-    let heard = said(&both, "check", 0)?;
-    assert!(heard.contains("types or tests: Dart, 1 changed file, first lib/a.dart"));
+    let heard = check_with_dart(&both, 0)?;
+    assert!(!heard.contains(": Dart"), "{heard}");
     commit(&mut both)?;
     write(&both.root, "lib/a.dart", "void c() {}\n")?;
-    let heard = said(&both, "check", 0)?;
-    assert!(heard.contains("types or tests: Dart, 1 changed file, first lib/a.dart"));
+    let heard = check_with_dart(&both, 0)?;
+    assert!(!heard.contains(": Dart"), "{heard}");
     write(&both.root, "tool.js", "export const a = 1;\n")?;
     commit(&mut both)?;
     write(&both.root, "lib/a.dart", "void b() {}\n")?;
     assert!(jobs(&both)?.contains("own-rules"));
     fs::remove_file(both.root.join("tool.js"))?;
     fs::remove_file(both.root.join("package.json"))?;
-    assert_eq!(jobs(&both)?, names(["dart-analyze"]));
+    let wanted = names([
+        "dart-analyze",
+        "dart-format",
+        "dart-lines-covered",
+        "own-rules",
+        "packages",
+        "secrets",
+        "switch-offs-added",
+    ]);
+    assert_eq!(jobs(&both)?, wanted);
     Ok(())
 }
 
@@ -317,18 +326,18 @@ fn a_healthy_dart_app_names_the_languages_that_its_analyzer_does_not_read() -> T
     write(&repo.root, "web/a.js", "export const a = 1;\n")?;
     let heard = check_with_dart(&repo, 0)?;
     for line in [
-        "Python, 1 changed file, first tool/a.py",
-        "JavaScript and TypeScript in no package, 1 changed file, first web/a.js",
+        "tests: Python, 1 changed file, first tool/a.py",
+        "types or tests: JavaScript and TypeScript in no package, 1 changed file, first web/a.js",
     ] {
         assert!(
-            heard.contains(&format!("\nnot judged by any job: {line}\n")),
+            heard.contains(&format!("\nnot judged by {line}\n")),
             "{heard}"
         );
     }
     assert!(!heard.contains(": Dart"), "{heard}");
     let heard = said(&repo, "verify", 1)?;
     assert!(
-        heard.contains("a standalone Dart app") && !heard.contains(LOST_APP),
+        heard.contains("lib/a.dart:1 the coverage report does not list this file"),
         "{heard}"
     );
     Ok(())
@@ -349,7 +358,7 @@ fn a_package_that_turns_into_a_dart_app_must_take_its_source_with_it() -> Tested
     assert!(text(&listed.stderr).contains("no package was found"));
     fs::remove_dir_all(repo.root.join("src"))?;
     check_with_dart(&repo, 0)?;
-    assert_eq!(jobs(&repo)?, names(["dart-analyze"]));
+    assert!(jobs(&repo)?.contains("dart-analyze"));
     Ok(())
 }
 

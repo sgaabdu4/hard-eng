@@ -1,0 +1,443 @@
+//! Which Dart packages a change reaches, and the Dart jobs of `check` and `verify`.
+
+use crate::analyzer::Excluded;
+use crate::git::{self, Added, Change};
+use crate::graph;
+use crate::work::{CheckError, has_dot_folder, has_modules_folder, is_own_source};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use yaml_serde::Value;
+
+mod tests_run;
+pub(crate) use tests_run::{Ran, merged, run};
+
+const PUBSPEC: &str = "pubspec.yaml";
+const MANIFEST: &str = "package.json";
+/// A change of one of these counts for each package below it.
+const SETTINGS: [&str; 7] = [
+    PUBSPEC,
+    "pubspec.lock",
+    "pubspec_overrides.yaml",
+    "analysis_options.yaml",
+    "dart_test.yaml",
+    "build.yaml",
+    "tools.lock.json",
+];
+/// A package below a folder of this name is data of a test, often broken on purpose.
+const DATA: [&str; 3] = ["test", "tests", "fixtures"];
+const SECTIONS: [&str; 3] = ["dependencies", "dev_dependencies", "dependency_overrides"];
+/// The words of a `@TestOn` line that no test on the Dart virtual machine meets.
+const BROWSERS: [&str; 10] = [
+    "browser",
+    "chrome",
+    "firefox",
+    "safari",
+    "edge",
+    "js",
+    "node",
+    "dart2js",
+    "dart2wasm",
+    "blink",
+];
+
+/// The libraries that the Dart virtual machine does not have.
+const BROWSER_LIBRARIES: [&str; 11] = [
+    "dart:html",
+    "dart:indexed_db",
+    "dart:js",
+    "dart:js_interop",
+    "dart:js_interop_unsafe",
+    "dart:js_util",
+    "dart:svg",
+    "dart:ui_web",
+    "dart:web_audio",
+    "dart:web_gl",
+    "package:web/web.dart",
+];
+
+#[derive(Clone, Default)]
+pub(crate) struct Scope {
+    /// Every Dart package of the project.
+    pub(crate) packages: BTreeSet<String>,
+    picked: BTreeSet<String>,
+    /// The folders that the analyzer starts in.
+    pub(crate) roots: Vec<String>,
+    /// The changed files that the formatter judges.
+    pub(crate) format: Vec<String>,
+    /// The test files of each picked package.
+    pub(crate) tests: BTreeMap<String, BTreeSet<String>>,
+    /// The picked packages that lost all their tests.
+    vanished: Vec<String>,
+    /// Tests that need a device or a browser.
+    elsewhere: BTreeSet<String>,
+    /// Changed sources that import a library of the browser.
+    browser: BTreeSet<String>,
+    /// Changed files that the settings of the analyzer leave out.
+    left_out: BTreeSet<String>,
+    data: BTreeSet<String>,
+    generated: BTreeSet<String>,
+}
+
+/// The project files that the scope is read from.
+pub(crate) struct Files<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) listed: &'a BTreeSet<String>,
+    pub(crate) base: &'a [String],
+    pub(crate) changes: &'a [Change],
+}
+
+fn folder(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+fn name(file: &str) -> &str {
+    file.rsplit('/').next().unwrap_or(file)
+}
+
+fn is_below(dir: &str, path: &str) -> bool {
+    dir.is_empty()
+        || path
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// The package folders, and those that hold data of a test.
+fn folders<'a>(files: impl Iterator<Item = &'a String>) -> (BTreeSet<String>, BTreeSet<String>) {
+    files
+        .filter(|file| {
+            name(file) == PUBSPEC && !has_modules_folder(file) && !has_dot_folder("", file)
+        })
+        .map(|file| folder(file).to_owned())
+        .partition(|dir| !dir.split('/').any(|part| DATA.contains(&part)))
+}
+
+fn owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a String> {
+    graph::owner(packages.iter(), file)
+        .filter(|dir| !has_dot_folder(dir, file) && !has_modules_folder(file))
+}
+
+fn is_dart(file: &str) -> bool {
+    file.ends_with(".dart")
+}
+
+fn test_owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a String> {
+    let dir = owner(packages, file)?;
+    let inside = file.strip_prefix(dir.as_str())?.trim_start_matches('/');
+    crate::dart_test::is_test_file(inside).then_some(dir)
+}
+
+/// The names that a manifest gives to its package and to those it needs.
+fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
+    let file = graph::join(dir, PUBSPEC);
+    let unread = |why: &str| {
+        CheckError(format!(
+            "{file} cannot be read: {why}. Next step: fix the file."
+        ))
+    };
+    let bytes =
+        git::read_project_file(root, &file).ok_or_else(|| unread("it is not a regular file"))?;
+    let spec: Value = yaml_serde::from_slice(&bytes).map_err(|error| unread(&error.to_string()))?;
+    let needs = SECTIONS
+        .iter()
+        .filter_map(|section| spec.get(section)?.as_mapping())
+        .flat_map(|section| section.keys())
+        .filter_map(|key| key.as_str().map(str::to_owned))
+        .collect();
+    let own = spec.get("name").and_then(Value::as_str).map(str::to_owned);
+    Ok((own, needs))
+}
+
+/// True when no part of the test file runs on the virtual machine.
+fn needs_browser(text: &str) -> bool {
+    text.lines()
+        .filter_map(|line| line.trim_start().strip_prefix("@TestOn("))
+        .filter_map(crate::graph::literal_start)
+        .any(|expression| {
+            let words = expression.split(['|', '&', ' ', '(', ')']);
+            words
+                .filter(|word| !word.is_empty())
+                .all(|word| BROWSERS.contains(&word))
+        })
+}
+
+/// True for an import that always counts. One with `if (…)` has another file for the virtual machine.
+fn imports_browser(text: &str) -> bool {
+    graph::dart_imports(text)
+        .unwrap_or_default()
+        .iter()
+        .any(|uri| BROWSER_LIBRARIES.contains(&uri.as_str()))
+}
+
+fn outermost(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    packages.iter().filter(|dir| {
+        !packages
+            .iter()
+            .any(|other| other != *dir && is_below(other, dir))
+    })
+}
+
+pub(crate) fn packages(root: &Path) -> Result<BTreeSet<String>, CheckError> {
+    Ok(folders(git::tree_paths(root, ".")?.iter()).0)
+}
+
+/// The analyzer reads the packages below its start too, but not those that the settings leave out there.
+fn starts(
+    files: &Files<'_>,
+    packages: &BTreeSet<String>,
+    picked: &BTreeSet<String>,
+    excluded: &Excluded<'_>,
+) -> Vec<String> {
+    let has_dart = |dir: &str| {
+        let mut dart = files.listed.iter().filter(|file| is_dart(file));
+        dart.any(|file| is_below(dir, file))
+    };
+    let mut found: Vec<String> = outermost(packages)
+        .filter(|dir| picked.iter().any(|one| is_below(dir, one)) && has_dart(dir))
+        .cloned()
+        .collect();
+    for dir in picked {
+        let start = found.iter().filter(|start| is_below(start, dir));
+        let start = start.max_by_key(|start| start.len());
+        let is_hidden =
+            start.is_some_and(|start| start != dir && excluded.hides_package(start, dir));
+        if is_hidden && has_dart(dir) {
+            found.push(dir.clone());
+        }
+    }
+    found
+}
+
+/// Each folder that the analyzer can start in.
+pub(crate) fn roots(root: &Path) -> Result<Vec<String>, CheckError> {
+    Ok(outermost(&packages(root)?).cloned().collect())
+}
+
+pub(crate) fn is_owned(packages: &BTreeSet<String>, file: &str) -> bool {
+    owner(packages, file).is_some()
+}
+
+impl Scope {
+    pub(crate) fn of(files: &Files<'_>) -> Result<Scope, CheckError> {
+        let (packages, data) = folders(files.listed.iter());
+        let (before, _) = folders(files.base.iter());
+        refuse_orphans(files, &packages, &before)?;
+        if packages.is_empty() {
+            return Ok(Scope::default());
+        }
+        let mut scope = Scope {
+            picked: picked(files, &packages, &before)?,
+            packages,
+            data,
+            ..Scope::default()
+        };
+        let text = |file: &str| {
+            git::read_project_file(files.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
+        };
+        let packages = &scope.packages;
+        let excluded = Excluded::new(files.root);
+        scope.roots = starts(files, packages, &scope.picked, &excluded);
+        for change in files.changes.iter().filter(|change| !change.deleted) {
+            let file = &change.path;
+            if !is_dart(file)
+                || owner(packages, file).is_none()
+                || !git::is_project_file(files.root, file)
+            {
+                continue;
+            }
+            let text = text(file).unwrap_or_default();
+            if crate::rules::is_generated(file, &text) {
+                scope.generated.insert(file.clone());
+                continue;
+            }
+            let start = scope.roots.iter().filter(|dir| is_below(dir, file));
+            let start = start.max_by_key(|dir| dir.len());
+            if start.is_some_and(|start| excluded.hides_file(start, file)) {
+                scope.left_out.insert(file.clone());
+            }
+            scope.format.push(file.clone());
+            if crate::dart_cover::counted(&scope.picked, file) && imports_browser(&text) {
+                scope.browser.insert(file.clone());
+            }
+        }
+        for file in files.listed {
+            let Some(dir) = owner(packages, file).filter(|dir| scope.picked.contains(*dir)) else {
+                continue;
+            };
+            let on_device = is_dart(file)
+                && file.ends_with("_test.dart")
+                && is_below(&graph::join(dir, "integration_test"), file);
+            if on_device {
+                scope.elsewhere.insert(file.clone());
+            } else if test_owner(packages, file).is_some()
+                && !scope.is_data(file)
+                && git::is_project_file(files.root, file)
+            {
+                if text(file).is_some_and(|text| needs_browser(&text)) {
+                    scope.elsewhere.insert(file.clone());
+                } else {
+                    let tests = scope.tests.entry(dir.clone()).or_default();
+                    tests.insert(file.clone());
+                }
+            }
+        }
+        let has_test = |dir: &String| {
+            let now = files.listed.iter();
+            now.filter_map(|file| test_owner(packages, file))
+                .any(|one| one == dir)
+        };
+        let had_test: BTreeSet<&String> = files
+            .base
+            .iter()
+            .filter_map(|file| test_owner(&before, file))
+            .collect();
+        scope.vanished = scope
+            .picked
+            .iter()
+            .filter(|dir| had_test.contains(dir) && !has_test(dir))
+            .cloned()
+            .collect();
+        Ok(scope)
+    }
+
+    fn is_data(&self, file: &str) -> bool {
+        self.data.iter().any(|dir| is_below(dir, file))
+    }
+
+    /// Whether a Dart job reads this file.
+    pub(crate) fn owns(&self, file: &str) -> bool {
+        is_dart(file) && owner(&self.packages, file).is_some()
+    }
+
+    pub(crate) fn needs_sdk_for_check(&self) -> bool {
+        !self.roots.is_empty() || !self.format.is_empty()
+    }
+
+    pub(crate) fn has_tests(&self) -> bool {
+        !self.tests.is_empty() || !self.vanished.is_empty()
+    }
+
+    fn is_counted(&self, file: &str) -> bool {
+        crate::dart_cover::counted(&self.picked, file)
+            && self.owns(file)
+            && !self.generated.contains(file)
+            && !self.browser.contains(file)
+            && !self.is_data(file)
+    }
+
+    pub(crate) fn has_source(&self, added: &Added) -> bool {
+        added.lines.iter().any(|line| self.is_counted(&line.path))
+            || added.unknown.iter().any(|path| self.is_counted(path))
+    }
+
+    /// The same as `has_source`, for a caller that has not read the added lines.
+    pub(crate) fn source(
+        &self,
+        root: &Path,
+        base: &str,
+        changes: &[Change],
+    ) -> Result<Added, CheckError> {
+        if self.picked.is_empty() {
+            return Ok(Added {
+                lines: Vec::new(),
+                unknown: Vec::new(),
+            });
+        }
+        Ok(git::added_lines_matching(root, base, changes, |path| {
+            self.is_counted(path)
+        })?)
+    }
+
+    pub(crate) fn unjudged(&self, changes: &[Change]) -> Vec<String> {
+        let tests = crate::unjudged::left(
+            "a device or a browser runs these Dart files and no job starts it",
+            &self.elsewhere,
+            changes,
+        );
+        let sources = crate::unjudged::browser_only(&self.browser);
+        let left_out = crate::unjudged::left_out(&self.left_out);
+        tests.into_iter().chain(sources).chain(left_out).collect()
+    }
+}
+
+/// The files of a package that is one no longer would lose their analyzer and their tests with no word.
+fn refuse_orphans(
+    files: &Files<'_>,
+    now: &BTreeSet<String>,
+    before: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    for dir in before.difference(now) {
+        let is_left = |file: &&String| {
+            is_dart(file)
+                && owner(before, file) == Some(dir)
+                && (owner(now, file).is_none() || test_owner(before, file).is_some())
+        };
+        let on_disk = |file: &&String| files.root.join(file).symlink_metadata().is_ok();
+        let left = files.listed.iter().find(is_left);
+        let left = left.or_else(|| files.base.iter().filter(is_left).find(on_disk));
+        let Some(left) = left else {
+            continue;
+        };
+        if dir.is_empty() {
+            return Err(CheckError(format!(
+                "the project holds Dart files, but the root is no Dart app any more: a Dart app has a root {PUBSPEC}. Without it no job analyzes {left}. Next step: restore {PUBSPEC}, or delete the Dart files that remain."
+            )));
+        }
+        return Err(CheckError(format!(
+            "the folder {dir} is no longer a Dart package, but {left} remains, so its checks and tests would vanish. Next step: restore {dir}/{PUBSPEC}, or delete the Dart files that remain."
+        )));
+    }
+    Ok(())
+}
+
+fn picked(
+    files: &Files<'_>,
+    packages: &BTreeSet<String>,
+    before: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, CheckError> {
+    let scripts: BTreeSet<String> = files
+        .listed
+        .iter()
+        .filter(|file| name(file) == MANIFEST && !has_modules_folder(file))
+        .map(|file| folder(file).to_owned())
+        .collect();
+    let mut found = BTreeSet::new();
+    for change in files.changes {
+        let file = &change.path;
+        if SETTINGS.contains(&name(file)) {
+            let below = |dir: &&String| is_below(folder(file), dir);
+            found.extend(packages.iter().filter(below).cloned());
+        }
+        let Some(dir) = owner(packages, file) else {
+            continue;
+        };
+        let is_script = graph::owner(scripts.iter(), file).is_some_and(|other| {
+            other.len() > dir.len() && !is_dart(file)
+                || other == dir && is_own_source(files.root, file)
+        });
+        if !is_script {
+            found.insert(dir.clone());
+        }
+    }
+    if files.changes.is_empty() {
+        return Ok(found);
+    }
+    if before.difference(packages).next().is_some() {
+        return Ok(packages.clone());
+    }
+    let mut names = BTreeMap::new();
+    for dir in packages {
+        names.insert(dir, manifest(files.root, dir)?);
+    }
+    let mut pending: Vec<String> = found.iter().cloned().collect();
+    while let Some(dir) = pending.pop() {
+        let Some((Some(name), _)) = names.get(&dir) else {
+            continue;
+        };
+        for (user, (_, needs)) in &names {
+            if needs.contains(name) && found.insert((*user).clone()) {
+                pending.push((*user).clone());
+            }
+        }
+    }
+    Ok(found)
+}

@@ -155,7 +155,7 @@ Each test start supplies its discovered files to the JUnit reader. A case name c
 
 `hard-eng verify` stores passing results for `js-test` and `changed-lines-covered`. `hard-eng check` stores the `js-lint`, `js-format` and `js-types` reports, passed or with findings, because the same inputs always give the same findings. A failed test is not stored: its result can depend on time or order, so it runs again.
 
-In a standalone Dart or Flutter app with a regular `pubspec.yaml` and no `package.json`, run `hard-eng check --base <commit>` after resolving packages. The job first checks the project's `tools.lock.json` for an installed Dart or Flutter pin (Dart first). An invalid pin stops the check. With no pin it looks for the SDK beside `flutter` on PATH, then for a standalone `dart` on PATH. It runs `dart analyze --format=json --fatal-infos --no-plugins` with a fresh analysis cache. It stores a version 1 report with an empty list and a successful exit, and also a report with findings, so the same failed state is answered without a second analysis. A report with findings holds full paths and answers only for the same folder. A report that cannot be trusted is never stored.
+A project with a Dart or Flutter package, alone or beside JavaScript packages, gets the job `dart-analyze` from `hard-eng check --base <commit>`. Resolve its packages first. It starts once in each outermost folder with a `pubspec.yaml` that holds a changed package or one that depends on it. When an `exclude` of the settings there leaves out a package below, and the change reaches that package, it starts in that package too. A changed file that an `exclude` still leaves out gets a line, because no analyzer reads it. The job first checks the project's `tools.lock.json` for an installed Dart or Flutter pin (Dart first). An invalid pin stops the check. With no pin it looks for the SDK beside `flutter` on PATH, then for a standalone `dart` on PATH. When the project states an exact Flutter version, it uses the `flutter` on PATH or one that fvm keeps, whichever has this version; with neither, the Dart jobs do not run and one line names both versions. The statement is the first one in `.fvmrc`, `.fvm/fvm_config.json`, `.tool-versions` or `environment: flutter:` of `pubspec.yaml`, from the project up to the top of the repository, or else the one `flutter-version` that all workflows share. It runs `dart analyze --format=json --fatal-infos --no-plugins` with a fresh analysis cache. It stores a version 1 report with an empty list and a successful exit, and also a report with findings, so the same failed state is answered without a second analysis. A report with findings holds full paths and answers only for the same folder. A report that cannot be trusted is never stored.
 
 From Dart 3.12 on the analyzer starts without plugins. A plugin such as `riverpod_lint` runs beside the analyzer, and on the same files the count of its findings changed from run to run, sometimes to none with a successful exit. Each plugin that the settings name gets one line, `not judged by dart-analyze: the analyzer plugin <name>`. An older Dart has no such option, so its plugins run and the result is not stored.
 
@@ -233,7 +233,7 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 
 `hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow is the constant `.github/workflows/ci.yml`, the file path that the host gives for a run.
 
-- A change in a standalone Dart app requires `dart-analyze` from the `check` host job. The other rules below apply to JavaScript and TypeScript projects. A project with no JavaScript package has its own section, "A project in another language, and what no job judges".
+- A change of a Dart package requires `dart-analyze` and, for a changed Dart file, `dart-format` from the `check` host job. A package with tests requires `dart-test` from the `verify` host job, and a changed Dart source file requires `dart-lines-covered`. The jobs with `js` in their name apply to JavaScript and TypeScript packages. A project with no JavaScript package has its own section, "A project in another language, and what no job judges".
 - `switch-offs-added` is expected for every change that has a file, and `js-types` when it judges a picked package.
 - `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads.
 - `secrets` is expected when a file is added or edited, whoever owns it, also outside every package.
@@ -393,7 +393,7 @@ A merge ends with the exact `hard-eng delivered` command, because the run of the
 
 - A pull request that is not merged is refused with the next step.
 - Only a run of `.github/workflows/ci.yml` with the event `push`, on the base branch of the pull request, counts, and the newest attempt of the newest such run. A run of another pull request or event on the same commit is neither proof nor failure. A release pull request into the default branch is judged the same way, by the push runs of that branch.
-- A run passes when it succeeded and its host jobs `check` and `verify` succeeded. A skipped host job passes only when the job `stage` of the same run succeeded, because the workflow skips it only when `stage` said `covered` or `nothing`. A Dart app needs no `verify`. The line says what the pass rests on.
+- A run passes when it succeeded and its host jobs `check` and `verify` succeeded. A skipped host job passes only when the job `stage` of the same run succeeded, because the workflow skips it only when `stage` said `covered` or `nothing`. The line says what the pass rests on.
 - No run, a queued run and a running run are `waiting`, never a failure.
 - A cancelled or failed run of the merged commit is told at once. Then the later commits of the base branch that hold the merged commit are judged in order, and the first one that passed stands for it. A failed later commit is printed and does not end the search.
 - A later commit where each path of the pull request is back to its content before the merge does not count (`reverted`). Paths that are partly back are named (`partly-back`).
@@ -479,7 +479,7 @@ A project whose root is no JavaScript package, for example in Python, Rust or Sw
 
 - `check` runs `own-rules` on the languages that the engine reads, and `switch-offs-added`. A changed JavaScript file gets `js-format` and `js-lint` too. No package has to be installed.
 - `verify` runs no test, says so with exit 0, and names what `check` still owes. `jobs` names the same jobs as `check`. A change reaches every deploy unit.
-- When the root `package.json` goes away and JavaScript or TypeScript files stay, the project is refused with "no package was found", also when a root `pubspec.yaml` takes its place. A Dart app that loses its root `pubspec.yaml`, or gets a root `package.json`, is refused while Dart files stay. A project that has both and had none or both of them at the base is no Dart app: its Dart files are named as not judged.
+- When the root `package.json` goes away and JavaScript or TypeScript files stay, the project is refused with "no package was found", also when a root `pubspec.yaml` takes its place. A Dart package that loses its `pubspec.yaml` is refused while Dart files stay that no other package takes over, or while its tests stay. A Dart file in no package is named as not judged. A root `package.json` beside `pubspec.yaml` changes nothing for the Dart files.
 
 In each project, `check` names what no type job and no test job judges, with a count and the first file. A passed check then still passes.
 
@@ -746,7 +746,17 @@ The first line of a function also runs when its file is loaded. So a function co
 
 ## Dart tests, coverage and format
 
-No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`. Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.
+`check` runs `dart-analyze` and `dart-format`. `verify` runs `dart-test` and `dart-lines-covered`. They run in the same command as the jobs of the JavaScript packages, with the same records and the same last line.
+
+- A package is a folder with a `pubspec.yaml`. One below a folder `test`, `tests` or `fixtures` is data of a test and gets no job of its own, and neither does one below a dot folder.
+- A change picks its package and each package that names it as a dependency. `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `dart_test.yaml`, `build.yaml` and `tools.lock.json` count for each package below them.
+- `verify` runs all tests of each picked package that has a `test` folder with `_test.dart` files. A package that lost all its tests fails.
+- A pass of one package is stored. The key holds the files of the repository, the SDK, the packages outside and the tools of the Flutter engine. A failure is never stored, so it runs again.
+- A test that needs a browser (`@TestOn('browser')`) and a test in `integration_test` is not started. A changed one gets a line that says so.
+- A generated Dart file is not formatted and its lines need no test.
+- With no SDK the four jobs are owed as `no-tool`, and the other jobs still run. With packages that are not resolved, the job fails and names `pub get`.
+
+Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.
 
 `dart_test::run` starts `dart test` with a JSON file report and an LCOV report, or `flutter test --no-pub --machine --coverage`, in one package folder. Both are asked for branch coverage too. It refuses a package with no `.dart_tool/package_config.json` in that folder or above it, and deletes the reports of an earlier run first. `dart_test::uses_flutter` reads from `pubspec.yaml` which of the two a package needs.
 
@@ -769,7 +779,7 @@ No command calls these parts yet. They are readers and process starts for the Da
 - A changed file that holds `coverage:ignore` is a finding.
 - A report that is cut off is invalid.
 
-`dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
+`hard-eng format` writes the format of the changed Dart files too. `dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
 ## Supply chain checks
 
 Two jobs of `hard-eng check` keep leaked secrets and unsafe packages out of a change of a TypeScript project: `secrets` and `packages`. Neither sends a request. The readers are in `src/secrets.rs` and `src/packages.rs`, the jobs in `src/supply.rs`. The tests use a stand-in for each tool and recorded reports, so they need no network. A build with debug assertions takes the tools from the folder in `HARD_ENG_TEST_SCANNERS`; a release build does not read that variable.

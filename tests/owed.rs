@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod faults;
 mod locks;
 mod scratch;
@@ -427,6 +428,9 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::TEST, None),
         (jobs::COVERED, Some(jobs::TEST)),
         (jobs::ANALYZE, None),
+        (jobs::DART_FORMAT, None),
+        (jobs::DART_TEST, None),
+        (jobs::DART_COVERED, Some(jobs::DART_TEST)),
     ];
     assert_eq!(
         names,
@@ -823,13 +827,20 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     repo.root = repo.root.join("app");
     fs::create_dir(&repo.root)?;
     fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
-    ws::git(&repo.root, &["add", "pubspec.yaml"])?;
+    fs::write(repo.root.join(".gitignore"), ".dart_tool/\n")?;
+    fs::create_dir(repo.root.join(".dart_tool"))?;
+    fs::write(
+        repo.root.join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    ws::git(&repo.root, &["add", "pubspec.yaml", ".gitignore"])?;
     ws::git(&repo.root, &["commit", "-qm", "app"])?;
     repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
-    fs::write(repo.root.join("main.dart"), "void main() {}\n")?;
+    fs::create_dir(repo.root.join("test"))?;
+    fs::write(repo.root.join("test/data.dart"), "void main() {}\n")?;
     let run = || repo.run_with_env("check", &[("PATH", &path)]);
-    executable(&dart, r#"echo '{"version":1,"diagnostics":[]}'"#)?;
-    assert_eq!(last(&run()?, 0, true), "1 passed here, 0 failed, 0 owed");
+    dart_sdk::dart(&dart, r#"echo '{"version":1,"diagnostics":[]}'"#)?;
+    assert_eq!(last(&run()?, 0, true), "5 passed here, 0 failed, 0 owed");
     let records = repo.records(&[jobs::ANALYZE])?;
     let record = repo
         .records
@@ -839,13 +850,21 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
     fs::create_dir(&record)?;
     let out = run()?;
     assert!(ws::text(&out.stderr).contains("a file operation failed"));
-    stopped(&repo, &out, &[jobs::ANALYZE]);
-    executable(&dart, "echo invalid")?;
+    let planned = [
+        jobs::SWITCH_OFFS,
+        jobs::OWN_RULES,
+        jobs::SECRETS,
+        jobs::ANALYZE,
+        jobs::DART_FORMAT,
+    ];
+    stopped(&repo, &out, &planned);
+    dart_sdk::dart(&dart, "echo invalid")?;
     let out = run()?;
     assert!(ws::text(&out.stderr).contains("a file operation failed"));
-    assert_eq!(
-        last(&out, 1, false),
-        "0 passed here, 1 failed: dart-analyze, 0 owed"
+    let end = last(&out, 1, false);
+    assert!(
+        end.starts_with("0 passed here, 1 failed: dart-analyze, 4 owed: switch-offs-added "),
+        "{end}"
     );
     fs::remove_dir(record)?;
     let out = repo.run_with_env(
@@ -856,29 +875,30 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
         )],
     )?;
     assert!(ws::text(&out.stderr).contains("git add failed"));
-    assert_eq!(
-        last(&out, 1, false),
-        "0 passed here, 1 failed: dart-analyze, 0 owed"
+    let end = last(&out, 1, false);
+    assert!(
+        end.starts_with("0 passed here, 0 failed, 5 owed: switch-offs-added (run-stopped)"),
+        "{end}"
     );
-    executable(
+    dart_sdk::dart(
         &dart,
-        r#"echo >> main.dart
+        r#"echo >> test/data.dart
 echo '{"version":1,"diagnostics":[]}'"#,
     )?;
     let moved = last(&run()?, 1, false);
     assert!(
         moved.starts_with(
-            "0 passed here, 0 failed, 1 owed: dart-analyze (run-stopped) run hard-eng check "
+            "0 passed here, 0 failed, 5 owed: switch-offs-added (run-stopped), own-rules (run-stopped), secrets (run-stopped), dart-analyze (run-stopped), dart-format (run-stopped) run hard-eng check "
         ),
         "{moved}"
     );
-    executable(&dart, "echo invalid")?;
+    dart_sdk::dart(&dart, "echo invalid")?;
     let (_, replay) = moved.split_once(" run ").ok_or("no analyzer command")?;
     assert_eq!(
         last(&shell(&repo, &repo.root, &path, replay)?, 1, false),
-        "0 passed here, 1 failed: dart-analyze, 0 owed"
+        "4 passed here, 1 failed: dart-analyze, 0 owed"
     );
-    fs::remove_file(repo.root.join("main.dart"))?;
+    fs::remove_file(repo.root.join("test/data.dart"))?;
     assert_eq!(last(&run()?, 0, true), EMPTY);
     Ok(())
 }
@@ -1041,9 +1061,14 @@ fn a_missing_sdk_owes_the_analyzer() -> Fine {
     repo.root = repo.root.join("app");
     fs::create_dir(&repo.root)?;
     fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
+    fs::create_dir(repo.root.join("test"))?;
+    fs::write(repo.root.join("test/data.dart"), "void main() {}\n")?;
     let out = repo.run_with_env("check", &[("PATH", "/usr/bin:/bin")])?;
-    assert!(ws::text(&out.stderr).contains("Dart SDK unavailable"));
-    stopped(&repo, &out, &[jobs::ANALYZE]);
+    let said = ws::text(&out.stderr);
+    assert!(said.contains(": not run, Dart SDK unavailable"), "{said}");
+    let end = last(&out, 1, false);
+    let owed = "3 passed here, 0 failed, 2 owed: dart-analyze (no-tool), dart-format (no-tool) run hard-eng check --base ";
+    assert!(end.starts_with(owed), "the other jobs ran: {end}");
     Ok(())
 }
 

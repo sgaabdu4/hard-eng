@@ -21,7 +21,7 @@ const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 15] = [
+const KNOWN: [&str; 18] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
@@ -37,6 +37,9 @@ const KNOWN: [&str; 15] = [
     jobs::ANALYZE,
     jobs::TEST,
     jobs::COVERED,
+    jobs::DART_FORMAT,
+    jobs::DART_TEST,
+    jobs::DART_COVERED,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -392,7 +395,10 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::WORKFLOWS
         | jobs::SHELL
         | jobs::TEST
-        | jobs::COVERED => Some(Class::Diff),
+        | jobs::COVERED
+        | jobs::DART_FORMAT
+        | jobs::DART_TEST
+        | jobs::DART_COVERED => Some(Class::Diff),
         _ => None,
     }
 }
@@ -452,8 +458,8 @@ pub struct Listed {
 }
 
 impl Listed {
-    /// A name that no host job runs makes the whole list unread. `verify` does not know a project of the analyzer, so there its part is never read.
-    pub fn of(names: Option<Vec<&'static str>>, analyzer: bool) -> Listed {
+    /// A name that no host job runs makes the whole list unread.
+    pub fn of(names: Option<Vec<&'static str>>) -> Listed {
         let names = names.filter(|names| names.iter().all(|name| jobs::host_job(name).is_some()));
         let part = |host: &str| match &names {
             None => Jobs::Unread,
@@ -469,11 +475,7 @@ impl Listed {
         };
         Listed {
             check: part(jobs::CHECK_HOST),
-            verify: if analyzer {
-                Jobs::Unread
-            } else {
-                part(jobs::VERIFY_HOST)
-            },
+            verify: part(jobs::VERIFY_HOST),
         }
     }
 
@@ -1012,7 +1014,7 @@ fn pushed(
         let found = jobs::at(project, before).ok()?;
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
-    let mut listed = Listed::of(listed, crate::analyzer::app(project));
+    let mut listed = Listed::of(listed);
     // Git gives `top` as a real path, and CI names the project from the repository.
     let real = project.canonicalize();
     if !real.is_ok_and(|real| crate::key::installed(&real, &top)) {

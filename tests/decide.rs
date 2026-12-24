@@ -241,7 +241,13 @@ struct World {
 const HOSTS: [&str; 2] = ["check", "verify"];
 
 fn host_of(job: &str) -> &'static str {
-    if job == "js-test" || job == "changed-lines-covered" {
+    let of_verify = [
+        "js-test",
+        "changed-lines-covered",
+        "dart-test",
+        "dart-lines-covered",
+    ];
+    if of_verify.contains(&job) {
         "verify"
     } else {
         "check"
@@ -1327,16 +1333,19 @@ fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Err
         fs::write(repo.root.join("app/lib/app.dart"), "int value = 1;\n")?;
         Ok(())
     })?;
-    assert_eq!(case.jobs, ["dart-analyze"]);
+    assert!(
+        case.jobs.contains(&"dart-analyze".to_owned()),
+        "{:?}",
+        case.jobs
+    );
     case.review("[]")?;
     let clean = br#"{"version":1,"diagnostics":[]}"#;
-    let record = record(
-        "dart-analyze",
-        &case.tree,
-        &case.repo.base,
-        ci_writer(RUN, 1),
-        Outcome::Success,
-    );
+    let mut written = Vec::new();
+    for job in case.jobs.iter().filter(|job| host_of(job) == "check") {
+        let writer = ci_writer(RUN, 1);
+        let one = record(job, &case.tree, &case.repo.base, writer, Outcome::Success);
+        written.push((format!("{job}.json"), one.to_json()?.into_bytes()));
+    }
     for body in [
         None,
         Some(&b"{"[..]),
@@ -1344,7 +1353,7 @@ fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Err
         Some(&clean[..]),
     ] {
         let mut world = standard(&case)?;
-        let mut files = vec![("dart-analyze.json".into(), record.to_json()?.into_bytes())];
+        let mut files = written.clone();
         if let Some(bytes) = body {
             files.push(("dart-analyze.report.json".into(), bytes.to_vec()));
         }

@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod faults;
 mod missing;
 mod scratch;
@@ -6,7 +7,6 @@ mod ws;
 use serde_json::Value;
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use ws::{Repo, git, ready, repo, text};
 
@@ -234,11 +234,9 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
     fs::write(repo.root.join("lib/load.dart"), dropped)?;
     commit(&repo)?;
     let sdk = repo.root.with_file_name("sdk");
-    fs::create_dir_all(sdk.join("bin"))?;
+    let answer = "echo '{\"version\":1,\"diagnostics\":[{\"code\":\"undefined_function\",\"location\":{\"file\":\"lib/load.dart\",\"range\":{\"start\":{\"line\":2}}}}]}'\nexit 3\n";
+    dart_sdk::dart(&sdk.join("bin/dart"), answer)?;
     fs::write(sdk.join("version"), "3.14.2")?;
-    let answer = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[{\"code\":\"undefined_function\",\"location\":{\"file\":\"lib/load.dart\",\"range\":{\"start\":{\"line\":2}}}}]}'\nexit 3\n";
-    fs::write(sdk.join("bin/dart"), answer)?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
     let path = format!(
         "{}:/usr/bin:/bin",
         hard_eng::git::path_text(&sdk.join("bin"))?
@@ -252,7 +250,14 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
     );
     assert_eq!(
         told.report["jobs"],
-        serde_json::json!(["dart-analyze", "own-rules", "missing"])
+        serde_json::json!([
+            "switch-offs-added",
+            "own-rules",
+            "dart-format",
+            "dart-analyze",
+            "secrets",
+            "missing"
+        ])
     );
     assert_eq!(told.report["counts"]["own-rules silent-drops"], 1);
     let is_analyzed =
@@ -291,8 +296,7 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
             ("tools/run", "#!/usr/bin/env ruby\nexit 0\n"),
             ("vendor/node_modules/x/i.js", "export const x=1\n"),
             ("scripts/bad.ts", "export const wrong: string = 8;\n"),
-            ("apps/m/pubspec.yaml", "name: m\n"),
-            ("apps/m/lib/a.dart", "void main() => undefinedCall();\n"),
+            ("tools/a.dart", "void main() => undefinedCall();\n"),
         ],
     )?;
     git(&repo.root, &["add", "-f", "vendor"])?;
@@ -324,7 +328,7 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
         "not judged: 1 file read only by the secret scan: .go, tools/m.go",
         "not judged: 1 file with no types job, no package owns it: scripts/bad.ts",
         "not judged: 1 file with no types job, a setting that a tool reads: packages/shared/vite.config.ts",
-        "not judged: 1 file with no analyzer, it is in no app at the root: apps/m/lib/a.dart",
+        "not judged: 1 file with no analyzer, no Dart package owns it: tools/a.dart",
         "not judged: 1 file with no format, written by a tool or marked: packages/shared/src/brand.ts",
     ] {
         assert!(told.has(note), "{note}: {}", told.said);

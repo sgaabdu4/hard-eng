@@ -1,17 +1,18 @@
-use crate::git::{self, TreeHasher};
+use crate::git;
 use crate::key::Disk;
-use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
-use crate::work::{self, CheckError, Job, Stamp, Summary, io};
+use crate::work::{self, CheckError, Job, io};
 use crate::{booking, jobs, tools, unjudged};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod excluded;
 mod generated;
 mod packages;
+pub(crate) use excluded::Excluded;
 use packages::{Packages, Scope};
 
 pub(crate) const REPORT: &str = "dart-analyze.report.json";
@@ -26,6 +27,41 @@ const FLAGS: [&str; 5] = [
     "--fatal-infos",
     NO_PLUGINS,
 ];
+
+/// The folder of a Dart SDK, which can lie inside Flutter.
+#[derive(Clone)]
+pub(crate) struct Sdk(PathBuf);
+
+/// The parts of Flutter beside its Dart SDK that a test runs with.
+const FLUTTER_FOLDERS: [&str; 3] = [
+    "artifacts/engine/common",
+    "artifacts/engine/HOST",
+    "artifacts/material_fonts",
+];
+const FLUTTER_FILES: [&str; 2] = ["flutter_tools.snapshot", "engine.stamp"];
+
+impl Sdk {
+    pub(crate) fn dart(&self) -> PathBuf {
+        self.0.join("bin/dart")
+    }
+
+    fn cache(&self) -> Option<&Path> {
+        let cache = self.0.parent()?;
+        cache.ends_with("bin/cache").then_some(cache)
+    }
+
+    pub(crate) fn flutter(&self) -> Option<PathBuf> {
+        let flutter = self.cache()?.with_file_name("flutter");
+        flutter.is_file().then_some(flutter)
+    }
+
+    /// What names the SDK in the key of a record.
+    pub(crate) fn version(&self) -> Result<String, CheckError> {
+        fs::read(self.0.join("version"))
+            .map(|bytes| sha256_hex(&bytes))
+            .map_err(io)
+    }
+}
 
 /// Dart 3.12.0 is the first version that takes the option. An older one ends with a usage error.
 fn can_leave_plugins_out(version: &str) -> bool {
@@ -44,10 +80,6 @@ fn flags(sdk: &Path) -> Result<(&'static [&'static str], bool), CheckError> {
     let is_left_out = can_leave_plugins_out(&version);
     let end = FLAGS.len() - usize::from(!is_left_out);
     Ok((FLAGS.get(..end).unwrap_or_default(), is_left_out))
-}
-
-pub(crate) fn app(root: &Path) -> bool {
-    git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
 }
 
 fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
@@ -72,7 +104,7 @@ fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
     .then_some(root)
 }
 
-fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<PathBuf, CheckError> {
+pub(crate) fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<Sdk, CheckError> {
     let bad = |error: tools::ToolsError| CheckError(error.to_string());
     let lock = match fs::read_to_string(root.join("tools.lock.json")) {
         Ok(text) => tools::parse_lock(&text).map_err(bad)?,
@@ -94,16 +126,22 @@ fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<PathBuf, CheckError> {
             )
             .map_err(bad)?;
             return sdk_root(&binary, tool == "flutter")
+                .map(Sdk)
                 .ok_or_else(|| CheckError(format!("no Dart SDK in the {tool} pin")));
         }
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
-    for tool in ["flutter", "dart"] {
-        if let Some(sdk) = std::env::split_paths(&path)
-            .find_map(|dir| sdk_root(&dir.join(tool), tool == "flutter"))
-        {
-            return Ok(sdk);
-        }
+    let on_path = |tool: &str, is_flutter: bool| {
+        std::env::split_paths(&path)
+            .map(|dir| dir.join(tool))
+            .find(|binary| sdk_root(binary, is_flutter).is_some())
+    };
+    let flutter = crate::flutter_version::choose(root, on_path("flutter", true))?;
+    let found = flutter
+        .and_then(|binary| sdk_root(&binary, true))
+        .or_else(|| sdk_root(&on_path("dart", false)?, false));
+    if let Some(sdk) = found {
+        return Ok(Sdk(sdk));
     }
     Err(CheckError(
         "Dart SDK unavailable. Put flutter or dart on PATH.".into(),
@@ -130,16 +168,21 @@ fn directives(
         let unknown = || format!("cannot read Dart directives in {}", git::shown(&file));
         let source = fs::read_to_string(&file).map_err(|_| unknown())?;
         let place = packages.source(&file).unwrap_or_else(|| file.clone());
-        let mut uris: Vec<String> = crate::graph::dart_uris(&source)
-            .ok_or_else(unknown)?
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if packages.in_repository(&file) {
+        let is_own = packages.in_repository(&file);
+        let quick = if is_own {
+            None
+        } else {
+            crate::graph::dart_head(&source)
+        };
+        let mut uris = match quick {
+            Some(uris) => uris,
+            None => crate::graph::dart_uris(&source).ok_or_else(unknown)?,
+        };
+        if is_own {
             for (_, rest) in source.lines().filter_map(|l| l.split_once("@docImport")) {
                 let line = format!("import {rest}");
                 let named = crate::graph::dart_uris(&line).filter(|uris| !uris.is_empty());
-                uris.extend(named.ok_or_else(unknown)?.into_iter().map(str::to_owned));
+                uris.extend(named.ok_or_else(unknown)?);
             }
         }
         for uri in uris {
@@ -182,6 +225,42 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
+    /// The names and the content of all that lies outside the repository.
+    fn outer(&self, top: &Path, packages: &Packages) -> Result<Vec<String>, String> {
+        if packages
+            .roots
+            .iter()
+            .any(|(dir, real)| [dir, real].iter().any(|p| p.starts_with(top.join(".git"))))
+        {
+            return Err("package root in Git metadata".into());
+        }
+        let mut inputs = Vec::new();
+        for (dir, real) in packages.roots.iter().filter(|(dir, real)| dir != real) {
+            inputs.push(format!("{dir:?} is {real:?}"));
+        }
+        let outside: BTreeSet<&Path> = packages
+            .outside()
+            .map(PathBuf::as_path)
+            .chain([self.sdk])
+            .collect();
+        for dir in outside {
+            self.refuse_overlap(dir)?;
+            inputs.push(git::shown(dir));
+            let unread = |link: &Path| dir != self.sdk && packages.tool_link(link, self.root);
+            let digest = Disk::directory(dir, self.store, &unread, |_, _| Ok(()));
+            inputs.push(digest.map_err(|e| e.0)?);
+        }
+        Ok(inputs)
+    }
+
+    fn refuse_overlap(&self, dir: &Path) -> Result<(), String> {
+        let is_store = self.store.is_some_and(|s| s.stats(dir).starts_with(dir));
+        if self.records.starts_with(dir) || is_store {
+            return Err("the store or records overlap analyzer inputs".into());
+        }
+        Ok(())
+    }
+
     fn key(&self, mut inspect: impl FnMut(&Path, &Packages)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
         let (flags, is_left_out) = flags(self.sdk).map_err(|e| e.0)?;
@@ -193,13 +272,6 @@ impl Inputs<'_> {
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
         let packages = Packages::read(self.root, &top)?;
         let scope = Scope::read(self.root, &packages).map_err(|e| e.0)?;
-        if packages
-            .roots
-            .iter()
-            .any(|(dir, real)| [dir, real].iter().any(|p| p.starts_with(top.join(".git"))))
-        {
-            return Err("package root in Git metadata".into());
-        }
         let mut inputs = vec![
             env!("PROGRAM_BUILD").to_owned(),
             jobs::ANALYZE.into(),
@@ -214,39 +286,60 @@ impl Inputs<'_> {
         for name in work::KEPT_ENV {
             inputs.push(format!("{name} {:?}", std::env::var_os(name)));
         }
-        for (dir, real) in packages.roots.iter().filter(|(dir, real)| dir != real) {
-            inputs.push(format!("{dir:?} is {real:?}"));
-        }
-        let outside: BTreeSet<&Path> = packages
-            .outside()
-            .map(PathBuf::as_path)
-            .chain([self.sdk])
-            .collect();
-        for dir in std::iter::once(top.as_path()).chain(outside) {
-            if self.records.starts_with(dir)
-                || self.store.is_some_and(|s| s.stats(dir).starts_with(dir))
-            {
-                return Err("the store or records overlap analyzer inputs".into());
-            }
-            if dir != top {
-                inputs.push(git::shown(dir));
-            }
-            let unread = |link: &Path| dir != self.sdk && packages.tool_link(link, self.root);
-            let digest = Disk::directory(dir, self.store, &unread, |path, is_link| {
-                if dir == top {
-                    let mut found = |file: &Path| inspect(file, &packages);
-                    scope.judge(&dir.join(path), is_link, &packages, &mut found)?;
-                }
-                Ok(())
-            });
-            inputs.push(digest.map_err(|e| e.0)?);
-        }
+        self.refuse_overlap(&top)?;
+        let unread = |link: &Path| packages.tool_link(link, self.root);
+        let digest = Disk::directory(&top, self.store, &unread, |path, is_link| {
+            let mut found = |file: &Path| inspect(file, &packages);
+            scope.judge(&top.join(path), is_link, &packages, &mut found)
+        });
+        inputs.push(digest.map_err(|e| e.0)?);
+        inputs.extend(self.outer(&top, &packages)?);
         Ok(sha256_hex(format!("{inputs:?}").as_bytes()))
     }
 }
 
+/// What the tests of `package` read outside the repository.
+pub(crate) fn outside(
+    package: &Path,
+    sdk: &Sdk,
+    store: Option<&Store>,
+    records: &Path,
+    is_flutter: bool,
+) -> Result<Vec<String>, String> {
+    let inputs = Inputs {
+        root: package,
+        sdk: &sdk.0,
+        records,
+        tree: "",
+        base: "",
+        store,
+    };
+    let top = git::repository(package).map_err(|e| e.0)?;
+    let mut found = inputs.outer(&top, &Packages::read(package, &top)?)?;
+    if let Some(cache) = sdk.cache().filter(|_| is_flutter) {
+        let host = match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("macos", _) => "darwin-x64",
+            (_, "aarch64") => "linux-arm64",
+            _ => "linux-x64",
+        };
+        for name in FLUTTER_FOLDERS {
+            let dir = cache.join(name.replace("HOST", host));
+            if packages::there(&dir) {
+                let digest = Disk::directory(&dir, store, &|_| false, |_, _| Ok(()));
+                found.push(digest.map_err(|e| e.0)?);
+            }
+        }
+        for name in FLUTTER_FILES {
+            let bytes = fs::read(cache.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            found.push(sha256_hex(&bytes));
+        }
+    }
+    Ok(found)
+}
+
 /// The key of a failed run, or none when a part of its inputs has no name. `is_strict` also follows each directive.
 pub(crate) fn failure_key(
+    project: &Path,
     root: &Path,
     base: &str,
     tree: &str,
@@ -256,7 +349,7 @@ pub(crate) fn failure_key(
 ) -> Option<String> {
     let inputs = Inputs {
         root,
-        sdk: &dart_sdk(root, Some(store)).ok()?,
+        sdk: &dart_sdk(project, Some(store)).ok()?.0,
         records,
         tree,
         base,
@@ -315,8 +408,11 @@ fn placed(outcome: Outcome, root: &Path) -> Outcome {
     Outcome::Findings { count, locations }
 }
 
-fn plugins(root: &Path) -> Result<Option<String>, CheckError> {
-    let names = Packages::plugins(root, &git::repository(root)?);
+fn plugins(roots: &[PathBuf]) -> Result<Option<String>, CheckError> {
+    let mut names = BTreeSet::new();
+    for root in roots {
+        names.extend(Packages::plugins(root, &git::repository(root)?));
+    }
     let word = if names.len() == 1 {
         "plugin"
     } else {
@@ -333,62 +429,73 @@ fn plugins(root: &Path) -> Result<Option<String>, CheckError> {
     }))
 }
 
-pub(crate) fn run(
-    options: &crate::check::Options,
-    writer: &Writer,
-    store: Option<&Store>,
-    ledger: &mut work::RunLedger,
-) -> Result<Summary, CheckError> {
-    let root = options.root.canonicalize().map_err(io)?;
-    git::refuse_hidden(&root)?;
-    let git::Compared { asked, from: base } = git::compared(&root, &options.base)?;
-    let changes = git::changes(&root, &base)?;
-    if changes.is_empty() {
-        return Ok(Summary {
-            passed: true,
-            lines: vec![
-                "hard-eng check: pass, no file changed".into(),
-                crate::owed::end_line(&[]),
-            ],
-        });
-    }
-    work::refuse_replaced_package(&root, &base)?;
-    ledger.plan(
-        &asked,
-        vec![jobs::Expected {
-            workflow: jobs::WORKFLOW.into(),
-            job: jobs::ANALYZE.into(),
-        }],
-    );
-    let sdk = dart_sdk(&root, store)?;
-    let hasher = TreeHasher::new(&root);
-    let tree = hasher.hash()?;
-    let dir = work::absolute(&options.records)?.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let evidence = dir.join(REPORT);
-    let inputs = Inputs {
-        root: &root,
-        sdk: &sdk,
-        records: &dir,
-        tree: &tree,
-        base: &base,
-        store,
-    };
-    let mut key = inputs.key(|_, _| {});
-    let read = |code| placed(report::read(&Format::DartAnalyzer, code, &evidence), &root);
-    let stored = match (store, &key) {
-        (Some(store), Ok(key)) => answered(store, key, &root, &evidence, &read)?,
-        _ => None,
-    };
-    let hit = stored.is_some();
-    let mut is_saved = false;
-    let outcome = if let Some(outcome) = stored {
-        outcome
-    } else {
+pub(crate) struct Run<'a> {
+    pub(crate) project: &'a Path,
+    /// The folders from the project that the analyzer starts in.
+    pub(crate) roots: &'a [String],
+    pub(crate) dir: &'a Path,
+    pub(crate) tree: &'a str,
+    pub(crate) base: &'a str,
+    pub(crate) store: Option<&'a Store>,
+}
+
+pub(crate) struct Analyzed {
+    pub(crate) job: Job,
+    pub(crate) is_hit: bool,
+    pub(crate) lines: Vec<String>,
+    pub(crate) notes: Vec<String>,
+    /// An input outside the tree of Git changed while the analyzer ran.
+    pub(crate) is_moved: bool,
+}
+
+struct Part {
+    job: Job,
+    is_hit: bool,
+    is_moved: bool,
+    unused: Option<String>,
+}
+
+impl Run<'_> {
+    fn part(&self, sdk: &Sdk, root: &Path, evidence: PathBuf) -> Result<Part, CheckError> {
+        let store = self.store;
+        let inputs = Inputs {
+            root,
+            sdk: &sdk.0,
+            records: self.dir,
+            tree: self.tree,
+            base: self.base,
+            store,
+        };
+        let mut key = store.map(|store| (store, inputs.key(|_, _| {})));
+        let read = |code| {
+            placed(
+                report::read(&Format::DartAnalyzer, code, &evidence),
+                self.project,
+            )
+        };
+        let part = |outcome, is_hit, is_moved, unused| Part {
+            job: Job {
+                name: jobs::ANALYZE,
+                inputs: String::new(),
+                evidence: evidence.clone(),
+                outcome,
+                skipped: false,
+            },
+            is_hit,
+            is_moved,
+            unused,
+        };
+        if let Some((store, Ok(key))) = &key
+            && let Some(outcome) = answered(store, key, root, &evidence, &read)?
+        {
+            work::stat("result store: hit");
+            return Ok(part(outcome, true, false, None));
+        }
         let cache = work::TempFolder::create("analyzer-cache")?;
-        let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
-            let mut cmd = work::tool_command(&sdk.join("bin/dart"), &root);
-            cmd.args(flags(&sdk)?.0)
+        let unit = git::shown(root.strip_prefix(self.project).unwrap_or(root));
+        let output = booking::run(self.project, jobs::ANALYZE, [unit], |lease| {
+            let mut cmd = work::tool_command(&sdk.dart(), root);
+            cmd.args(flags(&sdk.0)?.0)
                 .arg(format!("--cache={}", git::shown(cache.path())));
             lease.output(cmd).map_err(io)
         })?;
@@ -401,93 +508,113 @@ pub(crate) fn run(
         {
             why.push_str(&format!(": {line}"));
         }
-        ledger.note_outcome(jobs::ANALYZE, &outcome);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
         let after = |file: &Path, packages: &Packages| {
-            if store.is_some() && refusal.is_none() {
-                refusal = directives(file, &root, packages, &mut seen).err();
+            if refusal.is_none() {
+                refusal = directives(file, root, packages, &mut seen).err();
             }
         };
-        if hasher.hash()? != tree || key.is_ok() && inputs.key(after) != key {
-            return Ok(Summary {
-                passed: false,
-                lines: vec![
-                    "hard-eng: an analyzer input changed during the run".into(),
-                    ledger.stopped_line(options),
-                ],
-            });
+        if let Some((_, before @ Ok(_))) = &key
+            && inputs.key(after) != *before
+        {
+            return Ok(part(outcome, false, true, None));
         }
-        if let Some(reason) = refusal {
-            key = Err(reason);
+        if let (Some(reason), Some((_, key))) = (refusal, &mut key) {
+            *key = Err(reason);
         }
         let place = |key: &String| match outcome {
             Outcome::Pass => Some(key.clone()),
-            Outcome::Findings { .. } => Some(failed(key, &root)),
+            Outcome::Findings { .. } => Some(failed(key, root)),
             Outcome::Invalid(_) => None,
         };
-        if let (Some(store), Some(place)) = (store, key.as_ref().ok().and_then(place)) {
-            store.save_report(&place, &output.stdout)?;
-            is_saved = true;
-        }
-        outcome
-    };
-    let passed = outcome == Outcome::Pass;
-    let unused = match (&key, store) {
-        (Err(why), Some(_)) => format!(", result store: not used ({why})"),
-        _ => String::new(),
-    };
-    work::stat(match (store, hit) {
-        (None, _) => "result store: off",
-        (_, true) => "result store: hit",
-        _ if is_saved => "result store: miss, stored",
-        _ => "result store: miss",
-    });
-    let job = Job {
-        name: jobs::ANALYZE,
-        inputs: key.unwrap_or_else(|_| work::identity(&root, jobs::ANALYZE, &[], &[])),
-        evidence,
-        outcome,
-        skipped: false,
-    };
-    let stamp = Stamp {
-        writer,
-        dir: &dir,
-        tree: &tree,
-        base: &asked,
-        changes: &changes,
-    };
-    let record = if hit {
-        work::write_record_with(
-            &stamp,
-            &job,
-            Evidence::StoreHit {
-                path: git::shown(&job.evidence),
-                key: job.inputs.clone(),
+        let (note, unused) = match key {
+            None => ("off", None),
+            Some((_, Err(why))) => ("miss", Some(why)),
+            Some((store, Ok(key))) => match place(&key) {
+                Some(place) => {
+                    store.save_report(&place, &output.stdout)?;
+                    ("miss, stored", None)
+                }
+                None => ("miss", None),
             },
-        )?
-    } else {
-        work::write_record(&stamp, &job)?
-    };
-    ledger.ran(&job, record);
-    let mut lines = generated::lines(&root, &job)?;
-    lines.push(format!(
-        "hard-eng check: {} (dart-analyze{unused}). Records: {}",
-        if passed { "pass" } else { "fail" },
-        git::shown(&dir)
-    ));
-    if flags(&sdk)?.1 {
-        lines.extend(plugins(&root)?);
+        };
+        work::stat(&format!("result store: {note}"));
+        Ok(part(outcome, false, false, unused))
     }
-    lines.extend(unjudged::lines(
-        &root,
-        &changes,
-        &BTreeSet::new(),
-        &[],
-        true,
-    ));
-    lines.push(ledger.finish(options, &tree).1);
-    Ok(Summary { passed, lines })
+
+    pub(crate) fn job(&self) -> Result<Analyzed, CheckError> {
+        let sdk = dart_sdk(self.project, self.store)?;
+        let roots: Vec<PathBuf> = self
+            .roots
+            .iter()
+            .map(|dir| match dir.as_str() {
+                "" => self.project.to_owned(),
+                _ => self.project.join(dir),
+            })
+            .collect();
+        let mut parts = Vec::new();
+        for (number, root) in roots.iter().enumerate() {
+            let name = match roots.len() {
+                1 => REPORT.to_owned(),
+                _ => format!("{}.{number}.report.json", jobs::ANALYZE),
+            };
+            parts.push(self.part(&sdk, root, self.dir.join(name))?);
+        }
+        let evidence = self.dir.join(REPORT);
+        if parts.len() != 1 {
+            let reports: Vec<&Path> = parts
+                .iter()
+                .map(|part| part.job.evidence.as_path())
+                .collect();
+            join_reports(&reports, &evidence)?;
+        }
+        let mut lines = Vec::new();
+        let mut notes = Vec::new();
+        for (part, root) in parts.iter().zip(&roots) {
+            lines.extend(generated::lines(self.project, root, &part.job)?);
+            notes.extend(part.unused.as_ref().map(|why| {
+                let place = git::shown(root.strip_prefix(self.project).unwrap_or(root));
+                let place = if place.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in {place}")
+                };
+                format!("{}{place}: result store: not used ({why})", jobs::ANALYZE)
+            }));
+        }
+        if flags(&sdk.0)?.1 {
+            notes.extend(plugins(&roots)?);
+        }
+        Ok(Analyzed {
+            is_hit: parts.iter().all(|part| part.is_hit),
+            is_moved: parts.iter().any(|part| part.is_moved),
+            job: Job {
+                name: jobs::ANALYZE,
+                inputs: String::new(),
+                evidence,
+                outcome: crate::dart_jobs::merged(parts.into_iter().map(|part| part.job.outcome)),
+                skipped: false,
+            },
+            lines,
+            notes,
+        })
+    }
+}
+
+/// One report for all roots. A report that cannot be read stays as it is, so that nothing hides it.
+fn join_reports(parts: &[&Path], place: &Path) -> Result<(), CheckError> {
+    let mut all = Vec::new();
+    for part in parts {
+        let bytes = fs::read(part).map_err(io)?;
+        let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let (Some(found), true) = (report["diagnostics"].as_array(), report["version"] == 1) else {
+            return fs::write(place, bytes).map_err(io);
+        };
+        all.extend(found.iter().cloned());
+    }
+    let report = serde_json::json!({ "version": 1, "diagnostics": all });
+    fs::write(place, report.to_string()).map_err(io)
 }
 
 #[test]
