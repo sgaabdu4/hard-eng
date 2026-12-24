@@ -529,6 +529,23 @@ The others have limits:
 - The 60 s are the time on the machine that ran the tests, so a busy machine can push a file over. Each test file that ran is judged, not only a changed one. A test file has no way to ask for more time.
 - A project cannot change the floor, the score or the time.
 
+## Planted faults and removed tests
+
+- The tests of a fault are those whose imports lead to its file. A test that reaches the file only in another way, such as a test that starts the program as a process, is missed when another test imports the file, so the fault is named as survived. When no import leads to the file, each test is asked.
+- A file with an import that the program cannot read is taken to import each file.
+- Only the listed kinds of fault are planted. A wrong text, number or constant gets no fault, so a removed test that only checked one is allowed. `+=`, `-=`, `==` and `!=` get none either.
+- `+` with a name of unknown type, such as a property other than `length`, gets no fault. A TypeScript type that is not true at run time can make a `-` out of a text join, and a value named `length` is taken to be a number.
+- A fault that changes nothing that the code can show, such as a removed log line, survives. A person must read each survived fault.
+- A run that a fault made fail is not told apart from a flaky test. A flaky test can kill a fault that no test catches.
+- The copy has no file that Git ignores. A test that needs one does not pass there, so nothing is judged.
+- A removed case that uses a name that the new code does not export counts as gone, also when the name was only renamed. The other cases of that file are still judged.
+- A base test file that does not load for another reason than such a name, such as a path alias to a deleted file, is allowed to go when code that it imports changed.
+- A helper of the tests runs as at the base only when tests alone import it and, when it still exists, its folder or name marks it as a helper (`test`, `tests`, `helpers`, `mocks`, `fixtures` and the like). Another helper counts as production code, so a removed case that caught a fault only in it is a finding.
+- A case that is made by a function of the file, and removed by deleting the call of that function, is not seen: the `test` call in the function is still there. A name that stands for `test`, such as `const slow = test.if(x)`, is not seen either.
+- A case that changed and kept its title in the same file is not removed, also when it now checks less.
+- Cases that Playwright ran at the base are not judged.
+- The verdict on removed cases plants each fault in the lines that they run, with no cap, so the removal of a case that runs much code takes long.
+
 ## Dart tests, coverage and format
 
 - The automatic tests use a small program in the place of the SDK, and reports recorded from Dart 3.14.5 with test 1.34.0. Flutter 3.50.4 was run by hand on one app with one widget test: `check` 34 s and then 0.7 s, `verify` 7.4 s and then 0.9 s. No automatic test starts a real SDK.

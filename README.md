@@ -46,6 +46,8 @@ Each command with `--base` compares with the commit that HEAD and the named comm
 
 `hard-eng format --base <commit>` writes the format of the files that the format job of `check` judges for that base, with the pinned `bun fmt` and the program's own settings, and prints the count of files that it changed. It uses the same file list, the same file rule and the same tool start as the job, and it starts no other tool. It never follows a symbolic link; a hard link that was made before the command is not seen (see the limit on a changing path). On a failure, the program prints the formatter's own text and the exit is 1. It claims nothing else: no count and no advice. `--base` is required, as for `check`. Neither formats a file that a tool wrote, `*.min.js`, a file in `.yarn/releases` or a file that `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Both name these files with their count. The lint, the types, the rules and the tests still judge them.
 
+`hard-eng faults --base <commit>` is a report that blocks nothing; see "Planted faults and removed tests".
+
 `hard-eng verify --base <commit>` runs the tests of the picked packages with the pinned Bun. The program sets the flags and Bun writes a JUnit report and an LCOV report. The result comes only from those reports.
 
 - A test file of a picked package that has no test case in the JUnit report makes the run invalid. This holds when a project setting hides the file, and when the file cannot load.
@@ -922,6 +924,16 @@ The risk score needs the pinned Fallow. Without it the job is owed, with `hard-e
 A passed answer is stored under a key of the test key, the diff, the program build, the Fallow pin and the coverage reports. When the tests come from the result store, this answer does too, and no tool starts. The times of the tests are judged again from the restored report. Nothing is stored in CI.
 
 The pinned Bun 1.5.0 writes a `time` in seconds on each `testcase`, on the `testsuite` of each file and of each `describe` block, and on the root. The time of a case holds its `beforeEach` hooks and only its last attempt. The time of a file also holds its loading, `beforeAll`, `afterAll` and each retry and repeat. Cases with `test.concurrent` run at the same time, so their times can add up to more than the time of the file.
+
+## Planted faults and removed tests
+
+A line can be covered by a test that passes with any result. `hard-eng faults --base <commit>` shows such lines. It plants one small fault at a time in the changed lines of the JavaScript and TypeScript production files, and runs the tests that import the file. It names each fault that no test notices. It is a report only: it ends 0 also when a fault survived, and it blocks nothing.
+
+The kinds of fault are a closed list: `<` and `<=`, `>` and `>=`, `===` and `!==`, `&&` and `||`, and `+` and `-` change places; `true` and `false` change places; a returned value becomes `undefined`; a call that stands alone is removed; a condition is negated. `+` and `-` are changed only when both sides are numbers for sure: a number, a `.length`, the result of another arithmetic operator, or a name that its nearest declaration makes a number. No fault is planted in a type, an import, the text of a string, a comment, a test file or a generated file, and a fault that leaves no valid source is not made. One run plants at most 20, in turns from each changed function, and tells how many it left out.
+
+The faults are planted in one private copy of the project: the files that Git lists, with the packages installed from the lock file. The files of the project are only read. The tests must pass in the copy without a fault. Each fault then gets one run, which is stopped after three times the run without a fault, at least 10 seconds. A fault is killed when the report of Bun names a failed test or the run reached that limit. It survived when the same tests ran and passed. Each other run is not judged, with its reason. When the tests fail after the faults also without one, a test left something behind, and nothing is judged.
+
+`removed_tests::judge` judges the test cases that the base has and the head has not, as one set. No command calls it yet. A case that moved with the same title and body to another file is not removed; a row that left a `test.each` table is. The base test files run in the copy against the new code, with only the removed cases, and with the test helpers and snapshots of the base. A case can go when its code is gone: it uses an imported name that the new code does not export, or its base file cannot load against the new code and code that the file imports changed. A moved module still counts as there. It can go too when each fault in the lines that it runs, which it catches, is also caught by a test that stays. A case that fails against the new code can go only when the tests that stay run each line that it ran. Each other case is a finding `removed-test`, with the file, the title and the fault that nothing catches now. When the tests that stay do not pass, nothing is judged.
 
 ## Dart tests, coverage and format
 
