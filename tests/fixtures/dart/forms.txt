@@ -1,0 +1,1317 @@
+=== init_ctor | $Never(1);;$Zero();;$Late().read()
+int compute() => 3; //!d-
+class Made { final int n; Made(this.n); } //!d-
+class Never {
+  Never(this.a); //!d-
+  final int a;
+  final Object made = Made(2); //!d-
+  final double rate = 100 / 3; //!d-
+  final List<Made> all = [ //!d-
+    Made(1), //!d-
+    Made(2), //!d-
+  ];
+  final int Function() back = () { //!dd
+    return compute(); //!dd
+  };
+}
+class Zero {
+  int size = compute(); //!mm
+  int plain = 0;
+  final List<int> items = [];
+  final Made made = Made(1); //!mm
+}
+class Late {
+  late int lazy = compute(); //!d-
+  late final Made made = //!d-
+      Made(compute()); //!d-
+  int read() => lazy + made.n; //!d-
+}
+=== init_named | $Two.a();;$Two.b();;$Fact();;$Sub()
+int compute() => 3; //!d-
+class Two {
+  Two.a(); //!d-
+  Two.b() : this.a(); //!d-
+  int x = compute(); //!d-
+}
+class Fact {
+  Fact._(); //!d-
+  factory Fact() => Fact._(); //!d-
+  int x = compute(); //!d-
+}
+class Base {
+  int x = compute(); //!mm
+}
+class Sub extends Base {
+  int y = compute(); //!mm
+}
+mixin Mix {
+  int z = compute(); //!mm
+}
+class Mixed with Mix {}
+=== statics | print([$S.a, $S.b, $S.c, $S.d, $S.e, $S.f, $S.g, $S.h, $S.i, $S.j, $S.k])
+int compute() => 3; //!d-
+class S {
+  static int a = compute(); //!d-
+  static final int b = compute(); //!d-
+  static int c = 0;
+  static final int d = 0;
+  static final String e = 'x';
+  static final List<int> f = []; //!d-
+  static final g = const [1]; //!d-
+  static final h = <String, int>{ //!d-
+    'a': 1, //!d-
+    'b': 2, //!d-
+  };
+  static const i = 4;
+  static final j = -1; //!d-
+  static final k = 1 + 2; //!d-
+}
+=== tops | print([$a, $b, $c, $d, $e, $f, $g, $h, $i, $j, $k, $l, $m, $n, $o, $p, $q, $r(1), $s, $t, $u])
+int compute() => 3; //!d-
+int a = compute(); //!d-
+final int b = compute(); //!d-
+int c = 0;
+final int d = 0;
+final String e = 'x';
+final List<int> f = []; //!d-
+final g = const [1]; //!d-
+final h = <String, int>{ //!d-
+  'a': 1, //!d-
+  'b': 2, //!d-
+};
+const i = 4;
+final j = -1; //!d-
+final k = 1 + 2; //!d-
+late final l = compute(); //!d-
+final m = 'a' 'b'; //!d-
+final n = null;
+final o = true;
+final p = 1.5;
+final q = #sym; //!d-
+final r = (int x) => x; //!d-
+final s = (1, 2); //!d-
+final t = 'a $c'; //!d-
+final u = //!d-
+    compute(); //!d-
+=== consts | print([const $A(1), $B(1), const $C(), $D(2), $A(1), $E.x.v, $F(1), $G()])
+class A {
+  const A(this.v); //!d-
+  final int v;
+}
+class B {
+  const B(this.v) : assert(v > 0); //!d-
+  final int v;
+}
+class C {
+  const C({this.v = 1, int w = 2}) : x = v + w; //!d-
+  final int v;
+  final int x;
+}
+class D {
+  const D( //!d-
+    this.v, //!d-
+  );
+  final int v;
+}
+enum E {
+  x(1),
+  y(2);
+  const E(this.v);
+  final int v;
+}
+class F {
+  F(this.v); //!d-
+  final int v;
+}
+class G {
+  G({ //!d-
+    this.v = 1, //!d-
+  });
+  final int v;
+}
+=== prim | print([$P(1, 'a').cents, $Q(1).twice, $R(2), $X(3).up, $V(1).y])
+class P(final int cents, final String unit); //!d-
+class Q(int a) { //!d-
+  final int twice = a * 2; //!d-
+}
+class const R(final int v); //!d-
+extension type X(int v) { //!d-
+  int get up => v + 1; //!d-
+}
+class V(int x) { //!d-
+  int y;
+  this : y = x { //!d-
+    y++; //!d-
+  }
+}
+=== externals | $Imp().m();;$Red(1);;$Imp().hi
+abstract class Abs {
+  void m();
+  int get g;
+  set s(int v);
+}
+class Imp implements Abs {
+  @override //!d-
+  void m() {} //!d-
+  @override //!dd
+  int get g => 1; //!dd
+  @override //!dd
+  set s(int v) {} //!dd
+  int get hi { //!d-
+    return 1; //!d-
+  }
+}
+class Red {
+  Red._(this.v); //!d-
+  factory Red(int v) = Red._;
+  final int v;
+}
+external int nat(int a); //!dd
+class Ext {
+  external int m(); //!dd
+  external Ext(); //!dd
+}
+typedef T = int Function(int);
+=== bodies | $empty();;$constant();;$arrow();;$arrow2();;$voidRet();;$many();;$nul();;$str();;$param(1);;await $asy();;$gen().toList();;$multi(1, 2)
+void empty() {} //!d-
+int constant() { //!d-
+  return 5; //!d-
+}
+int arrow() => 5; //!d-
+int arrow2() => //!d-
+    5; //!d-
+void voidRet() { //!d-
+  return; //!d-
+}
+int many() { //!d-
+  var a = 1; //!d-
+  final b = 2; //!d-
+  a = b; //!d-
+  int c; //!d-
+  c = a + b; //!d-
+  a++; //!d-
+  return c; //!d-
+}
+Object? nul() { //!d-
+  return null; //!d-
+}
+String str() { //!d-
+  return 'x' //!d-
+      'y'; //!d-
+}
+int param(int a) { //!d-
+  return a; //!d-
+}
+Future<int> asy() async { //!d-
+  return 1; //!d-
+}
+Iterable<int> gen() sync* { //!d-
+  yield 1; //!d-
+}
+int multi( //!d-
+  int a, //!d-
+  int b, //!d-
+) {
+  return a; //!d-
+}
+=== calls | $f(1);;$k()
+int g(int a, {int b = 0}) => a; //!d-
+int f(int a) { //!d-
+  final x = g( //!d-
+    1, //!d-
+    b: 2, //!d-
+  );
+  g( //!d-
+    a, //!d-
+    b: //!d-
+        3, //!d-
+  );
+  final l = [ //!d-
+    1, //!d-
+    a, //!d-
+    'x', //!d-
+  ];
+  final m = { //!d-
+    'k': a, //!d-
+    'z': 1, //!d-
+  };
+  final s = 'a' //!d-
+      'b $a' //!d-
+      'c'; //!d-
+  final o = l //!d-
+      .map((e) => e) //!d-
+      .toList(); //!d-
+  if (a == 1 && //!d-
+      x == 1) { //!d-
+    return 1; //!d-
+  } else { //!d-
+    return 2; //!dd
+  }
+}
+Object k() { //!d-
+  Object? q; //!d-
+  q ??= const [1]; //!d-
+  final r = q as List; //!d-
+  final n = r.length > 5 //!d-
+      ? 1 //!d-
+      : 2; //!d-
+  assert(n > 0); //!d-
+  assert( //!d-
+    n > 0, //!d-
+    'text', //!d-
+  );
+  return n; //!d-
+}
+=== flow | $w(3);;$t(1);;$t(0);;$s(1);;$e(2);;$lp()
+int w(int a) { //!d-
+  while (a > 0) { //!d-
+    a--; //!d-
+    if (a == 1) break; //!d-
+    if (a == 2) { //!d-
+      continue; //!d-
+    }
+  }
+  do { //!d-
+    a++; //!d-
+  } while (a < 2); //!d-
+  return a; //!d-
+}
+int t(int a) { //!d-
+  try { //!d-
+    if (a == 0) { //!d-
+      throw 'x'; //!d-
+    }
+    return 1; //!d-
+  } on int { //!d-
+    return 3; //!dd
+  } catch (e) { //!d-
+    return 2; //!d-
+  } finally { //!d-
+    a = 9; //!d-
+  }
+}
+int s(int a) { //!d-
+  switch (a) { //!d-
+    case 1: //!d-
+      return 7; //!d-
+    case 2: //!dd
+    case 3: //!dd
+      return 8; //!dd
+    default: //!d-
+      break; //!dd
+  }
+  return 0; //!d-
+}
+String e(int a) { //!d-
+  return switch (a) { //!d-
+    1 => 'one', //!d-
+    2 => 'two', //!d-
+    _ => 'many', //!dd
+  };
+}
+void lp() { //!d-
+  for (final x in [1]) { //!d-
+    int y; //!d-
+    y = x; //!d-
+  }
+  for (;;) { //!d-
+    break; //!d-
+  }
+  outer: //!d-
+  for (var i = 0; i < 1; i++) { //!d-
+    continue outer; //!d-
+  }
+}
+=== closures | $one([1]);;$never([1]);;$loc();;$tear()
+int one(List<int> a) { //!d-
+  a.forEach((x) { //!d-
+    a.length; //!d-
+  });
+  a.map((x) { //!d-
+    return 1; //!d-
+  }).toList(); //!d-
+  final f = () { //!d-
+    return 1; //!d-
+  };
+  return f(); //!d-
+}
+int never(List<int> a) { //!d-
+  a.firstWhere((x) => true, orElse: () { //!d-
+    return 1; //!dc
+  });
+  final f = () { //!dd
+    return 1; //!dd
+  };
+  final g = () => 1; //!dd
+  final h = () => //!dd
+      1; //!dd
+  void loc() { //!dd
+    return; //!dd
+  }
+  return 1; //!d-
+}
+int loc() { //!d-
+  int inner(int a) { //!d-
+    return 1; //!d-
+  }
+  int Function() x; //!d-
+  x = () { //!d-
+    return 2; //!d-
+  };
+  return inner(1) + x(); //!d-
+}
+Object tear() { //!d-
+  final a = loc; //!d-
+  return a; //!d-
+}
+=== ops | print([$O(1) + $O(2), $O(1) == $O(1), $O(1).hashCode, $O(1)[0], 3.ext]);;$O(1)[1] = 2;;$O(1).x = 3;;$O.make()
+class O {
+  O(this.v) { //!d-
+    v++; //!d-
+  }
+  factory O.make() { //!d-
+    return O(1); //!d-
+  }
+  int v;
+  O operator +(O other) => O(v + other.v); //!d-
+  @override //!d-
+  bool operator ==(Object other) => //!d-
+      other is O && other.v == v; //!d-
+  @override //!d-
+  int get hashCode => v; //!d-
+  int operator [](int i) => i; //!d-
+  void operator []=(int i, int x) {} //!d-
+  set x(int a) { //!d-
+    v = a; //!d-
+  }
+}
+extension Ex on int {
+  int get ext => this + 1; //!d-
+  static int st = 1;
+}
+=== ctors | print([$A(1).b, $A.named(2).b, $B(1).c, $B.sup(1)])
+class A {
+  A(int a) //!d-
+    : b = a, //!d-
+      c = 1, //!d-
+      assert(a > 0); //!d-
+  A.named( //!d-
+    int a, //!d-
+  ) : this( //!d-
+        a, //!d-
+      );
+  final int b;
+  final int c;
+}
+class B extends A {
+  B(super.a); //!d-
+  B.sup(int a) : super.named(a) { //!d-
+    print(''); //!d-
+  }
+}
+=== enums | print([$M.a.go(), $M.values, $N.x.label])
+enum M {
+  a,
+  b;
+  int go() => 1; //!d-
+}
+enum N {
+  x('a'),
+  y('b');
+  const N(this.label);
+  final String label;
+}
+enum K { a, b }
+=== mixins | $App().m();;$Con().go();;$App().un(false)
+int compute() => 3; //!d-
+mixin Un {
+  int z = compute(); //!mm
+  void m() { //!dd
+    print(''); //!dd
+  }
+}
+mixin M {
+  int z = compute(); //!m-
+  void m() { //!d-
+    compute(); //!d-
+  }
+  int un(bool a) { //!d-
+    if (a) { //!d-
+      return 1; //!dd
+    }
+    return 2; //!d-
+  }
+}
+class App with M {}
+class App2 = Object with M;
+abstract class Never {
+  int go() { //!dd
+    return 1; //!dd
+  }
+}
+abstract class Base {
+  Base(); //!d-
+  int go() { //!d-
+    return 1; //!d-
+  }
+}
+class Con extends Base {}
+sealed class Sl {}
+=== enumctor | print([$E.a.w, $F.a.v, $G.a.l])
+enum E {
+  a(1);
+  const E(this.v) : w = v * 2, assert(v > 0);
+  final int v;
+  final int w;
+  final int q = 1 + 2;
+}
+enum F {
+  a.of(1);
+  const F.of(this.v);
+  factory F.pick(int a) { //!dd
+    return F.a; //!dd
+  }
+  final int v;
+}
+enum G {
+  a,
+  b;
+  static final int st = [1].length; //!dd
+  int get l => 1; //!d-
+}
+=== latef | $A();;print($A().b);;$A().r()
+class A {
+  late int a = 0; //!d-
+  late final b = 1; //!d-
+  late final List<int> c = []; //!d-
+  late final d = 'x'; //!d-
+  late final e = const [1]; //!d-
+  late int f;
+  int r() => d.length + c.length + e.length + a; //!d-
+}
+=== annot | $f();;print([$x, $A.s, $A().g]);;$A().m()
+@Deprecated('x') //!d-
+int f() { //!d-
+  return 1; //!d-
+}
+@Deprecated('x')
+@pragma('vm:never-inline')
+final x = [1]; //!d-
+/// Doc.
+@Deprecated( //!dd
+  'x',
+)
+void n() { //!dd
+  return; //!dd
+}
+class A {
+  @Deprecated('x') //!d-
+  A(); //!d-
+  @Deprecated('x')
+  static final s = [1]; //!d-
+  @Deprecated('x')
+  final int g = [1].length; //!d-
+  @override //!dd
+  String toString() { //!dd
+    return 'a'; //!dd
+  }
+  /// Doc
+  // c
+  @pragma('vm:never-inline') //!dd
+  static //!dd
+  void //!dd
+  st() { //!dd
+    return; //!dd
+  }
+  void //!d-
+      m() { //!d-
+    return; //!d-
+  }
+}
+=== multi | print([$a, $b, $S.c, $S.d]);;$S().e
+int compute() => 3; //!d-
+final int a = compute(), //!d-
+    b = compute(), //!d-
+    c = compute(); //!dd
+class S {
+  static final int c = compute(), //!d-
+      d = compute(), //!d-
+      n = compute(); //!dd
+  int e = compute(), //!mm
+      f = compute(); //!mm
+}
+=== clos | $f([1]);;$g([1])
+void f(List<int> a) { //!d-
+  a.map(( //!d-
+    x, //!d-
+  ) {
+    return 1; //!d-
+  }).toList(); //!d-
+  a.map( //!d-
+    (x) { //!d-
+      return 1; //!d-
+    },
+  ).toList(); //!d-
+  a.map( //!d-
+    (x) => 1, //!d-
+  ).toList(); //!d-
+  a.map((x) => //!d-
+      1).toList(); //!d-
+  a.map((x) async { //!d-
+    return 1; //!d-
+  }).toList(); //!d-
+  a.map((x) => [ //!d-
+    1, //!d-
+  ]).toList(); //!d-
+  a //!d-
+    ..add(1) //!d-
+    ..add( //!d-
+      2, //!d-
+    );
+}
+void g(List<int> a) { //!d-
+  final x = [ //!d-
+    () { //!d-
+      return 1; //!d-
+    },
+    () { //!dd
+      return 2; //!dd
+    },
+  ];
+  x[0](); //!d-
+  x.map(( //!d-
+    int Function() y, //!dd
+  ) {
+    return 1; //!dd
+  });
+  x.map( //!d-
+    (y) => //!dd
+        1, //!dd
+  );
+}
+=== branches | $f(1);;$f(5);;$h(3);;await $aw();;$sw(1);;$ty(1)
+int f(int a) { //!d-
+  if (a == 1) //!d-
+    return 1; //!d-
+  if (a == 2) //!d-
+    return 1; //!dd
+  else if (a == 3) //!d-
+    return 2; //!dd
+  else if (a == 4) { //!d-
+    return 3; //!dc
+  }
+  else //!d-
+    a = 0; //!d-
+  if (a == 9) a = 1; else a = 2; //!d-
+  for (var i = 0; i < 0; i++) //!d-
+    a = 1; //!dd
+  while (a > 100) //!d-
+    a = 1; //!dd
+  final b = a > 100 //!d-
+      ? a.abs() //!dd
+      : a.sign; //!d-
+  final c = a > 100 //!d-
+      ? 1 //!d-
+      : [ //!d-
+          2, //!d-
+        ].length; //!d-
+  final d = a > 0 || //!d-
+      a.isEven; //!dd
+  final Object? n = null; //!d-
+  final e = n ?? //!d-
+      a.abs(); //!d-
+  final l = [ //!d-
+    if (a > 100) //!d-
+      1, //!dd
+    if (a > 100) //!d-
+      a.abs(), //!dd
+    if (a > 100) ...[ //!d-
+      1, //!dd
+    ] else //!d-
+      2, //!d-
+    for (final q in []) //!d-
+      q, //!dd
+    ...[ //!d-
+      1, //!d-
+    ],
+  ];
+  return b + c + l.length + (d ? 1 : 0) + e.hashCode; //!d-
+}
+int h(int a) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!dd
+  } else if (a == 2) { //!d-
+    return 2; //!dc
+  } else if (a == 3) { //!d-
+    return 3; //!d-
+  } else { //!d-
+    return 4; //!dd
+  }
+}
+Future<void> aw() async { //!d-
+  await for (final x in Stream.value(1)) { //!d-
+    x; //!d-
+  }
+  await for (final x in Stream<int>.empty()) { //!d-
+    x; //!d-
+  }
+  try { //!d-
+    await null; //!d-
+  }
+  catch (e) { //!d-
+    return; //!dd
+  }
+  finally //!d-
+  {
+    print(''); //!d-
+  }
+}
+String sw(int a) { //!d-
+  final x = switch (a) { //!d-
+    1 => //!d-
+      'one', //!d-
+    2 when a > 5 => //!dd
+      'two', //!dd
+    3 || //!dd
+    4 => 'x', //!dd
+    _ =>
+      'many', //!dd
+  };
+  switch (a) { //!d-
+    case 1: return 'a'; //!d-
+    case 2 when a > 1: //!dd
+      return 'b'; //!dd
+    case 7: { //!dd
+      return 'c'; //!dd
+    }
+    case 8: //!dd
+    default: //!d-
+      return x; //!dd
+  }
+}
+int ty(Object a) { //!d-
+  if (a case int b) { //!d-
+    return b; //!d-
+  }
+  if (a case String b //!dd
+      when b.isEmpty) { //!dd
+    return 1; //!dd
+  }
+  final (x, y) = (1, 2); //!d-
+  var [ //!dd
+    p, //!dd
+    q, //!dd
+  ] = [ //!dd
+    1, //!dd
+    2, //!dd
+  ];
+  {
+    p = 2; //!dd
+  }
+  return x; //!dd
+}
+=== nests | $f(1)
+int f(int a) { //!d-
+  switch (a) { //!d-
+    case 1: //!d-
+      if (a == 2) { //!d-
+        return 1; //!dd
+      }
+      void g() { //!dd
+        return; //!dd
+      }
+      return 3; //!d-
+  }
+  int k( //!dd
+    int z, //!dd
+  ) {
+    return 1; //!dd
+  }
+  @pragma('vm:never-inline') //!dd
+  int j() { //!dd
+    return 2; //!dd
+  }
+  j(); //!dd
+  return 1; //!dd
+}
+=== parted | $viaPart();;$W(2).go()
+part 'parted_part.dart';
+int main1() => 1; //!dd
+=== parted_part
+part of 'parted.dart';
+int viaPart() { //!d-
+  return 1; //!d-
+}
+int unPart() { //!dd
+  return 1; //!dd
+}
+class W {
+  W(this.a); //!d-
+  int a;
+  int go() => a; //!d-
+}
+=== exty | print([$Id(1).v, $Id.zero(), $Id.of(1)])
+extension type Id(int v) { //!d-
+  Id.zero() : this(0); //!d-
+  Id.two() : v = 2; //!dd
+  factory Id.of(int a) { //!d-
+    return Id(a); //!d-
+  }
+  static final st = [1]; //!dd
+}
+extension type const Cd(int v) { //!dd
+}
+=== fields | print([$A(1), $A.lit()])
+int compute() => 3; //!d-
+class A {
+  final int a;
+  A(this.a) : b = 1; //!d-
+  A.lit() //!d-
+    : a = 1, //!d-
+      b = compute(); //!d-
+  A.de({ //!dd
+    this.a = 1, //!dd
+    int c = const int.fromEnvironment('x'), //!dd
+  }) : b = c; //!dd
+  final int b;
+}
+class B extends A {
+  B() : super(1); //!dd
+  B.x() //!dd
+    : super( //!dd
+        2, //!dd
+      );
+  B.y() //!dd
+    : super.lit(); //!dd
+}
+class T<X extends num> {
+  X? v;
+  T(); //!dd
+}
+=== newprim | print([$A(1), $B(1), $C(1).z])
+class A(var int x); //!d-
+class B(int x) { //!d-
+  final int y = x + 1; //!d-
+  final int z = 1; //!d-
+  int m() { //!dd
+    return 1; //!dd
+  }
+}
+class C( //!d-
+  int x, //!d-
+) {
+  final int z = x; //!d-
+}
+class D {
+  final int v;
+  new(this.v); //!dd
+  new named() : v = 1; //!dd
+  factory of() => D(1); //!dd
+}
+=== longs | try { $f(); } catch (_) {}
+void f() { //!d-
+  final s = ''' //!d-
+a //!d-
+b ${1.abs()} //!d-
+c ${ //!d-
+    2.abs() //!d-
+}
+'''; //!d-
+  print( //!d-
+    s, //!d-
+  );
+  print('a' //!d-
+      '$s'); //!d-
+  final int a; //!d-
+  a = 1; //!d-
+  var b = a; //!d-
+  b += 1; //!d-
+  final q = ( //!d-
+    1, //!d-
+    a: b, //!d-
+  );
+  final r = <String>{ //!d-
+    'x', //!d-
+  };
+  final t = q.a //!d-
+      + 1; //!d-
+  final u = - //!d-
+      b; //!d-
+  final w = t is int //!d-
+      ? null //!d-
+      : r; //!d-
+  final v = w as Object?; //!d-
+  final z = !(v == //!d-
+      u); //!d-
+  throw z //!d-
+      ? 'x' //!d-
+      : 'y'; //!d-
+}
+=== rows | print([$a, $b, $s.d, $s.e, $s.g, $P(1), $PP(1), $s().q(1)]);;$s.m();;$sx(1);;$sx(2);;$sx(5)
+final int
+    a = [1].length; //!d-
+@deprecated
+late final
+    b = [1]; //!d-
+class s {
+  static late int c = 0;
+  static late int d = 0;
+  static late final int e = 0;
+  static final
+      g = [1]; //!d-
+  late final int
+      q0 = 1; //!d-
+  int q(int a) => q0; //!d-
+  static //!d-
+      int m() { //!d-
+    return 1; //!d-
+  }
+}
+@deprecated
+class P(final int x); //!d-
+@deprecated
+class
+    PP( //!d-
+  final int x); //!d-
+int sx(int a) { //!d-
+  return switch (a) { //!d-
+    1 //!d-
+      => 1, //!d-
+    2 //!d-
+        when a > 0 //!d-
+      =>
+      3, //!d-
+    _
+        when a > 4 //!d-
+      => 3, //!d-
+    _ => 4, //!dd
+  };
+}
+=== lits | print([$n1, $n2, $n3, $n4, $n5, $n6, $n7, $n8, $n9, $n10, $n11, $n12, $n13, $n14, $S.a, $S.b, $n15, $n16])
+const k = 1;
+enum M { a }
+int n1 = k; //!d-
+M n2 = M.a; //!d-
+double n3 = 1.5;
+double n4 = 1;
+int n5 = (1);
+int n6 = 0x10;
+String n7 = '''
+a
+''';
+String n8 = 'a $k'; //!d-
+int? n9;
+String n10 = "b";
+Object n11 = const Duration(); //!d-
+Object n12 = Duration; //!d-
+Object n13 = int.parse; //!d-
+int n14 = -1; //!d-
+bool n15 = !true; //!d-
+double n16 = -1.5; //!d-
+class S {
+  static M a = M.a; //!d-
+  static int b = k; //!d-
+}
+=== brs | $f(1);;$f(2);;$g(0, [1])
+int f(int a) { //!d-
+  if (a == 1) //!d-
+  {
+    return 1; //!d-
+  }
+  else //!d-
+  {
+    a = 3; //!d-
+  }
+  for (final x in [1]) //!d-
+  { //!d-
+    a = x; //!d-
+  }
+  do //!d-
+  {
+    a = 1; //!d-
+  } while (a > 3); //!d-
+  try //!d-
+  {
+    a = 1; //!d-
+  }
+  on int catch (e) //!dd
+  {
+    a = 2; //!dd
+  }
+  on String //!dd
+  {
+    a = 2; //!dd
+  }
+  switch (a) { //!d-
+    case //!d-
+        1: //!d-
+      return 1; //!d-
+    case 2: //!dd
+    case 3: //!dd
+      return 3; //!dd
+  }
+  return a; //!d-
+}
+int g(int a, List<int> l) { //!d-
+  if (a == 0) //!d-
+    for (final x in l) //!d-
+      a = x; //!d-
+  if (a == 0) return 1; else if (a == 5) return 2; else { //!d-
+    a = 1; //!d-
+  }
+  final m = [ //!d-
+    if (a == 1) //!d-
+      for (final x in l) //!d-
+        x //!d-
+    else //!d-
+      3, //!dd
+  ];
+  final n = { //!d-
+    for (final x in l) //!d-
+      if (x > 0) //!d-
+        'a': x, //!d-
+  };
+  l.forEach( //!d-
+    (x) //!d-
+    {
+      a = x; //!d-
+    },
+  );
+  l.forEach((x) { a = x; }); //!d-
+  assert(() { //!d-
+    a = 1; //!d-
+    return true; //!d-
+  }()); //!d-
+  final fn = switch (a) { 1 => () { //!d-
+      return 1; //!d-
+    }, _ => () { //!dd
+      return 1; //!dd
+    } };
+  int loc() => a; //!d-
+  if (a > 0) { //!d-
+  } else //!d-
+    a = 2; //!dd
+  return loc() + fn() + m.length + n.length; //!d-
+}
+=== glob | print([$x, $y, $z])
+int get x => 1; //!d-
+Function? cb = () { //!dd
+  return 1; //!dd
+};
+final y = () { //!d-
+  return 2; //!d-
+}(); //!d-
+final z = [ //!d-
+  () { //!dd
+    return 3; //!dd
+  },
+];
+set w(int a) {} //!dd
+=== inst | print([$B2(1).a, $B3().v, $B4.a])
+class B2 {
+  B2(int x) //!d-
+    : this.w( //!d-
+        x, //!d-
+        () { //!dd
+          return 1; //!dd
+        },
+      );
+  B2.w(this.a, Function f); //!d-
+  final int a;
+  final f = () { //!dd
+    return 1; //!dd
+  };
+  final g = (int x) => //!dd
+      1; //!dd
+  final h = [ //!d-
+    () { //!dd
+      return 1; //!dd
+    },
+  ];
+}
+class B3 {
+  Object v = Duration.zero; //!mm
+}
+abstract final class B4 {
+  static int a = 1;
+  static int m() => 1; //!dd
+}
+=== dflt | $f();;$f(1)
+int f([ //!d-
+  int a = 1, //!d-
+  @deprecated int b = 2, //!d-
+]) {
+  return a; //!d-
+}
+@deprecated external int get nn; //!dd
+=== folded | $f(1);;$g();;$h(2)
+const bool rel = bool.fromEnvironment('rel');
+int f(int a) { //!d-
+  if (rel) { //!d-
+    print(''); //!dd
+    return 1; //!dd
+  }
+  if (!rel) { //!d-
+    a = 2; //!d-
+  } else { //!d-
+    print(''); //!dd
+  }
+  if (false) { //!d-
+    a = 1; //!dd
+  }
+  while (false) { //!d-
+    a = 1; //!dd
+  }
+  final b = rel //!d-
+      ? a.abs() //!dd
+      : 1; //!d-
+  if (rel && a > 1) { //!dd
+    a = 1; //!dd
+  }
+  return b; //!d-
+}
+int g() { //!d-
+  return 1; //!d-
+  print(''); //!dd
+  if (rel) { //!dd
+    print(''); //!dd
+  }
+}
+int h(int a) { //!d-
+  switch (a) { //!d-
+    case 1: //!d-
+      return 1; //!dd
+    case 2: //!d-
+      throwing(); //!d-
+  }
+  final c = () { //!dd
+    return 1; //!dd
+  };
+  try { //!d-
+    throwing(); //!d-
+    return 1; //!d-
+  } catch (_) {} //!d-
+  for (final x in <int>[]) { //!dd
+  }
+  return c(); //!dd
+}
+void throwing() { //!d-
+  try { //!d-
+    throw 'x'; //!d-
+  } catch (e) { //!d-
+    // none
+  }
+}
+=== eprim | print([$Z.a.w, $Y.b.v, $Y.b.g()])
+enum Z(int v) {
+  a(1);
+  final int w = v;
+}
+enum Y {
+  b(2);
+  const Y(int x) : v = x;
+  final int v;
+  int g() { //!d-
+    return v; //!d-
+  }
+  static Y pick() { //!dd
+    return Y.b; //!dd
+  }
+}
+mixin class Q {
+  int a = 1;
+  final Object o = Object(); //!mm
+}
+=== gen | $s().toList();;await $as().toList();;await $w();;$C().run()
+Iterable<int> s() sync* { //!d-
+  for (final x in [1]) { //!d-
+    yield x; //!d-
+  }
+  yield* [ //!d-
+    1, //!d-
+  ];
+}
+Stream<int> as() async* { //!d-
+  if (1 > 0) { //!d-
+    yield 1; //!d-
+  } else { //!d-
+    yield 2; //!dd
+  }
+}
+Future<int> w() async { //!d-
+  final a = await Future(() { //!d-
+    return 1; //!d-
+  });
+  await Future(() async { //!d-
+    return 1; //!d-
+  });
+  return Future.value(1).then((v) { //!d-
+    return v; //!d-
+  }, onError: (e) { //!dd
+    return 2; //!dd
+  });
+}
+class C {
+  final cb = <String, int Function()>{
+    'a': () {
+      return 1; //!u-
+    },
+    'b': () { //!-d
+      return 1; //!ud
+    },
+  };
+  void run() { //!d-
+    cb['a']!(); //!d-
+    [1, 2].forEach((x) { //!d-
+      void inner() { //!d-
+        return; //!d-
+      }
+      if (x == 1) { //!d-
+        return; //!d-
+      } else { //!d-
+        inner(); //!d-
+      }
+    });
+  }
+}
+=== odd | $f(1);;$k(null);;print($V(1, 2) + $V(1, 2));;$c<int>(1)
+int f(int a) => switch (a) { //!d-
+  1 => 1, //!d-
+  _ => throw StateError( //!dd
+    'x', //!dd
+  ),
+};
+String? k(String? a) { //!d-
+  if (a == null) return null; //!d-
+  return a //!dd
+      .trim(); //!dd
+}
+class V {
+  final int a, b;
+  V(int a, int b) //!d-
+    : this._( //!d-
+        a: a, //!d-
+        b: b, //!d-
+      );
+  V._({ //!d-
+    required this.a, //!d-
+    required this.b, //!d-
+  });
+  int operator +(V o) { //!d-
+    return a; //!d-
+  }
+}
+T c<T>(T a) { //!d-
+  return a; //!d-
+}
+void outer(void Function() a) {} //!dd
+void inCall() => outer(() { //!dd
+  return; //!dd
+});
+=== super1 | $B(1)
+class A {
+  A({required int a, Object? o}); //!d-
+}
+class B extends A {
+  B(int a) //!d-
+    : super( //!d-
+        a: a, //!d-
+        o: [ //!d-
+          1, //!d-
+        ],
+      );
+  final Object x = Object(); //!d-
+  @override //!dd
+  bool operator ==(Object o) { //!dd
+    return true; //!dd
+  }
+  @override //!dd
+  int get hashCode { //!dd
+    return 1; //!dd
+  }
+}
+class St extends B {
+  St() : super(1); //!dd
+  final c = Object(); //!dd
+  int n = 0; //!dd
+  void build() { //!dd
+    n = 1; //!dd
+  }
+}
+=== locals | $f(1);;$g()
+int f(int a) { //!d-
+  late final x = [ //!d-
+    a, //!d-
+  ];
+  late int never = a + 1; //!d-
+  late final never2 = //!d-
+      1; //!d-
+  final (p, q) = ( //!d-
+    a, //!d-
+    a, //!d-
+  );
+  if (a > 5) { //!d-
+    // nothing here
+  }
+  return x.length + p + q; //!d-
+}
+class Only {
+  Only._(); //!dd
+  static const a = 1;
+  static final Map<String, int> m = { //!dd
+    'a': 1, //!dd
+  };
+}
+int g() { //!d-
+  final list = <int>[] //!d-
+    ..add(1); //!d-
+  for (var i = 0, j = 1; //!d-
+      i < j; //!d-
+      i++) { //!d-
+    list.add( //!d-
+      i, //!d-
+    );
+  }
+  if (list.isEmpty) { //!d-
+    return 1; //!dd
+  } else if (list.length == 1) { //!d-
+    return 2; //!dc
+  } else { //!d-
+    return 3; //!d-
+  }
+}
+=== lone_ctor | $A(1);;print($A.new)
+class A {
+  A(int a) { //!d-
+    b = a; //!d-
+    if (a == 2) { //!d-
+      b = 1; //!dd
+    }
+  }
+  int b = 0; //!d-
+  final int c = 1; //!d-
+  final d = [1].length; //!d-
+}
+class Gone {
+  Gone(); //!dd
+  int b = 0; //!dd
+  final d = [1].length; //!dd
+}
+=== no_ctor | $S();;print($P().a)
+class S {
+  int a = 0;
+  List<int> l = <int>[];
+  final m = {'a': 1, 'b': [2]};
+  final r = const Duration(seconds: 1);
+  final n = -1;
+  final o = DateTime.now(); //!mm
+  final p = 1 + 2; //!mm
+  final q = a1; //!mm
+  S2 t = S2(); //!mm
+}
+class S2 {}
+int a1 = 1;
+class P {
+  int get a => b; //!d-
+  final b = [1].length; //!m-
+}

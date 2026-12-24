@@ -13,7 +13,13 @@ use support::write;
 const APP: &str = include_str!("fixtures/dart/app.dart");
 const LCOV: &str = include_str!("fixtures/dart/app.lcov");
 const UNCOVERED: &str = "no test reaches this line";
-const NOT_LOADED: &str = "no test loads this file";
+const NOT_LOADED: &str = "the coverage report does not list this file: a test must import it by its package: name. If one does, run the tests again, because Dart can keep an old compile for one run after an import changed";
+const UNLISTED: &str =
+    "the coverage report does not list this code, so it does not show that a test reaches it";
+const CROWDED: &str = "a test reaches only some of the callbacks and branches that start on one line with this one, and the coverage report does not say which";
+const NO_MAKER: &str = "coverage never lists this initializer: give the class a constructor or a method that a test runs";
+const UNREADABLE: &str = "the program cannot read this file as text";
+const UNREAD: &str = "the program cannot read the syntax of this file, and the coverage report does not list this line";
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -190,15 +196,13 @@ fn an_unlisted_file_that_holds_no_code_is_not_a_finding() -> Fine {
 }
 
 #[test]
-fn an_unlisted_file_with_any_code_stays_a_finding() -> Fine {
+fn an_unlisted_file_with_code_that_dart_always_lists_stays_a_finding() -> Fine {
     for (number, code) in [
         "final size = load();",
-        "int size = 1;",
         "class A { void m() {} }",
         "class A { A.of(); }",
         "class A { static final x = f(); }",
-        "class A { int x = f(); }",
-        "enum E { a(1); const E(int v); }",
+        "class Money2(final int cents, final String unit);",
         "extension X on int { int get twice => this * 2; }",
         "class A {",
     ]
@@ -209,12 +213,203 @@ fn an_unlisted_file_with_any_code_stays_a_finding() -> Fine {
         let changed = added(&[("lib/api.dart", &[6])]);
         let case = format!("dart-cover-code-{number}");
         let coverage = judged(&case, &[("lib/api.dart", &source)], &changed)?;
-        assert_eq!(
-            coverage.outcome,
-            one("lib/api.dart", 6, NOT_LOADED),
-            "{code}"
-        );
+        let rule = one("lib/api.dart", 6, NOT_LOADED);
+        assert_eq!(coverage.outcome, rule, "{code}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_tested_file_that_dart_never_lists_passes_and_code_in_it_that_no_run_can_show_does_not() -> Fine
+{
+    let listed_never = "enum Plan {
+  free(0),
+  paid(9);
+
+  const Plan(this.price);
+  final int price;
+}
+
+class Bag {
+  final List<int> items = [];
+  int count = 0;
+}
+";
+    let every: Vec<u32> = (1..=12).collect();
+    let changed = added(&[("lib/plan.dart", &every)]);
+    let files = [("lib/plan.dart", listed_never)];
+    let coverage = judged("dart-cover-never-listed", &files, &changed)?;
+    assert_eq!(coverage.outcome, Outcome::Pass);
+    let computed = listed_never.replace("int count = 0;", "int count = load();");
+    let files = [("lib/plan.dart", computed.as_str())];
+    let coverage = judged("dart-cover-no-maker", &files, &changed)?;
+    assert_eq!(coverage.outcome, one("lib/plan.dart", 11, NO_MAKER));
+    Ok(())
+}
+
+fn record(lines: &[(u32, u64)], branches: &[(u32, u64)]) -> String {
+    let mut text = String::from("SF:lib/a.dart\n");
+    for (line, count) in lines {
+        text.push_str(&format!("DA:{line},{count}\n"));
+    }
+    for (line, count) in branches {
+        text.push_str(&format!("BRDA:{line},0,0,{count}\n"));
+    }
+    text.push_str("end_of_record\n");
+    text
+}
+
+fn all_of(case: &str, source: &str, lcov: &str) -> Result<Coverage, Box<dyn Error>> {
+    let root = project(case, &[("lib/a.dart", source)])?;
+    let lines: Vec<u32> = (1..).zip(source.lines()).map(|(line, _)| line).collect();
+    let changed = added(&[("lib/a.dart", &lines)]);
+    let reports = [("", lcov.as_bytes())];
+    Ok(dart_cover::judge(
+        &root,
+        &packages(&[""]),
+        &changed,
+        &reports,
+    ))
+}
+
+fn places(coverage: &Coverage) -> Vec<(u32, String)> {
+    rules(coverage)
+        .into_iter()
+        .map(|(_, line, rule)| (line, rule))
+        .collect()
+}
+
+fn named(places: &[(u32, &str)]) -> Vec<(u32, String)> {
+    places
+        .iter()
+        .map(|(line, rule)| (*line, (*rule).to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_function_that_the_report_does_not_list_at_all_is_a_finding() -> Fine {
+    let source = "int one() => 1;
+
+int dead(int a) {
+  final b = a + 1;
+  return b;
+}
+";
+    let short = all_of("dart-cover-dead", source, &record(&[(1, 1)], &[(1, 1)]))?;
+    let expected = named(&[(3, UNLISTED), (4, UNLISTED), (5, UNLISTED)]);
+    assert_eq!(places(&short), expected);
+    let full = record(&[(1, 1), (3, 1), (4, 1)], &[(1, 1), (3, 1)]);
+    let full = all_of("dart-cover-alive", source, &full)?;
+    assert_eq!(full.outcome, Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn a_field_initializer_counts_as_reached_only_when_a_constructor_ran() -> Fine {
+    let source = "class Never {
+  Never(this.a);
+  final int a;
+  final Object made = Made(2);
+  final double rate = 100 / 3;
+}
+";
+    let dead = all_of("dart-cover-field", source, &record(&[(2, 0)], &[(2, 0)]))?;
+    let expected = named(&[(2, UNCOVERED), (4, UNCOVERED), (5, UNCOVERED)]);
+    assert_eq!(places(&dead), expected);
+    let made = all_of("dart-cover-made", source, &record(&[(2, 1)], &[(2, 1)]))?;
+    assert_eq!(made.outcome, Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn a_callback_that_never_ran_on_a_line_that_did_is_a_finding() -> Fine {
+    let source = "String find(List<String> all) {
+  return all.firstWhere((x) => x == 'a', orElse: () {
+    return 'none';
+  });
+}
+String lone(List<String> all) {
+  return all.firstWhere(isA, orElse: () {
+    return 'none';
+  });
+}
+";
+    let lines = [(1, 1), (2, 3), (6, 1), (7, 1)];
+    let some = record(&lines, &[(1, 1), (2, 1), (6, 1), (7, 0)]);
+    let some = all_of("dart-cover-callback", source, &some)?;
+    assert_eq!(places(&some), named(&[(3, CROWDED), (8, UNCOVERED)]));
+    let both = record(&lines, &[(1, 1), (2, 2), (6, 1), (7, 1)]);
+    let both = all_of("dart-cover-callbacks", source, &both)?;
+    assert_eq!(both.outcome, Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn code_in_the_innermost_body_is_judged_by_that_body() -> Fine {
+    let source = "int outer(int a) {
+  int inner() {
+    return 1;
+  }
+  return 2;
+}
+";
+    let report = |inner| record(&[(1, 1), (2, inner)], &[(1, 1), (2, inner)]);
+    let dead = all_of("dart-cover-inner", source, &report(0))?;
+    assert_eq!(places(&dead), named(&[(2, UNCOVERED), (3, UNCOVERED)]));
+    let ran = all_of("dart-cover-inner-ran", source, &report(1))?;
+    assert_eq!(ran.outcome, Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn hits_of_several_records_of_one_file_are_added() -> Fine {
+    let source = "int one() => 1;\nint two() => 2;\n";
+    let first = record(&[(1, 1), (2, 0)], &[(1, 1), (2, 0)]);
+    let second = record(&[(1, 0), (2, 1)], &[(1, 0), (2, 1)]);
+    let alone = all_of("dart-cover-one-record", source, &first)?;
+    assert_eq!(places(&alone), named(&[(2, UNCOVERED)]));
+    for (case, report) in [
+        ("dart-cover-first", format!("{first}{second}")),
+        ("dart-cover-second", format!("{second}{first}")),
+    ] {
+        let coverage = all_of(case, source, &report)?;
+        assert_eq!(coverage.outcome, Outcome::Pass, "{case}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_record_with_no_lines_does_not_show_that_a_file_was_loaded() -> Fine {
+    let coverage = all_of(
+        "dart-cover-empty-record",
+        "int a() => 1;\n",
+        &record(&[], &[]),
+    )?;
+    assert_eq!(coverage.outcome, one("lib/a.dart", 1, NOT_LOADED));
+    Ok(())
+}
+
+#[test]
+fn a_source_or_a_report_line_that_cannot_be_read_is_never_a_pass() -> Fine {
+    let report = record(&[(1, 1)], &[(1, 1)]);
+    let broken = all_of("dart-cover-syntax", "int a() => 1;\nint b( {\n", &report)?;
+    assert_eq!(broken.outcome, one("lib/a.dart", 2, UNREAD));
+    for wrong in ["BRDA:1,0,0", "BRDA:x,0,0,1", "BRDA:1,0,0,x"] {
+        let report = report.replace("BRDA:1,0,0,1", wrong);
+        let coverage = all_of("dart-cover-branch", "int a() => 1;\n", &report)?;
+        let named = matches!(&coverage.outcome, Outcome::Invalid(why) if why.contains(wrong));
+        assert!(named, "{:?}", coverage.outcome);
+    }
+    let root = project("dart-cover-bytes", &[])?;
+    std::fs::create_dir(root.join("lib"))?;
+    std::fs::write(root.join("lib/a.dart"), b"// \xff\nint a() => 1;\n")?;
+    let changed = added(&[("lib/a.dart", &[2]), ("lib/gone.dart", &[1])]);
+    let packages = packages(&[""]);
+    let coverage = dart_cover::judge(&root, &packages, &changed, &[("", report.as_bytes())]);
+    let wanted: Vec<_> = ["lib/a.dart", "lib/gone.dart"]
+        .map(|file| (file.to_owned(), 1, UNREADABLE.to_owned()))
+        .into();
+    assert_eq!(rules(&coverage), wanted);
     Ok(())
 }
 
@@ -307,5 +502,71 @@ fn a_relative_path_in_a_report_belongs_to_its_package_folder() -> Fine {
         &[("app", flutter.as_bytes())],
     );
     assert_eq!(coverage.outcome, one("app/lib/app.dart", 3, UNCOVERED));
+    Ok(())
+}
+
+const FORMS: &str = include_str!("fixtures/dart/forms.txt");
+const LOADED: &str = include_str!("fixtures/dart/forms-loaded.lcov");
+const CALLED: &str = include_str!("fixtures/dart/forms-called.lcov");
+
+fn mark(rule: Option<&String>) -> char {
+    match rule.map(String::as_str) {
+        None => '-',
+        Some(UNCOVERED) => 'd',
+        Some(UNLISTED) => 'u',
+        Some(CROWDED) => 'c',
+        Some(NO_MAKER) => 'm',
+        Some(_) => '?',
+    }
+}
+
+#[test]
+fn each_dart_form_is_judged_by_what_two_real_runs_list_for_it() -> Fine {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for line in FORMS.lines() {
+        if let Some(form) = line.strip_prefix("=== ") {
+            let name = form.split(' ').next().unwrap_or_default();
+            files.push((format!("lib/{name}.dart"), String::new()));
+        } else if let Some((_, text)) = files.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let sources: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let root = project("dart-cover-forms", &sources)?;
+    let every: Vec<u32> = (1..=200).collect();
+    let mut judged = Vec::new();
+    for report in [LOADED, CALLED] {
+        let lcov = report.replace("/work/app", root.to_str().ok_or("path")?);
+        let changed: Vec<(&str, &[u32])> = sources
+            .iter()
+            .map(|(path, text)| (*path, every.get(..text.lines().count()).unwrap_or_default()))
+            .collect();
+        let packages = packages(&[""]);
+        let reports = [("", lcov.as_bytes())];
+        let coverage = dart_cover::judge(&root, &packages, &added(&changed), &reports);
+        assert!(coverage.absent.is_empty(), "{:?}", coverage.absent);
+        let rules = rules(&coverage).into_iter();
+        judged.push(
+            rules
+                .map(|(file, line, rule)| ((file, line), rule))
+                .collect::<BTreeMap<_, _>>(),
+        );
+    }
+    let mut wrong = Vec::new();
+    for (path, text) in &files {
+        for (number, line) in (1..).zip(text.lines()) {
+            let place = (path.clone(), number);
+            let got: String = judged.iter().map(|run| mark(run.get(&place))).collect();
+            let wanted = line.split_once("//!").map_or("--", |(_, marks)| marks);
+            if got != wanted {
+                wrong.push(format!("{path}:{number} {got} {line}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
