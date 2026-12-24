@@ -4,6 +4,7 @@ mod bun_lock;
 mod dart;
 pub mod number;
 mod package_json;
+mod requirements;
 mod tables;
 mod yaml;
 
@@ -61,6 +62,7 @@ enum Format {
     BunLock,
     Pubspec,
     PubLock,
+    Requirements,
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -76,6 +78,9 @@ fn format_of(path: &str) -> Option<Format> {
         LOCK => Some(Format::BunLock),
         "pubspec.yaml" => Some(Format::Pubspec),
         "pubspec.lock" => Some(Format::PubLock),
+        name if name.starts_with("requirements") && name.ends_with(".txt") => {
+            Some(Format::Requirements)
+        }
         _ => None,
     }
 }
@@ -176,6 +181,7 @@ impl Format {
             Format::BunLock => judge(json, bun_lock::moves),
             Format::Pubspec => judge(yaml::read, dart::spec),
             Format::PubLock => judge(yaml::read, dart::lock),
+            Format::Requirements => requirements::moves(before, after),
         }
     }
 }
