@@ -9,7 +9,7 @@ Journeys: N/A — no person uses a screen or a message channel here; an agent re
 
 ## Sources + coverage
 
-Sources: issue #1468, read in full; issue #1452, read in full; the coordinator's builder brief, read in full; the coordinator's start message for this work, read in full; the Claude Code documentation pages on hooks, subagents and MCP; the Codex source of `openai/codex` at commit `cc8ab2ea5654c15673ca3095fee461c88429a0c3` (tag `rust-v0.180.0`).
+Sources: issue #1468, read in full; issue #1452, read in full; the coordinator's builder brief, read in full; the coordinator's start message for this work, read in full.
 Reviewer: Pending — no second reader has read these sources and this plan, because the builder brief forbids this builder to start agents. The coordinator runs one and writes its result here.
 Deliverables: None
 
@@ -33,6 +33,7 @@ Single source: web code is judged by `_repo_is_native_only`, the rule of the Dar
 Blockers: None
 Authority: Autonomous — the coordinator's builder brief authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
 
+Evidence sources: the Claude Code documentation pages on hooks, subagents and MCP, searched for these points; the strings of the installed Claude Code 2.1.357; and the Codex source of `openai/codex` at commit `cc8ab2ea5654c15673ca3095fee461c88429a0c3` (tag `rust-v0.180.0`), read at the files named below.
 Background call: Claude Code gives a call that it moved to the background a result with no error mark. The first line of that result starts with `MCP tool "` and holds `the background as task` or `started server-side task`. The words come from the installed Claude Code 2.1.357, which finds such a result by the same start; its documentation says that a main session call moves after two minutes and that a subagent's call does not. Such a call is the last call and it gives no record. It is not passed over for an older call, since it can still fail.
 Subagents: the documentation gives `<session>/subagents/agent-<id>.jsonl` beside `<session>.jsonl`. Each `agent-*.jsonl` file below the `subagents` folder of this session is read, and no other file. Over all these files, the call whose result was written last decides; at an equal time, a failed one. A file of this session that cannot be read stops the record.
 Codex: the form is certain from the source. A rollout row of type `event_msg` holds `mcp_tool_call_end` with `invocation.server`, `invocation.tool`, `duration` and `result` (`Ok` with `isError`, or `Err`) in the `legacy` history mode, and `item_completed` with an `McpToolCall` item (`server`, `tool`, `status`) and `started_at_ms` in the `paginated` mode (`rollout/src/policy.rs`, `protocol/src/items.rs`, `protocol/src/protocol.rs`, `core/src/mcp_tool_call.rs`). The session is `CODEX_THREAD_ID`. Codex replaces each character outside letters, digits and `_` in the names that the model sees (`codex-mcp/src/mcp/mod.rs`), so both names are compared in that form. A Claude Code session ID, as before, wins over a Codex one.
@@ -42,7 +43,8 @@ Android: the builder's choice. `is_visible` judges a Kotlin or Java file as a sc
 
 - [ ] Regression: a call that moved to the background gives no record (#1452) → `tests/test_real_service.py::test_a_call_that_moved_to_the_background_gives_no_record`; fix in `.hooks/person_words.py`
 - [ ] Regression: a call of a subagent of the session is recorded (#1452) → `tests/test_real_service.py::test_a_call_of_a_subagent_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
-- [ ] Logic: the call that returned last over the session log and the subagent logs decides, a failed later one refuses, and a log of another session is not read → `tests/test_real_service.py::test_the_last_returned_call_of_the_session_decides`
+- [ ] Logic: the call that returned last over the session log and the subagent logs decides, and a failed later one refuses → `tests/test_real_service.py::test_the_last_returned_call_of_the_session_decides`
+- [ ] Logic: a log of another session is not read → `tests/test_real_service.py::test_a_log_of_another_session_is_not_read`
 - [ ] Regression: a call in the Codex log of the session is recorded, in both history modes (#1452) → `tests/test_real_service.py::test_a_call_in_the_codex_log_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
 - [ ] Logic: a failed Codex call, a call of another tool and a call before the head commit give no record → `tests/test_real_service.py::test_a_codex_call_that_does_not_count_gives_no_record`
 - [ ] Logic: the record refusal still names the exit for a line equal to the base → `tests/test_real_service.py::test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record`
