@@ -1,14 +1,11 @@
-mod faults;
-mod scratch;
-mod ws;
-
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use ws::{Repo, git, repo, text};
+use crate::faults;
+use crate::ws::{self, Repo, git, repo, text};
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -738,5 +735,68 @@ fn five_thousand_findings_are_counted_and_twenty_are_told() -> Fine {
     assert_eq!(told.count(), 20, "{}", said.text);
     let again = old(&repo, &["--base", &base])?;
     assert_eq!(said.text, again.text);
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_of_first_counts_is_named_and_written_again_from_the_base() -> Fine {
+    let repo = plain("old-tampered")?;
+    put(&repo, "tests/pages.py", &waits([10, 20]))?;
+    let base = started(&repo)?;
+    let line = format!(
+        "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: hard-eng old count --base {base}"
+    );
+    for content in [entries(&[(WAITS, 9, 0)]), entries(&[(WAITS, 2, 2)])] {
+        put(&repo, FILE, &content)?;
+        whole(&repo)?;
+        for kind in ["ordinary", "hotfix"] {
+            let said = old(&repo, &["--base", &base, "--kind", kind])?;
+            assert_eq!(said.code, Some(1), "{}", said.text);
+            assert!(said.has(&line), "{}", said.text);
+        }
+        old(&repo, &["count", "--base", &base])?;
+        let held = entries(&[(WAITS, 2, 1)]);
+        assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+        let said = old(&repo, &["--base", &base])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+    }
+    fs::remove_file(repo.root.join(FILE))?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(said.has(&line), "{}", said.text);
+    let outside = repo.root.with_file_name("outside.json");
+    fs::write(&outside, "kept")?;
+    std::os::unix::fs::symlink(&outside, repo.root.join(FILE))?;
+    let said = old(&repo, &["count", "--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("it is not a regular file"), "{}", said.text);
+    assert_eq!(fs::read_to_string(outside)?, "kept");
+    Ok(())
+}
+
+#[test]
+fn a_project_in_a_folder_of_the_repository_has_its_own_first_counts() -> Fine {
+    let repo = plain("old-folder")?;
+    put(&repo, "tests/pages.py", &waits([10]))?;
+    put(&repo, "apps/shop/tests/pages.py", &waits(1..=20))?;
+    commit(&repo)?;
+    let records = hard_eng::git::path_text(&repo.records)?.to_owned();
+    let root = ["--root", "apps/shop"];
+    let judge = [&["whole", "--records", &records][..], &root].concat();
+    start(&repo, &judge, &[])?;
+    let said = old(&repo, &[&["start"][..], &root].concat())?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let held = entries(&[(WAITS, 20, 0)]);
+    let written = repo.root.join("apps/shop").join(FILE);
+    assert_eq!(fs::read_to_string(written)?, held);
+    let base = commit(&repo)?;
+    let said = old(&repo, &[&["--base", &base][..], &root].concat())?;
+    assert!(said.has(&row(WAITS, [20, 0, 20, 18, 2])), "{}", said.text);
+    assert!(
+        said.has("Next step: clear 2 findings, then hard-eng whole --root apps/shop"),
+        "{}",
+        said.text
+    );
+    let said = old(&repo, &["--base", &base])?;
+    assert!(said.holds("There is no hard-eng.old.json"), "{}", said.text);
     Ok(())
 }

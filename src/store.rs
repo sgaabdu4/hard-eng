@@ -151,6 +151,20 @@ impl Store {
         self.save_entry(key, &[], Some(("report", evidence)))
     }
 
+    /// The newest report counts. A reader in between finds the old one, the new one or none.
+    pub(crate) fn replace_report(&self, key: &str, evidence: &[u8]) -> Result<(), CheckError> {
+        if let Lookup::Report(stored) = self.lookup(key)
+            && stored != evidence
+        {
+            let aside = self
+                .dir
+                .join(format!("leaving-{}-{}", std::process::id(), unique()));
+            fs::rename(self.dir.join(key), &aside).map_err(io)?;
+            fs::remove_dir_all(aside).map_err(io)?;
+        }
+        self.save_report(key, evidence)
+    }
+
     fn save_entry(
         &self,
         key: &str,
