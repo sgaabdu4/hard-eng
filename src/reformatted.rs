@@ -211,3 +211,22 @@ impl<'a> Reformatted<'a> {
         Ok(Some(Narrowed { added, files }))
     }
 }
+
+#[test]
+fn more_lines_against_the_formatted_base_than_git_adds_keep_each_added_line() {
+    let sides = Sides {
+        base: "a\n".into(),
+        tidy: "b\n".into(),
+        head: "x\nx\n".into(),
+    };
+    let line = |line| AddedLine {
+        path: "a.ts".into(),
+        line,
+        text: "x".into(),
+    };
+    let lines = |added: &[&AddedLine]| -> Vec<u32> {
+        sides.real(added).iter().map(|one| one.line).collect()
+    };
+    assert_eq!(lines(&[&line(2)]), [2]);
+    assert_eq!(lines(&[&line(1), &line(2)]), [1, 2]);
+}
