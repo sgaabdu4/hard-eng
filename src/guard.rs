@@ -43,20 +43,8 @@ pub struct Place<'p> {
     pub in_background: bool,
 }
 
-/// The first refusal of a shell command in a project, without a word on its waits.
-pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<String> {
-    refusal_at(
-        command,
-        &Place {
-            base,
-            is_project: &|| true,
-            in_background: true,
-        },
-    )
-}
-
 /// The first refusal of a shell command.
-pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
+pub fn refusal(command: &str, place: &Place) -> Option<String> {
     let asked = OnceCell::new();
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;

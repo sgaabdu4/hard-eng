@@ -52,9 +52,16 @@ pub fn command(check: Check) -> ExitCode {
 
 fn answer(event: Event, check: Check) -> Option<Reply> {
     match &event.kind {
-        Kind::Guard(command) => {
-            let base = || base_branch(&project(&event).ok()?).ok().flatten();
-            guard::refusal(command, &base).map(Reply::Deny)
+        Kind::Guard {
+            command,
+            in_background,
+        } => {
+            let place = guard::Place {
+                base: &|| base_branch(&project(&event).ok()?).ok().flatten(),
+                is_project: &|| project(&event).is_ok(),
+                in_background: *in_background,
+            };
+            guard::refusal(command, &place).map(Reply::Deny)
         }
         Kind::Start { is_new } => session_start(&event, *is_new).map(Reply::Context),
         Kind::TurnEnd { has_helper } => {
