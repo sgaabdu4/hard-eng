@@ -845,8 +845,8 @@ The others have limits:
 - A `zsh` script and a script with an ending such as `.zsh` or `.bats` are not judged, because ShellCheck does not read them. A script in `.hooks/` is named only when another file of its kind is judged.
 - An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
 - zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
-- Two answers of zizmor are left out: a runner of the project, because its label must be in the settings of actionlint, and the `$/` path of an own action, because actionlint 1.7.12 refuses that path.
-- A step of a workflow in Python is not judged. Steps of an `action.yml` get no ShellCheck, because actionlint reads workflows only.
+- One answer of zizmor is left out: the `$/` path of an own action, because actionlint 1.7.12 refuses that path. Its opinions are left out too, such as a permission with no comment, a secret in a job with no environment, and an image with a tag and no hash.
+- A step of a workflow in Python is not judged. A finding in a step of an `action.yml` names the first line of the step.
 - Of a change with thousands of files the list can be too long for one start of a program. The job then says so and gives no pass.
 
 ## Limits of the check of a whole project

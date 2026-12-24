@@ -5,7 +5,7 @@ mod language_repo;
 mod scratch;
 mod support;
 
-use language_repo::{Repo, git, has, project, run, said};
+use language_repo::{Repo, git, has, project, run, said, workflow};
 use std::error::Error;
 use std::fs;
 use support::write;
@@ -147,12 +147,6 @@ fn a_shell_fault_is_a_finding_in_a_script_with_and_without_an_ending() -> Tested
 }
 
 const PINNED: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
-
-fn workflow(step: &str, runner: &str) -> String {
-    format!(
-        "name: tests\non: push\npermissions: {{}}\nconcurrency:\n  group: tests-${{{{ github.ref }}}}\n  cancel-in-progress: true\njobs:\n  tests:\n    name: tests\n    runs-on: {runner}\n    permissions:\n      contents: read # to read the code\n    steps:\n      - {step}\n"
-    )
-}
 
 #[test]
 fn a_workflow_fault_is_a_finding_of_the_program_that_knows_it() -> Tested {

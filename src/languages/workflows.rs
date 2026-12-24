@@ -1,22 +1,23 @@
-use super::{Files, Run, Told, Tools, agrees, report, switch_offs};
+use super::{Files, Run, Told, Tools, actions, agrees, report, switch_offs, text_of};
 use crate::git;
 use crate::report::Location;
 use crate::work::{CheckError, has_modules_folder, io, path_args};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const LINTER: &str = "actionlint";
 const AUDITOR: &str = "zizmor";
 const SHELL: &str = super::shell::TOOL;
 pub(super) const TOOLS: [&str; 3] = [LINTER, AUDITOR, SHELL];
-const FOLDER: &str = ".github/workflows";
+pub(super) const FOLDER: &str = ".github/workflows";
 const LABEL: &str = "runner-label";
-const SYNTAX: &str = "syntax-check";
-/// Actionlint asks for the declaration of each runner label of the project, and it refuses the `$/` path that the second one asks for.
-const LEFT_OUT: [&str; 2] = ["self-hosted-runner", "self-repository"];
+pub(super) const SYNTAX: &str = "syntax-check";
+/// It asks for the `$/` path, which actionlint refuses.
+const LEFT_OUT: &str = "self-repository";
 const SETTINGS: [&str; 2] = [".github/actionlint.yaml", ".github/actionlint.yml"];
 
 fn is_yaml(path: &str) -> bool {
@@ -27,7 +28,7 @@ fn is_workflow(path: &str) -> bool {
     is_yaml(path) && Path::new(path).parent() == Some(Path::new(FOLDER))
 }
 
-fn is_action(path: &str) -> bool {
+pub(super) fn is_action(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some("action.yml" | "action.yaml")) && !is_workflow(path)
 }
 
@@ -36,11 +37,11 @@ pub(super) fn is_file(path: &str) -> bool {
 }
 
 #[derive(Deserialize)]
-struct Lint {
-    message: String,
-    filepath: String,
-    line: u32,
-    kind: String,
+pub(super) struct Lint {
+    pub(super) message: String,
+    pub(super) filepath: String,
+    pub(super) line: u32,
+    pub(super) kind: String,
 }
 
 #[derive(Deserialize)]
@@ -83,25 +84,35 @@ struct Point {
     row: u32,
 }
 
-/// One file calls another, so each workflow is judged with each changed action.
+/// One file calls another, so the first program judges each workflow. The second one judges each file alone, so it reads the changed ones.
 pub(super) fn judge(
     run: &Run<'_>,
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
     let workflows = run.files(|path| !has_modules_folder(path) && is_workflow(path));
-    let actions = files
+    let own = files
         .judged
         .iter()
-        .filter(|path| is_action(path) && git::is_project_file(run.root, path))
-        .cloned();
-    let audited: Vec<String> = workflows.iter().cloned().chain(actions).collect();
+        .filter(|path| !SETTINGS.contains(&path.as_str()));
+    let own = own.filter(|path| git::is_project_file(run.root, path));
+    let audited: Vec<String> = own.cloned().collect();
     let mut told = Told::default();
     if !workflows.is_empty() {
         match lint(run, &workflows, tools)? {
             Ok((found, raw)) => {
                 told.findings = found;
                 told.reports = raw;
+            }
+            Err(why) => return Ok(Told::fault(why)),
+        }
+    }
+    let actions: Vec<&String> = audited.iter().filter(|path| is_action(path)).collect();
+    if !actions.is_empty() {
+        match actions::lint(run, &actions, tools)? {
+            Ok((found, raw)) => {
+                told.findings.extend(found);
+                told.reports.push(raw);
             }
             Err(why) => return Ok(Told::fault(why)),
         }
@@ -129,41 +140,63 @@ pub(super) fn judge(
 
 type Linted = Result<(Vec<Location>, Vec<Value>), String>;
 
+/// The settings of the project count for its runner labels only, because they can also hide a finding. A pattern can fit each label, so it counts for none.
+fn labels(root: &Path) -> Vec<String> {
+    let texts = SETTINGS.iter().filter_map(|file| text_of(root, file));
+    let settings = texts.filter_map(|text| yaml_serde::from_str::<Value>(&text).ok());
+    let mut found = Vec::new();
+    for settings in settings {
+        let named = settings.pointer("/self-hosted-runner/labels");
+        let named = named.and_then(Value::as_array).into_iter().flatten();
+        let named = named.filter_map(Value::as_str);
+        let plain = named.filter(|label| !label.contains(['*', '?', '[', '\\']));
+        found.extend(plain.map(str::to_owned));
+    }
+    found
+}
+
+/// Actionlint with its report as JSON and with the pinned ShellCheck.
+pub(super) fn linter(folder: &Path, tools: &Tools<'_, '_>) -> Result<Command, CheckError> {
+    let mut command = tools.command(LINTER, folder)?;
+    command
+        .args([
+            "-no-color",
+            "-format",
+            "{{json .}}",
+            "-pyflakes=",
+            "-shellcheck",
+        ])
+        .arg(tools.program(SHELL)?);
+    Ok(command)
+}
+
+pub(super) fn started(
+    command: Command,
+    tools: &Tools<'_, '_>,
+) -> Result<Result<(Vec<Lint>, Value), String>, CheckError> {
+    let output = tools.output(LINTER, command)?;
+    let read = report::<Vec<Lint>>(LINTER, &output, &[0, 1]);
+    Ok(read.and_then(|(found, raw)| agrees(LINTER, &output, found.len()).map(|()| (found, raw))))
+}
+
 fn lint(run: &Run<'_>, workflows: &[String], tools: &Tools<'_, '_>) -> Result<Linted, CheckError> {
-    let empty = run.dir.join("workflows.settings.yaml");
-    fs::write(&empty, "{}\n").map_err(io)?;
-    let shell = tools.program(SHELL)?.to_owned();
-    let start = |settings: Option<&Path>| -> Result<_, CheckError> {
-        let mut command = tools.command(LINTER, run.root)?;
-        if let Some(settings) = settings {
-            command.arg("-config-file").arg(settings);
-        }
-        command
-            .args([
-                "-no-color",
-                "-format",
-                "{{json .}}",
-                "-pyflakes=",
-                "-shellcheck",
-            ])
-            .arg(&shell)
-            .args(path_args(workflows));
-        let output = tools.output(LINTER, command)?;
-        let read = report::<Vec<Lint>>(LINTER, &output, &[0, 1]);
-        Ok(read
-            .and_then(|(found, raw)| agrees(LINTER, &output, found.len()).map(|()| (found, raw))))
+    let start = |labels: &[String]| -> Result<_, CheckError> {
+        let settings = run.dir.join("workflows.settings.yaml");
+        let text = json!({ "self-hosted-runner": { "labels": labels } }).to_string();
+        fs::write(&settings, text).map_err(io)?;
+        let mut command = linter(run.root, tools)?;
+        command.arg("-config-file").arg(settings);
+        command.args(path_args(workflows));
+        started(command, tools)
     };
-    let (mut found, raw) = match start(Some(&empty))? {
+    let (mut found, raw) = match start(&[])? {
         Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
     let mut reports = vec![raw];
-    let has_settings = SETTINGS
-        .iter()
-        .any(|file| git::is_project_file(run.root, file));
-    if has_settings && found.iter().any(|one| one.kind == LABEL) {
-        // The settings of the project count for its runner labels only, because they can also hide a finding.
-        let (known, raw) = match start(None)? {
+    let labels = labels(run.root);
+    if !labels.is_empty() && found.iter().any(|one| one.kind == LABEL) {
+        let (known, raw) = match start(&labels)? {
             Ok(read) => read,
             Err(why) => return Ok(Err(why)),
         };
@@ -198,7 +231,7 @@ fn audit(
             "--no-ignores",
             "--no-progress",
             "--strict-collection",
-            "--persona=auditor",
+            "--persona=regular",
             "--format=json-v1",
         ])
         .args(path_args(files));
@@ -208,9 +241,7 @@ fn audit(
     let read =
         read.and_then(|(found, raw)| agrees(AUDITOR, &output, found.len()).map(|()| (found, raw)));
     Ok(read.and_then(|(found, raw)| {
-        let own = found
-            .into_iter()
-            .filter(|one| !LEFT_OUT.contains(&one.ident.as_str()));
+        let own = found.into_iter().filter(|one| one.ident != LEFT_OUT);
         let findings: Result<Vec<Location>, String> = own.map(place).collect();
         Ok((findings?, raw))
     }))
