@@ -94,6 +94,8 @@ pub(super) struct Call {
     pub input: Vec<Word>,
     /// The words of each `echo` or `printf` that gives it a text through a pipe.
     pub piped: Rc<[Vec<Word>]>,
+    /// The files that it reads through `<` or from `cat`.
+    pub files: Vec<Word>,
     pub at: usize,
     /// How long `timeout` lets it run.
     pub limit: Option<Word>,
@@ -171,19 +173,34 @@ impl Reading {
 
     /// The words that `echo` or `printf` gives the program at a place through a pipe.
     pub(super) fn piped(&self, at: usize) -> Rc<[Vec<Word>]> {
-        let mut found = Vec::new();
-        for (before, _) in self.pipes.iter().filter(|(_, part)| part.contains(&at)) {
-            for call in self.calls.iter().filter(|call| before.contains(&call.at)) {
+        let given = self.before(at, &["echo", "printf"]);
+        given.map(|(words, _)| words.to_vec()).collect()
+    }
+
+    /// The files that `cat` gives the program at a place through a pipe.
+    pub(super) fn poured(&self, at: usize) -> Vec<Word> {
+        let given = self.before(at, &["cat"]);
+        let named = |word: &&Word| !word.text.starts_with('-');
+        given
+            .flat_map(|(words, files)| words.iter().filter(named).chain(files))
+            .cloned()
+            .collect()
+    }
+
+    fn before(&self, at: usize, names: &[&str]) -> impl Iterator<Item = (&[Word], &[Word])> {
+        let pipes = self
+            .pipes
+            .iter()
+            .filter(move |(_, part)| part.contains(&at));
+        pipes.flat_map(move |(before, _)| {
+            self.calls.iter().filter_map(move |call| {
                 let is_own = |word: &&Word| program(&word.text) == "command";
-                let words = &call.words[call.words.iter().take_while(is_own).count()..];
-                if let Some((first, words)) = words.split_first()
-                    && ["echo", "printf"].contains(&program(&first.text))
-                {
-                    found.push(words.to_vec());
-                }
-            }
-        }
-        found.into()
+                let own = call.words.iter().take_while(is_own).count();
+                let (first, words) = call.words.get(own..)?.split_first()?;
+                let is_given = before.contains(&call.at) && names.contains(&program(&first.text));
+                is_given.then_some((words, &*call.files))
+            })
+        })
     }
 
     pub(super) fn is_function(&self, name: &str) -> bool {
@@ -533,6 +550,7 @@ impl Reader<'_> {
         if let Some(added) = self.added.remove(&node.id()) {
             call.words.extend(added.words);
             call.input.extend(added.input);
+            call.files.extend(added.files);
         }
         self.sets(node, &call.words);
         self.reading.calls.push(call);
@@ -623,6 +641,7 @@ impl Reader<'_> {
 
     /// The grammar puts the words after a redirect's target into the redirect.
     fn redirect(&mut self, node: Node<'_>, call: &mut Call) {
+        let has = |sign: &str| children(node).iter().any(|part| part.kind() == sign);
         let is_output = children(node).iter().any(|part| part.kind().contains('>'));
         let mut targets = 0;
         for part in children(node) {
@@ -643,6 +662,8 @@ impl Reader<'_> {
                             at: node.start_byte(),
                             ..Call::default()
                         });
+                    } else if has("<") {
+                        call.files.push(word);
                     }
                 }
             }

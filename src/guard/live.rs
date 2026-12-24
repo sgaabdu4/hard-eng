@@ -6,8 +6,9 @@ use super::{Refusal, programs, unwrap};
 const LOADERS: [&str; 4] = ["dotenv", "dotenv-cli", "dotenvx", "env-cmd"];
 const MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
 /// Programs whose first operand is a script, with the options that hold one instead.
-const RUNNERS: [(&str, &str, &[&str]); 21] = [
+const RUNNERS: [(&str, &str, &[&str]); 22] = [
     ("node", "rC", &["-e", "-p", "--eval", "--print"]),
+    ("nodemon", "rewdx", &["-x", "--exec"]),
     ("bun", "r", &["-e", "-p", "--eval", "--print"]),
     ("tsx", "rC", &["-e", "-p", "--eval", "--print"]),
     ("ts-node", "rPOCITD", &["-e", "-p", "--eval", "--print"]),
@@ -48,12 +49,74 @@ const LONG: [&str; 17] = [
     "host",
     "username",
 ];
+const LIVE: [&str; 4] = ["prod", "production", "prd", "live"];
 const DATABASES: [&str; 3] = ["psql", "mysql", "mongosh"];
 /// Words with which a text for a database can change it.
 const WRITES: [&str; 20] = [
     "insert", "update", "delete", "truncate", "drop", "alter", "create", "replace", "merge",
     "grant", "revoke", "call", "do", "copy", "into", "nextval", "setval", "execute", "import",
     "load",
+];
+/// The start of the name of a function that writes, such as `deleteMany` or `delete_old_rows`.
+const WRITERS: [&str; 5] = ["insert", "update", "delete", "drop", "replace"];
+/// Own commands of a program that run no code of the project.
+const OWN_COMMANDS: [(&str, &[&str]); 2] = [
+    (
+        "bun",
+        &[
+            "a",
+            "add",
+            "audit",
+            "build",
+            "c",
+            "ci",
+            "create",
+            "i",
+            "info",
+            "init",
+            "install",
+            "link",
+            "outdated",
+            "patch",
+            "patch-commit",
+            "pm",
+            "publish",
+            "remove",
+            "rm",
+            "unlink",
+            "update",
+            "upgrade",
+            "why",
+        ],
+    ),
+    (
+        "dart",
+        &[
+            "analyze",
+            "compile",
+            "create",
+            "devtools",
+            "doc",
+            "fix",
+            "format",
+            "info",
+            "install",
+            "installed",
+            "language-server",
+            "pub",
+            "uninstall",
+        ],
+    ),
+];
+/// Options with which a program reads a script and runs nothing.
+const READS: [(&str, &[&str]); 7] = [
+    ("node", &["-c", "--check"]),
+    ("php", &["-l"]),
+    ("ruby", &["-c"]),
+    ("sh", &["-n"]),
+    ("bash", &["-n"]),
+    ("zsh", &["-n"]),
+    ("dash", &["-n"]),
 ];
 /// Words of a runner before its script.
 const STEPS: [&str; 3] = ["run", "watch", "script"];
@@ -119,6 +182,11 @@ impl Live {
         let name = super::program(path);
         if LOADERS.contains(&name) {
             self.look(rest);
+            let is_choice = |word: &Word| ["-c", "-e", "--environments"].contains(&&*word.text);
+            let after = rest.iter().skip_while(|word| !is_choice(word)).nth(1);
+            if let Some(word) = after.filter(|word| LIVE.contains(&&*word.text)) {
+                self.file.get_or_insert_with(|| word.text.clone());
+            }
             let is_mark = |word: &Word| word.text == "--";
             let at = rest.iter().position(is_mark).map(|at| at + 1);
             let at = at.or_else(|| rest.iter().position(|word| runs(&word.text)));
@@ -127,8 +195,9 @@ impl Live {
         self.look(options(rest));
         match name {
             "source" | "." => self.look(rest.first()),
+            "eval" => self.look(rest),
             "cd" | "pushd" => self.enter(rest.iter().find(|word| !word.text.starts_with('-'))),
-            "uv" | "poetry" | "pipenv" => {
+            "uv" | "poetry" | "pipenv" | "op" => {
                 let at = rest.iter().position(|word| runs(&word.text));
                 self.start(call, at.and_then(|at| rest.get(at..)).unwrap_or_default());
             }
@@ -246,10 +315,23 @@ impl Live {
         let is_inline = |word: &Word| inline.iter().any(|option| holds(word, option));
         let is_module = |one: &Argument| matches!(one, Argument::Value(name, _) if name == "-m");
         let script = words.get(at).map(|word| &*word.text);
+        let reads = READS.iter().find(|(own, _)| *own == name);
+        if reads.is_some_and(|(_, all)| {
+            let is_read = |word: &Word| all.iter().any(|option| holds(word, option));
+            before.iter().any(is_read)
+        }) {
+            return;
+        }
+        if name == "bun" {
+            self.look_at_mode(call);
+        }
         if super::SHELLS.contains(&name) {
             // The guard reads the text of a shell itself.
-            if let Some(path) = script.filter(|_| !before.iter().any(is_inline)) {
+            if before.iter().any(is_inline) {
+            } else if let Some(path) = script {
                 self.file(path);
+            } else {
+                self.given(call);
             }
         } else if before.iter().any(is_inline) {
             self.scripts.push(Script::Inline);
@@ -257,13 +339,55 @@ impl Live {
             self.scripts.push(Script::Module);
         } else {
             match script {
+                Some("-") | None if !call.files.is_empty() => self.given(call),
                 Some("-") => self.scripts.push(Script::Inline),
                 Some("eval" | "repl") if name == "deno" => self.scripts.push(Script::Inline),
                 Some(_) if name == "deno" && !before.iter().any(|word| word.text == "run") => {}
+                Some(word)
+                    if ["bun", "dart"].contains(&name)
+                        && !is_file(word)
+                        && !word.contains(RUN_TIME) =>
+                {
+                    self.command(name, word, words.get(..at));
+                }
+                Some(path) if is_installed(path) => {}
                 Some(path) => self.file(path),
                 None if before.iter().any(|word| is_question(&word.text)) => {}
                 None => self.scripts.push(Script::Inline),
             }
+        }
+    }
+
+    fn given(&mut self, call: &Call) {
+        call.files.iter().for_each(|word| self.file(&word.text));
+    }
+
+    /// Bun reads the file of the mode by itself.
+    fn look_at_mode(&mut self, call: &Call) {
+        let mode = |word: &&Word| {
+            let value = word.source.strip_prefix("NODE_ENV=");
+            value.is_some_and(|value| value.trim_matches(['"', '\'']) == "production")
+        };
+        if call.assignments.iter().any(|word| mode(&word)) {
+            self.file
+                .get_or_insert_with(|| ".env.production".to_owned());
+        }
+    }
+
+    /// A word after `bun` or `dart` that names no file.
+    fn command(&mut self, name: &str, word: &str, before: Option<&[Word]>) {
+        let is_run = before.is_some_and(|all| all.iter().any(|one| one.text == "run"));
+        let own = OWN_COMMANDS.iter().find(|(own, _)| *own == name);
+        if !is_run && own.is_some_and(|(_, all)| all.contains(&word)) {
+            return;
+        }
+        if name == "bun" && !["test", "repl", "exec"].contains(&word) {
+            self.package(word);
+        } else {
+            self.scripts.push(match word {
+                "repl" | "exec" => Script::Inline,
+                _ => Script::Module,
+            });
         }
     }
 
@@ -289,20 +413,14 @@ impl Live {
                 self.file(path);
             }
         }
-        let is_write = |word: &&str| {
-            WRITES.iter().any(|write| word.eq_ignore_ascii_case(write))
-                || ["insert", "update", "delete", "drop", "replace"]
-                    .iter()
-                    .any(|write| word.to_ascii_lowercase().starts_with(write))
-        };
         for text in texts {
-            let mut parts = text.text.split(|c: char| !c.is_ascii_alphabetic());
             if text.text.contains(RUN_TIME) {
                 self.scripts.push(Script::Hidden);
-            } else if parts.any(|part| is_write(&part)) {
+            } else if writes(&text.text) {
                 self.scripts.push(Script::Inline);
             }
         }
+        self.given(call);
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
@@ -337,6 +455,30 @@ fn starts_script(folder: &str, name: &str, ask: &Ask, depth: usize) -> bool {
     })
 }
 
+/// If a text for a database holds a word that writes, or calls a function with such a name.
+fn writes(text: &str) -> bool {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut left = text;
+    while let Some(from) = left.find(is_part) {
+        let word = left.get(from..).unwrap_or_default();
+        let to = word.find(|c| !is_part(c)).unwrap_or(word.len());
+        left = word.get(to..).unwrap_or_default();
+        let word = word.get(..to).unwrap_or_default().to_ascii_lowercase();
+        let is_call = left.trim_start().starts_with('(');
+        // `replace(a, b, c)` gives a new text.
+        let is_write = if is_call && word == "replace" {
+            false
+        } else {
+            WRITES.contains(&&*word)
+                || is_call && WRITERS.iter().any(|start| word.starts_with(start))
+        };
+        if is_write {
+            return true;
+        }
+    }
+    false
+}
+
 fn is_question(word: &str) -> bool {
     ["-v", "-V", "-h", "--version", "--help"].contains(&word)
 }
@@ -349,8 +491,20 @@ fn runs(word: &str) -> bool {
         || is_own_file(word)
 }
 
+fn is_installed(path: &str) -> bool {
+    path.contains("node_modules/")
+        || path.contains("venv/")
+        || ["/usr/", "/opt/", "/bin/", "/sbin/"]
+            .iter()
+            .any(|folder| path.starts_with(folder))
+}
+
 /// A program by its path, or a file with the ending of a script.
 fn is_own_file(path: &str) -> bool {
+    !is_installed(path) && is_file(path)
+}
+
+fn is_file(path: &str) -> bool {
     let endings = [
         "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "py", "rb", "sh", "dart", "php", "pl",
     ];
@@ -358,12 +512,7 @@ fn is_own_file(path: &str) -> bool {
     let has_ending = name
         .rsplit_once('.')
         .is_some_and(|(_, ending)| endings.contains(&ending));
-    let is_installed = path.contains("node_modules/")
-        || path.contains("/bin/")
-        || ["/usr/", "/opt/", "/bin/", "/sbin/"]
-            .iter()
-            .any(|folder| path.starts_with(folder));
-    !is_installed && (has_ending || path.contains('/'))
+    has_ending || path.contains('/')
 }
 
 /// The words that name a file of values: an option about `env` and the word after it.
@@ -389,13 +538,11 @@ fn is_production(path: &str) -> bool {
         text.split(|c: char| !c.is_ascii_alphanumeric())
             .any(|part| names.contains(&part))
     };
-    let is_env = holds(&name, &["env"])
+    let is_env = holds(&name, &["env", "envrc"])
         || folders
             .iter()
             .any(|folder| holds(folder, &["env", "envs", "environment", "environments"]));
-    let is_live = |text: &str| {
-        holds(text, &["prod", "production", "prd", "live"]) && !holds(text, &["non", "pre"])
-    };
+    let is_live = |text: &str| holds(text, &LIVE) && !holds(text, &["non", "pre"]);
     is_env
         && !holds(&name, &["example", "sample", "template", "dist"])
         && (is_live(&name) || folders.iter().any(|folder| is_live(folder)))
