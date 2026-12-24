@@ -6,6 +6,24 @@ from typing import NamedTuple
 from fallow_report import HEALTH_LIMITS
 
 GLOB_CHARACTERS = "*?[{"
+DUPLICATION = {
+    "enabled": "equal",
+    "mode": "equal",
+    "near": "free",
+    "minTokens": "limit",
+    "minLines": "limit",
+    "minOccurrences": "limit",
+    "ignore": "patterns",
+    "ignoredClones": "equal",
+    "ignoreDefaults": "equal",
+    "skipLocal": "equal",
+    "ignoreSymlinks": "equal",
+    "crossLanguage": "free",
+    "ignoreImports": "equal",
+    "normalization": "equal",
+    "minCorpusSizeForShingleFilter": "free",
+    "minCorpusSizeForTokenCache": "free",
+}
 FALLOW_KEYS = {
     "entry": "named",
     "dynamicallyLoaded": "named",
@@ -21,23 +39,13 @@ FALLOW_KEYS = {
     "ignoreExportsUsedInFile": "equal",
     "keepExportTags": "equal",
     "usedClassMembers": "equal",
-    "duplicates.enabled": "equal",
-    "duplicates.mode": "equal",
-    "duplicates.near": "free",
-    "duplicates.minTokens": "limit",
-    "duplicates.minLines": "limit",
-    "duplicates.minOccurrences": "limit",
+    # Fallow 4 prints the duplicates group as duplication, without threshold and tests.
+    **{
+        f"{group}.{key}": kind
+        for group in ("duplicates", "duplication")
+        for key, kind in DUPLICATION.items()
+    },
     "duplicates.threshold": "limit",
-    "duplicates.ignore": "patterns",
-    "duplicates.ignoredClones": "equal",
-    "duplicates.ignoreDefaults": "equal",
-    "duplicates.skipLocal": "equal",
-    "duplicates.ignoreSymlinks": "equal",
-    "duplicates.crossLanguage": "free",
-    "duplicates.ignoreImports": "equal",
-    "duplicates.normalization": "equal",
-    "duplicates.minCorpusSizeForShingleFilter": "free",
-    "duplicates.minCorpusSizeForTokenCache": "free",
     "duplicates.tests": "equal",
     "similarCode.threshold": "limit",
     "similarCode.minLines": "limit",

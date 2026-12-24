@@ -67,7 +67,7 @@ def test_every_setting_that_fallow_prints_has_a_class(tmp_path: Path) -> None:
         )
     )
     done = subprocess.run(
-        ["bunx", "fallow@latest", "config"],
+        ["bunx", "fallow@latest", "config", "show"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
