@@ -3,6 +3,7 @@ use super::paths::{self, join};
 use super::runners;
 use crate::git;
 use crate::guard;
+use crate::stack::find::split;
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
@@ -25,6 +26,8 @@ const SHELLS: [&str; 6] = [".", "bash", "dash", "sh", "source", "zsh"];
 const RUNTIMES: [&str; 7] = [
     "deno", "node", "python", "python3", "ruby", "ts-node", "tsx",
 ];
+/// The build tools write these, and they run only Gradle and Maven.
+const BUILD_WRAPPERS: [&str; 2] = ["gradlew", "mvnw"];
 const RUNTIME_VALUES: [&str; 5] = ["--env-file", "--import", "--loader", "--require", "-r"];
 /// How `concurrently` and the like name a package script.
 const SCRIPT_PREFIXES: [&str; 4] = ["bun:", "npm:", "pnpm:", "yarn:"];
@@ -287,7 +290,7 @@ impl<'a> Shell<'a> {
             name if SHELLS.contains(&name) => match shell_operand(rest) {
                 Ok(Some(path)) => self.file(path, dir, file, depth),
                 // A text given with -c is already among the programs.
-                Err(text) if text.iter().any(|word| paths::is_built_at_run_time(word)) => {
+                Err(text) if text.first().is_some_and(|word| word == "\u{e000}") => {
                     self.unknown(file);
                 }
                 _ => {}
@@ -348,11 +351,20 @@ impl<'a> Shell<'a> {
 
     /// The files that a command of `from` runs by this path or pattern.
     fn file(&mut self, path: &str, dir: &Option<String>, from: &str, depth: u32) {
-        if paths::is_outside(path) || path.split('/').any(|part| part == "node_modules") {
+        let base = split(path).1;
+        let is_others = path.split('/').any(|part| part == "node_modules");
+        if paths::is_outside(path) || is_others || BUILD_WRAPPERS.contains(&base) {
             return;
         }
         let Some(full) = dir.as_ref().and_then(|dir| join(dir, path)) else {
-            return self.unknown(from);
+            // A tool of the machine also stands behind a variable, so only a file of this kind counts.
+            let can_be_own = paths::is_script(path)
+                || paths::is_built_at_run_time(base)
+                || self.files.iter().any(|file| split(file).1 == base);
+            if can_be_own {
+                self.unknown(from);
+            }
+            return;
         };
         let Some((start, rest)) = full.split_once('*') else {
             return self.one_file(&full, dir, from, depth);
