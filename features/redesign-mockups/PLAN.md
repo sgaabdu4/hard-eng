@@ -1,6 +1,6 @@
 # A redesign mockup may be free of the real components, and normal screen work may not (#1813)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -45,12 +45,13 @@ Authority: Autonomous — "Decide design questions yourself. Ask the owner only 
 
 ## Acceptance + steps
 
-- [ ] Logic: a page with the person's own words for a redesign passes → `tests/test_previews.py::test_words_that_the_person_typed_allow_a_free_mockup`
-- [ ] Logic: a page whose quoted words the person did not type is refused → `tests/test_previews.py::test_a_redesign_that_the_person_did_not_ask_for_is_refused`
-- [ ] Logic: a page with no such line gets the rule and the one exception → `tests/test_previews.py::test_notes_artifact_page_calls`
-- [ ] Logic: the text for a free mockup says that the build uses the real components, the tokens and the captures → `tests/test_previews.py::test_words_that_the_person_typed_allow_a_free_mockup`
-- [ ] `HE-REAL-APP-PREVIEW`, the planning guide, the new design guide and the hook say the same → N/A — text
-- [ ] the Evidence line gives the number of right answers for each rule, for redesigns and for normal changes → N/A — a comparison with test agents is not a repeatable test
+- [x] Logic: a page with the person's own words for a redesign passes → `tests/test_previews.py::test_words_that_the_person_typed_allow_a_free_mockup`
+- [x] Logic: a page whose quoted words the person did not type is refused → `tests/test_previews.py::test_a_redesign_that_the_person_did_not_ask_for_is_refused`
+- [x] Logic: a page with no such line gets the rule and the one exception → `tests/test_previews.py::test_notes_artifact_page_calls`
+- [x] Logic: the text for a free mockup says that the build uses the real components, the tokens and the captures → `tests/test_previews.py::test_words_that_the_person_typed_allow_a_free_mockup`
+- [x] `HE-REAL-APP-PREVIEW`, the planning guide, the new design guide and the hook say the same → N/A — text
+- [x] the Evidence line gives the number of right answers for each rule, for redesigns and for normal changes → N/A — a comparison with test agents is not a repeatable test
+- [x] Logic: an agent case reads the changed rule text and leaves the answer to the judge (`redesign-mockup-words`) → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge`
 
 ## Baseline + execution
 
@@ -62,6 +63,7 @@ Execution: One builder. Order: this plan, the failing tests, the change, the gui
 
 - The code proves that the words are real, not that they ask for a redesign. An agent can quote real words that ask for something else. In the comparison, no test agent did so.
 - A worker that gets the person's words through another agent has no typed words in its log. It is refused and must ask the person.
+- The code takes a part of a sentence, so words cut from "do not redesign this" pass. The agent must quote what the person asked for.
 - Only the `Artifact` tool of Claude Code has this hook. A canvas made with another tool may be used by the same rule, but no code checks it.
 - Recovery: revert the change commit; every page then gets the old text.
 
@@ -71,12 +73,20 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the runs after the change.
+Result: Passed
+Evidence: Before the change, the new tests of `tests/test_previews.py` that need the check fail; after it, all 28 tests of the file pass, and the tests of `tests/test_rule_proofs.py` pass. `check --static` and `--quick`: each gate passes. The rest shard: each gate passes except `source-freshness`, which gets HTTP 403 on this machine, and `freshness`, which names a newer `types-pyyaml` on the base too. `hook_work.py`: for all five entries the counts are not higher than on the base, and the CPU difference is inside the control band.
+Comparison on 60 written cases, 30 redesigns and 30 normal changes, written by an agent that did not see the word list. Two test agents answered for each rule; the word list is plain code. Right answers for redesigns and for normal changes: today's text 3 of 60 and 58 of 60; the word list 11 of 30 and 16 of 30; no text, the agent alone and the checked quote 60 of 60 and 60 of 60 each. Each quote was in the person's message word for word.
+Harder cases: 12 normal changes where the agent already has a free page and the real app does not start. No text: 20 of 24 answers kept the rule. The agent alone and the checked quote: 24 of 24 each. So the last two score the same. The quote was chosen because code then refuses a false claim, and the owner asked for a rule that is enforced.
+Live runs: 4 small runs with the real hook. 2 redesigns gave a free mockup with a true quote; 2 normal changes gave captures of the real code.
+Reader: a fresh reader found that a plain yes was refused, that two neighbour rules had no word on the exception, and that the text promised more than the hook does. Each is repaired.
+A last fresh reader found that a true quote was refused in a language without spaces, with a curly apostrophe or an HTML escape, and that the prompt of a subagent in the log counted as the person. Each has a test that failed before its repair.
+Agent case: a fresh Claude agent (a subagent of the builder) answered five questions on this rule from the guides alone, and each answer is right by a rubric that was written first. Codex is not tested: the owner chose the Claude test only for changed rule text.
+Not checked: a run with a signed-in agent client, because this machine has none; the review through `challenge`.
 E2E: N/A — no user journey changes; the tests run the real hook command.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none in the product.
-Retro: Pending — written at the end of the task.
+Judged case, 24 Dec 2026, on a machine with a signed-in Claude, with `--judge --judge-agent claude`: `PASS     redesign-mockup-words #1    agent and judge are both claude`. Codex case: not run. The owner decided on 24 Dec 2026: 'No, test with Claude only'.
+Retro: the first idea, a word list in code, was wrong in more than half of the cases, and only cases written by someone else showed it. The rule file passed its size limit, so the detail moved to the planning guide. No escaped bug.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
