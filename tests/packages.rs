@@ -4,7 +4,7 @@ use hard_eng::packages::{
     Advisory, Checked, LIST_AGE_LIMIT, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner, Young,
     advisories, base_lock, lock, read_advisories, read_release, refresh, release_age, young,
 };
-use hard_eng::work::tool_command;
+use hard_eng::work::{tool_command, unique};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -392,13 +392,18 @@ fn a_download_sends_only_the_known_bad_package_and_proves_the_stored_list()
 fn a_download_that_a_killed_run_left_is_removed() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-refresh-left")?;
     project.serve("the list")?;
-    fs::create_dir_all(project.list().join("new-1/osv-scalibr"))?;
-    let live = project.list().join("new-2");
+    let made = |run: u32| project.list().join(format!("new-{run}-{}", unique()));
+    let killed = made(1);
+    fs::create_dir_all(killed.join("osv-scalibr"))?;
+    let other = project.list().join("new-1");
+    fs::create_dir(&other)?;
+    let live = made(2);
     fs::create_dir_all(&live)?;
     let held = fs::File::open(&live)?;
     held.try_lock()?;
     project.refresh(NOW)?;
-    assert!(!project.list().join("new-1").exists());
+    assert!(!killed.exists(), "a download of a killed run is left");
+    assert!(other.exists(), "a folder that no run made is gone");
     assert!(live.exists(), "a download that goes on is gone");
     Ok(())
 }
