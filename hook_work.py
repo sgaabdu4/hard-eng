@@ -489,35 +489,41 @@ def calls_fit(counted: Counted) -> bool:
     return low["head"] <= low["base"] + allowed
 
 
-def strict_fit(counted: Counted) -> bool:
-    return all(
-        lows(counted, strict)["head"] <= lows(counted, strict)["base"]
+def strict_over(counted: Counted) -> set[str]:
+    return {
+        strict
         for strict in STRICT
-    )
+        if lows(counted, strict)["head"] > lows(counted, strict)["base"]
+    }
 
 
 def counts_fit(counted: Counted) -> bool:
-    return calls_fit(counted) and strict_fit(counted)
+    return calls_fit(counted) and not strict_over(counted)
 
 
-def passes(counted: Counted) -> bool:
-    """The counts and the sampler reads of one form of checkout allow a `yes`."""
-    return counts_fit(counted) and not sampler_excess(counted)
+def misfits(counted: Counted) -> set[str]:
+    """Each count, and the sampler reads, that do not allow a `yes` in one form of checkout."""
+    noisy = {"calls": not calls_fit(counted), "sampler reads": sampler_excess(counted)}
+    return strict_over(counted) | {name for name, over in noisy.items() if over}
+
+
+def linked_alone(counted: Counted, linked: Counted) -> bool:
+    """The linked worktree fails what the plain clone passes; each count is judged by itself, so one failure of the plain clone hides no other."""
+    return bool(misfits(linked) - misfits(counted))
 
 
 def differs(counted: Counted, linked: Measured, gates: bool) -> bool:
     """The linked worktree says something that the plain clone does not, so its counts are shown."""
     if linked.timed or blocker(linked.counted, gates):
         return True
-    return passes(counted) and not passes(linked.counted)
+    return linked_alone(counted, linked.counted)
 
 
-def calls_in_doubt(counted: Counted, linked: Measured, gates: bool) -> bool:
-    """Only the linked calls do not fit. Two runs often show no noise, so one normal step can look like more work."""
-    if linked.timed or blocker(linked.counted, gates) or not passes(counted):
+def linked_in_doubt(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """Only the linked calls or sampler reads do not fit. Two runs often show no noise, so one normal step can look like more work."""
+    if linked.timed or blocker(linked.counted, gates) or misfits(counted):
         return False
-    other = strict_fit(linked.counted) and not sampler_excess(linked.counted)
-    return other and not calls_fit(linked.counted)
+    return not strict_over(linked.counted) and bool(misfits(linked.counted))
 
 
 def verdict(
@@ -538,7 +544,7 @@ def verdict(
     assert timing is not None
     fewer = all(map(counts_fit, forms))
     excess = any(map(sampler_excess, forms))
-    only_linked = passes(counted) and not all(map(passes, forms))
+    only_linked = any(linked_alone(counted, form) for form in forms)
     reason = "; more work in a linked worktree" if only_linked else ""
     reason += "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
@@ -845,7 +851,7 @@ def measure_entry(
             return count_form(beside, runs, kept, source)
 
         linked = linked_form(min(args.count_runs, LINKED_RUNS))
-        if calls_in_doubt(done.counted, linked, ENTRIES[name].gates):
+        if linked_in_doubt(done.counted, linked, ENTRIES[name].gates):
             linked = linked_form(max(args.count_runs, LINKED_DOUBT_RUNS))
         done = done._replace(linked=linked)
     return done
