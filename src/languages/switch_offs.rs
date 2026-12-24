@@ -1,12 +1,17 @@
 use super::{Files, Run, text_of};
+use crate::git;
 use crate::report::Location;
+use crate::work::CheckError;
 use ast_grep_core::AstGrep;
 use ast_grep_language::SupportLang;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Marks {
     language: SupportLang,
     /// The first words of a comment, in lower case. White space may stand at each space and around each colon.
     starts: &'static [&'static str],
+    /// The comment holds a setting that asks for less.
+    loosens: fn(&str) -> bool,
     message: &'static str,
 }
 
@@ -14,29 +19,53 @@ pub(super) const PYTHON: Marks = Marks {
     language: SupportLang::Python,
     starts: &[
         "noqa",
-        "ruff:",
-        "flake8:",
+        "ruff: noqa",
+        "ruff: ignore",
+        "ruff: file-ignore",
+        "ruff: disable",
+        "ruff: isort: off",
+        "ruff: isort: skip",
+        "ruff: isort: skip_file",
+        "flake8: noqa",
         "isort: off",
         "isort: skip",
         "isort: skip_file",
         "pylint: disable",
         "pylint: skip-file",
         "type: ignore",
-        "mypy:",
-        "pyright:",
+        "pyright: ignore",
         "pyrefly: ignore",
         "pragma: no cover",
         "pragma no cover",
         "nosec",
     ],
+    loosens: |part| {
+        ["mypy:", "pyright:"]
+            .iter()
+            .any(|tool| is_loose(part, tool))
+    },
     message: "a comment that switches a check off. Fix the code and remove the comment",
 };
 
 pub(super) const PYTHON_FORMAT: Marks = Marks {
     language: SupportLang::Python,
     starts: &["fmt: off", "fmt: skip", "yapf: disable"],
+    loosens: |_| false,
     message: "a comment that switches the format off. Remove it",
 };
+
+const LOOSE_NAMES: [&str; 7] = [
+    "allow-",
+    "disable-",
+    "follow-imports",
+    "ignore",
+    "implicit-",
+    "no-",
+    "skip-",
+];
+const LOOSE_MODES: [&str; 3] = ["basic", "standard", "off"];
+/// They turn a setting round, so `ignore-errors = false` is strict.
+const LOW_VALUES: [&str; 7] = ["false", "no", "off", "0", "none", "information", "warning"];
 
 const SHELL_MESSAGE: &str =
     "a comment that switches a check off. Fix the script and remove the comment";
@@ -47,11 +76,29 @@ impl Marks {
     fn is_in(&self, comment: &str) -> bool {
         comment.to_ascii_lowercase().split('#').any(|part| {
             let part = part.trim_start();
-            self.starts.iter().any(|start| {
-                after(part, start).is_some_and(|rest| start.ends_with(':') || ends_word(rest))
-            })
+            let mut starts = self.starts.iter();
+            starts.any(|start| after(part, start).is_some_and(ends_word)) || (self.loosens)(part)
         })
     }
+}
+
+/// A setting of mypy or Pyright in a comment, such as `mypy: ignore-errors` or `pyright: reportMissingImports=false`. Words of a sentence are none.
+fn is_loose(part: &str, tool: &str) -> bool {
+    let Some(settings) = after(part, tool) else {
+        return false;
+    };
+    settings.split(',').any(|setting| {
+        let (name, value) = match setting.split_once('=') {
+            Some((name, value)) => (name.trim(), value.trim()),
+            None => (setting.trim(), ""),
+        };
+        let name = name.replace('_', "-");
+        let is_low = LOW_VALUES.contains(&value.trim_matches('"'));
+        let is_open = LOOSE_NAMES.iter().any(|start| name.starts_with(start));
+        !name.contains(char::is_whitespace)
+            && (is_open && !name.starts_with("no-implicit") || LOOSE_MODES.contains(&name.as_str()))
+                != is_low
+    })
 }
 
 /// The rest of the text behind the words of a start.
@@ -90,17 +137,44 @@ fn is_in_shell(comment: &str) -> bool {
 }
 
 /// The comments on added lines that switch a check off.
-pub(super) fn added(run: &Run<'_>, files: &Files, marks: &Marks) -> Vec<Location> {
+pub(super) fn added(
+    run: &Run<'_>,
+    files: &Files,
+    marks: &Marks,
+) -> Result<Vec<Location>, CheckError> {
     let is_in = |comment: &str| marks.is_in(comment);
-    in_comments(run, files, (marks.language, marks.message), is_in)
+    let found = in_comments(run, files, (marks.language, marks.message), is_in);
+    not_moved(run, found)
 }
 
-pub(super) fn added_in_shell(run: &Run<'_>, files: &Files) -> Vec<Location> {
-    in_comments(run, files, (SupportLang::Bash, SHELL_MESSAGE), is_in_shell)
+pub(super) fn added_in_shell(run: &Run<'_>, files: &Files) -> Result<Vec<Location>, CheckError> {
+    let shell = (SupportLang::Bash, SHELL_MESSAGE);
+    not_moved(run, in_comments(run, files, shell, is_in_shell))
+}
+
+/// A line that came with its file from another path is old.
+fn not_moved(run: &Run<'_>, mut found: Vec<Location>) -> Result<Vec<Location>, CheckError> {
+    if found.is_empty() || !run.changes.iter().any(|change| change.deleted) {
+        return Ok(found);
+    }
+    let files: BTreeSet<&str> = found.iter().map(|one| one.file.as_str()).collect();
+    let moved = git::renamed(run.root, run.base, run.tree, &files)?;
+    let own: BTreeMap<String, BTreeSet<u32>> = moved
+        .into_iter()
+        .filter_map(|(file, (_, before))| {
+            let text = text_of(run.root, &file)?;
+            Some((file, git::inserted_lines(&before?, &text)))
+        })
+        .collect();
+    found.retain(|one| {
+        let own = own.get(&one.file).zip(one.line);
+        own.is_none_or(|(own, line)| own.contains(&line))
+    });
+    Ok(found)
 }
 
 /// A step of a workflow is text for the shell inside of YAML, so each line with a `#` counts.
-pub(super) fn added_in_steps(run: &Run<'_>, files: &Files) -> Vec<Location> {
+pub(super) fn added_in_steps(run: &Run<'_>, files: &Files) -> Result<Vec<Location>, CheckError> {
     let mut found = Vec::new();
     for file in &files.judged {
         let text = text_of(run.root, file).unwrap_or_default();
@@ -113,7 +187,7 @@ pub(super) fn added_in_steps(run: &Run<'_>, files: &Files) -> Vec<Location> {
             }
         }
     }
-    found
+    not_moved(run, found)
 }
 
 fn in_comments(
