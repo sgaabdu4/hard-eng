@@ -275,7 +275,10 @@ fn the_files_that_install_writes_for_a_pinned_program_have_no_finding() -> Teste
     ] {
         assert!(repo.root.join(name).exists(), "{name}: {out:?}");
     }
-    has(&said(&repo, "check", 0)?, &["5 passed here, 0 failed, 0 owed"]);
+    has(
+        &said(&repo, "check", 0)?,
+        &["5 passed here, 0 failed, 0 owed"],
+    );
     Ok(())
 }
 
