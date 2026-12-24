@@ -17,3 +17,8 @@ async def a(to: str | None = None):
 def b():
     asyncio.create_subprocess_shell(f"x {request.args['h']}")  # request-in-shell
     return redirect(request.args.get("next"))  # request-in-redirect
+@app.get("/base")
+def base(base: str, one: str):
+    RedirectResponse(f"{base}/x")  # request-in-redirect
+    RedirectResponse(f"{base}/x/{one}")  # request-in-redirect
+    return RedirectResponse(base + "/x")  # request-in-redirect

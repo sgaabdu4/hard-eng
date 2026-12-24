@@ -2,6 +2,7 @@
 
 use super::text_of;
 use super::workflows::is_action;
+use crate::git;
 use crate::graph::join;
 use crate::report::Location;
 use serde_json::Value;
@@ -31,11 +32,21 @@ fn collect(root: &Path, folder: &str, depth: usize, found: &mut Vec<String>) {
     }
 }
 
+/// These commands write a word or ask for a file, and start none.
+const QUIET: [&str; 6] = ["echo", "printf", "test", "[", "[[", "!"];
+
 /// A word of a command names the file, as `./scripts/a.sh` or `scripts/a.sh`.
 fn has_word(text: &str, path: &str) -> bool {
     let is_edge = |one: char| one.is_whitespace() || "\"'`;|&()<>=,".contains(one);
-    text.split(is_edge)
-        .any(|word| word.strip_prefix("./").unwrap_or(word) == path)
+    let commands = text.split(['\n', ';', '|', '&']).map(str::trim_start);
+    let mut loud = commands.filter(|command| {
+        let first = command.split_whitespace().find(|word| *word != "if");
+        !first.is_some_and(|first| QUIET.contains(&first)) || command.contains("$(")
+    });
+    loud.any(|command| {
+        let mut words = command.split(is_edge);
+        words.any(|word| word.strip_prefix("./").unwrap_or(word) == path)
+    })
 }
 
 fn is_there(root: &Path, folder: &str) -> bool {
@@ -78,9 +89,9 @@ fn is_action_file(path: &str) -> bool {
     ACTIONS.contains(&name)
 }
 
-/// Each place that starts the file `lost`, which the project has no more.
+/// Each place that starts the file `lost`, which the project has no more. A file that Git ignores now is one that a build writes.
 pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
-    if root.join(lost).exists() {
+    if root.join(lost).exists() || git::has_ignore_pattern(root, lost).unwrap_or(false) {
         return Vec::new();
     }
     let mut files = Vec::new();

@@ -1267,6 +1267,16 @@ pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
     succeeded(&args, output).map(|_| true)
 }
 
+/// Whether an ignore pattern fits a path, also one that Git still tracks.
+pub(crate) fn has_ignore_pattern(root: &Path, path: &str) -> Result<bool, GitError> {
+    let args = ["check-ignore", "--quiet", "--no-index", "--", path];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    succeeded(&args, output).map(|_| true)
+}
+
 /// The files that `.gitattributes` gives one of these marks.
 pub(crate) fn marked(
     root: &Path,

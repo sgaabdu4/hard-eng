@@ -24,3 +24,8 @@ def b(to: str):
 def c(to: str):
     redirect(url_for(to))
     return RedirectResponse(PLACES[to])
+@app.get("/d")
+def d(one: str, two: str):
+    RedirectResponse(f"{settings.HOST}/{one}/{two}/z")
+    RedirectResponse(f"{base_url}/x/{one}")
+    return RedirectResponse(settings.HOST + "/x/" + one)

@@ -630,6 +630,29 @@ fn a_workflow_that_starts_a_deleted_or_moved_file_is_a_finding() -> Tested {
 }
 
 #[test]
+fn a_deleted_file_that_a_build_writes_or_that_a_command_only_names_is_not_lost() -> Tested {
+    let flow = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"no scripts/a.sh here\"\n          if [ -e scripts/a.sh ]; then exit 1; fi\n          test ! -e scripts/a.sh\n          make build\n          node dist/x.js\n";
+    let repo = project(
+        "faults-built",
+        &[
+            (".github/workflows/t.yml", flow),
+            ("scripts/a.sh", "#!/usr/bin/env bash\necho hi\n"),
+            ("dist/x.js", "// one\n"),
+        ],
+    )?;
+    fs::remove_file(repo.root.join("scripts/a.sh"))?;
+    fs::remove_file(repo.root.join("dist/x.js"))?;
+    let lost = ".github/workflows/t.yml:13 lost-file: this starts dist/x.js";
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &[lost]);
+    assert_eq!(heard.matches("lost-file").count(), 1, "{heard}");
+    let hidden = fs::read_to_string(repo.root.join(".gitignore")).unwrap_or_default();
+    write(&repo.root, ".gitignore", &format!("{hidden}dist/\n"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
 fn a_script_that_finds_its_source_from_a_folder_above_is_right() -> Tested {
     let library = "#!/usr/bin/env bash\necho hi\n";
     let caller = |file: &str| {

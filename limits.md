@@ -833,6 +833,7 @@ The others have limits:
 - Code of the project that runs inside pytest can still hide a test: a hook in `conftest.py` that makes or changes the reports, `__test__ = False`, a test class with an `__init__`. pytest warns of the last one and of a test that returns a value, and `py-test` does not repeat the warnings.
 - A removed Python test that passes against the new code can go with no line, because no fault is planted in Python code. A removed test is judged only when the other tests of its project pass and the change touches a file that is no test. The copy in which it runs holds no file that Git ignores and no other project of the repository, so a removed test that needs one fails at the base too and is not judged. Two removed tests that fail together share one reason. The memory limit does not hold on a Mac.
 - A test that stays and whose own text became weaker is not compared with its old text.
+- On Python 3.14, and on a Mac, a worker of `Pool` that ends by itself while the pool stops it can lose the lines that it ran, when the project brings its own coverage.
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A file `tests.py`, usual in Django, is not run and not named.
 - `py-covered` counts a statement over several lines by its first line. A lambda or one side of an `if ... else` inside it can have never run and still count as reached.
@@ -854,7 +855,7 @@ The others have limits:
 - An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
 - zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
 - One answer of zizmor is left out: the `$/` path of an own action, because actionlint 1.7.12 refuses that path. Its opinions are left out too, such as a permission with no comment, a secret in a job with no environment, and an image with a tag and no hash.
-- `lost-file` reads the files of `.github` and an `action.yml` at the root, and only for a file that the change took away. It does not know the `working-directory` of a step.
+- `lost-file` reads the files of `.github` and an `action.yml` at the root, and only for a file that the change took away. It does not know the `working-directory` of a step. A path that an ignore pattern of Git fits is taken for the output of a build, and a file that a command only names with `echo`, `printf` or `test` is not started.
 - A step of a workflow in Python is not judged. A finding in a step of an `action.yml` names the first line of the step.
 - Of a change with thousands of files the list can be too long for one start of a program. The job then says so and gives no pass.
 

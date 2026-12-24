@@ -23,6 +23,8 @@ use std::thread;
 
 const PLUGIN: &str = "hard_eng_pytest_report";
 const PLUGIN_TEXT: &str = include_str!("pytest_report.py");
+const COVER: &str = "hard_eng_cover.py";
+const COVER_TEXT: &str = include_str!("pytest_cover.py");
 const REPORT_VARIABLE: &str = "HARD_ENG_PYTEST_REPORT";
 /// These lines hold no code that a test can run.
 const COVERAGE_SETTINGS: &str = r#"[run]
@@ -232,7 +234,7 @@ const OWN: [&str; 6] = [
 /// The lowest Python of the pinned packages, and the newest one that has a name to try.
 const OWN_MINORS: std::ops::RangeInclusive<u32> = 11..=15;
 /// A started program counts its lines too. Python reads the start file of coverage only from its own packages.
-const START: &str = "import coverage\n\ncoverage.process_startup()\n";
+const START: &str = "import coverage\n\nimport hard_eng_cover\n\ncoverage.process_startup()\n";
 /// The packages of the machine are none of the project, so a test must not find them.
 const NO_PACKAGES: &str = "import sys\n\nsys.path[:] = [one for one in sys.path if not one.endswith((\"site-packages\", \"dist-packages\"))]\n";
 
@@ -434,6 +436,7 @@ impl<'a> Tests<'a> {
         fs::create_dir_all(&dir).map_err(io)?;
         fs::write(dir.join("coverage.ini"), COVERAGE_SETTINGS).map_err(io)?;
         fs::write(dir.join(format!("{PLUGIN}.py")), PLUGIN_TEXT).map_err(io)?;
+        fs::write(dir.join(COVER), COVER_TEXT).map_err(io)?;
         let mut own = python.own.iter();
         if own.any(|place| place.join("coverage").is_dir()) {
             let alone = if python.is_of_machine {

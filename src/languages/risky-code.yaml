@@ -498,7 +498,15 @@ rules:
           - pattern: $TEXT
           - metavariable-regex:
               metavariable: $TEXT
-              regex: ^([`"'](/[^/]|https?://[^/$"'`]+/)|(`\$\{)?(process\.env\.|env\.|config\.|this\.|[A-Z][A-Z0-9_]*\b|\w*([bB]ase|[aA]pi|[oO]rigin)\w*))
+              regex: ^([`"'](/[^/]|https?://[^/$"'`]+/)|(`\$\{)?process\.env\.)
+      - patterns:
+          - pattern-either:
+              - pattern: "`${$START}...${$REST}...`"
+              - pattern: $START + $REST
+          - metavariable-regex:
+              metavariable: $START
+              regex: ^(\$\{)?(env\.|config\.|this\.|[A-Z][A-Z0-9_]*\b|\w*([bB]ase|[aA]pi|[oO]rigin)\w*)
+          - focus-metavariable: $REST
       - patterns:
           - pattern-either:
               - pattern-inside: |
@@ -508,7 +516,7 @@ rules:
           - pattern: $VALUE
           - metavariable-regex:
               metavariable: $CHECK
-              regex: ^([\w.]*\.)?(is(?!String|Array|Empty|NaN|Nil|Null|Undefined)|validate|assert|allow|check)\w*$
+              regex: ^([\w.]*\.)?(is(?=[A-Z_])(?!String|Array|Empty|NaN|Nil|Null|Undefined)|validate|assert|allow|check)\w*$
     pattern-propagators:
       - patterns:
           - pattern-either:
@@ -549,7 +557,7 @@ rules:
 
   - id: request-in-page
     message: >-
-      `send` gives a text to the browser as HTML, and this text comes from the request, so a link can carry
+      This gives a text to the browser as HTML, and this text comes from the request, so a link can carry
       a script into the page. Send it with `json`, or escape it.
     severity: ERROR
     languages: [javascript, typescript]
@@ -569,6 +577,10 @@ rules:
               - pattern: $REQ.cookies.$ONE
           - metavariable-regex: *names
     pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: $VALUE.length
       - pattern: "{...}"
       - pattern: "[...]"
       - patterns:
@@ -604,9 +616,20 @@ rules:
               regex: ^(forEach|map|flatMap)$
         from: $LIST
         to: $ONE
+      - patterns:
+          - pattern: $TEXT.$SAME(...)
+          - pattern: $WHOLE
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(trim|trimStart|trimEnd|toLowerCase|toUpperCase|slice|substring|substr|concat|padStart|padEnd|normalize|toString|at|split|join)$
+        from: $TEXT
+        to: $WHOLE
     pattern-sinks:
       - patterns:
-          - pattern: $RES.send($TEXT)
+          - pattern-either:
+              - pattern: $RES.send($TEXT)
+              - pattern: $RES.write($TEXT)
+              - pattern: $RES.end($TEXT)
           - metavariable-regex:
               metavariable: $RES
               regex: ^(res|_res|response|reply)(\.status\(.*\))?$
