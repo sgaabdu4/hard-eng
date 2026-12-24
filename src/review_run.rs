@@ -117,6 +117,7 @@ fn parse(words: &[&str]) -> Option<Args> {
 }
 
 /// The change under review: from `start`, the merge base with the base commit, to `head`.
+#[derive(Clone)]
 struct Change {
     top: PathBuf,
     branch: String,
@@ -610,6 +611,14 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 && life.decided(&change)?.0.step == Step::Clean
                 && is_documents_since(&change.top, &round.head, &change.head)?
             {
+                let mut left_out = left_out;
+                let read = Change {
+                    head: round.head.clone(),
+                    ..change.clone()
+                };
+                if let Elsewhere::Open(rounds) = stored::elsewhere(&read)? {
+                    told_rounds(&mut left_out, &rounds, &change);
+                }
                 return Ok((told_documents(life, &round.head, &change, &left_out), true));
             }
             let mut left_out = left_out;
@@ -618,17 +627,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     let left_out = change.left_out(&record.lives, record.lives.len());
                     return Ok((told_held(&held, &change, &left_out), true));
                 }
-                Elsewhere::Open(rounds) => {
-                    let of_others = |held: &&Held| held.branch != change.branch;
-                    for held in rounds.iter().filter(of_others) {
-                        let text = format!(
-                            "The rounds of the branch {} read the same change and have an open must-fix point.",
-                            data(&held.branch)
-                        );
-                        line(&mut left_out, &text);
-                        told_blocking(&mut left_out, &held.life);
-                    }
-                }
+                Elsewhere::Open(rounds) => told_rounds(&mut left_out, &rounds, &change),
                 _ => {}
             }
             let own = written(&change, args)?;
@@ -784,6 +783,18 @@ fn told_held(held: &Held, change: &Change, left_out: &str) -> String {
 }
 
 /// The answer for a HEAD that has only documents beside what a clean round read.
+/// The open rounds of other branches that read the change.
+fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
+    for held in rounds.iter().filter(|held| held.branch != change.branch) {
+        let text = format!(
+            "The rounds of the branch {} read the same change and have an open must-fix point.",
+            data(&held.branch)
+        );
+        line(out, &text);
+        told_blocking(out, &held.life);
+    }
+}
+
 fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> String {
     let mut out = format!(
         "hard-eng review: clean\nHead: {}\nRound: {}\nDiff: {}\nThe clean review of {read} holds: the lines since then are a change of documents only.\n",
