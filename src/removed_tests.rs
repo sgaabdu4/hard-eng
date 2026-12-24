@@ -77,7 +77,7 @@ struct Judge<'a> {
     bench: &'a Bench<'a>,
     base: Edges,
     head: Edges,
-    /// Deleted files that only tests used.
+    /// Changed or deleted files that only tests used.
     support: Paths,
     /// What each run of a base test needs beside the new code.
     beside: Over,
@@ -102,8 +102,10 @@ impl<'a> Judge<'a> {
         let mut beside = Over::new();
         for file in &loaded.base_files {
             let name = file.rsplit('/').next().unwrap_or(file);
-            let is_data = !crate::tsc::is_source(file) && !SETTINGS.contains(&name);
-            if !bench.files().contains(file) && (is_data || support.contains(file)) {
+            let is_data = !crate::tsc::is_source(file)
+                && !SETTINGS.contains(&name)
+                && !bench.files().contains(file);
+            if is_data || support.contains(file) {
                 beside.insert(
                     file.clone(),
                     git::blob_at(&loaded.root, &loaded.base, file)?,

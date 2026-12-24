@@ -14,8 +14,34 @@ pub(super) fn is_code(file: &str) -> bool {
     crate::tsc::is_source(file) && !is_test_file(file)
 }
 
-/// Deleted code files that each file which imported them is a test or another such file. A moved
-/// file is not deleted.
+/// Folders and words of a file name that mark a helper of the tests.
+const HELPERS: [&str; 10] = [
+    "__fixtures__",
+    "__mocks__",
+    "__tests__",
+    "fixtures",
+    "helpers",
+    "mocks",
+    "test",
+    "test-utils",
+    "testing",
+    "tests",
+];
+const WORDS: [&str; 6] = ["fixture", "fixtures", "helper", "helpers", "mock", "mocks"];
+
+fn is_named_as_helper(file: &str) -> bool {
+    let mut parts = file.rsplit('/');
+    let name = parts.next().unwrap_or(file);
+    parts.any(|folder| HELPERS.contains(&folder))
+        || name
+            .split(['.', '-', '_'])
+            .any(|word| WORDS.contains(&word))
+}
+
+/// The changed and deleted code files that only tests used: each file which imported them is a test
+/// or another such file. A deleted one needs no more. One that stays also needs the name of a
+/// helper, because a module that only its tests import yet is code all the same. A moved file is
+/// not deleted.
 pub(super) fn support(
     loaded: &work::Loaded,
     now: &BTreeSet<String>,
@@ -23,14 +49,24 @@ pub(super) fn support(
     base: &Edges,
 ) -> Paths {
     let mut found = Paths::new();
-    let deleted: Vec<&String> = loaded
+    let changed: BTreeSet<&str> = loaded
+        .changes
+        .iter()
+        .map(|change| change.path.as_str())
+        .collect();
+    let candidates: Vec<&String> = loaded
         .base_files
         .iter()
-        .filter(|file| !now.contains(*file) && !moved.contains_key(*file) && is_code(file))
+        .filter(|file| {
+            is_code(file)
+                && changed.contains(file.as_str())
+                && !moved.contains_key(*file)
+                && (!now.contains(*file) || is_named_as_helper(file))
+        })
         .collect();
     loop {
         let before = found.len();
-        for &file in &deleted {
+        for &file in &candidates {
             let mut users = base
                 .imports
                 .iter()
