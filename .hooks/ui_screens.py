@@ -1,7 +1,6 @@
 """Which pair of a plan's unchanged line answers for each changed screen file: by the route of a page file, by the pages that import a part, or by the file that the pair names."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 from urllib.parse import unquote
@@ -71,94 +70,91 @@ class Shown(NamedTuple):
     words: set[str]
 
 
-class ProjectScreens:
-    """The page files of a checkout with their routes, and the files that import each part; each is read once, and only when a changed file needs it."""
+class ProjectScreens(NamedTuple):
+    """What a checkout says about its changed screen files: the route of each page file, the changed files that are a screen by name or that a router imports, and the files that import each part."""
 
-    def __init__(self, root: Path, changed: Sequence[str]) -> None:
-        self.root = root
-        self.changed = changed
+    changed: list[str]
+    pages: dict[str, list[str]]
+    screens: set[str]
+    importers: dict[str, set[str]]
 
-    @cached_property
-    def names(self) -> list[str]:
-        listed = git_stdout(
-            self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"
-        )
-        return sorted({name for name in (listed or "").split("\0") if name})
 
-    @cached_property
-    def pages(self) -> dict[str, list[str]]:
-        return {name: route for name in self.names if (route := self.route(name))}
+def _route(root: Path, name: str) -> list[str] | None:
+    """The parts of the route of a page file, `[""]` for the home page; None when the file is no page or the route is shown inside another one, as `(.)photo` is."""
+    found = feature(name, root)
+    if found is None or found[0] != "route":
+        return None
+    parts = [part for part in found[1].split("/") if part]
+    return None if any(part.startswith("(.") for part in parts) else parts or [""]
 
-    def route(self, name: str) -> list[str] | None:
-        """The parts of the route of a page file, `[""]` for the home page; None when the file is no page or the route is shown inside another one, as `(.)photo` is."""
-        found = feature(name, self.root)
-        if found is None or found[0] != "route":
-            return None
-        parts = [part for part in found[1].split("/") if part]
-        return None if any(part.startswith("(.") for part in parts) else parts or [""]
 
-    @cached_property
-    def screens(self) -> set[str]:
-        """The changed files that are a screen by their name or that a router imports."""
-        from capture_fresh import ui_patterns
+def _read_project(root: Path, changed: list[str]) -> ProjectScreens:
+    """The imports are read only when a changed file is no page."""
+    listed = git_stdout(
+        root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"
+    )
+    names = sorted({name for name in (listed or "").split("\0") if name})
+    pages = {name: route for name in names if (route := _route(root, name))}
+    if all(name in pages for name in changed):
+        return ProjectScreens(changed, pages, set(), {})
+    from capture_fresh import ui_patterns
 
-        routed = routed_screens(self.root, set(self.changed), ui_patterns(self.root))
-        return {
-            name
-            for name in self.changed
-            if (found := feature(name, self.root, routed)) and found[0] == "screen"
+    routed = routed_screens(root, set(changed), ui_patterns(root))
+    screens = {
+        name
+        for name in changed
+        if (found := feature(name, root, routed)) and found[0] == "screen"
+    }
+    kept = set(changed)
+    texts = {
+        name: (root / name).read_text(errors="replace")
+        if name.endswith(IMPORTER_SUFFIXES)
+        else ""
+        for name in names
+        if (name in kept or name.endswith(IMPORTER_SUFFIXES))
+        and (root / name).is_file()
+    }
+    return ProjectScreens(changed, pages, screens, importers(texts, texts))
+
+
+def _opens(parts: list[str], route: list[str]) -> bool:
+    route = [part for part in route if part]
+    return _fits(parts, route) or (
+        bool(route) and route[0] in LANGUAGE_PARTS and _fits(parts, route[1:])
+    )
+
+
+def _pages_at(project: ProjectScreens, address: str) -> set[str]:
+    """The page files that an address opens, by the route that fits it best; without one, those of the address after a base path or a language part."""
+    parts = _parts(address)
+    for start in range(max(1, len(parts))):
+        fitting = {
+            name: _weight(route)
+            for name, route in project.pages.items()
+            if _opens(parts[start:], route)
+            and (not start or any("[" not in part for part in route))
         }
+        if fitting:
+            best = max(fitting.values())
+            return {name for name, weight in fitting.items() if weight == best}
+    return set()
 
-    def at(self, address: str) -> set[str]:
-        """The page files that an address opens, by the route that fits it best; without one, those of the address after a base path or a language part."""
-        parts = _parts(address)
-        for start in range(max(1, len(parts))):
-            fitting = {
-                name: route
-                for name, route in self.pages.items()
-                if self._opens(parts[start:], route)
-                and (not start or any("[" not in part for part in route))
-            }
-            if fitting:
-                best = max(_weight(route) for route in fitting.values())
-                return {name for name, r in fitting.items() if _weight(r) == best}
-        return set()
 
-    @staticmethod
-    def _opens(parts: list[str], route: list[str]) -> bool:
-        route = [part for part in route if part]
-        return _fits(parts, route) or (
-            route[:1] != [] and route[0] in LANGUAGE_PARTS and _fits(parts, route[1:])
-        )
-
-    @cached_property
-    def _importers(self) -> dict[str, set[str]]:
-        kept = set(self.changed)
-        texts = {
-            name: (self.root / name).read_text(errors="replace")
-            if name.endswith(IMPORTER_SUFFIXES)
-            else ""
-            for name in self.names
-            if (name in kept or name.endswith(IMPORTER_SUFFIXES))
-            and (self.root / name).is_file()
-        }
-        return importers(texts, texts)
-
-    def above(self, name: str) -> set[str]:
-        """Each file that imports this one, also through other files, up to the pages; a frame such as a layout is above the pages of its folder."""
-        found: set[str] = set()
-        left = [name]
-        while left:
-            part = left.pop()
-            over = set(self._importers.get(part, ()))
-            path = PurePosixPath(part)
-            if path.stem.removeprefix("+") in FRAMES:
-                folder = f"{path.parent.as_posix()}/".removeprefix("./")
-                over |= {page for page in self.pages if page.startswith(folder)}
-            new = over - found
-            found |= new
-            left += [item for item in new if item not in self.pages]
-        return found
+def _above(project: ProjectScreens, name: str) -> set[str]:
+    """Each file that imports this one, also through other files, up to the pages; a frame such as a layout is above the pages of its folder."""
+    found: set[str] = set()
+    left = [name]
+    while left:
+        part = left.pop()
+        over = set(project.importers.get(part, ()))
+        path = PurePosixPath(part)
+        if path.stem.removeprefix("+") in FRAMES:
+            folder = f"{path.parent.as_posix()}/".removeprefix("./")
+            over |= {page for page in project.pages if page.startswith(folder)}
+        new = over - found
+        found |= new
+        left += [item for item in new if item not in project.pages]
+    return found
 
 
 def _addresses(evidence: Path, pair: Pair) -> list[str]:
@@ -184,12 +180,12 @@ def _shown(
     """What the pairs and the routes of the other plans show; `alone` are the changed files that a pair can name only one of."""
     shown = Shown(set(), set(), set())
     for route in routes:
-        shown.pages.update(project.at(route))
+        shown.pages.update(_pages_at(project, route))
     for pair in {pair.after: pair for pair in pairs}.values():
         opened = {
             page
             for address in _addresses(evidence, pair)
-            for page in project.at(address)
+            for page in _pages_at(project, address)
         }
         words = _named_words(pair.text, project.changed)
         shown.pages.update(opened)
@@ -268,10 +264,10 @@ def screens_problem(
     files = [
         name for name in _judged_files(names, plans, visible) if (root / name).is_file()
     ]
-    project = ProjectScreens(root, files)
-    if not files or (len(files) == 1 and project.route(files[0]) is None):
+    if not files or (len(files) == 1 and _route(root, files[0]) is None):
         return []
-    above = {name: project.above(name) for name in files if project.route(name) is None}
+    project = _read_project(root, files)
+    above = {name: _above(project, name) for name in files if name not in project.pages}
     alone = {
         name
         for name in files

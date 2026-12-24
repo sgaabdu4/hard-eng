@@ -7,12 +7,16 @@ from pathlib import Path
 import local_ui_proof
 import pytest
 from conftest import commit, git
+from test_format_only_ui import commit_base
 from test_local_ui_proof import clear_ci
 from test_shipping import _fixture as fixture
 from test_ui_quality import NO_UX, WIDTHS, sha_of
 
 LAYOUT = 'import "./globals.css";\nexport default ({ children }) => <body>Old{children}</body>;\n'
 CARD = "export const Card = () => <p>Old</p>;\n"
+
+
+Case = tuple[tuple[str, ...], tuple[str, str, str]]
 
 
 def page(*imports: str) -> str:
@@ -49,7 +53,7 @@ def take_pair(root: Path, name: str, route: str, after: bytes = b"same") -> None
         for width in WIDTHS:
             image = folder / f"{name}-{side}-{width}.png"
             image.write_bytes(data)
-            record = {
+            record: dict[str, object] = {
                 "image": image.name,
                 "sha256": sha_of(data),
                 "width": width,
@@ -73,12 +77,7 @@ def unchanged_branch(
     tmp_path.mkdir(exist_ok=True)
     root = fixture(tmp_path, ui_paths=["src/**", "app/**"]).root
     (root / ".git/info/exclude").write_text(".hard-eng/\n")
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    commit(root, "base")
-    git(root, "branch", "-f", "main", "HEAD")
-    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    commit_base(root, files)
     for name in edited:
         (root / name).write_text(files[name].replace("Old", "New"))
     plan = root / "PLAN.md"
@@ -92,6 +91,11 @@ def unchanged_branch(
 
 def refusal(root: Path) -> str | None:
     return local_ui_proof.local_ui_proof_problem(root, "origin/main")
+
+
+def assert_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
+    edited, pair = case
+    assert refusal(unchanged_branch(tmp_path, monkeypatch, edited, (pair,))) is None
 
 
 ORDERS = ("orders", "/orders", "/orders")
@@ -189,7 +193,7 @@ def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
 
 
 @pytest.mark.parametrize(
-    ("edited", "pair"),
+    "case",
     [
         (("src/card.tsx", "src/list.tsx"), ORDERS),
         (("src/card.tsx", "app/orders/page.tsx"), ORDERS),
@@ -206,12 +210,9 @@ def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
     ],
 )
 def test_one_pair_is_enough_for_a_part_that_screens_share(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    edited: tuple[str, ...],
-    pair: tuple[str, str, str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
-    assert refusal(unchanged_branch(tmp_path, monkeypatch, edited, (pair,))) is None
+    assert_passes(tmp_path, monkeypatch, case)
 
 
 def test_a_shared_part_needs_a_pair_of_a_screen_that_shows_it(
@@ -232,7 +233,7 @@ def test_a_shared_part_needs_a_pair_of_a_screen_that_shows_it(
 
 
 @pytest.mark.parametrize(
-    ("edited", "pair"),
+    "case",
     [
         (("src/menu.tsx",), ("menu", "/anything", "the open menu")),
         (("src/screens/Spare.tsx",), ("spare", "/spare", "the spare screen")),
@@ -246,12 +247,19 @@ def test_a_shared_part_needs_a_pair_of_a_screen_that_shows_it(
     ids=["one-part", "one-screen", "a-base-path", "a-query", "a-named-page"],
 )
 def test_changes_that_one_pair_proves_stay_accepted(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    edited: tuple[str, ...],
-    pair: tuple[str, str, str],
+    tmp_path: Path, case: Case, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert refusal(unchanged_branch(tmp_path, monkeypatch, edited, (pair,))) is None
+    assert_passes(tmp_path, monkeypatch, case)
+
+
+def test_a_pair_of_a_changed_page_cannot_name_another_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invoices = "app/(money)/invoices/page.tsx"
+    pair = ("orders", "/orders", f"/orders, shows {invoices}")
+    edited = ("app/orders/page.tsx", invoices)
+    problem = refusal(unchanged_branch(tmp_path, monkeypatch, edited, (pair,)))
+    assert problem is not None and f"{invoices}: no pair shows /invoices" in problem
 
 
 def test_a_deleted_screen_asks_for_no_pair(
