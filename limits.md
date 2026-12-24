@@ -836,12 +836,14 @@ The others have limits:
 - On Python 3.14, and on a Mac, a worker of `Pool` that ends by itself while the pool stops it can lose the lines that it ran, when the project brings its own coverage.
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A file `tests.py`, usual in Django, is not run and not named.
+- A folder with its own `requirements.txt` counts as one that uses the root only by the first word of an `import` line in its files. A module that is imported by a name in a text is not seen.
+- A Django project that names pytest but not `pytest-django` runs with its own pytest and no settings of Django.
 - `py-covered` counts a statement over several lines by its first line. A lambda or one side of an `if ... else` inside it can have never run and still count as reached.
 - A class that holds tests is named as not collected only when its name starts or ends with `Test`, ends with `Tests` or `TestCase`, and has no word such as `Base` or `Mixin`.
 - `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod` and a line of `...` need no test.
 - When a `.venv` has no coverage of its own, a `sitecustomize.py` of the project is not read during `py-test`, because the one that counts the lines of started programs comes first.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
-- `py-types` counts each old fault too when the change touches a file that can list packages (a manifest, a lock file, and each `.txt`, `.in`, `.cfg` and `.toml` file), or when the project has a link that can lead to a module. The installed packages are those of now, so it cannot tell an old fault from one that a new package brings.
+- `py-types` counts each old fault too when the change touches a file that can list packages (a manifest, a lock file, and each `.txt`, `.in`, `.cfg` and `.toml` file), or when the project has a link that can lead to a module. The installed packages are those of now, so it cannot tell an old fault from one that a new package brings. Each old fault is counted too when the change moves a submodule. Python code that Git ignores, and the code of submodules, is taken as the same before and after.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
 - In a folder of a package with no `__init__.py`, `py-types` also accepts a short import of a neighbour file, such as `import help` for `pkg/help.py`. Python finds it only when the folder itself is where the program starts, so such an import can pass here and fail at run time.
 - A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.

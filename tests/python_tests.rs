@@ -1151,3 +1151,131 @@ fn a_removed_python_test_that_does_not_end_any_more_is_a_finding() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() -> Tested {
+    let main =
+        "from common.util import double\n\n\ndef price(one: int) -> int:\n    return double(one)\n";
+    let test = "from services.api.main import price\n\n\ndef test_price() -> None:\n    assert price(2) == 4\n";
+    let own = "import start\n\n\ndef test_start() -> None:\n    assert start.SIZE == 2\n";
+    let util = "def double(one: int) -> int:\n    return one * 2\n";
+    let files = [
+        ("common/util.py", util),
+        ("services/api/requirements.txt", "# none\n"),
+        ("services/api/main.py", main),
+        ("services/api/test_main.py", test),
+        ("services/alone/requirements.txt", "# none\n"),
+        ("services/alone/start.py", "SIZE = 1\n"),
+        ("services/alone/test_start.py", own),
+    ];
+    let repo = bare("py-shared", &files)?;
+    write(&repo.root, "common/util.py", &util.replace("* 2", "+ one"))?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "common/util.py", &util.replace("* 2", "* 3"))?;
+    let wanted = "services/api/test_main.py:4 test-failed";
+    has(&verify(&repo, 1)?, &[wanted]);
+    fs::remove_file(repo.root.join("services/api/test_main.py"))?;
+    let kept = test.replace("price(2) == 4", "price(0) == 0");
+    write(
+        &repo.root,
+        "services/api/test_zero.py",
+        &kept.replace("test_price", "test_zero"),
+    )?;
+    let new =
+        "from services.api.main import price\n\n\ndef test_other() -> None:\n    assert price\n";
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "services/api/test_zero.py", new)?;
+    has(
+        &verify(&repo, 1)?,
+        &["services/api/test_main.py:4 removed-test: test_price"],
+    );
+    Ok(())
+}
+
+/// Puts a package into the environment of the project.
+fn install_package(repo: &Repo, files: &[(&str, &str)]) -> Tested {
+    let library = fs::read_dir(repo.root.join(".venv/lib"))?
+        .next()
+        .ok_or("no library")??;
+    for (file, content) in files {
+        write(&library.path().join("site-packages"), file, content)?;
+    }
+    Ok(())
+}
+
+fn without_packages(repo: &Repo) -> Tested {
+    fs::remove_dir_all(repo.root.join(".venv"))?;
+    let made = std::process::Command::new("python3")
+        .args(["-m", "venv", "--without-pip", ".venv"])
+        .current_dir(&repo.root)
+        .status()?;
+    assert!(made.success());
+    Ok(())
+}
+
+#[test]
+fn an_old_package_of_the_project_does_not_stop_the_pinned_pytest() -> Tested {
+    let repo = project("py-old-pluggy", &[])?;
+    without_packages(&repo)?;
+    let old = "raise ImportError('too old')\n";
+    install_package(
+        &repo,
+        &[("pluggy/__init__.py", old), ("coverage/__init__.py", old)],
+    )?;
+    write(
+        &repo.root,
+        "money.py",
+        &MONEY.replace("one + two", "two + one"),
+    )?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    Ok(())
+}
+
+/// The part of Django that starts its tests.
+const DJANGO: [(&str, &str); 7] = [
+    (
+        "django/__init__.py",
+        "import os\n\nREADY = []\n\n\ndef setup():\n    READY.append(os.environ[\"DJANGO_SETTINGS_MODULE\"])\n",
+    ),
+    ("django/conf/__init__.py", "settings = object()\n"),
+    (
+        "django/db/__init__.py",
+        "class Creation:\n    def _get_test_db_name(self):\n        return \"test_shop\"\n\n\nclass Server:\n    vendor = \"postgresql\"\n    creation = Creation()\n    settings_dict = {\"TEST\": {}}\n\n\nconnections = {\"default\": Server()}\n",
+    ),
+    (
+        "django/test/__init__.py",
+        "import unittest\n\n\nclass SimpleTestCase(unittest.TestCase):\n    databases = set()\n\n\nclass TransactionTestCase(SimpleTestCase):\n    databases = {\"default\"}\n\n\nclass TestCase(TransactionTestCase):\n    pass\n",
+    ),
+    ("django/test/runner.py", ""),
+    (
+        "django/test/utils.py",
+        "from pathlib import Path\n\nfrom django.db import connections\n\nMADE = []\n\n\nclass Runner:\n    def __init__(self, verbosity, interactive):\n        pass\n\n    def setup_test_environment(self):\n        MADE.append(\"environment\")\n\n    def setup_databases(self, aliases):\n        MADE.append(connections[\"default\"].settings_dict[\"TEST\"][\"NAME\"])\n        return sorted(aliases)\n\n    def teardown_databases(self, databases):\n        Path(\"gone.log\").write_text(\" \".join(databases))\n\n    def teardown_test_environment(self):\n        pass\n\n\ndef get_runner(settings):\n    return Runner\n",
+    ),
+    ("django/py.typed", ""),
+];
+
+#[test]
+fn a_django_project_that_names_no_pytest_is_tested_like_its_own_command_does_it() -> Tested {
+    let manage = "import os\n\nos.environ.setdefault('DJANGO_SETTINGS_MODULE', 'site1.settings')\n";
+    let tests = "import django\nfrom django.test import SimpleTestCase, TestCase, TransactionTestCase\nfrom django.test.utils import MADE\n\nfrom money import add\n\nORDER = []\n\n\nclass EmptiesTest(TransactionTestCase):\n    def test_goes_last(self):\n        self.assertEqual(ORDER, [\"add\", \"plain\"])\n\n\nclass AddTest(TestCase):\n    def test_add(self):\n        ORDER.append(\"add\")\n        self.assertEqual(django.READY, [\"site1.settings\"])\n        self.assertEqual(MADE[0], \"environment\")\n        self.assertRegex(MADE[1], r\"^test_shop_\\d+$\")\n        self.assertEqual(add(1, 2), 3)\n\n\nclass PlainTest(SimpleTestCase):\n    def test_plain(self):\n        ORDER.append(\"plain\")\n";
+    let repo = project(
+        "py-django",
+        &[
+            (".gitignore", ".venv\n*.log\n"),
+            ("manage.py", manage),
+            ("test_money.py", tests),
+        ],
+    )?;
+    without_packages(&repo)?;
+    install_package(&repo, &DJANGO)?;
+    write(
+        &repo.root,
+        "money.py",
+        &MONEY.replace("one + two", "two + one"),
+    )?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    assert_eq!(fs::read_to_string(repo.root.join("gone.log"))?, "default");
+    write(&repo.root, "money.py", &MONEY.replace('+', "-"))?;
+    has(&verify(&repo, 1)?, &["test_money.py:16 test-failed"]);
+    Ok(())
+}

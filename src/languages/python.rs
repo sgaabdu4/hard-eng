@@ -4,7 +4,7 @@ use crate::report::Location;
 use crate::work::{self, CheckError, TempFolder, io, path_args};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -189,7 +189,7 @@ pub(super) fn lowest(root: &Path, folder: &str) -> Result<Option<u32>, String> {
 }
 
 /// A `pyproject.toml` that only holds settings of a formatter or another tool makes no project of its folder. One with a fault does, so that the fault is named.
-fn is_project(root: &Path, folder: &str) -> bool {
+fn names_project(root: &Path, folder: &str) -> bool {
     let Ok(found) = manifest(root, folder) else {
         return true;
     };
@@ -204,7 +204,6 @@ fn is_project(root: &Path, folder: &str) -> bool {
         || !matches!(named_in(root, folder), Ok(None))
         || of_tool_pins(root, folder).is_some()
         || git::is_project_file(root, &crate::graph::join(folder, PINNED))
-        || has_own_packages(root, folder)
 }
 
 /// A folder of programs with its own list of packages, in a repository that names no Python project above it.
@@ -238,6 +237,55 @@ fn has_own_packages(root: &Path, folder: &str) -> bool {
             || has_environment())
 }
 
+/// The first word of each import of the files.
+fn imported(root: &Path, files: &[String]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for text in files.iter().filter_map(|path| super::text_of(root, path)) {
+        for line in text.lines().map(str::trim) {
+            let (names, is_list) = match (line.strip_prefix("import "), line.strip_prefix("from "))
+            {
+                (Some(names), _) => (names, true),
+                (_, Some(names)) => (names, false),
+                _ => continue,
+            };
+            let parts = names.split(',').take(if is_list { usize::MAX } else { 1 });
+            let first = |part: &str| {
+                let part = part.trim_start();
+                let end = part.find(|one: char| !one.is_alphanumeric() && one != '_');
+                part.get(..end.unwrap_or(part.len())).map(str::to_owned)
+            };
+            found.extend(parts.filter_map(first).filter(|name| !name.is_empty()));
+        }
+    }
+    found
+}
+
+fn has_module(root: &Path, folder: &str, name: &str) -> bool {
+    let place = root.join(folder).join(name);
+    place.is_dir() || place.with_extension("py").is_file()
+}
+
+/// A project only by its own list of packages, and its code imports modules from the root of the repository.
+pub(super) fn takes_from_root(root: &Path, folder: &str, files: &[String]) -> bool {
+    let source = crate::graph::join(folder, "src");
+    let is_outside = |name: &String| {
+        has_module(root, "", name)
+            && ![folder, &source]
+                .iter()
+                .any(|own| has_module(root, own, name))
+    };
+    !folder.is_empty()
+        && !names_project(root, folder)
+        && has_own_packages(root, folder)
+        && imported(root, files).iter().any(is_outside)
+}
+
+/// The files at the root import modules from a folder with its own list of packages.
+pub(super) fn takes_from(root: &Path, folder: &str, files: &[String]) -> bool {
+    let first = folder.split('/').next().unwrap_or(folder);
+    has_own_packages(root, folder) && imported(root, files).contains(first)
+}
+
 fn above(folder: &str) -> impl Iterator<Item = &str> {
     Path::new(folder).ancestors().filter_map(Path::to_str)
 }
@@ -251,7 +299,9 @@ pub(super) fn projects(root: &Path, files: &[String]) -> BTreeMap<String, Vec<St
         let owner = above(folder)
             .find(|folder| {
                 let is_known = known.get(*folder).copied();
-                let is_project = is_known.unwrap_or_else(|| is_project(root, folder));
+                let is_project = is_known.unwrap_or_else(|| {
+                    names_project(root, folder) || has_own_packages(root, folder)
+                });
                 known.insert((*folder).to_owned(), is_project);
                 is_project
             })

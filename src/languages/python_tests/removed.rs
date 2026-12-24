@@ -437,14 +437,17 @@ fn finding(case: &Case, why: &str) -> Location {
 pub(super) fn judge(
     loaded: &Loaded,
     stay: &Tests<'_>,
+    is_mine: &dyn Fn(&str) -> bool,
     lease: &Booking<'_>,
 ) -> Result<Removed, CheckError> {
     let folder = stay.folder;
+    let is_from_root = !stay.first.is_empty();
+    let wide = if is_from_root { "" } else { folder };
     let changes = loaded.changes.iter();
     let own: Vec<&Change> = changes
-        .filter(|one| Path::new(&one.path).starts_with(folder) && is_own(&one.path))
+        .filter(|one| Path::new(&one.path).starts_with(wide) && is_own(&one.path))
         .collect();
-    let is_test = |change: &&&Change| is_test_file(&change.path);
+    let is_test = |change: &&&Change| is_test_file(&change.path) && is_mine(&change.path);
     if !own.iter().any(|one| is_test(&one)) || own.iter().all(|one| is_help(&one.path)) {
         return Ok(Removed::default());
     }
@@ -467,14 +470,16 @@ pub(super) fn judge(
         return Ok(Removed::default());
     }
     let helps = before.iter().filter(|(path, _)| is_help(path));
-    let changed = place(loaded, folder, helps)?;
+    let changed = place(loaded, wide, helps)?;
     let start = |name: &str, root: &Path, cases: &[Case]| {
         let inside = root.join(folder);
-        let first = if root == loaded.root {
-            Vec::new()
-        } else {
-            vec![inside.join("src"), inside]
-        };
+        let mut first = Vec::new();
+        if root != loaded.root {
+            first.extend([inside.join("src"), inside]);
+        }
+        if is_from_root {
+            first.push(root.to_owned());
+        }
         let bench = Bench {
             root,
             folder,
@@ -502,7 +507,7 @@ pub(super) fn judge(
         return Ok(Removed::default());
     }
     // A test that fails with the code of the base too says nothing about the change.
-    let old = place(loaded, folder, before.iter())?;
+    let old = place(loaded, wide, before.iter())?;
     match start("removed-base", &old.root, &failing)? {
         Ok(base) => failing.retain(|case| !base.failed.contains_key(&case.key())),
         Err(why) => return Ok(Removed::fault(&why)),
