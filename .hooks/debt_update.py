@@ -554,7 +554,7 @@ def judge_update(
         if flat(current) != flat(fresh):
             from debt_blocked import mismatch
 
-            problems.append(mismatch(current, fresh))
+            problems.append(mismatch(actual, fresh, run[1]))
         elif not cleared_record(
             actual,
             kind,

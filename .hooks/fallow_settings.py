@@ -167,23 +167,30 @@ def without_coverage(gate: Gate, directory: Path) -> Gate:
     return {**gate, "command": command}
 
 
+def preview_gate(gate: Gate, root: Path, directory: Path) -> Gate | None:
+    """The one native command that runs a blocked Fallow gate without coverage; None when it needs coverage."""
+    if gate.get("report", {}).get("type") != "fallow":
+        return None
+    preview = without_coverage(gate, directory)
+    return None if names_coverage(preview["command"], root, directory) else preview
+
+
 def run_preview(
     run: Callable[[Group, Gate], bool], group: Group, gate: Gate, tests: str
 ) -> None:
     """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked, and `adopt` reads what was found."""
-    from debt_blocked import BLOCKED, preview_findings
+    from debt import BLOCKED
+    from debt_blocked import preview_findings
     from gate_schedule import STATIC_RUN
 
     key = f"{group['path']}/{gate['name']}"
     BLOCKED[key] = (tests, None)
-
     named = KEPT.get("references", {}).get(("freshness base",))
-    if not isinstance(named, tuple) or gate.get("report", {}).get("type") != "fallow":
+    if not isinstance(named, tuple):
         return
     root = cast("tuple[Path, str]", named)[0]
     directory = root / group["path"]
-    preview = without_coverage(gate, directory)
-    if names_coverage(preview["command"], root, directory):
+    if (preview := preview_gate(gate, root, directory)) is None:
         return
     print(f"{gate['name']}: preview; coverage scores not checked", flush=True)
     report = directory / gate.get("report", {}).get("path", "")

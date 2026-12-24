@@ -6,6 +6,7 @@ from typing import cast
 
 from debt import (
     AFTER_RUN,
+    BLOCKED,
     UNREADABLE,
     Record,
     debtable,
@@ -15,9 +16,6 @@ from debt import (
 from debt_update import UPDATE_ADOPT, flat
 from gate_config import DEBT_FILE, Group
 from project_files import KEPT
-
-# Each blocked gate: the tests gate that failed, and the findings of its preview when one ran.
-BLOCKED: dict[str, tuple[str, Counter[str] | None]] = {}
 
 
 def start_recording(root: Path, updating: bool) -> None:
@@ -51,13 +49,45 @@ def _parts(key: str, held: Counter[str]) -> tuple[Counter[str], Counter[str]]:
     )
 
 
-def blocked_lines(
-    ran: list[Group],
+def _block_after_run(
+    root: Path,
+    run: tuple[list[Group], list[Group]],
+    failed: set[str],
+    gates: dict[str, Counter[str]],
+    refused: list[str],
+) -> None:
+    """The check runs a reader without the tests gate of a package it leaves out; `adopt` runs both. Once that tests gate failed here too, the reader counts as blocked, with what a preview would find of its full run."""
+    from fallow_settings import preview_gate
+    from gate_schedule import blocked_by, make_plan
+
+    groups, ran = run
+    checks = [(group, gate) for group in ran for gate in group["checks"]]
+    plan = make_plan(checks, groups, None)
+    keys = [f"{group['path']}/{gate['name']}" for group, gate in plan.ordered]
+    broken = {index for index, key in enumerate(keys) if key in failed}
+    for index, (group, gate) in enumerate(plan.ordered):
+        key = keys[index]
+        tests = blocked_by(plan.ordered, index, plan.needs[index] & broken)
+        if tests is None or key in BLOCKED:
+            continue
+        unread = key in refused or not preview_gate(gate, root, root / group["path"])
+        BLOCKED[key] = (tests, None if unread else gates.get(key, Counter()))
+
+
+def update_lines(
+    root: Path,
+    run: tuple[list[Group], list[Group]],
+    failed: set[str],
     gates: dict[str, Counter[str]],
     refused: list[str],
     head: Record,
 ) -> None:
-    """In an update, a blocked gate's record is its preview's lines and the lines of `head` that the preview cannot judge."""
+    """An update keeps the lines of `head` for each gate it did not run or cannot record; a blocked gate gets its preview's lines and the lines of `head` that the preview cannot judge."""
+    groups, ran = run
+    for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
+        gates.update({key: head.gates[key]} if key in head.gates else {})
+    if AFTER_RUN:
+        _block_after_run(root, run, failed, gates, refused)
     for key in gate_keys(ran) & BLOCKED.keys():
         preview, kept = _parts(key, head.gates.get(key, Counter()))
         gates.pop(key, None)
@@ -80,20 +110,25 @@ def report_blocked(ran: list[Group], updating: bool) -> None:
         print(f"{key} was blocked because {tests} failed. {lacks}")
 
 
-def mismatch(current: Record, fresh: Record) -> str:
+def mismatch(actual: Record | None, fresh: Record, ran: list[Group]) -> str:
     """The refusal of an update record that differs from the check's own: it names the command only when the command would change a line, else the failed tests gate."""
+    current = actual or Record({}, {}, [])
+    blocked = gate_keys(ran) & BLOCKED.keys()
+    extra = (flat(current) - flat(fresh)).total()
+    missing = (flat(fresh) - flat(current)).total()
+    if blocked and actual is None:
+        tests = ", ".join(sorted({BLOCKED[key][0] for key in blocked}))
+        return f"HE-DEBT-SHRINK-ONLY: the update has no {DEBT_FILE} and lacks {missing} line{'s' * (missing != 1)} this scan finds. {UPDATE_ADOPT} records nothing while {tests} fails; fix {tests}, then run it on this branch"
     again = dict(fresh.gates)
-    for key in BLOCKED.keys() & (current.gates.keys() | fresh.gates.keys()):
+    for key in blocked:
         preview, kept = _parts(key, current.gates.get(key, Counter()))
         again[key] = preview + kept
-    if BLOCKED and flat(Record(again, fresh.rules, [])) == flat(current):
+    if blocked and flat(Record(again, fresh.rules, [])) == flat(current):
         differ = sorted(
             key
-            for key in BLOCKED
+            for key in blocked
             if current.gates.get(key, Counter()) != fresh.gates.get(key, Counter())
         )
         tests = ", ".join(sorted({BLOCKED[key][0] for key in differ}))
-        return f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} differs from this scan only in {', '.join(differ)}, because {tests} failed. Fix {tests} first"
-    extra = (flat(current) - flat(fresh)).total()
-    missing = (flat(fresh) - flat(current)).total()
+        return f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} differs from this scan only in {', '.join(differ)}, which could not be scanned in full because {tests} failed. Fix {tests} first"
     return f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
