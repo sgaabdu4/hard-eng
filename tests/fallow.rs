@@ -486,15 +486,16 @@ fn a_copy_in_a_folder_with_the_name_of_an_output_is_named() -> Fine {
 }
 
 #[test]
-fn a_folder_of_a_skill_stops_no_run_and_another_dot_folder_still_does() -> Fine {
+fn a_folder_of_a_skill_stops_no_run_and_another_dot_folder_is_read() -> Fine {
     let hidden = "// fallow-ignore-next-line\nexport const one = 1;\n";
     let older = (".hooks/hard-eng.py", "size = 1\n");
     let skill = ("packages/shared/.claude/skills/one/a.mjs", hidden);
     let hook = (".hooks/notify.mjs", hidden);
     assert_eq!(Project::new(&[skill, hook, older])?.named()?, []);
-    for own in [("packages/shared/.claude/tools/a.mjs", hidden), hook] {
-        let outcome = Project::new(&[skill, own])?.outcome()?;
-        assert!(matches!(outcome, Outcome::Invalid(_)), "{outcome:?}");
+    for own in ["packages/shared/.claude/tools/a.mjs", ".hooks/notify.mjs"] {
+        let named = Project::new(&[skill, (own, hidden)])?.named()?;
+        assert!(!named.is_empty(), "{own}");
+        assert!(named.iter().all(|(file, ..)| file == own), "{named:?}");
     }
     Ok(())
 }

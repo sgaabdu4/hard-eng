@@ -32,6 +32,8 @@ mod dart_report;
 mod dart_run;
 #[path = "../dart_store.rs"]
 mod dart_store;
+#[path = "../dead_code.rs"]
+mod dead_code;
 #[path = "../debt.rs"]
 mod debt;
 #[path = "../decide.rs"]
@@ -196,6 +198,8 @@ mod store;
 mod store_gaps;
 #[path = "../supply.rs"]
 mod supply;
+#[path = "../test_rules.rs"]
+mod test_rules;
 #[path = "../tools.rs"]
 mod tools;
 #[path = "../tools_tls.rs"]
