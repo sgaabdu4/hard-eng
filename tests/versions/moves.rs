@@ -15,7 +15,7 @@ const ROOT: &str = r#"{
 "#;
 const APP: &str = r#"{"name": "app", "dependencies": {"a": "~1.0.0", "by-catalog": "catalog:"}}"#;
 
-fn one(dependencies: &str) -> String {
+pub fn one(dependencies: &str) -> String {
     format!("{{ \"name\": \"root\", \"dependencies\": {{ {dependencies} }} }}\n")
 }
 
