@@ -70,6 +70,8 @@ mod git_between;
 mod graph;
 #[path = "../guard.rs"]
 mod guard;
+#[path = "../hidden_errors.rs"]
+mod hidden_errors;
 #[path = "../hook.rs"]
 mod hook;
 #[path = "../index.rs"]

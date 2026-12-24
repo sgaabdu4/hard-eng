@@ -2,7 +2,7 @@ use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, she
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::small_change::{is_documents, package_folders};
 use crate::tools::sha256_hex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
