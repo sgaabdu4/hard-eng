@@ -239,6 +239,43 @@ fn a_dart_app_does_not_lose_its_analyzer() -> Tested {
 }
 
 #[test]
+fn a_dart_app_may_become_a_package_when_no_dart_file_stays_and_may_live_beside_one() -> Tested {
+    let repo = dart_app("other-dart-leaves")?;
+    write(&repo.root, "package.json", "{\"private\": true}\n")?;
+    fs::remove_dir_all(repo.root.join("lib"))?;
+    said(&repo, "check", 0)?;
+
+    let mut both = project("other-dart-beside", &[("package.json", "{}\n")])?;
+    write(&both.root, "pubspec.yaml", "name: a\n")?;
+    write(&both.root, "lib/a.dart", "void a() {}\n")?;
+    assert!(said(&both, "check", 1)?.contains(LOST_APP));
+    write(&both.root, "tool.js", "export const a = 1;\n")?;
+    commit(&mut both)?;
+    write(&both.root, "lib/a.dart", "void b() {}\n")?;
+    assert!(jobs(&both)?.contains("own-rules"));
+    fs::remove_file(both.root.join("tool.js"))?;
+    fs::remove_file(both.root.join("package.json"))?;
+    assert_eq!(jobs(&both)?, names(["dart-analyze"]));
+    Ok(())
+}
+
+#[test]
+fn a_refused_digest_ends_a_run_with_no_package_as_failed() -> Tested {
+    let repo = project("other-refused", &[("app.py", GOOD)])?;
+    write(&repo.root, "more.py", GOOD)?;
+    std::os::unix::fs::symlink("/usr/bin", repo.root.join("programs"))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains(&format!("hard-eng {command}: fail, the jobs ran"))
+                && heard.contains("the link programs points outside"),
+            "{heard}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_healthy_dart_app_names_the_languages_that_its_analyzer_does_not_read() -> Tested {
     let repo = dart_app("other-dart-names")?;
     write(&repo.root, "lib/a.dart", "void b() {}\n")?;

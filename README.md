@@ -344,7 +344,7 @@ In each project, `check` names what no type job and no test job judges, with a c
 | `not judged by any job: <language>` | The rules do not read that language either, such as Go or Ruby |
 | `not judged by types: <package>` | A picked package holds JavaScript, no TypeScript file and no `tsconfig.json`. Format, lint and tests still judge it |
 
-The type job still fails for a package with no `tsconfig.json` when it holds a TypeScript file, or when a `jsconfig.json` or `tsconfig*.json` in the package, or a `jsconfig.json` or `tsconfig.json` in a folder above it, sets `checkJs` or extends another file. It fails too when the change deletes such a file of the package, or deletes one anywhere and adds a file to the package. So no move of files frees code from the type job. `js-types` is expected when it judges one picked package or more. The hook at the turn end tells each of these lines once in a session. A Dart app names every other language as `not judged by any job`.
+The type job still fails for a package with no `tsconfig.json` when it holds a TypeScript file, or when a `jsconfig.json` or `tsconfig*.json` in the package, or a `jsconfig.json` or `tsconfig.json` in a folder above it, sets `checkJs` or extends another file. It fails too when the change deletes such a file of the package, or deletes one anywhere and adds a file to the package. So a move of files frees no code from the type job. `js-types` is expected when it judges one picked package or more. The hook at the turn end tells each of these lines once in a session. A Dart app names every other language as `not judged by any job`.
 
 ## Test settings of a project
 

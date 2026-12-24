@@ -214,3 +214,136 @@ pub(crate) fn lines(
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Project, untyped};
+    use crate::git::Change;
+    use crate::graph::Pick;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::fs;
+
+    const ASKS: &str = r#"{"compilerOptions":{"checkJs":true}}"#;
+
+    struct Case<'a> {
+        why: &'a str,
+        files: &'a [(&'a str, &'a [u8])],
+        unlisted: &'a [(&'a str, &'a [u8])],
+        gone: &'a [&'a str],
+        base: &'a [&'a str],
+        is_named: bool,
+    }
+
+    const PLAIN: Case<'_> = Case {
+        why: "only JavaScript",
+        files: &[("a/one.js", b"")],
+        unlisted: &[],
+        gone: &[],
+        base: &["a/one.js"],
+        is_named: true,
+    };
+
+    fn is_named(case: &Case<'_>) -> Result<bool, Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("unjudged")?;
+        let root = folder.path();
+        for (file, text) in case.files.iter().chain(case.unlisted) {
+            let path = root.join(file);
+            fs::create_dir_all(path.parent().ok_or("parent")?)?;
+            fs::write(path, text)?;
+        }
+        let changes: Vec<Change> = case
+            .gone
+            .iter()
+            .map(|path| Change {
+                path: (*path).to_owned(),
+                deleted: true,
+            })
+            .collect();
+        let base: Vec<String> = case
+            .base
+            .iter()
+            .chain(case.gone)
+            .map(|file| (*file).to_owned())
+            .collect();
+        let listed = case.files.iter().map(|(file, _)| (*file).to_owned());
+        let found = untyped(&Project {
+            root,
+            pick: &Pick::Some {
+                entries: BTreeMap::from([("a".to_owned(), BTreeSet::new())]),
+                removed: BTreeSet::new(),
+            },
+            packages: &BTreeSet::from(["a".to_owned(), "ab".to_owned()]),
+            listed: &listed.collect(),
+            base_files: &base,
+            changes: &changes,
+        });
+        Ok(!found.is_empty())
+    }
+
+    #[test]
+    fn a_package_leaves_the_type_job_only_when_nothing_asks_for_types()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let one: (&str, &[u8]) = ("a/one.js", b"");
+        let asks = ASKS.as_bytes();
+        let cases = [
+            PLAIN,
+            Case {
+                why: "settings go elsewhere and no file comes",
+                gone: &["old/tsconfig.json"],
+                ..PLAIN
+            },
+            Case {
+                why: "settings go elsewhere and a file comes",
+                gone: &["old/tsconfig.json"],
+                base: &[],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "a broken settings file with extends",
+                files: &[one, ("a/jsconfig.json", b"{,\"extends\": \"./b.json\"}")],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "a settings file that is no text",
+                files: &[one, ("a/jsconfig.json", b"\xff")],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "a TypeScript file that Git ignores now",
+                unlisted: &[("a/two.ts", b"")],
+                base: &["a/one.js", "a/two.ts"],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "settings with another name",
+                files: &[one, ("a/tsconfig.build.json", asks)],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "the settings of an editor above",
+                files: &[one, ("jsconfig.json", asks)],
+                is_named: false,
+                ..PLAIN
+            },
+            Case {
+                why: "installed settings",
+                files: &[one, ("a/node_modules/b/tsconfig.json", asks)],
+                ..PLAIN
+            },
+            Case {
+                why: "settings of a package with a longer name",
+                files: &[one, ("ab/tsconfig.json", asks)],
+                ..PLAIN
+            },
+        ];
+        for case in cases {
+            assert_eq!(is_named(&case)?, case.is_named, "{}", case.why);
+        }
+        Ok(())
+    }
+}

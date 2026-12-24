@@ -446,4 +446,4 @@
 - The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
 - A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
 - A standalone Dart app gets only the analyzer.
-- A project that moves its settings for JavaScript types in one change and adds JavaScript files in a later one is not seen as a move.
+- Code that the type job judged leaves it when its lines go into a JavaScript file that another package held before, or when the settings go in one change and the code moves in a later one. The line `not judged by types` still names that package.
