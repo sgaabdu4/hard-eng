@@ -1,12 +1,262 @@
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Version(String);
+use std::cmp::Ordering;
 
-impl Version {
-    pub fn read(_text: &str) -> Option<Self> {
-        None
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Number(u64),
+    Text(String),
+}
+
+/// `x.y.z` with an optional pre-release. The order is that of the version, not of its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Version {
+    core: [u64; 3],
+    pre: Vec<Part>,
+}
+
+impl Ord for Version {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let is_release = |version: &Version| version.pre.is_empty();
+        let by_core = self.core.cmp(&other.core);
+        by_core
+            .then(is_release(self).cmp(&is_release(other)))
+            .then_with(|| self.pre.cmp(&other.pre))
     }
 }
 
-pub fn fits(_range: &str, _version: &Version) -> Option<bool> {
-    None
+impl PartialOrd for Version {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn number(text: &str) -> Option<u64> {
+    let is_plain = text.bytes().all(|byte| byte.is_ascii_digit());
+    let has_zero = text.len() > 1 && text.starts_with('0');
+    (is_plain && !has_zero).then(|| text.parse().ok()).flatten()
+}
+
+fn is_word(text: &str) -> bool {
+    let is_sign = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+    !text.is_empty() && text.bytes().all(is_sign)
+}
+
+fn pre_release(text: &str) -> Option<Vec<Part>> {
+    let part = |part: &str| {
+        if !is_word(part) {
+            return None;
+        }
+        if part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return number(part).map(Part::Number);
+        }
+        Some(Part::Text(part.to_owned()))
+    };
+    text.split('.').map(part).collect()
+}
+
+impl Version {
+    pub fn read(text: &str) -> Option<Self> {
+        let (core, pre) = match text.split_once('-') {
+            Some((core, pre)) => (core, pre_release(pre)?),
+            None => (text, Vec::new()),
+        };
+        let core: Vec<u64> = core.split('.').map(number).collect::<Option<_>>()?;
+        Some(Version {
+            core: core.try_into().ok()?,
+            pre,
+        })
+    }
+}
+
+/// The sign in front of a version, and the version.
+fn split<'a>(text: &'a str, signs: &[&'a str]) -> (&'a str, &'a str) {
+    let found = signs.iter().find_map(|sign| {
+        let rest = text.strip_prefix(sign)?;
+        Some((*sign, rest))
+    });
+    found.unwrap_or(("", text))
+}
+
+/// Refuses each change of a version value but a higher version with the same sign.
+pub(super) fn rises(old: &str, new: &str, signs: &[&str]) -> Result<(), String> {
+    let (old_sign, old_text) = split(old, signs);
+    let (new_sign, new_text) = split(new, signs);
+    let read = |value: &str, text: &str| {
+        Version::read(text).ok_or_else(|| {
+            format!("changes the value {value}, which is no plain version of three numbers")
+        })
+    };
+    let (from, to) = (read(old, old_text)?, read(new, new_text)?);
+    if old_sign != new_sign {
+        return Err(format!("changes the sign of the version, {old} to {new}"));
+    }
+    if from.pre.is_empty() && !to.pre.is_empty() {
+        return Err(format!("moves to a pre-release, {old} to {new}"));
+    }
+    if to <= from {
+        return Err(format!("does not move to a higher version, {old} to {new}"));
+    }
+    Ok(())
+}
+
+pub(super) const SIGNS: [&str; 3] = ["^", "~", ">="];
+
+enum Bound {
+    From(Version),
+    After(Version),
+    Below(Version),
+    UpTo(Version),
+}
+
+impl Bound {
+    fn holds(&self, version: &Version) -> bool {
+        match self {
+            Bound::From(edge) => version >= edge,
+            Bound::After(edge) => version > edge,
+            Bound::Below(edge) => version < edge,
+            Bound::UpTo(edge) => version <= edge,
+        }
+    }
+
+    fn edge(&self) -> &Version {
+        let (Bound::From(edge) | Bound::After(edge) | Bound::Below(edge) | Bound::UpTo(edge)) =
+            self;
+        edge
+    }
+}
+
+fn plain(core: [u64; 3]) -> Version {
+    Version {
+        core,
+        pre: Vec::new(),
+    }
+}
+
+/// The lowest pre-release, so that no pre-release of the first version outside is inside.
+fn lowest(core: [u64; 3]) -> Version {
+    Version {
+        core,
+        pre: vec![Part::Number(0)],
+    }
+}
+
+/// A version of a range, where the last parts can be missing or a star.
+struct Partial {
+    known: Vec<u64>,
+    pre: Vec<Part>,
+}
+
+impl Partial {
+    fn read(text: &str) -> Option<Self> {
+        let text = text.strip_prefix('v').unwrap_or(text);
+        if let Some(full) = Version::read(text) {
+            return Some(Partial {
+                known: full.core.to_vec(),
+                pre: full.pre,
+            });
+        }
+        let is_open = |part: &&str| matches!(*part, "x" | "X" | "*");
+        let parts: Vec<&str> = text.split('.').collect();
+        let count = parts.iter().take_while(|part| !is_open(part)).count();
+        if parts.len() > 3 || parts.iter().skip(count).any(|part| !is_open(part)) {
+            return None;
+        }
+        let known: Vec<u64> = parts
+            .into_iter()
+            .take(count)
+            .map(number)
+            .collect::<Option<_>>()?;
+        (known.len() < 3).then_some(Partial {
+            known,
+            pre: Vec::new(),
+        })
+    }
+
+    fn at(&self, place: usize) -> u64 {
+        self.known.get(place).copied().unwrap_or(0)
+    }
+
+    fn low(&self) -> Version {
+        Version {
+            core: [self.at(0), self.at(1), self.at(2)],
+            pre: self.pre.clone(),
+        }
+    }
+
+    /// The first version above all that share the first `count` parts.
+    fn next(&self, count: usize) -> Option<Version> {
+        let core = match count {
+            1 => [self.at(0).checked_add(1)?, 0, 0],
+            2 => [self.at(0), self.at(1).checked_add(1)?, 0],
+            _ => [self.at(0), self.at(1), self.at(2).checked_add(1)?],
+        };
+        Some(lowest(core))
+    }
+
+    fn is_full(&self) -> bool {
+        self.known.len() == 3
+    }
+}
+
+fn bounds(sign: &str, part: &Partial) -> Option<Vec<Bound>> {
+    let known = part.known.len();
+    if known == 0 {
+        return matches!(sign, "" | "=" | "^" | "~" | "~>" | ">=" | "<=").then(Vec::new);
+    }
+    let low = part.low();
+    Some(match sign {
+        "" | "=" if part.is_full() => vec![Bound::From(low.clone()), Bound::UpTo(low)],
+        "" | "=" => vec![Bound::From(low), Bound::Below(part.next(known)?)],
+        "^" => {
+            let first = part.known.iter().position(|number| *number > 0);
+            let count = first.map_or(known, |place| place + 1);
+            vec![Bound::From(low), Bound::Below(part.next(count)?)]
+        }
+        "~" | "~>" => vec![Bound::From(low), Bound::Below(part.next(known.min(2))?)],
+        ">=" => vec![Bound::From(low)],
+        "<" if part.is_full() => vec![Bound::Below(low)],
+        "<" => vec![Bound::Below(lowest(low.core))],
+        ">" if part.is_full() => vec![Bound::After(low)],
+        ">" => vec![Bound::From(plain(part.next(known)?.core))],
+        "<=" if part.is_full() => vec![Bound::UpTo(low)],
+        "<=" => vec![Bound::Below(part.next(known)?)],
+        _ => return None,
+    })
+}
+
+fn one_range(text: &str) -> Option<Vec<Bound>> {
+    if let Some((from, to)) = text.split_once(" - ") {
+        let mut found = bounds(">=", &Partial::read(from.trim())?)?;
+        found.extend(bounds("<=", &Partial::read(to.trim())?)?);
+        return Some(found);
+    }
+    let mut found = Vec::new();
+    let mut waiting = "";
+    for word in text.split_whitespace() {
+        let (sign, rest) = split(word, &["~>", ">=", "<=", "^", "~", ">", "<", "="]);
+        if !waiting.is_empty() && !sign.is_empty() {
+            return None;
+        }
+        let sign = if waiting.is_empty() { sign } else { waiting };
+        waiting = "";
+        if rest.is_empty() {
+            waiting = sign;
+        } else {
+            found.extend(bounds(sign, &Partial::read(rest)?)?);
+        }
+    }
+    waiting.is_empty().then_some(found)
+}
+
+/// If the version is in the range of npm, or none for a range that is not understood. A
+/// pre-release is inside only when the range names one of the same three numbers.
+pub fn fits(range: &str, version: &Version) -> Option<bool> {
+    let sets: Vec<Vec<Bound>> = range.split("||").map(one_range).collect::<Option<_>>()?;
+    Some(sets.iter().any(|set| {
+        let is_named = version.pre.is_empty()
+            || set.iter().any(|bound| {
+                let edge = bound.edge();
+                !edge.pre.is_empty() && edge.core == version.core
+            });
+        is_named && set.iter().all(|bound| bound.holds(version))
+    }))
 }

@@ -1,9 +1,21 @@
 //! If a change only moves versions, from the content of its files.
 
+mod bun_lock;
 pub mod number;
+mod package_json;
+mod tables;
 
-use crate::git::Edit;
+use crate::git::{self, Edit, TreeHasher};
+use crate::plain::{self, Object};
+use crate::work::{CheckError, has_modules_folder};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: hard-eng version-only --base <commit> [--root <dir>]";
+const MANIFEST: &str = "package.json";
+const LOCK: &str = "bun.lock";
 
 /// One file of the change with its text on both sides. A lock that stands for a changed package
 /// file is one too when it does not change.
@@ -25,7 +37,13 @@ pub struct Move {
 
 impl fmt::Display for Move {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{}: {}", self.file, self.package)
+        let Move { file, package, .. } = self;
+        match (&self.from, &self.to) {
+            (Some(from), Some(to)) => write!(out, "{file}: {package} {from} -> {to}"),
+            (Some(from), None) => write!(out, "{file}: {package} {from} is gone"),
+            (None, Some(to)) => write!(out, "{file}: {package} {to} is new"),
+            (None, None) => write!(out, "{file}: {package}"),
+        }
     }
 }
 
@@ -35,10 +53,288 @@ pub enum Answer {
     No { file: String, why: String },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Manifest,
+    BunLock,
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn format_of(path: &str) -> Option<Format> {
+    if has_modules_folder(path) {
+        return None;
+    }
+    match split(path).1 {
+        MANIFEST => Some(Format::Manifest),
+        LOCK => Some(Format::BunLock),
+        _ => None,
+    }
+}
+
+fn is_changed(file: &File) -> bool {
+    file.before != file.after
+}
+
+/// The first file that can be no move of a version by its name or its kind of change.
+fn refused<'a>(edits: impl IntoIterator<Item = &'a Edit>) -> Option<Answer> {
+    edits.into_iter().find_map(|edit| {
+        let why = if format_of(&edit.path).is_none() {
+            "is no package file or lock file that the program can judge"
+        } else if !edit.is_edit {
+            "is added, deleted or has another mode"
+        } else if !edit.is_plain {
+            "is no regular file"
+        } else {
+            return None;
+        };
+        Some(no(&edit.path, why))
+    })
+}
+
+fn no(file: &str, why: &str) -> Answer {
+    Answer::No {
+        file: file.to_owned(),
+        why: why.to_owned(),
+    }
+}
+
 /// If the files hold a move of versions and nothing else.
 pub fn judge(files: &[File]) -> Answer {
-    Answer::No {
-        file: files.first().map_or(".", |file| &file.edit.path).to_owned(),
-        why: "is not judged yet".into(),
+    if let Some(no) = refused(files.iter().map(|file| &file.edit)) {
+        return no;
+    }
+    match moves(files) {
+        Ok(moves) if moves.is_empty() => match files.iter().find(|file| is_changed(file)) {
+            Some(file) => no(&file.edit.path, "moves no version"),
+            None => no(".", "no file changes"),
+        },
+        Ok(moves) => Answer::Yes(moves),
+        Err((file, why)) => no(&file, &why),
+    }
+}
+
+type Named<T> = Result<T, (String, String)>;
+
+fn moves(files: &[File]) -> Named<Vec<Move>> {
+    let mut all = Vec::new();
+    for file in files {
+        let path = &file.edit.path;
+        let moved = format_of(path)
+            .ok_or_else(|| "has an unknown name".to_owned())
+            .and_then(|format| format.moves(&file.before, &file.after))
+            .map_err(|why| (path.clone(), why))?;
+        let version = |text: String| Some(text).filter(|text| !text.is_empty());
+        all.extend(moved.into_iter().map(|(package, from, to)| Move {
+            file: path.clone(),
+            package,
+            from: version(from),
+            to: version(to),
+        }));
+    }
+    follow(files)?;
+    Ok(all)
+}
+
+impl Format {
+    fn moves(self, before: &str, after: &str) -> Result<Vec<tables::Moved>, String> {
+        let read = |text: &str| plain::object(text).map_err(|why| format!("cannot be read: {why}"));
+        let (old, new) = (read(before)?, read(after)?);
+        if comments(before)? != comments(after)? {
+            return Err("changes a comment".into());
+        }
+        match self {
+            Format::Manifest => package_json::moves(&old, &new),
+            Format::BunLock => bun_lock::moves(&old, &new),
+        }
+    }
+}
+
+fn comments(text: &str) -> Result<Vec<String>, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions, parse_to_ast};
+    let collect = CollectOptions {
+        comments: CommentCollectionStrategy::Separate,
+        tokens: false,
+    };
+    let parsed = parse_to_ast(text, &collect, &ParseOptions::default())
+        .map_err(|why| format!("cannot be read: {why}"))?;
+    let mut found: Vec<(usize, String)> = Vec::new();
+    for list in parsed
+        .comments
+        .into_iter()
+        .flat_map(|all| all.into_values())
+    {
+        for comment in list.iter() {
+            use jsonc_parser::common::Ranged;
+            found.push((comment.range().start, comment.text().trim().to_owned()));
+        }
+    }
+    found.sort();
+    found.dedup();
+    Ok(found.into_iter().map(|(_, text)| text).collect())
+}
+
+/// The folder of the nearest lock at or above the package file, with the folder inside it.
+fn above(path: &str, is_lock: impl Fn(&str) -> bool) -> Option<(String, &str)> {
+    let (folder, _) = split(path);
+    let mut top = folder;
+    loop {
+        let lock = joined(top, LOCK);
+        if is_lock(&lock) {
+            let inner = folder.strip_prefix(top).unwrap_or(folder);
+            return Some((lock, inner.trim_start_matches('/')));
+        }
+        if top.is_empty() {
+            return None;
+        }
+        top = split(top).0;
+    }
+}
+
+fn joined(folder: &str, name: &str) -> String {
+    if folder.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{folder}/{name}")
+    }
+}
+
+/// Each lock says what its package files say, and no workspace moves only in the lock.
+fn follow(files: &[File]) -> Named<()> {
+    let mut objects: BTreeMap<&str, (Object, Object)> = BTreeMap::new();
+    for file in files {
+        let path = file.edit.path.as_str();
+        let read = |text: &str| {
+            plain::object(text).map_err(|why| (path.to_owned(), format!("cannot be read: {why}")))
+        };
+        objects.insert(path, (read(&file.before)?, read(&file.after)?));
+    }
+    for (path, (_, manifest)) in &objects {
+        if split(path).1 != MANIFEST {
+            continue;
+        }
+        let Some((lock, folder)) = above(path, |lock| objects.contains_key(lock)) else {
+            continue;
+        };
+        if let Some((_, held)) = objects.get(lock.as_str())
+            && let Some(why) = bun_lock::disagrees(held, folder, manifest)
+        {
+            return Err((lock, why));
+        }
+    }
+    for (path, (old, new)) in &objects {
+        if split(path).1 != LOCK {
+            continue;
+        }
+        for folder in bun_lock::changed_spaces(old, new) {
+            let manifest = joined(&joined(split(path).0, folder), MANIFEST);
+            if !objects.contains_key(manifest.as_str()) {
+                let why = format!("changes a range of {manifest}, and that file does not change");
+                return Err(((*path).to_owned(), why));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads the changed files at both commits or trees and judges them. A change that has another
+/// file is judged by the names alone.
+pub(crate) fn between(
+    root: &Path,
+    edits: Vec<Edit>,
+    from: &str,
+    to: &str,
+) -> Result<Answer, CheckError> {
+    if let Some(no) = refused(&edits) {
+        return Ok(no);
+    }
+    let top = git::repository(root)?;
+    let mut edits = edits;
+    let has = |lock: &str| edits.iter().any(|edit| edit.path == lock);
+    if edits.iter().any(|edit| split(&edit.path).1 == MANIFEST) {
+        let there: BTreeSet<String> = git::files_at(&top, to, ".")?.into_iter().collect();
+        let locks: BTreeSet<String> = edits
+            .iter()
+            .filter(|edit| split(&edit.path).1 == MANIFEST)
+            .filter_map(|edit| above(&edit.path, |lock| there.contains(lock)))
+            .map(|(lock, _)| lock)
+            .filter(|lock| !has(lock))
+            .collect();
+        edits.extend(locks.into_iter().map(|path| Edit {
+            path,
+            is_plain: true,
+            is_edit: true,
+            lines: None,
+        }));
+    }
+    let mut files = Vec::new();
+    for edit in edits {
+        let read = |side: &str| -> Result<Option<String>, CheckError> {
+            let bytes = git::file_at(&top, side, &edit.path)?;
+            Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+        };
+        let (Some(before), Some(after)) = (read(from)?, read(to)?) else {
+            return Ok(no(&edit.path, "cannot be read as text on both sides"));
+        };
+        files.push(File {
+            edit,
+            before,
+            after,
+        });
+    }
+    Ok(judge(&files))
+}
+
+/// The answer for the present files against the commit that the branch started from.
+pub(crate) fn of_work(root: &Path, base: &str) -> Result<Answer, CheckError> {
+    let from = git::compared(root, base)?.from;
+    let tree = TreeHasher::new(root).hash()?;
+    let edits = git::edits_between(root, &from, &tree)?;
+    between(root, edits, &from, &tree)
+}
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let (mut root, mut base) = (None, None);
+    let (pairs, rest) = words.as_chunks::<2>();
+    let is_read = rest.is_empty()
+        && pairs.iter().all(|[flag, value]| {
+            let slot = match *flag {
+                "--root" => &mut root,
+                "--base" => &mut base,
+                _ => return false,
+            };
+            slot.replace(*value).is_none()
+        });
+    let (true, Some(base)) = (is_read, base) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let root = PathBuf::from(root.unwrap_or("."));
+    let answer = root
+        .canonicalize()
+        .map_err(crate::work::io)
+        .and_then(|root| of_work(&root, base));
+    match answer {
+        Ok(Answer::Yes(moves)) => {
+            println!("hard-eng version-only: yes, this change only moves versions");
+            for one in moves {
+                println!("  {}", plain::one_line(&one.to_string()));
+            }
+            ExitCode::SUCCESS
+        }
+        Ok(Answer::No { file, why }) => {
+            println!(
+                "hard-eng version-only: no. {}",
+                plain::one_line(&format!("{file} {why}"))
+            );
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("hard-eng: not known: {error}");
+            ExitCode::from(2)
+        }
     }
 }
