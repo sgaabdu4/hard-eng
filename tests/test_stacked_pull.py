@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import review_bypass
 import shipping
+from test_review_bypass import protection, required_rule
 from test_shipping import (
     _PR_URL,
     FakeGitHub,
@@ -105,6 +106,16 @@ def test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step(
         ),
         ({"isMergeQueueEnabled": True}, "the base branch may require a merge queue"),
         ({}, NO_CAUSE),
+        ({"baseRef": required_rule("build", True)}, NO_CAUSE),
+        ({"baseRef": protection(requiresStrictStatusChecks=True)}, NO_CAUSE),
+        (
+            {"baseRef": protection(lockBranch=True)},
+            "branch protection has another merge requirement",
+        ),
+        (
+            {"baseRef": required_rule("security", True)},
+            "a required check has not passed: security",
+        ),
     ],
 )
 def test_a_block_with_no_outstanding_review_names_the_unmet_requirement(
