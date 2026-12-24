@@ -11,7 +11,8 @@ use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, Reason, Verdict};
 use hard_eng::stage_host::Gap;
 use hard_eng::stage_run::{
-    Event, Fault, Owners, Parts, Place, Push, class_of, event, known_jobs, report, run,
+    Answer, Event, Fault, Listed, Owners, Parts, Place, Push, class_of, event, known_jobs, report,
+    run,
 };
 use hard_eng::verify::Reports;
 use hard_eng::work::Tool;
@@ -43,8 +44,9 @@ enum Want {
 
 type Vars = BTreeMap<&'static str, String>;
 type Told = (Vec<String>, Vec<String>, Parts);
-type Listed = Option<Vec<&'static str>>;
-type PartRow<'a> = (String, World, Listed, Option<&'a str>, &'a str);
+type Names = Option<Vec<&'static str>>;
+type StateRow<'a> = (&'a str, Option<&'a [&'static str]>, bool, bool, &'a str);
+type PartRow<'a> = (String, World, Names, Option<&'a str>, &'a str);
 type Edit = fn(&mut Vars, &mut Option<Vec<u8>>);
 
 fn push_vars(after: &str) -> Vars {
@@ -908,7 +910,7 @@ fn told(
         top: &repo.root,
         project,
     };
-    let (lines, parts) = report(push, &place, &host, listed, owners);
+    let (lines, parts) = report(push, &place, &host, Listed::of(listed, false), owners);
     assert!(
         lines.iter().all(|line| !line.contains(TOKEN)),
         "a printed line holds the token"
@@ -4985,7 +4987,7 @@ fn lines_with(lines: &[String], start: &str) -> Vec<String> {
 const PROOF: &str = "though the merged request was up to date, changed the project and passed";
 
 #[test]
-fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_covered()
+fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothing()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-parts")?;
     let (check, verify) = SIX.split_at(4);
@@ -5003,21 +5005,21 @@ fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_cov
             whole()?,
             Some(check.to_vec()),
             Some(&repo.before),
-            "check covered, verify run",
+            "check covered, verify nothing",
         ),
         (
             "the list of check is empty".into(),
             whole()?,
             Some(verify.to_vec()),
             Some(&repo.before),
-            "check run, verify covered",
+            "check nothing, verify covered",
         ),
         (
             "both lists are empty".into(),
             whole()?,
             Some(Vec::new()),
             Some(&repo.before),
-            "check run, verify run",
+            "check nothing, verify nothing",
         ),
         (
             "the list is not read".into(),
@@ -5027,9 +5029,23 @@ fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_cov
             "check run, verify run",
         ),
         (
+            "a listed name has no host job".into(),
+            whole()?,
+            Some(vec!["js-lint", "gate"]),
+            Some(&repo.before),
+            "check run, verify run",
+        ),
+        (
             "a new branch".into(),
             whole()?,
             Some(SIX.to_vec()),
+            None,
+            "check run, verify run",
+        ),
+        (
+            "a new branch with empty lists".into(),
+            whole()?,
+            Some(Vec::new()),
             None,
             "check run, verify run",
         ),
@@ -5291,23 +5307,23 @@ fn a_part_whose_covered_output_is_not_written_is_printed_as_run() -> Result<(), 
         (
             "none",
             Parts {
-                check: true,
-                verify: true,
+                check: Answer::Covered,
+                verify: Answer::Covered,
             },
         ),
         ("check=run\nverify=run\n", Parts::default()),
         (
             "check=covered\n",
             Parts {
-                check: false,
-                verify: true,
+                check: Answer::Run,
+                verify: Answer::Covered,
             },
         ),
         (
             "verify=covered\n",
             Parts {
-                check: true,
-                verify: false,
+                check: Answer::Covered,
+                verify: Answer::Run,
             },
         ),
     ] {
@@ -5378,11 +5394,296 @@ fn one_gap_one_run_or_one_refusal_takes_its_part_and_a_gap_without_a_job_takes_b
             (true, false),
         ),
     ];
+    let word = |covered| {
+        if covered {
+            Answer::Covered
+        } else {
+            Answer::Run
+        }
+    };
     for (case, verdicts, gaps, (check, verify)) in rows {
         assert_eq!(
-            Parts::of(&names, &verdicts, &gaps),
-            Parts { check, verify },
+            Parts::of(
+                &Listed::of(Some(names.to_vec()), false),
+                true,
+                &verdicts,
+                &gaps
+            ),
+            Parts {
+                check: word(check),
+                verify: word(verify)
+            },
             "{case}"
         );
     }
+}
+
+#[test]
+fn a_list_that_is_not_read_an_empty_list_and_a_list_with_jobs_are_three_states_of_each_part() {
+    let covered = |job: &str| Verdict::Covered {
+        job: job.to_owned(),
+        run_id: "200".to_owned(),
+        attempt: 1,
+    };
+    let all = [covered("js-lint"), covered("js-test")];
+    let gap = Gap {
+        head: A40.to_owned(),
+        job: None,
+        fact: "fact",
+    };
+    let (both, lint, test) = (["js-lint", "js-test"], ["js-lint"], ["js-test"]);
+    let rows: [StateRow; 11] = [
+        ("not read", None, false, true, "check run, verify run"),
+        (
+            "empty",
+            Some(&[]),
+            false,
+            true,
+            "check nothing, verify nothing",
+        ),
+        (
+            "empty, another work tree",
+            Some(&[]),
+            false,
+            false,
+            "check run, verify run",
+        ),
+        (
+            "jobs",
+            Some(&both),
+            false,
+            true,
+            "check covered, verify covered",
+        ),
+        (
+            "no verify job",
+            Some(&lint),
+            false,
+            true,
+            "check covered, verify nothing",
+        ),
+        (
+            "no verify job, another work tree",
+            Some(&lint),
+            false,
+            false,
+            "check covered, verify run",
+        ),
+        (
+            "no check job",
+            Some(&test),
+            false,
+            true,
+            "check nothing, verify covered",
+        ),
+        (
+            "a name with no host job",
+            Some(&["js-lint", "gate"]),
+            false,
+            true,
+            "check run, verify run",
+        ),
+        (
+            "only a name with no host job",
+            Some(&["gate"]),
+            false,
+            true,
+            "check run, verify run",
+        ),
+        (
+            "an analyzer project",
+            Some(&[]),
+            true,
+            true,
+            "check nothing, verify run",
+        ),
+        (
+            "an analyzer project, not read",
+            None,
+            true,
+            true,
+            "check run, verify run",
+        ),
+    ];
+    for (case, names, analyzer, same_tree, want) in rows {
+        let listed = Listed::of(names.map(<[_]>::to_vec), analyzer);
+        let parts = Parts::of(&listed, same_tree, &all, &[]);
+        assert_eq!(parts.to_string(), want, "{case}");
+        let parts = Parts::of(&listed, same_tree, &all, std::slice::from_ref(&gap));
+        assert_eq!(
+            parts.to_string(),
+            want.replace("covered", "run"),
+            "{case}, with a gap"
+        );
+    }
+}
+
+/// A pushed commit whose work tree is checked out, and what the stage program and the two real commands say about it.
+struct Pushed {
+    repo: Repo,
+    project: PathBuf,
+    dir: PathBuf,
+}
+
+impl Pushed {
+    fn new(name: &str, project: &Path, files: &[(&str, &str)]) -> Result<Pushed, Box<dyn Error>> {
+        let root = scratch::scratch(name)?;
+        copy_tree(project, &root.join("ws"))?;
+        git(&root, &["init", "-q", "-b", BRANCH])?;
+        git(&root, &["add", "ws"])?;
+        let before = commit(
+            &root,
+            &[
+                (".github/workflows/ci.yml", "name: ci\n"),
+                ("tools.lock.json", "{}\n"),
+            ],
+            "before",
+        )?;
+        let head = commit(&root, files, "head")?;
+        let tree = git(&root, &["rev-parse", &format!("{head}^{{tree}}")])?;
+        Ok(Pushed {
+            project: root.join("ws"),
+            dir: scratch::scratch(&format!("{name}-files"))?,
+            repo: Repo {
+                root,
+                before,
+                pushed: head.clone(),
+                forced: String::new(),
+                head,
+                tree,
+            },
+        })
+    }
+
+    fn says(&self, keep: &str) -> Result<(String, String), Box<dyn Error>> {
+        let mut world = covering_world(&self.repo, &self.repo.head, &[])?;
+        world.pulls = Some(json!([]));
+        let program = command::program()?;
+        let (code, out, err) =
+            stage_program(program, &self.repo, &self.project, world, &self.dir, keep)?;
+        assert_eq!(code, Some(0), "{err}");
+        Ok((out, std::fs::read_to_string(output_of(&self.dir, keep))?))
+    }
+
+    fn command(&self, part: &str) -> Result<(bool, String), Box<dyn Error>> {
+        let records = self.dir.join(format!("records-{part}"));
+        let out = command::program()?
+            .args([part, "--base", &self.repo.before, "--root"])
+            .arg(&self.project)
+            .arg("--records")
+            .arg(&records)
+            .output()?;
+        let said = [out.stdout, out.stderr].concat();
+        Ok((out.status.success(), String::from_utf8(said)?))
+    }
+}
+
+#[test]
+fn a_part_that_says_nothing_is_one_whose_real_command_passes_with_no_job()
+-> Result<(), Box<dyn Error>> {
+    let app = scratch::scratch("stage-run-nothing-app-files")?;
+    std::fs::write(app.join("pubspec.yaml"), "name: app\n")?;
+    let packages = Path::new(FIXTURE);
+    let untested = scratch::scratch("stage-run-nothing-untested")?;
+    copy_tree(packages, &untested)?;
+    for test in ["counter", "words"] {
+        std::fs::remove_file(untested.join(format!("packages/app-two/src/{test}.test.ts")))?;
+    }
+    let none = "pass, no file changed";
+    let rows = [
+        (
+            "stage-run-nothing-outside",
+            packages,
+            ("notes.md", "new\n"),
+            "check=nothing\nverify=nothing\n",
+            vec![("check", none), ("verify", none)],
+        ),
+        (
+            "stage-run-nothing-verify",
+            untested.as_path(),
+            ("ws/packages/app-two/notes.md", "new\n"),
+            "verify=nothing\n",
+            vec![("verify", "(2 jobs, 0 test files, 1 packages)")],
+        ),
+        (
+            "stage-run-nothing-app",
+            app.as_path(),
+            ("notes.md", "new\n"),
+            "check=nothing\n",
+            vec![("check", none)],
+        ),
+    ];
+    for (name, project, file, want, commands) in rows {
+        let pushed = Pushed::new(name, project, &[file])?;
+        let (out, written) = pushed.says("keep")?;
+        assert_eq!(written, format!("check=run\nverify=run\n{want}"), "{out}");
+        for part in ["check", "verify"] {
+            let (passed, said) = pushed.command(part)?;
+            let wanted = commands.iter().find(|(named, _)| *named == part);
+            if let Some((_, words)) = wanted {
+                assert!(passed && said.contains(words), "{name}, {part}: {said}");
+            } else if project == app {
+                assert!(!passed, "{name}, {part}: {said}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_empty_list_of_another_work_tree_or_another_base_does_not_say_nothing()
+-> Result<(), Box<dyn Error>> {
+    let mut pushed = Pushed::new(
+        "stage-run-nothing-tree",
+        Path::new(FIXTURE),
+        &[("notes.md", "new\n")],
+    )?;
+    let run = "check=run\nverify=run\n";
+    let nothing = format!("{run}check=nothing\nverify=nothing\n");
+    assert_eq!(pushed.says("equal")?.1, nothing);
+    std::fs::write(pushed.repo.root.join("notes.md"), "edited\n")?;
+    let (out, written) = pushed.says("edited")?;
+    assert_eq!(written, run, "{out}");
+    let cause = "jobs: the work tree is not the pushed tree";
+    assert!(out.lines().any(|line| line == cause), "{out}");
+    std::fs::write(pushed.repo.root.join("notes.md"), "new\n")?;
+    assert_eq!(pushed.says("back")?.1, nothing);
+
+    let event = Path::new(EVENT_FILE);
+    let file = ends(&pushed.repo.before, &pushed.repo.pushed);
+    let vars = push_vars(&pushed.repo.pushed);
+    let root = pushed.project.to_str().ok_or("scratch path")?;
+    let (lines, _) = run_words(
+        &[
+            "--root",
+            root,
+            "--base",
+            &pushed.repo.head,
+            "--base-branch",
+            BRANCH,
+        ],
+        &vars,
+        &|path| file.clone().filter(|_| path == event),
+    );
+    assert_eq!(
+        lines,
+        [
+            "stage: refused, --base is not valid",
+            "parts: check run, verify run"
+        ]
+    );
+    pushed.repo.before = A40.to_owned();
+    let (out, written) = pushed.says("absent")?;
+    assert_eq!(written, run, "{out}");
+    Ok(())
+}
+
+fn run_words(
+    words: &[&str],
+    vars: &Vars,
+    read: &dyn Fn(&Path) -> Option<Vec<u8>>,
+) -> (Vec<String>, u8) {
+    let get = |name: &str| vars.get(name).cloned();
+    let connect = || Err::<Host, String>("no host".into());
+    run(words, &get, read, &|_, _| true, &connect, no_owner())
 }
