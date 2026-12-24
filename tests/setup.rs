@@ -810,3 +810,24 @@ fn a_pin_of_this_bun_a_range_and_another_manager_stay_as_they_are() -> Fine {
     }
     Ok(())
 }
+
+#[test]
+fn a_package_of_only_javascript_below_settings_that_read_nothing_gets_new_ones() -> Fine {
+    let mut repo = old_project("setup-new-mjs")?;
+    let above = "{ \"extends\": \"./tsconfig.base.json\", \"files\": [] }\n";
+    fs::write(repo.root.join("tsconfig.json"), above)?;
+    let package = repo.root.join("packages/app-two");
+    fs::remove_dir_all(package.join("src"))?;
+    fs::remove_file(package.join("tsconfig.json"))?;
+    support::write(&package, "run.mjs", ONE)?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("packages/app-two/tsconfig.json: new"),
+        "{said}"
+    );
+    assert!(repo.root.join("packages/app-two/tsconfig.json").is_file());
+    assert_eq!(fs::read_to_string(repo.root.join("tsconfig.json"))?, above);
+    second_run_changes_nothing(&mut repo)
+}
