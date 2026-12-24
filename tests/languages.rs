@@ -344,7 +344,7 @@ fn files_of_an_agent_pack_and_generated_files_are_named_and_not_judged() -> Test
         &said(&repo, "check", 1)?,
         &[
             "app.py:1 F401",
-            "in a folder of an agent pack: .hooks/own.py",
+            "in a folder of an agent pack: .codex/skills/a/own.py, .hooks/own.py, docs/.agents/skills/a/own.py",
         ],
     );
     Ok(())
