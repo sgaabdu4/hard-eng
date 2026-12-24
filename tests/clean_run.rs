@@ -454,8 +454,6 @@ fn a_tool_that_cleans_up_within_the_grace_time_finishes() -> Tested {
 
 #[test]
 fn the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_one() -> Tested {
-    const THIS: &str =
-        "the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_one";
     const MADE: &str = "HARD_ENG_TEST_MADE";
     // The second process of the case: a test run that has made its data folder, and hangs.
     if let Some(made) = std::env::var_os(MADE) {
@@ -468,8 +466,10 @@ fn the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_on
     let temp = repo.xdg.with_file_name("tmp");
     fs::create_dir(&temp)?;
     let made = repo.xdg.with_file_name("made");
+    let this = std::thread::current();
+    let this = this.name().ok_or("the test has no name")?;
     let mut run = Command::new(std::env::current_exe()?)
-        .args(["--exact", THIS])
+        .args(["--exact", this])
         .env(MADE, &made)
         .env("TMPDIR", &temp)
         .stdout(Stdio::null())

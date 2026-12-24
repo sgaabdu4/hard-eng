@@ -105,10 +105,12 @@ fn the_record_sentence_and_its_three_actions_share_one_line() -> Tested {
 fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
     let mut usage = usage_forms(&usage_line()?);
     // No change needs the commands for a whole project or for live data, `merge` names `delivered` itself, Git runs
-    // `push`, a refusal names `eval`, `tidy` runs after a merge, and the plan check prints the line of `service`.
+    // `push`, a refusal names `eval`, `tidy` runs after a merge, the plan check prints the line of `service`,
+    // and the finding of a project with no local backend names `stack`.
     let delivered = "delivered --repo <owner>/<name> --pr <number>";
     let rows = "rows --ids <file> --before <file>";
     let eval = "eval --base <commit>|--feature <name>";
+    let stack = "stack";
     let service = "service --base <commit> --file <criteria> --row <id>";
     for name in [
         "whole",
@@ -119,6 +121,7 @@ fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
         eval,
         "tidy",
         service,
+        stack,
     ] {
         assert!(usage.remove(name), "usage forms: {usage:?}");
     }
