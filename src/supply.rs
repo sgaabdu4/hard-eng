@@ -59,10 +59,10 @@ pub(crate) enum Answer {
     },
 }
 
-struct Owed {
+pub(crate) struct Owed {
     why: Why,
-    said: String,
-    command: String,
+    pub(crate) said: String,
+    pub(crate) command: String,
 }
 
 pub(crate) fn has_new_text(changes: &[Change]) -> bool {
@@ -216,38 +216,11 @@ fn secrets_job(
             return Ok(Ok(Answer::Done { job, hit, note }));
         }
     }
-    let program = match scanner(SECRETS_TOOL) {
-        Ok(program) => program,
+    let scanner = match SecretScanner::find(run.is_turn_end)? {
+        Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
-    let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-    let rules = secrets::rules_folder(&data, &program);
-    if run.is_turn_end && !secrets::has_rules(&rules) {
-        return Ok(Err(Owed {
-            why: Why::NoRules,
-            said: "the secret scanner has no compiled rules on this machine, and they take about a minute".into(),
-            command: format!("hard-eng tools install {SECRETS_TOOL}"),
-        }));
-    }
-    let stopped = RefCell::new(None);
-    let scan = |added: &Added| {
-        booking::run(run.root, name, BTreeSet::<&str>::new(), |lease| {
-            let output = |command| {
-                let done = lease.output(command);
-                done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
-            };
-            Ok(secrets::scan_by(
-                run.root,
-                added,
-                || first_scan::rules(&program, Some(&rules), output),
-                |folder, args| {
-                    let mut command = work::tool_command(&program, folder);
-                    command.args(args).arg(secrets::rules_flag(&rules));
-                    Ok(output(command)?.status.code())
-                },
-            ))
-        })
-    };
+    let scan = |added: &Added| scanner.scan(run.root, run.root, added);
     let (mut outcome, mut files) = scan(run.added)?;
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
@@ -258,9 +231,6 @@ fn secrets_job(
         {
             (outcome, files) = scan(&narrowed.added)?;
         }
-    }
-    if let Some(error) = stopped.into_inner() {
-        return Err(error);
     }
     let (note, hit) = (None, false);
     let job = match outcome {
@@ -293,6 +263,63 @@ fn secrets_job(
         }
     };
     Ok(Ok(Answer::Done { job, hit, note }))
+}
+
+/// The pinned secret scanner with the folder of its compiled rules.
+pub(crate) struct SecretScanner {
+    program: PathBuf,
+    rules: PathBuf,
+}
+
+impl SecretScanner {
+    /// With `needs_rules` it is owed while the rules are not compiled, which takes about a minute.
+    pub(crate) fn find(needs_rules: bool) -> Result<Result<Self, Owed>, CheckError> {
+        let program = match scanner(SECRETS_TOOL) {
+            Ok(program) => program,
+            Err(owed) => return Ok(Err(owed)),
+        };
+        let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
+        let rules = secrets::rules_folder(&data, &program);
+        if needs_rules && !secrets::has_rules(&rules) {
+            return Ok(Err(Owed {
+                why: Why::NoRules,
+                said: "the secret scanner has no compiled rules on this machine, and they take about a minute".into(),
+                command: format!("hard-eng tools install {SECRETS_TOOL}"),
+            }));
+        }
+        Ok(Ok(Self { program, rules }))
+    }
+
+    /// Scans the added lines of files under `files`, in a booking of the project `booked`. The second
+    /// value is the number of copies that the scanner read.
+    pub(crate) fn scan(
+        &self,
+        booked: &Path,
+        files: &Path,
+        added: &Added,
+    ) -> Result<(Outcome, usize), CheckError> {
+        let stopped = RefCell::new(None);
+        let found = booking::run(booked, jobs::SECRETS, BTreeSet::<&str>::new(), |lease| {
+            let output = |command| {
+                let done = lease.output(command);
+                done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
+            };
+            Ok(secrets::scan_by(
+                files,
+                added,
+                || first_scan::rules(&self.program, Some(&self.rules), output),
+                |folder, args| {
+                    let mut command = work::tool_command(&self.program, folder);
+                    command.args(args).arg(secrets::rules_flag(&self.rules));
+                    Ok(output(command)?.status.code())
+                },
+            ))
+        })?;
+        match stopped.into_inner() {
+            Some(error) => Err(error),
+            None => Ok(found),
+        }
+    }
 }
 
 /// A stopped tool ends the whole run, as it does for each other job.
