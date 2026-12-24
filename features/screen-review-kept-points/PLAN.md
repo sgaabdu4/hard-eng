@@ -94,7 +94,7 @@ Several plans: the first `--plan` gives the scope, the Rules lines and the plan 
 - [ ] Logic: `ship ready` lists the refusals of the pull request in one run → `tests/test_ship_ready_problems.py::test_ready_lists_each_refusal_in_one_run`
 - [ ] Logic: The required check already refuses a changed plan that is not Complete → `tests/test_plan_parent.py::test_a_ready_plan_with_no_step_still_blocks_a_complete_check`
 - [ ] Logic: the stated fault is done on the base (`4ca175416`) → N/A — no change; the tests of `tests/test_ship_scope.py` cover the added plan
-- [ ] Logic: `look.md` states the two exceptions and the three shorter sentences, and the full-read rule → N/A — rule text; a judged reading case is owed
+- [x] Logic: `look.md` states the two exceptions and the three shorter sentences, and the full-read rule → N/A — rule text; the judged Claude case passed
 - [ ] Logic: #1582 points 1 to 3 need no change → N/A — done on the base
 
 ## Baseline + execution
@@ -107,7 +107,7 @@ Execution: One builder: for each issue the red tests, then the fix; rule text la
 
 A repeat accepted in error can only keep or add a Fail; it never removes one. A rename stop in error asks for one more `look` run. Each issue is its own commit set and reverts alone.
 New refusal: the stored-name stop. This repository and its two skill submodules hold 0 look records, so it reports 0 there; a count on installed private projects is owed.
-Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 0 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 
 ## ux_reference
 
