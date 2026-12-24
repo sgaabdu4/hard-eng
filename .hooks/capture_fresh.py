@@ -263,7 +263,7 @@ def screen_changes(
     screen = {
         n for n in names if n not in unread and not screen_neutral(n, patterns, folders)
     }
-    if rest := [n for n in names if n not in screen]:
+    if rest := [n for n in names if n not in screen and load_word(n)]:
         from capture_inputs import link_reached
 
         screen |= link_reached(root, rev, rest)
