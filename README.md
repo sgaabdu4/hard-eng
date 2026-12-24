@@ -846,6 +846,8 @@ The first line of a function also runs when its file is loaded. So a function co
 
 `check` runs `dart-analyze` and `dart-format`. `verify` runs `dart-test` and `dart-lines-covered`. They run in the same command as the jobs of the JavaScript packages, with the same records and the same last line.
 
+A test that measures time fails on a busy machine. So the test files in a folder `performance`, `perf`, `benchmark` or `benchmarks`, and those whose name ends with `performance_test.dart` or `benchmark_test.dart`, get a start of their own with one worker, after the other tests of all packages. Their coverage counts too.
+
 - A package is a folder with a `pubspec.yaml`. One below a folder `test`, `tests` or `fixtures` is data of a test and gets no job of its own, and neither does one below a dot folder.
 - A change picks its package and each package that names it as a dependency. `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `dart_test.yaml`, `build.yaml` and `tools.lock.json` count for each package below them.
 - `verify` runs all tests of each picked package that has a `test` folder with `_test.dart` files. A package that lost all its tests fails.

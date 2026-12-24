@@ -66,6 +66,7 @@ fn run(
         runner,
         package,
         out,
+        files: &[],
         workers: 3,
     };
     dart_test::run(&start, |command| tool(&seen(&command)))
