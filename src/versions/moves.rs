@@ -83,7 +83,17 @@ pub(super) type Why = Vec<String>;
 pub(super) struct Before<'a> {
     root: &'a Path,
     texts: BTreeMap<String, String>,
-    dirty: Vec<String>,
+    dirty: BTreeMap<String, Option<Vec<u8>>>,
+}
+
+/// The files that differ from the commit, with their bytes. One that is gone has none.
+fn dirty(root: &Path) -> Result<BTreeMap<String, Option<Vec<u8>>>, String> {
+    let files = git::uncommitted(root).map_err(|error| error.0)?;
+    let read = |file: String| {
+        let bytes = std::fs::read(root.join(&file)).ok();
+        (file, bytes)
+    };
+    Ok(files.into_iter().map(read).collect())
 }
 
 impl<'a> Before<'a> {
@@ -97,7 +107,7 @@ impl<'a> Before<'a> {
         Ok(Before {
             root,
             texts: files.into_iter().map(text).collect::<Result<_, _>>()?,
-            dirty: git::uncommitted(root).map_err(|error| error.0)?,
+            dirty: dirty(root)?,
         })
     }
 
@@ -113,12 +123,22 @@ impl<'a> Before<'a> {
     /// Gives each file its bytes back. An error means that the tree is not as before.
     pub(super) fn restore(&self) -> Result<(), String> {
         const REPAIR: &str = "Next step: look at git status, and take back what is not yours";
-        for (file, text) in &self.texts {
-            self.write(file, text)
-                .map_err(|why| format!("a move failed, and {why}. {REPAIR}"))?;
+        let is_same = |file: &str, text: &str| {
+            std::fs::read(self.root.join(file)).is_ok_and(|bytes| bytes == text.as_bytes())
+        };
+        let changed = self
+            .texts
+            .iter()
+            .filter(|(file, text)| !is_same(file, text));
+        let failed: Vec<String> = changed
+            .filter_map(|(file, text)| self.write(file, text).err())
+            .collect();
+        if let Some(why) = failed.first() {
+            return Err(format!("a move failed, and {why}. {REPAIR}"));
         }
-        let now = git::uncommitted(self.root).map_err(|error| error.0)?;
-        match now.iter().find(|file| !self.dirty.contains(file)) {
+        let now = dirty(self.root)?;
+        let mut all = now.keys().chain(self.dirty.keys());
+        match all.find(|file| now.get(*file) != self.dirty.get(*file)) {
             Some(file) => Err(format!("a move failed and left {file} changed. {REPAIR}")),
             None => Ok(()),
         }
