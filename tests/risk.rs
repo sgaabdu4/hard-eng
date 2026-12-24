@@ -14,6 +14,7 @@ use std::process::Command;
 
 type Fine = Result<(), Box<dyn Error>>;
 type Found = Vec<(Option<u32>, String)>;
+type Placed = Vec<(String, Option<u32>, String)>;
 
 const SOURCE: &str = "src/[id].ts";
 
@@ -29,8 +30,36 @@ fn judged() -> BTreeSet<String> {
     BTreeSet::from([SOURCE.to_owned()])
 }
 
+/// Each place with its rule and, in brackets, its figures. The name of a rule holds no figure.
+fn figures(outcome: Outcome) -> Result<Placed, Box<dyn Error>> {
+    let locations = match outcome {
+        Outcome::Pass => Vec::new(),
+        Outcome::Findings { count, locations } => {
+            assert_eq!(count, locations.len());
+            locations
+        }
+        Outcome::Invalid(why) => return Err(why.into()),
+    };
+    Ok(locations
+        .into_iter()
+        .map(|one| {
+            let mut said = one.rule.unwrap_or_default();
+            assert!(!said.contains(|c: char| c.is_ascii_digit()), "{said}");
+            if let Some(message) = one.message {
+                said = format!("{said} ({message})");
+            }
+            (one.file, one.line, said)
+        })
+        .collect())
+}
+
 /// The places that are named when the tests of a package with this source and test body run.
 fn places(source: &str, test: &str) -> Result<Found, Box<dyn Error>> {
+    judged_places(source, test, None)
+}
+
+/// With a line, only the functions that hold this line are judged.
+fn judged_places(source: &str, test: &str, held: Option<u32>) -> Result<Found, Box<dyn Error>> {
     let folder = TempFolder::create("risk-test")?;
     let root = fs::canonicalize(folder.path())?;
     // An install makes this folder in a package with no dependency too.
@@ -64,10 +93,19 @@ fn places(source: &str, test: &str) -> Result<Found, Box<dyn Error>> {
     {
         cover.insert(record.file, record.lines.into_iter().collect());
     }
-    let outcome = run(&tool("fallow")?, &root, &judged(), &cover, |mut command| {
-        command.output()
-    })?;
-    Ok(named(outcome)?
+    let holds = |file: &str, first: u32, last: u32| {
+        assert_eq!(file, SOURCE);
+        held.is_none_or(|line| (first..=last).contains(&line))
+    };
+    let outcome = run(
+        &tool("fallow")?,
+        &root,
+        &judged(),
+        &cover,
+        holds,
+        |mut command| command.output(),
+    )?;
+    Ok(figures(outcome)?
         .into_iter()
         .map(|(file, line, rule)| {
             assert_eq!(file, SOURCE);
@@ -88,6 +126,24 @@ fn a_complex_function_needs_a_test_that_calls_it() -> Fine {
     assert_eq!(places(&source, &all_calls("pick"))?, []);
     let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
     assert_eq!(places(&source, "")?, [(Some(1), none.to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn only_a_function_that_holds_a_named_line_is_judged() -> Fine {
+    let source = format!(
+        "export function first(a: number): string {{\n{}export function second(a: number): string {{\n{}",
+        body("}"),
+        body("}")
+    );
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)".to_owned();
+    let (first, second) = ((Some(1), none.clone()), (Some(19), none));
+    assert_eq!(places(&source, "")?, [first.clone(), second.clone()]);
+    for (line, function) in [(1, &first), (18, &first), (19, &second), (36, &second)] {
+        let found = judged_places(&source, "", Some(line))?;
+        assert_eq!(found, std::slice::from_ref(function), "{line}");
+    }
+    assert_eq!(judged_places(&source, "", Some(37))?, []);
     Ok(())
 }
 
@@ -236,7 +292,7 @@ fn a_file_that_no_test_loads_has_no_tested_line() -> Fine {
         code: made.code,
         functions: &answers.1,
     };
-    let found = named(read(&answers, &both, &made.cover))?;
+    let found = figures(read(&answers, &both, &made.cover))?;
     let expected = [
         (
             Some(1),

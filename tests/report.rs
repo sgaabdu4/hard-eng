@@ -500,6 +500,23 @@ fn json_findings_with_places_give_file_line_and_rule() -> Result<(), Box<dyn Err
 }
 
 #[test]
+fn a_json_finding_with_places_keeps_its_message_and_one_that_is_no_text_is_refused()
+-> Result<(), Box<dyn Error>> {
+    let text =
+        r#"{"scanned":1,"findings":[{"file":"a.ts","line":4,"rule":"x","message":"3 of 4"}]}"#;
+    assert_eq!(
+        outcome("json-message", &places_format(), Some(0), Some(text))?,
+        Outcome::Findings {
+            count: 1,
+            locations: vec![told(at_rule("a.ts", 4, "x"), "3 of 4")]
+        }
+    );
+    let text = r#"{"scanned":1,"findings":[{"file":"a.ts","line":4,"rule":"x","message":3}]}"#;
+    invalid_with_exit_zero("json-message-number", &places_format(), Some(text))?;
+    Ok(())
+}
+
+#[test]
 fn json_findings_that_miss_a_place_are_invalid() -> Result<(), Box<dyn Error>> {
     for (case, text) in [
         (
