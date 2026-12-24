@@ -295,25 +295,45 @@ fn a_secret_of_the_base_or_of_another_branch_is_no_finding_of_this_one() -> Fine
 
 #[test]
 fn a_commit_of_a_shared_branch_is_not_asked_to_be_written_again() -> Fine {
-    let repo = project("supply-secret-shared")?;
-    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
-    commit(&repo, "notes.txt", Some("a\n"))?;
-    let point = |name: &str| {
+    let mut repo = project("supply-secret-shared")?;
+    let start = repo.base.clone();
+    let settings =
+        |branch: &str| format!("{{\"schema_version\": 1, \"base_branch\": \"{branch}\"}}\n");
+    let named = commit(&repo, "hard-eng.json", Some(&settings("integration")))?;
+    git(&repo.root, &["reset", "-q", "--hard", &start])?;
+    let point = |root: &Path, name: &str| {
         let name = format!("refs/remotes/origin/{name}");
-        git(&repo.root, &["update-ref", &name, "HEAD"]).map(|_| ())
+        git(root, &["update-ref", &name, "HEAD"]).map(|_| ())
     };
     let found = "notes.txt:1 test.planted in commit";
-    point("task")?;
+    let brings = |repo: &Repo| -> Fine {
+        commit(repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+        commit(repo, "notes.txt", Some("a\n"))?;
+        point(&repo.root, "task")?;
+        point(&repo.root, "integration")
+    };
+    brings(&repo)?;
     let own = check(&repo)?;
-    has(&own, false, &[found, "`base_branch` in hard-eng.json"]);
-    point("integration")?;
+    has(
+        &own,
+        false,
+        &[found, "`base_branch` in the hard-eng.json of that branch"],
+    );
+    // The change cannot excuse itself, neither with a file nor with a commit.
+    fs::write(repo.root.join("hard-eng.json"), settings("task"))?;
     has(&check(&repo)?, false, &[found]);
-    let settings = "{\"schema_version\": 1, \"base_branch\": \"integration\"}\n";
-    fs::write(repo.root.join("hard-eng.json"), settings)?;
+    commit(&repo, "hard-eng.json", Some(&settings("task")))?;
+    has(&check(&repo)?, false, &[found]);
+    point(&repo.root, "develop")?;
     has(&check(&repo)?, true, &[]);
-    fs::remove_file(repo.root.join("hard-eng.json"))?;
-    has(&check(&repo)?, false, &[found]);
-    point("develop")?;
+    git(
+        &repo.root,
+        &["update-ref", "-d", "refs/remotes/origin/develop"],
+    )?;
+
+    git(&repo.root, &["reset", "-q", "--hard", &named])?;
+    repo.base = named;
+    brings(&repo)?;
     has(&check(&repo)?, true, &[]);
     // A commit after the shared one is judged as before.
     commit(&repo, "notes.txt", Some(&format!("b\n{PLANTED}\n")))?;
@@ -321,6 +341,71 @@ fn a_commit_of_a_shared_branch_is_not_asked_to_be_written_again() -> Fine {
     let later = check(&repo)?;
     has(&later, false, &["notes.txt:2 test.planted in commit"]);
     assert!(!said(&later).contains(found), "{}", said(&later));
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_is_staged_and_repaired_only_in_the_file_blocks() -> Fine {
+    let repo = project("supply-secret-staged")?;
+    let note = repo.root.join("notes.txt");
+    fs::write(&note, format!("a\n{PLANTED}\n"))?;
+    git(&repo.root, &["add", "notes.txt"])?;
+    fs::write(&note, "a\nb\n")?;
+    let staged = "notes.txt:2 test.planted in the staged text, which the next commit takes";
+    let first = check(&repo)?;
+    has(&first, false, &[staged]);
+    assert!(!said(&first).contains(MARK), "{}", said(&first));
+    forget_records(&repo)?;
+    let again = check(&repo)?;
+    has(&again, false, &[staged]);
+    assert!(!started(&again, "secrets"), "{}", said(&again));
+    // The commit now holds it, and the file does not.
+    git(&repo.root, &["commit", "-qm", "notes"])?;
+    let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let line = format!(
+        "notes.txt:2 test.planted in commit {}",
+        head.get(..12).ok_or("short")?
+    );
+    has(&check(&repo)?, false, &[&line]);
+    git(&repo.root, &["add", "notes.txt"])?;
+    has(&check(&repo)?, false, &[&line]);
+    git(&repo.root, &["commit", "-q", "--amend", "--no-edit"])?;
+    has(&check(&repo)?, true, &[]);
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_is_staged_and_then_deleted_in_the_folder_blocks() -> Fine {
+    let repo = project("supply-secret-staged-gone")?;
+    let note = repo.root.join("notes.txt");
+    fs::write(&note, format!("{PLANTED}\n"))?;
+    git(&repo.root, &["add", "notes.txt"])?;
+    fs::remove_file(&note)?;
+    has(
+        &check(&repo)?,
+        false,
+        &["notes.txt:1 test.planted in the staged text"],
+    );
+    git(&repo.root, &["add", "-A"])?;
+    has(&check(&repo)?, true, &[]);
+    Ok(())
+}
+
+#[test]
+fn a_staged_text_that_the_file_or_the_base_holds_too_is_told_one_time() -> Fine {
+    let mut repo = project("supply-secret-staged-twice")?;
+    let note = repo.root.join("notes.txt");
+    repo.base = commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    // The base holds the old secret, and the folder holds the first new one.
+    fs::write(&note, format!("{PLANTED}\n{PLANTED} 2\n"))?;
+    git(&repo.root, &["add", "notes.txt"])?;
+    fs::write(&note, format!("{PLANTED}\n{PLANTED} 2\nc\n"))?;
+    let out = check(&repo)?;
+    has(&out, false, &["notes.txt:2 test.planted (secrets)"]);
+    assert!(!said(&out).contains("staged text"), "{}", said(&out));
+    fs::write(&note, "c\n")?;
+    git(&repo.root, &["reset", "-q"])?;
+    has(&check(&repo)?, true, &[]);
     Ok(())
 }
 
@@ -433,6 +518,86 @@ fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine
         said(&second)
     );
     assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
+    Ok(())
+}
+
+/// A project in a folder of its own, with one package from the registry.
+fn inner(repo: &Repo, packages: &[(&str, &str)]) -> Fine {
+    let folder = repo.root.join("e2e");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("package.json"), "{ \"name\": \"e2e\" }\n")?;
+    let added: String = packages.iter().map(|(name, at)| entry(name, at)).collect();
+    let text = format!(
+        "{{\n  \"lockfileVersion\": 1,\n  \"workspaces\": {{ \"\": {{ \"name\": \"e2e\" }} }},\n  \"packages\": {{\n{added}  }}\n}}\n"
+    );
+    Ok(fs::write(folder.join("bun.lock"), text)?)
+}
+
+#[test]
+fn a_faulty_package_in_the_lock_of_an_inner_folder_blocks() -> Fine {
+    let mut repo = project("supply-inner-lock")?;
+    inner(&repo, &[("left-pad", "1.3.0")])?;
+    let base = ["--base", &repo.base.clone()];
+    has(&check(&repo)?, false, &["packages (no-list) run"]);
+    store_list(&repo, "left-pad@1.3.0 GHSA-inner CWE-79\n", 0)?;
+    has(&refresh(&repo, &base)?, true, &["1 release time stored"]);
+    let found = check(&repo)?;
+    has(
+        &found,
+        false,
+        &[
+            "e2e/bun.lock:6 left-pad@1.3.0: GHSA-inner (HIGH)",
+            "(packages)",
+        ],
+    );
+    // Four of the root and this one.
+    assert_eq!(count(&repo, "packages", "packages")?, 5);
+
+    // The fault is old once the base has it, and a clean root hides nothing new.
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "inner"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    inner(&repo, &[("left-pad", "1.3.0"), ("chalk", "4.0.0")])?;
+    has(&check(&repo)?, false, &["packages (no-release-time) run"]);
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    has(&check(&repo)?, true, &["packages: 1 old fault"]);
+    inner(&repo, &[("left-pad", "1.3.0"), ("brand-new", "9.0.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    has(
+        &check(&repo)?,
+        false,
+        &["e2e/bun.lock", "brand-new@9.0.0: published"],
+    );
+    Ok(())
+}
+
+#[test]
+fn an_inner_lock_that_cannot_be_read_is_named_and_a_removed_one_passes() -> Fine {
+    let mut repo = project("supply-inner-broken")?;
+    inner(&repo, &[])?;
+    has(&check(&repo)?, true, &[]);
+    fs::write(repo.root.join("e2e/bun.lock"), "{ \"packages\": 1 }\n")?;
+    has(&check(&repo)?, false, &["in e2e: "]);
+    inner(&repo, &[])?;
+    fs::write(repo.root.join("e2e/bun.lockb"), "a\0b")?;
+    has(&check(&repo)?, true, &[]);
+    fs::remove_file(repo.root.join("e2e/bun.lock"))?;
+    has(
+        &check(&repo)?,
+        false,
+        &["in e2e: bun.lockb is a binary lock"],
+    );
+    fs::remove_file(repo.root.join("e2e/bun.lockb"))?;
+    inner(&repo, &[("left-pad", "1.3.0")])?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "inner"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_dir_all(repo.root.join("e2e"))?;
+    has(&check(&repo)?, true, &[]);
+    // A lock in the folder of an installed package is no lock of this project.
+    fs::create_dir_all(repo.root.join("e2e/node_modules/a"))?;
+    fs::write(repo.root.join("e2e/node_modules/a/bun.lock"), "{")?;
+    has(&check(&repo)?, true, &[]);
     Ok(())
 }
 
