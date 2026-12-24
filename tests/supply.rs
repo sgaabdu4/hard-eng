@@ -175,7 +175,13 @@ fn stored_rules_of_the_first_scan_that_were_cut_are_made_again() -> Fine {
     let whole = fs::read_to_string(stored)?;
     let cut = whole.replace("betterleaks.generic-api-key", "a.b");
     assert_ne!(cut, whole);
-    for (at, broken) in [cut.as_str(), "", "{}"].into_iter().enumerate() {
+    // A whole file of another build: its hash is right for its rules, and its rules find less.
+    let (_, rules) = cut.split_once('\n').ok_or("no hash")?;
+    let other = format!(
+        "{}\n{rules}",
+        hard_eng::tools::sha256_hex(rules.as_bytes())
+    );
+    for (at, broken) in [cut.as_str(), "", "{}", &other].into_iter().enumerate() {
         fs::write(stored, broken)?;
         fs::write(&note, format!("{at}\n"))?;
         has(&check(&repo)?, true, &[]);
