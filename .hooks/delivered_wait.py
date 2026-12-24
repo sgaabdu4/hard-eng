@@ -321,6 +321,11 @@ def _after_later(
     ahead = ahead or _later(root, commit, base, remote)
     if not ahead or time.monotonic() >= deadline:
         raise later
+    if _reverted(root, merged, ahead[-1]):
+        raise ShippingError(
+            f"later {base} commit {ahead[-1]} reverts the merge commit ({merged[:12]}), "
+            "so no newer commit can prove it"
+        ) from later
     print(
         f"Hard Eng: required check {later.check} is not successful on later "
         f"{base} commit {commit[:12]}; judging the newer {base} commits that "

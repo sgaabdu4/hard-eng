@@ -171,6 +171,12 @@ def test_a_later_revert_refuses_the_newer_pass_before_it(
     )
     patch_remote_tip(monkeypatch, tip)
     _native(root, "update-ref", "refs/remotes/origin/main", tip)
-    with pytest.raises(shipping.ShippingError, match="reverts the merge commit"):
+    with pytest.raises(
+        shipping.ShippingError,
+        match=(
+            f"later main commit {tip} reverts the merge commit "
+            rf"\({fixture.head[:12]}\), so no newer commit can prove it"
+        ),
+    ):
         _verify(fixture)
     assert clock.slept == []
