@@ -1,5 +1,6 @@
 //! A project with no JavaScript package, and a package with no compiler settings. What no job judges is named.
 
+mod locks;
 mod scratch;
 mod support;
 mod ws;
@@ -248,7 +249,12 @@ fn a_dart_app_may_become_a_package_when_no_dart_file_stays_and_may_live_beside_o
     let mut both = project("other-dart-beside", &[("package.json", "{}\n")])?;
     write(&both.root, "pubspec.yaml", "name: a\n")?;
     write(&both.root, "lib/a.dart", "void a() {}\n")?;
-    assert!(said(&both, "check", 1)?.contains(LOST_APP));
+    let heard = said(&both, "check", 0)?;
+    assert!(heard.contains("types or tests: Dart, 1 changed file, first lib/a.dart"));
+    commit(&mut both)?;
+    write(&both.root, "lib/a.dart", "void c() {}\n")?;
+    let heard = said(&both, "check", 0)?;
+    assert!(heard.contains("types or tests: Dart, 1 changed file, first lib/a.dart"));
     write(&both.root, "tool.js", "export const a = 1;\n")?;
     commit(&mut both)?;
     write(&both.root, "lib/a.dart", "void b() {}\n")?;
@@ -446,6 +452,36 @@ fn a_package_with_checked_javascript_cannot_leave_the_type_job_by_a_move() -> Te
     fs::remove_file(repo.root.join(new).join("tsconfig.json"))?;
     let heard = said(&repo, "check", 1)?;
     assert!(!heard.contains(UNTYPED), "{heard}");
+
+    fs::rename(repo.root.join(new), repo.root.join(old))?;
+    git(&repo.root, &["checkout", "-q", "--", "."])?;
+    write(
+        &repo.root,
+        &join(new, "package.json"),
+        "{\"name\": \"@fixture/app-new\", \"private\": true}\n",
+    )?;
+    write(&repo.root, &join(new, "b.js"), "export const b = 1;\n")?;
+    write(
+        &repo.root,
+        &join(new, "b.test.js"),
+        &A_TEST
+            .replace(" a ", " b ")
+            .replace("./a", "./b")
+            .replace("(a)", "(b)"),
+    )?;
+    let edited = CHECK_JS.replacen('{', "{\"extends\": \"../../tsconfig.base.json\", ", 1);
+    write(&repo.root, &join(old, "tsconfig.json"), &edited)?;
+    locks::commit_matching_lock(&mut repo)?;
+    let fault = format!("{new}/tsconfig.json this package has no tsconfig.json");
+    let named = format!("{new} {UNTYPED}");
+    let heard = said(&repo, "check", 0)?;
+    assert!(heard.contains(&named), "{heard}");
+    for file in ["a.js", "a.test.js"] {
+        fs::remove_file(repo.root.join(old).join(file))?;
+    }
+    write(&repo.root, &join(old, "c.js"), "export const c = 1;\n")?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(heard.contains(&fault), "{heard}");
     Ok(())
 }
 
