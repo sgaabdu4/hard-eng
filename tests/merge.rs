@@ -837,6 +837,10 @@ fn a_merge_from_a_linked_worktree_says_that_it_is_done_and_what_keeps_it() -> Te
     fs::write(tree.join(".env.local"), "KEY=1\n")?;
     let answer = ask(&linked, standard(&linked)?)?;
     assert!(answer.out.contains(".env.local"), "{}", answer.out);
+    git(&tree, &["checkout", "-q", "--detach", &case.base])?;
+    let answer = ask(&linked, standard(&linked)?)?;
+    assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
+    git(&tree, &["checkout", "-q", "--detach", &case.head])?;
     git(&tree, &["commit", "-q", "--allow-empty", "-m", "more"])?;
     let answer = ask(&linked, standard(&linked)?)?;
     assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
