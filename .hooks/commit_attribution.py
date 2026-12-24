@@ -69,6 +69,7 @@ def validate_attribution(root: Path, base: str | None = None) -> None:
         return
     point = base or plans.default_branch_point(root) or "HEAD"
     since = [] if ALL_ZERO_OBJECT_ID.fullmatch(point) else [f"^{point}"]
+    published: list[str]
     try:
         published = [f"origin/{name}" for name in published_branches(root)]
     except ShippingError:
