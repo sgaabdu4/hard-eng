@@ -1047,15 +1047,19 @@ The others have limits:
 - `package-lock.json`, `yarn.lock` and `pnpm-lock.yaml` are not read. A package file with no `bun.lock` at or above it is named.
 - The newest version is what the registry says. A release that its owner marked as deprecated is still offered, and nothing says if a new version works with the code of the project. The types and the tests have to show that.
 - Known faults are looked up for the versions in use and for the 10 newest releases of each package. An older release is never offered as a repair of a fault. With no stored list of faults, or an old one, the lines say that the faults are not read.
+- The limit for the memory of Bun needs `/proc` with the list of the children of a thread, so there is none on a Mac. The question that finds the registry has 10 seconds, and `hard-eng packages refresh` has no such limits yet.
+- A registry that hangs for each name costs 60 seconds for every 8 names of `refresh`. In `versions move` a hanging install costs 300 seconds, for all packages together and then for each one alone.
 - For two locks that hold the same package, `refresh` asks with the Bun settings of the first folder.
 - The time of a release is what the registry or the host says. A host with more than 1,000 releases of one repository is refused by name.
 - The releases of actions and tools were tested with a stand-in for GitHub whose answers follow its documentation. An action on another host, a pin on a tag, a pin without a comment and a comment with a tag of one or two numbers are named as `not a full pin`.
 - `pin and comment differ` does not change the exit code.
-- The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. An entry that is not committed counts from the day of the copy.
+- The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. A release that was held once and is held again a month later has no days left. An entry that is not committed counts from the day of the copy.
 - `versions move` judges the default branch by `origin/HEAD`. Without it only `main` and `master` count as the default branch.
 - `versions move` moves only what `version-only` can answer with yes. So an alias (`npm:<name>@<range>`), a range such as `1.x`, a package of a private registry and a tool cannot move, and the lines say why for the first three. A `bun.lock` with no `configVersion` cannot move either, because Bun adds that field. Run `bun install` in a change of its own first.
 - A `bunfig.toml` that names a security scanner stops the move of its folder, because Bun runs that scanner at each install, also with `--ignore-scripts`. A scanner in the settings of the user is not seen.
+- `versions move` refuses a lock below a `package.json` whose `workspaces` hold a pattern that starts with `/`, without asking Bun if it fits.
+- The release age of a lock is read from the `bunfig.toml` in its own folder, as Bun reads it. The one at the project root does not count for a lock in another folder, and a setting of the user is not read.
 - When all packages together fail, each one is tried alone. Two that can move only together then stay, and the lines name both. Set them by hand.
-- Bun also takes new releases, at least 3 days old, of the packages that a moved package needs. They are in the difference of `bun.lock`.
-- A `versions move` that is killed can leave changed files. The tree was clean before, so `git status` shows them all.
+- Bun also takes new releases, at least as old as the release age, of the packages that a moved package needs. They are in the difference of `bun.lock`.
+- A `versions move` that is killed, or that is interrupted while no Bun runs, can leave changed files. The tree was clean before, so `git status` shows them all.
 - The new version was not installed, so `versions move` does not show that it works. The job `packages` judges its faults and its age, as for each change.
