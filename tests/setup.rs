@@ -662,6 +662,50 @@ fn a_package_with_no_settings_gets_new_ones_and_its_type_errors_are_named() -> F
 }
 
 #[test]
+fn a_new_settings_file_keeps_the_root_settings_that_bun_reads() -> Fine {
+    let mut repo = widening(
+        "setup-new-extends",
+        &[(
+            "tools/four.ts",
+            "import { two } from \"#util/two\";\nexport const four: number = two + two;\nconsole.log(four);\n",
+        )],
+    )?;
+    fs::remove_file(repo.root.join(SHARED))?;
+    support::write(&repo.root, "util/two.ts", "export const two = 2;\n")?;
+    let above = "{ \"compilerOptions\": { \"strict\": true, \"checkJs\": true, \"allowJs\": true, \"noEmit\": true, \"module\": \"ESNext\", \"moduleResolution\": \"bundler\", \"target\": \"ES2022\", \"types\": [], \"composite\": true, \"rootDir\": \"util\", \"jsx\": \"react\", \"paths\": { \"#util/*\": [\"./util/*\"] } }, \"files\": [\"util/two.ts\"], \"exclude\": [\"packages\"] }\n";
+    support::write(&repo.root, "tsconfig.json", above)?;
+    commit(&mut repo)?;
+    let lock = hard_eng::tools::embedded_lock()?;
+    let data = hard_eng::tools::data_dir_from_env()?;
+    let platform = hard_eng::tools::platform().ok_or("no platform")?;
+    let bun = hard_eng::tools::binary_path(&lock, "bun", platform, &data)?;
+    let run = || -> Result<String, Box<dyn Error>> {
+        let mut command = hard_eng::work::tool_command(&bun, &repo.root);
+        let out = command.arg("packages/shared/tools/four.ts").output()?;
+        Ok(text(&out.stdout) + &text(&out.stderr))
+    };
+    assert_eq!(run()?, "4\n");
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(run()?, "4\n");
+    let new = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(new["extends"], "../../tsconfig.json");
+    assert!(new["compilerOptions"].get("jsx").is_none(), "{new}");
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn a_file_that_needs_a_second_pass_of_the_format_tool_is_ready_after_setup() -> Fine {
+    let mut repo = old_project("setup-format-twice")?;
+    let wild = "type U<T, P> = (\n  // one of two\n  { a: T; } | { b: T }) & { d: P };\nexport type { U };\n";
+    support::write(&repo.root, "packages/shared/src/wild.ts", wild)?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
 fn a_new_settings_file_is_removed_when_the_commit_fails() -> Fine {
     let mut repo = widening("setup-new-removed", &[])?;
     fs::remove_file(repo.root.join(SHARED))?;
