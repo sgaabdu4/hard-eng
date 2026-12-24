@@ -14,9 +14,12 @@ if [ "$1" = info ] && [ "${2##*/}" = registry ]; then
 fi
 printf '%s\n' "$@" >> "$fake/args"
 if [ "$1" = rules ]; then
-    [ -f "$fake/rules.exit" ] && exit "$(cat "$fake/rules.exit")"
-    [ -f "$fake/rules.json" ] && exec cat "$fake/rules.json"
-    exec printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'
+    if [ -f "$fake/rules.json" ]; then
+        cat "$fake/rules.json"
+    else
+        printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'
+    fi
+    exit "$(cat "$fake/rules.exit" 2>/dev/null || echo 0)"
 fi
 printf '%s %s\n' "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-none}" "${HTTPS_PROXY-none}" >> "$fake/env"
 ls -ld . | cut -c 1-10 >> "$fake/mode"
