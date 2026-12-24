@@ -7,6 +7,8 @@ mod kill;
 mod live;
 mod options;
 mod record;
+mod request;
+mod settings;
 mod shell;
 mod staging;
 mod values;
@@ -15,18 +17,22 @@ mod wait;
 use live::{Ask, Live};
 pub use live::{Packed, Script};
 use options::{Argument, Form};
+pub(crate) use settings::settings;
 pub(crate) use shell::RUN_TIME;
 pub(crate) use shell::is_pair;
 use shell::{Call, Word};
 use staging::{Staging, Starter};
 use std::cell::OnceCell;
 use std::collections::HashSet;
+use std::path::Path;
 
 /// Why a command is refused, with the step to take.
 enum Refusal {
     Named(String),
     /// A direct merge, which only a Hard Eng project has another way for.
     Merge(String),
+    /// The text or the draft of a request, which only a Hard Eng project judges.
+    Request(String),
     /// A word that decides is built at run time.
     Hidden(&'static str),
 }
@@ -34,7 +40,7 @@ enum Refusal {
 impl Refusal {
     fn text(self) -> String {
         match self {
-            Refusal::Named(text) | Refusal::Merge(text) => text,
+            Refusal::Named(text) | Refusal::Merge(text) | Refusal::Request(text) => text,
             Refusal::Hidden(what) => format!(
                 "The guard cannot read {what} in this command, because a variable or a substitution stands in its place. Write the word itself."
             ),
@@ -61,15 +67,21 @@ pub struct Place<'p> {
 
 /// The first refusal of a shell command.
 pub fn refusal(command: &str, place: &Place) -> Option<String> {
+    refusal_in(command, place, None)
+}
+
+/// The same, and with the folder where the command starts, so that the text of a request is judged.
+pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Option<String> {
     let asked = OnceCell::new();
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
     let mut staging = Staging::default();
     let mut live = Live::default();
-    let mut texts = vec![(command.to_owned(), false, Starter::Shell)];
+    let start = request::Before::default();
+    let mut texts = vec![(command.to_owned(), false, Starter::Shell, start)];
     let mut seen = HashSet::new();
-    while let Some((text, is_temporary, starter)) = texts.pop() {
-        if !seen.insert((text.clone(), is_temporary, starter)) {
+    while let Some((text, is_temporary, starter, before)) = texts.pop() {
+        if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
             continue;
         }
         staging.is_temporary = is_temporary;
@@ -80,12 +92,10 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        texts.extend(
-            reading
-                .quoted
-                .iter()
-                .map(|text| (text.clone(), false, starter)),
-        );
+        let effects = request::Effects::of(&reading);
+        let whole = before.at(&effects, usize::MAX, cwd);
+        let quoted = reading.quoted.iter();
+        texts.extend(quoted.map(|text| (text.clone(), false, starter, whole.clone())));
         live.keep(&reading);
         for call in &reading.calls {
             let carried = match carried::tails(&reading, call) {
@@ -114,22 +124,28 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                     live.see(carried);
                 }
                 live.see(&made);
-                let mut found = judge(made, base, &mut inner);
+                let mut here = before.at(&effects, call.at, cwd);
+                if std::iter::once(&made).chain(&carried).any(starts_elsewhere) {
+                    here = here.moved();
+                }
+                let around = cwd.map(|cwd| request::Surroundings { cwd, before: &here });
+                let mut found = judge(made, base, around.as_ref(), &mut inner);
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
-                    found =
-                        found.or_else(|| judge(carried, base, &mut inner_carried).filter(is_read));
+                    found = found.or_else(|| {
+                        judge(carried, base, around.as_ref(), &mut inner_carried).filter(is_read)
+                    });
                 }
                 match found {
-                    Some(Refusal::Merge(_)) if !(place.is_project)() => {}
+                    Some(Refusal::Merge(_) | Refusal::Request(_)) if !(place.is_project)() => {}
                     Some(refusal) => return Some(refusal.text()),
                     None => {}
                 }
                 let is_temporary = staging.is_temporary;
-                let inner = inner.into_iter().map(|text| (text, is_temporary, starter));
+                let inner = inner.into_iter().map(|text| (text, starter));
                 let carried = inner_carried.into_iter();
-                let carried = carried.map(|text| (text, is_temporary, Starter::CarriedShell));
-                texts.extend(inner.chain(carried));
+                let inner = inner.chain(carried.map(|text| (text, Starter::CarriedShell)));
+                texts.extend(inner.map(|(text, by)| (text, is_temporary, by, here.clone())));
             }
         }
         let mut most = values::MOST;
@@ -194,7 +210,7 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     found
 }
 
-const SHELLS: [&str; 4] = ["sh", "bash", "zsh", "dash"];
+const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ash", "ksh"];
 const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
 
 /// The words after those programs that a refusal can follow from.
@@ -206,9 +222,18 @@ fn program(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
+/// Whether `env -C` starts the program in another folder.
+fn starts_elsewhere(call: &Call) -> bool {
+    let of_env = unwrap(&mut call.clone(), &mut Vec::new());
+    of_env.iter().any(
+        |option| matches!(option, Argument::Value(flag, _) if matches!(&**flag, "-C" | "--chdir")),
+    )
+}
+
 fn judge(
     mut call: Call,
     base: &dyn Fn() -> Vec<String>,
+    around: Option<&request::Surroundings<'_>>,
     texts: &mut Vec<String>,
 ) -> Option<Refusal> {
     unwrap(&mut call, texts);
@@ -222,8 +247,12 @@ fn judge(
     let input = piped.as_ref().unwrap_or(&call.input);
     let found = match name {
         "git" => return git::judge(words, overridden, base),
-        "gh" => host::judge("gh", words, input, base),
-        "glab" => host::judge("glab", words, input, base),
+        "gh" | "glab" => host::judge(if name == "gh" { "gh" } else { "glab" }, words, input, base)
+            .or_else(|| {
+                around
+                    .and_then(|around| request::judge(name, words, &call.assignments, around))
+                    .map(Refusal::Request)
+            }),
         _ if SHELLS.contains(&name) => {
             texts.extend(shell_texts(words, &call));
             None
@@ -307,14 +336,26 @@ struct Wrapper {
 fn wrapper(name: &str) -> Option<Wrapper> {
     let (values, long): (_, &'static [&'static str]) = match name {
         "env" => ("uCS", &["unset", "chdir", "split-string"]),
-        "command" | "nohup" | "cross-env" | "cross-env-shell" => ("", &[]),
+        "command" | "nohup" | "busybox" | "coproc" | "cross-env" | "cross-env-shell" => ("", &[]),
         "exec" => ("a", &[]),
         "time" => ("fo", &["format", "output"]),
         "timeout" => ("ks", &["kill-after", "signal"]),
         "nice" => ("n", &["adjustment"]),
         "setsid" => ("", &[]),
         "stdbuf" => ("ioe", &["input", "output", "error"]),
-        "ionice" => ("cn", &["class", "classdata"]),
+        "ionice" => ("cnpPu", &["class", "classdata", "pid", "pgid", "uid"]),
+        "flock" => ("wEc", &["wait", "timeout", "conflict-exit-code", "command"]),
+        "xvfb-run" => (
+            "efnpsw",
+            &[
+                "error-file",
+                "auth-file",
+                "server-num",
+                "auth-protocol",
+                "server-args",
+                "wait",
+            ],
+        ),
         "caffeinate" => ("tw", &[]),
         "sudo" => (
             "ughpCDRTUrt",
@@ -351,13 +392,17 @@ fn wrapper(name: &str) -> Option<Wrapper> {
             long,
             short_forms: false,
         },
-        operands: usize::from(name == "timeout"),
-        assignments: matches!(name, "env" | "sudo" | "cross-env" | "cross-env-shell"),
+        operands: usize::from(matches!(name, "timeout" | "flock")),
+        assignments: matches!(
+            name,
+            "env" | "sudo" | "time" | "coproc" | "cross-env" | "cross-env-shell"
+        ),
     })
 }
 
-/// Takes away each program that only starts the program after it.
-fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
+/// Takes away each program that only starts the program after it, and gives the options of `env`.
+fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
+    let mut of_env = Vec::new();
     while let Some((name, found)) = call.words.first().and_then(|first| {
         let name = program(&first.text).to_owned();
         wrapper(&name).map(|found| (name, found))
@@ -365,11 +410,14 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
         let words = call.words.split_off(1);
         let (options, mut at) = options::scan(&words, found.form, true);
         let mut replaced = None;
+        if name == "env" {
+            of_env.extend(options.iter().cloned());
+        }
         for option in &options {
             match option {
                 Argument::Flag(flag) if name == "command" && matches!(&**flag, "-v" | "-V") => {
                     call.words.clear();
-                    return;
+                    return of_env;
                 }
                 Argument::Value(flag, value) if name == "env" => {
                     if matches!(&**flag, "-S" | "--split-string") {
@@ -378,6 +426,15 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
                 }
                 Argument::Flag(flag) if name == "xargs" && flag == "-i" => {
                     replaced = Some("{}".to_owned());
+                }
+                Argument::Value(flag, value)
+                    if name == "flock" && matches!(&**flag, "-c" | "--command") =>
+                {
+                    texts.push(value.text.clone());
+                }
+                Argument::Flag(flag) if name == "setsid" && matches!(&**flag, "-f" | "--fork") => {
+                    // No time is spent here, and a limit of 0 means none.
+                    call.limit = Some(Word::plain("0.001"));
                 }
                 Argument::Value(flag, value)
                     if name == "xargs" && matches!(&**flag, "-I" | "--replace") =>
@@ -391,6 +448,9 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
             call.limit = words.get(at).cloned();
         }
         at += found.operands;
+        if name == "coproc" {
+            at += named_coproc(call, &words);
+        }
         while found.assignments
             && let Some(word) = words.get(at)
             && (word.is_all_run_time() && name == "env"
@@ -401,6 +461,12 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
             at += 1;
         }
         call.words = words.get(at..).unwrap_or_default().to_vec();
+        if name == "flock"
+            && let Some(text) = flock_text(&call.words)
+        {
+            texts.push(text);
+            call.words.clear();
+        }
         if name == "cross-env-shell" {
             let words = std::mem::take(&mut call.words);
             let words: Vec<String> = words.into_iter().map(|word| word.text).collect();
@@ -409,6 +475,32 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
             given_at_run_time(&mut call.words, replaced.as_deref());
         }
     }
+    of_env
+}
+
+/// The words that `coproc` takes before a compound command: its name, which it sets, and a `{`.
+fn named_coproc(call: &mut Call, words: &[Word]) -> usize {
+    const OPENS: [&str; 7] = ["{", "while", "until", "for", "if", "case", "select"];
+    match words {
+        [open, ..] if open.text == "{" => 1,
+        [name, open, ..] if OPENS.contains(&&*open.text) => {
+            call.assignments.push(name.clone());
+            1 + usize::from(open.text == "{")
+        }
+        _ => 0,
+    }
+}
+
+/// The text that `flock <file>` gives to a shell.
+fn flock_text(words: &[Word]) -> Option<String> {
+    let (option, rest) = words.split_first()?;
+    if let Some(text) = option.text.strip_prefix("--command=") {
+        return Some(text.to_owned());
+    }
+    let is_command = matches!(&*option.text, "-c" | "--command");
+    rest.first()
+        .filter(|_| is_command)
+        .map(|word| word.text.clone())
 }
 
 fn is_assignment(text: &str) -> bool {

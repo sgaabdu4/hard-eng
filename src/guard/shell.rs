@@ -97,6 +97,8 @@ pub(super) struct Call {
     /// The files that it reads through `<` or from `cat`.
     pub files: Vec<Word>,
     pub at: usize,
+    /// Where the part ends that the shell reaches only when this `cd` has run.
+    pub until: usize,
     /// How long `timeout` lets it run.
     pub limit: Option<Word>,
 }
@@ -146,6 +148,7 @@ pub(super) struct Reading {
     pub writes: Vec<Call>,
     /// Assignments that stay for later commands.
     pub kept: Vec<Word>,
+    pub unset_unknown: bool,
     /// Words in the parts that the grammar cannot read.
     pub unread: Vec<String>,
     /// Commands in backticks that the grammar leaves in the text of a here-document.
@@ -158,6 +161,10 @@ pub(super) struct Reading {
     pub compared: Vec<Compared>,
     /// The parts that the shell does not wait for.
     pub background: Vec<Range<usize>>,
+    /// The parts that a shell of their own runs.
+    pub subshells: Vec<Range<usize>>,
+    /// What `export` and `unset` say of `GH_REPO`, with the place.
+    pub repositories: Vec<(usize, Word)>,
     /// Each later part of a pipeline, with what stands before it.
     pub pipes: Vec<(Range<usize>, Range<usize>)>,
     /// Where a declaration keeps a variable inside its function.
@@ -275,6 +282,16 @@ pub(crate) fn is_pair(source: &str) -> bool {
     })
 }
 
+/// The list that the grammar puts in front of a pipe. The shell pipes only its last command.
+fn listed(part: Node<'_>) -> Option<Node<'_>> {
+    let inner = if part.kind() == "redirected_statement" {
+        part.named_child(0)?
+    } else {
+        part
+    };
+    (inner.kind() == "list").then_some(inner)
+}
+
 /// The end of the part that the shell reaches only when `node` has run.
 fn holds_until(mut node: Node<'_>) -> usize {
     let comes =
@@ -299,6 +316,7 @@ fn holds_until(mut node: Node<'_>) -> usize {
                 }
                 return last.end_byte();
             }
+            "pipeline" if is_first && listed(node).is_some() => {}
             "list" | "pipeline" | "command" => return 0,
             "if_statement" => {
                 let mut after = std::iter::successors(Some(node), Node::next_sibling);
@@ -329,7 +347,19 @@ impl Reader<'_> {
                 let before = node.prev_named_sibling().map(|before| before.byte_range());
                 self.reading.background.extend(before);
             }
+            "subshell" | "command_substitution" | "process_substitution" => {
+                self.reading.subshells.push(node.byte_range());
+            }
             "pipeline" => {
+                let piped = children(node).into_iter().filter(Node::is_named);
+                let own = piped.map(|part| {
+                    let list = listed(part);
+                    let last = list.and_then(|list| children(list).pop());
+                    last.unwrap_or(part)
+                });
+                self.reading
+                    .subshells
+                    .extend(own.map(|part| part.byte_range()));
                 let parts = children(node).into_iter().filter(Node::is_named).skip(1);
                 let pipes =
                     parts.map(|part| (node.start_byte()..part.start_byte(), part.byte_range()));
@@ -419,16 +449,13 @@ impl Reader<'_> {
                 }
             }
             "declaration_command" => {
-                let parts: Vec<_> = children(node)
-                    .into_iter()
-                    .map(|part| (part, self.word(part)))
-                    .collect();
+                let parts = self.glued(node);
                 let shapes = |word: &Word| {
                     word.text.starts_with('-') && !["-r", "-x", "-g"].contains(&&*word.text)
                 };
                 let changes = parts.iter().any(|(_, word)| shapes(word));
                 let leaves =
-                    |(_, word): &(_, Word)| ["export", "readonly", "-g"].contains(&&*word.text);
+                    |(_, word): &(bool, Word)| ["export", "readonly", "-g"].contains(&&*word.text);
                 let function = self.reading.function(node.start_byte());
                 if let Some(function) = function.filter(|_| !parts.iter().any(leaves)) {
                     let range = node.start_byte()..function.0.end;
@@ -436,8 +463,12 @@ impl Reader<'_> {
                     let names = names.map(|name| (range.clone(), name));
                     self.reading.locals.extend(names);
                 }
-                for (part, word) in parts {
-                    let is_word = LITERALS.contains(&part.kind());
+                let is_export = parts.iter().any(|(_, word)| word.text == "export");
+                for (is_word, word) in parts {
+                    if is_export && word.text.starts_with("GH_REPO=") {
+                        let at = node.start_byte();
+                        self.reading.repositories.push((at, word.clone()));
+                    }
                     if changes || is_word && word.text.contains('=') {
                         self.unfollow(&word.text);
                     }
@@ -447,11 +478,15 @@ impl Reader<'_> {
                 }
             }
             "unset_command" => {
-                for name in children(node) {
-                    let word = self.word(name);
+                for (_, word) in self.glued(node) {
+                    if word.text == "GH_REPO" {
+                        let gone = Word::plain("GH_REPO=");
+                        self.reading.repositories.push((node.start_byte(), gone));
+                    }
                     let usual = (word.text == "IFS").then(|| vec![Word::plain(SPACE)]);
+                    self.reading.unset_unknown |= !word.is_known() || word.text.contains('{');
                     if word.is_known() {
-                        self.assign(Some(name), Some(node), usual);
+                        self.assign_named(word.text, Some(node), usual);
                     }
                 }
             }
@@ -464,6 +499,10 @@ impl Reader<'_> {
     /// Notes the values that a variable gets at a place; none when the text does not give them.
     fn assign(&mut self, name: Option<Node<'_>>, at: Option<Node<'_>>, values: Option<Vec<Word>>) {
         let name = name.map_or_else(String::new, |name| self.word(name).text);
+        self.assign_named(name, at, values);
+    }
+
+    fn assign_named(&mut self, name: String, at: Option<Node<'_>>, values: Option<Vec<Word>>) {
         match (at, values) {
             (Some(at), Some(values)) if !name.contains('[') => {
                 self.reading.assigned.push(Assigned {
@@ -475,6 +514,32 @@ impl Reader<'_> {
             }
             _ => self.unfollow(&name),
         }
+    }
+
+    /// The words of a builtin, where the grammar splits one word at a quote, and whether each is one.
+    fn glued(&self, node: Node<'_>) -> Vec<(bool, Word)> {
+        let mut found: Vec<(bool, Word)> = Vec::new();
+        let (mut from, mut to) = (0, None);
+        for part in children(node) {
+            let is_word = LITERALS.contains(&part.kind());
+            let word = self.word(part);
+            match found.last_mut() {
+                Some((was_word, last)) if to == Some(part.start_byte()) => {
+                    let mut whole = Word::default();
+                    whole.add(std::mem::take(last));
+                    whole.add(word);
+                    whole.source = self.slice(from, part.end_byte()).to_owned();
+                    *last = whole;
+                    *was_word |= is_word;
+                }
+                _ => {
+                    from = part.start_byte();
+                    found.push((is_word, word));
+                }
+            }
+            to = Some(part.end_byte());
+        }
+        found
     }
 
     /// Takes the name at the start of `text`, or each name when that one is not known.
@@ -497,7 +562,7 @@ impl Reader<'_> {
                 };
                 name.into_iter().for_each(|name| self.unfollow(name));
             }
-            Some("read" | "mapfile" | "readarray" | "getopts" | "let" | "eval") => {
+            Some("read" | "mapfile" | "readarray" | "getopts" | "let" | "eval" | "wait") => {
                 let words = words.filter(|word| word.is_known());
                 words.for_each(|word| self.unfollow(&word.text));
             }
@@ -551,6 +616,11 @@ impl Reader<'_> {
             call.words.extend(added.words);
             call.input.extend(added.input);
             call.files.extend(added.files);
+        }
+        let is_front = |word: &&Word| ["builtin", "command"].contains(&&*word.text);
+        let first = call.words.iter().find(|word| !is_front(word));
+        if first.is_some_and(|first| first.text == "cd") {
+            call.until = holds_until(node);
         }
         self.sets(node, &call.words);
         self.reading.calls.push(call);

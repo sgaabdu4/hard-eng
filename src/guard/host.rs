@@ -12,7 +12,7 @@ const BEFORE: Form = Form {
     short_forms: false,
 };
 
-const API: Form = Form {
+pub(super) const API: Form = Form {
     values: "XfFHqtp",
     attached: "",
     long: &[
@@ -563,7 +563,7 @@ fn shown(path: &str) -> String {
     path.replace(RUN_TIME, "<…>")
 }
 
-fn segments(path: &str) -> Vec<String> {
+pub(super) fn segments(path: &str) -> Vec<String> {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let path = match path.split_once("://") {
         Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),

@@ -26,6 +26,28 @@ fn turns(sign: char) -> bool {
     matches!(sign, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
+/// The sentences of a line, each with its sign. `closers` may stand between a sign and the space.
+pub(crate) fn sentences<'l>(line: &'l str, ends: &[char], closers: &str) -> Vec<&'l str> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    for (at, sign) in line.char_indices() {
+        if !ends.contains(&sign) {
+            continue;
+        }
+        let rest = line.get(at + sign.len_utf8()..).unwrap_or_default();
+        let next = rest
+            .trim_start_matches(|c| closers.contains(c))
+            .chars()
+            .next();
+        if next.is_none_or(char::is_whitespace) {
+            found.extend(line.get(from..at + sign.len_utf8()));
+            from = at + sign.len_utf8();
+        }
+    }
+    found.extend(line.get(from..).filter(|rest| !rest.trim().is_empty()));
+    found
+}
+
 pub(crate) fn object(text: &str) -> Result<Object, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains(['\u{2028}', '\u{2029}']) {
