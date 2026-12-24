@@ -646,6 +646,8 @@ The others have limits:
 - The key is given to the Appwrite CLI as an argument, so another program of the same machine can read it while the CLI runs.
 - The rule reads the workflows of `.github/workflows`, their local actions, `.gitlab-ci.yml` and its local files. An action, a workflow or a GitLab file of another repository is not read. A reusable workflow or an include of another repository makes the job name the backend as not judged.
 - A condition such as `if:` or `rules:` is not judged, so a job that never runs counts.
+- A start that a file names and no job is seen to reach stops the block for each job that runs a test runner or a script, also for a job that can never reach it, such as one with a file that nothing uses. A start that is named only in a way with no tool name, such as an own alias or a command that is put together in code, is not seen, and neither is one in a comment line, a document or a lock file.
+- A job that runs no known test runner, task runner or script is still refused, although a program of it, such as a build tool of its own, may reach such a file.
 - One start counts for each backend of its kind. A `docker compose up` of another compose file also counts.
 - A script in another language, a task file or a test config that names a start makes the job name the backend as not judged. So do `nx`, `lerna`, `yarn workspaces`, a command or a path that is built at run time, a script that is not in the repository, and an import of a local package or of a `#` alias.
 - A script or a test config is followed to the files of the repository that its texts and imports name. A name that is put together in code, such as `path.join(__dirname, "db")`, is not followed. The same holds for an alias of `tsconfig` other than `@/` and `~/`.
