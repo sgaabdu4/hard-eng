@@ -87,7 +87,7 @@
 1 packages
 1 private_names
 1 proved
-1 push
+17 push
 1 reached
 1 record
 1 regression
@@ -113,6 +113,7 @@
 2 evals
 1 made_images
 3 model_calls
+4 request
 2 clean_store
 11 tidy
 2 stack
