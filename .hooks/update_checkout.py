@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from gate_config import DEBT_FILE, SOURCE_FILE
-from local_edits import edits_back
+from local_edits import edits_back, edits_stay, leave_step
 from project_files import UPDATE_BRANCH, UPDATE_REF, git_folder, update_branch_tip
 from submodules import MovedPin, query
 from update_runner import (
@@ -86,9 +86,8 @@ class Releases(NamedTuple):
 class RemovedUpdateSubmodule(UpdateWorktreeBlocked):
     def __init__(self, checkout: Path, holder: Path) -> None:
         self.checkout = checkout
-        step = f"git -C {shlex.quote(str(holder))} switch -c <branch>"
         super().__init__(
-            f"The update drops {checkout}. Keep its checkout with `{step}`, then rerun `python3 .hooks/hard-eng.py update`."
+            f"The update drops {checkout}. Keep its checkout with `{leave_step(holder)}`, then rerun `python3 .hooks/hard-eng.py update`."
         )
 
 
@@ -421,7 +420,6 @@ def save_worktree_edits(
         return UpdateWorktreeBlocked(
             f"Finish the Git operation in {worktree}, then rerun `python3 .hooks/hard-eng.py update`."
         )
-    keep_branch = f"git -C {shlex.quote(str(holder))} switch -c <branch>"
     for path in submodule_names(worktree, None):
         nested = worktree / path
         if not (nested / ".git").exists():
@@ -448,19 +446,11 @@ def save_worktree_edits(
                 "--",
                 path,
             ):
-                return UpdateWorktreeBlocked(
-                    f"Keep the staged submodule change at {nested} on its own branch with `{keep_branch}`, then rerun `python3 .hooks/hard-eng.py update`."
-                )
+                return UpdateWorktreeBlocked(edits_stay(nested, holder))
             return UpdateWorktreeBlocked(
                 f"Save the commit in {nested} on a branch and restore its recorded checkout, then rerun `python3 .hooks/hard-eng.py update`."
             )
-    if has_intent_to_add(worktree):
-        return UpdateWorktreeBlocked(
-            f"Keep the intent-to-add edits in {worktree} on their own branch with `{keep_branch}`, then rerun `python3 .hooks/hard-eng.py update`."
-        )
-    return UpdateWorktreeBlocked(
-        f"Save the edits in {worktree} with `{stash_command(worktree)}`, {edits_back(worktree, holder)}"
-    )
+    return UpdateWorktreeBlocked(edits_stay(worktree, holder))
 
 
 PREPARED_UPDATE = "Hard Eng prepared update"
@@ -635,7 +625,7 @@ def reattachment_step(worktree: Path) -> str:
         "--ignore-submodules=all",
     )
     if edits:
-        return f"Run `{stash_command(worktree)} && {attach}` to restore the update checkout, then {edits_back(worktree, worktree)}"
+        return f"Run `{stash_command(worktree)} && {attach}` to restore the update checkout, then {edits_back(worktree)}"
     return f"Run `{attach}` to restore the update checkout."
 
 

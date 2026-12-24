@@ -120,14 +120,14 @@ def revision_at(root: Path, ref: str) -> str | None:
         return read(ref)
 
 
-def shipping_base(root: Path) -> str:
+def shipping_base(root: Path) -> str | None:
     try:
         base = json.loads((root / "hard-eng.gates.json").read_text())["shipping"][
             "base"
         ]
     except (OSError, ValueError, KeyError, TypeError):
-        return "main"
-    return base if isinstance(base, str) else "main"
+        return None
+    return base if isinstance(base, str) else None
 
 
 def waiting_note(root: Path) -> str | None:
@@ -136,11 +136,18 @@ def waiting_note(root: Path) -> str | None:
         waiting = read(f"refs/heads/{UPDATE_BRANCH}")
         if waiting is None or waiting == installed_revision(root):
             return None
-        base = shipping_base(root)
-        landed = read(f"refs/remotes/origin/{base}")
-        ready = moved_from(read, waiting, landed or read("refs/remotes/origin/HEAD"))
+        named = shipping_base(root)
+        order = (named, "HEAD") if named else ("HEAD", "main")
+        found = ((name, read(f"refs/remotes/origin/{name}")) for name in order)
+        base, landed = next((pair for pair in found if pair[1]), ("main", None))
+        ready = moved_from(read, waiting, landed)
     if landed != waiting:
         return ready_message(waiting) if ready else WAITING.format(waiting)
+    if base == "HEAD":
+        from project_files import git_stdout
+
+        full = git_stdout(root, "symbolic-ref", "refs/remotes/origin/HEAD") or base
+        base = full.strip().removeprefix("refs/remotes/origin/")
     return (
         f"Hard Eng update {waiting} is already on origin/{base}; this checkout does not "
         f"hold it yet. On {base}: `git pull`. On another branch: `git rebase origin/{base}`."
