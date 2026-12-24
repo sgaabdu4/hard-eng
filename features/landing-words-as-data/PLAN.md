@@ -1,6 +1,6 @@
 # A script that only writes text with landing words is no landing (#1716)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -66,12 +66,12 @@ Decision: a shell form and a Python node that the lists do not name stay refused
 
 ## Acceptance + steps
 
-- [ ] Regression: a script text that only holds landing words was refused → `tests/test_program_text.py::test_a_script_that_only_holds_landing_words_is_no_landing`. The fix changes `.hooks/merge_guard.py`, `.hooks/gitlab_merge.py`, `.hooks/program_text.py`.
-- [ ] Logic: a command that is one Python script text, which starts no program and writes only data files, is no landing → `tests/test_program_text.py::test_a_script_that_only_holds_landing_words_is_no_landing`
-- [ ] Logic: each row of the refused tables keeps its refusal → `tests/test_program_text.py::test_a_script_that_can_start_a_program_or_cannot_be_read_stays_refused`
-- [ ] Logic: a passed script starts no program and writes only data files in a real Python → `tests/test_program_text.py::test_a_passed_script_starts_no_program_and_writes_only_data_in_a_real_python`
-- [ ] Logic: a search, a view and a GET read with landing words pass → `tests/test_program_text.py::test_a_read_with_landing_words_passes`
-- [ ] Logic: the module loads only for a refused here-document → `tests/test_program_text.py::test_the_reader_loads_only_for_a_script_with_landing_words`
+- [x] Regression: a script text that only holds landing words was refused → `tests/test_program_text.py::test_a_script_that_only_holds_landing_words_is_no_landing`. The fix changes `.hooks/merge_guard.py`, `.hooks/gitlab_merge.py`, `.hooks/program_text.py`.
+- [x] Logic: a command that is one Python script text, which starts no program and writes only data files, is no landing → `tests/test_program_text.py::test_a_script_that_only_holds_landing_words_is_no_landing`
+- [x] Logic: each row of the refused tables keeps its refusal → `tests/test_program_text.py::test_a_script_that_can_start_a_program_or_cannot_be_read_stays_refused`
+- [x] Logic: a passed script starts no program and writes only data files in a real Python → `tests/test_program_text.py::test_a_passed_script_starts_no_program_and_writes_only_data_in_a_real_python`
+- [x] Logic: a search, a view and a GET read with landing words pass → `tests/test_program_text.py::test_a_read_with_landing_words_passes`
+- [x] Logic: the module loads only for a refused here-document → `tests/test_program_text.py::test_the_reader_loads_only_for_a_script_with_landing_words`
 
 ## Baseline + execution
 
@@ -95,12 +95,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The new test file: 223 passed; every test file that calls the two guards, with it: 1,046 passed before the last three rows came in. The red replay found the regression row red without its fix, `bad: 0`, exit 0. Every static gate passed. The guard and guard-sibling hooks do no more calls than the base, and their time is inside the control band. The largest scripts of about 110,000 signs took the reader less than 2 seconds. A changing run changed the passed and the refused scripts about 75,000 times on the last code and 360,000 times on the code just before; the reader accepted 3,335 and 18,462 different scripts. Python 3.11, 3.12 and 3.13 ran each one in an empty folder with an audit hook: no file with another end, no program start, no rename, no import of a module that the script or its listed modules do not need. With the rule for file names switched off, the same run reported about 3,000 faults in 4,986 scripts.
 E2E: N/A — no user journey; the tests run the guards whole.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped bug on the base branch: a script that only writes a text was refused → `tests/test_program_text.py::test_a_script_that_only_holds_landing_words_is_no_landing`. The second reader found that a rule by a list of names leaked → the rule by data ends, and the rows of `tests/test_program_text.py::test_a_script_that_can_start_a_program_or_cannot_be_read_stays_refused`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
