@@ -1,4 +1,5 @@
 use crate::booking::Hashing;
+use crate::bun_pin;
 use crate::check::{self, Options};
 use crate::git;
 use crate::own_format::Split;
@@ -37,6 +38,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     ready(&root)?;
     let mut lines = Vec::new();
     let mut changes = BTreeMap::new();
+    bun_pin::repair(&root, &mut changes, &mut lines)?;
     let before = types(options)?;
     for (file, keys) in before.iter().flat_map(wanted) {
         let old = git::read_project_file(&root, &file)

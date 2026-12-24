@@ -7,6 +7,7 @@ pub mod batch_git;
 pub mod batch_run;
 pub mod blocked;
 pub mod booking;
+mod bun_pin;
 pub mod bunfig;
 pub mod check;
 mod clean_run;

@@ -1,4 +1,5 @@
 use crate::booking::{self, Booking};
+use crate::bun_pin;
 use crate::check::Keys;
 use crate::covered::{self, Source};
 use crate::foreign;
@@ -334,6 +335,11 @@ fn verify_changed(
 
     let scope = scope(loaded)?;
     let (plans, owners) = plan_starts(loaded, &scope);
+    if !plans.is_empty()
+        && let Some(why) = bun_pin::refusal(&loaded.root)?
+    {
+        return Err(CheckError(why));
+    }
     let naming = Naming {
         options,
         loaded,
