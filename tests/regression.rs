@@ -1946,13 +1946,14 @@ fn every_short_history_gets_the_result_that_its_builder_knows() {
     );
 }
 
-const RUNS: [Run; 7] = [
+const RUNS: [Run; 8] = [
     Run::FailedByTest,
     Run::Passed,
     Run::DidNotStart,
     Run::NotListed,
     Run::Skipped,
     Run::TimedOut,
+    Run::NotSteady,
     Run::NotRun,
 ];
 

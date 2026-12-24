@@ -310,6 +310,7 @@ impl Verifying<'_> {
         let reading = criteria::judge(self.text, Moment::Plan, &self.trees.facts()?);
         let mut lines = self.faults(&reading);
         let mut is_blocked = reading.verdict() == Verdict::Blocked || !self.named.lost.is_empty();
+        let rows = rows_of(self.text);
         let mut waiting = 0;
         for (at, row) in reading.rows().iter().enumerate() {
             let name = row_name(at, row);
@@ -322,6 +323,7 @@ impl Verifying<'_> {
                         if is_test_file(&test.file) {
                             waits.extend(self.test_fault(test));
                             faults.extend(self.pin_fault(ready)?);
+                            faults.extend(self.hopeless(ready, test)?);
                         } else {
                             faults.push(plan_text::language_fault(&test.file));
                         }
@@ -333,6 +335,14 @@ impl Verifying<'_> {
                         .iter()
                         .filter(|one| one.field.name == "proof.file" && !is_test_file(&one.path));
                     faults.extend(tests.map(|one| plan_text::language_fault(&one.path)));
+                    let proof = &rows.get(at).unwrap_or(&serde_json::Value::Null)["proof"];
+                    if proof["kind"] == "regression" {
+                        let fixes = proof["fixes"].as_array().into_iter().flatten();
+                        let fixes: Vec<String> = fixes
+                            .filter_map(|one| one.as_str().map(str::to_owned))
+                            .collect();
+                        faults.extend(test_fixes(&fixes));
+                    }
                 }
             }
             waiting += usize::from(!waits.is_empty() && faults.is_empty());
@@ -659,6 +669,27 @@ impl Verifying<'_> {
         }))
     }
 
+    /// Why no work can prove this regression row. A row that a landing holds needs no proof.
+    fn hopeless(&self, row: &Row, test: &NamedTest) -> Result<Vec<String>, CheckError> {
+        let Proof::Regression { fixes, .. } = row.proof() else {
+            return Ok(Vec::new());
+        };
+        if self.kept(row.id(), test, fixes)?.is_some() || self.base_row(row.id()).is_some() {
+            return Ok(Vec::new());
+        }
+        let mut faults = test_fixes(fixes);
+        if self.holds(self.base, &test_facts(test))? {
+            faults.push(plan_text::HELD_TEST.into());
+        }
+        let read = |file: &str| text_of(self.root, file).ok();
+        if graph::names_playwright(&self.trees.head, read)
+            && !graph::played(&self.trees.head, [&test.file].into_iter(), read).is_empty()
+        {
+            faults.push(plan_text::played_regression(&test.file));
+        }
+        Ok(faults)
+    }
+
     /// The form checks that the base holds the file. The test must be there too.
     fn pin_fault(&self, row: &Row) -> Result<Option<String>, CheckError> {
         let Proof::Pin(test) = row.proof() else {
@@ -758,7 +789,17 @@ fn test_of(proof: &Proof) -> Option<&NamedTest> {
 
 fn test_fixes(fixes: &[String]) -> Vec<String> {
     let tests = fixes.iter().filter(|file| is_test_file(file));
-    tests.map(|file| plan_text::test_as_fix(file)).collect()
+    let mut faults: Vec<String> = tests.map(|file| plan_text::test_as_fix(file)).collect();
+    if !fixes.is_empty() && fixes.iter().all(|file| is_test_data(file)) {
+        faults.push(plan_text::NO_PRODUCT_FIX.into());
+    }
+    faults
+}
+
+/// What a test compares with or stands on. `bun test` and Jest give these folders their names.
+fn is_test_data(file: &str) -> bool {
+    let folders = ["__snapshots__", "__mocks__", "__fixtures__"];
+    file.ends_with(".snap") || file.split('/').any(|part| folders.contains(&part))
 }
 
 fn test_facts(test: &NamedTest) -> TestFacts {

@@ -3583,6 +3583,28 @@ impl DetachedCheckout {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// The files that the commit does not hold and that Git does not ignore.
+    pub(crate) fn untracked(&self) -> Result<BTreeSet<String>, GitError> {
+        let words = ["ls-files", "-z", "--others", "--exclude-standard"];
+        let listed = git(&self.path, &words, None)?;
+        // A name that is not UTF-8 is left out.
+        let names = listed.split(|byte| *byte == 0);
+        Ok(names
+            .filter(|name| !name.is_empty())
+            .filter_map(|name| utf8(name).ok().map(str::to_owned))
+            .collect())
+    }
+
+    /// Takes back what a run did to the files, apart from the ones that Git ignores. `kept` stood there before.
+    pub(crate) fn restore(&self, kept: &BTreeSet<String>) -> Result<(), GitError> {
+        git(&self.path, &["checkout", "-q", "--force", "HEAD"], None)?;
+        for name in self.untracked()?.difference(kept) {
+            // What stays makes the next run fail in the open.
+            let _ = fs::remove_file(self.path.join(name));
+        }
+        Ok(())
+    }
 }
 
 /// Removes a checkout whose run was killed, also one that Git was still making.
