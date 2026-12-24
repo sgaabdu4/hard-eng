@@ -918,6 +918,8 @@ The first line of a function also runs when its file is loaded. So a function co
 - `slow-test`: a test file whose cases together, or whose whole run with its hooks, took more than 60 s by the JUnit report.
 - `removed-test`: a removed test case that alone notices a fault in code that stays; see "Planted faults and removed tests".
 
+A package that had test files and has none now is a finding of `js-test`. It is none when every file that those tests import is deleted too and no new code took its place.
+
 The evidence is `test-rules.evidence.json`. The name of a finding holds no figure.
 
 The risk score needs the pinned Fallow. Without it the job is owed, with `hard-eng tools install fallow`. A change in which no changed line of a production file lies in a function starts no Fallow.

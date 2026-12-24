@@ -521,7 +521,7 @@ The others have limits:
 ## Limits of the test rules
 
 - The floor is for the whole package. A package that is far below 70% fails on each change of one of its files, also a change of a file that is no source, until enough tests are there.
-- The floor does not judge a package with no test file of Bun, also one that only Playwright tests. The risk score does judge a changed function there, with no tested line. A change that removes the last test file of a package is a finding of `js-test`.
+- The floor does not judge a package with no test file of Bun, also one that only Playwright tests. The risk score does judge a changed function there, with no tested line. A change that removes the last test file of a package is a finding of `js-test`, also when only a part of the code that it imports is deleted with it.
 - A file that no test loads counts only the lines on which a statement starts, and Bun lists more lines for a loaded file, such as the further lines of a long call, of an object or of JSX. So such a file weighs less than it would after a test loads it, and a package can pass with more untested code than the percent says.
 - A file that cannot be parsed, and that no test loads, counts each line with text.
 - In a file that no test loads, an import that serves only as a type but has no `type` counts as a line when the file has other code. A `namespace` that holds only types can count one line.
