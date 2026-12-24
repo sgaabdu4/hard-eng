@@ -632,19 +632,45 @@ def _own_faults(
     landed: set[str],
     merged: str,
 ) -> list[str]:
-    """The faults without each missing test of a landed row that the default branch lacks in the same way."""
+    """The faults without each missing test of a landed row that the default branch lacks in the same way, unless the join dropped a test that only the branch point had."""
     theirs: set[str] = set()
+    shared: str | None = None
     for plan in landed & judged.keys() if faults else ():
         for path, _, node, _ in judged[plan][0]:
             fault = unresolved_param_problem(branch.root, plan, kind, path, node)
             if fault not in faults:
                 continue
             text = plan_order._held(branch.root, merged, path)
-            if text is not None and fault == _missing_test(
-                text, plan, kind, path, node
-            ):
+            if text is None or fault != _missing_test(text, plan, kind, path, node):
+                continue
+            shared = _merge_base(branch, merged) if shared is None else shared
+            if not _own_proof(branch, shared, plan, kind, path, node):
                 theirs.add(fault)
     return [fault for fault in faults if fault not in theirs]
+
+
+def _merge_base(branch: Branch, merged: str) -> str:
+    """The newest commit that the branch point and the merged default-branch commit both hold; empty when there is none."""
+    done = subprocess.run(
+        ["git", "merge-base", branch.point, merged],
+        cwd=branch.root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip()
+
+
+def _own_proof(
+    branch: Branch, shared: str, plan: str, kind: str, path: str, node: str
+) -> bool:
+    """Whether the branch point holds this test and `shared` lacks it, so the default branch never had it to remove or rename."""
+
+    def holds(commit: str) -> bool:
+        text = plan_order._held(branch.root, commit, path)
+        return text is not None and not _missing_test(text, plan, kind, path, node)
+
+    return holds(branch.point) and not (shared and holds(shared))
 
 
 def _full_order_problems(
@@ -697,9 +723,7 @@ def _full_order_problems(
     if plan_issues:
         plan_issues = full_plan_first(branch, found.plans, branch.only(own))
     if mock_issues:
-        mock_issues = plan_order._mock_issues(
-            branch, mocks, patterns, screens, own
-        )
+        mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, own)
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 
 
