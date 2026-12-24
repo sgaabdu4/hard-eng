@@ -504,7 +504,7 @@ fn a_file_with_line_ends_that_git_does_not_count_has_no_old_finding() -> Fine {
 const SPLIT: &str = "class A {\n  int size(String text) {\n    return text.length;\n  }\n\n  int half(int size) {\n    return size ~/ 2;\n  }\n}\n";
 
 fn split_again(body: &str) -> String {
-    body.replace("(int size) {\n", "(int size) {\n}\n")
+    body.replace("text.length;\n", "text.length;\n}\n")
 }
 
 #[test]
@@ -524,7 +524,13 @@ fn an_added_line_that_makes_other_lines_unreadable_blocks_when_the_base_was_read
     commit(&mut repo)?;
 
     repo.edit("app/lib/half.dart", |body| split_again(&body))?;
-    assert_own(&repo, &[at("app/lib/half.dart", 7, "unread-syntax")], false)?;
+    assert_own(&repo, &[at("app/lib/half.dart", 4, "unread-syntax")], false)?;
+    let places = evidence(&repo)?["unread"].clone();
+    assert_eq!(
+        (places.as_array().map(Vec::len), &places[0]["first"]),
+        (Some(1), &Value::from(10)),
+        "the part must lie away from the added line"
+    );
 
     put(&repo, "app/lib/half.dart", SPLIT)?;
     repo.edit("app/lib/torn.dart", |body| format!("// kept\n{body}"))?;
@@ -952,7 +958,10 @@ fn each_equal_line_is_reported_when_one_more_is_in_the_file_than_in_its_base() -
         body(&["one"]).replace("\"a+\"", "PATTERN"),
     )?;
     put(&repo, "tools/twice.py", body(&["one", "two"]))?;
+    let other = body(&["one", "two"]).replace("import re\n", "import other as re\n");
+    put(&repo, "tools/turned.py", other)?;
     commit(&mut repo)?;
+    put(&repo, "tools/turned.py", body(&["one", "two"]))?;
     put(&repo, "tools/match.py", body(&["one", "two", "three"]))?;
     repo.edit("tools/twice.py", |old| {
         old.replace(
@@ -960,8 +969,12 @@ fn each_equal_line_is_reported_when_one_more_is_in_the_file_than_in_its_base() -
             "\ndef two(text):\n    text = text.strip()\n",
         )
     })?;
-    let lines = [4, 7, 10].map(|line| regex_at("tools/match.py", line));
-    assert_own(&repo, &[lines.as_slice(), &[old_line(2)]].concat(), false)
+    let mut wanted = [4, 7, 10]
+        .map(|line| regex_at("tools/match.py", line))
+        .to_vec();
+    wanted.extend([4, 7].map(|line| regex_at("tools/turned.py", line)));
+    wanted.push(old_line(2));
+    assert_own(&repo, &wanted, false)
 }
 
 #[test]
