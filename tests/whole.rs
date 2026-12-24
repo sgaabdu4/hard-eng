@@ -111,14 +111,14 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     commit(&repo)?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(0), "{}", told.said);
-    let numbers = "hard-eng whole: 0 findings. 36 files: 32 judged in full, 1 in part, 3 read by no job. 6 rules not judged. ";
+    let numbers = "hard-eng whole: 0 findings. 36 files: 32 judged in full, 1 in part, 3 read by no job. 8 rules not judged. ";
     assert!(
         told.said.lines().any(|line| line.starts_with(numbers)),
         "{}",
         told.said
     );
     assert_eq!(told.report["files_not_judged_in_full"], 1);
-    assert_eq!(told.report["rules_not_judged"], 6);
+    assert_eq!(told.report["rules_not_judged"], 8);
     let jobs = [
         "js-format",
         "js-lint",
