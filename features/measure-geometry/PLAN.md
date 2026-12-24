@@ -76,13 +76,13 @@ The tab bar and the first box with four lines below it, at 2 to 48 px, are compa
 
 ## Acceptance + steps
 
-- [ ] Regression: an action in the first row under the title has no far claim (#1254, Reproduction) → `tests/test_look_reach_title_forms.py::test_an_action_in_the_first_row_under_the_title_has_no_far_claim`; fix in `.hooks/ui_reach.py`
-- [ ] Regression: an action in a card or a later row keeps its far claim (#1254, Reproduction) → `tests/test_look_reach_title_forms.py::test_an_action_in_a_card_or_a_later_row_keeps_its_far_claim`; fix in `.hooks/ui_reach.py`
-- [ ] Regression: text or a drawn button that touches a visible line fails (#1309, Reproduction) → `tests/test_ui_flush_browser.py::test_text_or_a_drawn_button_that_touches_a_visible_line_fails`; fix in `.hooks/ui_flush.py`
-- [ ] Logic: content that meets a line on purpose passes (#1309, Suggestion 1) → `tests/test_ui_flush_browser.py::test_content_that_meets_a_line_on_purpose_passes`
-- [ ] Regression: a tab bar lines up with the frame under it or its content (#1309, Reproduction) → `tests/test_ui_flush_browser.py::test_a_tab_bar_lines_up_with_the_frame_under_it_or_its_content`; fix in `.hooks/ui_flush.py`
-- [ ] Logic: a finding names the content, the line and the frame → `tests/test_ui_flush_browser.py::test_a_flush_finding_names_the_line_and_a_tab_bar_finding_names_the_frame`
-- [ ] Logic: the move of the reach facts changes no character of the page script → N/A — a one-time comparison; Verification gives its result
+- [x] Regression: an action in the first row under the title has no far claim (#1254, Reproduction) → `tests/test_look_reach_title_forms.py::test_an_action_in_the_first_row_under_the_title_has_no_far_claim`; fix in `.hooks/ui_reach.py`
+- [x] Regression: an action in a card or a later row keeps its far claim (#1254, Reproduction) → `tests/test_look_reach_title_forms.py::test_an_action_in_a_card_or_a_later_row_keeps_its_far_claim`; fix in `.hooks/ui_reach.py`
+- [x] Regression: text or a drawn button that touches a visible line fails (#1309, Reproduction) → `tests/test_ui_flush_browser.py::test_text_or_a_drawn_button_that_touches_a_visible_line_fails`; fix in `.hooks/ui_flush.py`
+- [x] Logic: content that meets a line on purpose passes (#1309, Suggestion 1) → `tests/test_ui_flush_browser.py::test_content_that_meets_a_line_on_purpose_passes`
+- [x] Regression: a tab bar lines up with the frame under it or its content (#1309, Reproduction) → `tests/test_ui_flush_browser.py::test_a_tab_bar_lines_up_with_the_frame_under_it_or_its_content`; fix in `.hooks/ui_flush.py`
+- [x] Logic: a finding names the content, the line and the frame → `tests/test_ui_flush_browser.py::test_a_flush_finding_names_the_line_and_a_tab_bar_finding_names_the_frame`
+- [x] Logic: the move of the reach facts changes no character of the page script → N/A — a one-time comparison; Verification gives its result
 
 ## Baseline + execution
 
@@ -103,12 +103,13 @@ N/A — no screen changes; only what a measure run finds.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On 24 Dec 2026: the two new test files gave 20 failed and 52 passed on the old code, and all pass now. 50 test files that measure a page or read its record gave 1,882 passed and 0 failed, with no changed expectation. The page script is the same, character for character, before and after the move of the reach facts.
+Existing pages: 1,429 page texts that the tests write were measured at 390, 768 and 1280 px, 4,235 of 4,287 runs with a result; the other 52 runs left the page or did not end in time. Apart from the pages of the new tests, the new rules report on 19 of them, all with text at 0 px from the border of a card, in the tests of alignment, motion and spacing; none is a false finding. 87 other pages, among them one with a mail list, a calendar, columns of cards, a menu, a code difference and a reply box, gave none.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending
+Retro: Two faults on the base branch, each with a failing test now: the wrong far fact (#1254) → `tests/test_look_reach_title_forms.py::test_an_action_in_the_first_row_under_the_title_has_no_far_claim`; content at a line that no rule reads (#1309) → `tests/test_ui_flush_browser.py::test_text_or_a_drawn_button_that_touches_a_visible_line_fails`. No other prevention is needed.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
