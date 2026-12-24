@@ -3167,8 +3167,8 @@ pub(crate) fn files_holding<'a>(
         .collect()
 }
 
-/// The files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
-pub(crate) fn working_files_holding(root: &Path, word: &str) -> Result<Vec<String>, GitError> {
+/// The JSON files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
+pub(crate) fn json_files_holding(root: &Path, word: &str) -> Result<Vec<String>, GitError> {
     let args = [
         "grep",
         "-l",
@@ -3181,7 +3181,7 @@ pub(crate) fn working_files_holding(root: &Path, word: &str) -> Result<Vec<Strin
         "-e",
         word,
         "--",
-        ".",
+        "*.json",
     ];
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {

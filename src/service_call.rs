@@ -3,16 +3,16 @@
 use crate::criteria::ServiceCall;
 use crate::git;
 use crate::service::{self, ServiceRow};
-use crate::service_record::{Inputs, Place};
+use crate::service_record::{Found, Inputs, Place};
 use crate::stored_proof;
 use crate::work::CheckError;
 use serde_json::Value;
 use std::path::Path;
 
-/// The line for the agent, when a row asks for this tool.
+/// The line for the agent, when a row asks for this tool. `base` is asked for only then.
 pub(crate) fn heard(
     root: &Path,
-    base: Option<&str>,
+    base: &dyn Fn() -> Option<String>,
     tool: &str,
     input: &Value,
     answer: &Value,
@@ -35,7 +35,7 @@ pub(crate) fn heard(
 struct Call<'a> {
     root: &'a Path,
     /// Not known in a clone with no base branch; then each row counts as one of this change.
-    base: Option<&'a str>,
+    base: &'a dyn Fn() -> Option<String>,
     tool: &'a str,
     input: &'a Value,
     answer: &'a Value,
@@ -44,12 +44,12 @@ struct Call<'a> {
 impl Call<'_> {
     fn record(&self) -> Result<Vec<String>, CheckError> {
         let mut lines = Vec::new();
-        for found in git::working_files_holding(self.root, self.tool)? {
+        for found in git::json_files_holding(self.root, self.tool)? {
             let file = git::plain_path(found.as_bytes());
             let Some(body) = git::read_project_file(self.root, &found) else {
                 continue;
             };
-            if !file.ends_with(".json") || !stored_proof::is_criteria(&file, &body) {
+            if !stored_proof::is_criteria(&file, &body) {
                 continue;
             }
             let Ok(text) = String::from_utf8(body) else {
@@ -66,7 +66,7 @@ impl Call<'_> {
     }
 
     fn of_row(&self, file: &str, row: ServiceRow<'_>) -> Result<Option<String>, CheckError> {
-        let landed: Vec<String> = self.base.map(str::to_owned).into_iter().collect();
+        let landed: Vec<String> = (self.base)().into_iter().collect();
         if service::is_settled(self.root, &landed, file, &row.raw)? {
             return Ok(None);
         }
@@ -86,10 +86,13 @@ impl Call<'_> {
         } else {
             None
         };
+        let place = Place::of(self.root, file, &row.raw)?;
         if let Some(line) = not {
-            return Ok(Some(format!("Hard Eng: {line}")));
+            // A row that has its record is not told of each later call.
+            let is_held = matches!(place.read(), Found::Record(record) if record.failure.is_none());
+            return Ok((!is_held).then(|| format!("Hard Eng: {line}")));
         }
-        Place::of(self.root, file, &row.raw)?.write(
+        place.write(
             self.root,
             Inputs::Tool(tool.to_owned()),
             vec![tool.to_owned()],
