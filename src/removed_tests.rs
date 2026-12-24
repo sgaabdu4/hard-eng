@@ -5,7 +5,7 @@ mod gone;
 
 use crate::graph::{self, Edges};
 use crate::planted::{self, Fault};
-use crate::planted_run::{self, Bench, Clean, Tested, Verdict};
+use crate::planted_run::{self, Bench, Clean, Limit, Tested, Verdict};
 use crate::report::{Location, Outcome};
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, TempFolder};
@@ -261,7 +261,7 @@ impl<'a> Judge<'a> {
         let over = self.base_files(wanted, lines)?;
         let tests = Paths::from([wanted.file.clone()]);
         self.bench
-            .over(&over, || self.bench.run(&tests, None, false))
+            .over(&over, || self.bench.run(&tests, Limit::NONE, false))
     }
 
     fn imports_are_gone(&self, file: &str) -> bool {
