@@ -92,13 +92,13 @@ fn learn(root: &Path, data: &Path, path: &Path, words: &[&str]) -> Result<Learne
 
 fn asks(rule: &str, file: &str) -> String {
     format!(
-        "The same failure again after an edit: {rule} in {file}. Both fixes shared an assumption. Name it, test it, then run: hard-eng learn --cause "
+        "The same failure again after an edit: {rule} in \"{file}\". Both fixes shared an assumption. Name it, test it, then run: hard-eng learn --cause "
     )
 }
 
 fn asks_again(times: u32, rule: &str, file: &str) -> String {
     format!(
-        "The same failure {times} times now after edits: {rule} in {file}. The fixes shared an assumption. Name it, test it, then run: hard-eng learn --cause "
+        "The same failure {times} times now after edits: {rule} in \"{file}\". The fixes shared an assumption. Name it, test it, then run: hard-eng learn --cause "
     )
 }
 
@@ -316,7 +316,11 @@ fn a_pass_starts_the_count_again_and_keeps_the_record() -> Tested {
     second(&app, &session)?;
     app.report(&[])?;
     app.edit()?;
-    assert_eq!(session.turn_end()?, Value::Null);
+    let passed = session.told()?;
+    assert!(
+        passed.starts_with("hard-eng check passes. Still owed: dart-lines-covered."),
+        "{passed}"
+    );
     let told = app.learn(&[])?;
     assert!(
         told.out.contains("2 sightings, 0 since the last pass"),
@@ -337,7 +341,10 @@ fn a_stopped_run_a_bad_report_and_a_helper_at_work_count_nothing() -> Tested {
     write(&app.root, "tools.lock.json", "{")?;
     for _ in 0..2 {
         let reason = app.fails(&session)?;
-        assert!(reason.starts_with("hard-eng: "), "{reason}");
+        assert!(
+            reason.starts_with("dart-analyze, dart-format: not run, "),
+            "{reason}"
+        );
         assert!(is_silent(&reason), "{reason}");
     }
     fs::remove_file(app.root.join("tools.lock.json"))?;
@@ -377,7 +384,9 @@ fn more_causes_at_once_name_the_most_seen_one_and_count_the_others() -> Tested {
     let third = app.fails(&session)?;
     let line = third.lines().next().unwrap_or_default();
     assert!(
-        line.starts_with(&asks_again(3, "unused_local", "lib/c.dart and 2 more")),
+        line.starts_with(
+            &asks_again(3, "unused_local", "lib/c.dart").replace(". The", " and 2 more. The")
+        ),
         "{third}"
     );
     Ok(())
@@ -443,7 +452,7 @@ fn an_answer_ends_the_ask_and_two_more_failures_bring_it_back() -> Tested {
     let back = app.fails(&session)?;
     let line = back.lines().next().unwrap_or_default();
     assert!(
-        line.starts_with("The same failure 4 times now after edits: unused_import in lib/main.dart. The answer given before was not enough (assumed \"the import is used by the tests\"). Name another assumption, test it, then run: hard-eng learn --cause "),
+        line.starts_with("The same failure 4 times now after edits: unused_import in \"lib/main.dart\". The answer given before was not enough (assumed \"the import is used by the tests\"). Name another assumption, test it, then run: hard-eng learn --cause "),
         "{back}"
     );
     assert_eq!(id_of(line)?, id);
@@ -660,6 +669,10 @@ fn writers_at_the_same_time_lose_no_record() -> Tested {
     let session = app.session(Client::Claude);
     assert!(is_silent(&app.fails(&session)?));
     let rules: Vec<String> = (0..12).map(|number| format!("fault_{number}")).collect();
+    let file = record(&app.data)?;
+    let held = fs::File::create(file.with_extension("lock"))?;
+    held.lock()?;
+    let before = fs::read(&file)?;
     std::thread::scope(|scope| -> Tested {
         let writers: Vec<_> = rules
             .iter()
@@ -674,9 +687,13 @@ fn writers_at_the_same_time_lose_no_record() -> Tested {
                 })
             })
             .collect();
+        std::thread::sleep(Duration::from_secs(3));
+        let during = fs::read(&file)?;
+        drop(held);
         for writer in writers {
             writer.join().map_err(|_| "a writer stopped")??;
         }
+        assert!(during == before, "a writer did not wait for the lock");
         Ok(())
     })?;
     let told = app.learn(&[])?;
@@ -775,5 +792,534 @@ fn the_lines_of_the_real_jobs_name_their_rule_and_file() -> Tested {
         let part = format!("{cause} in {LIST}: 2 sightings");
         assert!(told.out.contains(&part), "{part}\n{}", told.out);
     }
+    Ok(())
+}
+
+/// An edit, and then a turn end that has nothing to block.
+fn passes(app: &App, session: &Session) -> Tested {
+    app.report(&[])?;
+    app.edit()?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "{reply}");
+    Ok(())
+}
+
+#[test]
+fn a_path_that_leaves_the_project_through_dots_is_kept_by_its_last_part() -> Tested {
+    let app = app("learn-dots")?;
+    let session = app.session(Client::Claude);
+    app.report(&[
+        (
+            "../../../../home/someone/private/x.dart",
+            1,
+            "unused_import",
+        ),
+        ("lib/../lib/./main.dart", 1, "dead_code"),
+    ])?;
+    assert!(is_silent(&app.fails(&session)?));
+    let kept = fs::read_to_string(record(&app.data)?)?;
+    assert!(!kept.contains("home/someone"), "{kept}");
+    let told = app.learn(&[])?.out;
+    assert!(told.contains("unused_import in x.dart: "), "{told}");
+    assert!(told.contains("dead_code in lib/main.dart: "), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_file_address_in_a_report_is_kept_as_a_path_of_the_project() -> Tested {
+    let app = app("learn-address")?;
+    let session = app.session(Client::Codex);
+    let root = hard_eng::git::shown(&app.root.canonicalize()?);
+    let inside = format!("file://{root}/{MAIN}");
+    app.report(&[
+        ("file:///home/someone/z.dart", 1, "unused_import"),
+        (&inside, 1, "dead_code"),
+    ])?;
+    assert!(is_silent(&app.fails(&session)?));
+    let kept = fs::read_to_string(record(&app.data)?)?;
+    assert!(!kept.contains("home/someone"), "{kept}");
+    let told = app.learn(&[])?.out;
+    assert!(told.contains("unused_import in z.dart: "), "{told}");
+    assert!(told.contains("dead_code in lib/main.dart: "), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_cause_that_had_no_finding_while_another_one_blocked_is_counted_when_it_is_back() -> Tested {
+    let app = app("learn-gone")?;
+    let session = app.session(Client::Claude);
+    let all: &[Found] = &[
+        (MAIN, 1, "unused_import"),
+        (MAIN, 2, "unused_import"),
+        (MAIN, 3, "unused_import"),
+        ("lib/b.dart", 1, "dead_code"),
+    ];
+    app.report(all)?;
+    assert!(is_silent(&app.fails(&session)?));
+    app.report(&all[3..])?;
+    last_asks(&app.fails(&session)?, "dead_code", "lib/b.dart")?;
+    let file = record(&app.data)?;
+    age(&file, 1)?;
+    let before = fs::metadata(&file)?.modified()?;
+    let mut other = app.session(Client::Codex);
+    other.id = "the same files".into();
+    assert!(is_silent(&other.blocked()?));
+    assert_eq!(
+        fs::metadata(&file)?.modified()?,
+        before,
+        "nothing new, so nothing is written"
+    );
+    app.report(ONE)?;
+    last_asks(&app.fails(&session)?, "unused_import", MAIN)?;
+    Ok(())
+}
+
+fn fifo(path: &Path) -> Tested {
+    fs::remove_file(path).ok();
+    let made = std::process::Command::new("mkfifo").arg(path).status()?;
+    assert!(made.success());
+    Ok(())
+}
+
+/// What `act` gives, and its time. A program that waits on the FIFO is freed after a while, so that the test fails and does not stand.
+fn timed<T>(fifo: &Path, act: impl FnOnce() -> T) -> (T, Duration) {
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            if wait.recv_timeout(Duration::from_secs(20))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                let both_ends = fs::File::options().read(true).write(true).open(fifo);
+                std::thread::sleep(Duration::from_secs(2));
+                drop(both_ends);
+            }
+        });
+        let at = std::time::Instant::now();
+        let found = act();
+        drop(done);
+        (found, at.elapsed())
+    })
+}
+
+/// Far under the 10 seconds of the hook, and far over what a loaded machine needs.
+const FAST: Duration = Duration::from_secs(8);
+
+#[test]
+fn a_fifo_in_place_of_a_record_holds_no_turn_end() -> Tested {
+    let app = app("learn-fifo-record")?;
+    let session = app.session(Client::Claude);
+    assert!(is_silent(&app.fails(&session)?));
+    let file = record(&app.data)?;
+    fifo(&file)?;
+    let (reason, took) = timed(&file, || app.fails(&session));
+    let reason = reason?;
+    let step = format!("`rm {}`", hard_eng::git::shell_word(&file));
+    assert!(reason.contains(&step), "{reason}");
+    assert!(took < FAST, "{took:?}");
+    let (passed, took) = timed(&file, || passes(&app, &session));
+    passed?;
+    assert!(took < FAST, "{took:?}");
+
+    fs::remove_file(&file)?;
+    let other = file.with_file_name("writing-1-1");
+    fifo(&other)?;
+    let (passed, took) = timed(&other, || passes(&app, &session));
+    passed?;
+    assert!(took < FAST, "a file of another ending: {took:?}");
+    Ok(())
+}
+
+#[test]
+fn a_fifo_in_place_of_the_lock_holds_no_turn_end() -> Tested {
+    let app = app("learn-fifo-lock")?;
+    let session = app.session(Client::Claude);
+    assert!(is_silent(&app.fails(&session)?));
+    let lock = record(&app.data)?.with_extension("lock");
+    fifo(&lock)?;
+    let (reason, took) = timed(&lock, || app.fails(&session));
+    let reason = reason?;
+    assert!(took < FAST, "{took:?} {reason}");
+    assert!(
+        reason.starts_with("lib/main.dart:1 unused_import"),
+        "{reason}"
+    );
+    assert!(is_silent(&reason), "{reason}");
+    let (refused, took) = timed(&lock, || answer(&app, "00000000", &WHY));
+    let refused = refused?;
+    assert_eq!(refused.code, Some(2), "{}", refused.out);
+    assert!(refused.err.contains("cannot be locked"), "{}", refused.err);
+    assert!(took < FAST, "{took:?}");
+    Ok(())
+}
+
+#[test]
+fn a_record_larger_than_any_that_is_written_is_refused() -> Tested {
+    let app = app("learn-large")?;
+    let session = app.session(Client::Codex);
+    assert!(is_silent(&app.fails(&session)?));
+    let file = record(&app.data)?;
+    let whole = fs::read_to_string(&file)?;
+    fs::write(&file, format!("{whole}{}", " ".repeat(64 * 1024)))?;
+    let told = app.learn(&[])?;
+    assert_eq!(told.code, Some(2), "{}", told.out);
+    assert!(told.err.contains("cannot be read"), "{}", told.err);
+    Ok(())
+}
+
+#[test]
+fn an_old_record_or_a_half_written_one_with_an_open_count_starts_no_git_at_a_pass() -> Tested {
+    let app = app("learn-old-open")?;
+    let mut session = app.session(Client::Claude);
+    let bin = app.root.with_file_name("counting");
+    let log = app.root.with_file_name("started");
+    let path = hard_eng::git::path_text(&app.path)?.to_owned();
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> {}\nPATH={}\nexec git \"$@\"\n",
+        hard_eng::git::shell_word(&log),
+        hard_eng::git::shell_word(&app.path)
+    );
+    write(&bin, "git", &script)?;
+    let made = std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(bin.join("git"))
+        .status()?;
+    assert!(made.success());
+    let bin = hard_eng::git::path_text(&bin)?;
+    session.env = vec![("PATH", format!("{bin}:{path}").into())];
+    assert!(is_silent(&app.fails(&session)?));
+    let file = record(&app.data)?;
+    let open = fs::read(&file)?;
+    age(&file, 31)?;
+    let started = || -> Result<Vec<String>, Box<dyn Error>> {
+        fs::remove_file(&log).ok();
+        passes(&app, &session)?;
+        Ok(fs::read_to_string(&log)?
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    };
+    started()?;
+    let with_old = started()?;
+    fs::remove_file(&file)?;
+    let without = started()?;
+    assert_eq!(with_old.len(), without.len(), "{with_old:#?}\n{without:#?}");
+    fs::write(file.with_file_name("writing-1-1"), open)?;
+    let with_temporary = started()?;
+    assert_eq!(with_temporary.len(), without.len(), "{with_temporary:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_pass_after_the_answer_ends_what_the_answer_was_not_enough_for() -> Tested {
+    let app = app("learn-answer-pass")?;
+    let session = app.session(Client::Claude);
+    let id = second(&app, &session)?;
+    assert_eq!(answer(&app, &id, &WHY)?.code, Some(0));
+    passes(&app, &session)?;
+    app.report(ONE)?;
+    second(&app, &session)?;
+
+    passes(&app, &session)?;
+    assert_eq!(answer(&app, &id, &WHY)?.code, Some(0));
+    passes(&app, &session)?;
+    app.report(ONE)?;
+    second(&app, &session)?;
+
+    assert_eq!(answer(&app, &id, &WHY)?.code, Some(0));
+    assert!(is_silent(&app.fails(&session)?));
+    let back = app.fails(&session)?;
+    assert!(back.contains("was not enough"), "no pass between: {back}");
+    Ok(())
+}
+
+#[test]
+fn the_command_asks_for_an_answer_as_long_as_the_turn_end_does() -> Tested {
+    let app = app("learn-still-open")?;
+    let session = app.session(Client::Codex);
+    let id = second(&app, &session)?;
+    assert_eq!(answer(&app, &id, &WHY)?.code, Some(0));
+    assert!(is_silent(&app.fails(&session)?));
+    assert_eq!(app.learn(&[])?.code, Some(0));
+    assert!(app.fails(&session)?.contains("was not enough"));
+    let told = app.learn(&[])?;
+    assert_eq!(told.code, Some(1), "{}", told.out);
+    assert!(told.out.contains("the question is back"), "{}", told.out);
+    assert!(told.out.contains("Next step: "), "{}", told.out);
+    assert_eq!(answer(&app, &id, &WHY)?.code, Some(0));
+    let told = app.learn(&[])?;
+    assert_eq!(told.code, Some(0), "{}", told.out);
+    assert!(!told.out.contains("the question is back"), "{}", told.out);
+    Ok(())
+}
+
+#[test]
+fn an_answered_cause_stays_in_a_full_record() -> Tested {
+    let app = app("learn-answer-full")?;
+    let session = app.session(Client::Claude);
+    let long = format!("lib/{}", "deep-folder-name/".repeat(12));
+    many(&app, 200, &long)?;
+    app.fails(&session)?;
+    // Of causes of one age and count, the one with the first key is the first to go.
+    let kept: Value = serde_json::from_str(&fs::read_to_string(record(&app.data)?)?)?;
+    let causes = kept["record"]["causes"].as_object().ok_or("no causes")?;
+    let first = causes.keys().min().and_then(|key| key.get(..8));
+    let first = first.ok_or("no cause")?;
+    let texts = ["é", "è", "ê"].map(|letter| letter.repeat(300));
+    let words = [
+        "--assumed",
+        &texts[0],
+        "--seen",
+        &texts[1],
+        "--result",
+        &texts[2],
+    ];
+    let stored = answer(&app, first, &words)?;
+    assert_eq!(stored.code, Some(0), "{}", stored.err);
+    let told = app.learn(&[])?.out;
+    let line = told.lines().find(|line| line.starts_with(first));
+    assert!(
+        line.is_some_and(|line| line.contains(&texts[0])),
+        "the answer for {first} is gone"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_rule_is_named_as_the_report_shows_it() -> Tested {
+    let app = app("learn-shown-rule")?;
+    for rule in [
+        "eslint(no-debugger)",
+        "typescript(no-explicit-any)",
+        "react-hooks(rules-of-hooks)",
+        "jsx-a11y(alt-text)",
+        "next(google-font-display)",
+        "unicorn(prefer-date-now)",
+        "oxc(approx-constant)",
+        "react(jsx-key)",
+    ] {
+        let stored = app.learn(&escaped("js-lint", MAIN, "js-lint", rule))?;
+        assert_eq!(stored.code, Some(0), "{rule}: {}", stored.err);
+    }
+    for rule in [
+        "eslint(no-such-rule)",
+        "unicorn(no-debugger)",
+        "eslint(no-debugger",
+    ] {
+        let refused = app.learn(&escaped("js-lint", MAIN, "js-lint", rule))?;
+        assert_eq!(refused.code, Some(2), "{rule}: {}", refused.out);
+    }
+    Ok(())
+}
+
+/// The asking line of a second failure of `file`.
+fn asked_of(name: &str, file: &str) -> Result<(String, String), Box<dyn Error>> {
+    let app = app(name)?;
+    let session = app.session(Client::Claude);
+    app.report(&[(file, 1, "unused_import")])?;
+    assert!(is_silent(&app.fails(&session)?));
+    let reason = app.fails(&session)?;
+    let line = reason.lines().next_back().unwrap_or_default().to_owned();
+    Ok((line, reason))
+}
+
+#[test]
+fn the_question_quotes_the_file_name_and_cuts_a_long_one() -> Tested {
+    let odd = "lib/a \"b\" c.dart";
+    let (line, reason) = asked_of("learn-quoted", odd)?;
+    let quoted = format!("unused_import in {odd:?}. Both");
+    assert!(line.contains(&quoted), "{reason}");
+
+    let long = format!("lib/{}.dart", "é".repeat(300));
+    let (line, reason) = asked_of("learn-long-name", &long)?;
+    let end: String = long.chars().skip(long.chars().count() - 200).collect();
+    // The cut of the long report line takes the rule, so the job stands for it.
+    let cut = format!("dart-analyze in ...{end:?}. Both");
+    assert!(line.contains(&cut), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn an_unknown_id_names_at_most_ten_causes() -> Tested {
+    let app = app("learn-many-known")?;
+    let session = app.session(Client::Codex);
+    many(&app, 13, "lib")?;
+    app.fails(&session)?;
+    let refused = answer(&app, "00000000", &WHY)?;
+    assert_eq!(refused.code, Some(2), "{}", refused.out);
+    assert_eq!(
+        refused.err.matches("(dead_code in ").count(),
+        10,
+        "{}",
+        refused.err
+    );
+    assert!(refused.err.contains(" and 3 more"), "{}", refused.err);
+    Ok(())
+}
+
+#[test]
+fn an_escaped_fault_needs_a_file_of_the_base_and_says_what_was_checked() -> Tested {
+    let app = app("learn-on-base")?;
+    write(&app.root, "lib/old.dart", "void old() {}\n")?;
+    git(&app.root, &["add", "lib/old.dart"])?;
+    git(
+        &app.root,
+        &["commit", "-q", "-m", "an old file of the base"],
+    )?;
+    name_the_base(&app.root)?;
+    fs::remove_file(app.root.join("lib/old.dart"))?;
+    write(&app.root, "lib/new.dart", "void added() {}\n")?;
+    write(&app.root, "test/new_test.dart", "void main() {}\n")?;
+    app.edit()?;
+    let good = "test/new_test.dart";
+    for (file, by, why) in [
+        ("lib/new.dart", good, "base branch"),
+        (good, "no-debugger", "base branch"),
+        ("lib", good, "base branch"),
+        (MAIN, MAIN, "--now-by"),
+        (MAIN, "./lib//main.dart", "--now-by"),
+    ] {
+        let refused = app.learn(&escaped("null_value", file, "js-test", by))?;
+        assert_eq!(refused.code, Some(2), "{file} {by} {}", refused.out);
+        assert!(refused.err.contains(why), "{file} {by} {}", refused.err);
+        assert!(refused.err.contains("Next step: "), "{}", refused.err);
+    }
+    assert!(app.learn(&[])?.out.contains("Nothing is recorded"));
+
+    for (file, by, found_by) in [
+        (MAIN, good, "a file of the change against the base"),
+        ("lib/old.dart", "no-debugger", "a known rule"),
+    ] {
+        let stored = app.learn(&escaped("null_value", file, "js-test", by))?;
+        assert_eq!(stored.code, Some(0), "{}", stored.err);
+        for part in [
+            format!("as you state, null_value in {file} reached the base branch"),
+            format!(
+                "Checked: {file} is a file of the base branch, js-test is a job and {by} is {found_by}. Nothing else was checked"
+            ),
+        ] {
+            assert!(stored.out.contains(&part), "{part}\n{}", stored.out);
+        }
+        assert!(!stored.out.contains("These facts"), "{}", stored.out);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_same_escaped_fault_is_stored_once_also_from_a_folder_of_the_project() -> Tested {
+    let app = app("learn-again")?;
+    let words = escaped("null_value", MAIN, "dart-analyze", "no-debugger");
+    for _ in 0..2 {
+        let stored = app.learn(&words)?;
+        assert_eq!(stored.code, Some(0), "{}", stored.err);
+    }
+    let below = learn(&app.root.join("lib"), &app.data, &app.path, &words)?;
+    assert_eq!(below.code, Some(0), "{}", below.err);
+    let told = app.learn(&[])?.out;
+    assert_eq!(told.matches("escaped ").count(), 1, "{told}");
+    let other = app.learn(&escaped("null_value", MAIN, "dart-analyze", "no-var"))?;
+    assert_eq!(other.code, Some(0), "{}", other.err);
+    let told = app.learn(&[])?.out;
+    assert_eq!(told.matches("escaped ").count(), 2, "{told}");
+    Ok(())
+}
+
+#[test]
+fn two_repositories_with_a_branch_of_one_name_keep_their_own_records() -> Tested {
+    let one = app("learn-repository-one")?;
+    let mut two = app("learn-repository-two")?;
+    two.data.clone_from(&one.data);
+    assert!(is_silent(&one.fails(&one.session(Client::Claude))?));
+    two.edit()?;
+    let mut session = two.session(Client::Claude);
+    session.id = "of the second repository".into();
+    assert!(is_silent(&two.fails(&session)?), "another repository");
+    assert_eq!(files(&one.data.join("hard-eng/learn"), "json").len(), 2);
+    Ok(())
+}
+
+#[test]
+fn another_worktree_of_the_branch_goes_on_with_the_same_count() -> Tested {
+    let app = app("learn-worktree")?;
+    assert!(is_silent(&app.fails(&app.session(Client::Claude))?));
+    git(&app.root, &["switch", "-q", "--detach"])?;
+    let other = app.root.with_file_name("other");
+    let place = hard_eng::git::path_text(&other)?;
+    git(&app.root, &["worktree", "add", "-q", place, "work"])?;
+    let packages = ".dart_tool/package_config.json";
+    let config = fs::read_to_string(app.root.join(packages))?;
+    write(&other, packages, &config)?;
+    write(&other, MAIN, "void main() { }\n// in the other worktree\n")?;
+    let mut session = app.session(Client::Codex);
+    session.id = "in the other worktree".into();
+    session.root.clone_from(&other);
+    session.cwd = other;
+    last_asks(&session.blocked()?, "unused_import", MAIN)?;
+    Ok(())
+}
+
+#[test]
+fn two_projects_of_one_repository_keep_their_own_causes_and_counts() -> Tested {
+    let app = app("learn-projects")?;
+    let config = fs::read_to_string(app.root.join(".dart_tool/package_config.json"))?;
+    let project = |name: &str, edits: usize| -> Result<App, Box<dyn Error>> {
+        let root = app.root.join("mono").join(name);
+        write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+        write(&root, "pubspec.yaml", "name: app\n")?;
+        write(&root, MAIN, "void main() {}\n")?;
+        write(&root, ".dart_tool/package_config.json", &config)?;
+        Ok(App {
+            root,
+            data: app.data.clone(),
+            path: app.path.clone(),
+            edits: std::cell::Cell::new(edits),
+        })
+    };
+    let (one, two) = (project("one", 0)?, project("two", 100)?);
+    git(&app.root, &["add", "-A"])?;
+    git(&app.root, &["commit", "-q", "-m", "two projects"])?;
+    name_the_base(&app.root)?;
+    let first = one.session(Client::Claude);
+    let mut other = two.session(Client::Claude);
+    other.id = "of the second project".into();
+
+    app.report(&[(MAIN, 1, "unused_import"), (MAIN, 2, "unused_import")])?;
+    assert!(is_silent(&one.fails(&first)?));
+    assert!(
+        is_silent(&two.fails(&other)?),
+        "the same rule and file name"
+    );
+    let told = app.learn(&[])?.out;
+    for name in ["one", "two"] {
+        let part = format!("unused_import in {MAIN} of the project mono/{name}/: 1 sighting");
+        assert!(told.contains(&part), "{part}\n{told}");
+    }
+
+    app.report(&[])?;
+    two.edit()?;
+    let reply = other.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "{reply}");
+    app.report(ONE)?;
+    assert!(
+        is_silent(&one.fails(&first)?),
+        "fewer findings than at the first sighting"
+    );
+    last_asks(&one.fails(&first)?, "unused_import", MAIN)?;
+
+    let from = app.root.join("mono/one/lib");
+    let words = escaped("null_value", MAIN, "dart-analyze", "no-debugger");
+    let stored = learn(&from, &app.data, &app.path, &words)?;
+    assert_eq!(stored.code, Some(0), "{}", stored.err);
+    let told = app.learn(&[])?.out;
+    let part = "null_value in lib/main.dart of the project mono/one/, missed by";
+    assert!(told.contains(part), "{told}");
+
+    fs::remove_file(app.root.join("AGENTS.md"))?;
+    let outside = app.learn(&words)?;
+    assert_eq!(outside.code, Some(2), "{}", outside.out);
+    assert!(
+        outside.err.contains("--root <project folder>"),
+        "{}",
+        outside.err
+    );
     Ok(())
 }
