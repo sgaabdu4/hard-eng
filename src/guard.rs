@@ -3,6 +3,7 @@ mod host;
 mod options;
 mod shell;
 mod values;
+mod wait;
 
 use options::{Argument, Form};
 pub(crate) use shell::is_pair;
@@ -12,6 +13,8 @@ use std::cell::OnceCell;
 /// Why a command is refused, with the step to take.
 enum Refusal {
     Named(String),
+    /// A direct merge, which only a Hard Eng project has another way for.
+    Merge(String),
     /// A word that decides is built at run time.
     Hidden(&'static str),
 }
@@ -19,7 +22,7 @@ enum Refusal {
 impl Refusal {
     fn text(self) -> String {
         match self {
-            Refusal::Named(text) => text,
+            Refusal::Named(text) | Refusal::Merge(text) => text,
             Refusal::Hidden(what) => format!(
                 "The guard cannot read {what} in this command, because a variable or a substitution stands in its place. Write the word itself."
             ),
@@ -27,10 +30,31 @@ impl Refusal {
     }
 }
 
-/// The first refusal of a shell command. `base` gives the base branch of the project, if it is known.
+/// What the guard has to know of the place where a command starts.
+pub struct Place<'p> {
+    /// The base branch of the project, if it is known.
+    pub base: &'p dyn Fn() -> Option<String>,
+    pub is_project: &'p dyn Fn() -> bool,
+    /// The client does not wait for the command, or does not say.
+    pub in_background: bool,
+}
+
+/// The first refusal of a shell command in a project, without a word on its waits.
 pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<String> {
+    refusal_at(
+        command,
+        &Place {
+            base,
+            is_project: &|| true,
+            in_background: true,
+        },
+    )
+}
+
+/// The first refusal of a shell command.
+pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
     let asked = OnceCell::new();
-    let base = &|| asked.get_or_init(base).clone();
+    let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
     let mut texts = vec![command.to_owned()];
     while let Some(text) = texts.pop() {
@@ -44,8 +68,10 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         texts.extend(reading.quoted.iter().cloned());
         for call in &reading.calls {
             for made in values::calls(&reading, call, &mut left) {
-                if let Some(refusal) = judge(made, base, &mut texts) {
-                    return Some(refusal.text());
+                match judge(made, base, &mut texts) {
+                    Some(Refusal::Merge(_)) if !(place.is_project)() => {}
+                    Some(refusal) => return Some(refusal.text()),
+                    None => {}
                 }
             }
         }
@@ -58,7 +84,8 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
             ));
         }
     }
-    None
+    let waits = || wait::refusal(command).filter(|_| !place.in_background);
+    waits().map(Refusal::text)
 }
 
 /// The words of each program that a shell command starts, and of a program that only starts it.
@@ -127,7 +154,9 @@ fn judge(
                 host::judge("gh", words, &call.input, base),
                 host::judge("glab", words, &call.input, base),
             ];
-            let named = |found: &Option<Refusal>| matches!(found, Some(Refusal::Named(_)));
+            let named = |found: &Option<Refusal>| {
+                matches!(found, Some(Refusal::Named(_) | Refusal::Merge(_)))
+            };
             judged
                 .iter()
                 .any(named)
@@ -244,6 +273,9 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
                 }
                 _ => {}
             }
+        }
+        if name == "timeout" {
+            call.limit = words.get(at).cloned();
         }
         at += found.operands;
         while found.assignments

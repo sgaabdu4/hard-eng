@@ -153,7 +153,7 @@ fn merge_refusal(program: &str, what: &str) -> Refusal {
     } else {
         "Leave the merge to the person."
     };
-    Refusal::Named(format!("`{what}` merges directly. {step}"))
+    Refusal::Merge(format!("`{what}` merges directly. {step}"))
 }
 
 fn rule_refusal() -> Refusal {

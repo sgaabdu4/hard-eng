@@ -20,6 +20,7 @@ const DELETE_UNNAMED: &str = "deletes branches, and the command does not name ea
 const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
+const WAIT: &str = "can hold your turn for 30 seconds or more";
 const UNREAD: &str = "cannot read the part of this command";
 
 fn claude(command: &str, cwd: &Path) -> Value {
@@ -107,7 +108,7 @@ fn answer_with(
 
 /// Each row goes in once in the form of each client; every wrong row is named.
 fn judge(name: &str, rows: &[(&str, Option<&str>)]) -> Tested {
-    let cwd = scratch::scratch(&format!("guard-{name}"))?;
+    let cwd = project(&format!("guard-{name}"))?;
     let mut wrong = Vec::new();
     for (command, expected) in rows {
         for (client, input, root) in [
@@ -1181,7 +1182,7 @@ fn a_variable_is_judged_by_the_words_that_the_shell_makes_of_it() -> Tested {
         ],
         None,
     ));
-    let cwd = scratch::scratch("guard-bash")?;
+    let cwd = project("guard-bash")?;
     let mut wrong = Vec::new();
     for (script, expected) in &rows {
         let found = answer(&claude(script, &cwd), None)?;
@@ -1458,7 +1459,7 @@ fn without_an_answer_of_git_only_the_two_usual_base_branches_are_guarded() -> Te
 
 #[test]
 fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
-    let cwd = scratch::scratch("guard-words")?;
+    let cwd = project("guard-words")?;
     for (command, reason) in [
         (
             "git commit -nm x",
@@ -1492,4 +1493,140 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
+    let refused = [
+        "sleep 30",
+        "sleep 1m",
+        "sleep 20 20",
+        "sleep infinity",
+        "npm run build && sleep 120 && cat log",
+        "server & sleep 45; curl localhost:3000",
+        "/bin/sleep 60",
+        "timeout 60 sleep 100",
+        "S=60; sleep $S",
+        "while true; do sleep 10; done",
+        "until curl -sf localhost:3000; do sleep 1; done",
+        "until [ -f done ]; do sleep 0.2; done",
+        "for i in $(seq 1 50); do gh pr checks 5; sleep 10; done",
+        "for i in $(seq 50); do sleep 1; done",
+        "for i in {1..10}; do sleep 5; done",
+        "for i in 1 2 3; do sleep 10; done",
+        "for ((i=0; i<30; i++)); do sleep 1; done",
+        "for ((i=1; i<=30; i++)); do sleep 1; done",
+        "for i in $(seq 1 60); do sleep $T; done",
+        "for f in *.txt; do sleep 1; done",
+        "while read -r f; do sleep 1; done < list",
+        "for a in 1 2 3; do for b in 1 2 3 4; do sleep 3; done; done",
+        "for i in 1 2 3; do bash -c 'sleep 12'; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge 40 ] && break; sleep 1; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge $max ] && break; sleep 1; done",
+        "n=0; until ok; do n=$((n+1)); echo $n; sleep 1; done",
+        "until [ \"$(wc -l < f)\" -ge 5 ]; do sleep 1; done",
+        "until [ $n -ge 5 ]; do n=$(wc -l < f); sleep 1; done",
+        "while true; do date; sleep 5; done | head -100",
+        "bash -c 'until ok; do sleep 2; done'",
+        "sh <<'E'\nuntil ok; do sleep 2; done\nE",
+        "bash <<E\nwhile true; do sleep 2; done\nE",
+        "eval 'while true; do sleep 2; done'",
+        "timeout 300 bash -c 'until ok; do sleep 2; done'",
+        "wait_up() { until ok; do sleep 1; done; }; wait_up",
+        "a() { sleep 40; }; b() { a; }; b",
+        "(while true; do sleep 1; done)",
+        "echo x & while true; do sleep 1; done",
+    ];
+    let passes = [
+        "sleep 5",
+        "sleep 29",
+        "sleep 2; sleep 2",
+        "sleep \"$T\"",
+        "server & sleep 3; curl localhost:3000",
+        "for i in 1 2 3; do cmd && break; sleep 2; done",
+        "for i in 1 2 3 4 5; do cmd && break; sleep 5; done",
+        "for i in {1..10}; do cmd && break; sleep 1; done",
+        "for i in $(seq 1 20); do cmd && break; sleep 1; done",
+        "for i in $(seq 5 -1 1); do cmd; done",
+        "for ((i=0; i<10; i++)); do sleep 1; done",
+        "for ((i=1; i<=5; i++)); do sleep 2; done",
+        "for i in 1 2 3; do cmd && break; sleep $((i * 2)); done",
+        "for i in 1 2 3; do sleep $i; done",
+        "n=0; until ok; do n=$((n+1)); [ \"$n\" -ge 4 ] && break; sleep $((2**n)); done",
+        "i=0; while [ $i -lt 10 ]; do ok && break; i=$((i+1)); sleep 1; done",
+        "i=0; while true; do ok && break; ((++i > 10)) && exit 1; sleep 1; done",
+        "try() { local max=3 n=0; until ok; do n=$((n+1)); [ $n -ge $max ] && return 1; sleep 2; done; }; try",
+        "for f in *.txt; do gh issue create -F \"$f\"; sleep 0.5; done",
+        "while read -r f; do echo \"$f\"; sleep 0.2; done < list",
+        "for i in $(seq 1 50); do cat $i; done",
+        "while true; do sleep 10; done &",
+        "(while true; do sleep 10; done) > log 2>&1 &",
+        "{ sleep 60; echo late; } &",
+        "sleep 300 & pid=$!; kill $pid",
+        "sleep 60 && echo x &",
+        "nohup bash -c 'while true; do date; sleep 60; done' > log 2>&1 &",
+        "poll() { while true; do sleep 5; done; }; poll > log &",
+        "a() { sleep 40; }; b() { a; }; b &",
+        "stop() { sleep 60; }",
+        "for i in 1 2 3 4 5 6 7 8; do (sleep 10; echo $i) & done; wait",
+        "timeout 20 bash -c 'until ok; do sleep 1; done'",
+        "timeout -k 5 20 sleep 100",
+        "python3 - <<'E'\ns='''\nfor i in 1 2 3; do\n  sleep 20\ndone\n'''\nE",
+        "node - <<'E'\nconst s = `\nuntil ok; do\n  sleep 2\ndone\n`\nE",
+        "cat > wait.sh <<'E'\nwhile true; do\n  sleep 10\ndone\nE",
+        "echo 'while true; do sleep 10; done'",
+        "tmux new -d 'while true; do sleep 10; done'",
+        "rg 'sleep 60' src",
+        "while true; do sleep 0; break; done",
+    ];
+    let place = |in_background| hard_eng::guard::Place {
+        base: &|| None,
+        is_project: &|| true,
+        in_background,
+    };
+    let judged = |command: &str| hard_eng::guard::refusal_at(command, &place(false));
+    let mut wrong = Vec::new();
+    for command in refused {
+        let reason = judged(command).unwrap_or_default();
+        if !reason.contains(WAIT) {
+            wrong.push(format!("passes: {command}\n  {reason}"));
+        }
+        let said = hard_eng::guard::refusal_at(command, &place(true));
+        assert_eq!(said, None, "in the background: {command}");
+    }
+    for command in passes {
+        if let Some(reason) = judged(command) {
+            wrong.push(format!("refused: {command}\n  {reason}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn outside_a_project_only_a_merge_is_not_refused() {
+    let judged = |command: &str, is_project: bool| {
+        let place = hard_eng::guard::Place {
+            base: &|| None,
+            is_project: &|| is_project,
+            in_background: false,
+        };
+        hard_eng::guard::refusal_at(command, &place).unwrap_or_default()
+    };
+    for command in [
+        "gh pr merge 5 --rebase --match-head-commit abc",
+        "gh api -X PUT repos/a/b/pulls/5/merge",
+        "glab mr merge 5",
+    ] {
+        assert!(judged(command, true).contains(MERGE), "{command}");
+        assert_eq!(judged(command, false), "", "{command}");
+    }
+    for (command, part) in [
+        ("git push --no-verify", SKIP),
+        ("git push --force origin main", BASE),
+        ("gh pr merge 5; git push --no-verify", SKIP),
+        ("gh api -X DELETE repos/a/b/rulesets/7", RULES),
+        ("sleep 60", WAIT),
+    ] {
+        assert!(judged(command, false).contains(part), "{command}");
+    }
 }

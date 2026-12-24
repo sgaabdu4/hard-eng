@@ -65,6 +65,31 @@ pub(super) struct Call {
     pub words: Vec<Word>,
     pub input: Vec<Word>,
     pub at: usize,
+    /// How long `timeout` lets it run.
+    pub limit: Option<Word>,
+}
+
+#[derive(Debug)]
+pub(super) struct Loop {
+    pub range: Range<usize>,
+    pub rounds: Rounds,
+}
+
+/// A variable that the text compares with a most or a least number.
+#[derive(Debug)]
+pub(super) struct Compared {
+    pub at: usize,
+    pub name: String,
+    pub to: Word,
+}
+
+#[derive(Debug)]
+pub(super) enum Rounds {
+    /// One for each word of the list.
+    Listed(Vec<Word>),
+    /// From one number up to another.
+    Counted(Option<f64>),
+    Open,
 }
 
 #[derive(Debug)]
@@ -89,7 +114,10 @@ pub(super) struct Reading {
     /// Variables that more than plain assignments set, `*` for all, and `@name` for the words of a function.
     pub unfollowed: HashSet<String>,
     pub functions: Vec<(Range<usize>, String)>,
-    pub loops: Vec<Range<usize>>,
+    pub loops: Vec<Loop>,
+    pub compared: Vec<Compared>,
+    /// The parts that the shell does not wait for.
+    pub background: Vec<Range<usize>>,
     /// Where a declaration keeps a variable inside its function.
     pub locals: Vec<(Range<usize>, String)>,
 }
@@ -223,25 +251,52 @@ struct Reader<'s> {
 impl Reader<'_> {
     fn visit(&mut self, node: Node<'_>) {
         match node.kind() {
+            "&" => {
+                let before = node.prev_named_sibling().map(|before| before.byte_range());
+                self.reading.background.extend(before);
+            }
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
             "for_statement" => {
-                self.reading.loops.push(node.byte_range());
                 let mut parts = children(node);
                 let is_list = node.child(0).is_some_and(|word| word.kind() == "for")
                     && parts.iter().any(|part| part.kind() == "in");
                 parts.retain(|part| LITERALS.contains(&part.kind()));
                 let values = parts.into_iter().map(|part| {
-                    let text = self.word(part).text;
-                    let is_plain = !text.contains(['*', '?', '[', '{', RUN_TIME]);
-                    Word::plain(if is_plain { &text } else { RUN_TEXT })
+                    let word = self.word(part);
+                    let is_plain = !word.text.contains(['*', '?', '[', '{', RUN_TIME]);
+                    let text = if is_plain { &word.text } else { RUN_TEXT };
+                    word.with(text.to_owned())
                 });
-                let values = is_list.then(|| values.collect());
+                let values: Option<Vec<Word>> = is_list.then(|| values.collect());
+                let listed = values
+                    .clone()
+                    .unwrap_or_else(|| vec![Word::plain(RUN_TEXT)]);
+                self.reading.loops.push(Loop {
+                    range: node.byte_range(),
+                    rounds: Rounds::Listed(listed),
+                });
                 self.assign(node.child(1), node.child(1), values);
             }
-            "while_statement" | "c_style_for_statement" => {
-                self.reading.loops.push(node.byte_range());
+            "while_statement" => {
+                let mut first = node.child_by_field_name("condition");
+                while let Some(list) = first.filter(|first| first.kind() == "list") {
+                    first = list.child(0);
+                }
+                let rounds = if first.is_some_and(|first| self.named(first) == "read") {
+                    Rounds::Listed(vec![Word::plain(RUN_TEXT)])
+                } else {
+                    Rounds::Open
+                };
+                self.reading.loops.push(Loop {
+                    range: node.byte_range(),
+                    rounds,
+                });
             }
+            "c_style_for_statement" => self.reading.loops.push(Loop {
+                range: node.byte_range(),
+                rounds: Rounds::Counted(self.counted(node)),
+            }),
             "expansion" | "binary_expression" | "unary_expression" | "postfix_expression" => {
                 let sets = |sign: &Node<'_>| {
                     let sign = sign.kind();
@@ -254,6 +309,9 @@ impl Reader<'_> {
                     |name: &Node<'_>| ["variable_name", "word", "subscript"].contains(&name.kind());
                 if parts.iter().any(sets) {
                     self.assign(name.filter(is_name), None, None);
+                }
+                if let [left, sign, right] = &*parts {
+                    self.compare(*left, *sign, *right);
                 }
             }
             "variable_assignment" => {
@@ -531,6 +589,38 @@ impl Reader<'_> {
         let words = self.source.get(from..to).unwrap_or_default();
         let words = words.split(|c| !part(c)).filter(|word| !word.is_empty());
         self.reading.unread.extend(words.map(str::to_owned));
+    }
+
+    fn compare(&mut self, left: Node<'_>, sign: Node<'_>, right: Node<'_>) {
+        let orders = ["-lt", "-le", "-gt", "-ge", "<", "<=", ">", ">="];
+        let left = self.slice(left.start_byte(), left.end_byte());
+        let name = left.trim_matches(['"', '$', '{', '}', '+']);
+        let is_name = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if is_name && orders.contains(&self.slice(sign.start_byte(), sign.end_byte())) {
+            self.reading.compared.push(Compared {
+                at: right.start_byte(),
+                name: name.to_owned(),
+                to: self.word(right),
+            });
+        }
+    }
+
+    /// The rounds of `((i = <number>; i < <number>; i++))`.
+    fn counted(&self, node: Node<'_>) -> Option<f64> {
+        let last = |field: &str| {
+            let part = node.child_by_field_name(field)?;
+            let parts = children(part);
+            let number = parts.last()?;
+            let number = self.slice(number.start_byte(), number.end_byte());
+            let sign = parts.get(1)?.kind();
+            Some((sign, number.parse::<f64>().ok()?))
+        };
+        let (_, from) = last("initializer")?;
+        match last("condition")? {
+            ("<", to) => Some(to - from),
+            ("<=", to) => Some(to - from + 1.0),
+            _ => None,
+        }
     }
 
     fn named(&self, node: Node<'_>) -> String {
