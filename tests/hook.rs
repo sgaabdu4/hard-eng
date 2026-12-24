@@ -1256,6 +1256,75 @@ fn a_failed_analyzer_is_not_started_again_for_the_same_files() -> Tested {
     Ok(())
 }
 
+fn is_running(pid: &str) -> Result<bool, Box<dyn Error>> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()?;
+    let state = text(&out.stdout);
+    Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
+}
+
+fn stops_in_time(session: &Session, pids: &Path) -> Result<String, Box<dyn Error>> {
+    let started = std::time::Instant::now();
+    let told = session.told()?;
+    let took = started.elapsed();
+    assert!(took >= Duration::from_secs(10), "{took:?}");
+    assert!(took < Duration::from_secs(13), "{took:?}");
+    assert!(
+        told.starts_with("hard-eng check did not finish in 10 seconds, so nothing is known about this turn end. This is not a pass. "),
+        "{told}"
+    );
+    let named = fs::read_to_string(pids)?;
+    assert!(named.lines().count() >= 2, "{named}");
+    for pid in named.lines() {
+        assert!(!is_running(pid)?, "{pid} still runs");
+    }
+    assert_eq!(session.kept(), 0);
+    Ok(told)
+}
+
+#[test]
+fn a_check_that_takes_too_long_is_stopped_with_its_programs_and_is_no_pass() -> Tested {
+    let pids = scratch("hook-slow-pids")?.join("pids");
+    let word = hard_eng::git::shell_word(&pids);
+    let slow = format!(
+        "#!/bin/sh\n(sleep 60 & echo $! >> {word})\nsleep 60 &\necho $! >> {word}\necho $$ >> {word}\nwait\n"
+    );
+    let (root, data, path) = dart("hook-slow", &slow)?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    session.env = vec![("PATH", path)];
+    let told = stops_in_time(&session, &pids)?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    let root = hard_eng::git::shell_word(&root.canonicalize()?);
+    let command = format!("run `hard-eng check --base {base} --root {root}`");
+    assert!(told.contains(&command), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_git_that_hangs_is_stopped_too() -> Tested {
+    let (root, data) = plain("hook-slow-git")?;
+    let pids = root.with_file_name("pids");
+    let word = hard_eng::git::shell_word(&pids);
+    let path = std::env::var("PATH")?;
+    let bin = root.with_file_name("bin");
+    stub(
+        &bin,
+        "git",
+        &format!(
+            "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' merge-base '*) sleep 60 & echo $! >> {word}; echo $$ >> {word}; wait ;; esac\nexec git \"$@\"\n"
+        ),
+    )?;
+    let mut session = Session::new(Client::Codex, &root, &data);
+    session.env = vec![("PATH", bin)];
+    let told = stops_in_time(&session, &pids)?;
+    assert!(
+        told.contains("run `hard-eng check --base <commit> --root "),
+        "{told}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
     let (root, data) = plain("hook-half-done")?;

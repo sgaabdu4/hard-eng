@@ -435,6 +435,20 @@ impl Booking<'_> {
     }
 }
 
+/// Stops each program that this process has started, again and again until the work ends. Gives the work a short time to clean up.
+pub(crate) fn stop_tools(is_done: impl Fn() -> bool) {
+    const CLEANUP: Duration = Duration::from_secs(1);
+    let started = std::time::Instant::now();
+    loop {
+        linux::kill_children();
+        signals::kill_groups();
+        if is_done() || started.elapsed() > CLEANUP {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub fn run<T>(
     root: &Path,
     job: &str,

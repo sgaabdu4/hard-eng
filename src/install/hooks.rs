@@ -1,5 +1,6 @@
 use super::InstallError;
 use crate::guard;
+use crate::hook;
 use crate::plain;
 use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::{CstArray, CstInputValue, CstNode, CstObject, CstRootNode};
@@ -13,6 +14,7 @@ pub(super) const CODEX: &str = ".codex/hooks.json";
 pub(super) const TRUST: &str = "Codex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.";
 const COMMAND: &str = "hard-eng hook";
 fn wanted() -> [(&'static str, CstInputValue); 2] {
+    let turn_end = CstInputValue::Number((hook::LIMIT * 2).as_secs().to_string());
     [
         (
             "PreToolUse",
@@ -24,7 +26,7 @@ fn wanted() -> [(&'static str, CstInputValue); 2] {
         (
             "Stop",
             json!({
-                "hooks": [{ "type": "command", "command": COMMAND, "timeout": 600 }],
+                "hooks": [{ "type": "command", "command": COMMAND, "timeout": (turn_end) }],
             }),
         ),
     ]
