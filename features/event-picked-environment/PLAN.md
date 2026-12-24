@@ -1,16 +1,16 @@
 # An environment picked by the event name is production only on the events that pick it (#1823)
 
-Status: Draft
+Status: Ready
 
 ## Outcome + scope
 
-The production rule reports no pull request finding for a job whose environment expression provably gives no production name on any pull request event of the workflow. Each other verdict stays as on the base. Non-goals: a new verdict on a push, a new refusal, a second reader of event tests, GitLab, the staging rule.
+The production rule reports no pull request finding for a job whose environment expression provably gives no production name on any event of the workflow that a pull request can start. Each other verdict stays as on the base. Non-goals: a new verdict on a push, a new refusal, a second reader of event tests, GitLab, the staging rule.
 Journeys: N/A — no person uses a screen or a message channel here; `check` prints findings.
 
 ## Sources + coverage
 
 Sources: issue #1823 (`issue.md`), read in full; the coordinator's builder brief and task message of 23 Dec 2026 (`brief.md`, `shared2.md`), read in full; the #1823 part of the private reproduction note, read in full.
-Reviewer: Pending
+Reviewer: a second reader read the sources and this plan. It found four faults that let a pull request pass or stay wrongly refused: other events that a pull request starts, a short production name, a name that goes on after its first line, and an arm in brackets. Each is repaired with a red test first. Its last comparison found one more, the events of a called workflow's caller, repaired in the same way.
 Deliverables: None
 
 - Issue, "A condition on `github.event_name` in the environment expression limits the events, as `push_only` already does for the job condition": In scope — A pull request finding goes away only where the expression provably gives no production on a pull request
@@ -32,16 +32,17 @@ Single source: whether a condition rules out a pull request event has one owner,
 
 ## Decisions + authorization
 
-Blockers: A second reader has not run. The plan has more than one source, and the builder's rules say "Start no subagent". Question to the coordinator: will you start a reader on the sources and this plan? The plan is Ready after its findings are repaired.
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026; the coordinator owns review, push and delivery.
 
 ### Facts that decide
 
-1. The environment value is exactly one `${{ … }}`. Its `||` arms hold only `==` and `!=` tests (a context name against a quoted text or a name), joined by `&&`, `||` and brackets (no function call). An arm can end in `&& '<name>'`, or be one `'<name>'`. Anything else: not read.
-2. For each arm that names production: the job conditions, the arm's tests, and the opposite of each earlier arm's tests (where those are one `&&` or one `||` chain) rule out each pull request event of the workflow, as `push_only` judges. An event context other than `github.event_name` makes the value not read.
-3. Fact 2 holds for each production arm → no pull request finding. Not read, or fact 2 fails → the verdict of the base.
-4. A push verdict never changes.
+1. The environment value is exactly one `${{ … }}`. Its `||` arms hold only `==` and `!=` tests (a context name against a quoted text or a name), joined by `&&`, `||` and brackets (no function call). An arm can end in `&& '<name>'`, or be one `'<name>'`; one pair of brackets can stand around such an arm. Anything else, also a name that goes on after its first line: not read.
+2. For each arm that names production: the job conditions, the arm's tests, and the opposite of each earlier arm's tests (where those are one `&&` or one `||` chain) rule out each event of the workflow that a pull request can start, as `push_only` judges. Names that count as production here: `production`, `prod`, `prd`, `live`. An event context other than `github.event_name` makes the value not read.
+3. A pull request can start each event but `push`, `workflow_dispatch`, `schedule`, `release` and `repository_dispatch`. A `workflow_call` workflow has the event name of its caller, so it counts as each request event and as one that no test names.
+4. Fact 2 holds for each production arm → no pull request finding. Not read, or fact 2 fails → the verdict of the base.
+5. A job condition that alone rules out `pull_request` and `pull_request_target` drops the finding, as on the base. A push verdict never changes.
 
 ### Table
 
@@ -65,6 +66,8 @@ Trigger columns: "develop" is `push: {branches: [main, develop]}`, "request" is 
 | unknown | `&&` main | a | a | R | R |
 | unknown | `\|\|` main | a‡ | a‡ | R | R |
 
+With one more trigger that a pull request can start (`merge_group`, `pull_request_review`, `issue_comment`, `workflow_run`, `workflow_call` and others), each `!= 'pull_request'` row and each `== 'pull_request' && 'staging' || 'production'` row marked a\* stays R; `== 'push'` stays a\*.
+
 Other forms: with a `pull_request_target` trigger, `!= 'pull_request'` rules out one of the two events only, so it stays refused; `== 'push'` rules out both. GitHub compares text with no regard to case, so the reader lowers the case of an event name before it judges.
 
 ## Acceptance + steps
@@ -72,6 +75,10 @@ Other forms: with a `pull_request_target` trigger, `!= 'pull_request'` rules out
 - [x] Regression: an environment picked by the event name counted as production on a pull request (#1823) → `tests/test_production_environment.py::test_an_environment_expression_table`; fixed files `.hooks/release_deploys.py`
 - [x] Each row of the table has its stated result, with the exact finding line → `tests/test_production_environment.py::test_an_environment_expression_table`
 - [x] A pull request finding goes away only where the expression provably gives no production on a pull request, also with `pull_request_target`, a job condition and other spellings → `tests/test_production_environment.py::test_a_pull_request_that_provably_gives_no_production_passes`
+- [x] Another event that a pull request can start must be ruled out too → `tests/test_production_environment.py::test_another_event_that_a_pull_request_can_start_must_be_ruled_out_too`
+- [x] A called workflow counts as each event of its caller → `tests/test_production_environment.py::test_a_called_workflow_that_picks_production_on_a_caller_event_is_refused`
+- [x] A short production name on a pull request stays refused → `tests/test_production_environment.py::test_a_short_production_name_on_a_pull_request_stays_refused`
+- [x] A name that goes on after its first line stays refused → `tests/test_production_environment.py::test_a_name_that_goes_on_after_its_first_line_stays_refused`
 - [x] An expression where a pull request picks production is still refused → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
 - [x] A push trigger that admits other branches is still refused → `tests/test_production_environment.py::test_an_environment_expression_table`
 - [x] An expression the reader cannot split keeps the verdict of the base → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
@@ -96,7 +103,7 @@ N/A — nothing visible changes but the absence of one finding line.
 ## Verification
 
 Result: Pending
-Evidence: Red first: 15 failed and 20 passed on the unchanged code. After the fix: the five release test files give 640 passed and the 1 baseline failure. A comparison of base and head, with its own evaluator of the expression, over 90,000 generated workflows: 4,177 changed, each only by a dropped pull request finding with no production on any tried assignment; 0 new findings; 0 changed push findings. The same comparison with the call rule removed reports unsound cases, so it can fail. The smallest reproduction loses the production line and keeps the staging line. The rule reports 0 findings on this repository and on its two skill submodules, on base and head, and it adds no refusal.
+Evidence: Red first: 15 failed and 20 passed on the unchanged code. The reader's faults: 13, then 2, then 6 failed before their fixes. After all fixes: the five release test files give 668 passed and the 1 baseline failure. A comparison of base and head, with its own evaluator of the expression, over 90,000 generated workflows, now also with a merge queue, `workflow_run`, `workflow_call`, `prod` and arms in brackets: 4,102 changed, each only by a dropped pull request finding with no production on any tried assignment; 0 new findings; 0 changed push findings. The same comparison with the first two pull request events only reports 171 unsound cases in 20,000, so it can fail. The rule reports 0 findings on this repository and on its two skill submodules, on base and head, and it adds no refusal.
 E2E: N/A — no person takes a journey; the tests call the rule that `check` runs on real workflow text.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model or paid call.
