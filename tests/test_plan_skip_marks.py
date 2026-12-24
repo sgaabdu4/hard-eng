@@ -40,6 +40,9 @@ def stop_reason(repository: Path, line: str) -> str:
         '| `a"b` | "excluded by the user" | passes |',
         '- The 7" screen shows "excluded by the user" in grey.',
         "- E2E lines and Sources lines may hold `N/A — user, <reason>`.",
+        "- [ ] The rule reads `N/A — user, chat: no device` → `tests/test_a.py::test_b`",
+        "- [ ] The rule reads `N/A — user, chat: no device` → HE-REAL-SERVICE-RUN",
+        "- [ ] The rule reads `N/A — user, chat: no device` → N/A — text only",
         "- [ ] " * 40 + "it reads `excluded by the user`.",
     ],
 )
@@ -70,6 +73,9 @@ def test_a_line_that_only_names_the_mark_passes(repository: Path, line: str) -> 
         "* [ ] `Real service: N/A — user, chat: no account`",
         "> Real service: `N/A — user, chat: no account`",
         "1. Real service: `N/A — user, chat: no account`",
+        "- [x] The page opens → `N/A — user, chat: no device`",
+        '- [x] The page opens → "N/A — user, chat: no device"',
+        "* [ ] The page opens (`N/A — user, chat: no device`)",
     ],
 )
 def test_a_real_skip_is_still_held(repository: Path, line: str) -> None:
