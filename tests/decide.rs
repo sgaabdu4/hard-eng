@@ -1652,6 +1652,21 @@ fn a_commit_of_documents_after_a_clean_round_lands_with_it() -> Result<(), Box<d
         let case = case.with_commit(&["-m", "a rule"])?;
         judged(&case)?.line("review-outdated: ")?;
     }
+    // The branch became one commit on its base after the round.
+    for (findings, is_clean) in [("[]", true), (MUST_FIX, false)] {
+        let case = unread(&format!("decide-documents-squashed-{is_clean}"))?;
+        reviewed_on(&case, "b", findings)?;
+        let root = &case.repo.root;
+        let start = git(root, &["merge-base", &case.repo.base, &case.head])?;
+        let one = ["commit-tree", "-p", &start, "-m", "one", &case.tree];
+        let head = git(root, &one)?;
+        let case = noted(Case { head, ..case })?;
+        if is_clean {
+            judged(&case)?.allows("the lines since then are a change of documents only");
+        } else {
+            judged(&case)?.line("review-")?;
+        }
+    }
     Ok(())
 }
 

@@ -1,5 +1,5 @@
 use hard_eng::git::Edit;
-use hard_eng::small_change::small;
+use hard_eng::small_change::{Parts, small};
 use std::collections::BTreeSet;
 
 fn edit(path: &str, added: usize, removed: usize) -> Edit {
@@ -12,7 +12,11 @@ fn edit(path: &str, added: usize, removed: usize) -> Edit {
 }
 
 fn judged(edits: &[Edit]) -> Option<String> {
-    small(edits, &BTreeSet::from(["packages/site".to_owned()]))
+    let parts = Parts {
+        packages: BTreeSet::from(["packages/site".to_owned()]),
+        taken_in: BTreeSet::from(["docs/taken.md".to_owned()]),
+    };
+    small(edits, &parts)
 }
 
 #[test]
@@ -157,10 +161,25 @@ fn documents_need_no_review_whatever_their_number_and_size() {
         edit(".windsurf/rules/a.md", 60, 0),
         edit("text/block.md", 60, 0),
         edit("packages/site/post.md", 30, 0),
+        edit("docs/taken.md", 30, 0),
         link,
     ] {
         assert_eq!(judged(&[long.clone(), other.clone()]), None, "{other:?}");
     }
     let near = edit("packages/site-notes/post.md", 30, 0);
     assert!(judged(&[near]).is_some());
+}
+
+#[test]
+fn in_a_package_at_the_top_only_the_top_and_docs_hold_documents() {
+    let parts = Parts {
+        packages: BTreeSet::from([String::new()]),
+        ..Parts::default()
+    };
+    for path in ["README.md", "docs/a.md", "docs/b/c.md"] {
+        assert!(small(&[edit(path, 30, 0)], &parts).is_some(), "{path}");
+    }
+    for path in ["src/pages/a.md", "documents/a.md", "src/docs/a.md"] {
+        assert_eq!(small(&[edit(path, 30, 0)], &parts), None, "{path}");
+    }
 }
