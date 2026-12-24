@@ -1023,3 +1023,28 @@ fn wrong_words_print_the_usage_of_batch_and_ask_the_host_nothing() -> Tested {
     assert_eq!(fake.targets().len(), 0);
     Ok(())
 }
+
+#[test]
+fn a_joined_tree_that_needs_an_ignored_source_file_gets_its_copy_and_blames_no_member() -> Tested {
+    let sum = "import { zero } from \"./generated/zero\";\nexport const sum = (a: number, b: number): number => a + b + zero;\n";
+    let project = Project::with(
+        "batch-generated",
+        &[(".gitignore", "node_modules\ngenerated/\n"), (SUM, sum)],
+    )?;
+    let first = project.pull(7, &[(NEW_TEST, &five())])?;
+    let second = project.pull(8, &[(SUM, &format!("{sum}export const none = 0;\n"))])?;
+    let pulls = [first, second];
+    project
+        .batch(&pulls)?
+        .stops(&["base-fails: js-test and js-types over every package"]);
+    let table = "packages/sum/generated/zero.ts";
+    project.write(&[(table, "export const zero = 0;\n")])?;
+    project.batch(&pulls)?.stays(&[
+        "stays: pull requests 7, 8.",
+        &format!("copied: 1 file that Git ignores, {table}, as it is now in this working tree."),
+    ]);
+    let broken = project.pull(9, &[(LONE_TEST, &lone_test("expect(1).toBe(2);"))])?;
+    let told = project.batch(&[pulls[0].clone(), broken])?;
+    told.stops(&["pull request 9: fails-alone: js-test"]);
+    Ok(())
+}
