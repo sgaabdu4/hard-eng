@@ -471,7 +471,7 @@
 - Bun gets all files in one command line. With about 28,000 files the line is too long. The format, lint and type jobs then do not run, and the answer is not a pass.
 - Keep the records of `whole` apart from those of `check`. A workflow that puts both into one archive gives two records of one job, and `decide` then refuses the pull request.
 - An app of Dart gets `dart-analyze` and the rules of this program only.
-- A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
+- A project with no JavaScript package gets no type job. The answer names each of its files that no job reads, and it can end with exit 0.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. No rule does that yet.
 
 ## Limits of the setup
