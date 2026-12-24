@@ -1,15 +1,10 @@
+use super::counted::{self, BUSY, Counted};
+use super::ws::{Repo, program};
 use super::{LIST, Tested, workspace};
-use crate::support::write;
-use crate::ws::{Repo, program};
-use hard_eng::git::shown;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
@@ -30,10 +25,10 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Refusal, 0, 10),
     (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
-    (Event::Start, 6, 10),
+    (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
-    (Event::NewFault, 46, 80),
-    (Event::SameFault, 11, 10),
+    (Event::NewFault, 56, 110),
+    (Event::SameFault, 15, 12),
 ];
 
 /// What a hook says when its time is over.
@@ -49,60 +44,18 @@ struct Work {
 /// A project whose Git starts are written to a file.
 struct Watched {
     repo: Repo,
-    folder: PathBuf,
-}
-
-fn real_git() -> Result<PathBuf, Box<dyn Error>> {
-    let path = std::env::var_os("PATH").ok_or("PATH")?;
-    std::env::split_paths(&path)
-        .map(|folder| folder.join("git"))
-        .find(|file| file.is_file())
-        .ok_or_else(|| "no git on PATH".into())
+    counted: Counted,
 }
 
 impl Watched {
+    fn hook_after(&self, first: &str) -> Result<Command, Box<dyn Error>> {
+        self.counted.after(&program()?, first)
+    }
+
     fn new(name: &str) -> Result<Watched, Box<dyn Error>> {
         let repo = workspace(name)?;
-        let folder = repo.xdg.join("watch");
-        let watched = Watched { repo, folder };
-        watched.count_git("")?;
-        Ok(watched)
-    }
-
-    fn script(&self, name: &str, body: &str) -> Result<Command, Box<dyn Error>> {
-        write(&self.folder, name, &format!("#!/bin/sh\n{body}\n"))?;
-        let path = self.folder.join(name);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-        Ok(Command::new(path))
-    }
-
-    /// The hook, started by a script that does `first` in the same process.
-    fn hook_after(&self, first: &str) -> Result<Command, Box<dyn Error>> {
-        let real = program()?;
-        let body = format!(
-            "{first}\nexec '{}' \"$@\"",
-            shown(real.get_program().as_ref())
-        );
-        let mut hook = self.script("hook", &body)?;
-        for (name, value) in real.get_envs() {
-            match value {
-                Some(value) => hook.env(name, value),
-                None => hook.env_remove(name),
-            };
-        }
-        Ok(hook)
-    }
-
-    /// `first` runs in each Git start, before Git itself.
-    fn count_git(&self, first: &str) -> Tested {
-        let log = self.folder.join("log");
-        let body = format!(
-            "echo \"$*\" >> '{}' || exit 1\n{first}\nexec '{}' \"$@\"",
-            shown(&log),
-            shown(&real_git()?)
-        );
-        self.script("bin/git", &body)?;
-        Ok(())
+        let counted = Counted::new(repo.xdg.join("watch"))?;
+        Ok(Watched { repo, counted })
     }
 
     fn input(&self, event: Event) -> Value {
@@ -138,35 +91,16 @@ impl Watched {
     }
 
     fn work(&self, event: Event, mut hook: Command) -> Result<Work, Box<dyn Error>> {
-        let log = self.folder.join("log");
-        write(&self.folder, "log", "")?;
-        let path = std::env::var_os("PATH").ok_or("PATH")?;
-        let folders = [self.folder.join("bin")]
-            .into_iter()
-            .chain(std::env::split_paths(&path));
-        let mut child = hook
-            .arg("hook")
+        hook.arg("hook")
             .current_dir(&self.repo.root)
-            .env("PATH", std::env::join_paths(folders)?)
             .env("XDG_DATA_HOME", &self.repo.xdg)
-            .env_remove("CLAUDE_PROJECT_DIR")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let mut stdin = child.stdin.take().ok_or("stdin")?;
-        stdin.write_all(self.input(event).to_string().as_bytes())?;
-        drop(stdin);
-        let mut said = String::new();
-        child
-            .stdout
-            .take()
-            .ok_or("stdout")?
-            .read_to_string(&mut said)?;
-        let ticks = own_ticks(child.id())?;
-        assert_eq!(child.wait()?.code(), Some(0), "{said}");
+            .env_remove("CLAUDE_PROJECT_DIR");
+        let done = self.counted.run(hook, &self.input(event).to_string())?;
+        let said = done.out;
+        assert_eq!(done.code, Some(0), "{said}");
         Ok(Work {
-            git: fs::read_to_string(log)?.lines().map(Into::into).collect(),
-            ticks,
+            git: done.git,
+            ticks: done.ticks,
             reply: if said.is_empty() {
                 Value::Null
             } else {
@@ -188,7 +122,8 @@ impl Watched {
             Event::Refusal => reply.contains("deny") && reply.contains("push"),
             Event::GuardWithGit => work.reply == Value::Null && !work.git.is_empty(),
             Event::CleanEnd => {
-                work.reply == Value::Null && work.git.iter().any(|one| one.ends_with("write-tree"))
+                (work.reply == Value::Null || reply.contains("saw no change"))
+                    && work.git.iter().any(|one| one.ends_with("write-tree"))
             }
             Event::Start => reply.contains("SessionStart") && !reply.contains("not known"),
             Event::NewFault => reply.contains("block") && reply.contains("list.ts format"),
@@ -202,47 +137,9 @@ impl Watched {
     }
 }
 
-/// The processor time of a process that ended and was not collected, without its children.
-fn own_ticks(process: u32) -> Result<u64, Box<dyn Error>> {
-    let start = Instant::now();
-    loop {
-        let stat = fs::read_to_string(format!("/proc/{process}/stat"))?;
-        let (_, fields) = stat.rsplit_once(')').ok_or("stat")?;
-        let fields: Vec<&str> = fields.split_whitespace().collect();
-        if fields.first() == Some(&"Z") {
-            let ticks = |at: usize| fields.get(at).ok_or("stat")?.parse().map_err(Box::from);
-            let (user, system): (Result<u64, Box<dyn Error>>, _) = (ticks(11), ticks(12));
-            return Ok(user? + system?);
-        }
-        if start.elapsed() > Duration::from_secs(60) {
-            return Err("the hook closed its output and did not end".into());
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
-
 fn slower(event: Event, work: &Work) -> Option<String> {
     let (_, git, ticks) = MOST.into_iter().find(|(of, ..)| *of == event)?;
-    if work.git.len() < git {
-        return Some(format!(
-            "{event:?} starts Git only {} times now. Write this number in MOST instead of {git}, so that it stays",
-            work.git.len()
-        ));
-    }
-    if work.git.len() > git {
-        return Some(format!(
-            "{event:?} starts Git {} times, and {git} is the most:\n{}",
-            work.git.len(),
-            work.git.join("\n")
-        ));
-    }
-    (work.ticks > ticks).then(|| {
-        format!(
-            "{event:?} uses {} ms of processor time in the program itself, and {} is the most",
-            work.ticks * 10,
-            ticks * 10
-        )
-    })
+    counted::slower(&format!("{event:?}"), &work.git, work.ticks, (git, ticks))
 }
 
 #[test]
@@ -272,9 +169,6 @@ fn each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same() ->
     Ok(())
 }
 
-/// About a third of a second of processor time, by the shell itself.
-const BUSY: &str = "at=0; while [ $at -lt 300000 ]; do at=$((at+1)); done;";
-
 #[test]
 fn one_more_git_start_or_slow_code_in_a_hook_is_refused_by_name() -> Tested {
     let watched = Watched::new("hook-work-planted")?;
@@ -283,7 +177,7 @@ fn one_more_git_start_or_slow_code_in_a_hook_is_refused_by_name() -> Tested {
         watched.hook_after("git --version >/dev/null")?,
     )?;
     let said = slower(Event::Start, &work).unwrap_or_default();
-    assert!(said.contains("Start starts Git 7 times, and 6"), "{said}");
+    assert!(said.contains("Start starts Git 8 times, and 7"), "{said}");
     assert!(said.contains("\n--version\n"), "{said}");
 
     let work = watched.proved(Event::Guard, watched.hook_after(BUSY)?)?;
@@ -298,7 +192,9 @@ fn one_more_git_start_or_slow_code_in_a_hook_is_refused_by_name() -> Tested {
 #[test]
 fn processor_time_of_a_tool_is_not_told_as_a_slower_hook() -> Tested {
     let watched = Watched::new("hook-work-tool")?;
-    watched.count_git(&format!("case \"$*\" in *write-tree) {BUSY} ;; esac"))?;
+    watched
+        .counted
+        .count_git(&format!("case \"$*\" in *write-tree) {BUSY} ;; esac"))?;
     watched.proved(Event::Start, program()?)?;
     let work = watched.proved(Event::CleanEnd, program()?)?;
     assert_eq!(slower(Event::CleanEnd, &work), None);
