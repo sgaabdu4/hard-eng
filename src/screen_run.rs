@@ -7,9 +7,9 @@ use crate::screen::{
 use crate::screen_browser::NoBrowser;
 use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
-    AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, SAVED_SCRIPT,
-    SETTLE_SCRIPT, Saved, Unread, VIEWS, capture, done, elements, elements_script, is_filled,
-    is_shown, is_still, look, look_script, place_key, start_script,
+    self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
+    LATE_VIEW, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, capture, done, elements,
+    elements_script, is_filled, is_shown, is_still, look, look_script, place_key, start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -701,6 +701,9 @@ impl<'a> Browser<'a> {
             self.act(&["wait", "--load", "networkidle"])?;
             self.see_all(entry)?;
         }
+        if asked.state == Some(LATE_VIEW) {
+            done(&self.eval(LAST_TRY_SCRIPT)?).map_err(Why::Unread)?;
+        }
         is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)
     }
 
@@ -986,6 +989,8 @@ pub struct Outcome {
     /// Each screen of the head that does not look the same as at the base, also when it has no fault.
     pub changed: Vec<Place>,
     moved: BTreeMap<Place, Vec<String>>,
+    /// Each screen of the head that looks the same while its data waits and after it failed.
+    pub no_error_view: Vec<Place>,
 }
 
 impl Outcome {
@@ -1048,7 +1053,9 @@ fn asked<'a>(origin: &'a str, path: &'a str, shown: &Shown<'a>) -> (Asked<'a>, &
 }
 
 fn is_view(shown: &Shown<'_>) -> bool {
-    shown.state.is_some_and(|(name, _)| VIEWS.contains(&name))
+    shown
+        .state
+        .is_some_and(|(name, _)| screen_page::is_view(name))
 }
 
 /// What one app shows.
@@ -1060,6 +1067,7 @@ struct Taken {
     ways: BTreeMap<String, String>,
     looks: BTreeMap<Place, String>,
     shapes: BTreeMap<Place, Shapes>,
+    no_error_view: Vec<Place>,
     measured: usize,
     stored: usize,
 }
@@ -1148,6 +1156,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         stored: base.stored + head.stored,
         ways: head.ways,
         moved,
+        no_error_view: head.no_error_view,
         changed,
     })
 }
@@ -1441,7 +1450,31 @@ fn take_views(
         views.partition(|(shown, _)| shown.sign_in.is_none() || plan.is_data_kept);
     for (views, count) in [(open, takers.len()), (signed, 1)] {
         let shown: Vec<Shown<'_>> = views.iter().map(|(shown, _)| *shown).collect();
-        let takes = in_turns(takers.get_mut(..count).unwrap_or_default(), &shown);
+        let takers = takers.get_mut(..count).unwrap_or_default();
+        let mut takes = in_turns(takers, &shown);
+        let late: Vec<usize> = (1..takes.len())
+            .step_by(VIEWS.len())
+            .filter(|at| is_same_view(&takes[at - 1], &takes[*at]))
+            .filter(|at| !matches!(&takes[*at], Ok(view) if view.look == views[*at].1.look))
+            .collect();
+        let again: Vec<Shown<'_>> = late
+            .iter()
+            .map(|at| Shown {
+                state: Some((LATE_VIEW, &[])),
+                ..shown[*at]
+            })
+            .collect();
+        for (at, take) in late.into_iter().zip(in_turns(takers, &again)) {
+            takes[at] = take.map(|mut view| {
+                view.facts.state = shown[at].state.map(|(name, _)| name.to_owned());
+                view
+            });
+            if is_same_view(&takes[at - 1], &takes[at]) {
+                let Shown { route, width, .. } = shown[at];
+                let state = shown[at].state.map(|(name, _)| name.to_owned());
+                taken.no_error_view.push((route.to_owned(), state, width));
+            }
+        }
         for ((shown, plain), take) in views.into_iter().zip(takes) {
             match take {
                 Ok(capture) if capture.look == plain.look => {}
@@ -1459,6 +1492,14 @@ fn take_views(
                 Err(all) => taken.miss(app, &shown, all, app == App::Base),
             }
         }
+    }
+}
+
+fn is_same_view(one: &Take, other: &Take) -> bool {
+    match (one, other) {
+        (Ok(one), Ok(other)) => one.look == other.look,
+        (Err(one), Err(other)) => one == other,
+        _ => false,
     }
 }
 
@@ -1808,6 +1849,12 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
         };
         let place = screen_text(route, state.as_deref(), *width);
         println!("looks different from the base: {place}{what}");
+    }
+    for (route, state, width) in &outcome.no_error_view {
+        let place = screen_text(route, state.as_deref(), *width);
+        println!(
+            "not proved: {place}: the page looks as it does while its data waits, so its error view did not come or it has none"
+        );
     }
     for (route, state, width) in outcome.without_data() {
         if !plan.told.see.contains_key(&route) {

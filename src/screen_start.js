@@ -36,13 +36,33 @@
   // The views of a page while its data does not come, or fails.
   const [view, at] = VIEW;
   if (view !== "" && location.pathname === at) {
-    const fails = view === "data-fails";
-    window.fetch = () => (fails ? Promise.reject(new TypeError("Failed to fetch")) : new Promise(() => {}));
+    const fails = view !== "data-waits";
+    window.fetch = () => {
+      kept.tried = performance.now();
+      return fails ? Promise.reject(new TypeError("Failed to fetch")) : new Promise(() => {});
+    };
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (...values) {
+      delete this.readyState;
+      return Reflect.apply(open, this, values);
+    };
     XMLHttpRequest.prototype.send = function () {
+      kept.tried = performance.now();
       if (!fails) return;
       setTimeout(() => {
+        Object.defineProperty(this, "readyState", { value: XMLHttpRequest.DONE, configurable: true });
+        this.dispatchEvent(new Event("readystatechange"));
         for (const name of ["error", "loadend"]) this.dispatchEvent(new ProgressEvent(name));
       });
+    };
+    // Data libraries ask again after 1, 2 and 4 seconds before they give up.
+    const [GAP, MOST_WAIT] = [4500, 15000];
+    kept.quiet = async () => {
+      const last = performance.now() + MOST_WAIT;
+      while (performance.now() < Math.min(last, (kept.tried ?? -GAP) + GAP)) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      return "quiet";
     };
   }
   let seed = 1;
