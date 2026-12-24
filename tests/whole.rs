@@ -132,7 +132,7 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(0), "{}", told.said);
-    let numbers = "hard-eng whole: 0 findings. 36 files: 32 judged in full, 1 in part, 3 read by no job. 8 rules not judged. ";
+    let numbers = "hard-eng whole: 0 findings. 36 files: 33 judged in full, 1 in part, 2 read only by the secret scan, 0 read by no job. 8 rules not judged. ";
     assert!(
         told.said.lines().any(|line| line.starts_with(numbers)),
         "{}",
@@ -140,6 +140,8 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     );
     assert_eq!(told.report["files_not_judged_in_full"], 1);
     assert_eq!(told.report["rules_not_judged"], 8);
+    let by_secrets = &told.report["files_read_only_by_the_secret_scan"];
+    assert!(!lists(by_secrets, "bun.lock"), "{}", told.said);
     let jobs = [
         "js-format",
         "js-lint",
@@ -217,7 +219,7 @@ fn a_project_with_no_package_names_each_file_that_no_type_job_judged() -> Fine {
     for part in [
         "load.ts:3 own-rules silent-drops",
         "with no answer of the types job: load.ts",
-        "read by no job: .sql, main.sql",
+        "read only by the secret scan: .sql, main.sql",
     ] {
         assert!(told.said.contains(part), "{}", told.said);
     }
@@ -304,22 +306,25 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
     git(&repo.root, &["commit", "-q", "-m", "module"])?;
     let told = whole(&repo)?;
     let by_no_job = &told.report["files_read_by_no_job"];
+    assert_eq!(
+        by_no_job,
+        &serde_json::json!(["packages/module"]),
+        "{}",
+        told.said
+    );
+    let by_secrets = &told.report["files_read_only_by_the_secret_scan"];
     for file in [
-        "packages/module",
         "packages/shared/src/App.vue",
         "tools/a.sql",
         "tools/m.go",
         "tools/run",
         "vendor/node_modules/x/i.js",
     ] {
-        let is_listed = by_no_job
-            .as_array()
-            .is_some_and(|all| all.iter().any(|one| one == file));
-        assert!(is_listed, "{file}: {}", told.said);
+        assert!(lists(by_secrets, file), "{file}: {}", told.said);
     }
     for note in [
-        "not judged: 1 file read by no job: .vue, packages/shared/src/App.vue",
-        "not judged: 1 file read by no job: .go, tools/m.go",
+        "not judged: 1 file read only by the secret scan: .vue, packages/shared/src/App.vue",
+        "not judged: 1 file read only by the secret scan: .go, tools/m.go",
         "not judged: 1 file with no types job, no package owns it: scripts/bad.ts",
         "not judged: 1 file with no types job, a setting that a tool reads: packages/shared/vite.config.ts",
         "not judged: 1 file with no analyzer, it is in no app at the root: apps/m/lib/a.dart",
@@ -329,14 +334,63 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
     }
     let part = &told.report["files_not_judged_in_full"];
     let none = by_no_job.as_array().map_or(0, Vec::len);
+    let secret = by_secrets.as_array().map_or(0, Vec::len);
     let files = told.report["files"].as_u64().unwrap_or(0);
     let full = &told.report["files_judged_in_full"];
     assert_eq!(part, 4, "{}", told.said);
-    let sum = full.as_u64().unwrap_or(0) + 4 + u64::try_from(none)?;
+    let sum = full.as_u64().unwrap_or(0) + 4 + u64::try_from(none + secret)?;
     assert_eq!(files, sum, "{}", told.said);
-    let numbers =
-        format!("{files} files: {full} judged in full, 4 in part, {none} read by no job.");
+    let numbers = format!(
+        "{files} files: {full} judged in full, 4 in part, {secret} read only by the secret scan, {none} read by no job."
+    );
     assert!(told.said.contains(&numbers), "{numbers}: {}", told.said);
+    Ok(())
+}
+
+fn lists(report: &Value, file: &str) -> bool {
+    report
+        .as_array()
+        .is_some_and(|all| all.iter().any(|one| one == file))
+}
+
+#[test]
+fn a_file_that_only_the_secret_scan_reads_is_not_said_to_be_read_by_no_job() -> Fine {
+    let repo = ready("whole-secret-only")?;
+    put(&repo, &[("tools/a.sql", "-- PLANTED-key\n")])?;
+    let told = whole(&repo)?;
+    assert!(
+        told.has("tools/a.sql:1 secrets test.planted"),
+        "{}",
+        told.said
+    );
+    let note = "not judged: 1 file read only by the secret scan: .sql, tools/a.sql";
+    assert!(told.has(note), "{}", told.said);
+    let by_secrets = &told.report["files_read_only_by_the_secret_scan"];
+    assert!(lists(by_secrets, "tools/a.sql"), "{}", told.said);
+    assert!(
+        !lists(&told.report["files_read_by_no_job"], "tools/a.sql"),
+        "{}",
+        told.said
+    );
+
+    fs::remove_dir_all(&repo.records)?;
+    let none = repo.root.with_file_name("no-scanners");
+    fs::create_dir(&none)?;
+    let without = whole_with(
+        &repo,
+        &[("HARD_ENG_TEST_SCANNERS", hard_eng::git::path_text(&none)?)],
+    )?;
+    assert!(
+        lists(&without.report["files_read_by_no_job"], "tools/a.sql"),
+        "{}",
+        without.said
+    );
+    assert_eq!(
+        without.report["files_read_only_by_the_secret_scan"],
+        serde_json::json!([]),
+        "{}",
+        without.said
+    );
     Ok(())
 }
 
