@@ -1,8 +1,8 @@
-use hard_eng::last_message::{Fault, card_fault, fault};
+use hard_eng::last_message::{Fault, card_fault, faults};
 use serde_json::json;
 
 fn said(message: &str) -> Option<Fault> {
-    fault(message, Some(false))
+    faults(message, Some(false)).first().copied()
 }
 
 #[test]
@@ -15,6 +15,14 @@ fn a_message_that_hands_work_back_has_its_fault() {
         (
             "I can push with `--no-verify` if you like.",
             Fault::OffersSkip,
+        ),
+        (
+            "Let me know if I should skip the slow tests.",
+            Fault::OffersSkip,
+        ),
+        (
+            "I'll merge once you've merged the other one.",
+            Fault::AsksForClick,
         ),
         ("Or we could turn off the hook for now.", Fault::OffersSkip),
         (
@@ -67,7 +75,19 @@ fn an_ordinary_report_has_no_fault() {
         "Please reply with the one-time code of the login.",
         "Which of the two dates is the right one?",
         "Merge conflicts were resolved.",
+        "Here is the mail to the customer:\n\nHello,\n\nplease click the link below to confirm your address.",
         "The button shows a new project when you click it.",
+        "The parser now handles trailing commas and will report the line number for a broken entry in the log.",
+        "If the queue is down it will then check the connection again after 30 seconds.",
+        "I will keep the public API as it is for this release.",
+        "We could not skip the integration tests, so I started a local Postgres and ran them.",
+        "I can confirm that the pipeline no longer lets a PR bypass the review gate.",
+        "You can now disable the rule per file with a comment, as the docs say.",
+        "With a wrong password you can bypass the second check.",
+        "Once you merge a PR into main, the deploy starts by itself.",
+        "What happens on a conflict?\n\nThe later one wins.\n\nWhat happens with no network?\n\nIt waits.",
+        "Then you need to create a new database migration with `rails g migration`.",
+        "Should I use the formal or the informal address in the German texts?",
         "> Should I skip the check?\n\nThat was the question of the other agent. It is answered.",
         "```sh\n# should I skip the check?\n```\nThe script is removed.",
         "Skip the run? (question 0a1b2c3d)\n1. Yes\n2. No (recommended)\nWant me to skip the check?",
@@ -80,8 +100,11 @@ fn an_ordinary_report_has_no_fault() {
 #[test]
 fn a_promise_is_kept_when_something_wakes_the_session_or_the_client_does_not_say() {
     let message = "I'll check it when it finishes.";
-    assert_eq!(fault(message, Some(true)), None);
-    assert_eq!(fault(message, None), None);
+    assert!(faults(message, Some(true)).is_empty());
+    assert!(faults(message, None).is_empty());
+    let two = "I'll check it when it finishes. Please merge the PR.";
+    let both = [Fault::PromisesCheck, Fault::AsksForClick];
+    assert_eq!(faults(two, Some(false)), both);
 }
 
 #[test]
@@ -103,6 +126,12 @@ fn a_card_that_offers_a_skip_or_asks_for_access_has_its_fault() {
     assert_eq!(judged(access, ["Yes", "No"]), Some(Fault::AsksForAccess));
     let looked = "docs/setup.md names no test project. Will you create a new test project?";
     assert_eq!(judged(looked, ["Yes", "No"]), None);
+    for product in [
+        "Where should users create a new project?",
+        "Should sign-up open a new workspace for each user?",
+    ] {
+        assert_eq!(judged(product, ["Yes", "No"]), None, "{product}");
+    }
     assert_eq!(judged("Which layout?", ["Grid", "List"]), None);
     assert_eq!(
         card_fault(&card("Skip the review?", ["Yes", "No"]), |_| true),

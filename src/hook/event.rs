@@ -72,7 +72,7 @@ struct Input {
     #[serde(default)]
     session_id: String,
     #[serde(default, deserialize_with = "soft")]
-    stop_hook_active: bool,
+    stop_hook_active: Option<bool>,
     #[serde(default)]
     source: String,
     #[serde(default, deserialize_with = "soft")]
@@ -178,7 +178,11 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         },
         "Stop" => Kind::TurnEnd {
             said: Said {
-                message: input.last_assistant_message,
+                // Without the field, a block could not end.
+                message: input
+                    .stop_hook_active
+                    .map(|_| input.last_assistant_message)
+                    .unwrap_or_default(),
                 is_woken: input
                     .background_tasks
                     .as_ref()
@@ -199,7 +203,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         kind,
         cwd: input.cwd,
         session: input.session_id,
-        is_continued: input.stop_hook_active,
+        is_continued: input.stop_hook_active.unwrap_or_default(),
     }))
 }
 
