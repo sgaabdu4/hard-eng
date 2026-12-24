@@ -85,7 +85,7 @@ fn grouped(found: Vec<Location>, texts: &Texts) -> BTreeMap<Group, BTreeSet<u32>
     groups
 }
 
-/// The added lines of each file. `None` stands for a file whose lines Git cannot compare.
+/// The added lines of each file. `None` stands for a file whose lines Git cannot compare or numbers in another way.
 struct Fresh(BTreeMap<String, Option<BTreeSet<u32>>>);
 
 impl Fresh {
@@ -201,6 +201,12 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     }
     let (found, partial) = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
+    for place in &found {
+        let is_uncounted = |text: &String| rules::has_own_line_ends(text);
+        if texts.get(&place.file).is_some_and(is_uncounted) {
+            fresh.0.insert(place.file.clone(), None);
+        }
+    }
     let on_new: BTreeSet<&str> = found
         .iter()
         .filter(|place| fresh.has(&place.file, place.line.unwrap_or(1)))
@@ -210,7 +216,9 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut sources = Texts::new();
     let moved = moved(run, &on_new)?;
     for (path, from) in &moved {
-        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path)) {
+        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path))
+            && !rules::has_own_line_ends(now)
+        {
             let lines = git::inserted_lines(&before, now);
             fresh.0.insert(path.clone(), Some(lines));
             sources.insert(from.clone(), before);
