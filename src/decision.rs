@@ -34,7 +34,7 @@ pub struct Facts<'a> {
     pub run: Option<&'a RunFact>,
     pub jobs: &'a [Job],
     pub records: &'a BTreeMap<String, Found>,
-    /// What the review of the head leaves open.
+    /// What the review and the proofs of the head leave open.
     pub unsettled: &'a [Reason],
 }
 
@@ -72,6 +72,8 @@ pub enum Reason {
     ReviewOutdated { read: String, next: String },
     ReviewOpen { points: usize, next: String },
     ReviewUnreadable { file: String, next: String },
+    ProofMissing { file: String, next: String },
+    ProofFailed { file: String, why: String },
 }
 
 impl Reason {
@@ -109,6 +111,8 @@ impl Reason {
             Reason::ReviewOutdated { .. } => "review-outdated",
             Reason::ReviewOpen { .. } => "review-open",
             Reason::ReviewUnreadable { .. } => "review-unreadable",
+            Reason::ProofMissing { .. } => "proof-missing",
+            Reason::ProofFailed { .. } => "proof-failed",
         }
     }
 
@@ -150,6 +154,8 @@ impl Reason {
             Reason::ReviewOutdated { read, next } => format!("the last review read the commit {read}, and the head commit has another tree or base. Next step: {next}"),
             Reason::ReviewOpen { points, next } => format!("the review of the head commit has {points} open must-fix point{}. Next step: {next}", if *points == 1 { "" } else { "s" }),
             Reason::ReviewUnreadable { file, next } => format!("the stored review {file} is damaged, so no stored review counts. Next step: {next}"),
+            Reason::ProofMissing { file, next } => format!("no stored run proves the regression rows of {file} for the tree and the base of this pull request. Next step: {next}"),
+            Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),
         }
     }
 }

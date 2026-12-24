@@ -1603,11 +1603,182 @@ fn only_a_yes_of_the_person_for_this_tree_stands_in_for_a_review() -> Result<(),
     Ok(())
 }
 
+const CRITERIA: &str = "features/total/criteria.json";
+const LOCK: &str = r#"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "t",
+    },
+    "packages/sum": {
+      "name": "@t/sum",
+      "version": "1.0.0",
+    },
+  },
+  "packages": {
+    "@t/sum": ["@t/sum@workspace:packages/sum"],
+  }
+}
+"#;
+
+fn criteria(proof: &Value) -> String {
+    json!({
+        "schema_version": 1, "outcome": "The total is right", "scope": "sum", "undo": "revert",
+        "criteria": [{"id": "total", "text": "The total is the sum", "proof": proof}],
+    })
+    .to_string()
+}
+
 fn write_all(repo: &Repo, files: &[(&str, &str)]) -> Result<(), Box<dyn Error>> {
     for (path, body) in files {
         let path = repo.root.join(path);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         fs::write(path, body)?;
+    }
+    Ok(())
+}
+
+/// A pull request with a test, and after it the fix that the test asks for.
+fn regression(name: &str, first: &str) -> Result<Case, Box<dyn Error>> {
+    regression_that(name, first, "")
+}
+
+/// The test runs `more` after its check has passed.
+fn regression_that(name: &str, first: &str, more: &str) -> Result<Case, Box<dyn Error>> {
+    let root = scratch::scratch(name)?.join("ws");
+    let mut repo = Repo {
+        records: root.with_file_name("records"),
+        xdg: root.with_file_name("xdg"),
+        root,
+        base: String::new(),
+    };
+    let sum = "packages/sum/index.ts";
+    let code =
+        |sign: &str| format!("export const sum = (a: number, b: number): number => a {sign} b;\n");
+    write_all(
+        &repo,
+        &[
+            (".gitignore", "node_modules\n"),
+            (
+                "package.json",
+                r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            ("bun.lock", LOCK),
+            (
+                "packages/sum/package.json",
+                r#"{"name":"@t/sum","version":"1.0.0","main":"index.ts"}"#,
+            ),
+            ("packages/sum/tsconfig.json", "{}\n"),
+            (sum, &code(first)),
+        ],
+    )?;
+    git(&repo.root, &["init", "-q"])?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let proof = json!({
+        "kind": "regression", "file": "packages/sum/sum.test.ts", "test": "keeps the total",
+        "fixes": [sum], "same_cause": ["secret-words"],
+    });
+    let test = &format!(
+        "import {{ expect, test }} from \"bun:test\";\nimport {{ sum }} from \"./index\";\ntest(\"keeps the total\", () => {{\n  expect(sum(2, 3)).toBe(5);\n  {more}\n}});\n"
+    );
+    let case = case_from(repo, "", |repo| {
+        write_all(
+            repo,
+            &[
+                (CRITERIA, &criteria(&proof)),
+                ("packages/sum/sum.test.ts", test),
+            ],
+        )?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "test"])?;
+        write_all(repo, &[(sum, &format!("{}// fixed\n", code("+")))])
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    Ok(case)
+}
+
+#[test]
+fn a_regression_row_is_refused_until_its_run_is_stored() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-proof", "-")?;
+    let answer = judged(&case)?;
+    let line = answer.line("proof-missing: ")?;
+    assert!(line.contains(CRITERIA), "{line}");
+    let told = case.follow(line)?;
+    assert!(told.contains("verified 1 rows"), "{told}");
+    judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
+    fs::write(case.repo.root.join("NOTES.md"), "late\n")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    case.review("[]")?;
+    judged(&case)?.line("proof-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_test_that_passes_before_its_fix_never_counts_as_a_proof() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-no-proof", "+")?;
+    for _ in 0..2 {
+        let answer = judged(&case)?;
+        let told = case.follow(answer.line("proof-missing: ")?)?;
+        assert!(told.contains("not verified"), "{told}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_run_that_fails_takes_an_earlier_proof_of_the_same_tree_away() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-proof-lost", "-")?;
+    let command = case.follow(judged(&case)?.line("proof-missing: ")?)?;
+    judged(&case)?.allows("Proof: 1 criteria file");
+    fs::write(case.repo.root.join("packages/sum/index.ts"), "changed")?;
+    let (_, again) = command
+        .split_once("hard-eng plan")
+        .ok_or("no plan command")?;
+    let again = again.lines().next().ok_or("no command")?;
+    let told = case.follow(&format!("Next step: `hard-eng plan{again}`"))?;
+    assert!(told.contains("nothing is verified"), "{told}");
+    judged(&case)?.line("proof-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_criteria_file_is_judged_with_no_stored_run_when_no_row_needs_one() -> Result<(), Box<dyn Error>>
+{
+    let with = |name: &str, file: &str, rule: &str| -> Result<Case, Box<dyn Error>> {
+        let body = criteria(&json!({"kind": "rule", "rule": rule}));
+        let case = case_from(repo(name, false)?, "", |repo| {
+            write_all(repo, &[(file, &body)])
+        })?;
+        git(
+            &case.repo.root,
+            &["checkout", "-q", "--detach", &case.repo.base],
+        )?;
+        case.review("[]")?;
+        Ok(case)
+    };
+    let good = with("decide-rule-row", CRITERIA, "fixed-waits-tests")?;
+    judged(&good)?.allows("Proof: 1 criteria file of this change is verified.");
+    for (name, file) in [
+        ("decide-bad-row", CRITERIA),
+        ("decide-bad-name", "goal.json"),
+    ] {
+        let bad = with(name, file, "no-such-rule")?;
+        let answer = judged(&bad)?;
+        let line = answer.line("proof-failed: ")?;
+        assert!(
+            line.contains(file) && line.contains("no-such-rule"),
+            "{line}"
+        );
+        let told = bad.follow(line)?;
+        assert!(told.contains("not verified"), "{told}");
+        let trees = git(&bad.repo.root, &["worktree", "list"])?;
+        assert_eq!(trees.lines().count(), 1, "{trees}");
     }
     Ok(())
 }
@@ -1685,6 +1856,61 @@ fn an_open_point_of_a_branch_that_left_the_head_ends_with_a_clean_review()
 }
 
 #[test]
+fn the_printed_command_names_the_working_tree_that_stands_at_the_head() -> Result<(), Box<dyn Error>>
+{
+    let folder = "project/features/total/criteria.json";
+    let body = criteria(&json!({"kind": "rule", "rule": "no-such-rule"}));
+    let case = case_from(moved_repo("decide-worktree")?, "project", |repo| {
+        write_all(repo, &[(folder, &body)])
+    })?;
+    let root = &case.repo.root;
+    git(root, &["checkout", "-q", "--detach", &case.repo.base])?;
+    let other = root.with_file_name("a task");
+    let other = hard_eng::git::path_text(&other)?;
+    git(
+        root,
+        &["worktree", "add", "-q", "-b", "task", other, &case.head],
+    )?;
+    let answer = judged(&case)?;
+    for (word, wanted) in [
+        ("review-missing: ", "Review brief: round 1 of "),
+        ("proof-failed: ", "not verified"),
+    ] {
+        let line = answer.line(word)?;
+        assert!(
+            line.contains(&format!("--root '{other}/project'`")),
+            "{line}"
+        );
+        assert!(!line.contains("switch"), "{line}");
+        let told = case.follow(line)?;
+        assert!(told.contains(wanted), "{told}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_criteria_file_that_cannot_be_read_is_a_failed_proof() -> Result<(), Box<dyn Error>> {
+    for (name, body, wanted) in [
+        ("decide-no-json", &b"{"[..], "not"),
+        ("decide-no-text", &b"\xff"[..], "is not UTF-8 text"),
+    ] {
+        let case = case_from(repo(name, false)?, "", |repo| {
+            write_all(repo, &[(CRITERIA, "")])?;
+            Ok(fs::write(repo.root.join(CRITERIA), body)?)
+        })?;
+        git(
+            &case.repo.root,
+            &["checkout", "-q", "--detach", &case.repo.base],
+        )?;
+        case.review("[]")?;
+        let answer = judged(&case)?;
+        let line = answer.line("proof-failed: ")?;
+        assert!(line.contains(wanted), "{line}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_review_of_a_part_of_the_change_does_not_count() -> Result<(), Box<dyn Error>> {
     let case = unread("decide-part-review")?;
     let first = case.head.clone();
@@ -1708,6 +1934,114 @@ fn a_change_that_no_check_job_judges_needs_its_review_too() -> Result<(), Box<dy
     judged(&case)?.line("review-missing: ")?;
     case.review("[]")?;
     assert_eq!(judged(&case)?.code, Some(0));
+    Ok(())
+}
+
+fn plan(case: &Case, words: &[&str]) -> Result<Option<i32>, Box<dyn Error>> {
+    let out = program()?
+        .arg("plan")
+        .args(words)
+        .current_dir(&case.repo.root)
+        .output()?;
+    Ok(out.status.code())
+}
+
+#[test]
+fn a_stored_proof_counts_only_for_its_own_run() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-proof-own", "-")?;
+    let rule = criteria(&json!({"kind": "rule", "rule": "fixed-waits-tests"}));
+    write_all(&case.repo, &[("goal.json", &rule)])?;
+    let case = case.with_commit(&["-m", "goal"])?;
+    case.review("[]")?;
+    let (root, base) = (&case.repo.root, case.repo.base.as_str());
+    git(root, &["checkout", "-q", "--detach", &case.head])?;
+    let words = |base, file, moment| ["--base", base, "--file", file, "--moment", moment];
+    let verify = words(base, CRITERIA, "verify");
+    for (words, code) in [
+        (&words(base, CRITERIA, "plan")[..], 0),
+        (&words(base, "goal.json", "verify"), 0),
+        (&words("HEAD", CRITERIA, "verify"), 0),
+        (&[&verify[..], &["--wait", "1"]].concat(), 2),
+    ] {
+        assert_eq!(plan(&case, words)?, Some(code), "{words:?}");
+        judged(&case)?.line("proof-missing: ")?;
+    }
+    assert_eq!(plan(&case, &verify)?, Some(0));
+    judged(&case)?.allows("Proof: 2 criteria files of this change are verified.");
+    Ok(())
+}
+
+#[test]
+fn a_damaged_proof_counts_as_none() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-proof-damaged", "-")?;
+    let data = scratch::scratch("decide-proof-damaged-data")?;
+    ws::link_tree(&ws::command::bun_dir()?, &data.join("hard-eng/tools/bun"))?;
+    let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
+    let (root, base) = (&case.repo.root, &case.repo.base);
+    let mut command = program()?;
+    command.envs(env);
+    reviewed(command, root, base, &case.head, "[]")?;
+    git(root, &["checkout", "-q", "--detach", &case.head])?;
+    let out = program()?
+        .envs(env)
+        .args(["plan", "--base", base, "--file", CRITERIA])
+        .args(["--moment", "verify"])
+        .current_dir(root)
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let fake = start(standard(&case)?)?;
+    ask_env(&case, &fake, &[], &env)?.allows("Proof: 1 criteria file");
+    let mut files = Vec::new();
+    let proofs = data.join("hard-eng/proofs");
+    collect(&proofs, &proofs, &mut files)?;
+    assert_eq!(files.len(), 1);
+    for (name, _) in &files {
+        fs::write(proofs.join(name), "{}")?;
+    }
+    ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_run_during_which_the_head_moved_proves_nothing() -> Result<(), Box<dyn Error>> {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("decide-proof-moved/ws");
+    let root = hard_eng::git::path_text(&root)?;
+    let moves = format!(
+        "Bun.spawnSync([\"git\", \"-C\", \"{root}\", \"checkout\", \"-q\", \"--detach\", \"late\"]);"
+    );
+    let case = regression_that("decide-proof-moved", "-", &moves)?;
+    let first = case.head.clone();
+    fs::write(case.repo.root.join("NOTES.md"), "late\n")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    case.review("[]")?;
+    git(&case.repo.root, &["tag", "late", &case.head])?;
+    git(&case.repo.root, &["checkout", "-q", "--detach", &first])?;
+    let words = ["--file", CRITERIA, "--moment", "verify", "--base"];
+    let words = [&words[..], &[case.repo.base.as_str()]].concat();
+    assert_eq!(plan(&case, &words)?, Some(0));
+    assert_eq!(git(&case.repo.root, &["rev-parse", "HEAD"])?, case.head);
+    judged(&case)?.line("proof-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_proof_of_another_project_of_the_repository_does_not_count() -> Result<(), Box<dyn Error>> {
+    let of = |rule: &str| criteria(&json!({"kind": "rule", "rule": rule}));
+    let inner = format!("project/{CRITERIA}");
+    let case = case_from(moved_repo("decide-proof-place")?, "project", |repo| {
+        write_all(
+            repo,
+            &[
+                (CRITERIA, &of("fixed-waits-tests")),
+                (&inner, &of("no-such-rule")),
+            ],
+        )
+    })?;
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    let words = ["--file", CRITERIA, "--moment", "verify", "--base"];
+    let words = [&words[..], &[case.repo.base.as_str()]].concat();
+    assert_eq!(plan(&case, &words)?, Some(0));
+    judged(&case)?.line("proof-failed: ")?;
     Ok(())
 }
 
