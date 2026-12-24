@@ -23,7 +23,7 @@ Deliverables: None
 
 Owners: `.hooks/ui_library.py` (`_declared`, `library_parts`): the one reader of parts for the list, the duplicate rule, the role rule and the yes of slice 1.
 Same cause: #1035 added Swift and Kotlin parts, and #1737 adds Dart and Kotlin forms on its own branch (both help). The same cause is a pattern that knows too few forms. The web pattern is fixed here, the others there.
-Single source: the pattern of an export list was in `.hooks/ui_whole.py` with its own split of the names. Both move to `.hooks/ui_library.py`, and `.hooks/ui_whole.py` uses them.
+Single source: the pattern of an export list was in `.hooks/ui_whole.py` with its own split of the names. Both move to `.hooks/ui_library.py`, and `.hooks/ui_whole.py` and `.hooks/ui_page_template.py` use them.
 
 ## Decisions + authorization
 
@@ -33,14 +33,14 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ### Table 1, export forms of a `.tsx`, `.jsx` or `.js` file
 
-The name is declared at the start of a line of the same file with `function`, `class`, `const`, `let` or `var`.
+The name is declared at the start of a line of the same file with `function`, `class`, `const`, `let` or `var`. One declaration is one part.
 
 | Form | Result | Reason |
 | --- | --- | --- |
 | `export { Name }`, one name or several, one line or several | part `Name` | a screen can import it |
 | `export { inner as Name }` | part `Name` | a screen imports this name |
 | `export { Name as default }`, `export default Name` | part `Name` | the declared name is the only one in the file |
-| the name is exported in two forms | one part | it is one part |
+| the name is exported in two forms, or also under a second name | one part `Name`, its own name | it is one part |
 | `export { name }`, a small first letter | no part | no component name |
 | `export { type Name }`, `export type { Name }`, or a name declared with `type` or `interface` | no part | it draws nothing |
 | `export { Name } from "./file"`, or a name that the file only imports | no part | the other file holds the part |
