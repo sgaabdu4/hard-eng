@@ -1,4 +1,5 @@
 use crate::booking::{self, Booking};
+use crate::conflict_markers;
 use crate::covered;
 use crate::dead_code;
 use crate::design;
@@ -31,14 +32,13 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SWITCH_OFFS: [&str; 14] = [
+const SWITCH_OFFS: [&str; 16] = [
     "eslint-disable",
     "oxlint-disable",
     "oxfmt-ignore",
     "prettier-ignore",
     "biome-ignore",
     "@ts-ignore",
-    "@ts-nocheck",
     "@ts-expect-error",
     ".only(",
     ".only.each(",
@@ -46,12 +46,18 @@ const SWITCH_OFFS: [&str; 14] = [
     ".skip.each(",
     ".skipIf(",
     ".todoIf(",
+    ".failing(",
+    ".failing.each(",
+    ".fixme(",
 ];
+/// The compiler reads this name in each letter case, unlike its other comments.
+const ANY_CASE: &str = "@ts-nocheck";
 
 const CONDITIONAL_RUNS: [&str; 3] = ["test.if(", "it.if(", "describe.if("];
 
 fn is_switch_off(text: &str) -> bool {
     SWITCH_OFFS.iter().any(|pattern| text.contains(pattern))
+        || text.to_ascii_lowercase().contains(ANY_CASE)
         || CONDITIONAL_RUNS.iter().any(|form| {
             text.match_indices(form).any(|(at, _)| {
                 text.get(..at).is_none_or(|before| {
@@ -1915,6 +1921,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .iter()
         .filter(|line| work::is_own_source(&context.root, &line.path) && is_switch_off(&line.text));
     let switched: BTreeSet<&str> = switched.map(|line| line.path.as_str()).collect();
+    // No reformat makes a marker, so all added lines are read.
+    let markers = conflict_markers::left_over(&context.root, &all.lines);
     let narrowed = context.reformatted.narrowed(all, &switched)?;
     let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
     let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
@@ -1950,6 +1958,16 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     for file in files.into_iter().filter(|file| is_rules(file)) {
         ignored.extend(newly_ignored(context, file, &added)?);
     }
+    let found = |rule: &'static str| {
+        move |line: &AddedLine| {
+            serde_json::json!({
+                "file": line.path,
+                "line": line.line,
+                "rule": rule,
+                "text": line.text.trim(),
+            })
+        }
+    };
     let findings: Vec<serde_json::Value> = added
         .iter()
         .copied()
@@ -1961,14 +1979,13 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
             }
         })
         .chain(ignored)
-        .map(|line| {
-            serde_json::json!({
-                "file": line.path,
-                "line": line.line,
-                "rule": "switch-off",
-                "text": line.text.trim(),
-            })
-        })
+        .map(found("switch-off"))
+        .chain(
+            markers
+                .iter()
+                .copied()
+                .map(found("left-over-conflict-marker")),
+        )
         .chain(unknown)
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
@@ -1986,6 +2003,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     });
     let texts: Vec<String> = added
         .iter()
+        .copied()
+        .chain(markers.iter().copied())
         .map(|line| format!("{}:{}:{}", line.path, line.line, line.text))
         .collect();
     Ok(Job {

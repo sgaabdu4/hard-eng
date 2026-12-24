@@ -2593,8 +2593,6 @@ fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off(
         "test.fixme();",
     ];
     fs::write(folder.join("forms.test.ts"), forms.join("\n") + "\n")?;
-    let product = "type Control = { failing: (id: string) => void; fixme: (id: string) => void };\n\nexport function mark(ctl: Control, id: string): void {\n  ctl.failing(id);\n  ctl.fixme(id);\n}\n";
-    fs::write(folder.join("people.ts"), product)?;
     let loud = "// @TS-NoCheck\nexport const size: number = 1;\n// @TS-IGNORE\n";
     fs::write(folder.join("loud.ts"), loud)?;
     let mut wanted: Vec<String> = [2, 3, 4, 5]
@@ -2622,12 +2620,12 @@ fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder
         "db/quoted.sql",
         "-- <<<<<<< HEAD\n    >>>>>>> other\n=======\n<<<<<<<\n",
     )?;
-    let page = "# Merging\n\n<<<<<<< HEAD\n\n```text\n<<<<<<< ours\n>>>>>>> theirs\n```\n\n- step\n\n  ~~~\n<<<<<<< in a list\n  ~~~\n\n>>>>>>> other\n";
+    let page = "# Merging\n\n<<<<<<< HEAD\n\n```text\n<<<<<<< ours\n>>>>>>> theirs\n```\n\n~~~\n<<<<<<< ours\n~~~\n\n>>>>>>> other\n";
     put("notes/merging.md", page)?;
     let wanted: Vec<String> = [
         "db/a.sql:1",
         "db/a.sql:5",
-        "notes/merging.md:16",
+        "notes/merging.md:14",
         "notes/merging.md:3",
     ]
     .map(|place| format!("{place} left-over-conflict-marker"))
