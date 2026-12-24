@@ -524,7 +524,7 @@ def _unchanged(root: Path, plans: list[str], head: str) -> bool:
 
 
 def _unproven_mock(branch: Branch, plans: list[str], screens: set[str]) -> str | None:
-    """The first Autonomous mock of these plans that lacks its local records; none for a release head."""
+    """The first Autonomous mock of these plans that lacks its local records; none when the checkout's HEAD is judged and it is a release head."""
     problem = next(
         (
             problem
@@ -540,7 +540,7 @@ def _unproven_mock(branch: Branch, plans: list[str], screens: set[str]) -> str |
         ),
         None,
     )
-    if problem:
+    if problem and branch.head == "HEAD":
         from ship_record import skips_local_proof
 
         if skips_local_proof(branch.root, branch.point):
