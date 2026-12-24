@@ -679,10 +679,10 @@ def evidence_problem(
         from ui_drift import library_file, screens_problem
 
         library = None if routes is None else library_file(root, visible)
-        if problem := measured_problem(
-            root, head, after, routes or (), base_point
-        ) or screens_problem(root, head, root, library, routes, lambda: base_point):
-            return problem
+        measured = measured_problem(root, head, after, routes or (), base_point)
+        screens = screens_problem(root, head, root, library, routes, lambda: base_point)
+        if problems := [text for text in (measured, screens) if text]:
+            return "\n".join(problems)
     if problem := look_problem(
         root, head, body, after, plan_rel, plan_digest, read_point
     ):
