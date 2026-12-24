@@ -3,8 +3,10 @@ use super::paths::{self, join};
 use super::runners;
 use crate::git;
 use crate::guard;
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 pub(super) const DEPTH: u32 = 8;
 /// A tool and the word that together on one line can start a backend.
@@ -127,7 +129,7 @@ pub(super) fn names(text: &str, word: &str) -> bool {
         .any(|one| one == word)
 }
 
-fn is_shell(path: &str, text: &str) -> bool {
+pub(super) fn is_shell(path: &str, text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default();
     path.ends_with(".sh")
         || path.ends_with(".bash")
@@ -144,7 +146,9 @@ pub(crate) struct Shell<'a> {
     seen: BTreeSet<(Option<String>, String)>,
     /// Files that were read as sources.
     pub(super) sources: BTreeSet<String>,
-    known: std::rc::Rc<HashSet<&'a str>>,
+    known: Rc<HashSet<&'a str>>,
+    /// The names of the packages of the repository, read when an import asks for one.
+    pub(super) packages: Rc<OnceCell<Vec<String>>>,
 }
 
 impl<'a> Shell<'a> {
@@ -155,7 +159,8 @@ impl<'a> Shell<'a> {
             started: Started::default(),
             seen: BTreeSet::new(),
             sources: BTreeSet::new(),
-            known: std::rc::Rc::new(files.iter().map(String::as_str).collect()),
+            known: Rc::new(files.iter().map(String::as_str).collect()),
+            packages: Rc::default(),
         }
     }
 
@@ -167,7 +172,8 @@ impl<'a> Shell<'a> {
             started: Started::default(),
             seen: BTreeSet::new(),
             sources: self.sources.clone(),
-            known: std::rc::Rc::clone(&self.known),
+            known: Rc::clone(&self.known),
+            packages: Rc::clone(&self.packages),
         }
     }
 
@@ -317,7 +323,7 @@ impl<'a> Shell<'a> {
         let verb = words.first().map_or("", String::as_str);
         let after = words.get(usize::from(verb == "run")..).unwrap_or_default();
         if let [flag, code, ..] = after
-            && ["-c", "-e", "--eval"].contains(&flag.as_str())
+            && ["-c", "-e", "-p", "--eval", "--print"].contains(&flag.as_str())
         {
             return self.mention(file, code);
         }
@@ -340,7 +346,7 @@ impl<'a> Shell<'a> {
         }
     }
 
-    /// A file of the repository that a command of `from` runs.
+    /// The files that a command of `from` runs by this path or pattern.
     fn file(&mut self, path: &str, dir: &Option<String>, from: &str, depth: u32) {
         if paths::is_outside(path) || path.split('/').any(|part| part == "node_modules") {
             return;
@@ -348,18 +354,36 @@ impl<'a> Shell<'a> {
         let Some(full) = dir.as_ref().and_then(|dir| join(dir, path)) else {
             return self.unknown(from);
         };
-        let Some(text) = self.read(&full) else {
+        let Some((start, rest)) = full.split_once('*') else {
+            return self.one_file(&full, dir, from, depth);
+        };
+        let end = rest.rsplit('*').next().unwrap_or_default();
+        let matches: Vec<&String> = self
+            .files
+            .iter()
+            .filter(|file| file.starts_with(start) && file.ends_with(end))
+            .collect();
+        if matches.is_empty() {
+            return self.unknown(from);
+        }
+        for file in matches {
+            self.one_file(file, dir, from, depth);
+        }
+    }
+
+    fn one_file(&mut self, path: &str, dir: &Option<String>, from: &str, depth: u32) {
+        let Some(text) = self.read(path) else {
             // A script that is made at run time, or a file that is not text.
-            if self.has(&full) || paths::is_script(path) {
+            if self.has(path) || paths::is_script(path) {
                 self.unknown(from);
             }
             return;
         };
-        if is_shell(&full, &text) {
-            let text = paths::with_own_folder(&text, &full);
-            self.run(&text, dir.clone(), &full, depth + 1);
+        if is_shell(path, &text) {
+            let text = paths::with_own_folder(&text, path);
+            self.run(&text, dir.clone(), path, depth + 1);
         } else {
-            self.source(&full, &text, dir, depth + 1);
+            self.source(path, &text, dir, depth + 1);
         }
     }
 
