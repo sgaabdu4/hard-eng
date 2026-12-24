@@ -328,9 +328,33 @@ fn a_file_that_fallow_cannot_read_and_absent_packages_are_no_pass() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_project_with_nothing_to_install_needs_no_packages_folder() -> Fine {
+    let folder = TempFolder::create("fallow-alone")?;
+    let root = folder.path();
+    let files = BTreeSet::from(["index.js".to_owned()]);
+    write(root, "index.js", "console.log(1);\n")?;
+    let judge = |manifest: &str| -> Result<Outcome, Box<dyn Error>> {
+        write(root, "package.json", manifest)?;
+        let start = |mut command: Command| command.output();
+        Ok(run(
+            &tool("fallow")?,
+            root,
+            &files,
+            &BTreeSet::new(),
+            start,
+        )?)
+    };
+    let alone = r#"{ "name": "alone", "main": "index.js", "devDependencies": {} }"#;
+    assert_eq!(judge(alone)?, Outcome::Pass);
+    let lacks = r#"{ "name": "alone", "main": "index.js", "devDependencies": { "zod": "4.0.0" } }"#;
+    assert!(matches!(judge(lacks)?, Outcome::Invalid(_)));
+    Ok(())
+}
+
 fn reports() -> (Value, Value, Value) {
     let part = |results: Value| json!({ "tool": { "driver": { "name": "fallow", "version": VERSION } }, "results": results });
-    let finding = json!({ "ruleId": "fallow/unused-export", "locations": [{ "physicalLocation": {
+    let finding = json!({ "ruleId": "fallow/unused-export", "message": { "text": "x" }, "locations": [{ "physicalLocation": {
         "artifactLocation": { "uri": "a.ts" }, "region": { "startLine": 3 } } }] });
     (
         json!({ "files": ["a.ts"] }),
@@ -339,7 +363,7 @@ fn reports() -> (Value, Value, Value) {
             "kind": "combined",
             "version": VERSION,
             "check": { "total_issues": 1 },
-            "dupes": { "stats": { "clone_instances": 0 } },
+            "dupes": { "stats": { "clone_instances": 0 }, "clone_groups": [] },
             "health": { "summary": { "files_analyzed": 1 }, "findings": [] },
             "workspace_diagnostics": [],
         }),
@@ -374,11 +398,12 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
             "{code:?}"
         );
     }
-    let changes: [Change; 16] = [
+    let changes: [Change; 17] = [
         |_, _, facts| facts["kind"] = json!("health"),
         |_, _, facts| facts["version"] = json!("3.0.0"),
         |_, _, facts| facts["workspace_diagnostics"] = Value::Null,
         |_, _, facts| facts["health"]["findings"] = Value::Null,
+        |_, _, facts| facts["dupes"]["clone_groups"] = Value::Null,
         |listed, _, _| listed["files"] = json!(["a.ts", "b.ts"]),
         |listed, _, _| *listed = json!({}),
         |_, findings, _| *findings = json!("cut"),
@@ -389,7 +414,9 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
         |_, findings, _| findings["runs"][0]["results"] = json!([]),
         |_, _, facts| facts["check"]["total_issues"] = json!(2),
         |_, _, facts| facts["dupes"]["stats"]["clone_instances"] = json!(2),
-        |_, _, facts| facts["health"]["findings"] = json!([{}]),
+        |_, _, facts| {
+            facts["health"]["findings"] = json!([{ "path": "a.ts", "name": "f", "line": 1, "cyclomatic": 30, "cognitive": 1 }]);
+        },
         |_, _, facts| {
             facts["workspace_diagnostics"] =
                 json!([{ "path": "a.ts", "kind": "new-reason", "degrades_analysis": true }]);
