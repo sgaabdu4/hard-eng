@@ -74,16 +74,20 @@ STEPPED = """if os.path.isfile(Path.cwd() / '.git'):
         with open(seen, "a") as out:
             out.write("x")
         if seen.stat().st_size <= {steps} and "-head-case" in os.getcwd():
-            for _ in range(300):
+            {step}"""
+CALLS = """for _ in range(300):
                 len("x")"""
 
 
 def stepped_run(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], steps: int
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    steps: int,
+    step: str = CALLS,
 ) -> tuple[str, int]:
     """The session verdict and the hook starts in linked worktrees, for two equal trees."""
     log = tmp_path / "linked-starts"
-    body = STEPPED.format(log=str(log), steps=steps)
+    body = STEPPED.format(log=str(log), steps=steps, step=step)
     source, base, head = hooks_repository(tmp_path, body, base_body=body)
     lines = run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
@@ -118,6 +122,14 @@ def test_linked_calls_that_fit_make_no_extra_run(
     assert starts == 3 * (1 + 2)
 
 
+def test_a_linked_process_start_that_two_runs_show_is_not_counted_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    said, starts = stepped_run(tmp_path, capsys, 3, START)
+    assert "counts head <= base: no" in said
+    assert starts == 3 * (1 + 2)
+
+
 # In a linked worktree head reads a process's `stat`, a sampler read, where base reads its `status`.
 SAMPLED = """import gate_memory
 
@@ -138,19 +150,62 @@ def resident_by_session(name):
 """
 
 
-def test_more_sampler_reads_in_a_linked_worktree_alone_are_shown_and_named(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def sampled_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str
+) -> list[str]:
+    """The session lines for two equal trees whose hook runs the sampler."""
     source = tmp_path / "hooks-repository"
     init(source)
     (source / ".hooks").mkdir()
     (source / ".hooks/gate_memory.py").write_text(SAMPLER)
-    base = write_hooks(source, "base", SAMPLED)
-    head = write_hooks(source, "head", SAMPLED)
-    lines = run_command(
+    base = write_hooks(source, "base", body)
+    head = write_hooks(source, "head", body)
+    return run_command(
         capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
+
+
+def test_more_sampler_reads_in_a_linked_worktree_alone_are_shown_and_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lines = sampled_lines(tmp_path, capsys, SAMPLED)
     assert any(line.startswith("session-linked: exit codes") for line in lines), lines
     said = next(line for line in lines if line.startswith("session: counts head"))
     assert "counts head <= base: no" in said
     assert "more work in a linked worktree; sampler reads per scan" in said
+
+
+# Head reads the sampler's `stat` in one form of checkout and starts one more process in the other.
+CROSSED = """import gate_memory
+
+    head = "-head-case" in os.getcwd()
+    sampled = os.path.isfile(Path.cwd() / ".git") == {linked}
+    gate_memory.resident_by_session("stat" if head and sampled else "status")
+    if head and not sampled:
+        subprocess.run(["git", "--version"], capture_output=True)"""
+
+
+@pytest.mark.parametrize("linked", [False, True], ids=["start", "sampler"])
+def test_a_failure_of_the_plain_clone_hides_no_other_failure_of_a_linked_worktree(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: bool
+) -> None:
+    """The plain clone says `no` for its sampler reads or its process start, and the linked worktree alone has the other one."""
+    lines = sampled_lines(tmp_path, capsys, CROSSED.format(linked=linked))
+    assert any(line.startswith("session-linked: exit codes") for line in lines), lines
+    said = next(line for line in lines if line.startswith("session: counts head"))
+    assert "counts head <= base: no" in said
+    assert "more work in a linked worktree" in said
+
+
+def test_sampler_reads_that_two_linked_runs_show_are_counted_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    step = STEPPED.format(log=str(tmp_path / "seen"), steps=3, step='name = "stat"')
+    body = f"""import gate_memory
+
+    name = "status"
+    {step}
+    gate_memory.resident_by_session(name)"""
+    lines = sampled_lines(tmp_path, capsys, body)
+    said = next(line for line in lines if line.startswith("session: counts head"))
+    assert "counts head <= base: yes" in said
