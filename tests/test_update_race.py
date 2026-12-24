@@ -172,7 +172,7 @@ def test_the_updater_honors_the_checkout_that_holds_its_branch(
     assert git(holder, "status", "--porcelain") == status
     if dirty:
         assert str(holder) in done.stdout
-        assert "stash push --include-untracked" in done.stdout
+        assert "switch --detach" in done.stdout
         assert git(holder, "rev-parse", "HEAD") == held
         assert edit.read_text() == "Work in progress.\n"
         assert marker.read_text() == previous + "\n"
@@ -429,7 +429,7 @@ def test_update_does_not_report_ready_after_a_successful_hook_leaves_edits(
         'test -z "$(git branch --show-current)" || echo "Hook edit" >> release.txt\n',
     )
 
-    with pytest.raises(checkout_state.UpdateWorktreeBlocked, match="stash push"):
+    with pytest.raises(checkout_state.UpdateWorktreeBlocked, match="switch --detach"):
         checkout_state.land_prepared_update(
             repository, update_checkout, candidate, start
         )

@@ -418,9 +418,9 @@ def test_the_steps_for_a_checkout_that_holds_the_update_branch_work(
     assert code == refused, printed
     assert on_origin(remote) == ""
     if edited:
-        step = f"git -C {holder} stash push --include-untracked"
-        assert f"Save the edits in {holder} with `{step}`" in printed
-        git(target, *step.split()[1:])
+        assert f"The checkout {holder} has edits that are not committed." in printed
+        assert "switch --detach`; the edits stay in" in printed
+        git(holder, "stash", "push", "--include-untracked")
         code, printed = update_pr_says(target, monkeypatch, capsys)
         assert code == (state == "older" or place == "main"), printed
     if state == "older":
