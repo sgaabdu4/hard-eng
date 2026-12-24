@@ -1109,3 +1109,36 @@ fn a_sarif_result_and_an_analyzer_diagnostic_keep_their_message() -> Result<(), 
     );
     Ok(())
 }
+
+#[test]
+fn the_note_about_missing_types_of_bun_stands_beside_type_errors_only() -> Result<(), Box<dyn Error>>
+{
+    const NOTE: &str = "note: Bun's type definitions (console, fetch, Bun, bun:test) are not installed. Run: bun add -d @types/bun\n";
+    let error = "src/a.test.mjs(1,22): error TS2307: Cannot find module 'bun:test' or its corresponding type declarations.\n";
+    let failed = format!("{error}{NOTE}Found 1 error, checked 304 files [817.21ms]\n");
+    let judged = outcome("tsc-note", &Format::BunCheck, Some(1), Some(&failed))?;
+    let Outcome::Findings { count, .. } = &judged else {
+        return Err(format!("the errors are no answer: {judged:?}").into());
+    };
+    assert_eq!(*count, 1);
+    for (case, text) in [
+        ("alone", format!("{NOTE}{TSC_STATS}")),
+        (
+            "other",
+            format!("{error}note: another one\nFound 1 error, checked 304 files [8.21ms]\n"),
+        ),
+        (
+            "late",
+            format!("{error}Found 1 error, checked 304 files [8.21ms]\n{NOTE}"),
+        ),
+    ] {
+        let judged = outcome(
+            &format!("tsc-note-{case}"),
+            &Format::BunCheck,
+            Some(1),
+            Some(&text),
+        )?;
+        assert!(is_invalid(&judged), "{case}: {judged:?}");
+    }
+    Ok(())
+}
