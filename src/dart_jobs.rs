@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use yaml_serde::Value;
 
+mod reach;
 mod tests_run;
 pub(crate) use tests_run::{Ran, merged, run};
 
@@ -66,6 +67,8 @@ pub(crate) struct Scope {
     pub(crate) format: Vec<String>,
     /// The test files of each picked package.
     pub(crate) tests: BTreeMap<String, BTreeSet<String>>,
+    /// The packages with a test that the change cannot reach, which does not run.
+    pub(crate) narrowed: BTreeSet<String>,
     /// The picked packages that lost all their tests.
     vanished: Vec<String>,
     /// Tests that need a device or a browser.
@@ -279,6 +282,17 @@ impl Scope {
                     tests.insert(file.clone());
                 }
             }
+        }
+        let reached = reach::reached(files, packages, &scope.tests, &scope.elsewhere);
+        if let Some(reached) = reached {
+            for (dir, tests) in &mut scope.tests {
+                let before = tests.len();
+                tests.retain(|test| reached.contains(test));
+                if tests.len() != before {
+                    scope.narrowed.insert(dir.clone());
+                }
+            }
+            scope.tests.retain(|_, tests| !tests.is_empty());
         }
         let has_test = |dir: &String| {
             let now = files.listed.iter();

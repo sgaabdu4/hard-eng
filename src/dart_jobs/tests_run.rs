@@ -48,7 +48,10 @@ struct Unit<'a> {
 }
 
 /// The starts that measure time come last, after those of all packages.
-fn units(tests: &BTreeMap<String, BTreeSet<String>>) -> Vec<Unit<'_>> {
+fn units<'a>(
+    tests: &'a BTreeMap<String, BTreeSet<String>>,
+    narrowed: &BTreeSet<String>,
+) -> Vec<Unit<'a>> {
     let mut found = Vec::new();
     for (folder, tests) in tests {
         let inside = |file: &String| {
@@ -59,12 +62,12 @@ fn units(tests: &BTreeMap<String, BTreeSet<String>>) -> Vec<Unit<'_>> {
             .iter()
             .cloned()
             .partition(|file| dart_test::measures_time(&inside(file)));
-        let is_split = !alone.is_empty() && !others.is_empty();
+        let is_named = narrowed.contains(folder) || !alone.is_empty() && !others.is_empty();
         for (tests, is_alone) in [(others, false), (alone, true)] {
             if tests.is_empty() {
                 continue;
             }
-            let files = if is_split {
+            let files = if is_named {
                 tests.iter().map(inside).collect()
             } else {
                 Vec::new()
@@ -92,7 +95,9 @@ struct Part {
 fn said(log: &Path) -> String {
     let text = fs::read(log).unwrap_or_default();
     let text = crate::check::escaped_output(&text);
-    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut seen = BTreeSet::new();
+    let lines = text.lines().map(str::trim);
+    let lines = lines.filter(|line| !line.is_empty() && seen.insert(*line));
     lines.take(HEAD).collect::<Vec<_>>().join(" ")
 }
 
@@ -319,6 +324,7 @@ pub(crate) fn merged(parts: impl Iterator<Item = Outcome>) -> Outcome {
                 total += count;
                 found.extend(locations);
             }
+            Outcome::Invalid(why) if unread.contains(&why) => {}
             Outcome::Invalid(why) => unread.push(why),
         }
     }
@@ -339,7 +345,10 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let mut parts = Vec::new();
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
-        for (number, unit) in units(&ran.scope.tests).iter().enumerate() {
+        for (number, unit) in units(&ran.scope.tests, &ran.scope.narrowed)
+            .iter()
+            .enumerate()
+        {
             parts.push(ran.part(&sdk, number, unit)?);
         }
     }
@@ -378,7 +387,7 @@ mod tests {
         let in_app = |file: &&str| format!("app/{file}");
         let tests = alone.iter().chain(&others).map(in_app).collect();
         let tests = BTreeMap::from([("app".to_owned(), tests)]);
-        let found = units(&tests);
+        let found = units(&tests, &BTreeSet::new());
         let files: Vec<BTreeSet<&str>> = found
             .iter()
             .map(|unit| unit.files.iter().map(String::as_str).collect())
@@ -395,6 +404,7 @@ mod tests {
         let bad = || Outcome::Invalid("cut".into());
         let all = |parts: Vec<Outcome>| merged(parts.into_iter());
         assert_eq!(all(vec![found(), bad(), Outcome::Pass]), bad());
+        assert_eq!(all(vec![bad(), bad()]), bad());
         assert_eq!(all(vec![Outcome::Pass, found()]), found());
         assert_eq!(all(vec![Outcome::Pass]), Outcome::Pass);
     }

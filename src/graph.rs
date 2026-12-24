@@ -4,7 +4,7 @@ mod impact;
 mod installed;
 mod played;
 pub(crate) use directives::{always as dart_imports, head as dart_head};
-pub(crate) use impact::{dart_uris, impact, imports_file, literal, literal_start};
+pub(crate) use impact::{dart_uris, impact, imports_file, literal, literal_start, local};
 use installed::Lock;
 pub(crate) use played::{names_playwright, played};
 use serde_json::Value;

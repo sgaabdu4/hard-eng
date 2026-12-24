@@ -846,6 +846,8 @@ The first line of a function also runs when its file is loaded. So a function co
 
 `check` runs `dart-analyze` and `dart-format`. `verify` runs `dart-test` and `dart-lines-covered`. They run in the same command as the jobs of the JavaScript packages, with the same records and the same last line.
 
+When a change holds only Dart files, `verify` starts the test files that reach one of them through imports, exports and parts, in all packages of the project. Each branch of a conditional import counts, and so does the `flutter_test_config.dart` above a test. A test always starts when it or a helper outside `lib/` imports `dart:io`, `dart:isolate` or `dart:mirrors`, or names a file that cannot be found. All tests of a picked package start when the change deletes a file, touches a settings file or another kind of file in a Dart package, or a Dart file outside `lib/` that no test imports.
+
 A test that measures time fails on a busy machine. So the test files in a folder `performance`, `perf`, `benchmark` or `benchmarks`, and those whose name ends with `performance_test.dart` or `benchmark_test.dart`, get a start of their own with one worker, after the other tests of all packages. Their coverage counts too.
 
 - A package is a folder with a `pubspec.yaml`. One below a folder `test`, `tests` or `fixtures` is data of a test and gets no job of its own, and neither does one below a dot folder.
