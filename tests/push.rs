@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod counted;
 mod dart_sdk;
 mod scratch;
 mod support;
@@ -236,6 +238,48 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
         ],
     );
     assert!(!marker.exists());
+    Ok(())
+}
+
+/// The exact count of Git starts of a push whose results are stored, and the most the processor time
+/// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
+#[cfg(target_os = "linux")]
+const MOST: (usize, u64) = (77, 30);
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_push_with_stored_passes_does_the_work_of_its_limit_and_equal_runs_count_the_same() -> Fine {
+    use counted::{BUSY, Cost, Counted, slower};
+    let (project, _) = workspace("push-work")?;
+    change_with_a_marking_test(&project)?;
+    // The programs on PATH are an input of a stored pass, so the same ones make the pass.
+    let counted = Counted::new(project.xdg.join("watch"))?;
+    for name in ["check", "verify"] {
+        let mut command = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        command.args([name, "--base", &project.base]);
+        let cost = counted.run(command, "")?;
+        assert_eq!(cost.code, Some(0), "{}", cost.out);
+    }
+    let head = project.head()?;
+    let lines = format!("HEAD {head} refs/heads/feature {NONE}\n");
+    let push = |first: &str| -> Result<Cost, Box<dyn Error>> {
+        let real = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        let mut command = counted.after(&real, first)?;
+        command.args(["push", "origin", "../origin.git"]);
+        command.current_dir(&project.root);
+        let cost = counted.run(command, &lines)?;
+        assert_eq!(cost.code, Some(0), "{}", cost.out);
+        assert!(cost.out.contains("feature: pass"), "{}", cost.out);
+        Ok(cost)
+    };
+    let say = |cost: &Cost| slower("a push", &cost.git, cost.ticks, MOST);
+    let (first, second) = (push("")?, push("")?);
+    assert_eq!(say(&first), None);
+    assert_eq!(first.git.len(), second.git.len());
+    let said = say(&push("git --version >/dev/null")?).unwrap_or_default();
+    assert!(said.contains("--version"), "{said}");
+    let said = say(&push(BUSY)?).unwrap_or_default();
+    assert!(said.contains("processor time"), "{said}");
     Ok(())
 }
 
