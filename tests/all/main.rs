@@ -38,6 +38,16 @@ mod decide;
 mod delicate;
 #[path = "../delivered.rs"]
 mod delivered;
+#[path = "../design_find.rs"]
+mod design_find;
+#[path = "../design_pages.rs"]
+mod design_pages;
+#[path = "../design_parts.rs"]
+mod design_parts;
+#[path = "../design_project.rs"]
+mod design_project;
+#[path = "../design_styles.rs"]
+mod design_styles;
 #[path = "../fallow.rs"]
 mod fallow;
 #[path = "../fixture.rs"]
@@ -94,6 +104,8 @@ mod plan_run;
 mod private_names;
 #[path = "../proved.rs"]
 mod proved;
+#[path = "../push.rs"]
+mod push;
 #[path = "../question_card.rs"]
 mod question_card;
 #[path = "../reached.rs"]

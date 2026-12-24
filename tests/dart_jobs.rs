@@ -7,9 +7,10 @@ mod support;
 
 use std::error::Error;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output, Stdio};
 use support::write;
 
 type Fine = Result<(), Box<dyn Error>>;
@@ -131,6 +132,20 @@ impl Project {
     }
 
     fn run(&self, command: &str, code: i32) -> Result<String, Box<dyn Error>> {
+        let mut program = self.program()?;
+        program.args([command, "--base", &self.base]);
+        if command != "format" {
+            let records = self.root.with_file_name("records");
+            program.arg("--records").arg(records);
+        }
+        let out = program.output()?;
+        let said = text(&out)?;
+        assert_eq!(out.status.code(), Some(code), "{command}: {said}");
+        Ok(said)
+    }
+
+    /// The program with the stand-in for the SDK, and a home and data folder of its own.
+    fn program(&self) -> Result<Command, Box<dyn Error>> {
         let sdk = self.root.with_file_name("sdk");
         let path = format!("{}/bin:/usr/bin:/bin", hard_eng::git::path_text(&sdk)?);
         let home = self.home();
@@ -140,20 +155,31 @@ impl Project {
             command::link_tree(&command::bun_dir()?, &xdg.join("hard-eng/tools/bun"))?;
         }
         let mut program = command::program()?;
-        program.args([command, "--base", &self.base]);
-        if command != "format" {
-            let records = self.root.with_file_name("records");
-            program.arg("--records").arg(records);
-        }
-        let out = program
+        program
             .env("PATH", path)
             .env("HOME", home)
             .env("XDG_DATA_HOME", xdg)
-            .current_dir(&self.root)
-            .output()?;
-        let said = text(&out)?;
-        assert_eq!(out.status.code(), Some(code), "{command}: {said}");
-        Ok(said)
+            .current_dir(&self.root);
+        Ok(program)
+    }
+
+    /// What the pre-push hook says about `HEAD`, with the results in the data folder.
+    fn push(&self) -> Result<(bool, String), Box<dyn Error>> {
+        let head = git(&self.root, &["rev-parse", "HEAD"])?;
+        let mut child = self
+            .program()?
+            .args(["push", "origin", "../origin.git"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let none = "0".repeat(40);
+        let line = format!("HEAD {head} refs/heads/next {none}\n");
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        stdin.write_all(line.as_bytes())?;
+        drop(stdin);
+        let out = child.wait_with_output()?;
+        Ok((out.status.success(), text(&out)?))
     }
 
     /// The starts since the last call.
@@ -710,5 +736,32 @@ fn a_dart_source_that_only_a_browser_loads_is_named_and_asks_for_no_test() -> Fi
         said.contains("lib/blob.dart:"),
         "a file with a stand-in: {said}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_push_of_a_dart_app_takes_the_stored_results_of_check_and_verify() -> Fine {
+    let project = Project::new("dart-jobs-push", APP, &[("lib/a.dart", CODE)])?;
+    let main = ["update-ref", "refs/remotes/origin/main", &project.base];
+    git(&project.root, &["remote", "add", "origin", "../origin.git"])?;
+    git(&project.root, &main)?;
+    git(&project.root, &["remote", "set-head", "origin", "main"])?;
+    git(&project.root, &["commit", "-qam", "change"])?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let (is_free, said) = project.push()?;
+    assert!(!is_free && said.contains("dart-test"), "{said}");
+    for command in ["check", "verify"] {
+        let base = ["--base", &project.base];
+        let out = project.program()?.arg(command).args(base).output()?;
+        assert!(out.status.success(), "{command}: {}", text(&out)?);
+    }
+    project.starts()?;
+    let (is_free, said) = project.push()?;
+    assert!(is_free, "{said}");
+    assert!(project.starts()?.is_empty(), "a push starts no test");
+    write(&project.root, "lib/a.dart", &CODE.replace('1', "2"))?;
+    git(&project.root, &["commit", "-qam", "more"])?;
+    let (is_free, said) = project.push()?;
+    assert!(!is_free && said.contains("hard-eng verify"), "{said}");
     Ok(())
 }
