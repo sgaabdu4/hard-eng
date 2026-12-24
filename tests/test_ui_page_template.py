@@ -590,7 +590,7 @@ def test_the_path_of_an_import_shows_the_file_of_another_package(
 ) -> None:
     """One `export { default }` in a package was read as the default export of each of its files."""
     files = PACKAGES | {SHOP: page("<div><View /></div>", f"{line}\n")}
-    says = [] if right else [SAYS.format(SHOP, "PageFrame")]
+    says: list[str] = [] if right else [SAYS.format(SHOP, "PageFrame")]
     assert found(tmp_path / "app", files, ["packages/kit/*"]) == says
 
 
