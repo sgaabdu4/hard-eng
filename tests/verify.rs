@@ -2580,7 +2580,16 @@ fn told(repo: &Repo, command: &str) -> Result<(bool, String), Box<dyn Error>> {
 #[test]
 fn a_tool_setting_at_the_root_of_a_package_owes_no_test_and_no_place_in_the_compile() -> Fine {
     let repo = ready("config-root")?;
-    for name in ["next.config.ts", "postcss.config.mjs"] {
+    for name in [
+        "next.config.ts",
+        "postcss.config.mjs",
+        "open-next.config.ts",
+        "capacitor.config.ts",
+        "next-sitemap.config.js",
+        "rsbuild.config.ts",
+        "vue.config.js",
+        "wxt.config.ts",
+    ] {
         let body = SETTINGS.replace(
             "(): string[]",
             if name.ends_with("ts") {

@@ -505,7 +505,7 @@ fn a_file_that_the_settings_leave_out_goes_into_files_and_a_whole_folder_into_in
             ("performance/b.test.mjs", ONE),
             ("performance/a.test.mjs", ONE),
             ("vite.config.mobile.ts", ONE),
-            ("capacitor.config.ts", ONE),
+            ("budget.config.ts", ONE),
         ],
     )?;
     let (code, said) = setup(&repo)?;
@@ -519,7 +519,7 @@ fn a_file_that_the_settings_leave_out_goes_into_files_and_a_whole_folder_into_in
     assert_eq!(
         now["files"],
         serde_json::json!([
-            "capacitor.config.ts",
+            "budget.config.ts",
             "scripts/run.test.mjs",
             "vite.config.mobile.ts"
         ])

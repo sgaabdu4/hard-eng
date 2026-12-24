@@ -78,11 +78,12 @@ fn separator(bytes: &[u8]) -> Option<String> {
 
 /// The tools whose settings stand in one file at the root of a package. Another `NAME.config.ts` is
 /// source like each other file, because its name does not show who reads it.
-const TOOLS: [&str; 50] = [
+const TOOLS: [&str; 56] = [
     "app",
     "astro",
     "ava",
     "babel",
+    "capacitor",
     "cdk",
     "codegen",
     "commitlint",
@@ -102,7 +103,9 @@ const TOOLS: [&str; 50] = [
     "lint-staged",
     "metro",
     "next",
+    "next-sitemap",
     "nuxt",
+    "open-next",
     "orval",
     "panda",
     "playwright",
@@ -113,6 +116,7 @@ const TOOLS: [&str; 50] = [
     "release",
     "rolldown",
     "rollup",
+    "rsbuild",
     "rspack",
     "sanity",
     "solid",
@@ -127,8 +131,10 @@ const TOOLS: [&str; 50] = [
     "unocss",
     "vite",
     "vitest",
+    "vue",
     "wdio",
     "webpack",
+    "wxt",
 ];
 
 pub fn is_tool_config(package: &str, path: &str) -> bool {
