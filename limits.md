@@ -569,14 +569,25 @@ The others have limits:
 
 ## Limits of the setup
 
-- `setup` works for a project with JavaScript packages. It does nothing for a Dart app and gives an error there.
+- `setup` formats JavaScript and TypeScript files and sets type settings. In a standalone Dart app it does neither.
+- It sees missing packages only by the absence of each `node_modules` folder. An install that is older than the lock file is not seen.
 - A package with no `tsconfig.json`, and a source file in no compile, are named and not repaired.
 - The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
 - Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding in a file stops the first change of that file.
+- The format tool also rewrites CSS, GraphQL, HTML and Markdown inside tagged templates, such as `css` or `html` before a backtick. This changes the text that the program holds at run time. `setup` writes it like each other format, so read the diff of those templates.
 - Setup writes the files only when each new text is known, and a commit follows at once. When a write, the commit or a hook fails, or a signal stops the run, each file gets its old text back. A file that someone changes in that time keeps the change and is named. Only a kill that no program can catch leaves changed files with no commit.
 - A file that the format tool cannot read, for example one with a syntax error, stays as it is and is named. The other files still get their commit, and the exit code is 1.
 - When no default branch of `origin` is known, setup refuses the branches `main` and `master`. A default branch with another name is then not seen.
 - `setup` does not write the line that pins the version of Hard Eng, the file `hard-eng.json` or the workflow of the host. So a project is not ready for its host after `setup` alone.
+
+## Limits of the rule for a line that only the format changed
+
+- A new file has no base text, so each of its lines counts. Git runs with no rename detection here, so the same holds for a renamed file. Only `own-rules` pairs a renamed file with its old one.
+- Each line that Git shows as added counts in a file whose base or head has a lone CR, U+2028 or U+2029, whose base is no UTF-8 text, or whose base the format tool cannot read. The commit of `setup` then keeps the findings of such a file.
+- Only the format of the pinned `bun fmt` counts. A change that another formatter makes is a change.
+- A file in which only a few lines have the format, and most are as in the base, is not closer to the formatted base. Each line that Git shows as added counts there.
+- Which of two lines with one text is the new one comes from a comparison of two texts, so a finding can name the other one.
+- Where the format tool rewrites the text inside a tagged template, that rewrite is format too.
 
 ## Limits of the build and fetch step
 
