@@ -208,7 +208,9 @@ fn a_deploy_after_the_close_of_a_request_that_each_open_one_starts_now_is_new() 
     put(&repo, path, &text("closed"))?;
     commit(&mut repo)?;
     put(&repo, path, &text("opened, closed"))?;
+    let found = ".github/workflows/ship.yml:6 production-deploy-by-request: a pull request deploys to production before its merge. Let the job run only on a push to the release branch (own-rules)";
     let told =
         "own-rules: .github/workflows/ship.yml: job `ship` goes to production on a pull request";
-    assert_said(&repo, &[told], Outcome::Failure)
+    let old = "own-rules: 2 old findings on lines that this change does not touch";
+    assert_said(&repo, &[found, told, old], Outcome::Failure)
 }

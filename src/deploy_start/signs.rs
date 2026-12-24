@@ -5,13 +5,15 @@ use crate::guard;
 /// What a script, a make target or a job is called when it deploys.
 const WHOLE: [&str; 5] = ["promote", "publish", "release", "rollout", "ship"];
 /// With one of these before it, the name is about a deploy and is none.
-const ABOUT: [&str; 14] = [
-    "after", "before", "build", "check", "e2e", "lint", "notify", "plan", "smoke", "test", "tests",
-    "validate", "verify", "wait",
+const ABOUT: [&str; 22] = [
+    "after", "await", "before", "build", "check", "comment", "download", "e2e", "fetch", "find",
+    "get", "lint", "notify", "plan", "print", "read", "smoke", "test", "tests", "validate",
+    "verify", "wait",
 ];
 /// The same for the word after it.
-const PARTS: [&str; 11] = [
-    "check", "config", "docs", "dry", "lint", "log", "logs", "notes", "plan", "settings", "status",
+const PARTS: [&str; 16] = [
+    "check", "config", "docs", "dry", "link", "links", "lint", "log", "logs", "notes", "plan",
+    "settings", "status", "summary", "url", "urls",
 ];
 /// Programs that start the script or the target that they name.
 const STARTERS: [&str; 19] = [
@@ -20,6 +22,9 @@ const STARTERS: [&str; 19] = [
 ];
 /// Words between such a program and the name.
 const STEPS: [&str; 5] = ["run", "run-script", "exec", "dlx", "x"];
+/// With one of these the run changes nothing in the shared place.
+const LOCAL: [&str; 4] = ["--dry-run", "--dryrun", "--local", "--help"];
+const HERE: [&str; 2] = ["localhost", "127.0.0.1"];
 /// Programs that copy files to another machine.
 const COPIES: [&str; 4] = ["lftp", "rsync", "scp", "sftp"];
 /// Programs with the words that make them deploy.
@@ -114,6 +119,31 @@ pub(super) fn is_script(text: &str) -> bool {
         .any(|words| is_command(words))
 }
 
+/// The workflows that a script starts through the host, by file or by name.
+pub(super) fn started_workflows(text: &str) -> Vec<String> {
+    let of_address = |word: &String| {
+        let (before, _) = word.split_once("/dispatches")?;
+        let (path, name) = before.rsplit_once('/')?;
+        path.ends_with("workflows").then(|| name.to_owned())
+    };
+    let mut found = Vec::new();
+    for words in guard::programs(&plain(text)) {
+        let program = words.first().map(|word| word.rsplit('/').next());
+        if program == Some(Some("gh"))
+            && let Some(at) = words
+                .windows(2)
+                .position(|two| two == ["workflow", "run"].map(str::to_owned))
+        {
+            let rest = words.get(at + 2..).unwrap_or_default();
+            found.extend(rest.iter().filter(|word| !word.starts_with('-')).cloned());
+        }
+        if [Some(Some("gh")), Some(Some("curl"))].contains(&program) {
+            found.extend(words.iter().filter_map(of_address));
+        }
+    }
+    found
+}
+
 /// The text with a word in the place of each expression of the host.
 fn plain(text: &str) -> String {
     let mut parts = text.split("${{");
@@ -134,18 +164,27 @@ fn is_command(words: &[String]) -> bool {
     // Such a run changes nothing in the shared place.
     if rest
         .iter()
-        .any(|word| ["--dry-run", "--dryrun", "--local", "--help"].contains(&&**word))
+        .any(|word| LOCAL.contains(&&**word) || HERE.iter().any(|here| word.contains(here)))
     {
         return false;
     }
     if COPIES.contains(&&*program) {
-        return true;
+        return !is_download(rest, |word| {
+            word.contains(':') && !word.contains("://") && !word.starts_with(['/', '.'])
+        });
     }
     let operands: Vec<&String> = rest.iter().filter(|word| !word.starts_with('-')).collect();
     let pair = PAIRS.iter().find(|(own, _)| *own == program);
     if pair.is_some_and(|(_, all)| operands.iter().any(|word| all.contains(&&***word))) {
         // `npm run publish` and `npm test push` name a script.
         let is_script = STARTERS.contains(&&*program) && !is_first(&operands, pair);
+        let is_copy = |word: &&String| ["cp", "sync", "rsync"].contains(&&***word);
+        let is_copied = ["aws", "gsutil"].contains(&&*program) && operands.iter().any(is_copy);
+        if is_copied {
+            return !is_download(rest, |word| {
+                word.starts_with("s3://") || word.starts_with("gs://")
+            });
+        }
         if !is_script {
             return true;
         }
@@ -167,6 +206,28 @@ fn is_command(words: &[String]) -> bool {
             .is_some_and(|word| is_script_name(&name(word)))
 }
 
+/// If a copy goes from the one remote place to this machine, so the word after that place is no option.
+fn is_download(words: &[String], is_remote: impl Fn(&str) -> bool) -> bool {
+    let places = |is_place: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        let all = words.iter().enumerate();
+        all.filter(|(_, word)| is_place(word))
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let mut found = places(&is_remote);
+    if found.is_empty() {
+        found = places(&|word| {
+            !word.starts_with('-') && (word == "x" || word.contains(guard::RUN_TIME))
+        });
+    }
+    let [at] = found[..] else {
+        return false;
+    };
+    words.get(at + 1).is_some_and(|next| {
+        !next.starts_with('-') && next != "x" && !next.contains(guard::RUN_TIME)
+    })
+}
+
 fn is_first(operands: &[&String], pair: Option<&(&str, &[&str])>) -> bool {
     let words = operands.iter().find(|word| **word != "pub");
     words.is_some_and(|word| pair.is_some_and(|(_, all)| all.contains(&&***word)))
@@ -177,7 +238,7 @@ fn is_file(path: &str) -> bool {
 }
 
 /// The file of a test about a deploy is none.
-fn is_script_name(file: &str) -> bool {
+pub(super) fn is_script_name(file: &str) -> bool {
     let stem = match file.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem,
         _ => file,

@@ -1,6 +1,7 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
+use super::signs;
 use super::together::{self, Together};
 use super::{Branch, Deploy, Deploys, OTHER, OTHERS, Project, Start, WORKFLOWS, is_production};
 use std::collections::{BTreeMap, BTreeSet};
@@ -218,8 +219,29 @@ fn matrix_values(matrix: &Yaml, field: &str, scene: &Scene<'_>) -> Values {
             found.extend(written(&value, scene));
         }
     };
+    let excluded = match find(matrix, "exclude") {
+        Some(Yaml::Sequence(items)) => items,
+        Some(_) => return vec![Value::Hidden],
+        None => Vec::new(),
+    };
+    // An entry with more keys takes out only a part of the jobs with this value.
+    let excludes = |item: &Yaml, is_whole: bool| {
+        excluded.iter().any(|entry| {
+            let is_one = entry.as_mapping().is_some_and(|entry| entry.len() == 1);
+            find(entry, key).as_ref() == Some(item) && is_one == is_whole
+        })
+    };
+    let mut is_partly_out = false;
     match find(matrix, key) {
-        Some(Yaml::Sequence(items)) => items.into_iter().for_each(|item| add(Some(item))),
+        Some(Yaml::Sequence(items)) => {
+            for item in items.into_iter().filter(|item| !excludes(item, true)) {
+                if excludes(&item, false) {
+                    is_partly_out = true;
+                } else {
+                    add(Some(item));
+                }
+            }
+        }
         Some(_) => return vec![Value::Hidden],
         None => {}
     }
@@ -228,11 +250,10 @@ fn matrix_values(matrix: &Yaml, field: &str, scene: &Scene<'_>) -> Values {
         Some(_) => return vec![Value::Hidden],
         None => {}
     }
-    if found.is_empty() {
-        vec![Value::Hidden]
-    } else {
-        found
+    if is_partly_out || found.is_empty() {
+        found.push(Value::Hidden);
     }
+    found
 }
 
 /// The value of a field that can hold expressions between other words.
@@ -455,6 +476,9 @@ impl<'a> Workflow<'a> {
             if let Some(target) = environment(job) {
                 let goes = is_production(&written(target, &scene));
                 found.push((self.file.to_owned(), name.clone(), can.and(goes)));
+            }
+            if starts_a_deploy(job, calls.files) {
+                found.push((self.file.to_owned(), name.clone(), can.and(Can::HIDDEN)));
             }
             if let Some(uses) = job.get("uses").and_then(Yaml::as_str) {
                 let given = given(job, &scene);
@@ -732,6 +756,34 @@ fn calls(text: &Yaml) -> Vec<String> {
     uses.filter_map(local).collect()
 }
 
+/// If a step starts another workflow that can go to production.
+fn starts_a_deploy(job: &Yaml, files: &Files) -> bool {
+    let steps = job.get("steps").and_then(Yaml::as_sequence);
+    let scripts = steps
+        .into_iter()
+        .flatten()
+        .filter_map(|step| step.get("run")?.as_str());
+    let started: Vec<String> = scripts.flat_map(signs::started_workflows).collect();
+    started.iter().any(|name| {
+        files.iter().any(|(path, text)| {
+            let is_it = path.rsplit('/').next() == Some(name)
+                || text.get("name").and_then(Yaml::as_str) == Some(name);
+            is_it && may_reach_production(text)
+        })
+    })
+}
+
+fn may_reach_production(text: &Yaml) -> bool {
+    let jobs = Workflow::of("", text).jobs;
+    jobs.values().any(|job| {
+        let away = job.get("uses").is_some();
+        let goes = environment(job)
+            .and_then(Yaml::as_str)
+            .is_some_and(|name| name.contains("${{") || is_production(&known(name)) != Can::NO);
+        away || goes
+    })
+}
+
 /// A workflow in which no job names an environment or gives its work away deploys nothing.
 fn can_deploy(text: &Yaml) -> bool {
     let jobs = Workflow::of("", text).jobs;
@@ -751,7 +803,14 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
     let mut deploys = Deploys::default();
     for (path, text) in &workflows {
         let reached = reached(&workflows, path);
-        if !reached.iter().any(|text| can_deploy(text)) {
+        let starts_one = |text: &&Yaml| {
+            let jobs = Workflow::of("", text).jobs;
+            jobs.values().any(|job| starts_a_deploy(job, &workflows))
+        };
+        if !reached
+            .iter()
+            .any(|text| can_deploy(text) || starts_one(text))
+        {
             continue;
         }
         let mut names = branches(&reached);

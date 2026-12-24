@@ -7,7 +7,7 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 /// Stands in a word for text that the shell builds at run time.
-pub(super) const RUN_TIME: char = '\u{e000}';
+pub(crate) const RUN_TIME: char = '\u{e000}';
 pub(super) const RUN_TEXT: &str = "\u{e000}";
 /// Where the shell splits words when nothing changes `IFS`.
 pub(super) const SPACE: &str = " \t\n";
