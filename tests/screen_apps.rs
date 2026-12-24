@@ -746,6 +746,60 @@ fn verify_compares_each_page_that_a_change_can_alter_and_keeps_only_a_pass() -> 
     Ok(())
 }
 
+#[test]
+fn a_push_takes_the_stored_pass_of_the_screens_and_no_other_one() -> Tested {
+    let project = Project::plain("sa-push")?;
+    git(&project.root, &["rm", "-q", "package.json"])?;
+    let base = project.commit(&[("hard-eng.json", ENTRY)])?;
+    let origin = project.top.path().join("origin.git");
+    let origin = origin.to_str().ok_or("no text")?;
+    git(&project.root, &["init", "-q", "--bare", origin])?;
+    git(&project.root, &["remote", "add", "origin", origin])?;
+    git(
+        &project.root,
+        &["push", "-q", "origin", "HEAD:refs/heads/main"],
+    )?;
+    git(&project.root, &["fetch", "-q", "origin"])?;
+    git(&project.root, &["remote", "set-head", "origin", "main"])?;
+    let pushed = || -> Result<String, Box<dyn Error>> {
+        let line = format!(
+            "HEAD {} refs/heads/task {}\n",
+            project.head()?,
+            "0".repeat(40)
+        );
+        let mut child = project
+            .program_in(&project.root, &["push", "origin", origin])?
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut input = child.stdin.take().ok_or("no input")?;
+        std::io::Write::write_all(&mut input, line.as_bytes())?;
+        drop(input);
+        let out = child.wait_with_output()?;
+        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+    };
+
+    project.commit(&[("style.css", ".box { width: 900px }\n")])?;
+    let told = pushed()?;
+    assert!(told.contains("screens (no-record)"), "{told}");
+    project
+        .verify(&base, "a")?
+        .says(1, &[], &["1 failed: screens"]);
+    let told = pushed()?;
+    assert!(told.contains("1 failed: screens"), "{told}");
+    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    project
+        .verify(&base, "a")?
+        .says(0, &["1 passed here, 0 failed"], &[]);
+    let told = pushed()?;
+    assert!(
+        told.contains("1 passed here") && !told.contains("screens"),
+        "{told}"
+    );
+    Ok(())
+}
+
 fn one_app(app: &str, start: &str) -> String {
     format!(
         r#"{{"schema_version": 1, "screens": {{"apps": [{{"app": "{app}", "words": ["--start", "{start}", "--setting", "MARK", "--width", "390", "--closed"]}}]}}}}"#

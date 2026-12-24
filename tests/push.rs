@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod scratch;
 mod support;
 mod ws;
@@ -480,6 +481,23 @@ fn an_empty_remote_is_judged_against_the_empty_tree() -> Fine {
 }
 
 #[test]
+fn a_first_push_to_an_empty_remote_finds_a_secret_that_a_later_commit_removed() -> Fine {
+    let project = plain("push-empty-remote-removed-secret")?;
+    project.commit("src/key.py", PLANTED)?;
+    fs::remove_file(project.root.join("src/key.py"))?;
+    project.commit_all("remove the key")?;
+    project.passed("check")?;
+    let refused = |branch: &str| -> Fine {
+        let line = format!("hard-eng push: {branch}: refused");
+        has(&project.push(branch)?, false, &[&line, "src/key.py:1"]);
+        Ok(())
+    };
+    refused("main")?;
+    git(&project.root, &["switch", "-q", "-c", "feature"])?;
+    refused("feature")
+}
+
+#[test]
 fn a_remote_with_an_unknown_default_branch_is_refused_with_the_step() -> Fine {
     let project = plain("push-no-remote-head")?;
     git(&project.root, &["push", "-q", "origin", "main"])?;
@@ -656,6 +674,76 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
     fs::remove_file(project.root.join("other/key.txt"))?;
     project.commit_all("nothing is left")?;
     has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
+    Ok(())
+}
+
+/// What `dart` says to `test`: one test passed, and it reached the first line of the app.
+const DART: &str = r#"if [ "$2" = analyze ]; then
+  echo '{"version":1,"diagnostics":[]}'
+  exit 0
+fi
+for word in "$@"; do
+  case "$word" in
+    --file-reporter=json:*) cat > "${word#*json:}" << 'END'
+{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/main_test.dart"},"type":"suite","time":0}
+{"count":1,"time":1,"type":"allSuites"}
+{"group":{"id":1,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"column":null,"url":null},"type":"group","time":1}
+{"test":{"id":2,"name":"adds","suiteID":0,"groupIDs":[1],"line":1,"column":1,"url":null},"type":"testStart","time":1}
+{"testID":2,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":2}
+{"success":true,"type":"done","time":3}
+END
+    ;;
+    --coverage-path=*) printf 'SF:lib/main.dart\nDA:1,1\nend_of_record\n' > "${word#*=}" ;;
+  esac
+done
+"#;
+
+#[test]
+fn a_dart_app_is_judged_by_its_stored_results_and_its_history() -> Fine {
+    let mut project = plain("push-dart")?;
+    write(&project.root, "pubspec.yaml", "name: app\n")?;
+    write(&project.root, "lib/main.dart", "int one() => 1;\n")?;
+    write(&project.root, "test/main_test.dart", "void main() {}\n")?;
+    write(&project.root, ".gitignore", ".dart_tool/\n")?;
+    write(
+        &project.root,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    project.commit_all("app")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let sdk = project.root.with_file_name("sdk");
+    write(&sdk, "version", "3.14.1")?;
+    dart_sdk::dart(&sdk.join("bin/dart"), DART)?;
+    let path = format!(
+        "{}:{}",
+        hard_eng::git::path_text(&sdk.join("bin"))?,
+        program_on_path()?
+    );
+    has(&project.install()?, true, &[]);
+    let judged = |project: &Project, command: &str| -> Fine {
+        let env = [("PATH", path.as_str())];
+        has(&project.run_with_env(command, &env)?, true, &[]);
+        Ok(())
+    };
+    project.commit("lib/main.dart", "int one() => 2;\n")?;
+    judged(&project, "check")?;
+    let dry = ["push", "--dry-run", "origin", "feature"];
+    let open = ["dart-test (no-record)", "hard-eng verify --base"];
+    has(&project.git_push(&dry, &path)?, false, &open);
+    judged(&project, "verify")?;
+    has(&project.git_push(&dry, &path)?, true, &["feature: pass"]);
+
+    project.commit("key.txt", PLANTED)?;
+    fs::remove_file(project.root.join("key.txt"))?;
+    project.commit_all("remove the key")?;
+    let env = [("PATH", path.as_str())];
+    has(&project.run_with_env("check", &env)?, false, &["key.txt:1"]);
+    let one = ["1 failed: secrets"];
+    has(&project.run_with_env("verify", &env)?, false, &one);
+    has(&project.git_push(&dry, &path)?, false, &one);
     Ok(())
 }
 
@@ -1183,6 +1271,8 @@ fn only_a_plain_setting_may_stand_above_the_line() -> Fine {
         "set -n",
         "set -en",
         "set -o noexec",
+        "set -eon pipefail",
+        "set -oo errexit",
         "set -- one two",
         "set one",
         "PATH=/x exec cat",
@@ -1200,6 +1290,8 @@ fn only_a_plain_setting_may_stand_above_the_line() -> Fine {
     for above in [
         "set -eu",
         "set -euo pipefail",
+        "set -Eeuo pipefail",
+        "set -eou pipefail",
         "set +x -o errexit",
         "PATH=\"$HOME/my bin:$PATH\"",
         "PATH=/x:$PATH",
@@ -1343,5 +1435,530 @@ fn an_older_line_of_hard_eng_is_replaced_and_the_rest_stays() -> Fine {
     let written = project.read(".git/hooks/pre-push")?;
     let line = marked_line(&written)?;
     assert_eq!(written, format!("#!/bin/sh\n{line}\necho mine\n"));
+    Ok(())
+}
+
+const REFS_SEEN: &str = "#!/bin/sh\ncat > \"$(git rev-parse --git-common-dir)/refs-seen\"\n";
+
+fn text_of(path: &Path) -> Result<&str, Box<dyn Error>> {
+    Ok(hard_eng::git::path_text(path)?)
+}
+
+/// A plain project whose tracked hook in `.githooks` notes the refs, with a linked parent folder.
+fn hooked(name: &str) -> Result<(Project, PathBuf), Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.hook(".githooks/pre-push", REFS_SEEN)?;
+    project.commit_all("own hook")?;
+    project.publish_main()?;
+    project.compiled_rules()?;
+    let top = project.root.parent().ok_or("no parent")?.to_owned();
+    symlink(&top, top.join("linked"))?;
+    let linked = top.join("linked").join("work");
+    Ok((project, linked))
+}
+
+/// Install from `root` writes its line into `file`, and a push then runs the hook of the project.
+fn installs_and_runs(project: &Project, root: &str, file: &str) -> Fine {
+    let program = env!("CARGO_BIN_EXE_hard-eng");
+    let out = project
+        .command(program)?
+        .args(["install", "--root", root])
+        .output()?;
+    has(&out, true, &[file]);
+    let written = project.read(file)?;
+    marked_line(&written)?;
+    assert!(written.contains("refs-seen"), "{written}");
+    project.commit_all("set up")?;
+    project.check_in_the_shell_that_pushes("check")?;
+    let path = program_on_path()?;
+    has(
+        &project.git_push(&["push", "origin", "feature"], &path)?,
+        true,
+        &["hard-eng push: feature: pass"],
+    );
+    let seen = project.read(".git/refs-seen")?;
+    assert!(seen.contains("refs/heads/feature"), "{seen}");
+    Ok(())
+}
+
+#[test]
+fn a_root_behind_a_link_keeps_the_hook_that_an_absolute_hooks_path_names() -> Fine {
+    let (project, linked) = hooked("push-root-linked")?;
+    project.hooks_path(text_of(&project.root.join(".githooks"))?)?;
+    installs_and_runs(&project, text_of(&linked)?, ".githooks/pre-push")
+}
+
+#[test]
+fn an_absolute_hooks_path_behind_a_link_keeps_the_hook_of_the_project() -> Fine {
+    let (project, linked) = hooked("push-hooks-linked")?;
+    project.hooks_path(text_of(&linked.join(".githooks"))?)?;
+    installs_and_runs(&project, text_of(&project.root)?, ".githooks/pre-push")
+}
+
+#[test]
+fn a_relative_root_keeps_the_hook_that_an_absolute_hooks_path_names() -> Fine {
+    for (name, root) in [("push-root-dot", "."), ("push-root-around", "../work")] {
+        let (project, linked) = hooked(name)?;
+        project.hooks_path(text_of(&linked.join(".githooks"))?)?;
+        installs_and_runs(&project, root, ".githooks/pre-push")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_husky_folder_spelled_with_a_dot_keeps_the_hook_of_the_project() -> Fine {
+    let mut project = plain("push-husky-dot")?;
+    project.husky()?;
+    project.hooks_path(".husky/_/.")?;
+    write(&project.root, ".husky/pre-push", REFS_SEEN)?;
+    project.commit_all("own hook")?;
+    project.publish_main()?;
+    project.compiled_rules()?;
+    installs_and_runs(&project, ".", ".husky/pre-push")
+}
+
+#[test]
+fn a_relative_hooks_path_in_a_checkout_behind_a_link_is_inside_it() -> Fine {
+    let (project, _) = hooked("push-worktree-linked")?;
+    let top = project.root.parent().ok_or("no parent")?.to_owned();
+    fs::create_dir(top.join("real-tmp"))?;
+    symlink(top.join("real-tmp"), top.join("tmp"))?;
+    let candidate = top.join("tmp").join("candidate");
+    let add = ["worktree", "add", "-q", "--detach", text_of(&candidate)?];
+    git(&project.root, &add)?;
+    let program = env!("CARGO_BIN_EXE_hard-eng");
+    for (folder, file) in [
+        (".githooks", ".githooks/pre-push"),
+        (".husky/_", ".husky/pre-push"),
+    ] {
+        project.hooks_path(folder)?;
+        let words = ["install", "--root", text_of(&candidate)?];
+        let out = project.command(program)?.args(words).output()?;
+        has(&out, true, &[file]);
+        marked_line(&fs::read_to_string(candidate.join(file))?)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_hooks_path_outside_the_repository_is_named_with_the_place_that_sets_it() -> Fine {
+    let project = plain("push-outside-named")?;
+    let shared = project.root.with_file_name("shared-hooks");
+    fs::create_dir_all(&shared)?;
+    project.hooks_path(text_of(&shared)?)?;
+    has(
+        &project.install()?,
+        false,
+        &[text_of(&shared)?, "set in .git/config"],
+    );
+    git(&project.root, &["config", "--unset", "core.hooksPath"])?;
+    let global = project.root.with_file_name("global-gitconfig");
+    fs::write(
+        &global,
+        format!("[core]\n\thooksPath = {}\n", text_of(&shared)?),
+    )?;
+    let program = env!("CARGO_BIN_EXE_hard-eng");
+    let out = project
+        .command(program)?
+        .arg("install")
+        .env("GIT_CONFIG_GLOBAL", &global)
+        .output()?;
+    let named = format!("set in {}", text_of(&global)?);
+    has(&out, false, &[text_of(&shared)?, &named]);
+    assert_eq!(fs::read_dir(shared)?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_tracked_husky_folder_with_no_pre_push_gets_one_and_stays() -> Fine {
+    let project = plain("push-husky-tracked-folder")?;
+    project.hooks_path(".husky")?;
+    project.hook(".husky/pre-commit", "#!/bin/sh\nexit 0\n")?;
+    project.commit_all("own hook")?;
+    has(&project.install()?, true, &[".husky/pre-push", "Commit"]);
+    marked_line(&project.read(".husky/pre-push")?)?;
+    assert!(is_executable(&project.root.join(".husky/pre-push"))?);
+    assert_eq!(
+        said(&project.install()?).trim(),
+        "hard-eng install: unchanged"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_linked_way_into_husky_under_another_name_is_refused_and_never_dropped() -> Fine {
+    let project = plain("push-husky-other-name")?;
+    let stub = project.husky()?;
+    let link = project.root.with_file_name("hooks-link");
+    symlink(project.root.join(".husky/_"), &link)?;
+    project.hooks_path(text_of(&link)?)?;
+    has(
+        &project.install()?,
+        false,
+        &[
+            "hooks-link",
+            "set in .git/config",
+            "install writes nothing there",
+        ],
+    );
+    assert_eq!(project.read(".husky/_/pre-push")?, stub);
+    assert!(!project.root.join("AGENTS.md").exists());
+    Ok(())
+}
+
+/// A source change with its stored results, and `dev.log` as a file that Git ignores.
+fn judged_change(name: &str) -> Result<Project, Box<dyn Error>> {
+    let (project, _) = workspace(name)?;
+    project.append(".gitignore", "\ndev.log\n")?;
+    change_with_a_marking_test(&project)?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    Ok(project)
+}
+
+#[test]
+fn stored_results_count_whatever_happened_to_ignored_files_path_and_packages() -> Fine {
+    let project = judged_change("push-stored-anyway")?;
+    write(&project.root, "dev.log", "a line of a dev server\n")?;
+    fs::remove_dir_all(project.root.join("node_modules"))?;
+    let line = format!("HEAD {} refs/heads/feature {NONE}\n", project.head()?);
+    let mut command = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    command
+        .args(["push", "origin", "../origin.git"])
+        .env("PATH", program_on_path()?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    stdin.write_all(line.as_bytes())?;
+    drop(stdin);
+    has(&child.wait_with_output()?, true, &["stored pass"]);
+    Ok(())
+}
+
+#[test]
+fn a_push_through_a_git_alias_takes_the_stored_results() -> Fine {
+    let (project, _) = workspace("push-alias")?;
+    has(&project.install()?, true, &[]);
+    project.commit_all("set up")?;
+    change_with_a_marking_test(&project)?;
+    project.check_in_the_shell_that_pushes("check")?;
+    project.check_in_the_shell_that_pushes("verify")?;
+    git(
+        &project.root,
+        &[
+            "config",
+            "alias.pub",
+            "!git push origin HEAD:refs/heads/feature",
+        ],
+    )?;
+    has(
+        &project.git_push(&["pub"], &program_on_path()?)?,
+        true,
+        &["hard-eng push: feature: pass"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_broken_package_file_that_is_test_data_stops_no_push() -> Fine {
+    let (project, _) = workspace("push-broken-data")?;
+    write(
+        &project.root,
+        "packages/shared/test-data/broken/package.json",
+        "{ \"name\":\n",
+    )?;
+    change_with_a_marking_test(&project)?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    has(&project.push("feature")?, true, &["stored pass"]);
+    Ok(())
+}
+
+/// The record of a job in the only tree of the records folder.
+fn record_of(project: &Project, job: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let tree = ws::single_entry(&project.records)?.ok_or("no records")?;
+    Ok(tree.join(format!("{job}.json")))
+}
+
+#[test]
+fn a_record_that_this_build_did_not_write_takes_the_pass_away() -> Fine {
+    let project = judged_change("push-other-build")?;
+    has(&project.push("feature")?, true, &["stored pass"]);
+    let record = record_of(&project, "js-test")?;
+    let written = fs::read_to_string(&record)?;
+    fs::write(&record, format!("{written}\n"))?;
+    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
+    fs::write(&record, &written)?;
+    has(&project.push("feature")?, true, &[]);
+    fs::remove_file(record.with_file_name(".js-test.build"))?;
+    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
+    fs::write(&record, "{}")?;
+    has(&project.push("feature")?, false, &["js-test (unreadable)"]);
+    Ok(())
+}
+
+#[test]
+fn a_run_whose_results_count_for_nothing_gives_the_push_none() -> Fine {
+    let (project, _) = workspace("push-not-counted")?;
+    write(
+        &project.root,
+        "packages/twin/package.json",
+        &project.read("packages/shared/package.json")?,
+    )?;
+    change_with_a_marking_test(&project)?;
+    for command in ["check", "verify"] {
+        has(&project.run(command)?, false, &["no result counts"]);
+    }
+    has(&project.push("feature")?, false, &["(not-counted)"]);
+    Ok(())
+}
+
+/// `main` names `develop` as the base branch, and `develop` holds a key that `main` does not.
+fn working_on_develop(name: &str, field: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    let file = format!("{{\"schema_version\": 1{field}, \"deploy_units\": []}}\n");
+    project.commit("hard-eng.json", &file)?;
+    project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "develop", "main"])?;
+    project.commit("src/key.py", PLANTED)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    git(&project.root, &["switch", "-q", "-C", "feature"])?;
+    Ok(project)
+}
+
+const ON_DEVELOP: &str = ", \"base_branch\": \"develop\"";
+
+#[test]
+fn a_task_is_judged_against_the_base_branch_of_the_default_branch() -> Fine {
+    let project = working_on_develop("push-develop-task", ON_DEVELOP)?;
+    project.commit("README.md", "# Shop\n\nMore.\n")?;
+    has(&project.push("feature")?, true, &["only documents"]);
+    git(
+        &project.root,
+        &["update-ref", "-d", "refs/remotes/origin/develop"],
+    )?;
+    let step = "git fetch origin +refs/heads/develop:refs/remotes/origin/develop";
+    has(&project.push("feature")?, false, &[step]);
+    Ok(())
+}
+
+#[test]
+fn the_base_branch_is_judged_by_its_own_tip_and_the_default_branch_as_before() -> Fine {
+    let project = working_on_develop("push-develop-itself", ON_DEVELOP)?;
+    project.commit("README.md", "# Shop\n\nMore.\n")?;
+    has(&project.push("develop")?, true, &["only documents"]);
+    let main = git(&project.root, &["rev-parse", "origin/main"])?;
+    let step = format!("hard-eng check --base {main}");
+    has(&project.push("main")?, false, &[&step]);
+    Ok(())
+}
+
+/// Before the first release the default branch does not hold the field yet.
+#[test]
+fn a_work_branch_that_names_itself_is_the_base_while_the_default_branch_names_none() -> Fine {
+    let project = working_on_develop("push-develop-first", "")?;
+    git(&project.root, &["switch", "-q", "develop"])?;
+    let file = format!("{{\"schema_version\": 1{ON_DEVELOP}, \"deploy_units\": []}}\n");
+    project.commit("hard-eng.json", &file)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    git(&project.root, &["switch", "-q", "-C", "feature"])?;
+    project.commit("README.md", "# Shop\n\nMore.\n")?;
+    has(&project.push("feature")?, true, &["only documents"]);
+    let other = file.replace("develop", "trunk");
+    project.commit("hard-eng.json", &other)?;
+    has(&project.push("proto/x")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
+#[test]
+fn a_proto_branch_that_names_itself_is_the_base_of_nothing() -> Fine {
+    let project = working_on_develop("push-proto-base", "")?;
+    git(&project.root, &["switch", "-q", "-C", "proto/x"])?;
+    let file = "{\"schema_version\": 1, \"base_branch\": \"proto/x\", \"deploy_units\": []}\n";
+    project.commit("hard-eng.json", file)?;
+    git(&project.root, &["push", "-q", "origin", "proto/x"])?;
+    git(&project.root, &["switch", "-q", "-C", "feature"])?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["feature: refused", "(no-record)"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_base_branch_that_only_the_pushed_commits_name_changes_nothing() -> Fine {
+    let project = working_on_develop("push-develop-claimed", "")?;
+    let file = format!("{{\"schema_version\": 1{ON_DEVELOP}, \"deploy_units\": []}}\n");
+    project.commit("hard-eng.json", &file)?;
+    has(&project.push("proto/x")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
+/// A filter in the settings of the person, where `git lfs install` writes it. It stores `stored` for
+/// `logo.png`, whatever the file on the disk holds. Gives the settings file.
+fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    write(&project.root, ".gitattributes", "logo.png filter=held\n")?;
+    project.commit("logo.png", stored)?;
+    let held = project.root.with_file_name("held");
+    fs::write(&held, stored)?;
+    let settings = project.root.with_file_name("person.gitconfig");
+    let at = hard_eng::git::path_text(&held)?;
+    fs::write(
+        &settings,
+        format!("[filter \"held\"]\n\tclean = \"cat >/dev/null; cat {at}\"\n"),
+    )?;
+    write(&project.root, "logo.png", "the picture itself\n")?;
+    // As after a checkout with the filter: the index knows the size of the file on the disk.
+    let clean = format!("filter.held.clean=cat >/dev/null; cat {at}");
+    git(&project.root, &["-c", &clean, "add", "logo.png"])?;
+    Ok((project, settings))
+}
+
+fn push_as_the_person(project: &Project, settings: &Path) -> Result<Output, Box<dyn Error>> {
+    let line = format!("HEAD {} refs/heads/feature {NONE}\n", project.head()?);
+    let mut child = project
+        .command(env!("CARGO_BIN_EXE_hard-eng"))?
+        .args(["push", "origin", "../origin.git"])
+        .env("GIT_CONFIG_GLOBAL", settings)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    stdin.write_all(line.as_bytes())?;
+    drop(stdin);
+    Ok(child.wait_with_output()?)
+}
+
+#[test]
+fn a_file_that_only_a_filter_of_the_person_changes_stops_no_push() -> Fine {
+    let (project, settings) = filtered_change("push-filter", "A PICTURE\n")?;
+    project.passed("check")?;
+    has(
+        &push_as_the_person(&project, &settings)?,
+        true,
+        &["stored pass"],
+    );
+    has(&project.push("feature")?, false, &["differs from HEAD"]);
+    write(
+        &project.root,
+        "src/app.py",
+        "def price() -> int:\n    return 3\n",
+    )?;
+    has(
+        &push_as_the_person(&project, &settings)?,
+        false,
+        &["differs from HEAD"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_only_the_commit_holds_behind_a_filter_is_refused() -> Fine {
+    let (project, settings) = filtered_change("push-filter-secret", PLANTED)?;
+    has(
+        &push_as_the_person(&project, &settings)?,
+        false,
+        &["secrets (no-record)"],
+    );
+    has(&project.run("check")?, false, &["logo.png:1"]);
+    has(
+        &push_as_the_person(&project, &settings)?,
+        false,
+        &["1 failed: secrets"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_only_the_own_ignore_list_of_the_person_hides_is_no_part_of_the_push() -> Fine {
+    let mut project = plain("push-own-ignore-list")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let list = project.root.with_file_name("own-ignores");
+    fs::write(&list, "local_*.py\n.DS_Store\n")?;
+    let settings = project.root.with_file_name("person.gitconfig");
+    let at = hard_eng::git::path_text(&list)?;
+    fs::write(&settings, format!("[core]\n\texcludesFile = {at}\n"))?;
+    let commit = |text: &str| -> Fine {
+        write(&project.root, "src/app.py", text)?;
+        git(&project.root, &["add", "src/app.py"])?;
+        git(&project.root, &["commit", "-q", "-m", "app"])?;
+        Ok(())
+    };
+    write(&project.root, "src/local_rate.py", "RATE = 3\n")?;
+    commit("from local_rate import RATE\n\nPRICE = RATE\n")?;
+    project.passed("check")?;
+    let named = ["differs from HEAD", "src/local_rate.py", ".gitignore"];
+    has(&push_as_the_person(&project, &settings)?, false, &named);
+
+    // The folder view of a Mac writes this file, and no program of a project reads it.
+    fs::remove_file(project.root.join("src/local_rate.py"))?;
+    commit("PRICE = 3\n")?;
+    write(&project.root, "src/.DS_Store", "view\n")?;
+    project.passed("check")?;
+    has(
+        &push_as_the_person(&project, &settings)?,
+        true,
+        &["stored pass"],
+    );
+    Ok(())
+}
+
+/// `main` holds a planted key in `src/key.py`, and the work goes on in `feature`.
+fn holding_a_key(name: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    project.commit("src/key.py", PLANTED)?;
+    project.publish_main()?;
+    Ok(project)
+}
+
+const REFORMATTED: &str = "token = 'PLANTED-not-a-real-value'\n";
+const ANOTHER: &str = "token = 'PLANTED-another-made-up-value'\n";
+
+#[test]
+fn a_key_that_the_base_holds_stops_no_push_when_its_line_changes_or_comes_back() -> Fine {
+    let project = holding_a_key("push-old-key")?;
+    project.commit("src/key.py", REFORMATTED)?;
+    project.commit("src/key.py", &format!("{REFORMATTED}RETRIES = 3\n"))?;
+    has(&project.push("proto/x")?, true, &["proto branch"]);
+    git(&project.root, &["rm", "-q", "src/key.py"])?;
+    git(&project.root, &["commit", "-q", "-m", "gone"])?;
+    git(&project.root, &["revert", "--no-edit", "HEAD"])?;
+    has(&project.push("proto/x")?, true, &[]);
+    project.commit("README.md", &format!("# Shop\n\n{PLANTED}"))?;
+    has(&project.push("proto/x")?, true, &[]);
+    Ok(())
+}
+
+#[test]
+fn a_key_that_the_base_does_not_hold_is_refused_beside_an_old_one() -> Fine {
+    let project = holding_a_key("push-new-key")?;
+    project.commit("src/key.py", &format!("{PLANTED}{ANOTHER}"))?;
+    let out = project.push("proto/x")?;
+    has(&out, false, &["src/key.py:2"]);
+    assert!(!said(&out).contains("made-up-value"), "{}", said(&out));
+    project.commit("src/key.py", PLANTED)?;
+    has(&project.push("proto/x")?, false, &["src/key.py:2"]);
+    Ok(())
+}
+
+#[test]
+fn a_key_that_is_only_a_piece_of_a_longer_text_of_the_base_is_new() -> Fine {
+    let mut project = plain("push-key-piece")?;
+    project.compiled_rules()?;
+    let longer = PLANTED.replace("value", "valued-extra");
+    project.commit("notes.md", &longer)?;
+    project.publish_main()?;
+    project.commit("src/key.py", PLANTED)?;
+    has(&project.push("proto/x")?, false, &["src/key.py:1"]);
     Ok(())
 }

@@ -2,8 +2,8 @@ mod scratch;
 mod support;
 
 use hard_eng::git::{
-    AddedLine, Change, Mode, Selection, TreeHasher, added_lines, changes, is_project_file, resolve,
-    select, tree_files,
+    AddedLine, Change, Mode, Selection, TreeHasher, added_lines, changes, first_parents,
+    is_project_file, resolve, select, tree_files,
 };
 use scratch::scratch;
 use std::error::Error;
@@ -784,5 +784,25 @@ fn clean_crlf_conversion_preserves_source_and_selects_only_the_edit() -> Result<
         assert_eq!(file.ranges.len(), 1);
         assert_eq!(file.ranges[0], 2..=2);
     }
+    Ok(())
+}
+
+#[test]
+fn a_history_that_is_cut_off_is_no_list_of_parents() -> Result<(), Box<dyn Error>> {
+    let root = repo("parents")?;
+    write(&root, "a.ts", "one\n")?;
+    git(&root, &["commit", "-qam", "second"])?;
+    assert_eq!(first_parents(&root, "HEAD", 5)?.len(), 1);
+    let from = format!("file://{}", hard_eng::git::path_text(&root)?);
+    let shallow = scratch("parents-shallow")?.join("clone");
+    let into = hard_eng::git::path_text(&shallow)?.to_owned();
+    git(&root, &["clone", "-q", "--depth", "1", &from, &into])?;
+    let refused = first_parents(&shallow, "HEAD", 1).map_err(|error| error.to_string());
+    assert!(
+        refused
+            .clone()
+            .is_err_and(|why| why.contains("git fetch --unshallow")),
+        "{refused:?}"
+    );
     Ok(())
 }
