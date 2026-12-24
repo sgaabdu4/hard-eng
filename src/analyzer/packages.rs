@@ -12,6 +12,14 @@ pub(super) fn there(path: &Path) -> bool {
     !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
+/// The folders of the links that the Flutter tool makes to the packages of plugins.
+const TOOL_LINKS: [&str; 4] = [
+    "windows/flutter/ephemeral/.plugin_symlinks",
+    "linux/flutter/ephemeral/.plugin_symlinks",
+    "ios/.symlinks/plugins",
+    "macos/Flutter/ephemeral/.symlinks/plugins",
+];
+
 fn hidden(rest: &Path) -> bool {
     rest.components().any(
         |part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")),
@@ -114,18 +122,17 @@ impl Packages {
         (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
     }
 
-    /// Dart enters no folder below a package whose name starts with a dot, so a link there is not followed.
-    pub(super) fn unread_link(&self, link: &Path) -> bool {
-        let Some(root) = link
-            .ancestors()
-            .skip(1)
-            .find(|dir| *dir == self.top || self.holds(dir))
-        else {
-            return false;
-        };
-        link.strip_prefix(root).is_ok_and(hidden)
-            && !link.ends_with(".dart_tool")
-            && !link.ends_with(CONFIG)
+    /// The Flutter tool rewrites these links on each run, and Dart finds the packages behind them by the list.
+    pub(super) fn tool_link(&self, link: &Path, app: &Path) -> bool {
+        let shown = |dir: &Path| dir.strip_prefix(&self.top).is_ok_and(|rest| !hidden(rest));
+        shown(app)
+            && link.parent().is_some_and(|folder| {
+                self.real
+                    .iter()
+                    .filter(|dir| shown(dir))
+                    .filter_map(|dir| folder.strip_prefix(dir).ok())
+                    .any(|rest| TOOL_LINKS.iter().any(|place| rest == Path::new(place)))
+            })
     }
 
     fn holds(&self, dir: &Path) -> bool {

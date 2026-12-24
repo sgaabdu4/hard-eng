@@ -297,7 +297,7 @@ impl Disk {
     }
 
     pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
-        let (mut disk, entries) = Self::scan(place, store, |_| Ok(()))?;
+        let (mut disk, entries) = Self::scan(place, store, |_, _| Ok(()))?;
         disk.prefix = text_of(place.prefix)?.to_owned();
         (disk.verdicts, disk.settings) = settings::verdicts(place.root, &disk.prefix, &entries)?;
         disk.entries = entries;
@@ -370,11 +370,12 @@ impl Disk {
         })
     }
 
+    /// `validate` gets each path and says if it is a link.
     pub(crate) fn directory(
         root: &Path,
         store: Option<&Store>,
         unread: Unread<'_>,
-        validate: impl FnMut(&Path) -> Result<(), Unnamed>,
+        validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
     ) -> Result<String, Unnamed> {
         let place = Scope {
             unread,
@@ -386,7 +387,7 @@ impl Disk {
     fn scan(
         place: &Scope<'_>,
         store: Option<&Store>,
-        mut validate: impl FnMut(&Path) -> Result<(), Unnamed>,
+        mut validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
     ) -> Result<(Self, Vec<Entry>), Unnamed> {
         let Scope { root, prefix, .. } = *place;
         let started = std::time::Instant::now();
@@ -401,7 +402,7 @@ impl Disk {
             };
             walk(place, "", &mut current.entries, workers)?;
             for entry in &current.entries {
-                validate(Path::new(&entry.path))?;
+                validate(Path::new(&entry.path), entry.value.starts_with("link "))?;
             }
             if workers > 0 && current.entries.iter().any(Entry::needs_stat) {
                 in_parallel(&mut current.entries, |entry, _| {
@@ -707,7 +708,7 @@ mod tests {
             fs::write(part(file), "{}")?;
         }
         fs::write(part("tsconfig.json"), r#"{"extends":"./base.json"}"#)?;
-        let (_, entries) = super::Disk::scan(&super::Scope::plain(&root), None, |_| Ok(()))
+        let (_, entries) = super::Disk::scan(&super::Scope::plain(&root), None, |_, _| Ok(()))
             .map_err(|error| error.0)?;
         let judge = || super::settings::verdicts(&root, "", &entries).err();
         assert_eq!(judge(), None);
@@ -876,8 +877,9 @@ mod tests {
         }
         symlink("one", root.join("current"))?;
         let store = super::Store::new(folder.path().join("store"));
-        let digest =
-            |cache| super::Disk::directory(&root, cache, &|_| false, |_| Ok(())).map_err(|e| e.0);
+        let digest = |cache| {
+            super::Disk::directory(&root, cache, &|_| false, |_, _| Ok(())).map_err(|e| e.0)
+        };
         let first = digest(Some(&store))?;
         store.save_report(&first, b"pass")?;
         let path = store.stats(&root);
@@ -954,8 +956,9 @@ mod tests {
         let file = root.join(&late.path);
         let time = fs::metadata(&file)?.modified()?;
         let store = super::Store::new(folder.path().join("store"));
-        let digest =
-            |cache| super::Disk::directory(&root, cache, &|_| false, |_| Ok(())).map_err(|e| e.0);
+        let digest = |cache| {
+            super::Disk::directory(&root, cache, &|_| false, |_, _| Ok(())).map_err(|e| e.0)
+        };
         let first = digest(Some(&store))?;
         let path = store.stats(&root);
         let mut index = Index::load(&path).ok_or("missing index")?;
@@ -1012,7 +1015,7 @@ mod tests {
                     ..super::Scope::plain(&root)
                 },
                 cache,
-                |_| Ok(()),
+                |_, _| Ok(()),
             )
             .map(|(disk, _)| disk.digest)
             .map_err(|e| e.0)
