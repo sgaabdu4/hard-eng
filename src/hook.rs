@@ -101,6 +101,10 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let fault = last_message::card_fault(input, is_stored)?;
             Some(Reply::Deny(fault.into()))
         }
+        Kind::HelperCard => {
+            project(&event).ok()?;
+            Some(Reply::Deny(last_message::HELPER.into()))
+        }
         Kind::TurnEnd { has_helper, said } => {
             let has_helper = *has_helper;
             // Once in a turn, so that a wrong reading costs one step and never a loop.

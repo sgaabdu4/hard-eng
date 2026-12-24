@@ -25,6 +25,8 @@ pub(super) enum Kind {
     },
     /// The agent shows the question tool with this input.
     Card(Value),
+    /// A helper shows it.
+    HelperCard,
     /// A message to the session, or an answer in the question tool.
     Heard {
         words: Words,
@@ -172,7 +174,10 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
             command: word(input.tool_input.get("command"), "tool_input.command")?,
             in_background: input.tool_input["run_in_background"] == true,
         },
-        "PreToolUse" if input.tool_name == "AskUserQuestion" => Kind::Card(input.tool_input),
+        "PreToolUse" if input.tool_name == "AskUserQuestion" => match input.agent_id {
+            None => Kind::Card(input.tool_input),
+            Some(_) => Kind::HelperCard,
+        },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
         },

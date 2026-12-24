@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 pub const PROMISE: &str = "This promises a later check, but nothing is set to wake this session. Next step: start a command in the background that ends with the result, or set a wake-up. Else do the check now, or say that nobody watches it.";
+pub const HELPER: &str = "Only the session that the person talks to asks them. Next step: report the question, the options and your recommendation to the session that started you, and go on with work that does not need the answer.";
 const SKIP: &str = "This offers the person to skip a check or a guard. Next step: repair what the check names. When only the person can decide, ask with `hard-eng ask`, which stores the answer, and show its text. A question on the product itself passes in other words, or when `hard-eng ask` stored it.";
 
 /// Only the agent itself, because `we will` often tells a plan.
@@ -343,6 +344,18 @@ fn promises(words: &str) -> bool {
     is_watch && !has(words, &OTHER) && after(rest, &WATCHES).is_some_and(is_later)
 }
 
+/// The words of a part of a card, without a skip that a code span in it only names.
+fn without_named_skips(text: &str) -> String {
+    let is_name = |span: &str| {
+        let said = words(span);
+        offers(&said) && !has(&said, &["--no-verify"]) && said != words(text)
+    };
+    words(&unquoted(
+        &text.replace(['"', '\u{201c}', '\u{201d}'], " "),
+        is_name,
+    ))
+}
+
 /// Why a card of the question tool is refused. `is_stored` says if `hard-eng ask` holds the question.
 pub fn card_fault(input: &Value, is_stored: impl Fn(&str) -> bool) -> Option<&'static str> {
     let questions = input["questions"].as_array()?;
@@ -350,12 +363,17 @@ pub fn card_fault(input: &Value, is_stored: impl Fn(&str) -> bool) -> Option<&'s
         let text = question["question"].as_str().unwrap_or_default();
         let options = question["options"].as_array().into_iter().flatten();
         let labels = options.filter_map(|option| option["label"].as_str());
-        let names = |quoted: &str| {
-            let said = words(quoted);
-            offers(&said) && !has(&said, &["--no-verify"])
+        let mut said = labels.chain([text]).map(without_named_skips);
+        let options = question["options"].as_array().into_iter().flatten();
+        let mut told = options.filter_map(|option| option["description"].as_str());
+        // A description tells the effect of a choice, so only one that starts with the skip offers it.
+        let starts = |told: &str| {
+            let told = without_named_skips(told);
+            let is_offer = |verb: &str| told.starts_with(&format!(" {verb} "));
+            has(&told, &["--no-verify"]) || SKIPS.iter().any(|verb| is_offer(verb)) && offers(&told)
         };
-        let mut said = labels.chain([text]).map(|one| words(&unquoted(one, names)));
-        !is_stored(text) && said.any(|said| skips(&said))
+        let is_told = told.any(|told| told.lines().flat_map(sentences).any(starts));
+        !is_stored(text) && (is_told || said.any(|said| skips(&said)))
     };
     questions.iter().any(offers_skip).then_some(SKIP)
 }
