@@ -183,6 +183,11 @@ pub(crate) fn hidden(folder: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
+pub(crate) fn tracked(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let told = read(folder, &["ls-files", "-z"])?;
+    Ok(records(&told).map(path).collect())
+}
+
 /// The folders of the submodules that the index names.
 pub(crate) fn gitlinks(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let told = read(folder, &["ls-files", "--stage", "-z"])?;

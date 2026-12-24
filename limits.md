@@ -910,7 +910,7 @@ The others have limits:
 - Between the last look and the removal another program can write. Git itself refuses a worktree with a new or changed file then. An ignored file that is written in that time is lost, and so is each file that is written into a submodule.
 - A process is seen on Linux only, so elsewhere every finished worktree stays. A process of another account, or one that hides its working folder, is not seen. Only the working folder counts, not an open file or a path in the command of a process.
 - A booking names its project folder from the time the memory is granted. A run that still waits for memory has none yet.
-- All that lies in a folder with a name of a tool goes with the worktree, also a file that a person put there and a clone of another repository with work that is nowhere else.
+- All that lies in a folder with a name of a tool goes with the worktree, also a file that a person put there and a clone of another repository with work that is nowhere else. The name does not count for a folder that holds tracked files of its own, other than `.gitkeep`, `.keep` or `.gitignore`.
 - A change that Git does not report is lost, as with `git worktree remove`: for example a clean filter that leaves lines out, or a mode change with `core.fileMode=false`.
 - Only the base branch counts. A worktree that is merged into another long branch stays.
 - After a squash or rebase merge, a later commit on the base that changes the same lines can make the join differ or conflict. The worktree then stays.
