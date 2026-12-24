@@ -1034,3 +1034,92 @@ fn a_risky_setup_of_a_server_is_a_finding_in_each_kind_of_file() -> Tested {
     );
     Ok(())
 }
+
+fn route(line: &str) -> String {
+    format!(
+        "import {{ exec }} from \"node:child_process\";\nimport * as cp from \"child_process\";\nimport {{ promisify }} from \"node:util\";\nimport express from \"express\";\nimport {{ db, sql }} from \"./db\";\n\nconst run = promisify(exec);\nexport const app = express();\napp.get(\"/a\", async (req, res) => {{\n  const {{ name }} = req.query;\n  {line}\n  res.end(name);\n}});\n"
+    )
+}
+
+#[test]
+fn a_request_that_reaches_a_shell_or_a_database_command_is_a_finding() -> Tested {
+    let repo = project("lang-request", &[])?;
+    let shell = "server.js:11 request-in-shell";
+    let query = "server.js:11 request-in-query";
+    for (line, wanted) in [
+        ("exec(`ls ${req.query.name}`);", shell),
+        ("await run(\"ls \" + name);", shell),
+        ("cp.execSync(`ls ${req.params.id}`);", shell),
+        ("cp.spawn(\"sh\", [\"-c\", `ls ${name}`]);", shell),
+        ("cp.spawn(`ls ${name}`, { shell: true });", shell),
+        (
+            "await db.query(`SELECT a FROM t WHERE id = ${name}`);",
+            query,
+        ),
+        (
+            "const text = \"delete from t where id = \" + name; await db.query(text);",
+            query,
+        ),
+        ("await db.$queryRawUnsafe(name);", query),
+        (
+            "process.env.NODE_TLS_REJECT_UNAUTHORIZED = \"0\";",
+            "server.js:11 certificate-check-off",
+        ),
+    ] {
+        write(&repo.root, "server.js", &route(line))?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(heard.contains(wanted), "{line}: {heard}");
+    }
+    for line in [
+        "exec(\"ls\");",
+        "cp.spawn(\"ls\", [String(name)]);",
+        "exec(`ls ${Number(name)}`);",
+        "exec(COMMANDS[name]);",
+        "await db.query(\"SELECT a FROM t WHERE id = $1\", [name]);",
+        "await sql`SELECT a FROM t WHERE id = ${name}`;",
+        "db.log(`Select one from ${name} of all`);",
+        "db.note = /a(b)/.exec(req.url);",
+        "process.env.NODE_TLS_REJECT_UNAUTHORIZED = \"1\";",
+    ] {
+        write(&repo.root, "server.js", &route(line))?;
+        let out = run(&repo, "check")?;
+        let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+        assert!(heard.contains("5 passed here"), "{line}: {heard}");
+        assert!(!heard.contains("(risky-code)"), "{line}: {heard}");
+    }
+    fs::remove_file(repo.root.join("server.js"))?;
+    let page = "import { exec } from \"node:child_process\";\n\nexport async function POST(request: Request): Promise<Response> {\n  const { name } = await request.json();\n  exec(`ls ${name}`);\n  return Response.json({});\n}\n";
+    write(&repo.root, "app/api/route.ts", page)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["app/api/route.ts:5 request-in-shell"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_checksum_that_is_not_for_security_and_a_file_for_its_owner_are_no_finding() -> Tested {
+    let repo = project("lang-risky-right", &[])?;
+    let hash = "import hashlib\n\n\ndef digest(data: bytes) -> str:\n    return hashlib.sha1(data).hexdigest()\n";
+    let mode = "import os\n\n\ndef ready(path: str) -> None:\n    os.chmod(path, 0o755)\n    print(path)\n";
+    for (text, bad, good, wanted) in [
+        (
+            hash,
+            "(data)",
+            "(data, usedforsecurity=False)",
+            "app.py:5 python.lang.security.insecure-hash-algorithm-sha1",
+        ),
+        (
+            mode,
+            "0o755",
+            "0o700",
+            "app.py:5 python.lang.security.audit.insecure-file-permissions",
+        ),
+    ] {
+        write(&repo.root, "app.py", text)?;
+        has(&said(&repo, "check", 1)?, &[wanted]);
+        write(&repo.root, "app.py", &text.replace(bad, good))?;
+        said(&repo, "check", 0)?;
+    }
+    Ok(())
+}

@@ -817,7 +817,7 @@ The others have limits:
 - Of the rules for a Dockerfile, the one for a secret in a build argument is left out: it also reports an address. Of those for Kubernetes, the one for a container that can write its own files is left out.
 - The rules for Terraform also ask for good habits, such as a log of a database. An old one in a changed file is reported too.
 - `risky-code` does not know a cleaner of the project. HTML that an own function made safe is still a finding at `dangerouslySetInnerHTML`; it needs the cleaner of a library, such as `DOMPurify.sanitize`, at that place.
-- `risky-code` reports SHA-1 and MD5 in Python also at `usedforsecurity=False`.
+- `risky-code` does not see that a value of a request was compared with a list of allowed words before it reaches a shell or a database command. Take the value out of a constant list instead, such as `ALLOWED[name]`, with its name in capitals. It also does not know a request under another name than the usual ones.
 - `risky-code` names an old finding of a changed file too, as the lint jobs do.
 - Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.
 - No job looks for known faults in Python packages.
