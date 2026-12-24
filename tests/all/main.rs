@@ -108,6 +108,8 @@ mod lint_rules;
 mod live_data;
 #[path = "../local_backend.rs"]
 mod local_backend;
+#[path = "../made_images.rs"]
+mod made_images;
 #[path = "../merge.rs"]
 mod merge;
 #[path = "../mockup.rs"]
