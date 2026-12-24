@@ -193,7 +193,6 @@ fn branch_lines(text: &str) -> Result<Vec<Vec<(u32, u64)>>, String> {
             let [number, _, _, count] = fields.as_slice() else {
                 return Err(bad());
             };
-            let count = if *count == "-" { "0" } else { count };
             let count = count.parse().map_err(|_| bad())?;
             record.push((number.parse().map_err(|_| bad())?, count));
         }
