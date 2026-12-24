@@ -336,7 +336,7 @@ fn a_project_below_the_top_folder_names_the_written_files_from_the_top() -> Fine
             top.join(place).to_str().ok_or("path")?
         );
         write(&repo.root, "packages/shared/src/writes.test.ts", &body)?;
-        let out = repo.run("verify")?;
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
         Ok((out.status.code(), text(&out.stdout) + &text(&out.stderr)))
     };
     write(&top, ".git/info/exclude", "*.log\n.env.local\n")?;
