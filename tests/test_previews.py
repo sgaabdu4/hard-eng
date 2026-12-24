@@ -139,6 +139,8 @@ def published(tmp_path: Path, quote: str, log: list[dict[str, object]] | None) -
         ("show me something totally different", [typed(command(ASKED))]),
         ("yes", dialog("Do you want a free redesign mockup?", "Sure")),
         ("yes", dialog("Do you want a free redesign mockup?", "ok, go ahead")),
+        ("yes", dialog("Do you want a free redesign mockup?", "Yes (Recommended)")),
+        ("yes", dialog("Do you want a free redesign mockup?", "Yeah, why not!")),
         ("mach es scho\u0308ner bitte", [typed("Mach es sch\u00f6ner bitte")]),
     ],
     ids=[
@@ -154,6 +156,8 @@ def published(tmp_path: Path, quote: str, log: list[dict[str, object]] | None) -
         "typed-after-a-slash-command",
         "sure",
         "ok",
+        "yes-as-the-recommended-choice",
+        "why-not",
         "accent-in-two-parts",
     ],
 )
@@ -178,6 +182,16 @@ def test_words_that_the_person_typed_allow_a_free_mockup(
         ("yes", dialog("Shall I move the button?", "Yes")),
         ("yes", dialog("Do you want a free redesign mockup?", "No, yes to the button")),
         ("yes", dialog("Do you want a free redesign mockup?", "Sure, but no redesign")),
+        ("yes", dialog("Do you want a free redesign mockup?", "ok, skip it")),
+        ("yes", dialog("Do you want a free redesign mockup?", "Sure, later")),
+        (
+            "yes",
+            dialog("Do you want a free redesign mockup?", "Yes to the button only"),
+        ),
+        (
+            "yes",
+            dialog("Do you want a free redesign mockup?", "Sure, I don\u2019t mind"),
+        ),
         (
             "show me something",
             [{**typed(command(ASKED)), "isSidechain": True}],
@@ -213,6 +227,10 @@ def test_words_that_the_person_typed_allow_a_free_mockup(
         "other-yes",
         "a-no",
         "sure-with-a-no",
+        "ok-but-skip",
+        "sure-but-later",
+        "yes-to-something-else",
+        "curly-dont",
         "command-of-a-subagent",
         "command-in-a-tool-result",
         "words-of-the-agent",

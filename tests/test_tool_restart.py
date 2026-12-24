@@ -410,8 +410,9 @@ def test_a_signal_to_the_first_start_reaches_the_restarted_program(
     index.stop()
     machine.program.write_text(
         PROGRAM.replace("print(yaml.VERSION)\n", "")
-        + "import signal, time\n"
-        + "def stop(*_):\n    print('stopped', flush=True)\n    raise SystemExit(7)\n"
+        + "import os, signal, time\n"
+        # The signal can come while the print of `ready` still ends, and a second print inside it fails.
+        + "def stop(*_):\n    os.write(1, b'stopped\\n')\n    raise SystemExit(7)\n"
         + f"signal.signal(signal.{name}, stop)\n"
         + "print('ready', flush=True)\ntime.sleep(60)\n"
     )
