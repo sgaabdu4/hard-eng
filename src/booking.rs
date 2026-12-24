@@ -2,6 +2,7 @@
 mod limit_tests;
 mod linux;
 mod processes;
+mod share;
 mod signals;
 pub(crate) use signals::{Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
@@ -293,16 +294,12 @@ fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
 }
 
 impl Booking<'_> {
-    fn unbooked(job: &str) -> Self {
+    fn unbooked(job: &str, workers: u64) -> Self {
         Self {
             scheduler: None,
             id: String::new(),
             key: String::new(),
-            workers: if cfg!(target_os = "linux") && job == jobs::TEST {
-                1
-            } else {
-                std::thread::available_parallelism().map_or(1, |n| n.get() as u64)
-            },
+            workers,
             booked: 0,
             whole: false,
             meter: Meter::new(job, limits::limits()),
@@ -456,18 +453,29 @@ pub(crate) fn stop_tools(is_done: impl Fn() -> bool) {
 /// Whether a job waits until its usual memory is free. On a Mac it always starts at once: the owner's rule there is no queue, no wait and no load limit. To change that, a Mac also needs the memory reader that `linux` holds for Linux.
 const WAITS_FOR_MEMORY: bool = cfg!(target_os = "linux");
 
+fn unbooked_workers(job: &str, dir: &Path) -> u64 {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    if !WAITS_FOR_MEMORY {
+        share::workers(dir, cpus)
+    } else if job == jobs::TEST {
+        1
+    } else {
+        cpus
+    }
+}
+
 pub fn run<T>(
     root: &Path,
     job: &str,
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
+    let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     if !(WAITS_FOR_MEMORY && linux::available()) {
         static MESSAGE: std::sync::Once = std::sync::Once::new();
         MESSAGE.call_once(|| stat("memory booking is off on this platform"));
-        return Booking::unbooked(job).measure(start);
+        return Booking::unbooked(job, unbooked_workers(job, &dir)).measure(start);
     }
-    let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     let scheduler = Scheduler {
         dir,
         facts: linux::machine,
