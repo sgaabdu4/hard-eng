@@ -536,10 +536,9 @@ impl<'t, 'n> Reader<'t, 'n> {
         let Some(function) = self.given.get(name).copied().flatten() else {
             return false;
         };
-        let is_function = field(function, "body").is_some();
         let parameters = field(function, "parameters").map_or(1, |all| named(all).len());
         let text = self.slice(function);
-        is_function && parameters == 1 && text.contains("Promise(") && text.contains("setTimeout(")
+        parameters == 1 && text.contains("Promise(") && text.contains("setTimeout(")
     }
 
     /// True for the function that ends the promise, and for one that starts with a call of it.
