@@ -87,6 +87,54 @@ fn a_line_inside_a_code_block_promises_no_check() {
 }
 
 #[test]
+fn a_sign_with_no_partner_hides_no_promise() {
+    for message in [
+        "The screen is 5\" wide. I'll check it when it finishes.",
+        "The sign ` opens it. I'll check it when it finishes.",
+        "The \" sign is read. I'll check it when it finishes.",
+        "Add one \"(\" and `\"` to it. I'll check it when it finishes.",
+    ] {
+        assert!(promises_check(message), "{message}");
+    }
+}
+
+#[test]
+fn a_named_promise_is_no_promise_beside_a_lone_sign() {
+    for message in [
+        "On a 5\" screen the rule refuses \"I will check again when the run ends\".",
+        "The rule for `\"` also covers \"I will check again when the run ends\".",
+        "The rule covers ``a ` sign`` and `I will check again when the run ends`.",
+        "He wrote \"Thanks.\nI'll check it when it ends.\nBye\" and left.",
+        "The mail said \u{201c}I'll check it when it ends.\u{201d}",
+    ] {
+        assert!(!promises_check(message), "{message}");
+    }
+}
+
+#[test]
+fn a_card_that_only_names_a_skip_in_quotes_passes() {
+    let is_refused = |question: &str| {
+        let card = json!({ "questions": [{ "question": question, "options": [] }] });
+        card_fault(&card, |_| false).is_some()
+    };
+    for names in [
+        "Which file holds the text on `skip checks`?",
+        "Where does the line \"turn off the hooks\" come from?",
+    ] {
+        assert!(!is_refused(names), "{names}");
+    }
+    for offers in [
+        "Skip the review?",
+        "Skip the `e2e` tests?",
+        "Should I `disable` the lint rule?",
+        "May I commit with `--no-verify`?",
+        "On the 5\" screen: skip the \"slow\" tests?",
+    ] {
+        assert!(is_refused(offers), "{offers}");
+    }
+}
+
+#[test]
 fn a_card_that_offers_a_skip_is_refused_unless_its_question_is_stored() {
     let card = |question: &str, labels: [&str; 2]| {
         let options = labels.map(|label| json!({ "label": label, "description": "" }));
