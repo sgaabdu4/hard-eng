@@ -375,6 +375,10 @@ The others have limits:
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
 - Nothing calls `hard-eng review` by itself.
+- A request from one long-lived branch into another, such as a release, needs a clean review of its whole diff like each other request. The program does not trust the reviews of the requests inside it, and names none of them. A request that changes no file needs no review.
+- One reviewer reads each round. A second one on the first round, and a check of all outdated dependencies before a review, are not asked for: `check` and `verify` run before and find those faults without a model.
+- The brief does not list the old findings that the branch cleared. When a reviewer asks to undo such a line, the next `check` finds the fault again.
+- No check reads whether a statement of an agent is true, in an answer or in a message to a person or to another agent.
 - Only the last review round is asked for its head and its diff start. A HEAD that went back to an older commit, or a base with another diff start, needs a new round, even when an older round read that diff.
 - No form takes a recorded review reply back. A wrong reply is answered with a decline or with the round of the next commit.
 - A clean review counts for the given base. A base that is too new gives a smaller diff, and the program cannot know that; the output names the diff.
