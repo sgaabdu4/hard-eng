@@ -18,6 +18,7 @@ use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
 const JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
@@ -2092,5 +2093,211 @@ fn with_no_test_to_start_the_test_key_is_the_identity_that_verify_writes_and_cov
             "no test starts, so verify makes no coverage key".to_owned()
         ))
     );
+    Ok(())
+}
+
+type Fine = Result<(), Box<dyn Error>>;
+
+const OWN: &str = "packages/app-two/src/counter.ts";
+const OTHER: &str = "packages/shared/src/clock.ts";
+const UNTIDY: &str = "\nexport   const later=1\n";
+
+fn commit(repo: &Repo, message: &str) -> Result<String, Box<dyn Error>> {
+    git(&repo.root, &["commit", "-qam", message])?;
+    git(&repo.root, &["rev-parse", "HEAD"])
+}
+
+/// A package that names no dependencies at all makes the list of affected packages hold each package.
+fn declared(repo: &Repo) -> Fine {
+    for package in ["app-two", "shared"] {
+        repo.edit(&format!("packages/{package}/package.json"), |text| {
+            text.replacen('{', "{\n  \"dependencies\": {},", 1)
+        })?;
+    }
+    commit(repo, "declared").map(|_| ())
+}
+
+/// The base branch has a later commit with a fault in a package that the branch does not touch.
+fn behind(mut repo: Repo) -> Result<Repo, Box<dyn Error>> {
+    git(&repo.root, &["branch", "work"])?;
+    repo.append(OTHER, UNTIDY)?;
+    repo.base = commit(&repo, "only on the base branch")?;
+    git(&repo.root, &["switch", "-q", "work"])?;
+    repo.append(OWN, "\nexport const own = 1;\n")?;
+    Ok(repo)
+}
+
+fn both(out: &Output) -> String {
+    text(&[out.stdout.as_slice(), &out.stderr].concat())
+}
+
+#[test]
+fn a_branch_that_is_behind_is_checked_only_on_its_own_changes() -> Fine {
+    let repo = behind(ready("behind-check")?)?;
+    for command in ["check", "verify"] {
+        let out = repo.run(command)?;
+        assert!(out.status.success(), "{}", both(&out));
+        assert!(both(&out).contains("1 packages"), "{}", both(&out));
+    }
+    let job = hard_eng::jobs::FORMAT;
+    let record = repo.records(&[job])?;
+    assert_eq!(record[job].subject.base, repo.base);
+    assert_eq!(record[job].subject.paths, [OWN]);
+    let end = both(&repo.run("verify")?);
+    assert!(end.contains("7 passed here, 0 failed, 0 owed"), "{end}");
+    Ok(())
+}
+
+fn affected(repo: &Repo) -> Result<serde_json::Value, Box<dyn Error>> {
+    let out = hard_eng(&repo.root, &["impact", "--base", &repo.base])?;
+    assert!(out.status.success(), "{}", both(&out));
+    let found: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    Ok(found["package_level"]["packages"].clone())
+}
+
+#[test]
+fn the_list_of_affected_packages_holds_only_the_changes_of_the_branch() -> Fine {
+    let repo = repo("behind-lists", false)?;
+    declared(&repo)?;
+    let repo = behind(repo)?;
+    assert_eq!(affected(&repo)?, serde_json::json!(["packages/app-two"]));
+    Ok(())
+}
+
+#[test]
+fn a_branch_with_two_shared_commits_is_checked_on_each_of_its_changes() -> Fine {
+    let mut repo = repo("behind-cross", false)?;
+    declared(&repo)?;
+    git(&repo.root, &["branch", "work"])?;
+    repo.append(OTHER, "\nexport const other = 1;\n")?;
+    let other = commit(&repo, "other")?;
+    git(&repo.root, &["branch", "base"])?;
+    git(&repo.root, &["switch", "-q", "work"])?;
+    repo.append(OWN, "\nexport const own = 1;\n")?;
+    let own = commit(&repo, "own")?;
+    git(&repo.root, &["merge", "-q", "-m", "join", &other])?;
+    repo.append(
+        "packages/consumer/src/summary.ts",
+        "\nexport const late = 1;\n",
+    )?;
+    commit(&repo, "late")?;
+    git(&repo.root, &["switch", "-q", "base"])?;
+    git(&repo.root, &["merge", "-q", "-m", "join", &own])?;
+    repo.append(OTHER, "\nexport const only_base = 1;\n")?;
+    repo.base = commit(&repo, "only on the base branch")?;
+    git(&repo.root, &["switch", "-q", "work"])?;
+    let shared = git(&repo.root, &["merge-base", "--all", &repo.base, "HEAD"])?;
+    assert_eq!(shared.lines().count(), 2);
+    let found = affected(&repo)?;
+    let all = ["app-one", "consumer", "shared"].map(|name| format!("packages/{name}"));
+    assert_eq!(found, serde_json::json!(all));
+    Ok(())
+}
+
+#[test]
+fn a_base_that_shares_no_commit_is_refused_with_the_next_step() -> Fine {
+    let mut repo = behind(repo("behind-none", false)?)?;
+    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
+    let tip = repo.base.clone();
+    repo.base = git(&repo.root, &["commit-tree", "-m", "alone", &tree])?;
+    for command in ["units", "check", "verify"] {
+        let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
+        assert!(!out.status.success());
+        assert!(both(&out).contains("share no commit"), "{}", both(&out));
+    }
+    git(&repo.root, &["commit", "-qam", "own"])?;
+    let part = repo.root.with_file_name("part");
+    let from = format!("file://{}", hard_eng::git::path_text(&repo.root)?);
+    let to = hard_eng::git::path_text(&part)?;
+    git(
+        &repo.root,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--no-single-branch",
+            &from,
+            to,
+        ],
+    )?;
+    let out = hard_eng(&part, &["units", "--base", &tip])?;
+    assert!(!out.status.success());
+    assert!(
+        both(&out).contains("git fetch --unshallow"),
+        "{}",
+        both(&out)
+    );
+    Ok(())
+}
+
+const PACKAGE: &str = "packages/app-two";
+const SETTINGS: &str =
+    "export default function rules(): string[] {\n  return [\"redirects\", \"headers\"];\n}\n";
+
+fn told(repo: &Repo, command: &str) -> Result<(bool, String), Box<dyn Error>> {
+    let out = repo.run(command)?;
+    let all = text(&[out.stdout.as_slice(), &out.stderr].concat());
+    Ok((out.status.success(), all))
+}
+
+#[test]
+fn a_tool_setting_at_the_root_of_a_package_owes_no_test_and_no_place_in_the_compile() -> Fine {
+    let repo = ready("config-root")?;
+    for name in ["next.config.ts", "postcss.config.mjs"] {
+        let body = SETTINGS.replace(
+            "(): string[]",
+            if name.ends_with("ts") {
+                "(): string[]"
+            } else {
+                "()"
+            },
+        );
+        fs::write(repo.root.join(PACKAGE).join(name), body)?;
+    }
+    for command in ["check", "verify"] {
+        let (is_good, all) = told(&repo, command)?;
+        assert!(is_good, "{all}");
+        assert!(all.contains("1 packages"), "{all}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_with_another_place_or_name_still_owes_both() -> Fine {
+    let repo = ready("config-near")?;
+    for name in ["src/next.config.ts", "build.ts", "next.config.old.ts"] {
+        let file = repo.root.join(PACKAGE).join(name);
+        fs::write(&file, SETTINGS)?;
+        let (is_good, all) = told(&repo, "verify")?;
+        assert!(
+            !is_good && all.contains(&format!("{PACKAGE}/{name}")),
+            "{all}"
+        );
+        let (is_good, all) = told(&repo, "check")?;
+        let is_left_out = all.contains(&format!(
+            "{PACKAGE}/{name} this source file is not in the compiled set"
+        ));
+        assert_eq!(
+            (is_good, is_left_out),
+            (name.starts_with("src"), !name.starts_with("src")),
+            "{all}"
+        );
+        fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tool_setting_that_the_code_of_the_package_uses_owes_a_test() -> Fine {
+    let repo = ready("config-used")?;
+    let name = format!("{PACKAGE}/price.config.ts");
+    fs::write(repo.root.join(&name), SETTINGS)?;
+    repo.append(
+        &format!("{PACKAGE}/src/index.ts"),
+        "\nexport { default as rules } from \"../price.config\";\n",
+    )?;
+    let (is_good, all) = told(&repo, "verify")?;
+    assert!(!is_good && all.contains(&name), "{all}");
     Ok(())
 }

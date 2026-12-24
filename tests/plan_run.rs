@@ -414,6 +414,22 @@ fn a_row_that_the_base_holds_with_its_test_is_settled_and_starts_no_test() -> Te
 }
 
 #[test]
+fn a_row_that_only_the_base_branch_changed_later_is_no_fault_of_a_branch_that_is_behind() -> Tested
+{
+    let project = Project::new("plan-behind")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    git(&project.top, &["branch", "work"])?;
+    let more = regression_row("total-is-kept", TEST, NAME, "note.txt");
+    let tip = project.commit(&[("note.txt", "later\n"), (CRITERIA, &criteria(&[more]))])?;
+    git(&project.top, &["switch", "-q", "work"])?;
+    project.commit(&[("own.txt", "own\n")])?;
+    project
+        .plan_from(&tip, "verify")?
+        .says(0, &["row 1 (total-is-kept): settled"]);
+    Ok(())
+}
+
+#[test]
 fn a_test_that_moved_to_another_file_runs_from_its_old_file_on_the_old_code() -> Tested {
     let project = Project::new("plan-moved")?;
     let old = "packages/app/[id] first.test.ts";
