@@ -1,3 +1,4 @@
+use hard_eng::screen_browser::NoBrowser;
 use hard_eng::screen_page::Unread;
 use hard_eng::screen_run::{App, BadWord, NotMeasured, Outcome, Plan, Stopped, Why, run};
 use hard_eng::screen_state::BadState;
@@ -42,28 +43,42 @@ if [ "$1" = eval ]; then
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 [ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
+grep -q hard-eng "$AGENT_BROWSER_INIT_SCRIPTS" || exit 3
 echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
 ok='{"success":true,"data":{}}'
 if [ -e "$here/fail" ] && echo "$* $script" | grep -q "$(cat "$here/fail")"; then
   echo '{"success":false,"data":null}'; exit
 fi
+if [ -e "$here/$session.lose" ] && echo "$* $script" | grep -q "$(head -1 "$here/$session.lose")"; then
+  sed -i 1d "$here/$session.lose"; [ -s "$here/$session.lose" ] || rm "$here/$session.lose"
+  echo '{"success":false,"data":null,"error":"os error 35 (the command reached the daemon but no response came back; it may or may not have run, so it was not retried)"}'; exit
+fi
+# A page can be another one at its second opening.
+go() {
+  echo "$1" > "$here/$session.at"
+  if [ -e "$here/$1.seen" ] && [ -e "$here/$1.eval.next" ]; then
+    mv "$here/$1.eval.next" "$here/$1.eval"
+    [ -e "$here/$1.eval.next.next" ] && mv "$here/$1.eval.next.next" "$here/$1.eval.next"
+  fi
+  touch "$here/$1.seen"
+}
 if [ -e "$here/linger" ] && [ "$1" = console ]; then
   cat "$here/$(cat "$here/$session.at").$1"; exec >&-; exec sleep 30
 fi
 case "$1 $2" in
   "open about:blank") rm -f "$here/$session.dead"; echo "$ok" ;;
-  open\ *) echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|' > "$here/$session.at"; echo "$ok" ;;
-  set\ *) echo "$3" > "$here/width"; echo "$ok" ;;
+  open\ *) go "$(echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|')"; echo "$ok" ;;
+  set\ *) echo "$3" > "$here/$session.width"; echo "$ok" ;;
   wait\ * | close*) echo "$ok" ;;
   click\ * | fill\ *)
     at=$(cat "$here/$session.at")
     if [ -e "$here/$session.dead" ]; then
       if [ "$1" = fill ]; then echo '{"success":false,"data":null}'; exit; fi
-      [ -e "$here/$at+.eval" ] && echo "$at+" > "$here/$session.at"
+      [ -e "$here/$at+.eval" ] && go "$at+"
       echo "$ok"; exit
     fi
     next="$at~$(echo "$2" | tr -dc a-z)"
-    if [ -e "$here/$next.eval" ]; then echo "$next" > "$here/$session.at"; echo "$ok"
+    if [ -e "$here/$next.eval" ]; then go "$next"; echo "$ok"
     else echo '{"success":false,"data":null}'; fi ;;
   *)
     file="$here/$(cat "$here/$session.at").$1"
@@ -71,11 +86,10 @@ case "$1 $2" in
       settle) echo '{"success":true,"data":{"result":"still"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
     esac
-    sed "s/:390}/:$(cat "$here/width")}/" "$file"
-    if [ -e "$file.next" ]; then
-      mv "$file.next" "$file"
-      [ -e "$file.next.next" ] && mv "$file.next.next" "$file.next"
-    fi ;;
+    sed "s/:390}/:$(cat "$here/$session.width")}/" "$file"
+    if [ "$1" = eval ] && [ -e "$file.now" ]; then
+      cp "$file.now" "$file"; rm "$file.now"
+    fi; : ;;
 esac
 "#;
 
@@ -127,6 +141,7 @@ impl Tool {
         print: &str,
         look: &str,
     ) -> Fine {
+        let _ = fs::remove_file(self.folder.path().join(format!("{name}.seen")));
         let overflow: Vec<_> = overflow
             .iter()
             .map(|(element, pixels)| {
@@ -450,7 +465,11 @@ fn a_state_is_measured_and_a_state_of_the_head_alone_is_compared_with_the_plain_
     let lines = || -> Result<(Vec<String>, usize), Box<dyn std::error::Error>> {
         let plan = plan_of(&[&words(&["/a"], &["390"])[..], &OPEN].concat())?;
         let told = run(&plan, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-        let alone: Vec<_> = told.alone.iter().map(|one| (one.app, one.why)).collect();
+        let alone: Vec<_> = told
+            .alone
+            .iter()
+            .map(|one| (one.app, one.why.clone()))
+            .collect();
         let is_alone = !tool.folder.path().join("4100-a~menu.eval").exists();
         let expected = if is_alone {
             vec![(App::Base, Why::Step(1))]
@@ -679,8 +698,8 @@ fn a_page_that_is_not_the_same_each_time_proves_no_state() -> Fine {
         let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool.path(), None) else {
             return Err("a pass".into());
         };
-        let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
-        assert_eq!(causes, [Why::Unstable], "{page}");
+        let causes: Vec<Why> = missed.iter().map(|one| one.why.clone()).collect();
+        assert_eq!(causes, [Why::Unstable(vec![])], "{page}");
     }
     Ok(())
 }
@@ -735,6 +754,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
     ];
     let end = [
         "eval --stdin settle",
+        "eval --stdin page",
         "a11y --tags wcag2aa,wcag22aa",
         "eval --stdin page",
         "console",
@@ -775,8 +795,8 @@ fn a_browser_that_does_not_start_is_named() -> Fine {
     let Err(Stopped::NotMeasured(missed)) = run(&plan(&["/a"])?, &tool.path(), None) else {
         return Err("a pass".into());
     };
-    let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
-    assert_eq!(causes, vec![Why::NoBrowser, Why::NoBrowser]);
+    let causes: Vec<Why> = missed.iter().map(|one| one.why.clone()).collect();
+    assert_eq!(causes, vec![Why::NoBrowser(NoBrowser::Other); 2]);
     Ok(())
 }
 
@@ -826,7 +846,7 @@ fn a_damaged_or_unstable_capture_is_never_used() -> Fine {
             route: "/a".into(),
             state: None,
             width: 390,
-            why: Why::Unstable,
+            why: Why::Unstable(vec![]),
         }]))
     );
     let count = || tool.calls().map(|calls| calls.matches(" a11y").count());
@@ -860,7 +880,10 @@ fn two_captures_with_one_look_and_other_faults_are_not_the_same() -> Fine {
     let Err(Stopped::NotMeasured(missed)) = run(&plan_of(&own)?, &tool.path(), None) else {
         return Err("a pass".into());
     };
-    assert_eq!(missed.first().map(|one| one.why), Some(Why::Unstable));
+    assert_eq!(
+        missed.first().map(|one| one.why.clone()),
+        Some(Why::Unstable(vec![]))
+    );
     Ok(())
 }
 
@@ -872,4 +895,148 @@ fn a_source_that_is_not_a_digest_keeps_nothing() {
         letters[bad] = "x";
         assert!(Kept::new(&store, sources(letters)).is_none());
     }
+}
+
+fn causes(told: Result<Outcome, Stopped>) -> Result<Vec<Why>, String> {
+    match told {
+        Err(Stopped::NotMeasured(missed)) => Ok(missed.into_iter().map(|one| one.why).collect()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// #1044: the tool does not ask again, because the lost command can have run. A page that is only opened can be opened again.
+#[test]
+fn a_lost_answer_is_asked_again_one_time_and_only_when_no_step_can_have_changed_data() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+    }
+    let lose = |app: &str, lines: &str| {
+        fs::write(
+            tool.folder.path().join(format!("hard-eng-{app}.lose")),
+            lines,
+        )
+    };
+    let lost = vec![Why::Unread(Unread::AnswerLost)];
+    let one = plan(&["/a"])?;
+    for call in ["open http", "a11y", "network", "eval --stdin page"] {
+        lose("head", &format!("{call}\n"))?;
+        assert!(run(&one, &tool.path(), None).is_ok(), "{call}");
+        lose("head", &format!("{call}\n{call}\n"))?;
+        assert_eq!(causes(run(&one, &tool.path(), None))?, lost, "{call}");
+    }
+    let state = |more: &[&str]| plan_of(&[&words(&["/a"], &["390"])[..], &OPEN, more].concat());
+    lose("base", "click\n")?;
+    assert_eq!(causes(run(&state(&[])?, &tool.path(), None))?, lost);
+    let kept = kept_words(true);
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    lose("base", "click\n")?;
+    assert!(run(&state(&kept)?, &tool.path(), None).is_ok());
+    Ok(())
+}
+
+/// #1438: the findings of one capture and its look come from one state of the page.
+#[test]
+fn a_page_that_changes_between_the_audit_and_the_measure_is_measured_again() -> Fine {
+    let tool = Tool::new()?;
+    tool.page("4100-a", 200, &[])?;
+    let file = |end: &str| tool.folder.path().join(format!("4200-a.eval{end}"));
+    let loading = |end: &str| -> Fine {
+        tool.looked_page("4200-a", 200, &[("a-1", 9)], "e", "c")?;
+        Ok(fs::rename(file(""), file(end))?)
+    };
+    tool.page("4200-a", 200, &[])?;
+    let content = fs::read(file(""))?;
+    loading(".now")?;
+    fs::rename(file(".now"), file(""))?;
+    fs::write(file(".now"), &content)?;
+    let told = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(new_lines(&told), Vec::<String>::new());
+    assert_eq!(told.changed, vec![]);
+    let audits = tool.calls()?.matches("head a11y").count();
+    assert_eq!(audits, 2);
+    Ok(())
+}
+
+/// #1487: a machine that lacks a part gets the name of the part.
+#[test]
+fn a_browser_that_lacks_a_library_or_a_sandbox_is_told_by_name() -> Fine {
+    let cases = [
+        (
+            "driver_failed_to_start: Chrome stderr:\n  /none/chrome: error while loading shared libraries: libnspr4.so: cannot open shared object file",
+            "lacks libnspr4.so;",
+        ),
+        (
+            "driver_failed_to_start: Chrome stderr:\n  [1:1:FATAL:host.cc(128)] No usable sandbox! If you",
+            "no sandbox",
+        ),
+        (
+            "engine_not_installed: Chrome not found",
+            "because there is none",
+        ),
+        ("something else", "the browser did not start"),
+    ];
+    let tool = Tool::new()?;
+    for (error, wanted) in cases {
+        let answer = serde_json::json!({"success": false, "data": null, "error": error});
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls\"\ncat <<'END'\n{answer}\nEND\n"
+        );
+        write_program(&tool.path(), &script)?;
+        let Err(Stopped::NotMeasured(missed)) = run(&plan(&["/a"])?, &tool.path(), None) else {
+            return Err("a pass".into());
+        };
+        for one in missed {
+            assert!(one.to_string().contains(wanted), "{one}");
+        }
+        assert!(tool.calls()?.ends_with(" close\n"));
+    }
+    Ok(())
+}
+
+/// #1513: one run names each problem of each screen.
+#[test]
+fn a_screen_that_is_not_measured_does_not_hide_the_faults_of_the_others() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a", "4200-b", "4100-c", "4200-d"] {
+        let status = if name.ends_with('c') { 500 } else { 200 };
+        let overflow: &[_] = if name.starts_with("42") {
+            &[("a-1", 7)]
+        } else {
+            &[]
+        };
+        tool.page(name, status, overflow)?;
+    }
+    tool.page("4200-c", 200, &[("a-1", 7)])?;
+    tool.page("4100-b", 200, &[("a-1", 7)])?;
+    tool.page("4100-d", 200, &[])?;
+    tool.page("4200-d", 503, &[])?;
+    let told = run(&plan(&["/a", "/b", "/c", "/d"])?, &tool.path(), None);
+    let Err(Stopped::AlsoNew(missed, known)) = told else {
+        return Err(format!("{told:?}").into());
+    };
+    let missed: Vec<_> = missed
+        .iter()
+        .map(|one| (one.app, one.route.as_str()))
+        .collect();
+    assert_eq!(missed, [(App::Base, "/c"), (App::Head, "/d")]);
+    assert_eq!(known.len(), 1, "{known:?}");
+    assert!(known[0].starts_with("/a at 390 px, footer: a-1 is 7 px too wide"));
+    Ok(())
+}
+
+/// #1046: a page can change with no fault, and the change is told by its place.
+#[test]
+fn each_screen_that_looks_different_from_the_base_is_named() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a", "4100-b", "4100-c", "4200-c"] {
+        tool.page(name, 200, &[])?;
+    }
+    tool.state("4200-b", "d", &[])?;
+    let told = run(&plan(&["/a", "/b", "/c"])?, &tool.path(), None);
+    let told = told.map_err(|why| format!("{why:?}"))?;
+    assert_eq!(told.changed, [("/b".to_owned(), None, 390)]);
+    assert!(!told.judged.blocks());
+    Ok(())
 }
