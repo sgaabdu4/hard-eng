@@ -7,8 +7,25 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+const NPM: &str = ".npmrc";
+const SOURCE_KEYS: [&str; 14] = [
+    "always-auth",
+    "ca",
+    "cafile",
+    "cert",
+    "certfile",
+    "email",
+    "https-proxy",
+    "key",
+    "keyfile",
+    "noproxy",
+    "proxy",
+    "registry",
+    "strict-ssl",
+    "username",
+];
 /// What the person signs in with to a package registry or a Git host.
-const SIGN_IN: [&str; 4] = [".npmrc", ".gitconfig", ".git-credentials", ".netrc"];
+const SIGN_IN: [&str; 4] = [NPM, ".gitconfig", ".git-credentials", ".netrc"];
 
 /// One commit in a folder of its own, with the packages of its own lock file.
 pub(crate) struct Prepared {
@@ -48,7 +65,7 @@ impl Prepared {
         Ok(prepared)
     }
 
-    /// A personal `.bunfig.toml` can leave packages out with exit 0. The files of `SIGN_IN` stay in use.
+    /// A personal `.bunfig.toml` can leave packages out with exit 0. The files of `SIGN_IN` stay in use, `.npmrc` without such lines.
     fn leave_personal_settings(&self, install: &mut Command) -> Result<(), CheckError> {
         let home = self.folder.path().join("home");
         std::fs::create_dir(&home).map_err(work::io)?;
@@ -79,11 +96,31 @@ fn private_folder() -> Result<TempFolder, CheckError> {
 fn link_sign_in(own: &Path, home: &Path) -> Result<(), CheckError> {
     for name in SIGN_IN {
         let kept = own.join(name);
-        if kept.is_file() {
-            std::os::unix::fs::symlink(kept, home.join(name)).map_err(work::io)?;
+        if !kept.is_file() {
+            continue;
         }
+        if name == NPM {
+            let text = std::fs::read_to_string(&kept).unwrap_or_default();
+            if let Some(text) = without_choices(&text) {
+                std::fs::write(home.join(name), text).map_err(work::io)?;
+                continue;
+            }
+        }
+        std::os::unix::fs::symlink(kept, home.join(name)).map_err(work::io)?;
     }
     Ok(())
+}
+
+/// The lines of an `.npmrc` that tell where packages come from and who asks for them. `None`: it has no other line.
+/// A line such as `omit=dev` leaves packages out with exit 0.
+fn without_choices(text: &str) -> Option<String> {
+    let is_kept = |line: &&str| {
+        let key = line.split('=').next().unwrap_or_default().trim();
+        let is_comment = key.is_empty() || key.starts_with(['#', ';']);
+        is_comment || key.starts_with(['@', '/', '_']) || SOURCE_KEYS.contains(&key)
+    };
+    let kept: Vec<&str> = text.lines().filter(is_kept).collect();
+    (kept.len() < text.lines().count()).then(|| format!("{}\n", kept.join("\n")))
 }
 
 const SOURCES: [&str; 9] = ["cjs", "cts", "js", "json", "jsx", "mjs", "mts", "ts", "tsx"];
@@ -214,7 +251,7 @@ impl Copied {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_sign_in, private_folder};
+    use super::{link_sign_in, private_folder, without_choices};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
@@ -229,13 +266,24 @@ mod tests {
         fs::create_dir(&home)?;
         let names = [".git-credentials", ".gitconfig", ".netrc", ".npmrc"];
         for name in names.iter().chain(&[".bunfig.toml"]) {
-            fs::write(own.join(name), name)?;
+            fs::write(own.join(name), format!("//{name}"))?;
         }
         link_sign_in(&own, &home).map_err(|error| error.0)?;
         assert_eq!(fs::read_dir(&home)?.count(), names.len());
         for name in names {
-            assert_eq!(fs::read_to_string(home.join(name))?, name);
+            assert_eq!(fs::read_to_string(home.join(name))?, format!("//{name}"));
         }
         Ok(())
+    }
+
+    #[test]
+    fn an_npmrc_keeps_where_packages_come_from_and_loses_which_ones() {
+        let kept = "; a = b\n\nregistry = https://a.test/\n@t:registry=https://b.test/\n//b.test/:_authToken=${KEY}\n_auth=x\ncafile=/a.pem\n";
+        assert_eq!(without_choices(kept), None);
+        let more = format!(
+            "omit=dev\n{kept}omit[]=optional\nproduction=true\n include = peer\nonly=prod\n"
+        );
+        assert_eq!(without_choices(&more).as_deref(), Some(kept));
+        assert_eq!(without_choices(""), None);
     }
 }
