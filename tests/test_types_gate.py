@@ -72,6 +72,8 @@ def made_up_project(root: Path, settings: str) -> Path:
     (root / SOURCE_FILE).write_text(RECORD)
     (root / "uv.lock").write_text("")
     (root / "pyproject.toml").write_text(PROJECT + settings)
+    (root / ".claude/skills").mkdir()
+    (root / ".claude/skills/report").symlink_to("../../.agents/skills/report")
     git(root, "add", OWN)
     return root
 
@@ -144,6 +146,7 @@ def test_setup_writes_the_dot_folder_settings_only_for_a_new_package(
             "**/node_modules/**",
             "**/__pycache__/**",
             ".agents/skills/report/**",
+            ".claude/skills/report/**",
             ".hooks/**",
         ],
     }
@@ -152,7 +155,7 @@ def test_setup_writes_the_dot_folder_settings_only_for_a_new_package(
 
 def own_excludes(root: Path, key: str, excludes: list[str]) -> Path:
     """An old project that reads its dot folders in a run by hand, less the folders that it names itself."""
-    names = [".venv", ".hooks", ".agents", ".env-3", *excludes]
+    names = [".venv", ".hooks", ".agents", ".claude/skills", ".env-3", *excludes]
     dots = f"disable-project-excludes-heuristics = true\n{key} = {json.dumps(names)}\n"
     return made_up_project(root, STRICT + dots)
 
