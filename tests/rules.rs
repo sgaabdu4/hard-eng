@@ -135,6 +135,7 @@ fn documented_reads_preserve_the_only_write() -> Result<(), String> {
         ] {
             web(read, &[3])?;
         }
+        web("export * as d from \"./x\";", &[])?;
         if matches!(ext, "jsx" | "tsx") {
             web("h(<A v={d} />);", &[3])?;
         }

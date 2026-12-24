@@ -132,6 +132,10 @@ it alone. If the only write is `let d = 0`, the engine reports
 20 December 2026 allows this engine-only finding because the local
 delay has one literal value.
 
+One export alias is an exception to the table. The engine counts the
+`d` in `export * as d from "./x"` as a write of the local `d`, so with
+`let d = 0` it reports nothing at `setTimeout(run, d)`.
+
 In TypeScript and TSX, `export = d` reads the local value.
 The name in `export as namespace d` belongs to a separate namespace.
 Neither writes the local `d`. The `=` and `namespace` tokens distinguish
