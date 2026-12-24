@@ -229,6 +229,32 @@ def test_with_suites_left_to_ci_the_other_installs_still_run(tmp_path: Path) -> 
     assert ran == ["one", "two"]
 
 
+@pytest.mark.parametrize("dropped", [True, False])
+def test_the_checks_that_a_failed_lockfile_gate_drops_are_told(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], dropped: bool
+) -> None:
+    lint: gate_config.Gate = {"name": "lint", "role": "lint", "command": ["lint"]}
+    groups = project(tmp_path, generated=True)
+    for group in groups:
+        kept = [gate for gate in group["checks"] if gate["role"] != "tests"]
+        group["checks"] = [*kept, lint] if dropped else kept
+    ran: list[str] = []
+
+    def check(group: gate_config.Group, gate: gate_config.Gate) -> bool:
+        ran.append(f"{group['path']}/{gate['role']}")
+        return ran[-1] == "one/lockfiles"
+
+    checks = [(group, gate) for group in groups for gate in group["checks"]]
+    gate_schedule.CI_LEAVES.set()
+    try:
+        gate_schedule.run_checks(checks, check, groups, report_root=tmp_path)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+    assert ran == ["one/lockfiles", "two/lockfiles", "two/generated"]
+    line = "Dependency setup failed; of the remaining checks only the other installs and code generation run.\n"
+    assert capsys.readouterr().out == (line if dropped else "")
+
+
 def package(
     path: str, language: str = "javascript", needs: str = ""
 ) -> dict[str, object]:
