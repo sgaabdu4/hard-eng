@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for the package registry behind bun info: a version from 9 up was published now, each other one in 2018.
+id=$2
+version=${id##*@}
+name=${id%@*}
+case "$version" in
+9*) at=$(date -u +%Y-%m-%dT%H:%M:%SZ) ;;
+*) at=2018-04-09T01:10:45.796Z ;;
+esac
+printf '{"name":"%s","version":"%s","dist":{"integrity":"sha512-%s"},"time":{"%s":"%s"}}' "$name" "$version" "$id" "$version" "$at"

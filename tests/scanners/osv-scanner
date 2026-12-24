@@ -1,0 +1,34 @@
+#!/bin/sh
+# Stands in for the pinned vulnerability scanner. Its list is a text file with one line for each fault: package@version id kind.
+list=$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip
+case " $* " in
+*" --download-offline-databases "*)
+    mkdir -p "$(dirname "$list")"
+    printf 'flatmap-stream@0.1.1 MAL-0000-1 CWE-506\n' > "$list"
+    ;;
+esac
+[ -s "$list" ] || exit 127
+grep -o '\["[^"]*@[0-9][^"]*"' bun.lock | tr -d '["' | awk -v list="$list" '
+BEGIN {
+    while ((getline line < list) > 0) {
+        split(line, part, " ")
+        id[part[1]] = id[part[1]] " " part[2]
+        kind[part[2]] = part[3]
+    }
+    printf "{\"results\":[{\"packages\":["
+}
+{
+    at = match($0, /@[0-9]/)
+    name = substr($0, 1, at - 1)
+    printf "%s{\"package\":{\"name\":\"%s\",\"version\":\"%s\",\"ecosystem\":\"npm\"},\"vulnerabilities\":[", (n++ ? "," : ""), name, substr($0, at + 1)
+    count = split(id[$0], ids, " ")
+    for (i = 1; i <= count; i++) {
+        found = 1
+        printf "%s{\"id\":\"%s\",\"database_specific\":{\"severity\":\"HIGH\",\"cwe_ids\":[\"%s\"]},\"affected\":[{\"package\":{\"name\":\"%s\",\"ecosystem\":\"npm\"},\"ranges\":[{\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"99.0.0\"}]}]}]}", (i > 1 ? "," : ""), ids[i], kind[ids[i]], name
+    }
+    printf "]}"
+}
+END {
+    printf "]}]}"
+    exit found
+}'

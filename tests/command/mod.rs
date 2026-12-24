@@ -4,6 +4,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Stand-ins for the pinned scanners. A program with no debug assertions does not read the variable.
+pub const SCANNERS: (&str, &str) = (
+    "HARD_ENG_TEST_SCANNERS",
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/scanners"),
+);
+
 pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
@@ -46,7 +52,7 @@ pub fn program() -> io::Result<Command> {
         command.env("XDG_DATA_HOME", dir.path());
         Ok::<_, io::Error>(())
     })?;
-    command.env_remove("CI");
+    command.env_remove("CI").env(SCANNERS.0, SCANNERS.1);
     for (name, _) in std::env::vars_os() {
         let bytes = name.as_encoded_bytes();
         if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
