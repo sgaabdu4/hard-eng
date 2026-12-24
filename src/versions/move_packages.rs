@@ -42,6 +42,9 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
             .entry(step.folder)
             .or_insert_with(|| above::stops(&bun, root, step.folder));
     }
+    if bun::is_interrupted() {
+        return Err("interrupted, and nothing was changed".into());
+    }
     let stop = |step: &Step| stops.get(step.folder).cloned().flatten();
     let free: Vec<&Step> = steps.iter().filter(|step| stop(step).is_none()).collect();
     let mut failed = match free.as_slice() {
@@ -72,7 +75,7 @@ fn attempt(root: &Path, bun: &Path, steps: &[&Step<'_>]) -> Result<Option<Why>, 
         Err(why) => {
             before.restore()?;
             if bun::is_interrupted() {
-                return Err("interrupted, and the files of this step have their old bytes".into());
+                return Err("interrupted. This step has its old bytes back, and git status shows what moved before it".into());
             }
             Ok(Some(why))
         }

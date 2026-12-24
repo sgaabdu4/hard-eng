@@ -74,9 +74,13 @@ struct Offer<'a> {
 }
 
 impl Offer<'_> {
-    fn is_old(&self, today: u64) -> bool {
+    fn is_past(&self, age: u64, today: u64) -> bool {
         self.released
-            .is_some_and(|released| first_day(released, self.age) <= today)
+            .is_some_and(|released| first_day(released, age) <= today)
+    }
+
+    fn is_old(&self, today: u64) -> bool {
+        self.is_past(self.age, today)
     }
 
     fn next(&self) -> Option<Next> {
@@ -145,6 +149,9 @@ pub(super) fn judge_by(
     let can_wait = known.malware.contains(version);
     if !own.is_empty()
         && let Some(offer) = highest(&|offer| is_repair(offer) && offer.is_old(today))
+            .or_else(|| {
+                highest(&|offer| is_repair(offer) && offer.is_past(AGE, today) && !can_wait)
+            })
             .or_else(|| highest(&|offer| is_repair(offer) && is_dated(offer) && !can_wait))
             .or_else(|| highest(&|offer| is_repair(offer) && !can_wait))
     {
