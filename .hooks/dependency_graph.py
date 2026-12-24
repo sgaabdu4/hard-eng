@@ -171,6 +171,10 @@ def independent_tests(
             CI_LEAVES.is_set()
             or any(ordered[i][1].get("role") == "tests" for i in kept)
         ):
+            if CI_LEAVES.is_set() and len(kept) < len(waiting):
+                print(
+                    "Dependency setup failed; of the remaining checks only the other installs and code generation run."
+                )
             finished.update(set(waiting).difference(kept))
             return kept
     print("Dependency setup failed; remaining checks were not run.")
