@@ -34,6 +34,11 @@ impl Slot {
         Slot::of("turn-owed", session.as_bytes())
     }
 
+    /// Whether one session was told that its checkout holds no change.
+    pub(super) fn unchanged(session: &str) -> Slot {
+        Slot::of("turn-unchanged", session.as_bytes())
+    }
+
     /// What no job judges, as far as one session was told of it.
     fn unjudged(session: &str) -> Slot {
         Slot::of("turn-unjudged", session.as_bytes())
