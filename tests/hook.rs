@@ -1451,6 +1451,70 @@ fn a_check_that_takes_too_long_is_stopped_with_its_programs_and_is_no_pass() -> 
     Ok(())
 }
 
+/// A PATH whose Git, from the moment the named report of a job is written, does `then` for each new tree.
+fn git_after(
+    repo: &Repo,
+    records: &Path,
+    report: &str,
+    then: &str,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let records = hard_eng::git::shell_word(records);
+    let path = std::env::var("PATH")?;
+    let bin = repo.xdg.join("git-after");
+    stub(
+        &bin,
+        "git",
+        &format!(
+            "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' write-tree '*) ls {records}/*/{report} >/dev/null 2>&1 && {then} ;; esac\nexec git \"$@\"\n"
+        ),
+    )?;
+    Ok(bin)
+}
+
+const FAULTS: &str = "\nexport const   dirty = 1;\ndebugger;\n";
+
+#[test]
+fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
+    let repo = workspace("hook-partial")?;
+    repo.append(LIST, FAULTS)?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    let records = repo.xdg.join("hard-eng/records");
+    let bin = git_after(&repo, &records, "js-lint.evidence.json", "exec sleep 60")?;
+    session.env = vec![("PATH", bin)];
+    let told = session.told()?;
+    assert!(
+        told.starts_with("hard-eng check did not finish in 10 seconds. This is not a pass."),
+        "{told}"
+    );
+    let has = |end: &str| {
+        told.lines()
+            .any(|line| line.contains("list.ts") && line.ends_with(end))
+    };
+    assert!(has("(js-format)") && has("(js-lint)"), "{told}");
+    assert!(
+        told.contains("Next step: run `hard-eng check --base "),
+        "{told}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_check_that_cannot_go_on_still_prints_the_findings_it_has() -> Tested {
+    let repo = workspace("hook-partial-check")?;
+    repo.append(LIST, FAULTS)?;
+    let bin = git_after(&repo, &repo.records, "js-format.txt", "exit 1")?;
+    let path = hard_eng::git::path_text(&bin)?.to_owned();
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    assert_eq!(out.status.code(), Some(1));
+    let said = text(&out.stderr);
+    assert!(said.contains("hard-eng: git write-tree failed"), "{said}");
+    let found = said
+        .lines()
+        .any(|line| line.contains("list.ts format") && line.ends_with("(js-format)"));
+    assert!(found && said.contains("1 failed: js-format"), "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_git_that_hangs_is_stopped_too() -> Tested {
     let (root, data) = plain("hook-slow-git")?;
