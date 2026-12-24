@@ -32,6 +32,7 @@ pub const SHELL: &str = "shell";
 pub const RISKY_CODE: &str = "risky-code";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
+pub const TEST_RULES: &str = "test-rules";
 pub const DART_FORMAT: &str = "dart-format";
 pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
@@ -46,7 +47,9 @@ pub fn host_job(job: &str) -> Option<&'static str> {
         | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE | DART_FORMAT => {
             Some(CHECK_HOST)
         }
-        TEST | COVERED | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => Some(VERIFY_HOST),
+        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => {
+            Some(VERIFY_HOST)
+        }
         _ => None,
     }
 }
@@ -106,6 +109,7 @@ pub(crate) fn planned(
         (RISKY_CODE, others.contains(&RISKY_CODE)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
+        (TEST_RULES, has_tests),
         (ANALYZE, !dart.roots.is_empty()),
         (DART_FORMAT, !dart.format.is_empty()),
         (DART_TEST, dart.has_tests()),
@@ -129,7 +133,7 @@ pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, Ch
 
 pub fn needs(job: &str) -> Option<&'static str> {
     match job {
-        COVERED => Some(TEST),
+        COVERED | TEST_RULES => Some(TEST),
         DART_COVERED => Some(DART_TEST),
         PY_COVERED => Some(PY_TEST),
         _ => None,

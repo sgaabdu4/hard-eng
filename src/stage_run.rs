@@ -48,6 +48,7 @@ const KNOWN: [&str; 22] = [
     jobs::ANALYZE,
     jobs::TEST,
     jobs::COVERED,
+    jobs::TEST_RULES,
     jobs::DART_FORMAT,
     jobs::DART_TEST,
     jobs::DART_COVERED,
@@ -411,6 +412,7 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::RISKY_CODE
         | jobs::TEST
         | jobs::COVERED
+        | jobs::TEST_RULES
         | jobs::DART_FORMAT
         | jobs::DART_TEST
         | jobs::DART_COVERED => Some(Class::Diff),

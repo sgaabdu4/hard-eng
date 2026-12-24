@@ -116,7 +116,7 @@ pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
     installed(name)
 }
 
-/// The pinned program of a tool in the data folder.
+/// The pinned program of a tool in the data folder. The error is the text for the person.
 pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
     let failed = |error: tools::ToolsError| match error {
         tools::ToolsError::NotInstalled { tool, version } => {

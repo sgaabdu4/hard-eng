@@ -270,6 +270,7 @@ impl Subject<'_> {
         let jobs = [
             jobs::TEST,
             jobs::COVERED,
+            jobs::TEST_RULES,
             jobs::DART_TEST,
             jobs::DART_COVERED,
         ]
