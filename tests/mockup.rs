@@ -135,6 +135,19 @@ fn dialog(tool: &str, question: &str, answer: &str) -> Vec<Value> {
     ]
 }
 
+/// A question tool call that offered these labels.
+fn offered(labels: &[&str], answer: &str) -> Vec<Value> {
+    let mut rows = dialog("AskUserQuestion", "Which one?", answer);
+    let options: Vec<Value> = labels
+        .iter()
+        .map(|label| json!({ "label": label }))
+        .collect();
+    if let Some(call) = rows.first_mut() {
+        call["message"]["content"][0]["input"]["questions"][0]["options"] = json!(options);
+    }
+    rows
+}
+
 fn chat(question: &str, answer: &str) -> Vec<Value> {
     vec![said("m1", question), typed(answer)]
 }
@@ -270,6 +283,11 @@ fn words_that_the_person_typed_allow_a_free_mockup() -> Tested {
             "yes in a label",
             "yes",
             dialog("AskUserQuestion", QUESTION, "Yes, a free mockup"),
+        ),
+        (
+            "own words beside the labels",
+            QUOTE,
+            offered(&["Keep it", "Move it"], ASKED),
         ),
         ("yes in the chat", "yes", chat(QUESTION, "yes")),
         ("the quoted answer is sure", "sure", chat(QUESTION, "Sure.")),
@@ -475,6 +493,16 @@ fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
             "another question tool",
             "yes",
             dialog("mcp__x__AskUserQuestion", QUESTION, "Yes"),
+        ),
+        (
+            "a label of the agent",
+            QUOTE,
+            offered(&[QUOTE, "Keep it"], QUOTE),
+        ),
+        (
+            "two labels of the agent",
+            QUOTE,
+            offered(&["Keep, as is", QUOTE], &format!("Keep, as is, {QUOTE}")),
         ),
         ("yes to nothing", "yes", vec![typed("yes")]),
         ("a quoted sure to nothing", "sure", vec![typed("sure")]),
