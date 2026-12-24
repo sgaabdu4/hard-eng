@@ -46,10 +46,10 @@ pub(super) fn reply(input: &Value, cwd: &Path, transcript: Option<&Path>) -> Opt
     let known = Known::of(cwd, named, &page, quote);
     let is_proved = match proved(quote, transcript) {
         Ok(()) => {
-            known.keep();
+            known.iter().for_each(Known::keep);
             Ok(())
         }
-        Err(_) if known.is_kept() => Ok(()),
+        Err(_) if known.as_ref().is_some_and(Known::is_kept) => Ok(()),
         Err(why) => Err(why),
     };
     Some(match is_proved {
@@ -67,21 +67,18 @@ struct Known<'c> {
 }
 
 impl<'c> Known<'c> {
-    fn of(cwd: &'c Path, file: &str, page: &str, quote: &str) -> Known<'c> {
-        let quote = folded(quote);
-        // A plain yes names no design, so it stands for a page of the same title only.
-        let title = page.split_once("<title>").map_or("", |(_, rest)| rest);
-        let title = title.split("</title>").next().unwrap_or_default();
-        let is_answer = approval::agrees(&approval::plain(&quote));
-        let title = if is_answer {
-            folded(title)
+    /// `None` for a plain yes on a page with no title, because nothing tells its design from another one.
+    fn of(cwd: &'c Path, file: &str, page: &str, quote: &str) -> Option<Known<'c>> {
+        let words = read_quote(quote);
+        let title = if is_yes(&words) {
+            title(page)?
         } else {
             String::new()
         };
         let file = Path::new(file).file_name().unwrap_or_default();
-        let parts = [file.as_encoded_bytes(), quote.as_bytes(), title.as_bytes()];
+        let parts = [file.as_encoded_bytes(), words.as_bytes(), title.as_bytes()];
         let name = format!("{}.mockup", sha256_hex(&parts.join(&b'\n')));
-        Known { cwd, name }
+        Some(Known { cwd, name })
     }
 
     /// A note that cannot be written costs the next session one question, and this one nothing.
@@ -92,6 +89,30 @@ impl<'c> Known<'c> {
     fn is_kept(&self) -> bool {
         approval::has_note(self.cwd, &self.name).unwrap_or(false)
     }
+}
+
+/// The words of the first title of a page, in any case and with any attributes.
+fn title(page: &str) -> Option<String> {
+    let small = page.to_ascii_lowercase();
+    let mut starts = small
+        .match_indices("<title")
+        .map(|(at, tag)| at + tag.len());
+    let from = starts.find(|at| {
+        let next = small.get(*at..).and_then(|rest| rest.chars().next());
+        next.is_some_and(|sign| sign == '>' || sign.is_whitespace())
+    })?;
+    let start = from + small.get(from..)?.find('>')? + 1;
+    let end = start + small.get(start..)?.find("</title")?;
+    let title = folded(page.get(start..end)?);
+    (!title.is_empty()).then_some(title)
+}
+
+/// The quoted words as they are compared: with no HTML escapes and no sign at the end.
+fn read_quote(quote: &str) -> String {
+    let decoded = quick_xml::escape::unescape(quote).map_or_else(|_| quote.into(), String::from);
+    folded(&decoded)
+        .trim_end_matches(['.', '!', '?', ' '])
+        .to_owned()
 }
 
 fn opened(path: &Path) -> Result<File, String> {
