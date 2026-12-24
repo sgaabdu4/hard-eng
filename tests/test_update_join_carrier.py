@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock
@@ -63,6 +64,32 @@ def marker(revision: str) -> str:
     return json.dumps({"revision": revision}) + "\n"
 
 
+def make_join(other: Path, edit: str) -> None:
+    """The branch that merges main into develop, with this kind of conflict or own edit."""
+    if edit == "conflict":
+        push_change(other, "main", "app.py", "VALUE = 3\n", "value on main")
+        push_change(other, "develop", "app.py", "VALUE = 4\n", "value on develop")
+    if edit == "deletion":
+        push_change(other, "main", "app.py", "VALUE = 3\n", "value on main")
+        git(other, "switch", "-q", "develop")
+        git(other, "rm", "-q", "app.py")
+        commit(other, "develop drops the file")
+        git(other, "push", "-q", "origin", "develop")
+    git(other, "switch", "-qc", JOIN)
+    join = ["git", "merge", "-q", "--no-ff", "--no-commit", "-X", "ours", "main"]
+    subprocess.run(join, cwd=other, check=edit != "deletion", capture_output=True)
+    if edit == "deletion":
+        git(other, "rm", "-q", "app.py")
+    if edit == "hooks":
+        (other / ".hooks/extra.py").write_text("EDITED = 1\n")
+    if edit == "merge":
+        (other / "app.py").write_text("EDITED = 1\n")
+    commit(other, "Merge main into develop")
+    if edit == "commit":
+        (other / "own.py").write_text("OWN = 1\n")
+        commit(other, "own work")
+
+
 def joined_project(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forge_kind: str, case: Case
 ) -> tuple[Path, Path, str]:
@@ -90,14 +117,7 @@ def joined_project(
     git(repo, "switch", "-qc", "fix/repair", "origin/develop")
     (repo / "app.py").write_text("VALUE = 2\n")
     commit(repo, "repair")
-    git(other, "switch", "-qc", JOIN)
-    git(other, "merge", "-q", "--no-ff", "--no-commit", "main")
-    if case.edit == "hooks":
-        (other / ".hooks/extra.py").write_text("EDITED = 1\n")
-    commit(other, "Merge main into develop")
-    if case.edit == "commit":
-        (other / "own.py").write_text("OWN = 1\n")
-        commit(other, "own work")
+    make_join(other, case.edit)
     git(other, "push", "-q", "origin", JOIN)
     if case.edit == "back-merge":
         git(other, "switch", "-q", "main")
@@ -197,10 +217,11 @@ TASKS = {"github": (GH_TASK, GH_JOIN), "gitlab": (GL_TASK, GL_JOIN)}
 
 
 @pytest.mark.parametrize("forge_kind", ["github", "gitlab"])
+@pytest.mark.parametrize("edit", ["", "conflict", "deletion"])
 def test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forge_kind: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, forge_kind: str, edit: str
 ) -> None:
-    repo, _, _ = joined_project(tmp_path, monkeypatch, forge_kind, Case())
+    repo, _, _ = joined_project(tmp_path, monkeypatch, forge_kind, Case(edit=edit))
     task, join = TASKS[forge_kind]
     assert update.freshness_notice(repo, "2026-12-05T12:00:00Z", task) == (
         f"Hard Eng: newer verified revision {NEW_REV} came before this PR opened. {join} "
@@ -217,6 +238,7 @@ REFUSALS = {
     "a required check has no result": Case(MISSING),
     "the join holds a commit of its own": Case(edit="commit"),
     "the join edits the installed hooks": Case(edit="hooks"),
+    "the join edits a file inside its merge commit": Case(edit="merge"),
     "the shipping base moved on": Case(later="develop"),
     "the default branch moved on": Case(later="main"),
     "the join is the default branch itself": Case(branch="main"),
