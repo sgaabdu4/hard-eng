@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from plan_parent import PARENT_LINE, find_plan, parent_name, steps
+from plan_parent import PARENT_LINE, find_plan, parent_name, read_plan, steps
 
 JOINERS = re.compile(r"(?i)[\s+,.;&`]|\b(?:and|plus|both)\b")
 
@@ -59,7 +59,7 @@ def progress_check(root: Path, point: str | None, invalid: frozenset[Path]) -> N
         name = path.relative_to(root).as_posix()
         if name not in changed or path in invalid:
             continue
-        if (status := plan_status(path.read_text())) is None:
+        if (status := plan_status(read_plan(path))) is None:
             continue
         above = parent_name(path)
         if above is None and status == "Ready":
@@ -82,7 +82,7 @@ def progress_problem(
     """A Ready parent ticks each row that Complete steps prove, in the change that completes the step."""
     from plans import header_status
 
-    if header_status(text := parent.read_text()) != "Ready":
+    if header_status(text := read_plan(parent)) != "Ready":
         return
     if lines := [
         str(row.line)
@@ -104,7 +104,7 @@ def _proofs(
     proven: set[str] = set()
     proofs: set[str] = set()
     for step in steps(root, parent, invalid):
-        if header_status(text := step.read_text()) == "Complete":
+        if header_status(text := read_plan(step)) == "Complete":
             for row in _rows(text):
                 proven |= row.names
                 proofs.add(row.proof)
@@ -138,7 +138,7 @@ def required_ticks_only(root: Path, base: str | None, parents: set[str]) -> set[
     references = [r for r in (base or "HEAD", default_branch_point(root)) if r]
     found: set[str] = set()
     for name in parents:
-        current = (root / name).read_text()
+        current = read_plan(root / name)
         if PARENT_LINE.search(current.split("\n## ", 1)[0]):
             continue
         if header_status(current) != "Ready":

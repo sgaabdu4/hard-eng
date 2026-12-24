@@ -12,8 +12,24 @@ GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
+class UnreadablePlan(ValueError):
+    """A plan whose bytes are not UTF-8; the message names the plan itself."""
+
+
+def read_plan(path: Path) -> str:
+    """The text of a plan file, the one read that every plan rule uses."""
+    try:
+        return path.read_text()
+    except UnicodeDecodeError as error:
+        folders = (folder for folder in path.parents if (folder / ".git").exists())
+        name = path.relative_to(next(folders, path.parent)).as_posix()
+        raise UnreadablePlan(
+            f"{name}: is not valid UTF-8 (byte {error.start}); save the plan as UTF-8"
+        ) from error
+
+
 def plan_text(path: Path) -> str:
-    return keep("listings", ("plan_text", str(path)), path.read_text)
+    return keep("listings", ("plan_text", str(path)), lambda: read_plan(path))
 
 
 def header(path: Path) -> str:
@@ -87,7 +103,7 @@ def parent_problem(root: Path, path: Path, changed: set[str], base: str) -> None
         raise ValueError(f"Parent {name} has its own Parent; steps have one level")
     if not no_screen_step(root, name, (parent, path), (changed, base)):
         status_problem(
-            name, header_status(parent.read_text()), header_status(path.read_text())
+            name, header_status(read_plan(parent)), header_status(read_plan(path))
         )
 
 
@@ -122,6 +138,8 @@ def stage_faults(root: Path, path: Path, error: ValueError) -> ValueError:
     from plans import _collect
 
     name = path.relative_to(root)
+    if isinstance(error, UnreadablePlan):
+        return error
     if not plan_rules_run():
         return ValueError(f"{name}: {error}")
     entries = list(fault_entries(error))
@@ -219,7 +237,7 @@ def waits_on_design_only(root: Path, parent: Path) -> bool:
     from plan_runs import active_plan_errors
     from plans import _parse_sections, _validate_ready_shipping, header_status
 
-    content = parent.read_text()
+    content = read_plan(parent)
     try:
         if header_status(content) != "Draft":
             return False
@@ -269,7 +287,7 @@ def no_screen_step(
 
     parent, step = plans
     try:
-        claim = plan_sections(step.read_text(), allow_placeholders=True)["ux_reference"]
+        claim = plan_sections(read_plan(step), allow_placeholders=True)["ux_reference"]
     except (ValueError, KeyError):
         return False
     if not NOT_APPLICABLE_WITH_REASON.fullmatch(
@@ -298,7 +316,7 @@ def rides_on_steps(root: Path, path: Path) -> bool:
 
     try:
         return waits_on_design_only(root, path) and any(
-            header_status(step.read_text()) in {"Ready", "Complete"}
+            header_status(read_plan(step)) in {"Ready", "Complete"}
             for step in steps(root, path)
         )
     except ValueError:
@@ -312,10 +330,10 @@ def carried_by_steps(
     carried: dict[Path, str] = {}
     for path in paths:
         if not rides_on_steps(root, path):
-            carried[path] = path.read_text()
+            carried[path] = read_plan(path)
             continue
         for step in steps(root, path):
-            if building(text := step.read_text()):
+            if building(text := read_plan(step)):
                 carried[step] = text
     return list(carried.values())
 
@@ -461,7 +479,7 @@ def changed_parents(root: Path, changed: set[str]) -> set[str]:
             if folder in folders:
                 return named_parents(
                     {
-                        name: (root / name).read_text()
+                        name: read_plan(root / name)
                         for name in names
                         if (root / name).is_file()
                     }

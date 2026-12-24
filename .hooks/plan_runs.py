@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import plans
+from plan_parent import read_plan
 from project_files import git_stdout, keep
 
 RUN_LINE = re.compile(r"(Required|Passed|Delivery|N/A) — (\S.*)")
@@ -172,7 +173,7 @@ def staging_skip_problem(plan: Path) -> str | None:
     from plans import plan_sections
 
     try:
-        verification = plan_sections(plan.read_text()).get("Verification", "")
+        verification = plan_sections(read_plan(plan)).get("Verification", "")
         kind, text = run_line(verification, REAL, "Complete")
     except (OSError, UnicodeError, ValueError):
         return None
@@ -729,7 +730,7 @@ def active_plan_errors(
 def ready_gaps(path: Path, status: str, stage: str) -> str:
     if (status, stage) != ("Draft", "Ready"):
         return ""
-    content = path.read_text()
+    content = read_plan(path)
     sections, errors = plans._parse_sections(content)
     errors += active_plan_errors(path, content, sections, "Ready", changed=True)
     return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""

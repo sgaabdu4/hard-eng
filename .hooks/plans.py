@@ -16,6 +16,7 @@ from plan_parent import (
     fault_entries,
     judged_plans,
     names_seen,
+    read_plan,
     scope_problem,
 )
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep, left_out
@@ -409,7 +410,7 @@ def planning_feedback(
         own = name in changed or name in pushed
         if selected and not own:
             continue
-        content = path.read_text()
+        content = read_plan(path)
         if plan_status(content) != "Draft":
             continue
         errors, stuck = draft_errors(content)
@@ -492,7 +493,7 @@ def validate_plan(
     """Unchanged Complete plans predate later rules such as the E2E field."""
     from plan_runs import active_plan_errors
 
-    content = path.read_text()
+    content = read_plan(path)
     sections, errors = _parse_sections(content)
     try:
         status = header_status(content)
@@ -574,14 +575,14 @@ def _validate_target(root: Path, content: str) -> None:
 
 
 def _validate_ready_shipping(root: Path, path: Path) -> None:
-    if DELIVERY_TARGET_FIELD.search(content := path.read_text()):
+    if DELIVERY_TARGET_FIELD.search(content := read_plan(path)):
         _validate_target(root, content)
 
 
 def _validate_complete_shipping(
     root: Path, path: Path, age: Callable[[], bool], *, edited: bool = True
 ) -> None:
-    content = path.read_text()
+    content = read_plan(path)
     if DELIVERY_TARGET_FIELD.search(content):
         _validate_target(root, content)
         return
@@ -610,7 +611,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         status = validate_plan(path, changed=edited, age=age)
         scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
-            named_test_problem(root, plan_sections(path.read_text()))
+            named_test_problem(root, plan_sections(read_plan(path)))
         if status == "Complete":
             _validate_complete_shipping(root, path, age, edited=edited)
         elif status == "Ready":
@@ -664,7 +665,7 @@ def judged_text(root: Path, name: str, head: str = "HEAD") -> str:
     """The work-tree text of a plan, or its text at `head` when a caller names that commit."""
     if head != "HEAD":
         return _git_output(root, "show", f"{head}:{name}")
-    return (root / name).read_text()
+    return read_plan(root / name)
 
 
 def origin_default(root: Path) -> str:

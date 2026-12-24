@@ -4,13 +4,9 @@ from pathlib import Path
 
 import pytest
 from conftest import commit, git, plan_document, ready_plan
+from test_plan_parent import write
 
 PLAN = "features/effort/PLAN.md"
-
-
-def write(root: Path, name: str, text: str) -> None:
-    (root / name).parent.mkdir(parents=True, exist_ok=True)
-    (root / name).write_text(text)
 
 
 @pytest.mark.parametrize("stage", ["Ready", "Complete"])
@@ -26,8 +22,6 @@ def test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it(
     path.write_bytes(path.read_bytes().replace(b"release.", b"release \xff."))
     commit(repository, "a plan with a bad byte")
     _, late = change_size.deferred_stage(repository, base, stage, False, True)
-    assert late == [
-        f"{PLAN}: is not valid UTF-8 (byte {path.read_bytes().index(0xFF)}); "
-        "save the plan as UTF-8"
-    ]
+    at = path.read_bytes().index(0xFF)
+    assert late == [f"{PLAN}: is not valid UTF-8 (byte {at}); save the plan as UTF-8"]
     assert change_size.plan_tests(repository, base, late=True) == set()

@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from plan_parent import read_plan
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
@@ -300,7 +301,7 @@ def unchanged_plan_test_problem(
     for path in paths:
         if path in judged:
             continue
-        content = path.read_text()
+        content = read_plan(path)
         if not tests or not any(name in content for name in tests):
             continue
         if plan_status(content) != "Complete":
@@ -481,7 +482,7 @@ def verified_test_ref_repair(
     root: Path, references: set[str], name: str, changed: set[str]
 ) -> bool:
     """True when an old Complete plan changed only the proof targets on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
-    current = (root / name).read_text()
+    current = read_plan(root / name)
     normalized = words_without_acceptance_refs(current)
     if normalized is None:
         return False
