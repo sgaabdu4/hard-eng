@@ -557,6 +557,7 @@ The others have limits:
 - `try.sh` walks `install`, `check` and `verify` only. The hooks inside an agent program, the review and the merge are not part of it.
 - The Linux build needs glibc 2.35 or newer. Alpine and other systems with musl cannot start it.
 - There is no build for Linux on ARM, for a Mac with an Intel processor and for Windows.
+- On a Mac two runs count each other only when they use the same data folder. When that folder cannot be written, a job takes every processor.
 - On a Mac no job waits for memory. That is a rule of the owner, so several heavy checks at once can fill the memory of the Mac.
 - A fetch that is killed can leave a folder `.hard-eng-fetch.*` beside the program. A stop signal is answered when the running download ends.
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.

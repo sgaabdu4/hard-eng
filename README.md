@@ -16,7 +16,7 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 ## Get the program
 
-No release is published yet. The workflow `build` makes the program for `linux-x64` and `darwin-arm64` and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
+No release is published yet. The workflow `build` makes the program for `linux-x64` and `darwin-arm64` at each new head of the branch and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
 
 `release/fetch.sh <lock file> <program> [<archive>]` puts the program at `<program>`. It is a plain `sh` script and needs `curl`, `gzip` and `sha256sum` or `shasum`. The program itself needs `git`. A project keeps this script and the lock file in its repository; `.gitignore` names the folder of the program.
 
@@ -72,6 +72,8 @@ The same run gives a second record, for the job `changed-lines-covered`.
 ## Memory booking
 
 On a Mac, and on a Linux without `/proc`, jobs start at once and share no booking lock or queue. With `HARD_ENG_STATS=1` the program says once that memory booking is off on this platform. On a Mac this is a rule and not a gap: no queue, no wait and no load limit there. It is one setting, `WAITS_FOR_MEMORY` in `src/booking.rs`.
+
+Runs of the program that work at the same time on a Mac share its processors: a job starts with the processors divided by the number of these runs, and with at least one worker. Each run holds a file lock in the `bookings` folder until it ends, and nobody waits for a lock. A job that already works keeps its workers.
 
 On Linux without `/proc`, Bun 1.5.0 cannot locate its executable to launch parallel test workers. Each test job uses one worker there. Separate jobs can still run at the same time.
 

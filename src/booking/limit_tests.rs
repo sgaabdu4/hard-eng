@@ -21,7 +21,7 @@ pub(super) fn limited(work: u64, silence: u64, whole: u64) -> Booking<'static> {
     };
     Booking {
         meter: Meter::new("js-test", limits),
-        ..Booking::unbooked(jobs::TEST)
+        ..Booking::unbooked(jobs::TEST, 1)
     }
 }
 
