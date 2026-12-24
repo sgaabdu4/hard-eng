@@ -29,7 +29,7 @@ from look_ends import (
     earlier_ends,
     rename_links,
 )
-from look_pictures import RunEntry, design_deltas, keys_under, stamped
+from look_pictures import RunEntry, added_since, design_deltas, keys_under, stamped
 from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
@@ -504,6 +504,7 @@ def review(
     start: str,
     links: dict[str, str],
     deltas: dict[str, Delta] | None = None,
+    added: dict[tuple[str, str], Delta] | None = None,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
     from look_pictures import Pictures, image_inputs, key_lines, measured_of
@@ -554,6 +555,7 @@ def review(
             start,
             links,
             deltas,
+            added,
         )
         ends.mark(listed)
         earlier = [
@@ -783,6 +785,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     deltas, wanted = design_deltas(
         root, head, point, run, keyed, design_digest, args.all, links
     )
+    added = added_since(root, head, point, run, design_digest, links)
     base, held = held_from(root, head, point, kept, wanted, args.all)
     if (saved := with_run_names(root, head, kept, run)) and (
         saved["outcome"] != "clean" or len(held) == len(run)
@@ -816,6 +819,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             start=start,
             links=links,
             deltas=deltas,
+            added=added,
         )
         if sent
         else None
@@ -836,7 +840,9 @@ def look_command(root: Path, argv: list[str]) -> int:
     if not kept or record["outcome"] in VERDICT_OUTCOMES:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
-    print_result(root, head, point, record, path, delta_advice(FINDINGS_NOTE, deltas))
+    print_result(
+        root, head, point, record, path, delta_advice(FINDINGS_NOTE, deltas or added)
+    )
     record_time(root, timed, str(record["outcome"]), started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
 

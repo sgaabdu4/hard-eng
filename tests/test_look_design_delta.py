@@ -455,13 +455,13 @@ def read_off_branch(project: Path, images: list[Path]) -> None:
 
 
 CHANGES = {
-    "bytes": (change_bytes, 1, NEW),
-    "ring": (change_ring, 1, NEW),
-    "measured": (change_measured, 1, NEW),
-    "decision": (change_decision, 1, NEW),
-    "notes": (change_notes, 1, NEW),
-    "scope": (change_scope, 1, NEW),
-    "rules": (change_rules, 1, NEW),
+    "bytes": (change_bytes, 1, None),
+    "ring": (change_ring, 1, None),
+    "measured": (change_measured, 1, None),
+    "decision": (change_decision, 1, None),
+    "notes": (change_notes, 1, None),
+    "scope": (change_scope, 1, None),
+    "rules": (change_rules, 1, None),
     "unread": (add_unread, 2, None),
     "off-branch": (read_off_branch, 1, None),
 }

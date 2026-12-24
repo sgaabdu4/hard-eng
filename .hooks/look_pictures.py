@@ -348,6 +348,43 @@ def design_deltas(
     return deltas, wanted
 
 
+def added_since(
+    root: Path,
+    head: str,
+    point: str,
+    run: list[RunEntry],
+    design: str,
+    links: Mapping[str, str],
+) -> dict[tuple[str, str], "Delta"]:
+    """The design lines added or changed since the newest entry that judged each picture of the run on this branch, by (file name, digest), for a full read to name. A run with no design change since any record reads nothing more."""
+    from look_ends import heads_before
+    from look_records import branch_records
+
+    records = [record for _, record in branch_records(root, head)]
+    if all(str(record.get("design_doc") or "") == design for record in records):
+        return {}
+    before = heads_before(root, head, point, records)
+    records = [record for record in records if str(record["head"]) not in before]
+    known = copy(Pictures.read(root))
+    known.aliases = dict(links)
+    held = known.held(records)
+    found: dict[tuple[str, str], Delta] = {}
+    since: dict[tuple[str, str], Delta | None] = {}
+    for entry in run:
+        at = known.best_match(known.picture(entry.file, entry.digest), held)
+        if at is None:
+            continue
+        record = records[at[0]]
+        key = (str(record["head"]), str(record.get("design_doc") or ""))
+        if key[1] == design:
+            continue
+        if key not in since:
+            since[key] = _delta_since(root, *key)
+        if (delta := since[key]) is not None and delta.lines:
+            found[entry.file, entry.digest] = delta
+    return found
+
+
 def _old_items(record: dict[str, object], item: dict[str, object]) -> bool:
     """Whether the record lists an old measured item on the frame of this entry, its place in the record as `look_ends.carry_uncounted` numbers it (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
     from look_ends import OLD_MEASURED
