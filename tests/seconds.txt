@@ -119,3 +119,4 @@
 30 design_parts
 20 design_pages
 2 design_find
+10 design_styles
