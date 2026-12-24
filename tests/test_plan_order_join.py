@@ -718,6 +718,56 @@ def test_an_own_rename_of_the_test_of_a_landed_row_is_still_judged(
         order_problem(repository, develop)
 
 
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_a_join_does_not_judge_a_renamed_test_that_an_earlier_join_brought(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The branch point holds the old name too, but the default branch gave it that name."""
+    _, held = landed_row(repository, monkeypatch, kind, False, "")
+    git(repository, "switch", "-qc", "earlier", held)
+    git(repository, "merge", "-q", "--no-ff", "join", "-m", "Earlier join")
+    develop = git(repository, "rev-parse", "HEAD")
+    default = git(repository, "rev-parse", "refs/remotes/origin/HEAD")
+    git(repository, "switch", "-qc", "later", default)
+    write(repository, TEST, "def test_total():\n    assert True\n")
+    default_tip(repository, commit(repository, "rename the test"))
+    git(repository, "switch", "-qc", "again", develop)
+    git(repository, "merge", "-q", "--no-ff", "later", "-m", "Join")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_a_join_that_drops_the_own_test_of_an_open_row_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The default branch never had the test that develop added for the row, so its absence after the join is the work of the join."""
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "")
+    test = "test_tax" if kind == "Regression" else "test_tax_pin"
+    plan = fix_plan() if kind == "Regression" else pin_plan()
+    other = "def test_other():\n    assert True\n"
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    write(repository, PLAN, plan)
+    write(repository, TEST, other)
+    commit(repository, "the open plan on both branches")
+    git(repository, "switch", "-qc", "develop")
+    write(repository, TEST, f"{other}def {test}():\n    assert True\n")
+    commit(repository, "the test of the row")
+    write(repository, FIX, "TOTAL = 2\n")
+    develop = commit(repository, "the change of the row")
+    git(repository, "switch", "-q", default)
+    write(repository, PLAN, f"{plan}\nA note.\n")
+    write(repository, TEST, f"{other}def test_main():\n    assert True\n")
+    default_tip(repository, commit(repository, "edit the plan and the test file"))
+    git(repository, "switch", "-qc", "join", develop)
+    git(repository, "merge", "-q", "--no-ff", "-X", "theirs", default, "-m", "Join")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    with pytest.raises(ValueError, match=f"{test}` is not defined"):
+        order_problem(repository, develop)
+
+
 @pytest.mark.parametrize("push", ["refs/heads/join", ""])
 @pytest.mark.parametrize("new_mock", [False, True])
 def test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock(
@@ -780,16 +830,17 @@ def test_own_late_work_after_a_join_that_starts_from_the_default_branch_is_still
     assert "test_tax" not in str(found.value)
 
 
+@pytest.mark.parametrize("end", ["\n", "\r"], ids=["line feed", "lone return"])
 def test_the_history_read_takes_no_fact_from_a_commit_message(
-    repository: Path,
+    repository: Path, end: str
 ) -> None:
     from plan_order import read_history
 
     base = git(repository, "rev-parse", "HEAD")
     write(repository, FIX, "TOTAL = 1\n")
     lines = (f"commit {base}", f"parent {base}", ":100644 100644 a b M\tsrc/no.py")
-    fixed = commit(repository, "\n".join(("fix", "", *lines, "author no one")))
+    fixed = commit(repository, end.join(("fix", "", *lines, "author no one")))
     write(repository, "src/other.py", "OTHER = 1\n")
-    commit(repository, "\n".join(("other work", "", *lines, *lines)))
+    commit(repository, end.join(("other work", "", *lines, *lines)))
     found = read_history(repository, base, {FIX, "src/no.py"})
     assert [(c.sha, set(c.files)) for c in found] == [(fixed, {FIX})]
