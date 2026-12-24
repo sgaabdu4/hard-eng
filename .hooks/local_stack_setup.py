@@ -752,13 +752,37 @@ def cli_version(root: Path, backend: str) -> str:
     return (found[1] or found[2]) if found else TOOL_VERSIONS[package]
 
 
+def update_branch_settles(root: Path) -> bool:
+    """Whether the update branch holds this commit and its files leave no Sentry notice (#1478)."""
+    import subprocess
+    import tempfile
+
+    from env_config import sentry_notice
+    from project_files import GIT_LISTING, UPDATE_BRANCH, UPDATE_REF
+
+    def git(*words: str) -> bool:
+        quiet = [*GIT_LISTING, "-c", "core.hooksPath=/dev/null"]
+        done = subprocess.run(
+            [*quiet, *words], cwd=root, capture_output=True, check=False
+        )
+        return done.returncode == 0
+
+    if not git("merge-base", "--is-ancestor", "HEAD", UPDATE_REF):
+        return False
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as folder:
+        if not git("clone", "-q", "--shared", "--branch", UPDATE_BRANCH, ".", folder):
+            return False
+        return sentry_notice(Path(folder), _ci_texts(Path(folder))) is None
+
+
 def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
     """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI and MCP server pins to their owners."""
     import sys
 
     from env_config import sentry_notice
 
-    if notice := sentry_notice(root, _ci_texts(root)):
+    notice = sentry_notice(root, _ci_texts(root))
+    if notice and not update_branch_settles(root):
         print(notice, file=sys.stderr)
     backends = local_stack_backends(root)
     if not backends or SCRIPT in changes:
