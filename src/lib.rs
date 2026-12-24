@@ -24,6 +24,7 @@ mod delivered;
 pub mod fallow;
 mod fault_index;
 mod first_scan;
+mod foreign;
 pub mod forms;
 pub mod git;
 pub mod graph;

@@ -1,5 +1,6 @@
 //! What no type job and no test job judges. A check that passes names it, so that no part of a change passes in silence.
 
+use crate::foreign::{self, is_foreign};
 use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
 use crate::own_rules;
@@ -15,7 +16,7 @@ use std::path::Path;
 pub(crate) const START: &str = "not judged by ";
 pub(crate) const UNREAD: &str = "not read: ";
 const NO_TYPES_OR_TESTS: &str = "types or tests";
-const NO_JOB: &str = "any job";
+pub(crate) const NO_JOB: &str = "any job";
 const TYPED: [&str; 4] = ["ts", "tsx", "mts", "cts"];
 
 const LANGUAGES: [(&str, &[&str]); 16] = [
@@ -97,7 +98,7 @@ fn has_settings_for_types(root: &Path, package: &str, listed: &BTreeSet<String>)
     let above = Path::new(package).ancestors().filter_map(Path::to_str);
     listed
         .iter()
-        .filter(|file| is_settings(file) && is_inside(file))
+        .filter(|file| is_settings(file) && is_inside(file) && !is_foreign(root, file))
         .cloned()
         .chain(
             above.flat_map(|dir| {
@@ -121,7 +122,7 @@ pub(crate) struct Project<'a> {
 fn typed_source_left(project: &Project<'_>, before: &BTreeSet<&String>) -> Result<bool, GitError> {
     let gone = |change: &&Change| {
         let path = &change.path;
-        change.deleted && is_own_source(path) && !TYPED.contains(&ending(path))
+        change.deleted && is_own_source(project.root, path) && !TYPED.contains(&ending(path))
     };
     let folders: BTreeSet<&Path> = project
         .changes
@@ -148,18 +149,20 @@ pub(crate) fn untyped(project: &Project<'_>) -> Result<Vec<Untyped>, GitError> {
     let on_disk = project
         .base_files
         .iter()
-        .filter(|file| is_own_source(file) && !is_missing(&root.join(file)));
+        .filter(|file| is_own_source(root, file) && !is_missing(&root.join(file)));
     let all: BTreeSet<&String> = project
         .listed
         .iter()
-        .filter(|file| is_own_source(file))
+        .filter(|file| is_own_source(root, file))
         .chain(on_disk)
         .collect();
     let before: BTreeSet<&String> = project.base_files.iter().collect();
     let lost: Vec<&str> = project
         .changes
         .iter()
-        .filter(|change| change.deleted && is_settings(&change.path))
+        .filter(|change| {
+            change.deleted && is_settings(&change.path) && !is_foreign(root, &change.path)
+        })
         .map(|change| change.path.as_str())
         .collect();
     let has_left = !lost.is_empty() || typed_source_left(project, &before)?;
@@ -193,21 +196,10 @@ pub(crate) fn untyped(project: &Project<'_>) -> Result<Vec<Untyped>, GitError> {
     Ok(found)
 }
 
-fn places(kind: &str, files: &[&str]) -> Option<String> {
+pub(crate) fn places(kind: &str, files: &[&str]) -> Option<String> {
     let first = files.first()?;
     let word = if files.len() == 1 { "file" } else { "files" };
     Some(format!("{} {kind} {word}, first {first}", files.len()))
-}
-
-/// Programs of the older Hard Eng. With one of them in the change, the files of its folder get one line and not one for each language.
-const OLDER: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
-
-fn is_older_hard_eng(changes: &[Change], path: &str) -> bool {
-    let is_one = |change: &Change| {
-        let name = change.path.strip_prefix(".hooks/");
-        !change.deleted && name.is_some_and(|name| OLDER.contains(&name))
-    };
-    path.starts_with(".hooks/") && changes.iter().any(is_one)
 }
 
 pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
@@ -229,6 +221,7 @@ pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<Str
 
 /// One line for each language and each package. The text before the first comma stays the same while the cause does.
 pub(crate) fn lines(
+    root: &Path,
     changes: &[Change],
     packages: &BTreeSet<String>,
     untyped: &[Untyped],
@@ -238,24 +231,14 @@ pub(crate) fn lines(
         changes
             .iter()
             .map(|change| change.path.as_str())
-            .filter(|path| {
-                !has_modules_folder(path) && is_one(path) && !is_older_hard_eng(changes, path)
-            })
+            .filter(|path| !has_modules_folder(path) && is_one(path) && !is_foreign(root, path))
             .collect()
     };
-    let older: Vec<&str> = changes
-        .iter()
-        .map(|change| change.path.as_str())
-        .filter(|path| is_older_hard_eng(changes, path))
-        .collect();
-    let mut lines = Vec::new();
-    let shown = places("changed", &older);
+    let mut lines = foreign::lines(root, changes);
     let judged = |files: &[&str]| {
-        let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(path));
+        let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(root, path));
         if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
     };
-    let what = judged(&older);
-    lines.extend(shown.map(|shown| format!("{START}{what}: the older Hard Eng, {shown}")));
     for (name, endings) in LANGUAGES {
         if is_dart_app && name == "Dart" {
             continue;
@@ -266,7 +249,7 @@ pub(crate) fn lines(
         lines.extend(shown.map(|shown| format!("{START}{what}: {name}, {shown}")));
     }
     let is_unowned =
-        |path: &str| is_own_source(path) && graph::owner(packages.iter(), path).is_none();
+        |path: &str| is_own_source(root, path) && graph::owner(packages.iter(), path).is_none();
     let files = changed(&is_unowned);
     let what = judged(&files);
     let shown = places("changed", &files);
