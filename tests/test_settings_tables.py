@@ -83,6 +83,12 @@ def test_every_setting_that_fallow_4_prints_has_a_class() -> None:
     assert not missing, f"class these settings: {missing}"
 
 
+def test_every_setting_that_fallow_3_59_1_prints_has_a_class() -> None:
+    printed = json.loads((FALLOW_FIXTURES / "config-3.59.1.json").read_text())
+    missing = unclassed(printed)
+    assert not missing, f"class these settings: {missing}"
+
+
 @pytest.mark.parametrize(
     ("text", "key"),
     [
@@ -162,13 +168,7 @@ SIX_KEYS: dict[str, object] = {
 
 
 def test_the_six_keys_of_fallow_3_43_have_a_class() -> None:
-    missing = [
-        key
-        for key in flatten(SIX_KEYS)
-        if key not in FALLOW_KEYS
-        and not any(key.startswith(prefix) for prefix in FALLOW_PREFIXES)
-    ]
-    assert not missing
+    assert not unclassed(SIX_KEYS)
 
 
 def test_fallow_3_54_test_clone_sizes_keep_their_default() -> None:
