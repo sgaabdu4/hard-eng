@@ -802,6 +802,46 @@ fn a_marked_utf16_file_is_read_as_its_text() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn text_with_a_zero_beside_each_character_is_also_read_without_the_zeros()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-wide")?;
+    let units = |order: fn(u16) -> [u8; 2]| -> Vec<u8> {
+        "key = 1\n".encode_utf16().flat_map(order).collect()
+    };
+    let (little, big) = (units(u16::to_le_bytes), units(u16::to_be_bytes));
+    let inside = [b"\x7fELF\0\0\x01\x02".as_slice(), &little, b"\0\0\x03\x04"].concat();
+    let odd = [little.as_slice(), b"x"].concat();
+    for (name, content, text) in [
+        ("little.ts", little, "key = 1\n"),
+        ("big.svg", big, "key = 1\n"),
+        ("odd.ts", odd, "key = 1\nx"),
+        (
+            "program.bin",
+            inside,
+            "\x7fELF\n\x01\x02key = 1\n\n\x03\x04",
+        ),
+    ] {
+        project.write(name, &content)?;
+        let sizes = [copy_size(&content), copy_size(text.as_bytes())];
+        project.answer("report.json", &answer(&[("./n/1", 1)], &sizes, 1))?;
+        project.answer("report.exit", "200")?;
+        assert_eq!(
+            project.scan(&added(&[(name, 90)], &[])),
+            found(vec![at(name, None, PAT)]),
+            "{name}"
+        );
+        let copy = project.given("n/1")?;
+        assert_eq!(copy.get(1..=text.len()), Some(text.as_bytes()), "{name}");
+    }
+    let plain = b"a\0b\0c\0\0text\0\0";
+    project.write("plain.bin", plain)?;
+    project.answer("report.json", &answer(&[], &[copy_size(plain)], 1))?;
+    project.answer("report.exit", "0")?;
+    assert_eq!(project.scan(&added(&[], &["plain.bin"])), Outcome::Pass);
+    Ok(())
+}
+
+#[test]
 fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error>> {
     let root = scratch("secrets-nothing")?;
     std::os::unix::fs::symlink("elsewhere", root.join("link"))?;
