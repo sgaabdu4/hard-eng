@@ -170,7 +170,7 @@ fn went_with_its_code(
     let mut next: BTreeSet<String> = files
         .iter()
         .filter(|file| {
-            is_counted_test(package, file)
+            is_counted_test(&loaded.root, package, file)
                 && owns(&loaded.base_packages, package, file)
                 && !was_played(file)
         })
@@ -184,7 +184,9 @@ fn went_with_its_code(
     let stays: BTreeSet<String> = files
         .iter()
         .filter(|file| {
-            loaded.listed.contains(*file) && work::is_own_source(file) && !is_test_file(file)
+            loaded.listed.contains(*file)
+                && work::is_own_source(&loaded.root, file)
+                && !is_test_file(file)
         })
         .cloned()
         .collect();
@@ -223,9 +225,11 @@ fn went_with_its_code(
         next.retain(|file| crate::tsc::is_source(file));
     }
     let names: BTreeSet<&str> = used.iter().map(|file| work::base_name(file)).collect();
+    let moved = foreign::moved(&loaded.root, &loaded.changes, &loaded.base_files);
+    let is_code = |file: &str| work::is_own_source(&loaded.root, file) || moved.contains(file);
     let is_replaced = loaded.listed.iter().any(|file| {
         !files.contains(file)
-            && work::is_own_source(file)
+            && is_code(file)
             && (owns(&loaded.head_packages, package, file) || names.contains(work::base_name(file)))
     });
     Ok(used.len() > tests && !is_replaced)
