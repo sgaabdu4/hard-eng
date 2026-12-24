@@ -1,6 +1,6 @@
 # Backlog batch 71: the commit order rules judge repairs, moved tests and release requests right (#1614, #1586, #1549, #1735)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -134,7 +134,7 @@ All else is exactly as on the base.
 - [x] new rule code goes in `.hooks/plan_order_full.py`, `.hooks/plan_order.py` gets the range helpers and the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
 - [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base origin/develop` measures it
 - [x] Text: the rule text of Regression first says the new rule, and a Reader reads it → N/A — a fresh reader judges words; no test can
-- [ ] End: static, quick, the rest shard, the gate commands that `check` skips and the red proof give the results that the report lists → N/A — the commands are the proof
+- [x] End: static, quick, the rest shard, the gate commands that `check` skips and the red proof give the results that the report lists → N/A — the commands are the proof
 
 ## Baseline + execution
 
@@ -161,13 +161,20 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The end checks on the repaired code are still to run.
+Result: Passed
+Evidence: On `988561739`, against `origin/develop` `4707ee6db`: static passed 5 gates and quick 7, each with exit 0. The rest shard passed 21 gates; `source-freshness` failed, as this machine gets HTTP 403 from the registry. The test files that reach the changed functions gave 1,748 passed.
+Red first: the red proof gave order None, 8 RED and 0 bad. The two repairs after the second read are among the 8.
+Base code: the new tests of a landed row and of a missed fact of a move also ran on the hooks of the base. They pass there, so their expected values are those of the base. The one exception is the own repair row, which the base refuses.
+Compare: each of the 50 tracked plans was judged alone on its own commits, with the hooks of the base and of the head. All 50 pass on both, the 100 replays are the same, and no plan has a commit ID as a file.
+Cost: `hook_work.py` says for stop, pre-push, session and both guard entries: counts not above the base, CPU inside the band. Imports, file opens, process starts and regex compiles are equal. The first form of the repair started Git more often in a refused run; the tests that count the starts found it, and it is repaired.
+Known: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` fails here with 22 Git starts, and the base fails with the same number.
+Rule text: a Reader read the text before ruling 2; the two parts that ruling 2 added after it had no new Reader.
 Judged agent case: pending
+Owed: the independent review of the coordinator, the result of the judged agent case, and CI with the whole test suite and the regression proof of the gate.
 E2E: N/A — no user journey; the tests run the real order check on real Git histories.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending — the coordinator writes it at task end.
+Retro: The repair rule made a replay for landed rows → `tests/test_plan_order_repairs.py::test_a_release_request_makes_no_repair_of_a_landed_row`, red before the fix. A copied test counted as moved → `tests/test_plan_order_repairs.py::test_a_test_that_misses_one_fact_of_a_move_is_a_new_test`, red before the fix. More Git starts in a refused run → None — two old test files count them and found it.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
