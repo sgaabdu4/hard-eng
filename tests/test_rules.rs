@@ -1,5 +1,6 @@
 //! The job `test-rules` of the real `verify`, with the pinned Bun and the pinned Fallow.
 mod data;
+mod locks;
 mod scratch;
 mod support;
 mod ws;
@@ -304,6 +305,41 @@ fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_
         )
     })?;
     passes(&repo)
+}
+
+#[test]
+fn a_package_leaves_with_its_tests_and_cannot_move_without_them() -> Fine {
+    let (mut repo, _) = decided("rules-package-gone")?;
+    locks::commit_matching_lock(&mut repo)?;
+    let old = repo.root.join("packages/app-two");
+    let new = repo.root.join("packages/app-three");
+    fs::rename(&old, &new)?;
+    repo.edit("packages/app-three/package.json", |text| {
+        text.replace("app-two", "app-three")
+    })?;
+    fs::remove_file(new.join("src/big.test.ts"))?;
+    locks::write_matching_lock(&repo)?;
+    repo.edit("bun.lock", |text| {
+        text.replace("\"@fixture/app-two", "\"@fixture/app-three")
+            .replace("workspace:packages/app-two", "workspace:packages/app-three")
+    })?;
+    let lines = refused(&repo)?;
+    assert!(
+        lines.iter().any(|line| line.contains("removed-test: edge")),
+        "{lines:#?}"
+    );
+    fs::remove_dir_all(&new)?;
+    fs::remove_dir_all(&repo.records)?;
+    locks::write_matching_lock(&repo)?;
+    repo.edit("bun.lock", |text| {
+        let left = text
+            .lines()
+            .filter(|line| !line.contains("workspace:packages/app-three"));
+        left.collect::<Vec<_>>().join("\n") + "\n"
+    })?;
+    let gone = repo.run("verify")?;
+    assert!(gone.status.success(), "{}", said(&gone));
+    Ok(())
 }
 
 fn named_function(name: &str) -> Result<Repo, Box<dyn Error>> {
