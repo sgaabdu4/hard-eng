@@ -3,6 +3,9 @@ use crate::work::{self, CheckError, TempFolder};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+/// What the person signs in with to a package registry or a Git host.
+const SIGN_IN: [&str; 4] = [".npmrc", ".gitconfig", ".git-credentials", ".netrc"];
+
 /// One commit in a folder of its own, with the packages of its own lock file.
 pub(crate) struct Prepared {
     _checkout: DetachedCheckout,
@@ -41,15 +44,17 @@ impl Prepared {
         Ok(prepared)
     }
 
-    /// A personal `.bunfig.toml` can leave packages out with exit 0. The sign-in of `.npmrc` stays in use.
+    /// A personal `.bunfig.toml` can leave packages out with exit 0. The files of `SIGN_IN` stay in use.
     fn leave_personal_settings(&self, install: &mut Command) -> Result<(), CheckError> {
         let home = self.folder.path().join("home");
         std::fs::create_dir(&home).map_err(work::io)?;
         if let Some(own) = std::env::var_os("HOME").map(PathBuf::from) {
             install.env("BUN_INSTALL_CACHE_DIR", own.join(".bun/install/cache"));
-            let registry = own.join(".npmrc");
-            if registry.is_file() {
-                std::os::unix::fs::symlink(registry, home.join(".npmrc")).map_err(work::io)?;
+            for name in SIGN_IN {
+                let kept = own.join(name);
+                if kept.is_file() {
+                    std::os::unix::fs::symlink(kept, home.join(name)).map_err(work::io)?;
+                }
             }
         }
         install.env("HOME", home);

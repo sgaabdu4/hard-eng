@@ -346,10 +346,9 @@ fn run_of(name: &str, cases: &[GroupedCase]) -> Result<Run, String> {
         let named = cases.iter().filter(|case| is_named(case));
         named.map(|case| &case.end).collect()
     };
-    let mut ends = ends_of(&|case| case.title == name);
-    if ends.is_empty() {
-        ends = ends_of(&|case| test_calls::in_groups(&case.groups, &case.title) == name);
-    }
+    let ends = ends_of(&|case| {
+        case.title == name || test_calls::in_groups(&case.groups, &case.title) == name
+    });
     let failed = |end: &CaseEnd| matches!(end, CaseEnd::Failed(_));
     match ends.as_slice() {
         [] if cases.iter().any(|case| failed(&case.end)) => Ok(Run::DidNotStart),
