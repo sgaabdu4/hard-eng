@@ -26,6 +26,13 @@ const CLOSED: [&[u8]; 5] = [
     b"7z\xbc\xaf\x27\x1c",
     b"Rar!\x1a\x07",
 ];
+// The scanner takes a file with one of these endings for a packed one and leaves it out of its count.
+const PACKED_NAMES: [&str; 45] = [
+    "gz", "gzip", "tgz", "bz2", "bzip2", "xz", "tar", "zlib", "asar", "hwp", "msg", "egg", "zip",
+    "zipx", "jar", "war", "ear", "aar", "apk", "aab", "ipa", "jmod", "jhm", "jnlp", "nupkg",
+    "vsix", "xap", "docx", "xlsx", "pptx", "odt", "ods", "odp", "odg", "odf", "epub", "gadget",
+    "kmz", "widget", "xpi", "sketch", "pages", "key", "numbers", "hwpx",
+];
 const FLAGS: [&str; 13] = [
     "scan",
     "--no-validate",
@@ -87,6 +94,8 @@ const WINDOWS: [(&str, u32); 35] = [
 pub struct File {
     pub path: String,
     pub size: u64,
+    /// There is a copy `p/<path>` too.
+    pub named: bool,
     /// `None`: the changed lines are not known, so every finding in the file counts.
     pub added: Option<BTreeSet<u32>>,
 }
@@ -268,10 +277,20 @@ fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), Stri
             return Err("the secret scanner report does not hold its own count of findings".into());
         }
     }
-    let copies = folders
-        .iter()
-        .find(|one| one.repository.ends_with("/n"))
-        .ok_or("the secret scanner did not read its copies of the changed files")?;
+    let read = |name: &str| folders.iter().find(|one| one.repository.ends_with(name));
+    let named = files.iter().filter(|file| file.named).count();
+    if named > 0 {
+        let copies =
+            read("/p").ok_or("the secret scanner did not read the copies with their own names")?;
+        let read = copies.stats.blobs_scanned;
+        if read != named {
+            return Err(format!(
+                "the secret scanner read {read} of {named} copies with their own names"
+            ));
+        }
+    }
+    let copies =
+        read("/n").ok_or("the secret scanner did not read its copies of the changed files")?;
     let size: u64 = files.iter().map(|file| file.size).sum();
     let Stats {
         blobs_scanned,
@@ -313,6 +332,9 @@ fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
     let mut before = BTreeSet::new();
     let mut now = Vec::new();
     for finding in results {
+        if finding.locations.is_empty() {
+            return Err("the secret scanner reports a finding with no place".into());
+        }
         for place in &finding.locations {
             let (file, is_before, lines) = place
                 .read(files)
@@ -380,7 +402,8 @@ fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String>
     judged(&report, run.status.code(), &files)
 }
 
-/// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed.
+/// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed
+/// and has no packed name.
 /// `m/<i>` and `q/<path>` are the same without the text of the changed lines: a finding that they
 /// do not have is new, also on a line that did not change.
 fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, String> {
@@ -409,9 +432,10 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
         if packed {
             lines = None;
         }
+        let named = !packed && !has_packed_name(path);
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
-            if !packed {
+            if named {
                 write(folder, &format!("p/{path}"), &text)?;
             }
             let copy = read_as_is(&text);
@@ -419,16 +443,24 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
             write(folder, &format!("n/{number}"), &copy)?;
             if let Some(old) = lines.as_ref().and_then(|lines| without(&text, lines)) {
                 write(folder, &format!("m/{number}"), &read_as_is(&old))?;
-                write(folder, &format!("q/{path}"), &old)?;
+                if named {
+                    write(folder, &format!("q/{path}"), &old)?;
+                }
             }
             files.push(File {
                 path: path.to_owned(),
                 size: copy.len() as u64,
+                named,
                 added: lines.clone(),
             });
         }
     }
     Ok(files)
+}
+
+fn has_packed_name(path: &str) -> bool {
+    let ending = Path::new(path).extension().and_then(|end| end.to_str());
+    ending.is_some_and(|end| PACKED_NAMES.contains(&end.to_lowercase().as_str()))
 }
 
 fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
