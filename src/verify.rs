@@ -142,7 +142,8 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             })
         };
         let is_gone = package == graph::ONE_PACKAGE && is_emptied;
-        if now.is_empty() && !is_gone && had() {
+        if now.is_empty() && !is_gone && had() && !went_with_its_code(loaded, package, &was_played)?
+        {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
@@ -157,6 +158,51 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         found.vanished.dedup();
     }
     Ok(found)
+}
+
+/// All code that the lost tests of a package import is deleted, and no new code took its place. Then nothing is left that they could test.
+fn went_with_its_code(
+    loaded: &work::Loaded,
+    package: &str,
+    was_played: &dyn Fn(&String) -> bool,
+) -> Result<bool, CheckError> {
+    let files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
+    let lost: Vec<&str> = files
+        .iter()
+        .filter(|file| {
+            is_counted_test(package, file)
+                && owns(&loaded.base_packages, package, file)
+                && !was_played(file)
+        })
+        .map(String::as_str)
+        .collect();
+    if !lost.iter().all(|file| crate::tsc::is_source(file)) {
+        return Ok(false);
+    }
+    let texts = git::blobs_at(&loaded.root, &loaded.base, &lost)?;
+    let Ok(texts) = texts
+        .into_iter()
+        .map(String::from_utf8)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return Ok(false);
+    };
+    let scripts: BTreeMap<String, String> =
+        lost.into_iter().map(str::to_owned).zip(texts).collect();
+    let manifests = work::TempFolder::create("hard-eng-base-manifests")?;
+    git::write_base_manifests(&loaded.root, &loaded.base, manifests.path())?;
+    let Some(used) = graph::named_by(manifests.path(), &files, &scripts) else {
+        return Ok(false);
+    };
+    let name = |file: &str| file.rsplit('/').next().unwrap_or(file).to_owned();
+    let names: BTreeSet<String> = used.iter().map(|file| name(file)).collect();
+    let is_replaced = loaded.listed.iter().any(|file| {
+        !files.contains(file)
+            && work::is_own_source(file)
+            && (owns(&loaded.head_packages, package, file) || names.contains(&name(file)))
+    });
+    let is_deleted = |file: &String| !loaded.listed.contains(file);
+    Ok(!used.is_empty() && used.iter().all(is_deleted) && !is_replaced)
 }
 
 pub(crate) fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
