@@ -1775,6 +1775,23 @@ fn a_fault_that_the_session_pushed_to_the_base_branch_still_blocks() -> Tested {
 }
 
 #[test]
+fn a_push_of_commits_from_before_the_session_blames_only_those_of_the_session() -> Tested {
+    let (repo, _) = with_remote("hook-pushed-older")?;
+    let root = &repo.root;
+    repo.append(LIST, "\nexport const   older = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "older"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    git(root, &["push", "-q", "origin", "HEAD:main"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(MONEY), "{reason}");
+    assert!(!reason.contains(LIST), "{reason}");
+    Ok(())
+}
+
+#[test]
 fn a_fault_in_the_first_push_of_a_new_base_branch_blocks() -> Tested {
     let (repo, _) = with_remote("hook-first-push")?;
     let root = &repo.root;
