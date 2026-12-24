@@ -237,7 +237,7 @@ fn went_with_its_code(
 }
 
 /// The name of `file` stands in `text` as a whole word.
-fn tells(text: &str, file: &str) -> bool {
+pub(crate) fn tells(text: &str, file: &str) -> bool {
     let name = work::base_name(file);
     let is_part = |letter: char| letter.is_alphanumeric() || matches!(letter, '-' | '_' | '.');
     text.match_indices(name).any(|(at, _)| {

@@ -7,7 +7,7 @@ use crate::graph::{self, Edges};
 use crate::planted::{self, Fault};
 use crate::planted_run::{self, Bench, Clean, Limit, Tested, Verdict};
 use crate::report::{Location, Outcome};
-use crate::verify::is_test_file;
+use crate::verify::{self, is_test_file};
 use crate::work::{self, CheckError, TempFolder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -281,7 +281,9 @@ impl<'a> Judge<'a> {
                 .iter()
                 .any(|case| case.name != "(unhandled error)");
             if !loaded || tested.unread.is_some() {
-                if !self.imports_are_gone(file)? {
+                if self.reads_changed_text(file)? {
+                    self.tell(&wanted.cases);
+                } else if !self.imports_are_gone(file)? {
                     for case in &wanted.cases {
                         self.find(case, "its test file of the base gives no result against the new code, although no code that it imports changed");
                     }
@@ -367,6 +369,29 @@ impl<'a> Judge<'a> {
         let tests = Paths::from([wanted.file.clone()]);
         self.bench
             .over(&over, || self.bench.run(&tests, Limit::UNKNOWN, false))
+    }
+
+    /// Whether the test, or code that it imports, names a changed file that is no code, such as a workflow that it reads as text.
+    fn reads_changed_text(&self, file: &str) -> Result<bool, CheckError> {
+        let changes = self
+            .loaded
+            .changes
+            .iter()
+            .map(|change| change.path.as_str());
+        let texts: Vec<&str> = changes
+            .filter(|path| !crate::tsc::is_source(path) && !work::has_modules_folder(path))
+            .collect();
+        if texts.is_empty() {
+            return Ok(false);
+        }
+        let used = self.base.sources(Paths::from([file.to_owned()]));
+        let used: Vec<&str> = used.iter().map(String::as_str).collect();
+        let sources = git::bytes_at(&self.loaded.root, &self.loaded.base, &used)?;
+        let names = |source: Vec<u8>| {
+            String::from_utf8(source)
+                .is_ok_and(|source| texts.iter().any(|text| verify::tells(&source, text)))
+        };
+        Ok(sources.into_iter().any(names))
     }
 
     /// Also when an import of the file cannot be read and some code moved.

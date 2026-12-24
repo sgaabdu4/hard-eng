@@ -398,6 +398,31 @@ fn a_test_that_goes_while_its_package_moves_is_named_in_a_pass() -> Fine {
     Ok(())
 }
 
+/// The old test throws while it loads, because the file has another form now.
+#[test]
+fn a_test_that_read_a_rewritten_text_file_while_it_loaded_is_named_in_a_pass() -> Fine {
+    let tests = |key: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ readFileSync }} from \"node:fs\";\n\nconst text = readFileSync(`${{import.meta.dir}}/flow.yml`, \"utf8\");\nconst found = /^{key}: (.*)$/m.exec(text);\nif (!found) throw new Error(\"no {key}\");\n\ntest(\"the {key} job\", () => {{\n  expect(found[1]).toBe(\"yes\");\n}});\n"
+        )
+    };
+    let repo = app_two(
+        "rules-text-load",
+        &[
+            ("flow.yml", "old: yes\n".to_owned()),
+            ("one.test.ts", tests("old")),
+        ],
+    )?;
+    let test = "packages/app-two/src/one.test.ts";
+    write(&repo.root, test, &tests("new"))?;
+    write(&repo.root, "packages/app-two/src/flow.yml", "new: yes\n")?;
+    let out = repo.run("verify")?;
+    assert!(out.status.success(), "{}", said(&out));
+    let line = format!("they ran no changed line of code: {test}:8 the old job");
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    Ok(())
+}
+
 #[test]
 fn a_package_leaves_with_its_tests_and_cannot_move_without_them() -> Fine {
     let (mut repo, _) = decided("rules-package-gone")?;
