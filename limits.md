@@ -863,7 +863,6 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A test that stays and whose own text became weaker is not compared with its old text.
 - On Python 3.14, and on a Mac, a worker of `Pool` that ends by itself while the pool stops it can lose the lines that it ran, when the project brings its own coverage.
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
-- A file `tests.py`, usual in Django, is not run and not named.
 - A folder with its own `requirements.txt` counts as one that uses the root only by the first word of an `import` line in its files. A module that is imported by a name in a text is not seen.
 - A Django project that names pytest but not `pytest-django` runs with its own pytest and no settings of Django.
 - `py-covered` counts a statement over several lines by its first line. A lambda or one side of an `if ... else` inside it can have never run and still count as reached.

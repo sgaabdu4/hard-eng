@@ -39,23 +39,30 @@ const TYPE_MARKS: [&str; 5] = [
 
 type Node<'r> = ast_grep_core::Node<'r, StrDoc<SupportLang>>;
 
+/// Each new app of Django gets a file of this name, often with no test in it.
+const DJANGO_TESTS: &str = "tests";
+
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
 pub(super) fn is_test_file(path: &str) -> bool {
     let stem = name_of(path).strip_suffix(".py");
-    stem.is_some_and(|stem| stem.starts_with("test_") || stem.ends_with("_test"))
+    stem.is_some_and(|stem| {
+        stem.starts_with("test_") || stem.ends_with("_test") || stem == DJANGO_TESTS
+    })
 }
 
-/// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out. pytest never starts it, and starting it can do anything.
+/// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out, or a `tests.py` with no test. pytest never starts it, and starting it can do anything.
 pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str) -> bool {
     let rest = Path::new(path).strip_prefix(folder);
     let is_inside = |rest: &Path| {
         let mut places = places.iter();
         places.any(|one| rest.starts_with(one.trim_start_matches("./")) || one.contains('*'))
     };
-    !places.is_empty() && !rest.is_ok_and(is_inside) && !has_test(root, path)
+    let can_be_script =
+        name_of(path) == "tests.py" || !places.is_empty() && !rest.is_ok_and(is_inside);
+    can_be_script && !has_test(root, path)
 }
 
 fn has_test(root: &Path, path: &str) -> bool {
