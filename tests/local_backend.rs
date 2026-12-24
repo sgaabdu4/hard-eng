@@ -426,10 +426,17 @@ fn a_fixed_name_in_the_compose_file_of_the_change_is_found_at_its_line() -> Test
     Ok(())
 }
 
+/// The name, the run text of the step and the files of the project.
+type Case = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 #[test]
 fn a_job_that_starts_the_backend_rightly_is_not_refused() -> Tested {
     let mut bad = Vec::new();
-    let cases: [(&str, &str, &[(&str, &str)]); 16] = [
+    let cases: [Case; 16] = [
         (
             "global-setup",
             "bunx playwright test",
@@ -547,7 +554,7 @@ fn a_job_that_starts_the_backend_rightly_is_not_refused() -> Tested {
 /// The good twins of the starts above: the same ways with no start in them.
 #[test]
 fn a_job_whose_followed_files_start_no_backend_is_still_found() -> Tested {
-    let cases: [(&str, &str, &[(&str, &str)]); 11] = [
+    let cases: [Case; 11] = [
         (
             "global-setup",
             "bunx playwright test",
@@ -694,7 +701,7 @@ fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
         (
             "uses: nick-fields/retry@v3\n        with:\n          command: supabase start",
             false,
-            false,
+            true,
         ),
         (
             "uses: cypress-io/github-action@v6\n        with:\n          start: bun run db",

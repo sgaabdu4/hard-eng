@@ -1,5 +1,6 @@
 //! The scripts of `package.json` that a command of a package manager runs.
-use super::commands::{Shell, from_operand, join};
+use super::commands::{Shell, from_operand};
+use super::paths::{self, join};
 use crate::stack::find::{joined, split, upward};
 use serde_json::Value;
 
@@ -94,6 +95,9 @@ impl Shell<'_> {
         }
         if name == "t" {
             name = "test";
+        }
+        if paths::is_built_at_run_time(name) {
+            return self.unknown(file);
         }
         if folder.is_none() && !is_every {
             return self.unknown(file);

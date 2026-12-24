@@ -1,5 +1,7 @@
 //! The commands of the CI jobs: GitHub workflows with their actions, and the GitLab pipeline.
-use super::commands::{Shell, Started, join};
+use super::actions;
+use super::commands::{Shell, Started};
+use super::paths::{self, join};
 use crate::git;
 use std::path::Path;
 use yaml_serde::Value;
@@ -40,8 +42,7 @@ fn parsed(top: &Path, path: &str) -> Option<Value> {
 /// The folder that a step, job or workflow sets; none when it is built at run time.
 fn folder(held: Option<&Value>, inherited: &Option<String>) -> Option<String> {
     match held.and_then(Value::as_str) {
-        Some(text) if text.contains("${{") => None,
-        Some(text) => join("", text),
+        Some(text) => join("", &paths::expanded(text)),
         None => inherited.clone(),
     }
 }
@@ -51,9 +52,9 @@ fn run_default(holder: &Value, inherited: &Option<String>) -> Option<String> {
     folder(run.and_then(|run| run.get("working-directory")), inherited)
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     top: &'a Path,
-    shell: Shell<'a>,
+    pub(super) shell: Shell<'a>,
 }
 
 impl Reader<'_> {
@@ -68,11 +69,19 @@ impl Reader<'_> {
                 if run.trim_start().starts_with("${{") {
                     self.unknown(file);
                 }
-                self.shell.run(run, dir, file, 0);
+                let shell = step.get("shell").and_then(Value::as_str);
+                if shell.is_none_or(actions::is_posix) {
+                    self.shell.run(run, dir, file, 0);
+                } else {
+                    actions::other_language(&mut self.shell, run, file);
+                }
             }
-            let uses = step.get("uses").and_then(Value::as_str);
-            if let Some(action) = uses.and_then(|uses| uses.strip_prefix("./")) {
-                self.action(action.trim_end_matches('/'), depth + 1);
+            let Some(uses) = step.get("uses").and_then(Value::as_str) else {
+                continue;
+            };
+            match uses.strip_prefix("./") {
+                Some(action) => self.action(action.trim_end_matches('/'), depth + 1),
+                None => actions::external(&mut self.shell, uses, step.get("with"), inherited, file),
             }
         }
     }
@@ -217,6 +226,10 @@ impl Reader<'_> {
             .collect();
         for name in names {
             let job = self.extended(&all, &name, 0);
+            // A child or a downstream pipeline, which is not read.
+            if job.contains_key("trigger") {
+                self.unknown(PIPELINE);
+            }
             let Some(script) = job.get("script") else {
                 continue;
             };

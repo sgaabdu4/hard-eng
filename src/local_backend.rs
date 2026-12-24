@@ -1,7 +1,11 @@
 //! The rules `no-local-backend` and `compose-fixed-name`. They read files and start nothing.
+mod actions;
 mod ci;
 mod commands;
+mod paths;
+mod runners;
 mod scripts;
+mod sources;
 
 use crate::git::{self, Change};
 use crate::stack::compose;
