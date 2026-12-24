@@ -118,10 +118,28 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     if !is_emptied {
         let lost = lost_with_the_shape(loaded);
         found.vanished.extend(lost);
+        found.vanished.extend(lost_in_a_dot_folder(loaded));
         found.vanished.sort();
         found.vanished.dedup();
     }
     Ok(found)
+}
+
+/// A package in a dot folder that is one no longer: its files belong to an outer package now, whose run skips them.
+fn lost_in_a_dot_folder(loaded: &work::Loaded) -> Vec<String> {
+    let is_skipped = |file: &String| {
+        graph::owner(loaded.head_packages.iter(), file)
+            .is_some_and(|dir| work::has_dot_folder(dir, file))
+    };
+    loaded
+        .base_files
+        .iter()
+        .filter(|file| loaded.listed.contains(*file) && is_skipped(file))
+        .filter_map(|file| {
+            graph::owner(loaded.base_packages.iter(), file).filter(|dir| is_counted_test(dir, file))
+        })
+        .map(|dir| dir.to_owned())
+        .collect()
 }
 
 /// The folders that lost their tests while the project changed between one package and workspaces, or got its first `package.json`. A package name of one side can have no pair on the other, so the folders of both are compared.

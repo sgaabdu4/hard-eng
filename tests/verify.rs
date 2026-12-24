@@ -1123,6 +1123,41 @@ fn a_test_file_in_a_dot_folder_is_named_and_not_expected_as_bun_skips_it()
 }
 
 #[test]
+fn a_package_in_a_dot_folder_that_is_one_no_longer_does_not_lose_its_tests()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-dot-package")?;
+    let inner = "packages/shared/.inner";
+    let settings = fs::read_to_string(repo.root.join("package.json"))?;
+    let wider = format!("\"packages/*\", \"{inner}\"");
+    let with_inner = settings.replace("\"packages/*\"", &wider);
+    put(&repo.root, "package.json", &with_inner)?;
+    let named = "{\"name\": \"@fixture/inner\", \"version\": \"1.0.0\", \"private\": true}\n";
+    put(&repo.root, &format!("{inner}/package.json"), named)?;
+    let body = "import { expect, test } from \"bun:test\";\n\ntest(\"inner\", () => {\n  expect(1).toBe(WANTED);\n});\n";
+    let test = format!("{inner}/src/in.test.mjs");
+    put(&repo.root, &test, &body.replace("WANTED", "1"))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a package in a dot folder"])?;
+    locks::commit_matching_lock(&mut repo)?;
+    put(&repo.root, &test, &body.replace("WANTED", "2"))?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains(&test), "{said}");
+    put(&repo.root, &test, &body.replace("WANTED", "1"))?;
+    put(&repo.root, "package.json", &settings)?;
+    locks::write_matching_lock(&repo)?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!("{inner} this package had test files")),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("verify-own-settings-focused")?;
