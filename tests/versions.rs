@@ -19,6 +19,8 @@ mod limits;
 mod move_actions;
 #[path = "versions/moves.rs"]
 mod moves;
+#[path = "versions/native_locks.rs"]
+mod native_locks;
 #[path = "versions/program.rs"]
 mod program;
 #[path = "versions/refresh.rs"]
