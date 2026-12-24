@@ -420,6 +420,8 @@ fn new_settings(
     "noEmit": true,
     "module": "Preserve",
     "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
     "target": "ESNext",
     "skipLibCheck": true,
     "types": {types}
