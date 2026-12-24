@@ -2,6 +2,7 @@ mod locks;
 mod scratch;
 mod ws;
 
+use hard_eng::git::shell_word;
 use hard_eng::record::{Evidence, Outcome};
 use serde::Deserialize;
 use serde_json::Value;
@@ -989,7 +990,11 @@ fn an_index_that_hides_a_working_file_is_refused_with_the_file_the_count_and_the
             "packages/shared/src/money.ts",
             "\nexport const touched = 1;\n",
         )?;
-        for command in ["jobs", "units"] {
+        for (command, is_app) in [("jobs", false), ("units", false), ("jobs", true)] {
+            if is_app {
+                fs::remove_file(repo.root.join("package.json"))?;
+                fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
+            }
             let out = hard_eng(&repo.root, &[command, "--base", &repo.base])?;
             assert_eq!(out.status.code(), Some(1), "{case} {command}");
             assert!(out.stdout.is_empty(), "{case} {command}");
@@ -999,8 +1004,9 @@ fn an_index_that_hides_a_working_file_is_refused_with_the_file_the_count_and_the
                 "{case} {command}: {errors}"
             );
             assert!(errors.contains("2 "), "{case} {command}: {errors}");
+            let top = shell_word(&repo.root.canonicalize()?);
             assert!(
-                errors.contains(&format!("git update-index {clear}")),
+                errors.contains(&format!("git -C {top} update-index {clear} ")),
                 "{case} {command}: {errors}"
             );
         }

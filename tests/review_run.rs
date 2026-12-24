@@ -160,6 +160,19 @@ impl Lab {
         self.start(&words.collect::<Vec<_>>())
     }
 
+    /// Runs the first Git step of a refusal in a shell, from the folder above the project.
+    fn run_step_from_above(&self, said: &Said) -> Tested {
+        let (_, step) = said.err.split_once("Next step: ").ok_or("no step")?;
+        let (step, _) = step.split_once(", then").ok_or("no end of the step")?;
+        let step = step.split(" (and").next().unwrap_or_default();
+        let ran = std::process::Command::new("bash")
+            .args(["-c", step])
+            .current_dir(self.root.parent().ok_or("no folder above")?)
+            .status()?;
+        assert!(ran.success(), "{step}");
+        Ok(())
+    }
+
     fn stored(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = vec![];
         for folder in fs::read_dir(self.data.join("hard-eng/reviews"))? {
@@ -330,13 +343,7 @@ fn a_name_that_is_not_utf8_stops_no_brief_and_is_named_when_it_is_hidden() -> Te
         assert!(hide(flag)?.success());
         let said = lab.review(&[])?;
         said.refuses("The first is caf%E9 1.txt, ");
-        let (_, step) = said.err.split_once("Next step: ").ok_or("no step")?;
-        let (step, _) = step.split_once(" (and").ok_or("no end of the step")?;
-        let ran = std::process::Command::new("bash")
-            .args(["-c", step])
-            .current_dir(&lab.root)
-            .status()?;
-        assert!(ran.success(), "{step}");
+        lab.run_step_from_above(&said)?;
         lab.review(&[])?.is_brief(1);
     }
     Ok(())
@@ -1190,19 +1197,18 @@ fn each_cause_with_no_diff_has_a_step_that_ends_it() -> Tested {
 
 #[test]
 fn a_file_that_a_sparse_checkout_hides_has_a_step_that_leads_to_the_brief() -> Tested {
-    let lab = Lab::new("review-sparse")?;
+    let lab = Lab::new("review sparse")?;
     lab.commit("away/c.txt", "c\n")?;
     lab.git(&["sparse-checkout", "set", "near"])?;
     let said = lab.review(&[])?;
     said.refuses("The first is away/c.txt, marked skip-worktree. ");
-    let (_, step) = said.err.split_once("Next step: git ").ok_or("no step")?;
-    let (step, _) = step.split_once(", then").ok_or("no end of the step")?;
-    assert_eq!(step, "sparse-checkout disable");
+    said.refuses(" sparse-checkout disable, then");
     lab.git(&["update-index", "--assume-unchanged", "a.txt"])?;
-    lab.review(&[])?
-        .refuses("git update-index --no-assume-unchanged a.txt");
-    lab.git(&["update-index", "--no-assume-unchanged", "a.txt"])?;
-    lab.git(&step.split(' ').collect::<Vec<_>>())?;
+    let marked = lab.review(&[])?;
+    marked.refuses(" update-index --no-assume-unchanged a.txt ");
+    lab.run_step_from_above(&marked)?;
+    lab.review(&[])?.refuses("The first is away/c.txt");
+    lab.run_step_from_above(&said)?;
     lab.review(&[])?.is_brief(1);
     Ok(())
 }
