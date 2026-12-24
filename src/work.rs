@@ -12,6 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
@@ -157,9 +158,28 @@ pub struct Loaded {
     /// False for a project in other languages: no package is picked, and no type job and no test runs.
     pub(crate) has_package: bool,
     pub(crate) untyped: Vec<Untyped>,
+    names_playwright: OnceLock<bool>,
 }
 
 impl Loaded {
+    pub(crate) fn text(&self, file: &str) -> Option<String> {
+        git::read_project_file(&self.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
+    }
+
+    /// The files of `tests` that Playwright runs. A project whose manifests do not name it has none.
+    pub(crate) fn played<'a>(&self, tests: impl Iterator<Item = &'a String>) -> BTreeSet<String> {
+        if !self.names_playwright() {
+            return BTreeSet::new();
+        }
+        graph::played(&self.listed, tests, |file| self.text(file))
+    }
+
+    pub(crate) fn names_playwright(&self) -> bool {
+        *self
+            .names_playwright
+            .get_or_init(|| graph::names_playwright(&self.head_packages, |file| self.text(file)))
+    }
+
     pub(crate) fn known_packages(&self) -> BTreeSet<String> {
         let both = self.head_packages.union(&self.base_packages);
         both.cloned().collect()
@@ -238,6 +258,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             test_settings,
             has_package: false,
             untyped: Vec::new(),
+            names_playwright: OnceLock::new(),
         });
     }
     refuse_unsure(&pick)?;
@@ -265,6 +286,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         test_settings,
         has_package: true,
         untyped,
+        names_playwright: OnceLock::new(),
     })
 }
 

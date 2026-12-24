@@ -47,6 +47,35 @@ pub(super) fn local(dir: &Path, spec: &str) -> Option<String> {
     target.into_os_string().into_string().ok()
 }
 
+/// The files that a relative import can mean.
+pub(super) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
+    if !spec.starts_with('.') {
+        return None;
+    }
+    let path = local(Path::new(file).parent()?, spec)?;
+    let stem = path.strip_suffix(".js").unwrap_or(&path);
+    let mut matches = Paths::new();
+    if files.contains(&path) {
+        matches.insert(path.clone());
+    }
+    for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
+        for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
+            if files.contains(&candidate) {
+                matches.insert(candidate);
+            }
+        }
+    }
+    Some(matches)
+}
+
+pub(super) fn script_grammar(file: &str) -> tree_sitter::Language {
+    if file.ends_with("sx") {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    }
+}
+
 struct Resolver<'a> {
     files: &'a Paths,
     external: BTreeMap<String, Paths>,
@@ -109,19 +138,7 @@ impl<'a> Resolver<'a> {
                 })
                 .then_some(());
         }
-        let path = local(Path::new(file).parent()?, spec)?;
-        let stem = path.strip_suffix(".js").unwrap_or(&path);
-        let mut matches = Paths::new();
-        if self.files.contains(&path) {
-            matches.insert(path.clone());
-        }
-        for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
-            for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
-                if self.files.contains(&candidate) {
-                    matches.insert(candidate);
-                }
-            }
-        }
+        let matches = relative(self.files, file, spec)?;
         if matches.is_empty() {
             return None;
         }
@@ -169,7 +186,7 @@ impl<'a> Resolver<'a> {
     fn imports(&self, file: &str, source: &str, kind: Language) -> Option<Paths> {
         let mut found = Paths::new();
         let grammar = match kind {
-            Language::Python => tree_sitter_python::LANGUAGE,
+            Language::Python => tree_sitter_python::LANGUAGE.into(),
             Language::Dart => {
                 for uri in dart_uris(source)? {
                     if !uri.starts_with("dart:") {
@@ -182,11 +199,10 @@ impl<'a> Resolver<'a> {
                 }
                 return Some(found);
             }
-            Language::Script if file.ends_with("sx") => tree_sitter_typescript::LANGUAGE_TSX,
-            Language::Script => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+            Language::Script => script_grammar(file),
         };
         let text = |node: Node<'_>| source.get(node.byte_range());
-        visit(source, grammar.into(), |node| {
+        visit(source, grammar, |node| {
             match (kind, node.kind()) {
                 (Language::Script, "import_statement" | "export_statement") => {
                     if let Some(value) = node.child_by_field_name("source") {
@@ -247,7 +263,7 @@ pub(crate) fn dart_uris(source: &str) -> Option<Vec<&str>> {
     Some(uris)
 }
 
-fn visit(
+pub(super) fn visit(
     source: &str,
     grammar: tree_sitter::Language,
     mut read: impl FnMut(Node<'_>) -> Option<()>,
@@ -271,7 +287,7 @@ fn visit(
     }
 }
 
-fn literal(text: &str) -> Option<&str> {
+pub(super) fn literal(text: &str) -> Option<&str> {
     let quote = text.chars().next()?;
     let value = text.strip_prefix(quote)?.strip_suffix(quote)?;
     (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)

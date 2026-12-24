@@ -22,6 +22,7 @@ pub struct Tools {
 }
 
 pub type Options = work::Options<Tools>;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,7 @@ struct Ran {
 struct Plan {
     folder: String,
     paths: Vec<String>,
+    left_to_playwright: Vec<String>,
     expected: BTreeSet<String>,
 }
 
@@ -74,11 +76,17 @@ pub fn is_test_file(path: &str) -> bool {
 pub struct Scope {
     pub tests: BTreeSet<String>,
     pub vanished: Vec<String>,
+    /// Playwright runs these files, so no start of Bun gets them.
+    pub(crate) played: BTreeSet<String>,
 }
 
 impl Scope {
     pub fn runs(&self) -> bool {
         !self.tests.is_empty() || !self.vanished.is_empty()
+    }
+
+    pub(crate) fn unjudged(&self) -> Option<String> {
+        crate::unjudged::played(&self.played)
     }
 }
 
@@ -90,10 +98,17 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     let mut found = Scope {
         tests: BTreeSet::new(),
         vanished: Vec::new(),
+        played: BTreeSet::new(),
     };
     if !loaded.has_package {
         return Ok(found);
     }
+    let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
+    let played_before = OnceCell::new();
+    let was_played = |file: &String| {
+        let before = played_before.get_or_init(|| played_at_base(loaded));
+        before.contains(file)
+    };
     let is_emptied = loaded.is_emptied();
     for package in loaded.pick.packages() {
         let now: Vec<String> = loaded
@@ -106,27 +121,58 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             })
             .cloned()
             .collect();
-        let had = loaded.base_files.iter().any(|file| {
-            is_counted_test(package, file) && owns(&loaded.base_packages, package, file)
-        });
+        let (browser, now): (Vec<String>, Vec<String>) =
+            now.into_iter().partition(|file| played.contains(file));
+        found.played.extend(browser);
+        let had = || {
+            loaded.base_files.iter().any(|file| {
+                is_counted_test(package, file)
+                    && owns(&loaded.base_packages, package, file)
+                    && !was_played(file)
+            })
+        };
         let is_gone = package == graph::ONE_PACKAGE && is_emptied;
-        if now.is_empty() && had && !is_gone {
+        if now.is_empty() && !is_gone && had() {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
     }
     if !is_emptied {
-        let lost = lost_with_the_shape(loaded);
+        let lost = lost_with_the_shape(loaded, &played, &was_played);
         found.vanished.extend(lost);
-        found.vanished.extend(lost_in_a_dot_folder(loaded));
+        found
+            .vanished
+            .extend(lost_in_a_dot_folder(loaded, &was_played));
         found.vanished.sort();
         found.vanished.dedup();
     }
     Ok(found)
 }
 
+fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
+    let changed: BTreeSet<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
+    let read = |file: &str| {
+        if !changed.contains(file) {
+            return loaded.text(file);
+        }
+        let bytes = git::file_at(&loaded.root, &loaded.base, file)
+            .ok()
+            .flatten();
+        bytes.and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    if !loaded.names_playwright() && !graph::names_playwright(&loaded.base_packages, read) {
+        return BTreeSet::new();
+    }
+    let files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
+    let tests = files.iter().filter(|file| is_test_file(file));
+    graph::played(&files, tests, read)
+}
+
 /// A package in a dot folder that is one no longer: its files belong to an outer package now, whose run skips them.
-fn lost_in_a_dot_folder(loaded: &work::Loaded) -> Vec<String> {
+fn lost_in_a_dot_folder(
+    loaded: &work::Loaded,
+    was_played: &dyn Fn(&String) -> bool,
+) -> Vec<String> {
     let is_skipped = |file: &String| {
         graph::owner(loaded.head_packages.iter(), file)
             .is_some_and(|dir| work::has_dot_folder(dir, file))
@@ -136,14 +182,19 @@ fn lost_in_a_dot_folder(loaded: &work::Loaded) -> Vec<String> {
         .iter()
         .filter(|file| loaded.listed.contains(*file) && is_skipped(file))
         .filter_map(|file| {
-            graph::owner(loaded.base_packages.iter(), file).filter(|dir| is_counted_test(dir, file))
+            graph::owner(loaded.base_packages.iter(), file)
+                .filter(|dir| is_counted_test(dir, file) && !was_played(file))
         })
         .map(|dir| dir.to_owned())
         .collect()
 }
 
 /// The folders that lost their tests while the project changed between one package and workspaces, or got its first `package.json`. A package name of one side can have no pair on the other, so the folders of both are compared.
-fn lost_with_the_shape(loaded: &work::Loaded) -> Vec<String> {
+fn lost_with_the_shape(
+    loaded: &work::Loaded,
+    played: &BTreeSet<String>,
+    was_played: &dyn Fn(&String) -> bool,
+) -> Vec<String> {
     let is_one = |packages: &BTreeSet<String>| packages.contains(graph::ONE_PACKAGE);
     let is_same = is_one(&loaded.base_packages) == is_one(&loaded.head_packages);
     if is_same && !loaded.base_packages.is_empty() {
@@ -153,7 +204,7 @@ fn lost_with_the_shape(loaded: &work::Loaded) -> Vec<String> {
     folders.insert(graph::ONE_PACKAGE.to_owned());
     let has_test = loaded.listed.iter().any(|file| {
         let owner = graph::owner(folders.iter(), file);
-        owner.is_some_and(|dir| is_counted_test(dir, file))
+        !played.contains(file) && owner.is_some_and(|dir| is_counted_test(dir, file))
     });
     let is_lost = |dir: &&String| {
         let mut had = loaded.base_files.iter();
@@ -161,8 +212,10 @@ fn lost_with_the_shape(loaded: &work::Loaded) -> Vec<String> {
             .listed
             .iter()
             .filter(|file| owns(&folders, dir, file));
-        had.any(|file| is_counted_test(dir, file) && owns(&folders, dir, file))
-            && !now.clone().any(|file| is_counted_test(dir, file))
+        had.any(|file| is_counted_test(dir, file) && owns(&folders, dir, file) && !was_played(file))
+            && !now
+                .clone()
+                .any(|file| is_counted_test(dir, file) && !played.contains(file))
             && (!has_test
                 || !dir.is_empty() && loaded.head_packages.contains(*dir)
                 || now.any(|file| work::is_own_source(file) && !work::is_root_settings(file)))
@@ -271,8 +324,7 @@ fn verify_changed(
     fs::create_dir_all(&records).map_err(io)?;
 
     let scope = scope(loaded)?;
-    let tests = scope.tests.clone();
-    let (plans, owners) = plan_starts(loaded, &tests);
+    let (plans, owners) = plan_starts(loaded, &scope);
     let naming = Naming {
         options,
         loaded,
@@ -425,14 +477,15 @@ fn verify_changed(
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len(),
-                    tests.len(),
+                    scope.tests.len(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(loaded.unread_bunfigs()).chain([end]).collect(),
+                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged()).chain([end]).collect(),
         });
     }
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
+    lines.extend(scope.unjudged());
     let retry = if refusal.is_none() {
         ", then run hard-eng verify again"
     } else {
@@ -521,8 +574,8 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
             refused: Some(cause.to_owned()),
         });
     }
-    let tests = scope(&loaded)?.tests;
-    let (plans, owners) = plan_starts(&loaded, &tests);
+    let scope = scope(&loaded)?;
+    let (plans, owners) = plan_starts(&loaded, &scope);
     let naming = Naming {
         options,
         loaded: &loaded,
@@ -533,7 +586,7 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
     let (tree, reuse) = Reuse::open(options, true, &naming, &hasher)?;
     let (test, coverage) = match &reuse.named {
         None => (
-            Ok(test_identity(&loaded, &tests)),
+            Ok(test_identity(&loaded, &scope.tests)),
             Err("no test starts, so verify makes no coverage key".to_owned()),
         ),
         Some(named) => {
@@ -954,6 +1007,7 @@ fn start_bun(
         .arg(format!("--parallel={}", lease.workers))
         .arg(flag("--reporter-outfile=", &junit))
         .arg(flag("--coverage-dir=", &coverage))
+        .args(&plan.left_to_playwright)
         .args(work::path_args(&plan.paths));
     let output = lease.output(command).map_err(work::bun_error)?;
     let mut log = format!("start in {}\n", graph::shown(folder)).into_bytes();
@@ -975,7 +1029,7 @@ pub(crate) fn test_settings(loaded: &work::Loaded, scope: &Scope) -> Result<(), 
     if scope.tests.is_empty() {
         return Ok(());
     }
-    let (plans, owners) = plan_starts(loaded, &scope.tests);
+    let (plans, owners) = plan_starts(loaded, scope);
     key::test_settings(
         loaded,
         &owners,
@@ -983,9 +1037,31 @@ pub(crate) fn test_settings(loaded: &work::Loaded, scope: &Scope) -> Result<(), 
     )
 }
 
-fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, BTreeSet<String>) {
+/// Bun matches these patterns with the path from the folder of the start.
+fn ignored(played: &BTreeSet<String>, folder: &str) -> Vec<String> {
+    let inside = |file: &String| match folder {
+        graph::ONE_PACKAGE => Some(file.clone()),
+        _ => Some(file.strip_prefix(folder)?.strip_prefix('/')?.to_owned()),
+    };
+    let escaped = |path: String| {
+        path.chars().fold(String::new(), |mut all, one| {
+            if matches!(
+                one,
+                '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '!' | '\\'
+            ) {
+                all.push('\\');
+            }
+            all.push(one);
+            all
+        })
+    };
+    let flag = |path| format!("--path-ignore-patterns={}", escaped(path));
+    played.iter().filter_map(inside).map(flag).collect()
+}
+
+fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<String>) {
     let mut owned: BTreeMap<&String, BTreeSet<String>> = BTreeMap::new();
-    for file in tests {
+    for file in &scope.tests {
         if let Some(owner) = graph::owner(loaded.head_packages.iter(), file) {
             owned.entry(owner).or_default().insert(file.clone());
         }
@@ -1000,6 +1076,7 @@ fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, B
             plans.push(Plan {
                 folder: package.clone(),
                 paths: vec!["./".to_owned()],
+                left_to_playwright: ignored(&scope.played, package),
                 expected: files,
             });
         } else {
@@ -1016,6 +1093,7 @@ fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, B
             Plan {
                 folder: String::new(),
                 paths: shared.0,
+                left_to_playwright: ignored(&scope.played, graph::ONE_PACKAGE),
                 expected: shared.1,
             },
         );
