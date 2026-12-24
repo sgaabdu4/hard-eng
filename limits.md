@@ -326,6 +326,8 @@ The others have limits:
 - When a branch name is set to another branch with commits outside the base, and not to the base, the old rounds still count for it. So do the rounds of a merged branch while the given base is older than that merge. The old points then show in the brief and can give `change approach`, but never a clean result for a head that no round read.
 - Rounds that were read for one base can stand beside the rounds for another base. A review call shows the points of one set only, so an open point that a round found with another `--base` does not block it.
 - A review reply does not have to name each open point: a point that it leaves out counts as repaired.
+- A small review round finds rights, payments and data by the words of a path only. A repair of a permission check in a file with a plain name, such as `src/index.ts`, gets a small round.
+- A small round after a rebase shows the lines that HEAD has over Git's own merge of the read change with the new base. That the new base changed the meaning of a read line is not told, as for a clean review that holds after a rebase.
 - The review does not check that a file or a line of a reply exists.
 - The review brief holds the whole diff, whatever its size, and splits nothing. A diff that is larger than the reviewer can read needs a smaller change.
 - `hard-eng review` takes no brief and no reply in a clone that lacks objects of the diff, such as a partial clone; the refusal names the `git diff` that gets them. When only an older read head lacks objects, its rounds do not count, and the brief says that Git cannot compare them.
