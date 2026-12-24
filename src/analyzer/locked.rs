@@ -3,7 +3,7 @@
 use super::CONFIG;
 use super::packages::{List, there, yaml};
 use crate::git;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use yaml_serde::Value;
 
 const LOCK: &str = "pubspec.lock";
@@ -33,6 +33,21 @@ fn is_own(place: &Path, app: &Path) -> bool {
         spec.is_ok_and(|spec| text(&spec, "resolution") == Some("workspace"))
     };
     place == app || place.starts_with(app.join(".dart_tool")) || is_member()
+}
+
+/// The name and the folder of each package outside the repository that is resolved in `app`.
+pub(crate) fn outside_packages(app: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(top) = git::repository(app) else {
+        return Vec::new();
+    };
+    let list = List::read(app, &top).ok();
+    let folders = list.map(|list| list.folders).unwrap_or_default();
+    let is_outside = |(_, folder): &(String, PathBuf)| {
+        folder
+            .canonicalize()
+            .is_ok_and(|real| !real.starts_with(&top))
+    };
+    folders.into_iter().filter(is_outside).collect()
 }
 
 /// The first difference between the lock in the folder `app` and the packages that are resolved there.
