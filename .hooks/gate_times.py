@@ -34,6 +34,7 @@ STOPPED_AT_LIMIT: set[str] = set()
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
 STOP_LOOK: list[str] = []
+STOP_FROM = "HARD_ENG_STOP_FROM"
 GATES_FAILED: list[bool | None] = []
 SCOPE_LINES: list[str] = []
 
@@ -57,7 +58,7 @@ def begin_look(root: Path, args: "Namespace") -> None:
             )
         from taken_plans import hide
 
-        hide(root)
+        hide(root, int(os.environ.get(STOP_FROM, "0")))
     STOP_LOOK[:] = [look]
     # A printed rerun command repeats these words, and a person has no use for this option.
     if "--stop-look" in sys.argv:
