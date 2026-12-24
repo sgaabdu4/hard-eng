@@ -135,6 +135,7 @@ pub mod stage_run;
 pub mod store;
 mod stored_proof;
 mod supply;
+mod taken_proofs;
 pub mod test_calls;
 pub mod test_rules;
 mod tidy;

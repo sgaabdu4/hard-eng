@@ -10,6 +10,7 @@ use crate::small_change::{package_folders, small};
 use crate::stored_proof::{self, Fault};
 use crate::version_only::{self, Answer as Moves};
 use crate::whole::some;
+use crate::taken_proofs;
 use crate::work::CheckError;
 use std::path::{Path, PathBuf};
 
@@ -66,6 +67,9 @@ pub(crate) fn settle(
         1 => "Proof: 1 criteria file of this change is verified.".into(),
         many => format!("Proof: {many} criteria files of this change are verified."),
     };
+    for line in taken_proofs::lines(root, &start, head)? {
+        settled.proof.push_str(&format!(" {line}."));
+    }
     for (file, fault) in judged {
         let Some(fault) = fault else { continue };
         let words = stored_proof::words(base, &file);

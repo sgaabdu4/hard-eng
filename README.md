@@ -259,8 +259,7 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 `hard-eng jobs --base <commit>` prints, as JSON, the (workflow, job) pairs that CI must report for the change. The program computes the list from its own rules and the pick. It never reads a workflow file, so a change that removes a job from a workflow cannot shorten it. The workflow is the constant `.github/workflows/ci.yml`, the file path that the host gives for a run.
 
 - A change of a Dart package requires `dart-analyze` and, for a changed Dart file, `dart-format` from the `check` host job. A package with tests requires `dart-test` from the `verify` host job, and a changed Dart source file requires `dart-lines-covered`. The jobs with `js` in their name apply to JavaScript and TypeScript packages. A project with no JavaScript package has its own section, "A project in another language, and what no job judges".
-- `switch-offs-added` also refuses an added line that starts with `<<<<<<< ` or `>>>>>>> `, as `left-over-conflict-marker`, in each file of the project, also one that is not UTF-8; UTF-16 is read by its byte order mark. A fenced code block of a Markdown file and a folder `fixtures` or `__fixtures__` pass.
-- `switch-offs-added` is expected for every change that has a file, and `js-types` when it judges a picked package.
+- `switch-offs-added` also refuses an added line that starts with `- `switch-offs-added` is expected for every change that has a file, and `js-types` when it judges a picked package.
 - `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads.
 - `secrets` is expected when a file is added or edited, whoever owns it, also outside every package.
 - `packages` is expected when `bun.lock`, `bun.lockb` or a `package.json` outside `node_modules` is added, edited or removed. `check` alone also runs it for another change when a newer fault list is stored; see "Supply chain checks".
@@ -814,6 +813,7 @@ The program prints row IDs, paths and rule names that have the right form, and i
 
 When every row holds, `--moment verify` stores that in `proofs/` of the data folder, for the files of HEAD, the base commit, the criteria file, the commits that it names and the build of the program. The next run on the same five prints the stored lines and starts no test. `hard-eng decide` reads the result too. A later run on them that does not pass, also because of a change that is not committed, removes it. A result in a data folder that is read-only, so that no run can remove it, does not count.
 
+<<<<<<< HEAD
 ## A run against a real service
 
 A test with a stand-in does not show that the stand-in answers as the real service does. A row of the kind `service` is proved only by a run that the program saw, never by a sentence.
@@ -845,6 +845,7 @@ The run passes with exit code 0, a report in this form, at least one call and ea
 **The record** lies in `services/` of the data folder, on the machine that made the run. It holds for a later commit while the row, the script and each file of the project that the script imports stay the same. When an import cannot be followed, such as a path alias, or a file uses `require` or `createRequire` in another way than a `require` call with a literal name, the record holds only while no file of the commit changes, and the line names the file with the import. A folder that is imported by a relative path brings the file that `main` or `module` of its `package.json` names. A file that Git ignores and that a relative import names counts too: the record is stale when the folder of `--root` lacks it, holds it with other content, or holds a new one that the import can mean. When such an import names no committed file, the record also holds only while no file of the commit changes. The record of an MCP call holds while the row stays the same.
 
 **Who asks.** `plan --moment plan` accepts the row. `plan --moment verify`, and with it `hard-eng decide` and `hard-eng merge`, refuse while the record is missing, failed or stale, and print the command to run. `check`, `verify`, a push and the opening of a pull request never ask, so a row with a later `due` holds only the merge. A `due` in the past with no record changes only the words of the refusal. A row that the base holds unchanged needs no run, and its line says `unchanged since the base, no run needed`. A row that only the default branch or the base branch of the project holds unchanged needs none either, and its line says so. A result that `--moment verify` stored does not hide a missing or stale record.
+`hard-eng decide` also names what a change takes away from the proofs, and refuses nothing for it: a row of the base whose test is gone from its file and that no row of the head stands for, and a `regression` row of an earlier commit of the branch that is gone now or has another kind. A plan that is removed after its work landed, while its tests stay, is not named.
 
 ## A project of one package
 

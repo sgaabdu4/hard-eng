@@ -3203,6 +3203,42 @@ pub(crate) fn commits_with(
     Ok(ids.map(str::to_owned).collect())
 }
 
+/// Each commit after `from` up to `to` with each file under `root` that fits `pattern` and that it changes. A merge
+/// commit and a name that Git has to quote are left out.
+pub(crate) fn touched(
+    root: &Path,
+    from: &str,
+    to: &str,
+    pattern: &str,
+) -> Result<Vec<(String, String)>, GitError> {
+    let hidden = format!("^{from}");
+    let args = [
+        "log",
+        "--no-show-signature",
+        "--format=%H",
+        "--name-only",
+        "--relative",
+        "--no-renames",
+        "--no-merges",
+        "--end-of-options",
+        to,
+        &hidden,
+        "--",
+        pattern,
+    ];
+    let out = git(root, &args, None)?;
+    let mut commit = String::new();
+    let mut found = Vec::new();
+    for line in utf8(&out)?.lines().filter(|line| !line.is_empty()) {
+        if forms::is_object_id(line) {
+            line.clone_into(&mut commit);
+        } else if !line.starts_with('"') {
+            found.push((commit.clone(), line.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
 /// `rev` is a commit ID, because Git before 2.45 takes no `--end-of-options` here.
 /// The files under `root` whose bytes at `rev` hold one of the words, in the names that Git gives from `root`.
 pub(crate) fn files_holding<'a>(
