@@ -2,9 +2,9 @@ use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::record::decimal;
 use crate::review::{
-    Answer, Decision, Decline, Entry, Finding, History, Kind, Loop, Point, Step, decide,
+    Answer, Decision, Decline, Entry, FileState, Finding, History, Kind, Loop, Point, Step, decide,
 };
-use crate::review_lines::{RoundLines, round_lines};
+use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use serde::{Deserialize, Serialize};
@@ -245,15 +245,23 @@ impl Change {
 
     /// The place of the life that goes on for this base, or why the newest one does not.
     fn current(&self, lives: &[Life]) -> Result<usize, Option<String>> {
-        let (mut oldest, mut why) = (None, None);
+        let (mut counting, mut why) = (vec![], None);
         for (place, life) in lives.iter().enumerate() {
             match self.ended(life) {
                 Some(reason) => why = Some(reason),
-                None if life.starts_at(&self.start) => return Ok(place),
-                None => oldest = oldest.or(Some(place)),
+                None => counting.push((place, life)),
             }
         }
-        oldest.ok_or(why)
+        let same = || {
+            let from_start = |(_, life): &&(usize, &Life)| life.starts_at(&self.start);
+            counting.iter().filter(from_start)
+        };
+        let found = same()
+            .rfind(|(_, life)| life.is_open())
+            .or_else(|| same().find(|(_, life)| life.has_read(self)))
+            .or_else(|| same().next())
+            .or(counting.first());
+        found.map(|(place, _)| *place).ok_or(why)
     }
 
     /// What a clean result says of an open point in rounds that HEAD holds and that it does not use.
@@ -308,7 +316,7 @@ impl Change {
                 ));
             }
         }
-        if life.lines(self).is_none() {
+        if life.files(self).is_none() {
             return lost();
         }
         None
@@ -367,13 +375,36 @@ impl Life {
         self.rounds.last().is_some_and(|round| round.start == start)
     }
 
-    fn lines(&self, change: &Change) -> Option<RoundLines> {
+    /// The state of each file, with the lines of the change when each read head has one merge base.
+    fn files(&self, change: &Change) -> Option<(BTreeMap<String, FileState>, Option<RoundLines>)> {
         let heads: Vec<&str> = self
             .rounds
             .iter()
             .map(|round| round.head.as_str())
             .collect();
-        round_lines(&change.top, &change.base, &heads).ok()
+        match round_lines(&change.top, &change.base, &heads) {
+            Ok(lines) => Some((lines.files().clone(), Some(lines))),
+            Err(faults) => {
+                let several = |fault| matches!(fault, &Fault::SeveralMergeBases(Commit::Head(_)));
+                let left = || self.left(&change.top).ok();
+                Some((faults.iter().all(several).then(left)??, None))
+            }
+        }
+    }
+
+    /// The files that an earlier round read and the last one did not, by the diffs that they were given.
+    fn left(&self, top: &Path) -> Result<BTreeMap<String, FileState>, GitError> {
+        let mut left = BTreeMap::new();
+        for round in &self.rounds {
+            let paths = git::paths_between(top, &round.start, &round.head)?;
+            left.extend(paths.into_iter().map(|path| (path, FileState::Left)));
+        }
+        if let Some(Round { start, head, .. }) = self.rounds.last() {
+            for path in git::paths_between(top, start, head)? {
+                left.remove(&path);
+            }
+        }
+        Ok(left)
     }
 
     fn is_open(&self) -> bool {
@@ -382,13 +413,10 @@ impl Life {
         decide(&Loop { history, files }).is_ok_and(|decided| decided.step != Step::Clean)
     }
 
-    fn decided(&self, change: &Change) -> Result<(Decision, RoundLines), Refusal> {
-        let decided = self.lines(change).and_then(|lines| {
-            let decided = decide(&Loop {
-                history: self.history.clone(),
-                files: lines.files().clone(),
-            });
-            Some((decided.ok()?, lines))
+    fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
+        let decided = self.files(change).and_then(|(files, lines)| {
+            let history = self.history.clone();
+            Some((decide(&Loop { history, files }).ok()?, lines))
         });
         decided.map_or_else(
             || {
@@ -655,7 +683,7 @@ fn decision(
         out.push_str("No open point.\n");
     }
     told_declines(&mut out, &life.history);
-    told_origins(&mut out, &decided, &lines);
+    told_origins(&mut out, &decided, lines.as_ref());
     let clean = is_read && decided.step == Step::Clean;
     if let Some(words) = left_out.filter(|_| clean) {
         line(&mut out, words);
@@ -664,10 +692,14 @@ fn decision(
     Ok((out, clean))
 }
 
-fn told_origins(out: &mut String, decided: &Decision, lines: &RoundLines) {
+fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>) {
     if !decided.points.iter().any(Point::blocks) {
         return;
     }
+    let Some(lines) = lines else {
+        out.push_str("Git finds more than one merge base for an earlier read head, so the must-fix points are not counted by line.\n");
+        return;
+    };
     let counts = decided.origins;
     line(
         out,
