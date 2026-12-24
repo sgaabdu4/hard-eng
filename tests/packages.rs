@@ -59,6 +59,7 @@ fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory 
         id: id.to_owned(),
         severity: severity.to_owned(),
         fixed: package == "minimist",
+        malware: package == "flatmap-stream",
     }
 }
 

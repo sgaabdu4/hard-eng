@@ -26,6 +26,10 @@ pub const LIST_AGE_LIMIT: u64 = 86_400;
 pub const RELEASE_AGE_FLOOR: u64 = 259_200;
 // A version with published advisories: a list that does not name it cannot be used.
 const KNOWN_BAD: (&str, &str) = ("flatmap-stream", "0.1.1");
+// Embedded malicious code, its kinds, and hidden functionality.
+const MALWARE: [&str; 8] = [
+    "CWE-506", "CWE-507", "CWE-508", "CWE-509", "CWE-510", "CWE-511", "CWE-512", "CWE-912",
+];
 const NETWORK_ENV: [&str; 9] = [
     "HTTPS_PROXY",
     "https_proxy",
@@ -206,6 +210,8 @@ pub struct Advisory {
     pub severity: String,
     /// The advisory names where the affected versions of the package end.
     pub fixed: bool,
+    /// The advisory is a record of malware, or it names no kind of fault and so can be one.
+    pub malware: bool,
 }
 
 impl fmt::Display for Advisory {
@@ -216,6 +222,7 @@ impl fmt::Display for Advisory {
             id,
             severity,
             fixed: _,
+            malware: _,
         } = self;
         write!(out, "{package}@{version}: {id} ({severity})")
     }
@@ -295,6 +302,16 @@ fn states_a_fix(vulnerability: &Vulnerability, name: &str) -> bool {
         })
 }
 
+fn can_be_malware(vulnerability: &Vulnerability) -> bool {
+    let kinds = vulnerability.database_specific.get("cwe_ids");
+    let kinds = kinds.and_then(Value::as_array).map(Vec::as_slice);
+    vulnerability.id.starts_with("MAL-")
+        || kinds.is_none_or(|kinds| {
+            let mut known = kinds.iter().map(Value::as_str);
+            kinds.is_empty() || known.any(|kind| kind.is_none_or(|kind| MALWARE.contains(&kind)))
+        })
+}
+
 fn severity(vulnerability: &Vulnerability, groups: &[Group]) -> String {
     let word = vulnerability.database_specific.get("severity");
     if let Some(word) = word.and_then(Value::as_str) {
@@ -355,6 +372,7 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
                 fixed: states_a_fix(vulnerability, &name),
+                malware: can_be_malware(vulnerability),
             });
         }
         if ecosystem == "npm" {
@@ -789,20 +807,25 @@ fn release(
     read_release(&report, run.status.code(), package, required, now)
 }
 
-// The versions of the package that the change took out of the lock.
-fn gone<'a>(base: &'a Lock, head: &Lock, name: &str) -> Vec<&'a Package> {
-    let kept = |old: &Package| {
-        let mut new = head.published.iter();
-        new.any(|new| new.name == old.name && new.version == old.version)
+// The versions of the package that only the first lock holds.
+fn only_in<'a>(one: &'a Lock, other: &Lock, name: &str) -> Vec<&'a Package> {
+    let in_other = |package: &Package| {
+        let mut all = other.published.iter();
+        all.any(|one| one.name == package.name && one.version == package.version)
     };
-    let of_name = base.published.iter().filter(|old| old.name == name);
-    of_name.filter(|old| !kept(old)).collect()
+    let of_name = one.published.iter().filter(|one| one.name == name);
+    of_name.filter(|one| !in_other(one)).collect()
+}
+
+fn advisories_of<'a>(found: &'a [Advisory], package: &Package) -> Vec<&'a Advisory> {
+    let is_of = |one: &&Advisory| one.package == package.name && one.version == package.version;
+    found.iter().filter(is_of).collect()
 }
 
 fn is_fix(old: &[&Advisory], new: &[&Advisory]) -> bool {
     let listed = |list: &[&Advisory], id: &str| list.iter().any(|one| one.id == id);
     // After a takeover the next releases are the most suspect, and no list holds them yet.
-    !old.iter().any(|one| one.id.starts_with("MAL-"))
+    !old.iter().any(|one| one.malware)
         && new.iter().all(|one| listed(old, &one.id))
         && old.iter().any(|one| one.fixed && !listed(new, &one.id))
 }
@@ -826,17 +849,12 @@ fn fixes(
     let after = scanner.complete(root, &list, head)?;
     let mut fixes = BTreeSet::new();
     for new in &head.published {
-        let gone = gone(base, head, &new.name);
-        let old: Vec<&Advisory> = before
-            .iter()
-            .filter(|one| one.package == new.name)
-            .filter(|one| gone.iter().any(|old| old.version == one.version))
-            .collect();
-        let brought: Vec<&Advisory> = after
-            .iter()
-            .filter(|one| one.package == new.name && one.version == new.version)
-            .collect();
-        if is_fix(&old, &brought) {
+        let gone = only_in(base, head, &new.name);
+        // More new versions than old ones: which one takes the place of a faulty one is not known.
+        let replaces = !gone.is_empty() && only_in(head, base, &new.name).len() <= gone.len();
+        let brought = advisories_of(&after, new);
+        let mut old = gone.iter().map(|old| advisories_of(&before, old));
+        if replaces && old.all(|old| is_fix(&old, &brought)) {
             fixes.insert((new.name.clone(), new.version.clone()));
         }
     }
@@ -886,7 +904,7 @@ pub fn young(
             "{name}@{source} is not from a package registry, so no publish time is known for it"
         ));
     }
-    let replaces = |young: &Young| !gone(&base, &head, &young.package).is_empty();
+    let replaces = |young: &Young| !only_in(&base, &head, &young.package).is_empty();
     if checked.found.iter().any(replaces) {
         let before = (base_lock.unwrap_or_default(), &base);
         match fixes(scanner, root, before, &head, now) {
