@@ -1,6 +1,6 @@
 use crate::git::{self, Change};
 use crate::report::{Location, Outcome};
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) const JOB: &str = "missing";
@@ -39,17 +39,33 @@ const OTHERS: [&str; 6] = [
 ];
 const AGENTS: [&str; 4] = [".agents/", ".claude/", ".codex/", ".hooks/"];
 /// Words that show a program which finds the test files itself, or a pattern of their names.
-const FINDERS: [&str; 7] = [
-    "bats", "nox", "pytest", "tox", "unittest", "test_*", "*_test",
+const FINDERS: [&str; 10] = [
+    "hatch test",
+    "manage.py test",
+    "nox",
+    "pytest",
+    "tox",
+    "unittest",
+    "test_*",
+    "test*",
+    "*_test",
+    "*test",
 ];
-const COMMANDS: [&str; 12] = [
+const SHELL_FINDERS: [&str; 7] = [
+    "bats", "*.bats", "*.sh", "test_*", "test*", "*_test", "*test",
+];
+const COMMANDS: [&str; 16] = [
+    ".justfile",
     ".gitlab-ci.yml",
+    ".mise.toml",
+    "BUILD.bazel",
     "composer.json",
     "deno.json",
     "deno.jsonc",
     "hard-eng.gates.json",
     "noxfile.py",
     "package.json",
+    "pixi.toml",
     "project.json",
     "tasks.json",
     "tox.ini",
@@ -87,18 +103,36 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
         .filter(|path| is_test_name(path))
         .filter(|path| !path.ends_with(".py") || read(path).is_some_and(|text| holds_test(&text)))
         .collect();
-    if !tests.is_empty() {
-        let commands: BTreeMap<&str, String> = files
-            .iter()
-            .filter(|path| !is_test_name(path) && can_name_a_test(path))
-            .filter_map(|path| Some((*path, read(path)?)))
-            .collect();
-        if !commands.iter().any(|(path, text)| finds_tests(path, text)) {
-            let is_named = |test: &str| commands.values().any(|text| has_word(text, stem(test)));
-            let unrun = tests.into_iter().filter(|test| !is_named(test));
-            locations.extend(unrun.map(|test| place(test, None, TEST)));
-        }
+    let commands: Vec<(&str, String)> = files
+        .iter()
+        .filter(|path| !tests.is_empty() && can_name_a_test(path))
+        .filter(|path| !path.ends_with(".py") || !tests.contains(path))
+        .filter_map(|path| Some((*path, read(path)?)))
+        .collect();
+    let mut words: BTreeSet<&str> = BTreeSet::new();
+    for (path, text) in &commands {
+        let found = text.split(|one: char| !in_word(one));
+        words.extend(found.filter(|word| !tests.contains(path) || *word != stem(path)));
     }
+    let is_named = |test: &str| {
+        let stem = stem(test);
+        words.contains(stem)
+            || (!stem.chars().all(in_word)
+                && commands
+                    .iter()
+                    .any(|(path, text)| *path != test && has_word(text, stem)))
+    };
+    let is_found = |finders: &[&str]| {
+        commands
+            .iter()
+            .any(|(path, text)| finds_tests(path, text, finders))
+    };
+    let (python, shell) = (is_found(&FINDERS), is_found(&SHELL_FINDERS));
+    let unrun = tests.into_iter().filter(|test| {
+        let has_finder = if test.ends_with(".py") { python } else { shell };
+        !has_finder && !is_named(test)
+    });
+    locations.extend(unrun.map(|test| place(test, None, TEST)));
     if locations.is_empty() {
         return Outcome::Pass;
     }
@@ -173,30 +207,68 @@ fn holds_test(text: &str) -> bool {
 fn can_name_a_test(path: &str) -> bool {
     let (_, name) = split(path);
     let endings = [
-        ".cfg", ".js", ".mjs", ".py", ".rb", ".sh", ".toml", ".ts", ".yaml", ".yml",
+        ".cfg", ".js", ".mjs", ".mk", ".py", ".rb", ".sh", ".toml", ".ts", ".yaml", ".yml",
     ];
     COMMANDS.contains(&name) || !name.contains('.') || endings.iter().any(|one| name.ends_with(one))
 }
 
-/// Whether the file can hold a command that finds test files with no name of one.
-fn finds_tests(path: &str, text: &str) -> bool {
+/// Whether the file holds a command that finds test files with no name of one.
+fn finds_tests(path: &str, text: &str, finders: &[&str]) -> bool {
     let (_, name) = split(path);
+    let ends = |endings: &[&str]| endings.iter().any(|one| name.ends_with(one));
     let is_command = COMMANDS.contains(&name)
         || !name.contains('.')
-        || [".sh", ".yaml", ".yml"]
-            .iter()
-            .any(|one| name.ends_with(one))
+        || ends(&[".mk", ".sh", ".yaml", ".yml"])
         || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)));
-    is_command && FINDERS.iter().any(|finder| has_word(text, finder))
+    if is_command {
+        return finders.iter().any(|finder| has_word(text, finder));
+    }
+    name != "setup.py" && ends(&[".js", ".mjs", ".py", ".rb", ".ts"]) && starts_one(text, finders)
 }
 
+/// Whether a script starts such a program. A name in quotes counts, but not an import or a comment.
+fn starts_one(text: &str, finders: &[&str]) -> bool {
+    let is_in_quotes = |line: &str, finder: &str| {
+        word_places(line, finder).any(|at| {
+            let front = line.get(..at).unwrap_or_default();
+            front.matches(['"', '\'', '`']).count() % 2 == 1
+        })
+    };
+    let has_name = text
+        .lines()
+        .filter(|line| {
+            !["#", "//", "*"]
+                .iter()
+                .any(|one| line.trim_start().starts_with(one))
+        })
+        .filter(|line| !line.contains("\"\"\""))
+        .any(|line| finders.iter().any(|finder| is_in_quotes(line, finder)));
+    let is_python = finders.contains(&"pytest");
+    has_name
+        || (is_python
+            && ["pytest.main(", "TestLoader"]
+                .iter()
+                .any(|one| text.contains(one)))
+}
+
+fn in_word(one: char) -> bool {
+    one.is_ascii_alphanumeric() || one == '_'
+}
+
+/// Whether the text holds the word, and not only as a part of a longer one.
 fn has_word(text: &str, word: &str) -> bool {
-    let in_word = |one: char| one.is_ascii_alphanumeric() || one == '_';
-    text.match_indices(word).any(|(at, _)| {
-        let before = text.get(..at).and_then(|front| front.chars().next_back());
-        let after = text
-            .get(at + word.len()..)
-            .and_then(|rest| rest.chars().next());
-        !before.is_some_and(in_word) && !after.is_some_and(in_word)
-    })
+    word_places(text, word).next().is_some()
+}
+
+fn word_places<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let starts_in_word = word.starts_with(in_word);
+    text.match_indices(word)
+        .map(|(at, _)| at)
+        .filter(move |at| {
+            let before = text.get(..*at).and_then(|front| front.chars().next_back());
+            let after = text
+                .get(*at + word.len()..)
+                .and_then(|rest| rest.chars().next());
+            !(starts_in_word && before.is_some_and(in_word)) && !after.is_some_and(in_word)
+        })
 }
