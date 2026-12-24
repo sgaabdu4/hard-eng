@@ -1502,7 +1502,7 @@ fn a_commit_that_a_rebase_replaced_is_no_word_for_a_criteria_file() -> Tested {
     )?;
     let now = git(&project.top, &["rev-parse", "HEAD"])?;
     let row = test_row("old", "pin", "packages/app/old.test.ts", "is old");
-    let with = |words: &str| criteria(&[row.clone()]).replace("revert", words);
+    let with = |words: &str| criteria(std::slice::from_ref(&row)).replace("revert", words);
     let short = first.get(..9).ok_or("a commit has 40 digits")?;
     for name in [first.as_str(), short] {
         for text in [

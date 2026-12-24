@@ -4,13 +4,14 @@
 use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
 use crate::private::PrivateFolder;
+use crate::project::Project;
 use crate::record::Record;
 use crate::report::{Location, Outcome};
 use crate::small_change::{is_documents, package_folders};
 use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Summary, io};
-use crate::{check, cli, covered, forms, owed, plain, verify};
+use crate::{check, cli, covered, forms, owed, plain, stored_proof, verify};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -332,7 +333,40 @@ impl Push<'_> {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
             return self.scanned(branch, &base, &commit, words);
         }
-        self.stored(branch, &base, &commit)
+        let mut told = self.stored(branch, &base, &commit)?;
+        let owed = self
+            .bases(&base)
+            .and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
+        match owed {
+            Ok(lines) => told.lines.extend(lines),
+            Err(error) => told.lines.push(format!(
+                "not proved yet: the criteria files cannot be judged: {error}"
+            )),
+        }
+        Ok(told)
+    }
+
+    /// The commits that a pull request of this branch can be compared with, those of the base branch that the project names first.
+    fn bases(&self, base: &Base) -> Result<Vec<String>, CheckError> {
+        let Some(shared) = &base.commit else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        let named = Project::base_branch(&self.full).map_err(|why| CheckError(why.to_string()))?;
+        if let Some(name) = named
+            && let Ok(tip) =
+                git::resolve(&self.full, &format!("refs/remotes/{}/{name}", self.remote))
+        {
+            found.extend(git::merge_base(&self.full, &tip, shared).ok());
+            found.push(tip);
+        }
+        found.push(shared.clone());
+        if let Default::Tip(tip) = &self.default {
+            found.push(tip.clone());
+        }
+        let mut seen = BTreeSet::new();
+        found.retain(|one| seen.insert(one.clone()));
+        Ok(found)
     }
 
     fn too_long(

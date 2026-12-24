@@ -40,13 +40,18 @@ struct Proof {
 impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
+        let text = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
+        let text = text.and_then(|text| String::from_utf8(text).ok());
+        let lost = plan_run::lost_commits(root, &base, &head, &text.unwrap_or_default());
         let key = serde_json::json!({
-            "format": 5,
+            "format": 6,
             "program": env!("PROGRAM_BUILD"),
             "project": git::prefix(root)?,
             "file": file,
             "base": base,
             "tree": git::tree_of(root, &head)?,
+            // The files stay the same when a commit that the file names goes.
+            "lost": lost,
         });
         let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let common = git::common_dir(root)?;
@@ -83,7 +88,8 @@ impl Proof {
 
     fn take_away(&self) -> std::io::Result<()> {
         match fs::remove_file(&self.place) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            // A read-only disk refuses also to remove a file that is not there.
+            Err(_) if fs::symlink_metadata(&self.place).is_ok() => {
                 fs::OpenOptions::new()
                     .write(true)
                     .truncate(true)
@@ -302,6 +308,44 @@ fn plans_with_a_gone_test(
         }
     }
     Ok(found)
+}
+
+/// What the push hook tells of the changed criteria files that a merge would refuse. `bases` are the commits that a
+/// pull request can be compared with: one stored proof for any of them is enough. No test starts here.
+pub(crate) fn owed_at_push(
+    root: &Path,
+    bases: &[String],
+    head: &str,
+) -> Result<Vec<String>, CheckError> {
+    let mut open: Option<BTreeMap<String, String>> = None;
+    for base in bases {
+        let Ok(start) = git::merge_base(root, base, head) else {
+            continue;
+        };
+        let mut found = BTreeMap::new();
+        for (file, fault) in judge(root, base, &start, head)? {
+            let next = format!("Next step: run `{}`.", words(base, &file));
+            let line = match fault {
+                None => continue,
+                Some(Fault::NotRun) => format!(
+                    "no stored run proves the regression rows of {file}. A merge needs it. {next}"
+                ),
+                Some(Fault::Fails(why) | Fault::TestGone(why)) => {
+                    let why = why.split(". Next step: ").next().unwrap_or_default();
+                    format!("{file} does not hold: {why}. {next}")
+                }
+            };
+            found.insert(file, format!("not proved yet: {line}"));
+        }
+        if found.is_empty() {
+            return Ok(Vec::new());
+        }
+        match &mut open {
+            Some(open) => open.retain(|file, _| found.contains_key(file)),
+            none => *none = Some(found),
+        }
+    }
+    Ok(open.unwrap_or_default().into_values().collect())
 }
 
 /// The words of `hard-eng plan` for one file, without the root.
