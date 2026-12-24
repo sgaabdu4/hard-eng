@@ -1,5 +1,6 @@
 //! Sets the versions in the package files and lets the pinned Bun write the lock. `bun update`
 //! is not used: it lays the package files out anew, and it leaves overrides and catalogs as they are.
+use super::bun::{self, INSTALL};
 use super::manifest::{Form, moved};
 use super::moves::{Before, Step, Why};
 use super::refresh::cut;
@@ -58,6 +59,9 @@ fn attempt(root: &Path, bun: &Path, steps: &[&Step<'_>]) -> Result<Option<Why>, 
         Ok(()) => Ok(None),
         Err(why) => {
             before.restore()?;
+            if bun::is_interrupted() {
+                return Err("interrupted, and the files of this step have their old bytes".into());
+            }
             Ok(Some(why))
         }
     }
@@ -127,7 +131,7 @@ fn no_scanner(root: &Path, folder: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn install(bun: &Path, folder: &Path, young: &[&str]) -> Result<(), Why> {
+fn install(program: &Path, folder: &Path, young: &[&str]) -> Result<(), Why> {
     let age = format!("--minimum-release-age={AGE}");
     let mut words = os(&["install", "--lockfile-only", "--ignore-scripts", &age]);
     words.extend(
@@ -135,10 +139,7 @@ fn install(bun: &Path, folder: &Path, young: &[&str]) -> Result<(), Why> {
             .iter()
             .map(|name| format!("--minimum-release-age-excludes={name}").into()),
     );
-    let run = tool(bun, folder, &words)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| vec![format!("Bun cannot start: {}", error.kind())])?;
+    let run = bun::run(tool(program, folder, &words), INSTALL).map_err(|why| vec![why])?;
     if run.status.success() {
         return Ok(());
     }
