@@ -15,7 +15,7 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(120);
 pub const PAGE: u64 = 100;
 pub(crate) const READ_AGAIN: Duration = Duration::from_millis(500);
-const FILE_PAGES: u64 = 30;
+const LIST_PAGES: u64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostError(pub String);
@@ -199,6 +199,7 @@ pub struct MergedPull {
     pub commits: Option<u64>,
     pub changed_files: Option<u64>,
     pub base: BaseSide,
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -255,6 +256,18 @@ pub struct CommitPull {
     pub merged_at: Option<String>,
     pub head: RunRef,
     pub base: RunRef,
+    pub body: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Issue {
+    pub state: String,
+    pub pull_request: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Repository {
+    default_branch: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -368,14 +381,16 @@ struct Artifacts {
 
 impl Host {
     pub fn new(api: String, loopback: bool, token: String) -> Host {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .https_only(!loopback)
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(CALL_TIME))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
+        if loopback {
+            config = config.proxy(None);
+        }
+        let agent: ureq::Agent = config.build().into();
         Host {
             api,
             token,
@@ -619,6 +634,18 @@ impl Host {
         }
     }
 
+    /// The status and the body as they came, for a reader that takes a 403 or a 404 as an answer.
+    pub(crate) fn reply(&self, path: &str) -> Result<(u16, Vec<u8>, Next), HostError> {
+        let url = format!("{}{path}", self.api);
+        match self.fetch(&url, path.to_owned(), Side::Api) {
+            Answer::Failed(word) => Err(HostError(format!(
+                "GET {path}: no whole answer was read ({word})."
+            ))),
+            Answer::Reply { status, body, next } => Ok((status, body, next)),
+            Answer::Unkept { status, .. } => Ok((status, Vec::new(), Next::No)),
+        }
+    }
+
     pub fn pull(&self, repo: &str, number: u64) -> Result<Pull, HostError> {
         self.json(&format!("/repos/{repo}/pulls/{number}"))
     }
@@ -642,11 +669,19 @@ impl Host {
     }
 
     pub fn changed_files(&self, repo: &str, number: u64) -> Result<Vec<ChangedFile>, HostError> {
+        self.pages(&format!("/repos/{repo}/pulls/{number}/files"))
+    }
+
+    pub fn pull_commits(&self, repo: &str, number: u64) -> Result<Vec<Sha>, HostError> {
+        self.pages(&format!("/repos/{repo}/pulls/{number}/commits"))
+    }
+
+    fn pages<T: DeserializeOwned>(&self, list: &str) -> Result<Vec<T>, HostError> {
         let mut all = Vec::new();
-        for page in 1..=FILE_PAGES {
-            let path = format!("/repos/{repo}/pulls/{number}/files?per_page={PAGE}&page={page}");
-            let (files, next): (Vec<ChangedFile>, Next) = self.page(&path)?;
-            all.extend(files);
+        for page in 1..=LIST_PAGES {
+            let path = format!("{list}?per_page={PAGE}&page={page}");
+            let (items, next): (Vec<T>, Next) = self.page(&path)?;
+            all.extend(items);
             match next {
                 Next::No => return Ok(all),
                 Next::Yes => {}
@@ -654,8 +689,17 @@ impl Host {
             }
         }
         Err(HostError(format!(
-            "GET /repos/{repo}/pulls/{number}/files: the host names more than {FILE_PAGES} pages, so the answer is not read in full."
+            "GET {list}: the host names more than {LIST_PAGES} pages, so the answer is not read in full."
         )))
+    }
+
+    pub fn default_branch(&self, repo: &str) -> Result<String, HostError> {
+        let found: Repository = self.json(&format!("/repos/{repo}"))?;
+        Ok(found.default_branch)
+    }
+
+    pub fn issue(&self, repo: &str, number: u64) -> Result<Issue, HostError> {
+        self.json(&format!("/repos/{repo}/issues/{number}"))
     }
 
     pub fn pushes_of(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
@@ -789,7 +833,7 @@ impl Host {
     }
 }
 
-fn link_next(value: &[u8]) -> Option<bool> {
+pub(crate) fn link_next(value: &[u8]) -> Option<bool> {
     let mut at = 0;
     let mut next = false;
     loop {

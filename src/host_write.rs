@@ -101,14 +101,16 @@ enum Unread {
 
 impl WriteHost {
     pub fn new(api: String, loopback: bool, token: String) -> WriteHost {
-        let agent = ureq::Agent::config_builder()
+        let mut config = ureq::Agent::config_builder()
             .https_only(!loopback)
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_global(Some(CALL_TIME))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
+        if loopback {
+            config = config.proxy(None);
+        }
+        let agent = config.build().into();
         WriteHost { api, token, agent }
     }
 

@@ -81,7 +81,13 @@ fn with_values(reading: &Reading, call: &Call, list: Values, left: &mut usize) -
         words: call
             .words
             .iter()
-            .flat_map(|word| split(word, choice))
+            .flat_map(|word| {
+                if is_folder_alone(word, choice) && reading.sources("PWD", call.at).is_empty() {
+                    vec![word.clone()]
+                } else {
+                    split(word, choice)
+                }
+            })
             .collect(),
         ..call.clone()
     });
@@ -113,6 +119,19 @@ fn arguments(reading: &Reading, function: &str, left: &mut usize) -> Values {
     } else {
         unknown()
     }
+}
+
+/// A word whose only variable is the folder of the shell, which the text does not set, keeps its parts.
+fn is_folder_alone(word: &Word, choice: &HashMap<&str, Vec<String>>) -> bool {
+    let is_folder = |part: &Part| match part {
+        Part::Text(_) => true,
+        Part::Variable { name, .. } => name == "PWD",
+    };
+    word.holds("PWD")
+        && word.parts.iter().all(is_folder)
+        && choice
+            .get("PWD")
+            .is_some_and(|values| values == &[RUN_TEXT])
 }
 
 /// A quoted variable stays one word; an unquoted one is split where `IFS` says and can match file names.

@@ -98,7 +98,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 has: &|folder, name| event.cwd.join(folder).join(name).is_file(),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };
-            guard::refusal(command, &place).map(Reply::Deny)
+            guard::refusal_in(command, &place, Some(&event.cwd)).map(Reply::Deny)
         }
         Kind::Start { is_new } => {
             session_start(&event, *is_new).map(|line| Reply::Context("SessionStart", line))

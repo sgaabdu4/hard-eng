@@ -1,4 +1,7 @@
+use crate::plain::sentences;
 use serde_json::Value;
+
+const ENDS: &[char] = &['.', '?', '!', ';'];
 
 pub const HELPER: &str = "Only the session that the person talks to asks them. Next step: report the question, the options and your recommendation to the session that started you, and go on with work that does not need the answer.";
 const SKIP: &str = "This offers the person to skip a check or a guard. Next step: repair what the check names. When only the person can decide, ask with `hard-eng ask`, which stores the answer, and show its text. A question on the product itself passes in other words, or when `hard-eng ask` stored it.";
@@ -73,22 +76,6 @@ fn code_span(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// The sentences of a line, each with its sign.
-fn sentences(line: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    let mut from = 0;
-    let mut signs = line.char_indices().peekable();
-    while let Some((at, sign)) = signs.next() {
-        let is_last = signs.peek().is_none_or(|(_, next)| next.is_whitespace());
-        if matches!(sign, '.' | '?' | '!' | ';') && is_last {
-            found.extend(line.get(from..=at));
-            from = at + 1;
-        }
-    }
-    found.extend(line.get(from..).filter(|rest| !rest.trim().is_empty()));
-    found
-}
-
 /// The words of a part of a card, without a skip that a code span in it only names.
 fn without_named_skips(text: &str) -> String {
     let mut kept = String::new();
@@ -129,7 +116,11 @@ pub fn card_fault(input: &Value, is_stored: impl Fn(&str) -> bool) -> Option<&'s
             let is_offer = |verb: &str| told.starts_with(&format!(" {verb} "));
             has(&told, &["--no-verify"]) || SKIPS.iter().any(|verb| is_offer(verb)) && offers(&told)
         };
-        let is_told = told.any(|told| told.lines().flat_map(sentences).any(starts));
+        let is_told = told.any(|told| {
+            told.lines()
+                .flat_map(|line| sentences(line, ENDS, ""))
+                .any(starts)
+        });
         !is_stored(text) && (is_told || said.any(|said| skips(&said)))
     };
     questions.iter().any(offers_skip).then_some(SKIP)

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 use std::time::Instant;
 
-const RIGHTS: &str = "read pull requests and actions";
+const RIGHTS: &str = "read pull requests and actions, and issues for closing lines";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -37,6 +37,7 @@ struct Merged {
     commit: String,
     commits: u64,
     files: u64,
+    body: String,
 }
 
 struct Judge<'a> {
@@ -73,6 +74,7 @@ fn merged(config: &Config, found: MergedPull) -> Result<Merged, CheckError> {
             commit,
             commits,
             files,
+            body: found.body.unwrap_or_default(),
         }),
         _ => Err(CheckError(format!(
             "merged-not-read: the host says that pull request {pull} of {repo} is merged and does not name its merged commit and its size. Next step: run the command again."
@@ -230,6 +232,8 @@ impl Judge<'_> {
         let mut pending = None;
         let mut failed = first == State::Failed;
         let mut last = String::new();
+        // By path, the content that a passing run judged.
+        let mut judged = BTreeMap::new();
         for run in &later {
             let sha = &run.head_sha;
             self.here(&merge)?;
@@ -253,8 +257,11 @@ impl Judge<'_> {
                     pending.get_or_insert(told);
                 }
                 State::Passed => {
-                    let (back, all) = self.reverted(sha)?;
-                    if all {
+                    judged.extend(self.touched(sha)?);
+                    let Landed {
+                        changed, back, now, ..
+                    } = self.landed(sha)?;
+                    if !back.is_empty() && back.len() == changed.len() {
                         last = format!(
                             "at commit {sha} every path that the pull request changed is back to its content before the merge, so its run does not count"
                         );
@@ -267,10 +274,25 @@ impl Judge<'_> {
                             back.join(", ").escape_default()
                         ));
                     }
-                    return Ok((
-                        State::Passed,
-                        format!("{told}; the commit holds the merge commit {merge}"),
-                    ));
+                    let open: Vec<&str> = changed
+                        .iter()
+                        .filter(|path| {
+                            !back.contains(path)
+                                && judged.get(*path) != Some(&now.get(*path).cloned())
+                        })
+                        .map(String::as_str)
+                        .collect();
+                    if open.is_empty() {
+                        return Ok((
+                            State::Passed,
+                            format!("{told}; the commit holds the merge commit {merge}"),
+                        ));
+                    }
+                    last = format!(
+                        "{told}, but a push run judges the change of its own push only, and these paths of the pull request were not judged again: {}",
+                        open.join(", ").escape_default()
+                    );
+                    self.say(format!("narrow: {last}"));
                 }
                 State::Failed | State::Cancelled => {
                     failed |= state == State::Failed;
@@ -287,9 +309,12 @@ impl Judge<'_> {
         } else {
             State::Cancelled
         };
+        let before = self.landed(&merge)?.before;
         Ok((
             state,
-            format!("{why}, and no later push run on {base} stands for it. The last: {last}"),
+            format!(
+                "{why}, and no later push run on {base} stands for it. The last: {last}. Next step: if the merged change is sound, start its run again on the host. Else repair it, and judge the whole change on {base} with `hard-eng check --base {before}` and `hard-eng verify --base {before}`."
+            ),
         ))
     }
 
@@ -316,34 +341,71 @@ impl Judge<'_> {
         Ok(paths)
     }
 
-    /// The paths of the pull request that `later` holds as before the merge, and whether all are.
+    /// The paths of the pull request that a commit changes against its first parent, with their content in it.
+    fn touched(&mut self, commit: &str) -> Result<BTreeMap<String, Option<String>>, CheckError> {
+        let paths = self.paths()?;
+        let root = &self.config.root;
+        let parents = git::first_parents(root, commit, 1)?;
+        let old = match parents.first() {
+            Some(parent) => git::entries_at(root, parent, &paths)?,
+            None => BTreeMap::new(),
+        };
+        let new = git::entries_at(root, commit, &paths)?;
+        let changed = paths
+            .into_iter()
+            .filter(|path| old.get(path) != new.get(path));
+        Ok(changed
+            .map(|path| {
+                let content = new.get(&path).cloned();
+                (path, content)
+            })
+            .collect())
+    }
+
+    /// The paths that the pull request changed, and those that `later` holds as before the merge.
     /// Before the merge is any first parent within the size of the pull request, because a rebase
     /// merge makes one commit for each of its commits.
-    fn reverted(&mut self, later: &str) -> Result<(Vec<String>, bool), CheckError> {
+    fn landed(&mut self, later: &str) -> Result<Landed, CheckError> {
         let paths = self.paths()?;
         let root = &self.config.root;
         let merge = &self.merged.commit;
         let now = git::entries_at(root, later, &paths)?;
         let landed = git::entries_at(root, merge, &paths)?;
-        let before = git::first_parents(root, merge, self.merged.commits)?
+        let parents = git::first_parents(root, merge, self.merged.commits)?;
+        let before = parents
             .iter()
             .map(|commit| git::entries_at(root, commit, &paths))
             .collect::<Result<Vec<_>, _>>()?;
-        let changed: Vec<&String> = paths
-            .iter()
-            .filter(|path| before.iter().any(|old| old.get(*path) != landed.get(*path)))
+        let changed: Vec<String> = paths
+            .into_iter()
+            .filter(|path| before.iter().any(|old| old.get(path) != landed.get(path)))
             .collect();
         let back: Vec<String> = changed
             .iter()
             .filter(|path| {
-                now.get(**path) != landed.get(**path)
-                    && before.iter().any(|old| old.get(**path) == now.get(**path))
+                now.get(*path) != landed.get(*path)
+                    && before.iter().any(|old| old.get(*path) == now.get(*path))
             })
-            .map(|path| (*path).clone())
+            .cloned()
             .collect();
-        let all = !back.is_empty() && back.len() == changed.len();
-        Ok((back, all))
+        let before = parents.last().unwrap_or(merge).clone();
+        Ok(Landed {
+            changed,
+            back,
+            now,
+            before,
+        })
     }
+}
+
+/// What a pull request changed on its base branch, seen from a later commit.
+struct Landed {
+    changed: Vec<String>,
+    back: Vec<String>,
+    /// By path, the content in the later commit.
+    now: BTreeMap<String, String>,
+    /// The commit of the base branch before the pull request.
+    before: String,
 }
 
 fn run(config: &Config, host: &Host) -> Result<Told, CheckError> {
@@ -356,6 +418,24 @@ fn run(config: &Config, host: &Host) -> Result<Told, CheckError> {
         paths: None,
         said: BTreeSet::new(),
     };
+    let (state, why) = awaited(&mut judge)?;
+    if state == State::Passed {
+        let Config { repo, pull, .. } = config;
+        let Merged { base, body, .. } = &judge.merged;
+        let open = crate::closes::still_open(host, repo, base, body)?;
+        if !open.is_empty() {
+            let named: Vec<String> = open.iter().map(|number| format!("#{number}")).collect();
+            return Err(CheckError(format!(
+                "issues-open: pull request {pull} of {repo} is not delivered, because these issues of its closing lines are still open: {}. Next step: check that the change solves each one and close it, then run this command again.",
+                named.join(", ")
+            )));
+        }
+    }
+    Ok((state, why))
+}
+
+fn awaited(judge: &mut Judge<'_>) -> Result<Told, CheckError> {
+    let config = judge.config;
     let started = Instant::now();
     let mut told = String::new();
     loop {
