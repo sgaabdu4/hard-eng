@@ -109,3 +109,5 @@
 1 tsc
 2 evals
 3 model_calls
+2 clean_store
+2 tidy
