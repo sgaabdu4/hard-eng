@@ -183,6 +183,15 @@ fn the_start_asks_for_a_report_and_writes_no_file() -> Fine {
 }
 
 #[test]
+fn a_file_given_twice_is_formatted_and_named_once() -> Fine {
+    let root = project("dart-format-twice")?;
+    let once = run(&root, &["lib/bad.dart"])?;
+    assert_eq!(once.0, unformatted(&["lib/bad.dart"]));
+    assert_eq!(run(&root, &["lib/bad.dart", "lib/bad.dart"])?, once);
+    Ok(())
+}
+
+#[test]
 fn no_file_starts_nothing() -> Fine {
     let (outcome, started) = run(&project("dart-format-none")?, &[])?;
     assert_eq!(outcome, Outcome::Pass);
