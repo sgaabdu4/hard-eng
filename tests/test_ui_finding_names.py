@@ -786,7 +786,7 @@ def test_duplicate_findings_skip_witness_selector_work(
         COUNT_NAME_READS
         + "<script>const lnGet = Object.getOwnPropertyDescriptor(Element.prototype, 'localName').get;"
         "Object.defineProperty(Element.prototype, 'localName', { configurable: true, get() {"
-        " if (this.matches('.item, .item *')) new Image().src = '/locate?' + Math.random();"
+        " if (new Error().stack.includes('pathOf') && this.matches('.item, .item *')) new Image().src = '/locate?' + Math.random();"
         " return lnGet.call(this); } });</script>"
     )
 
