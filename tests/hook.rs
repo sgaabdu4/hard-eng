@@ -635,9 +635,23 @@ fn a_folder_in_no_repository_is_named_as_that() -> Tested {
         assert!(!reason.contains("AGENTS.md"), "{reason}");
         session.root = top.path().join("gone");
         if client == Client::Claude {
+            session.id = "gone".into();
             let reason = session.blocked()?;
-            assert!(reason.contains("gone cannot be read"), "{reason}");
+            assert!(reason.contains("project is in no work tree"), "{reason}");
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_named_folder_in_no_repository_leaves_the_search_to_the_folder_of_the_session() -> Tested {
+    let (root, data) = plain("hook-parent")?;
+    let top = hard_eng::work::TempFolder::create("hook-parent")?;
+    for named in [top.path().to_owned(), top.path().join("gone")] {
+        let mut session = Session::new(Client::Claude, &named, &data);
+        session.id = hard_eng::git::shown(&named);
+        session.cwd.clone_from(&root);
+        assert!(session.blocked()?.contains("no package was found"));
     }
     Ok(())
 }
@@ -1168,6 +1182,16 @@ fn a_failed_turn_end_is_answered_in_each_session_without_a_start_of_a_tool() -> 
     next.env = vec![("PATH", std::env::join_paths(more)?.into())];
     needs_a_tool(&next, "another PATH")?;
     next.env.clear();
+    next.id = "another HOME".into();
+    next.env = vec![("HOME", repo.xdg.clone())];
+    needs_a_tool(&next, "another HOME")?;
+    next.env.clear();
+    let temp = repo.xdg.join("temp");
+    fs::create_dir_all(&temp)?;
+    next.id = "another TMPDIR".into();
+    next.env = vec![("TMPDIR", temp)];
+    needs_a_tool(&next, "another TMPDIR")?;
+    next.env.clear();
     next.id = "with each input as before".into();
     assert_eq!(next.blocked()?, reason);
 
@@ -1196,8 +1220,21 @@ fn a_failure_with_settings_that_no_key_covers_is_not_stored() -> Tested {
         )
     })?;
     let session = Session::new(Client::Codex, &repo.root, &repo.xdg);
-    assert!(session.blocked()?.contains("list.ts format"));
     let results = repo.xdg.join("hard-eng/turn-results");
+    let settings = fs::read(repo.root.join("packages/shared/tsconfig.json"))?;
+    git(
+        &repo.root,
+        &["checkout", "-q", "packages/shared/tsconfig.json"],
+    )?;
+    session.blocked()?;
+    assert!(ws::single_entry(&results)?.is_some());
+    fs::write(repo.root.join("packages/shared/tsconfig.json"), settings)?;
+    assert!(session.blocked()?.contains("list.ts format"));
+    assert!(
+        ws::single_entry(&results)?.is_none(),
+        "the older result goes"
+    );
+    fs::remove_dir(&results)?;
     assert!(!results.exists(), "{:?}", ws::single_entry(&results)?);
     Ok(())
 }
@@ -1415,7 +1452,7 @@ fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check
         assert_eq!(
             session.context(source)?,
             format!(
-                "{base} The last turn end with these files left 2 findings open: `hard-eng check --base {commit}` shows them."
+                "{base} An earlier turn end with these files left 2 findings open: `hard-eng check --base {commit}` shows them."
             )
         );
     }
@@ -1460,6 +1497,20 @@ fn a_failure_while_a_helper_runs_is_told_and_blocks_after_it() -> Tested {
         assert!(line.contains("no package was found"), "{told}");
         assert_eq!(told["decision"], Value::Null);
     }
+    for odd in [
+        json!(null),
+        json!(["x"]),
+        json!([{ "type": null }]),
+        json!("subagent"),
+    ] {
+        let mut session = Session::new(Client::Claude, &root, &data);
+        session.id = format!("odd {odd}");
+        let mut input = session.stop(false);
+        input["background_tasks"] = odd;
+        input["stop_hook_active"] = Value::Null;
+        assert_eq!(session.reply(&input)?["decision"], "block", "{input}");
+        assert_ne!(session.reply(&input)?["decision"], "block", "{input}");
+    }
     assert_eq!(with("shell")?["decision"], "block");
     assert!(session.told()?.contains("still fails"));
     Ok(())
@@ -1486,6 +1537,10 @@ fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
         session.id = word.into();
         assert!(git(&root, &start).is_err(), "{word}");
         let told = session.told()?;
+        let mut helped = session.stop(false);
+        helped["session_id"] = format!("{word} with a helper").into();
+        helped["background_tasks"] = json!([{ "type": "subagent" }]);
+        assert_eq!(session.reply(&helped)?["systemMessage"], told, "{word}");
         assert_eq!(
             told,
             format!(
@@ -1597,8 +1652,10 @@ fn antigravity_is_guarded_in_its_own_form() -> Tested {
     assert_eq!(call("run_command", "git status")?, Value::Null);
     assert_eq!(call("write_file", "git commit --no-verify")?, Value::Null);
     let odd = json!({ "toolCall": { "name": "run_command", "args": {} } });
-    let out = session.send(&antigravity("PreToolUse", &root, &odd).to_string())?;
-    assert_eq!(out.status.code(), Some(2));
+    let denied = session.reply(&antigravity("PreToolUse", &root, &odd))?;
+    assert_eq!(denied["decision"], "deny");
+    assert_eq!(call("run_command", "sleep 600")?, Value::Null);
+    assert_eq!(call("run_command", "pkill node")?["decision"], "deny");
     Ok(())
 }
 
@@ -1642,6 +1699,8 @@ fn the_loop_of_antigravity_ends_without_an_already_stopped_field() -> Tested {
     assert_eq!(stop(json!({ "executionNum": 0 }))?["decision"], "continue");
     assert_eq!(stop(json!({ "executionNum": 1 }))?, Value::Null);
     assert_eq!(stop(json!({ "continuationActive": true }))?, Value::Null);
+    let odd = json!({ "executionNum": -1, "continuationActive": null });
+    assert_eq!(stop(odd)?["decision"], "continue");
     Ok(())
 }
 

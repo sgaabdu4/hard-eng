@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -32,17 +32,27 @@ pub(super) struct Event {
     pub is_continued: bool,
 }
 
+/// A field that only softens the answer: one of another type counts as absent.
+fn soft<'de, D, T>(from: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + DeserializeOwned,
+{
+    let value = Value::deserialize(from)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 #[derive(Deserialize)]
 struct Input {
     hook_event_name: String,
     cwd: PathBuf,
     #[serde(default)]
     session_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "soft")]
     stop_hook_active: bool,
     #[serde(default)]
     source: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "soft")]
     background_tasks: Vec<Task>,
     #[serde(default)]
     tool_name: String,
@@ -66,9 +76,9 @@ struct AntigravityInput {
     conversation_id: String,
     root_conversation_id: Option<String>,
     termination_reason: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "soft")]
     execution_num: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "soft")]
     continuation_active: bool,
     #[serde(default)]
     tool_call: Value,
@@ -88,6 +98,17 @@ pub(super) fn read(text: &str) -> Result<Option<Event>, String> {
     } else {
         claude_or_codex(serde_json::from_str(text).map_err(|error| error.to_string())?)
     }
+}
+
+/// The refusal of an unreadable command in Antigravity, which ignores a hook that ends with a fault.
+pub(super) fn unread(text: &str, why: &str) -> Option<Value> {
+    let input: Value = serde_json::from_str(text).ok()?;
+    let reason = format!(
+        "hard-eng hook cannot read this call, so it was not judged: {why}. Next step: run the command again in its usual form."
+    );
+    (input["hookEventName"] == "PreToolUse")
+        .then(|| Reply::Deny(reason).json(Client::Antigravity))
+        .flatten()
 }
 
 fn word(value: Option<&Value>, name: &str) -> Result<String, String> {

@@ -42,6 +42,10 @@ pub fn command(check: Check) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(why) => {
+            if let Some(reply) = event::unread(&text, &why) {
+                println!("{reply}");
+                return ExitCode::SUCCESS;
+            }
             eprintln!(
                 "hard-eng hook: the input is not the hook JSON of Claude Code, Codex or Antigravity: {why}. An agent client starts this command. Next step: run `hard-eng check --base <commit>` to check by hand."
             );
@@ -58,7 +62,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         } => {
             let place = guard::Place {
                 base: &|| base_branch(&project(&event).ok()?).ok().flatten(),
-                is_project: &|| project(&event).is_ok(),
+                is_project: &|| !matches!(project(&event), Err(NoProject::Outside(_))),
                 in_background: *in_background,
             };
             guard::refusal(command, &place).map(Reply::Deny)
@@ -86,7 +90,7 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
         .map(|last| {
             let word = if last.findings == 1 { "finding" } else { "findings" };
             format!(
-                " The last turn end with these files left {} {word} open: `hard-eng check --base {}` shows them.",
+                " An earlier turn end with these files left {} {word} open: `hard-eng check --base {}` shows them.",
                 last.findings, last.base
             )
         });
@@ -109,6 +113,19 @@ fn is_outside(error: &GitError) -> bool {
         .any(|words| error.0.contains(words))
 }
 
+/// Why the project is not known.
+enum NoProject {
+    /// The folder is in no project of Hard Eng.
+    Outside(String),
+    Unread(String),
+}
+
+impl From<String> for NoProject {
+    fn from(why: String) -> NoProject {
+        NoProject::Unread(why)
+    }
+}
+
 fn real(folder: &Path) -> Result<PathBuf, String> {
     fs::canonicalize(folder).map_err(|error| {
         format!(
@@ -119,33 +136,38 @@ fn real(folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// The top of the work tree with `folder`, with links resolved.
-fn top(folder: &Path) -> Result<PathBuf, String> {
+fn top(folder: &Path) -> Result<PathBuf, NoProject> {
     let top = git::repository(folder).map_err(|error| {
         if is_outside(&error) {
-            format!("The folder {} is in no work tree of a Git repository. Next step: start the client in the project folder. If it is the project folder, run `git init` there.", git::shown(folder))
+            NoProject::Outside(format!("The folder {} is in no work tree of a Git repository. Next step: start the client in the project folder. If it is the project folder, run `git init` there.", git::shown(folder)))
         } else {
-            stepped(&error.0)
+            NoProject::Unread(stepped(&error.0))
         }
     })?;
-    real(&top)
+    Ok(real(&top)?)
 }
 
 /// The folders to search from. `CLAUDE_PROJECT_DIR` stays at the first checkout when the agent enters a worktree, and `cwd` follows.
-fn starts(event: &Event) -> Result<Vec<PathBuf>, String> {
+fn starts(event: &Event) -> Result<Vec<PathBuf>, NoProject> {
     let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR")
         .filter(|value| event.client == Client::ClaudeOrCodex && !value.is_empty())
     else {
         return Ok(vec![real(&event.cwd)?]);
     };
-    let named = real(Path::new(&named))?;
-    let named_top = top(&named)?;
+    let Ok(named) = real(Path::new(&named)) else {
+        return Ok(vec![real(&event.cwd)?]);
+    };
+    let named_top = match top(&named) {
+        Err(NoProject::Outside(_)) => return Ok(vec![real(&event.cwd)?]),
+        found => found?,
+    };
     let Ok(cwd) = real(&event.cwd) else {
         return Ok(vec![named]);
     };
     let cwd_top = match git::repository(&cwd) {
         Ok(top) => real(&top)?,
         Err(error) if is_outside(&error) => return Ok(vec![named]),
-        Err(error) => return Err(stepped(&error.0)),
+        Err(error) => return Err(stepped(&error.0).into()),
     };
     let common = |folder: &Path| git::common_dir(folder).map_err(|error| stepped(&error.0));
     if cwd_top == named_top || common(&cwd)? != common(&named)? {
@@ -156,7 +178,7 @@ fn starts(event: &Event) -> Result<Vec<PathBuf>, String> {
     Ok(same.into_iter().chain([cwd]).collect())
 }
 
-fn project(event: &Event) -> Result<PathBuf, String> {
+fn project(event: &Event) -> Result<PathBuf, NoProject> {
     let starts = starts(event)?;
     for start in &starts {
         let top = top(start)?;
@@ -172,10 +194,10 @@ fn project(event: &Event) -> Result<PathBuf, String> {
         }
     }
     let at = starts.first().map(|start| git::shown(start));
-    Err(format!(
+    Err(NoProject::Outside(format!(
         "No folder from {} up to the top of its Git repository holds an AGENTS.md with the Hard Eng block. Next step: run `hard-eng install --root <project folder>`.",
         at.unwrap_or_default()
-    ))
+    )))
 }
 
 fn base_branch(root: &Path) -> Result<Option<String>, String> {
@@ -348,7 +370,7 @@ impl Progress {
 fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> {
     let root = match project(event) {
         Ok(root) => root,
-        Err(why) => {
+        Err(NoProject::Outside(why) | NoProject::Unread(why)) => {
             return Some(Failure {
                 state: format!("no project {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
