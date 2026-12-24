@@ -831,3 +831,30 @@ fn a_package_of_only_javascript_below_settings_that_read_nothing_gets_new_ones()
     assert_eq!(fs::read_to_string(repo.root.join("tsconfig.json"))?, above);
     second_run_changes_nothing(&mut repo)
 }
+
+#[test]
+fn a_file_outside_the_root_dir_of_the_settings_is_named_and_not_added() -> Fine {
+    let held = settings(
+        "\"extends\": \"../../tsconfig.base.json\",\n  \"compilerOptions\": { \"rootDir\": \"src\" },\n  \"include\": [\"src\"],\n  \"exclude\": [\"src/skipped.ts\"]",
+    );
+    let repo = widening(
+        "setup-root-dir",
+        &[
+            ("tsconfig.json", &held),
+            ("src/skipped.ts", ONE),
+            ("tool.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("rootDir") && said.contains("packages/shared/tool.ts"),
+        "{said}"
+    );
+    assert!(!said.contains("TS6059"), "{said}");
+    assert_eq!(
+        parsed(&repo, "tsconfig.json")?["files"],
+        serde_json::json!(["src/skipped.ts"])
+    );
+    Ok(())
+}
