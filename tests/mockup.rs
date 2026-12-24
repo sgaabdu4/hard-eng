@@ -637,15 +637,55 @@ fn a_mockup_that_the_person_asked_for_can_be_published_again_from_a_later_sessio
     let second = hook(&one, &event(&one, "Artifact", input, Some(&session)))?;
     assert!(is_refused(&second), "{second:?}");
 
-    // A yes stands for a page of the same title.
-    let agreed = published(&one, "yes", &chat(QUESTION, "yes"))?;
-    assert!(is_free(&agreed), "{agreed:?}");
-    assert!(is_free(&published(&one, "yes", &later)?));
-    let line = "<title>Basket</title>\n<!-- redesign: \"yes\" -->";
-    write(&one, "mock.html", line)?;
-    let input = json!({ "file_path": one.join("mock.html") });
-    let basket = hook(&one, &event(&one, "Artifact", input, Some(&session)))?;
-    assert!(is_refused(&basket), "{basket:?}");
+    // The sign at the end of the words is no other wish.
+    assert!(is_free(&published(&one, &format!("{QUOTE}."), &later)?));
+
+    // A yes stands for a page of the same title, and for none without one.
+    let titled = |name: &str, title: &str, quote: &str, rows: &[Value]| {
+        let line = format!("{title}\n<!-- redesign: \"{quote}\" -->");
+        write(&one, name, &line)?;
+        let session = log(&one, rows)?;
+        let input = json!({ "file_path": one.join(name) });
+        hook(&one, &event(&one, "Artifact", input, Some(&session)))
+    };
+    let cases = [
+        (
+            "a.html",
+            "yes",
+            "<title>Start</title>",
+            "<title>Basket</title>",
+        ),
+        (
+            "b.html",
+            "yes",
+            "<title lang=\"en\">Start</title>",
+            "<title lang=\"en\">Basket</title>",
+        ),
+        (
+            "c.html",
+            "yes",
+            "<TITLE>Start</TITLE>",
+            "<TITLE>Basket</TITLE>",
+        ),
+        (
+            "d.html",
+            "Yes, do it please",
+            "<title>Start</title>",
+            "<title>Basket</title>",
+        ),
+    ];
+    for (name, quote, start, basket) in cases {
+        let agreed = chat(QUESTION, quote);
+        let ran = titled(name, start, quote, &agreed)?;
+        assert!(is_free(&ran), "{name} {ran:?}");
+        let again = titled(name, start, quote, &later)?;
+        assert!(is_free(&again), "{name} {again:?}");
+        let other = titled(name, basket, quote, &later)?;
+        assert!(is_refused(&other), "{name} {other:?}");
+    }
+    let agreed = chat(QUESTION, "yes");
+    assert!(is_free(&titled("e.html", "<titles>", "yes", &agreed)?));
+    assert!(is_refused(&titled("e.html", "<titles>", "yes", &later)?));
     Ok(())
 }
 
