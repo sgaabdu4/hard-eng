@@ -110,18 +110,100 @@ fn skips(words: &str) -> bool {
     has(words, &["--no-verify"]) || after(words, &SKIPS).is_some_and(near)
 }
 
+/// The column of the first character that is no space. A tab goes to the next fourth column.
+fn indent(line: &str) -> usize {
+    let spaces = line.chars().take_while(|c| matches!(c, ' ' | '\t'));
+    spaces.fold(0, |at, c| at + if c == '\t' { 4 - at % 4 } else { 1 })
+}
+
+/// The column of the text after the marker of a list item, counted from the marker, and that text.
+fn item(text: &str) -> Option<(usize, &str)> {
+    let number = text.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = text.len() - number.len();
+    let after = match digits {
+        0 => text.strip_prefix(['-', '*', '+'])?,
+        1..=9 => number.strip_prefix(['.', ')'])?,
+        _ => return None,
+    };
+    let rest = after.trim_start();
+    let gap = indent(after);
+    let gap = if rest.is_empty() || gap > 4 { 1 } else { gap };
+    (rest.len() < after.len() || after.is_empty()).then_some((text.len() - after.len() + gap, rest))
+}
+
+/// An open code block, as Markdown draws it.
+struct Fence {
+    mark: char,
+    length: usize,
+    /// The column of the list item that holds the block.
+    inside: usize,
+}
+
+impl Fence {
+    fn opens(text: &str, inside: usize) -> Option<Fence> {
+        let mark = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+        let info = text.trim_start_matches(mark);
+        let length = text.len() - info.len();
+        let is_fence = length >= 3 && !(mark == '`' && info.contains('`'));
+        is_fence.then_some(Fence {
+            mark,
+            length,
+            inside,
+        })
+    }
+
+    fn is_closed_by(&self, column: usize, text: &str) -> bool {
+        let rest = text.trim_start_matches(self.mark);
+        column < self.inside + 4 && text.len() - rest.len() >= self.length && rest.trim().is_empty()
+    }
+}
+
 /// The message without code blocks, quotes of others and headings.
 fn own_lines(message: &str) -> Vec<&str> {
-    let mut is_code = false;
-    let lines = message.lines().filter(|line| {
-        let line = line.trim_start();
-        if line.starts_with("```") || line.starts_with("~~~") {
-            is_code = !is_code;
-            return false;
+    let mut fence: Option<Fence> = None;
+    let mut items: Vec<usize> = Vec::new();
+    let (mut after_blank, mut is_indented) = (true, false);
+    let mut own = Vec::new();
+    for line in message.lines() {
+        let mut column = indent(line);
+        let mut text = line.trim_start();
+        if let Some(open) = &fence {
+            if text.is_empty() || column >= open.inside {
+                if open.is_closed_by(column, text) {
+                    fence = None;
+                }
+                continue;
+            }
+            fence = None;
         }
-        !is_code && !line.starts_with(['>', '#', '|'])
-    });
-    lines.collect()
+        if text.is_empty() {
+            after_blank = true;
+            own.push(line);
+            continue;
+        }
+        if after_blank || item(text).is_some() || Fence::opens(text, 0).is_some() {
+            items.retain(|&at| at <= column);
+        }
+        let mut inside = items.iter().copied().rfind(|&at| at <= column).unwrap_or(0);
+        is_indented = column >= inside + 4 && (after_blank || is_indented);
+        if is_indented {
+            continue;
+        }
+        after_blank = false;
+        if column < inside + 4 {
+            if let Some((width, rest)) = item(text) {
+                column += width;
+                inside = column;
+                items.push(inside);
+                text = rest;
+            }
+            fence = Fence::opens(text, inside);
+        }
+        if fence.is_none() && !line.trim_start().starts_with(['>', '#', '|']) {
+            own.push(line);
+        }
+    }
+    own
 }
 
 /// A line without the words in quotes or backticks.
