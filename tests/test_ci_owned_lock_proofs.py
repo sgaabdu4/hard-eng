@@ -227,3 +227,71 @@ def test_with_suites_left_to_ci_the_other_installs_still_run(tmp_path: Path) -> 
         gate_schedule.CI_LEAVES.clear()
         process_group.INSTALLS.clear()
     assert ran == ["one", "two"]
+
+
+def package(
+    path: str, language: str = "javascript", needs: str = ""
+) -> dict[str, object]:
+    checks = [
+        {"name": role, "role": role, "command": [role]}
+        for role in ("lockfiles", "tests")
+    ]
+    return {
+        "path": path,
+        "language": language,
+        "sources": ["src"],
+        "depends_on": [needs] if needs else [],
+        "checks": checks,
+    }
+
+
+@pytest.mark.parametrize(
+    ("packages", "absent", "failed", "runs"),
+    [
+        ([package("app"), package("app/web")], "", "app", False),
+        ([package("app", "deno"), package("app/web")], "", "app", False),
+        ([package("app"), package("app/a"), package("app/a/web")], "", "app", False),
+        ([package("app"), package("app-two/web")], "", "app", True),
+        ([package("app/web"), package("app/web/deep")], "", "app/web/deep", True),
+        ([package("app", "python"), package("app/web")], "", "app", True),
+        ([package("lib"), package("app/web", needs="lib")], "lib", "", False),
+        ([package("lib"), package("app/web")], "lib", "", True),
+    ],
+    ids=[
+        "node-reads-the-folder-above",
+        "deno-shares-the-folder-above",
+        "two-folders-above",
+        "near-folder-name",
+        "folder-below",
+        "python-above",
+        "dependency-not-in-this-run",
+        "other-package-not-in-this-run",
+    ],
+)
+def test_a_proof_that_can_read_an_unproved_install_is_owed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    packages: list[dict[str, object]],
+    absent: str,
+    failed: str,
+    runs: bool,
+) -> None:
+    """Node resolves a package from each folder above, and a dependency that this run did not select has no passed install."""
+    every = [*packages, package("other", "python")]
+    text = json.dumps({"packages": every, "shared": []})
+    (tmp_path / "hard-eng.gates.json").write_text(text)
+    folder = next(str(p["path"]) for p in packages if str(p["path"]).endswith("/web"))
+    test = f"{folder}/src/x.test.ts"
+    (tmp_path / test).parent.mkdir(parents=True)
+    (tmp_path / test).write_text("test('test_x', () => {});\n")
+    broken = failed or "other"
+    groups = [
+        group
+        for group in gate_config.config_groups(gate_config.parse_config(text))
+        if group["path"] != absent
+    ]
+    installs = {
+        process_group.install_key(group): group["path"] != broken for group in groups
+    }
+    reached = run(tmp_path, monkeypatch, groups, [broken], installs, [test])
+    assert reached == ([test] if runs else [])
