@@ -70,6 +70,8 @@ pub(crate) struct Measured {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record {
     schema_version: u32,
+    /// Of `on`. Two changes that each measured write this line, so Git cannot join their records in silence.
+    digest: String,
     on: Measured,
     #[serde(deserialize_with = "once")]
     cases: BTreeMap<String, Case>,
@@ -227,6 +229,9 @@ impl Record {
         if record.schema_version != 1 {
             return Err("its schema_version is not 1".into());
         }
+        if record.digest != record.on.digest()? {
+            return Err("its digest is not that of its files and settings".into());
+        }
         record.is_whole()?;
         Ok(record)
     }
@@ -234,6 +239,7 @@ impl Record {
     pub(crate) fn of(marks: Marks, on: Measured) -> Result<Record, String> {
         let record = Record {
             schema_version: 1,
+            digest: marks.digest,
             on,
             cases: marks.cases,
             measured: marks.measured,
