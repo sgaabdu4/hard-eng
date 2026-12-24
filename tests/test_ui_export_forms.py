@@ -94,6 +94,30 @@ def test_a_part_that_builds_on_another_in_its_file_is_no_second_one() -> None:
     ]
 
 
+def test_a_pop_over_card_and_a_crumb_fill_no_layout_role() -> None:
+    """The names of shadcn/ui files: only their last word looks like a card or a page frame."""
+
+    def ui(*names: str) -> str:
+        parts = "".join(
+            f"function {name}() {{\n  return <i />;\n}}\n" for name in names
+        )
+        return f"{parts}export {{ {', '.join(names)} }};\n"
+
+    files = {
+        "ui/card.tsx": ui("Card", "CardHeader"),
+        "ui/hover-card.tsx": ui("HoverCard", "HoverCardTrigger"),
+        "ui/breadcrumb.tsx": ui("Breadcrumb", "BreadcrumbPage"),
+        "ui/templates/PageFrame.tsx": ui("PageFrame"),
+    }
+    assert part_findings(files) == []
+    files["ui/order-card.tsx"] = ui("OrderCard")
+    files["ui/page-shell.tsx"] = ui("PageShell")
+    assert part_findings(files) == [
+        "page frame: 2 web library parts (PageFrame, PageShell). Keep one part for this layout role",
+        "card: 2 web library parts (Card, OrderCard). Keep one part for this layout role",
+    ]
+
+
 @pytest.mark.parametrize(
     "export", ["export { PromoSpinner };\n", "export default PromoSpinner;\n"]
 )

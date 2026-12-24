@@ -305,6 +305,11 @@ NO_PAGE = {
         "astro.config.mjs": "export default {};\n",
         "src/pages/_parts/Bill.astro": "<p>Two</p>\n",
     },
+    "the-error-pages-of-astro": {
+        "astro.config.mjs": "export default {};\n",
+        "src/pages/404.astro": "<h1>Not found</h1>\n",
+        "src/pages/500.astro": "<h1>Failed</h1>\n",
+    },
     "a-test": {"app/billing/page.test.tsx": BARE},
 }
 
