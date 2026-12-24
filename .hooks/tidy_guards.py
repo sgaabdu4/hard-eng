@@ -267,9 +267,9 @@ SHARED_CACHE_DAYS = 30
 CACHE_PRUNE_STAMP = "cache-pruned"
 
 
-def _prune_uv_dir(cache_dir: Path, explicit: bool) -> bool:
+def _prune_uv_dir(cache_dir: Path, uv: str) -> bool:
     """Whether the prune ran; a cache in use is left for the next tidy."""
-    if not cache_dir.is_dir() or shutil.which("uv") is None:
+    if not cache_dir.is_dir():
         return False
     with (cache_dir / ".lock").open("a") as lock:
         try:
@@ -277,8 +277,9 @@ def _prune_uv_dir(cache_dir: Path, explicit: bool) -> bool:
         except BlockingIOError:
             note(f"skipped uv cache prune ({cache_dir}): cache in use")
             return False
-    arguments = ("--cache-dir", str(cache_dir)) if explicit else ()
-    done = tidy_run(cache_dir, 120, "uv", "cache", "prune", *arguments)
+    arguments = ("cache", "prune", "--cache-dir", str(cache_dir))
+    # uv refuses to prune a cache that holds its working folder.
+    done = tidy_run(cache_dir.parent, 120, uv, *arguments)
     if done.returncode == 0:
         note(f"pruned uv cache {cache_dir}")
     return done.returncode == 0
@@ -296,15 +297,36 @@ def _data_folders(root: Path, storage: Path) -> set[Path]:
     return {storage / "mise/data", native_data_dir(root)}
 
 
-def _prune_user_uv(user_home: Path, shared_cache: Path) -> bool:
-    """Prune uv's own cache of this account, unless it is the shared one."""
-    if shutil.which("uv") is None:
+def _pinned_uv(root: Path, storage: Path) -> str | None:
+    """The uv that the scanners use, as the tool store holds it."""
+    from tool_setup import TOOL_VERSIONS
+
+    for data in _data_folders(root, storage):
+        install = data / "installs/uv" / TOOL_VERSIONS["uv"]
+        for found in (*install.glob("*/uv"), install / "bin/uv", install / "uv"):
+            if found.is_file() and os.access(found, os.X_OK):
+                return str(found.resolve())
+    return None
+
+
+def _prune_scanner_uv(root: Path, storage: Path, cache: Path) -> bool:
+    """uv removes each folder that it does not know, so only the pinned uv prunes the scanners' cache, while no check holds it. The warmed marks stay when uv keeps each folder."""
+    uv = _pinned_uv(root, storage)
+    if uv is None or not cache.is_dir() or not _own(cache, root):
         return False
-    found = tidy_run(user_home, 30, "uv", "cache", "dir")
-    if found.returncode != 0:
-        return False
-    default = Path(found.stdout.strip())
-    return same_place(default, shared_cache) or _prune_uv_dir(default, False)
+
+    def prune() -> bool:
+        warmed = cache / "hard-eng-warmed"
+        marks = [mark.name for mark in warmed.iterdir()] if warmed.is_dir() else []
+        folders = [path for path in cache.iterdir() if path.is_dir() and path != warmed]
+        ran = _prune_uv_dir(cache, uv)
+        if marks and all(folder.is_dir() for folder in folders):
+            warmed.mkdir(exist_ok=True)
+            for mark in marks:
+                (warmed / mark).touch()
+        return ran
+
+    return _while_no_check_runs(storage, prune)
 
 
 def once_a_day(stamp: Path, prune: Callable[[], bool]) -> None:
@@ -352,7 +374,7 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
         note(f"removed stale dart plugin cache {entry}")
 
 
-def _while_no_check_runs(storage: Path, prune: Callable[[], None]) -> bool:
+def _while_no_check_runs(storage: Path, prune: Callable[[], object]) -> bool:
     """Each check, of an older revision too, holds the store's use lock, so an exclusive lock shows that none runs."""
     storage.mkdir(parents=True, exist_ok=True)
     with (storage / "use.lock").open("a") as lock:
@@ -361,8 +383,7 @@ def _while_no_check_runs(storage: Path, prune: Callable[[], None]) -> bool:
         except BlockingIOError:
             note(f"kept {storage}: a check is using it")
             return False
-        prune()
-    return True
+        return prune() is not False
 
 
 def _prune_bun_cache(cache: Path, cutoff: float) -> None:
@@ -475,7 +496,7 @@ def prune_shared_caches(
     keep_checkouts: Iterable[Path] | None = None,
     sweep_namespaces: bool = True,
 ) -> None:
-    """Each at most once a day: prune unlocked uv caches, old entries of the shared Bun and mise caches, old tool folders, stale Dart analyzer plugin caches and stale browser namespaces."""
+    """Each at most once a day: prune Hard Eng's own uv cache, never the person's, old entries of the shared Bun and mise caches, old tool folders, stale Dart analyzer plugin caches and stale browser namespaces."""
     from tool_setup import shared_tool_folder, tool_storage
 
     root = shared_tool_folder() if shared is None else shared
@@ -496,9 +517,8 @@ def prune_shared_caches(
     with suppress(*ITEM_ERRORS):
         for installs in _own_installs(root, storage):
             unmark_tools(str(installs.parent), _named_tools())
-    once_a_day(root / "uv-cache-pruned", lambda: _prune_uv_dir(uv_cache, True))
     once_a_day(
-        root / "user-uv-cache-pruned", lambda: _prune_user_uv(user_home, uv_cache)
+        root / "uv-cache-pruned", lambda: _prune_scanner_uv(root, storage, uv_cache)
     )
     once_a_day(
         root / "bun-cache-pruned",

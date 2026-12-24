@@ -550,7 +550,10 @@ def _hold_storage(shared: Path, storage: Path) -> None:
         storage.mkdir(parents=True, exist_ok=True)
         prune_tool_versions(storage)
         lock = (storage / "use.lock").open("a")
-        _flock(lock)
+        if not _flock(lock, nonblock=True):
+            wait = "Waiting for a prune of the shared tool folder to end."
+            print(wait, file=sys.stderr, flush=True)
+            _flock(lock)
         HELD.append(lock)
         prune_checkouts(shared / "checkouts", checkout)
 
