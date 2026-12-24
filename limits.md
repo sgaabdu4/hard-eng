@@ -1,11 +1,5 @@
 # Result store limits
 
-## Open work
-
-| Platform | Work and required proof |
-|---|---|
-| macOS | Implement a memory reader and prove the machine and process readings, group survival and concurrent starts on a Mac. The owner must approve a waiting outcome first. The Mac currently has no test queue, lock or load check. |
-
 ## Limits
 
 - If the input digest cannot be computed, jobs that need it stay owed until the reported cause is fixed, for example by moving the records folder outside the project.
@@ -360,7 +354,7 @@ The others have limits:
 - An edit by another session, by the person or by a helper in the same folder counts as an edit of the session. Only Claude Code names the running helpers in its `Stop` event. A helper in Codex or Antigravity needs its own worktree.
 - The line about owed tests reads the record of the tests and not their input key, so it stays away after a change of only ignored files, such as installed packages. The agent does not see it.
 - A session that changed only ignored files, such as installed packages, counts as one that changed nothing.
-- When a check is stopped, `js-format` and `js-lint` are kept when they had passed, so the next run does not start them again. A stop during the type job loses the packages that it had finished. On a system without `/proc`, such as macOS, only the tools are stopped; a Git command that the check started can go on until it ends by itself. A program that a tool detached from itself (`setsid`) goes on everywhere.
+- When a check is stopped, `js-format` and `js-lint` are kept when they had passed, so the next run does not start them again. A stop during the type job loses the packages that it had finished. On a system without `/proc` and not a Mac, only the tools are stopped; a Git command that the check started can go on until it ends by itself. A program that a tool detached from itself (`setsid`) goes on everywhere.
 - A person who starts work on an integration branch, such as `develop`, names it in `base_branch`. Without that, the turn end judges all changes since the default branch.
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
 - The rules on the last message know English phrases and no meaning. Another wording passes, and an ordinary sentence can match. At a turn end a wrong match costs one more step, because the next end of the turn is not read. A card is refused each time, until its words change or `hard-eng ask` stores its question.
@@ -463,7 +457,8 @@ The others have limits:
 
 ## Time limit limits
 
-- The processor time is read from `/proc` once a second. A system without it, such as macOS, has only the limit for the whole job.
+- The processor time is read once a second, on Linux from `/proc` and on a Mac from `/bin/ps`. A system that gives neither has only the limit for the whole job.
+- `ps` on a Mac does not tell the time of a process that has ended. The program keeps the last reading of each process, so work after that reading does not count against the work limit. A tool that starts at least one process that a look sees in each 300 s counts as moving there, also when it does nothing else.
 - The time is not read at the end of a start. A start shorter than a second does not count at all, so a job of many such starts has no limit.
 - A process that is started in another group in the moment of the stop can live on.
 - A tool that waits on purpose for 300 s with no work, for example for a slow host, counts as a hang.
@@ -561,7 +556,7 @@ The others have limits:
 - `try.sh` walks `install`, `check` and `verify` only. The hooks inside an agent program, the review and the merge are not part of it.
 - The Linux build needs glibc 2.35 or newer. Alpine and other systems with musl cannot start it.
 - There is no build for Linux on ARM, for a Mac with an Intel processor and for Windows.
-- The memory booking and the process reader are not written for macOS.
+- On a Mac no job waits for memory. That is a rule of the owner, so several heavy checks at once can fill the memory of the Mac.
 - A fetch that is killed can leave a folder `.hard-eng-fetch.*` beside the program. A stop signal is answered when the running download ends.
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two builds of one commit were not compared byte for byte.
