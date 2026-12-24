@@ -25,6 +25,7 @@ from update_runner import (
     fetch_base,
     installed_revision,
     landed,
+    last_result,
     lock_file,
     locked_update,
     revision_at,
@@ -890,6 +891,8 @@ def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
 
 
 def publish(root: Path, merge: bool = True) -> int:
+    from update_drops import still_named
+
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
@@ -900,6 +903,8 @@ def publish(root: Path, merge: bool = True) -> int:
     if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
         return 1
+    if naming := still_named(root, tip, UPDATE_REF, last_result(root)):
+        print(naming, flush=True)
     lease, fetched = push_lease(root, base, not repair)
     if lease is None:
         return 1
