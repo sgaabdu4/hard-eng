@@ -622,6 +622,14 @@ It judges the whole project and needs no test result. The program gives it setti
 
 Some things of a project can still hide a finding from Fallow, so each is a finding itself: the text `fallow-ignore` or `@expected-unused` in a file that Fallow reads, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A comment that raises a limit has no effect. A generated file has only one finding: that nothing uses it. The caller says which files are generated.
 
+### Risk: complex functions with too few tests
+
+`risk::run` and `risk::read` name each function that has many branches and few tested lines. The score is `complexity² × untested³ + complexity`, where `untested` is the part of its lines that no test runs. A score of 30 or more is a fault, so a function of complexity 5 needs a test, and one of complexity 30 is always a fault.
+
+Fallow gives the complexity and the lines of each function. The cover comes from the LCOV report of the test run, so no cover file in the project is read. The caller gives the cover, and the source files of the packages whose tests all ran. Only those files are judged.
+
+The first line of a function also runs when its file is loaded. So a function counts as called only when a later line of it ran. A line of an inner function does not count for the outer one. A complex function that is all on one line is the finding `hard-eng.risk-not-measured`.
+
 ## Dart tests, coverage and format
 
 No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`. Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.

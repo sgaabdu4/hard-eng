@@ -37,7 +37,9 @@ const HISTORY: [&str; 3] = [
     "shallow-clone",
 ];
 
-type Places = BTreeSet<(String, Option<u32>, String)>;
+pub(crate) const NO_LIST: &str = "Fallow could not list the files of the project";
+
+pub(crate) type Places = BTreeSet<(String, Option<u32>, String)>;
 
 #[derive(Deserialize)]
 struct Sarif {
@@ -130,7 +132,7 @@ struct Summary {
 }
 
 #[derive(Deserialize)]
-struct Diagnostic {
+pub(crate) struct Diagnostic {
     path: String,
     kind: String,
     #[serde(default)]
@@ -162,7 +164,7 @@ pub fn read(
         .map_or_else(Outcome::Invalid, |(places, ..)| outcome(places))
 }
 
-fn outcome(places: Places) -> Outcome {
+pub(crate) fn outcome(places: Places) -> Outcome {
     if places.is_empty() {
         return Outcome::Pass;
     }
@@ -194,8 +196,20 @@ fn judged(
             "the facts are not of a whole run of Fallow {VERSION}"
         ));
     }
-    let unsure: Vec<String> = facts
-        .workspace_diagnostics
+    all_read(&facts.workspace_diagnostics)?;
+    if code != 0 {
+        return Err("Fallow failed and names no reason".into());
+    }
+    let listed = listed(answers.listed, facts.health.summary.files_analyzed)?;
+    let mut places = findings(answers.findings, &facts, &listed, generated)?;
+    let sources = sources.difference(generated).cloned().collect();
+    places.extend(not_read(&sources, &listed));
+    let unread = sources.difference(&listed).cloned().collect();
+    Ok((places, unread, listed))
+}
+
+pub(crate) fn all_read(diagnostics: &[Diagnostic]) -> Result<(), String> {
+    let unsure: Vec<String> = diagnostics
         .iter()
         .filter(|one| one.degrades_analysis || one.kind.starts_with("source-"))
         .filter(|one| !HISTORY.contains(&one.kind.as_str()))
@@ -204,35 +218,35 @@ fn judged(
             format!("{} ({}: {why})", one.path, one.kind)
         })
         .collect();
-    if !unsure.is_empty() {
-        return Err(format!(
-            "Fallow could not read all that it needs: {}. Next step: when the packages of the project are not installed, install them. Repair each other named cause, then run the check again.",
-            unsure.join(", ")
-        ));
+    if unsure.is_empty() {
+        return Ok(());
     }
-    if code != 0 {
-        return Err("Fallow failed and names no reason".into());
-    }
-    let listed: Listed = form(answers.listed)?;
-    if facts.health.summary.files_analyzed != listed.files.len() {
+    Err(format!(
+        "Fallow could not read all that it needs: {}. Next step: when the packages of the project are not installed, install them. Repair each other named cause, then run the check again.",
+        unsure.join(", ")
+    ))
+}
+
+/// The files that Fallow listed, when it judged each of them.
+pub(crate) fn listed(text: &str, judged: usize) -> Result<BTreeSet<String>, String> {
+    let listed: Listed = form(text)?;
+    if judged != listed.files.len() {
         return Err(format!(
-            "Fallow judged {} of the {} files that it listed",
-            facts.health.summary.files_analyzed,
+            "Fallow judged {judged} of the {} files that it listed",
             listed.files.len()
         ));
     }
-    let mut places = findings(answers.findings, &facts, &listed.files, generated)?;
-    let unread = sources.difference(&listed.files);
-    let unread: BTreeSet<String> = unread
-        .filter(|file| !generated.contains(*file))
-        .cloned()
-        .collect();
-    let named = unread.iter().cloned();
-    places.extend(named.map(|file| (file, None, "fallow/not-read".to_owned())));
-    Ok((places, unread, listed.files))
+    Ok(listed.files)
 }
 
-fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
+pub(crate) fn not_read(sources: &BTreeSet<String>, listed: &BTreeSet<String>) -> Places {
+    let unread = sources.difference(listed).cloned();
+    unread
+        .map(|file| (file, None, "fallow/not-read".to_owned()))
+        .collect()
+}
+
+pub(crate) fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
     serde_json::from_str(text)
         .map_err(|error| format!("a report of Fallow has not the expected form: {error}"))
 }
@@ -334,6 +348,28 @@ fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
     }
 }
 
+pub(crate) fn command(fallow: &Path, root: &Path, settings: &Path) -> Command {
+    let mut command = work::tool_command(fallow, root);
+    if let Some(empty) = settings.parent() {
+        // The Git settings of the person can name files that Fallow then leaves out.
+        command.env("HOME", empty).env("XDG_CONFIG_HOME", empty);
+    }
+    command
+        .env("FALLOW_TELEMETRY_DISABLED", "1")
+        .env("FALLOW_UPDATE_CHECK", "off")
+        .args(["--root", ".", "--quiet", "--no-cache"])
+        .args(["--max-file-size", "0"])
+        .arg("--config")
+        .arg(settings);
+    command
+}
+
+pub(crate) fn list_files(fallow: &Path, root: &Path, settings: &Path) -> Command {
+    let mut list = command(fallow, root, settings);
+    list.args(["--format", "json", "list", "--files"]);
+    list
+}
+
 /// Judges dead code, copies and complexity in the whole project. It needs no result of a test.
 pub fn run(
     fallow: &Path,
@@ -356,35 +392,11 @@ pub fn run(
         own.path().join("facts.json"),
     );
     fs::write(&settings, SETTINGS).map_err(io)?;
-    let command = || {
-        let mut command = work::tool_command(fallow, root);
-        // The Git settings of the person can name files that Fallow then leaves out.
-        command
-            .env("HOME", own.path())
-            .env("XDG_CONFIG_HOME", own.path())
-            .env("FALLOW_TELEMETRY_DISABLED", "1")
-            .env("FALLOW_UPDATE_CHECK", "off")
-            .args([
-                "--root",
-                ".",
-                "--quiet",
-                "--no-cache",
-                "--max-file-size",
-                "0",
-            ])
-            .arg("--config")
-            .arg(&settings);
-        command
-    };
-    let mut list = command();
-    list.args(["--format", "json", "list", "--files"]);
-    let listed = output(list).map_err(io)?;
+    let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
-        return Ok(Outcome::Invalid(
-            "Fallow could not list the files of the project".into(),
-        ));
+        return Ok(Outcome::Invalid(NO_LIST.into()));
     }
-    let mut judge = command();
+    let mut judge = command(fallow, root, &settings);
     judge
         .args(["--no-production", "--no-baseline", "--no-package-baselines"])
         .args(["--format", "sarif", "--json-file"])
