@@ -481,24 +481,86 @@ pub fn changes(root: &Path, base: &str) -> Result<Vec<Change>, GitError> {
 
 pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, String), GitError> {
     let entries = raw_entries(root, base)?;
-    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
-    let identity = crate::tools::sha256_hex(
-        format!("{entries:?} {}", crate::tools::sha256_hex(&untracked)).as_bytes(),
-    );
-    let mut found: BTreeSet<Change> = entries
-        .into_iter()
-        .map(|entry| Change {
-            deleted: entry.status == 'D',
-            path: entry.path,
-        })
-        .collect();
-    for path in split_nul(&untracked)? {
-        found.insert(Change {
-            path,
-            deleted: false,
+    let untracked = untracked(root)?;
+    Ok(changes_of(&entries, &untracked))
+}
+
+fn untracked(root: &Path) -> Result<Vec<String>, GitError> {
+    split_nul(&git(
+        root,
+        &["ls-files", "-o", "--exclude-standard", "-z"],
+        None,
+    )?)
+}
+
+fn changes_of(entries: &[Entry], untracked: &[String]) -> (Vec<Change>, String) {
+    let names: String = untracked.iter().map(|path| format!("{path}\0")).collect();
+    let names = crate::tools::sha256_hex(names.as_bytes());
+    let identity = crate::tools::sha256_hex(format!("{entries:?} {names}").as_bytes());
+    let changed = entries.iter().map(|entry| Change {
+        deleted: entry.status == 'D',
+        path: entry.path.clone(),
+    });
+    let new = untracked.iter().map(|path| Change {
+        path: path.clone(),
+        deleted: false,
+    });
+    let found: BTreeSet<Change> = changed.chain(new).collect();
+    (found.into_iter().collect(), identity)
+}
+
+/// What the working tree holds and how it differs from a base, from one listing and one comparison.
+pub(crate) struct Working {
+    entries: Vec<Entry>,
+    untracked: Vec<String>,
+    pub(crate) listed: Vec<String>,
+}
+
+impl Working {
+    pub(crate) fn read(root: &Path, base: &str) -> Result<Self, GitError> {
+        let list = [
+            "ls-files",
+            "-v",
+            "-c",
+            "-o",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ];
+        let (listing, entries) = std::thread::scope(|scope| {
+            let listing = scope.spawn(|| git(root, &list, None));
+            let entries = raw_entries(root, base);
+            (joined(listing), entries)
         });
+        let listing = listing?;
+        let tagged = tagged(&listing)?;
+        refuse_each_hidden(root, &hidden_of(&tagged))?;
+        let (mut untracked, mut names) = (Vec::new(), Vec::new());
+        for (tag, name) in tagged {
+            let name = utf8(name)?.to_owned();
+            if tag == b'?' {
+                untracked.push(name.clone());
+            }
+            names.push(name);
+        }
+        Ok(Self {
+            entries: entries?,
+            untracked,
+            listed: present(root, names.into_iter()),
+        })
     }
-    Ok((found.into_iter().collect(), identity))
+
+    pub(crate) fn changes(&self) -> (Vec<Change>, String) {
+        changes_of(&self.entries, &self.untracked)
+    }
+}
+
+pub(crate) fn joined<T>(
+    work: std::thread::ScopedJoinHandle<'_, Result<T, GitError>>,
+) -> Result<T, GitError> {
+    work.join()
+        .unwrap_or_else(|_| Err(GitError("a thread that starts git stopped".to_owned())))
 }
 
 /// The files that `git status` of the person reports, in the plain path form.
@@ -537,21 +599,33 @@ fn utf8_or_plain(name: &[u8]) -> String {
 
 fn hidden_names(root: &Path) -> Result<Vec<(Hidden, Vec<u8>)>, GitError> {
     let out = git(root, &["ls-files", "-v", "-z"], None)?;
-    let mut found = Vec::new();
-    for record in out.split(|byte| *byte == 0).filter(|part| !part.is_empty()) {
-        let [tag, b' ', name @ ..] = record else {
-            return Err(GitError(format!(
+    Ok(hidden_of(&tagged(&out)?))
+}
+
+/// Each name with the letter that Git gives for it.
+fn tagged(out: &[u8]) -> Result<Vec<(u8, &[u8])>, GitError> {
+    out.split(|byte| *byte == 0)
+        .filter(|part| !part.is_empty())
+        .map(|record| match record {
+            [tag, b' ', name @ ..] => Ok((*tag, name)),
+            _ => Err(GitError(format!(
                 "git ls-files printed a record that cannot be read: {}",
                 record.escape_ascii()
-            )));
-        };
-        match tag {
-            b'S' => found.push((Hidden::SkipWorktree, name.to_owned())),
-            b'a'..=b'z' => found.push((Hidden::AssumeUnchanged, name.to_owned())),
-            _ => {}
-        }
-    }
-    Ok(found)
+            ))),
+        })
+        .collect()
+}
+
+fn hidden_of(tagged: &[(u8, &[u8])]) -> Vec<(Hidden, Vec<u8>)> {
+    let kind = |tag: u8| match tag {
+        b'S' => Some(Hidden::SkipWorktree),
+        b'a'..=b'z' => Some(Hidden::AssumeUnchanged),
+        _ => None,
+    };
+    tagged
+        .iter()
+        .filter_map(|(tag, name)| Some((kind(*tag)?, (*name).to_owned())))
+        .collect()
 }
 
 fn is_sparse(root: &Path) -> Result<bool, GitError> {
@@ -560,7 +634,10 @@ fn is_sparse(root: &Path) -> Result<bool, GitError> {
 }
 
 pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
-    let hidden = hidden_names(root)?;
+    refuse_each_hidden(root, &hidden_names(root)?)
+}
+
+fn refuse_each_hidden(root: &Path, hidden: &[(Hidden, Vec<u8>)]) -> Result<(), GitError> {
     let Some((kind, name)) = hidden.first() else {
         return Ok(());
     };
@@ -623,13 +700,17 @@ pub fn tree_paths(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
         &["ls-files", "-co", "--exclude-standard", "-z", "--", under],
         None,
     )?;
-    let mut paths: Vec<String> = split_nul(&out)?
-        .into_iter()
+    Ok(present(root, split_nul(&out)?.into_iter()))
+}
+
+/// The paths that are there and are no folder, each one time.
+fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
+    let mut paths: Vec<String> = paths
         .filter(|path| fs::symlink_metadata(root.join(path)).is_ok_and(|found| !found.is_dir()))
         .collect();
     paths.sort();
     paths.dedup();
-    Ok(paths)
+    paths
 }
 
 pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
@@ -974,6 +1055,8 @@ fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
 pub struct TreeHasher {
     root: PathBuf,
     index: PathBuf,
+    /// The index file of the repository. Its place does not change during a run.
+    real: OnceLock<PathBuf>,
 }
 
 #[test]
@@ -1012,6 +1095,7 @@ fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn st
     let hasher = TreeHasher {
         root,
         index: folder.path().join("index"),
+        real: OnceLock::new(),
     };
     Ok((folder, hasher))
 }
@@ -1232,6 +1316,7 @@ impl TreeHasher {
         TreeHasher {
             root: root.to_owned(),
             index: index_path(),
+            real: OnceLock::new(),
         }
     }
 
@@ -1246,21 +1331,40 @@ impl TreeHasher {
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
         let top = repository(&self.root)?;
-        refuse_hidden(&top)?;
+        std::thread::scope(|scope| {
+            let hidden = scope.spawn(|| refuse_hidden(&top));
+            let tree = self.write_tree(&top, create);
+            joined(hidden).and(tree)
+        })
+    }
+
+    fn real_index(&self) -> Result<&Path, GitError> {
+        if let Some(found) = self.real.get() {
+            return Ok(found);
+        }
         let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
-        let real = self.root.join(utf8(&named)?.trim());
+        let found = self.root.join(utf8(&named)?.trim());
+        Ok(self.real.get_or_init(|| found))
+    }
+
+    fn write_tree(
+        &self,
+        top: &Path,
+        create: impl FnMut(&Path) -> std::io::Result<fs::File>,
+    ) -> Result<String, GitError> {
+        let real = self.real_index()?;
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
         let copy = IndexCopy::acquire(self.index.clone(), create)?;
         let path = &copy.path;
-        match fs::copy(&real, path) {
-            Ok(_) => keep_index_time(&real, path)
+        match fs::copy(real, path) {
+            Ok(_) => keep_index_time(real, path)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let _ = fs::remove_file(path);
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(&top, &["add", "-A", "--", "."], Some(path))?;
+        git(top, &["add", "-A", "--", "."], Some(path))?;
         let out = git(&self.root, &["write-tree"], Some(path))?;
         Ok(utf8(&out)?.trim().to_owned())
     }
