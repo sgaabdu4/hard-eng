@@ -1,6 +1,6 @@
 # Pins move: a daily pull request for official copies (#1203) and a notice for a project's own action pins (#1708)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -135,15 +135,16 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Before the fixes, 11 of 11 cases of `tests/test_pins_pr.py` and 7 of 13 of `tests/test_action_notice.py` failed. After them, the thirteen test files that call the owners gave 301 passed, and the freshness files passed again with the variables of a GitHub run. After the second read, each repair had a test that failed first: 7 cases for the list of pull requests, 11 for the paths, modes and text, 3 for the notice and 1 for the pin that needs a person. The skill submodule test passed at once, because that move worked. The thirteen test files then gave 361 passed.
+Result: Passed
+Evidence: On 23 and 24 Dec 2026, on the joined `develop`: static and quick pass. In the rest shard all gates pass but `source-freshness`, which gets HTTP 403 on this machine because it cannot read other repositories; CI runs it. `hook_work.py` on the pre-push entry: no more imports, file opens, process starts or pattern compiles than the base, and the CPU time is inside the band.
+Earlier runs: Before the fixes, 11 of 11 cases of `tests/test_pins_pr.py` and 7 of 13 of `tests/test_action_notice.py` failed. After them, the thirteen test files that call the owners gave 301 passed, and the freshness files passed again with the variables of a GitHub run. After the second read, each repair had a test that failed first: 7 cases for the list of pull requests, 11 for the paths, modes and text, 3 for the notice and 1 for the pin that needs a person. The skill submodule test passed at once, because that move worked. The thirteen test files then gave 361 passed.
 Trial: before the second read, the command of the first job started Bun, mise, uv and the bump on this machine, and stopped because GitHub refused the compare call without a token. The rebuild of all three copies from another real upstream commit took 5 seconds.
-Count: on this repository and its two skill submodules, the reader finds 8 pins at 5 actions, and each is at the newest release tag, so the notice would name none. The count on installed private projects is owed.
+Count: on this repository and its two skill submodules, the reader finds 8 pins at 5 actions, and each is at the newest release tag, so the notice would name none. In 34 installed projects it finds 143 pins in 29 projects; how many of them trail was not counted, because this machine cannot read the releases of other repositories.
 Workflow checks: `actionlint` and `zizmor` (offline, auditor persona) find nothing.
 E2E: N/A — no user journey; the tests run the two steps on real local Git repositories.
 Real service: N/A — the job runs only on GitHub after the merge; this machine has no approved account to open a pull request, and the coordinator starts the first run by hand.
 AI calls: N/A — none.
-Retro: Pending
+Retro: No check moved an official copy, so a person had to run the move after the freshness check failed → `tests/test_pins_pr.py::test_a_due_copy_moves_and_the_patch_holds_the_move`. No new rule text.
 
 Delivery target: Merge
-Delivery: Pending — required remote proof.
+Delivery: Pending — the review, the pull request run and the first run of the daily job.
