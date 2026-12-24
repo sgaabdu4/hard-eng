@@ -9,7 +9,7 @@ from pathlib import Path
 PRIVATE_MARKS = (
     (
         re.compile(
-            r"(?<![\w.~}-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
+            r"(?<![\w.~})%-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
         ),
         "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
     ),
@@ -98,7 +98,7 @@ def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
     listed = unreached(root, words, point)
     lost = {word for word in words if any(c.startswith(word) for c in listed)}
     return [
-        f"{name}:{number} names commit {word}, which no base branch, release branch or tag holds; "
+        f"{name}:{number} names commit {word}, which no base branch, release branch or tag in this clone holds; "
         "cite a commit that one of them holds, or name the change in words"
         for name, number, word in cited
         if word in lost
