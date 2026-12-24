@@ -460,6 +460,13 @@ impl Listed {
         }
     }
 
+    /// With no installed packages `verify` fails, also when its list is empty.
+    fn refuse_empty_verify(&mut self) {
+        if self.verify == Jobs::Empty {
+            self.verify = Jobs::Unread;
+        }
+    }
+
     fn names(&self) -> Vec<&'static str> {
         [self.check.names(), self.verify.names()].concat()
     }
@@ -988,7 +995,10 @@ fn pushed(
         let found = jobs::at(project, before).ok()?;
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
-    let listed = Listed::of(listed, crate::analyzer::app(project));
+    let mut listed = Listed::of(listed, crate::analyzer::app(project));
+    if !crate::key::installed(project, &top) {
+        listed.refuse_empty_verify();
+    }
     let place = Place { top: &top, project };
     let (mut lines, parts) = report(push, &place, &host, listed, owners);
     if let Some((kept, faults)) = host.kept() {
