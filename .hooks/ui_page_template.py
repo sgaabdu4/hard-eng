@@ -569,5 +569,7 @@ def page_template_findings(
         for layout in layouts:
             walk.start(layout, "*", False)
         if walk.draws and not walk.open:
-            found.append(f"{name}: the page uses no template. Use {usable[0]}.")
+            found.append(
+                f"{name}: the page uses no template. Use {usable[0]}, or add a template that fits this page."
+            )
     return found
