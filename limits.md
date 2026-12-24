@@ -678,7 +678,7 @@ The others have limits:
 - The default branch is what this clone knows. The push fetches nothing, so an old state of it can give an older base. A remote that was never fetched, pushed with new branches only, counts as a remote with no branch.
 - The time of the push grows with the files of the project folder, the installed ones too, because the keys of the results read them.
 - A clone made with `--filter` lacks old versions of files. When the history needs one, the push is refused with the text of Git and no next step: push from a full clone. The same holds for a file name that is not UTF-8 in any commit of the branch: a new history without that name is needed.
-- A stored result does not name the program that wrote it, only its version, which is `0.0.0` in each build. After a change of the program, a push still accepts the passes of the build before, for the same files.
+- Some stored results, such as the coverage of a change that no test reaches, name only the version of the program, which is `0.0.0` in each build. After a change of the program, a push still accepts these passes of the build before, for the same files.
 - More than 100 commits are refused for the default branch too, also when each job has a stored pass.
 - Install judges the hook when it runs. A later change of the hook, of its mode or of `core.hooksPath` is seen by the next `hard-eng install` only. The options of the `#!` line are not judged.
 - A push that is killed can leave the temporary file of the hook line, which holds names of refs and ids of commits.
