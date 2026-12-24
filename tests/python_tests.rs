@@ -551,6 +551,68 @@ fn a_project_with_no_package_runs_its_python_tests_with_the_pinned_pytest() -> T
     Ok(())
 }
 
+const STARTED: &str = "SIZE = 1\nprint(SIZE)\n";
+
+#[test]
+fn a_package_of_another_project_on_the_machine_is_none_of_a_project_without_one() -> Tested {
+    let files = [
+        ("scripts/start.py", STARTED),
+        ("scripts/tool.py", TOOL),
+        ("scripts/test_tool.py", UNIT),
+    ];
+    let repo = bare("py-machine", &files)?;
+    let other = repo.root.join("../other");
+    let made = std::process::Command::new("python3")
+        .args(["-m", "venv", "--without-pip"])
+        .arg(&other)
+        .status()?;
+    assert!(made.success());
+    let library = fs::read_dir(other.join("lib"))?.next().ok_or("no lib")??;
+    let packages = library.path().join("site-packages");
+    fs::write(packages.join("paint.py"), "RED = 1\n")?;
+    let path = std::env::var("PATH")?;
+    let start = || -> Result<String, Box<dyn Error>> {
+        let path = format!("{}/bin:{path}", hard_eng::git::path_text(&other)?);
+        let out = repo.run_with_env("verify", &[("PATH", &path)])?;
+        Ok(format!("{}{}", text(&out.stdout), text(&out.stderr)))
+    };
+    write(&repo.root, "scripts/tool.py", &format!("# Adds.\n{TOOL}"))?;
+    has(&start()?, &["0 failed"]);
+    write(
+        &repo.root,
+        "scripts/test_tool.py",
+        &format!("import paint  # noqa\n{UNIT}"),
+    )?;
+    has(&start()?, &["No module named 'paint'"]);
+    Ok(())
+}
+
+#[test]
+fn a_list_with_no_package_asks_for_no_install_and_a_plug_in_does() -> Tested {
+    let files = [
+        ("requirements.txt", "# nothing is needed\n\n"),
+        ("scripts/start.py", STARTED),
+        ("scripts/tool.py", TOOL),
+        ("scripts/test_tool.py", UNIT),
+        (".gitignore", ".venv\n"),
+    ];
+    let repo = bare("py-empty-list", &files)?;
+    write(&repo.root, "scripts/tool.py", &format!("# Adds.\n{TOOL}"))?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    let made = std::process::Command::new("python3")
+        .args(["-m", "venv", "--without-pip", ".venv"])
+        .current_dir(&repo.root)
+        .status()?;
+    assert!(made.success());
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "requirements-dev.txt", "pytest-asyncio==1\n")?;
+    has(
+        &verify(&repo, 1)?,
+        &["pytest is not installed for the project root"],
+    );
+    Ok(())
+}
+
 #[test]
 fn a_folder_of_scripts_with_its_own_list_gets_its_packages_and_the_pinned_pytest() -> Tested {
     let test = "import unittest\n\nimport paint\n\n\nclass Mixes(unittest.TestCase):\n    def test_mixes(self) -> None:\n        self.assertEqual(paint.mix(1), 2)\n";
