@@ -549,10 +549,28 @@ The rounds are in the data folder, in `reviews/`, one file for each branch of a 
 
 ## A stopped run
 
-`hard-eng blocked <record file>` tells a blocked record in short lines: each cause, the jobs that are done, the jobs that can run now, the jobs that wait, and each next step with who does it. A person's step stands before the agent app's step.
+Hard Eng starts no model and watches no session. When a review or a runner stops, the session that sees it records the stop, and a later session of the same branch is told.
 
-- Exit 1: the run is blocked. Exit 2: the file cannot be read or is no true record; it then tells no step.
-- The steps come from the causes. A record whose own steps differ from them is refused.
+- `hard-eng blocked --base <commit> --job review --cause <cause> --provider <name> [--root <dir>]` records that a model stopped. The causes are `quota`, `sign-in`, `connection`, `time-out` and `silence`.
+- `hard-eng blocked --base <commit> --job <job> --cause runner-stopped [--root <dir>]` records that the runner of a job stopped. The jobs are those of `hard-eng jobs`, and `review`.
+- `hard-eng blocked [--base <commit>] [--root <dir>]` tells the stop of the present branch. With no `--base` it takes the base of the record.
+- `hard-eng blocked <record file>` tells a record from another place.
+
+**What is recorded.** The words of the caller choose the job, the cause and the provider from closed lists, and nothing else is taken from them. The program computes the rest: the tree of the files, the base commit, the digest of `hard-eng.json` on the base commit, and the jobs. A job is done only when its record in the data folder passes for the files, the inputs and the base of now, and the review only when its stored round has no open point. A stopped job waits, and so does a job that needs it. A job that has passed for these files cannot be recorded as stopped.
+
+**Two stops.** A stop of the runner and a stop of a provider for the same files and the same base stand in one record. A second stop of the same provider, or a second one of a runner, takes the place of the first one, and the job of the first runner still waits. A stop for other files or another base starts a new record.
+
+**What is told.** The lines name each cause, the jobs that are done, the jobs that can run now with their commands, the jobs that wait, and each next step with who does it. A person's step stands before the agent app's step.
+
+- Each call reads the files of now. When a stopped job has passed since, its cause is not told any more, and with no cause left the record is removed.
+- A record for other files or another base is told as `old:`, with the jobs that still hold and the jobs to run again. It never says that a run is blocked.
+- A reply that `hard-eng review --reply` records ends each stop of the review on that branch.
+- When `hard-eng review --base` prints a brief, it notes the time and the head, and the last line of the brief gives the command for a reviewer that stops. Until a reply comes, `hard-eng blocked` says `no answer yet` with the time and the command. That is not told as blocked, because the program cannot know if the reviewer still works. When the branch does not hold that head any more, the note is not told.
+- `hard-eng hook` adds one sentence at a session start when a stop or an open review is stored for the branch and the project. It reads the stored file only, and says which command tells if the stop still holds.
+
+Exit 0: the stop is written, or there is no record of a stop. Exit 1: the run is blocked. Exit 2: nothing is known about the files of now (an old record, no answer yet, a damaged file) or the command is wrong. No exit code of this command is a pass of a check.
+
+The stops are in the data folder, in `blocked/`, one file for each branch of a repository, so each worktree of a clone sees them. A file that cannot be read is named with its repair, and never told as no stop. A record file whose own steps differ from its causes is refused.
 
 ## Batch
 

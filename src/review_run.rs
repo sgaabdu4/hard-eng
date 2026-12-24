@@ -135,6 +135,7 @@ struct Change {
     start: String,
     /// The command that shows the state of the review, also after the next commit of the branch.
     again: String,
+    root_flag: String,
 }
 
 impl Change {
@@ -179,6 +180,7 @@ impl Change {
                 return Ok(Change {
                     root: root.to_owned(),
                     again: again(args, &fixed(&start)),
+                    root_flag: root_flag(args),
                     top,
                     branch,
                     head,
@@ -1152,7 +1154,8 @@ Write a file name from the top folder as in the list of changed files. In a name
     };
     let patch = without(patch, own);
     let last = format!(
-        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`.\n"
+        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `hard-eng blocked --base {start} --job review --cause <cause> --provider <name>{}`.\n",
+        change.root_flag
     );
     let here = format!(
         "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n{}",

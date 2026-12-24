@@ -34,6 +34,8 @@ const KINDS: [(&str, Kind); 5] = [
     ("silence", Kind::Silence),
 ];
 
+const USAGE: &str = "usage: hard-eng blocked <record file> | blocked [--base <commit>] [--root <dir>] | blocked --base <commit> --job <job> --cause <cause> [--provider <name>] [--root <dir>]";
+
 struct Args<'a> {
     root: Option<&'a str>,
     base: Option<&'a str>,
@@ -54,9 +56,7 @@ pub(crate) fn command(words: &[&str], owners: Owners<'_>) -> ExitCode {
         return blocked_tell::command(Path::new(file));
     }
     let Some(args) = parse(words) else {
-        let forms = crate::cli::USAGE.split(" | ");
-        let own: Vec<&str> = forms.filter(|form| form.starts_with("blocked ")).collect();
-        eprintln!("usage: hard-eng {}", own.join(" | "));
+        eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
     let done = match &args.stop {
