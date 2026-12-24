@@ -40,7 +40,6 @@ from hook_work_case import (
     open_groups,
     open_lines,
     open_name,
-    open_roots,
     outside_names,
     parser,
     record_path,
@@ -768,15 +767,18 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
             f"  {count:<16}{low['base']:>12}{low['head']:>12}{low['control']:>12}{noise(counted, count):>10}"
         )
     opened = lows(counted, FILE_OPENS)
-    if len(set(opened.values())) == 1:
-        return lines
-    grouped = {side: open_groups(measured.opened[side], source) for side in SIDES}
+    equal = len(set(opened.values())) == 1
+    grouped = {
+        side: open_groups(measured.opened.get(side, Counter()), source)
+        for side in SIDES
+    }
     base, control = grouped["base"], grouped["control"]
     paths: list[str] = []
-    if opened["base"] != opened["control"]:
+    if equal or opened["base"] != opened["control"]:
         gap = (control - base) + (base - control)
         paths.extend(open_lines({"base": base, "control": control}, gap))
-    paths.extend(open_lines(grouped, grouped["head"] - (base | control)))
+    if not equal:
+        paths.extend(open_lines(grouped, grouped["head"] - (base | control)))
     if paths:
         lines.extend(["  file opens by path:", *paths])
     return lines
@@ -820,7 +822,6 @@ def prepare(
     base: str,
     head: str,
     built: dict[tuple[bool, bool], dict[str, Path]],
-    roots: tuple[OpenPath, ...],
 ) -> dict[str, Clone]:
     """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
     entry = ENTRIES[name]
@@ -828,7 +829,7 @@ def prepare(
     clones: dict[str, Clone] = {}
     for side in SIDES:
         path = paths.get(side, scratch / f"{name}-{side}-case")
-        clone = Clone(entry, path, scratch, scratch / "counter", roots)
+        clone = Clone(entry, path, scratch, scratch / "counter")
         if side not in paths:
             suffix = padded_tree(entry)[0]
             tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{suffix}"
@@ -953,12 +954,12 @@ def main(argv: list[str]) -> int:
             record = functools.partial(record_path, source, case_ids, sealed)
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
-            roots = open_roots(source)
+            prepare_trees(source, commits, scratch, names)
             built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
                 began = time.monotonic()
                 clones = prepare(
-                    name, case, scratch, branch, case_base, case_head, built, roots
+                    name, case, scratch, branch, case_base, case_head, built
                 )
                 if (
                     name == "session"
