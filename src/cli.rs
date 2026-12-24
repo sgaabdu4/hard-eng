@@ -77,6 +77,7 @@ fn command(args: &[String]) -> ExitCode {
         ["merge", rest @ ..] => crate::merge::command(rest),
         ["delivered", rest @ ..] => crate::delivered::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
+        ["old", rest @ ..] => crate::old::command(rest),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
         ["eval", rest @ ..] => crate::evals_run::command(rest),
         ["stack", rest @ ..] => crate::stack::command(rest),

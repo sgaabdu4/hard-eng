@@ -1,5 +1,6 @@
 use crate::check::{self, Options};
 use crate::git::{self, Change, TreeHasher};
+use crate::old::{self, Place, Set};
 use crate::own_rules;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
@@ -18,6 +19,7 @@ struct Seen {
     findings: Vec<String>,
     counts: BTreeMap<String, u64>,
     stopped: Vec<String>,
+    places: Vec<(String, Option<Place>, u64)>,
 }
 
 /// Every file counts as new against the empty tree, so each finding is told and none is old.
@@ -34,6 +36,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         findings: Vec::new(),
         counts: BTreeMap::new(),
         stopped: Vec::new(),
+        places: Vec::new(),
     };
     match ran {
         Err(error) => seen.stopped.push(error.to_string()),
@@ -52,6 +55,9 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
                 .all(|(_, told)| *told == Outcome::Pass);
             if !told.passed && is_clean && seen.stopped.is_empty() {
                 seen.stopped.extend(told.lines.into_iter().take(1));
+            } else if !told.passed {
+                seen.stopped
+                    .extend(told.lines.iter().find_map(|line| cut(line)));
             }
         }
     }
@@ -72,13 +78,37 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     for (job, outcome) in &ledger.outcomes {
         seen.add(job, outcome, &dir);
     }
+    let set = Set::of(&root, std::mem::take(&mut seen.places));
     if TreeHasher::new(&root).hash()? != tree {
         seen.stopped.push("a file changed during the run".into());
     }
     let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
     let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);
     let unread = Unread::of(&root, &changes, &ledger.outcomes)?;
-    seen.summary(&dir, files, &judged, &unread)
+    let owed = old::after_whole(&root, &tree, seen.stopped.is_empty().then_some(&set));
+    let mut summary = seen.summary(&dir, files, &judged, &unread)?;
+    let last = summary.lines.len().saturating_sub(1);
+    summary.lines.splice(last..last, owed);
+    Ok(summary)
+}
+
+/// Why the jobs ended before their end, or why their results do not count. A run with findings tells it in one of its lines.
+fn cut(line: &str) -> Option<String> {
+    const CHANGED: [&str; 2] = [
+        "a file changed during the run, so no record was written",
+        "an analyzer input changed during the run",
+    ];
+    if CHANGED.iter().any(|end| line.ends_with(end)) {
+        return Some(line.to_owned());
+    }
+    ["Digest refused (", "Settings refused ("]
+        .iter()
+        .find_map(|words| {
+            Some(format!(
+                "{words}{}",
+                line.split_once(&format!(". {words}"))?.1
+            ))
+        })
 }
 
 /// Such records are files of the project, so each run would judge its own and stop.
@@ -142,6 +172,7 @@ impl Seen {
                 let more = u64::try_from(count.saturating_sub(locations.len())).unwrap_or(u64::MAX);
                 if more > 0 {
                     *self.counts.entry(job.to_owned()).or_default() += more;
+                    self.places.push((job.to_owned(), None, more));
                     self.findings.push(format!(
                         "{job}: {} with no place, see {}",
                         some(more, "finding"),
@@ -162,6 +193,11 @@ impl Seen {
             |line| format!("{}:{line}", place.file),
         );
         self.findings.push(format!("{at} {rule}"));
+        let at = Place {
+            file: place.file.clone(),
+            line: place.line,
+        };
+        self.places.push((rule.clone(), Some(at), 1));
         *self.counts.entry(rule).or_default() += 1;
     }
 

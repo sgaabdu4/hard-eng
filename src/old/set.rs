@@ -1,0 +1,215 @@
+use crate::git;
+use crate::store::{Lookup, Store};
+use crate::tools::{self, sha256_hex};
+use crate::work::CheckError;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const FORMAT: &str = "old findings 1";
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Place {
+    pub(crate) file: String,
+    pub(crate) line: Option<u32>,
+}
+
+/// What stays the same when a file moves: the rule, and a digest of the trimmed line or of the file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Key {
+    rule: String,
+    line: Option<String>,
+    file: Option<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Held {
+    count: u64,
+    places: BTreeMap<Place, u64>,
+}
+
+/// The findings of one finished run over a whole project.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Set(BTreeMap<Key, Held>);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    key: Key,
+    count: u64,
+    places: Vec<(Place, u64)>,
+}
+
+struct Text {
+    whole: String,
+    lines: Vec<String>,
+}
+
+impl Text {
+    fn read(root: &Path, file: &str) -> Option<Self> {
+        let bytes = git::read_project_file(root, file)?;
+        let digest = |line: &[u8]| sha256_hex(line.trim_ascii());
+        Some(Text {
+            whole: sha256_hex(&bytes),
+            lines: bytes.split(|byte| *byte == b'\n').map(digest).collect(),
+        })
+    }
+
+    fn line(&self, number: u32) -> Option<&String> {
+        self.lines
+            .get(usize::try_from(number).ok()?.checked_sub(1)?)
+    }
+}
+
+impl Set {
+    /// A line that the file does not have counts as none, and so does a file that is not there.
+    pub(crate) fn of(root: &Path, found: Vec<(String, Option<Place>, u64)>) -> Self {
+        let mut texts: BTreeMap<String, Option<Text>> = BTreeMap::new();
+        let mut set = Set::default();
+        for (rule, place, count) in found {
+            let mut key = Key {
+                rule,
+                line: None,
+                file: None,
+            };
+            if let Some(at) = &place {
+                let text = texts
+                    .entry(at.file.clone())
+                    .or_insert_with(|| Text::read(root, &at.file));
+                if let Some(text) = text {
+                    key.line = at.line.and_then(|number| text.line(number)).cloned();
+                    key.file = key.line.is_none().then(|| text.whole.clone());
+                }
+            }
+            let held = set.0.entry(key).or_default();
+            held.count += count;
+            if let Some(at) = place {
+                *held.places.entry(at).or_default() += count;
+            }
+        }
+        set
+    }
+
+    pub(crate) fn counts(&self) -> BTreeMap<String, u64> {
+        let mut counts = BTreeMap::new();
+        for (key, held) in &self.0 {
+            *counts.entry(key.rule.clone()).or_default() += held.count;
+        }
+        counts
+    }
+
+    pub(crate) fn total(&self) -> u64 {
+        self.0.values().map(|held| held.count).sum()
+    }
+
+    /// How many findings this set has more than the other one.
+    pub(crate) fn beyond(&self, other: &Set) -> u64 {
+        self.0
+            .iter()
+            .map(|(key, held)| {
+                let there = other.0.get(key).map_or(0, |held| held.count);
+                held.count.saturating_sub(there)
+            })
+            .sum()
+    }
+
+    /// One text for each finding, in the order of the files.
+    pub(crate) fn told(&self, is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut placed: BTreeSet<(&str, Option<u32>, &str, u64)> = BTreeSet::new();
+        let mut lines = Vec::new();
+        for (key, held) in self.0.iter().filter(|(key, _)| is_wanted(&key.rule)) {
+            let mut left = held.count;
+            for (place, count) in &held.places {
+                left = left.saturating_sub(*count);
+                for one in 0..*count {
+                    placed.insert((&place.file, place.line, &key.rule, one));
+                }
+            }
+            lines.extend((0..left).map(|_| format!("{} with no place", key.rule)));
+        }
+        let placed = placed.into_iter().map(|(file, line, rule, _)| match line {
+            Some(line) => format!("{file}:{line} {rule}"),
+            None => format!("{file} {rule}"),
+        });
+        placed.chain(lines).collect()
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, CheckError> {
+        let rows: Vec<Row> = self
+            .0
+            .iter()
+            .map(|(key, held)| Row {
+                key: key.clone(),
+                count: held.count,
+                places: held.places.clone().into_iter().collect(),
+            })
+            .collect();
+        serde_json::to_vec(&rows)
+            .map_err(|error| CheckError(format!("the findings cannot be written: {error}")))
+    }
+
+    fn read(bytes: &[u8]) -> Result<Self, String> {
+        let rows: Vec<Row> =
+            serde_json::from_slice(bytes).map_err(|_| "the findings are not valid".to_owned())?;
+        let mut set = Set::default();
+        for Row { key, count, places } in rows {
+            let held = Held {
+                count,
+                places: places.into_iter().collect(),
+            };
+            let placed: u64 = held.places.values().sum();
+            if count == 0 || placed > count || set.0.insert(key, held).is_some() {
+                return Err("the findings are not valid".into());
+            }
+        }
+        Ok(set)
+    }
+
+    /// The newest finished run of a tree counts, because a tool or an install can change with no file.
+    pub(crate) fn save(&self, root: &Path, tree: &str) -> Result<(), CheckError> {
+        store()?.replace_report(&key(root, tree)?, &self.bytes()?)
+    }
+}
+
+pub(crate) enum Stored {
+    Set(Set),
+    None,
+    Damaged(String),
+}
+
+/// The findings of the last finished run over this tree.
+pub(crate) fn stored(root: &Path, tree: &str) -> Result<Stored, CheckError> {
+    let read = match store()?.lookup(&key(root, tree)?) {
+        Lookup::Miss => return Ok(Stored::None),
+        Lookup::Report(bytes) => Set::read(&bytes),
+        Lookup::Damaged(why) => Err(why),
+        Lookup::Hit(_) | Lookup::Coverage(_) => Err("it holds another result".into()),
+    };
+    Ok(read.map_or_else(Stored::Damaged, Stored::Set))
+}
+
+fn store() -> Result<Store, CheckError> {
+    let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
+    Ok(Store::new(crate::store::results(&data)))
+}
+
+fn key(root: &Path, tree: &str) -> Result<String, CheckError> {
+    let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
+    let platform = tools::platform()
+        .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
+    let mut inputs = vec![
+        FORMAT.to_owned(),
+        env!("CARGO_PKG_VERSION").to_owned(),
+        env!("PROGRAM_BUILD").to_owned(),
+        platform.to_owned(),
+        tree.to_owned(),
+        git::prefix(root)?,
+    ];
+    for name in lock.tools.keys() {
+        let pin = tools::pin(&lock, name, platform).map(|pin| pin.content_sha256);
+        inputs.push(format!("{name} {}", pin.unwrap_or_default()));
+    }
+    Ok(sha256_hex(format!("{inputs:?}").as_bytes()))
+}

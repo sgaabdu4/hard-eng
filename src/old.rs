@@ -1,0 +1,586 @@
+//! The findings that a project had at its start with this program, and how many of them the next
+//! request must clear.
+
+mod first;
+mod set;
+
+use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
+use crate::git::{self, TreeHasher, shell_word};
+use crate::whole::some;
+use crate::work::{CheckError, io};
+use first::FILE;
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+pub(crate) use set::{Place, Set};
+use set::{Stored, stored};
+
+const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
+const TOLD: usize = 20;
+const NO_RUN: &str = "no finished run of hard-eng whole is stored for";
+const KINDS: [(&str, Kind); 4] = [
+    ("ordinary", Kind::Ordinary),
+    ("small", Kind::Small),
+    ("version-only", Kind::VersionOnly),
+    ("hotfix", Kind::Hotfix),
+];
+
+enum Act {
+    Start,
+    Count,
+    Tell,
+}
+
+struct Asked {
+    act: Act,
+    root: PathBuf,
+    base: String,
+    kind: &'static str,
+}
+
+/// The lines for the person, and whether nothing must go.
+struct Said {
+    lines: Vec<String>,
+    is_free: bool,
+}
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let Some(asked) = parse(words) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let said = asked
+        .root
+        .canonicalize()
+        .map_err(io)
+        .and_then(|root| match asked.act {
+            Act::Start => start(&root, &asked),
+            Act::Count => count(&root, &asked),
+            Act::Tell => tell(&root, &asked),
+        });
+    match said {
+        Ok(said) => {
+            for line in said.lines {
+                println!("{line}");
+            }
+            if said.is_free {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("hard-eng: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(words: &[&str]) -> Option<Asked> {
+    let (act, words) = match words {
+        ["start", rest @ ..] => (Act::Start, rest),
+        ["count", rest @ ..] => (Act::Count, rest),
+        rest => (Act::Tell, rest),
+    };
+    let (mut root, mut base, mut kind) = (None, None, None);
+    let (pairs, []) = words.as_chunks::<2>() else {
+        return None;
+    };
+    for [flag, value] in pairs {
+        let slot = match (*flag, &act) {
+            ("--root", _) => &mut root,
+            ("--base", Act::Count | Act::Tell) => &mut base,
+            ("--kind", Act::Tell) => &mut kind,
+            _ => return None,
+        };
+        if slot.replace(*value).is_some() {
+            return None;
+        }
+    }
+    let kind = kind.unwrap_or("ordinary");
+    let (kind, _) = KINDS.iter().find(|(name, _)| *name == kind)?;
+    if base.is_none() && !matches!(act, Act::Start) {
+        return None;
+    }
+    Some(Asked {
+        act,
+        root: PathBuf::from(root.unwrap_or(".")),
+        base: base.unwrap_or_default().to_owned(),
+        kind,
+    })
+}
+
+impl Asked {
+    fn kind(&self) -> Kind {
+        let found = KINDS.iter().find(|(name, _)| *name == self.kind);
+        found.map_or(Kind::Ordinary, |(_, kind)| *kind)
+    }
+
+    /// The flag that names the same project in another command.
+    fn root_flag(&self) -> String {
+        if self.root == Path::new(".") {
+            String::new()
+        } else {
+            format!(" --root {}", shell_word(&self.root))
+        }
+    }
+
+    fn base_flag(&self) -> String {
+        format!(" --base {}", shell_word(Path::new(&self.base)))
+    }
+}
+
+fn short(id: &str) -> &str {
+    id.get(..12).unwrap_or(id)
+}
+
+fn refused(of: &str, why: &str) -> CheckError {
+    CheckError(format!("{FILE}{of} cannot be read: {why}"))
+}
+
+fn is_there(root: &Path) -> bool {
+    fs::symlink_metadata(root.join(FILE)).is_ok()
+}
+
+/// The first counts in the present files, or none when there is no such file.
+fn here(root: &Path) -> Result<Option<Vec<Cohort>>, CheckError> {
+    if !is_there(root) {
+        return Ok(None);
+    }
+    let bytes = git::read_project_file(root, FILE)
+        .ok_or_else(|| refused("", "it is not a regular file"))?;
+    first::read(&bytes)
+        .map(Some)
+        .map_err(|why| refused("", &why))
+}
+
+fn at(root: &Path, commit: &str) -> Result<Option<Vec<Cohort>>, CheckError> {
+    let Some(bytes) = git::file_at(root, commit, FILE)? else {
+        return Ok(None);
+    };
+    first::read(&bytes)
+        .map(Some)
+        .map_err(|why| refused(" of the base commit", &why))
+}
+
+fn counted_once_more(cohorts: &[Cohort]) -> Vec<Cohort> {
+    let raised = cohorts.iter().map(|one| Cohort {
+        counted: Kind::Ordinary.counted_after(one.counted),
+        ..one.clone()
+    });
+    raised.collect()
+}
+
+/// Writes the file. The stored findings of the files before it are also those of the files with
+/// it, because no job judges this file, and Git shows that nothing else differs.
+fn write(root: &Path, cohorts: &[Cohort], is_new: bool) -> Result<bool, CheckError> {
+    let text = first::text(cohorts).map_err(CheckError)?;
+    let hasher = TreeHasher::new(root);
+    let before = hasher.hash()?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(is_new)
+        .create(true)
+        .truncate(true)
+        .open(root.join(FILE))
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(io)?;
+    let after = hasher.hash()?;
+    let Stored::Set(set) = stored(root, &before)? else {
+        return Ok(false);
+    };
+    let only = [format!("{}{FILE}", git::prefix(root)?)];
+    let differs = git::changed_between(root, &before, &after, "")?;
+    if differs.is_empty() || differs == only {
+        set.save(root, &after)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn start(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
+    let flag = asked.root_flag();
+    let refuse = |why: String| Err(CheckError(format!("no first count is written, {why}")));
+    if is_there(root) {
+        return refuse(format!(
+            "because {FILE} is there already, and no command raises a first count"
+        ));
+    }
+    if git::file_at(root, "HEAD", FILE)?.is_some() {
+        return refuse(format!(
+            "because the last commit holds {FILE}, and no command raises a first count. Next step: git checkout HEAD -- {FILE}"
+        ));
+    }
+    if git::is_ignored(root, Path::new(FILE))? {
+        return refuse(format!("because Git ignores {FILE}"));
+    }
+    let set = match stored(root, &TreeHasher::new(root).hash()?)? {
+        Stored::Set(set) => set,
+        Stored::None => {
+            return refuse(format!(
+                "because {NO_RUN} the present files. Next step: hard-eng whole{flag}"
+            ));
+        }
+        Stored::Damaged(why) => {
+            return refuse(format!(
+                "because the stored run is damaged ({why}). Next step: hard-eng whole{flag}"
+            ));
+        }
+    };
+    let cohorts: Vec<Cohort> = set
+        .counts()
+        .into_iter()
+        .filter(|(rule, _)| first::never(rule).is_none())
+        .map(|(rule, first)| Cohort {
+            rule,
+            first,
+            counted: 0,
+        })
+        .collect();
+    let mut lines = Vec::new();
+    if cohorts.is_empty() {
+        lines.push(format!(
+            "hard-eng old: no finding is old, so no {FILE} is written"
+        ));
+    } else {
+        write(root, &cohorts, true)?;
+        let sum: u64 = cohorts.iter().map(|one| one.first).sum();
+        lines.push(format!(
+            "hard-eng old: {FILE} is written, and {} of {} count as old",
+            some(sum, "finding"),
+            some(len(&cohorts), "rule")
+        ));
+    }
+    let never = set.told(|rule| first::never(rule).is_some());
+    let is_free = never.is_empty();
+    if !is_free {
+        lines.push("a finding of the jobs secrets and switch-offs-added is never old:".into());
+        lines.extend(cut(never));
+    }
+    lines.push(match (is_free, cohorts.is_empty()) {
+        (true, true) => "Next step: none".into(),
+        (false, true) => "Next step: clear the findings above".into(),
+        (true, false) => format!("Next step: commit {FILE}"),
+        (false, false) => format!("Next step: commit {FILE}, and clear the findings above"),
+    });
+    Ok(Said { lines, is_free })
+}
+
+fn len<T>(all: &[T]) -> u64 {
+    u64::try_from(all.len()).unwrap_or(u64::MAX)
+}
+
+/// At most the first findings, and how many more there are.
+fn cut(mut told: Vec<String>) -> Vec<String> {
+    let more = told.len().saturating_sub(TOLD);
+    if more > 0 {
+        told.drain(TOLD..);
+        told.push(format!("and {more} more"));
+    }
+    told.into_iter().map(|line| format!("  {line}")).collect()
+}
+
+fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
+    let from = git::compared(root, &asked.base)?.from;
+    let cohorts = at(root, &from)?.ok_or_else(|| {
+        CheckError(format!(
+            "nothing is counted, because the base commit holds no {FILE}"
+        ))
+    })?;
+    if is_there(root) && !git::is_project_file(root, FILE) {
+        return Err(refused("", "it is not a regular file"));
+    }
+    let raised = counted_once_more(&cohorts);
+    let is_known = write(root, &raised, false)?;
+    let mut lines = vec![format!(
+        "hard-eng old: {FILE} counts this request, one more than the base commit {}",
+        short(&from)
+    )];
+    lines.push(if is_known {
+        format!("Next step: commit {FILE}")
+    } else {
+        format!("Next step: hard-eng whole{}", asked.root_flag())
+    });
+    Ok(Said {
+        lines,
+        is_free: true,
+    })
+}
+
+/// A complete set has no finding of a rule that it does not name.
+fn estimated(base: &str, kind: Kind, cohorts: &[Cohort], now: &Set) -> Estimate {
+    let mut counts: BTreeMap<String, u64> =
+        cohorts.iter().map(|one| (one.rule.clone(), 0)).collect();
+    counts.extend(now.counts());
+    debt::estimate(&Inputs {
+        base: base.to_owned(),
+        kind,
+        cohorts: cohorts.to_vec(),
+        counts,
+    })
+}
+
+fn must_go(row: &Row) -> u64 {
+    row.as_ref().map_or(0, |numbers| numbers.must_go)
+}
+
+fn row_text(rule: &str, row: &Row) -> String {
+    let said = match row {
+        Ok(row) => format!(
+            "first {}, counted {}, now {}, allowed {}, must go {}",
+            row.first, row.counted, row.now, row.allowed, row.must_go
+        ),
+        Err(Fault::NoCohort { now }) => match first::never(rule) {
+            Some(job) => format!(
+                "now {now}, and a finding of the job {job} is never old, so all of them must go"
+            ),
+            None => format!("now {now}, and it has no first count, so none of them is old"),
+        },
+        Err(Fault::AboveFirst { first, now }) => {
+            let more = now.saturating_sub(*first);
+            let verb = if more == 1 { "is" } else { "are" };
+            format!(
+                "now {now} is above the first count {first}, so at least {} {verb} not old",
+                some(more, "finding")
+            )
+        }
+        Err(Fault::TooLarge) => "the first count is too large to take a tenth of it".into(),
+        Err(fault) => format!("no number ({fault:?})"),
+    };
+    format!("{}: {said}", crate::plain::one_line(rule))
+}
+
+/// What the request must clear, as the end of a sentence.
+fn dues(estimate: &Estimate) -> (u64, String) {
+    let sum = estimate.rows.values().map(must_go).sum();
+    let faults = estimate.rows.values().filter(|row| row.is_err()).count();
+    let mut said = some(sum, "finding");
+    if faults > 0 {
+        let count = u64::try_from(faults).unwrap_or(u64::MAX);
+        said.push_str(&format!(
+            ", and the findings that are not old of {}",
+            some(count, "rule")
+        ));
+    }
+    (sum, said)
+}
+
+/// The commands that store a run for the base commit.
+fn make_base(root: &Path, asked: &Asked, base: &str) -> Result<Vec<String>, CheckError> {
+    let folder = git::temp_dir().join(format!("hard-eng-{}", short(base)));
+    let git = if asked.root == Path::new(".") {
+        "git".to_owned()
+    } else {
+        format!("git -C {}", shell_word(&asked.root))
+    };
+    let project = folder.join(git::prefix(root)?);
+    let project = project.components().collect::<PathBuf>();
+    let folder = shell_word(&folder);
+    Ok(vec![
+        "These commands store one. When the project has packages, install them in that folder before the second one:".into(),
+        format!("  {git} worktree add --detach {folder} {}", short(base)),
+        format!("  hard-eng whole --root {}", shell_word(&project)),
+        format!("  {git} worktree remove {folder}"),
+    ])
+}
+
+fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
+    let git::Compared {
+        asked: tip,
+        from: base,
+    } = git::compared(root, &asked.base)?;
+    let flag = asked.root_flag();
+    let cohorts = at(root, &base)?;
+    let present = here(root)?;
+    let base_tree = git::tree_of(root, &base)?;
+    let tree = TreeHasher::new(root).hash()?;
+    let mut lines = Vec::new();
+    let of_base = match stored(root, &base_tree)? {
+        Stored::Set(set) => {
+            lines.push(format!(
+                "hard-eng old: the base commit {} holds {}",
+                short(&base),
+                some(set.total(), "finding")
+            ));
+            Some(set)
+        }
+        none => {
+            lines.push(format!(
+                "hard-eng old: the findings of the base commit {} are not known, because {}",
+                short(&base),
+                why(none, "it")
+            ));
+            if base_tree != tree {
+                lines.extend(make_base(root, asked, &base)?);
+            }
+            None
+        }
+    };
+    if tip != base {
+        lines.push(format!(
+            "the branch started from {}, and {} is a later commit of the base. The numbers hold for the start. Bring the branch up to date to see those of the later commit",
+            short(&base),
+            short(&tip)
+        ));
+    }
+    let Some(cohorts) = cohorts else {
+        let is_free = present.is_some();
+        lines.push(if is_free {
+            format!(
+                "This request brings the first counts, so it owes nothing. The base commit holds no {FILE}"
+            )
+        } else {
+            format!(
+                "There is no {FILE}, so no finding is old. Next step: hard-eng whole{flag}, then hard-eng old start{flag}"
+            )
+        });
+        return Ok(Said { lines, is_free });
+    };
+    let of_present = match stored(root, &tree)? {
+        Stored::Set(set) => {
+            lines.push("now: counted in the present files".into());
+            Some(set)
+        }
+        none => {
+            let why = why(none, "the present files");
+            lines.push(if of_base.is_some() {
+                format!("now: counted in the base commit, because {why}")
+            } else {
+                format!("now: not known, because {why}")
+            });
+            None
+        }
+    };
+    if let (Some(base), Some(now)) = (&of_base, &of_present) {
+        lines.push(format!(
+            "against the base: {} gone, {} new",
+            some(base.beyond(now), "finding"),
+            now.beyond(base)
+        ));
+    }
+    let kind = asked.kind();
+    let is_same = present.as_ref() == Some(&cohorts);
+    let is_counted = present.as_ref() == Some(&counted_once_more(&cohorts));
+    let count = format!("hard-eng old count{}{flag}", asked.base_flag());
+    let is_kept = is_same || is_counted;
+    if !is_kept {
+        lines.push(format!(
+            "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: {count}"
+        ));
+    }
+    let Some(now) = of_present.as_ref().or(of_base.as_ref()) else {
+        lines.push(if kind.owes() {
+            "It is not known what this request must clear".into()
+        } else {
+            free(
+                asked.kind,
+                "It is not known what the next request must clear",
+            )
+        });
+        lines.push(format!("Next step: hard-eng whole{flag}"));
+        return Ok(Said {
+            lines,
+            is_free: !kind.owes() && is_kept,
+        });
+    };
+    let estimate = estimated(&base, kind, &cohorts, now);
+    lines.extend(estimate.rows.iter().map(|(rule, row)| row_text(rule, row)));
+    let (sum, must) = dues(&estimate);
+    let is_paid = estimate
+        .rows
+        .values()
+        .all(|row| row.is_ok_and(|row| row.must_go == 0));
+    lines.push(if kind.owes() {
+        format!("This request must clear {must}")
+    } else {
+        free(
+            asked.kind,
+            &format!("The next request that owes must clear {must}"),
+        )
+    });
+    let is_due = |rule: &str| {
+        let row = estimate.rows.get(rule);
+        row.is_some_and(|row| row.is_err() || must_go(row) > 0)
+    };
+    let mut told = now.told(is_due);
+    told.extend(now.told(|rule| !is_due(rule)));
+    if !told.is_empty() {
+        lines.push("the findings that count, those of a rule that owes first:".into());
+        lines.extend(cut(told));
+    }
+    lines.push(if !kind.owes() && is_kept {
+        "Next step: none".into()
+    } else if of_present.is_none() {
+        format!("Next step: hard-eng whole{flag}")
+    } else if kind.owes() && !is_paid {
+        let clear = if sum > 0 {
+            format!("clear {}", some(sum, "finding"))
+        } else {
+            "clear the findings that are not old".into()
+        };
+        format!("Next step: {clear}, then hard-eng whole{flag}")
+    } else if is_counted {
+        "Next step: none".into()
+    } else {
+        format!("Next step: {count}")
+    });
+    Ok(Said {
+        lines,
+        is_free: is_kept && (is_paid || !kind.owes()),
+    })
+}
+
+fn free(kind: &str, next: &str) -> String {
+    format!("A request of the kind {kind} owes nothing. {next}")
+}
+
+fn why(none: Stored, place: &str) -> String {
+    match none {
+        Stored::Damaged(why) => format!("the stored run is damaged ({why})"),
+        _ => format!("{NO_RUN} {place}"),
+    }
+}
+
+/// Stores the findings of a finished run, and gives the line about the old ones for its end.
+/// `set` is none when a job stopped, and then nothing is stored.
+pub(crate) fn after_whole(root: &Path, tree: &str, set: Option<&Set>) -> Option<String> {
+    let line = |said: String| Some(format!("old findings: {said}"));
+    if let Some(set) = set
+        && let Err(error) = set.save(root, tree)
+    {
+        return line(format!("the findings of this run are not stored: {error}"));
+    }
+    let cohorts = match here(root) {
+        Ok(cohorts) => cohorts?,
+        Err(error) => return line(error.to_string()),
+    };
+    let Some(set) = set else {
+        return line("what is owed is not known, because the run is not complete, and its findings are not stored".into());
+    };
+    let estimate = estimated("the present files", Kind::Ordinary, &cohorts, set);
+    let (sum, must) = dues(&estimate);
+    let mut said = format!(
+        "the next request that owes must clear {}",
+        must.replacen(
+            &some(sum, "finding"),
+            &format!("{sum} of {}", set.total()),
+            1
+        )
+    );
+    let owing: Vec<String> = estimate
+        .rows
+        .iter()
+        .filter(|(_, row)| row.is_err() || must_go(row) > 0)
+        .map(|(rule, row)| match row {
+            Ok(row) => format!("{} {rule}", row.must_go),
+            Err(_) => row_text(rule, row),
+        })
+        .collect();
+    if !owing.is_empty() {
+        said.push_str(&format!(": {}", owing.join("; ")));
+    }
+    line(said)
+}
