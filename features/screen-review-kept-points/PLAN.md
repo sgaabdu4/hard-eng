@@ -10,7 +10,7 @@ Journeys: N/A — command results and records only; no screen or channel journey
 ## Sources + coverage
 
 Sources: issue #1733, read in full; issue #1571 with its comment, read in full; issue #1565, read in full; issue #1059 with its comment, read in full; issue #1582 with its two comments, read in full; batch notes of 23 Dec 2026, read in full; shared builder rules, read in full.
-Reviewer: Owed, not run here — the builder rules say "Start no subagent", so no second reader read this plan; the coordinator runs one in its review of the branch.
+Reviewer: A new reader ran probes on the built branch and found six points: a false stop for a copy with no capture, a renamed picture that still passed, a plan path with a space, a further plan that was not remembered, a quote that moved to another item, and a note on an unrelated refusal. All six are repaired, each with a test. Nobody read the repairs again.
 Deliverables: None
 
 - #1733: In scope — `ship ready` and `look --dispute` stop on a stored name that no capture has
@@ -42,14 +42,17 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026.
 
-Closed table, a stored name (`ship ready` and `look --dispute`):
+Closed table, a stored name (`ship ready` and `look --dispute`), in a record with two or more entries of equal bytes; any other record is as on base:
 
-| Entries with equal bytes | A capture has the entry's name | Another of them is captured under its name | Result       |
-| ------------------------ | ------------------------------ | ------------------------------------------ | ------------ |
-| one                      | any                            | none                                       | as on base   |
-| two or more              | yes                            | any                                        | as on base   |
-| two or more              | no                             | no                                         | as on base   |
-| two or more              | no                             | yes                                        | stop, step   |
+| The name had a capture of those bytes at the read | It has one now | A capture of those bytes has a name the record lacks | Result     |
+| ------------------------------------------------- | -------------- | ---------------------------------------------------- | ---------- |
+| no                                                | any            | any                                                  | as on base |
+| yes                                               | yes            | any                                                  | as on base |
+| yes                                               | no             | no                                                   | as on base |
+| yes                                               | no             | yes                                                  | stop, step |
+
+The step says that no capture has the name now, or that the capture with that name shows another picture. A record written before this change holds no note of the first column, so it reads as yes.
+A stored quote is kept only by a line that holds every point of the line that was counted with it.
 
 Closed table, a part of a Fail line of the reviewer:
 
@@ -70,13 +73,17 @@ Closed table, a new `[judgement]` item (not under a measured rule that the revie
 | yes             | yes         | yes                         | no         | not counted, as on base  |
 | yes             | yes         | yes                         | yes        | counts                   |
 
-Several plans: the first `--plan` gives the scope, the Rules lines and the plan of the record. Each further plan adds its Decision lines only.
+Several plans: the first `--plan` gives the scope, the Rules lines and the plan of the record. Each further plan adds its Decision lines only, and the record keeps its path, also with no Decision line yet.
 
 ## Acceptance + steps
 
 - [ ] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has; fixes `.hooks/look_records.py`, `.hooks/look_passes.py`, `.hooks/look_dispute.py`
 - [ ] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
 - [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
+- [ ] Logic: a copy with no capture stops nothing → `tests/test_look_uncaptured_copy.py::test_a_copy_with_no_capture_stops_nothing`
+- [ ] Logic: two renamed pictures stop, and a reused old name stops → `tests/test_look_renamed_equal.py`
+- [ ] Logic: a plan path with a space keeps its record, and a first Decision line in a further plan ends the carry → `tests/test_look_plans.py`
+- [ ] Logic: a quote does not move to one item of two, and the offered-for note joins only the refused line → `tests/test_look_repeat.py`
 - [ ] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
 - [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
 - [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
