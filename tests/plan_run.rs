@@ -1482,6 +1482,54 @@ fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() ->
 }
 
 #[test]
+fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
+    let project = Project::new("plan-unread-rule")?;
+    for rule in ["ui-atomic-layers", "ui-typed-values"] {
+        let row = format!(
+            r#"{{"id":"ruled","text":"The layers hold","proof":{{"kind":"rule","rule":"{rule}"}}}}"#
+        );
+        project.commit(&[(CRITERIA, &criteria(&[row]))])?;
+        for moment in ["plan", "verify"] {
+            project.plan(moment)?.says(
+                1,
+                &[&format!(
+                    "names the rule {rule}, which no check reads, because the project names no screen folders. Next step: prove the row with a test."
+                )],
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_browser_test_that_no_command_starts_is_told_as_not_run() -> Tested {
+    let project = Project::new("plan-browser-test")?;
+    let file = "packages/app/pay.spec.ts";
+    let test =
+        "import { test } from \"@playwright/test\";\ntest(\"a person can pay\", async () => {});\n";
+    let rows = [
+        test_row("paid", "journey", file, "a person can pay"),
+        test_row("old", "pin", "packages/app/old.test.ts", "is old"),
+    ];
+    let manifest = "{\"name\":\"@t/app\",\"version\":\"1.0.0\",\"dependencies\":{\"@t/sum\":\"workspace:*\"},\"devDependencies\":{\"@playwright/test\":\"1.0.0\"}}\n";
+    project.commit(&[
+        ("packages/app/package.json", manifest),
+        (file, test),
+        (CRITERIA, &criteria(&rows)),
+    ])?;
+    let told = project.plan("verify")?;
+    told.says(
+        0,
+        &[
+            &format!("row 1 (paid): not run: Playwright runs {file}, and no command of hard-eng starts it. Next step: run it yourself, and tell the reviewer the result."),
+            "hard-eng verify and hard-eng check run them, but not the rows that are told as not run",
+        ],
+    );
+    told.lacks(&["row 2"]);
+    Ok(())
+}
+
+#[test]
 fn a_landed_row_that_points_to_a_copy_of_its_test_beside_it_is_not_settled() -> Tested {
     let project = Project::new("plan-copied")?;
     project.proved_in(&plain_test(), FIXED)?;

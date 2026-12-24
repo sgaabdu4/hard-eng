@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::{Cursor, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ws::{Repo, git, hard_eng, program, ready, repo, text};
@@ -1998,7 +1999,7 @@ fn a_change_of_another_kind_or_size_is_not_small() -> Result<(), Box<dyn Error>>
     type Edit = fn(&Repo, &str) -> Result<(), Box<dyn Error>>;
     let edits: [(&str, Edit); 6] = [
         ("mode", |repo, money| {
-            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            let mode = PermissionsExt::from_mode(0o755);
             Ok(fs::set_permissions(repo.root.join(money), mode)?)
         }),
         ("move", |repo, money| {
@@ -2248,6 +2249,91 @@ fn a_damaged_proof_counts_as_none() -> Result<(), Box<dyn Error>> {
         fs::write(proofs.join(name), "{}")?;
     }
     ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn Error>> {
+    let case = regression("decide-proof-kept", "-")?;
+    let data = scratch::scratch("decide-proof-kept-data")?;
+    ws::link_tree(&ws::command::bun_dir()?, &data.join("hard-eng/tools/bun"))?;
+    let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
+    let (root, base) = (&case.repo.root, &case.repo.base);
+    let mut command = program()?;
+    command.envs(env);
+    reviewed(command, root, base, &case.head, "[]")?;
+    git(root, &["checkout", "-q", "--detach", &case.head])?;
+    let fake = start(standard(&case)?)?;
+    let verify = || -> Result<(bool, String), Box<dyn Error>> {
+        let out = program()?
+            .envs(env)
+            .args(["plan", "--base", base, "--file", CRITERIA])
+            .args(["--moment", "verify"])
+            .current_dir(root)
+            .output()?;
+        Ok((out.status.success(), text(&out.stderr)))
+    };
+    let code = root.join("packages/sum/index.ts");
+    let kept = fs::read(&code)?;
+    let proofs = data.join("hard-eng/proofs");
+    for file_mode in [0o644, 0o444] {
+        assert!(verify()?.0);
+        ask_env(&case, &fake, &[], &env)?.allows("Proof: 1 criteria file");
+        let mut files = Vec::new();
+        collect(&proofs, &proofs, &mut files)?;
+        let [(name, _)] = files.as_slice() else {
+            return Err("not one proof".into());
+        };
+        let pass = proofs.join(name);
+        let folder = pass.parent().ok_or("a proof has a folder")?;
+        let modes = |file, of_folder| {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755))?;
+            fs::set_permissions(&pass, fs::Permissions::from_mode(file))?;
+            fs::set_permissions(folder, fs::Permissions::from_mode(of_folder))
+        };
+        modes(file_mode, 0o555)?;
+        assert!(
+            fs::write(folder.join("new"), "").is_err(),
+            "this user can still write into a read-only folder"
+        );
+        fs::write(&code, "changed")?;
+        let (passed, told) = verify()?;
+        fs::write(&code, &kept)?;
+        assert!(!passed);
+        let is_locked = file_mode == 0o444;
+        let says = "the earlier pass of these files cannot be removed";
+        assert_eq!(told.contains(says), is_locked, "{told}");
+        ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
+        if is_locked {
+            let again = verify()?.1;
+            assert!(!again.contains("stored result; no test ran"), "{again}");
+        }
+        modes(0o644, 0o755)?;
+        if !is_locked {
+            ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_faults_of_two_criteria_files_come_in_one_answer() -> Result<(), Box<dyn Error>> {
+    let files = ["features/one/criteria.json", "features/two/criteria.json"];
+    let gone =
+        json!({"kind": "test", "file": "packages/shared/src/gone.test.ts", "test": "is gone"});
+    let rule = json!({"kind": "rule", "rule": "no-such-rule"});
+    let case = case_from(repo("decide-two-plans", false)?, "", |repo| {
+        write_all(
+            repo,
+            &[(files[0], &criteria(&gone)), (files[1], &criteria(&rule))],
+        )
+    })?;
+    case.review("[]")?;
+    let answer = judged(&case)?;
+    for file in files {
+        let told = |line: &str| line.starts_with("proof-failed: ") && line.contains(file);
+        assert!(answer.err.lines().any(told), "{file}: {}", answer.err);
+    }
     Ok(())
 }
 
