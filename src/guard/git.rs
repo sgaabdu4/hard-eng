@@ -4,7 +4,7 @@ use super::shell::{RUN_TIME, Word};
 
 const HOOKS_PATH: &str = "core.hookspath";
 
-const GLOBAL: Form = Form {
+pub(super) const GLOBAL: Form = Form {
     values: "Cc",
     attached: "",
     long: &[
@@ -123,8 +123,10 @@ pub(super) fn judge(
     }
 }
 
-fn form(subcommand: &str) -> Option<Form> {
+pub(super) fn form(subcommand: &str) -> Option<Form> {
     let (values, attached, long): (_, _, &'static [&'static str]) = match subcommand {
+        "add" => ("", "", &["chmod", "pathspec-from-file"]),
+        "stash" => ("m", "", &["message", "pathspec-from-file"]),
         "commit" => (
             "mFcCtU",
             "uS",

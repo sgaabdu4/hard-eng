@@ -3,12 +3,14 @@ mod host;
 mod kill;
 mod options;
 mod shell;
+mod staging;
 mod values;
 mod wait;
 
 use options::{Argument, Form};
 pub(crate) use shell::is_pair;
 use shell::{Call, RUN_TIME, Word};
+use staging::Staging;
 use std::cell::OnceCell;
 
 /// Why a command is refused, with the step to take.
@@ -57,6 +59,7 @@ pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
     let asked = OnceCell::new();
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
+    let mut staged = None;
     let mut texts = vec![command.to_owned()];
     while let Some(text) = texts.pop() {
         let reading = match shell::read(&text) {
@@ -67,11 +70,13 @@ pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
             return Some(git::override_refusal("").text());
         }
         texts.extend(reading.quoted.iter().cloned());
+        let mut staging = Staging::default();
         for call in &reading.calls {
             if let Some(refusal) = kill::judge(&reading, call) {
                 return Some(refusal.text());
             }
             for made in values::calls(&reading, call, &mut left) {
+                staging.see(&reading, call, &made);
                 match judge(made, base, &mut texts) {
                     Some(Refusal::Merge(_)) if !(place.is_project)() => {}
                     Some(refusal) => return Some(refusal.text()),
@@ -79,6 +84,7 @@ pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
                 }
             }
         }
+        staged = staged.or(staging.refusal());
         let mut unread = reading.unread.iter().map(|word| program(word));
         if let Some(name) = unread.find(|word| PROGRAMS.contains(word))
             && unread.any(|word| DECIDING.contains(&word) || word.contains(RUN_TIME))
@@ -89,7 +95,7 @@ pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
         }
     }
     let waits = || wait::refusal(command).filter(|_| !place.in_background);
-    waits().map(Refusal::text)
+    staged.or_else(waits).map(Refusal::text)
 }
 
 /// The words of each program that a shell command starts, and of a program that only starts it.
