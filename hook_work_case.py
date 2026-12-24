@@ -383,6 +383,23 @@ def stops_exit() -> Generator[None]:
         raise dropped.pop()
 
 
+@contextlib.contextmanager
+def stops_wait() -> Generator[None]:
+    """A cleanup ends first; a stop that arrives meanwhile ends the run after it."""
+    asked: list[int] = []
+    held = {
+        number: signal.signal(number, lambda number, _frame: asked.append(number))
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM, signal.SIGINT)
+    }
+    try:
+        yield
+    finally:
+        for number, handler in held.items():
+            signal.signal(number, handler)
+        if asked:
+            signal.raise_signal(asked[0])
+
+
 def parser(entries: list[str]) -> argparse.ArgumentParser:
     command = argparse.ArgumentParser(
         prog="hook_work.py",
