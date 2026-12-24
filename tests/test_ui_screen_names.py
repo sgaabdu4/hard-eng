@@ -214,8 +214,32 @@ ALIASED = '{"compilerOptions": {"paths": {"#kit/*": ["src/components/*"]}}}\n'
             },
             "/orders",
         ),
+        (
+            {
+                "index.html": '<title>Old</title><script type="module" src="/src/main.tsx"></script>\n',
+                "src/main.tsx": 'createRoot(document.body).render(<App title="Old" />);\n',
+                ORDERS_PAGE: page(),
+            },
+            "/orders",
+        ),
+        (
+            {
+                "lib/theme/tokens.dart": 'const name = "Old";\n',
+                "src/locales/en.json": '{"title": "Old"}\n',
+                ORDERS_PAGE: page(),
+            },
+            "/orders",
+        ),
     ],
-    ids=["lib", "tsconfig", "no-screens", "dot-slash", "styles-and-helpers"],
+    ids=[
+        "lib",
+        "tsconfig",
+        "no-screens",
+        "dot-slash",
+        "styles-and-helpers",
+        "start-files",
+        "dart-styles-and-texts",
+    ],
 )
 def test_files_that_need_no_pair_of_their_own_stay_accepted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], text: str
