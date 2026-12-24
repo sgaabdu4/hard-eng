@@ -1,6 +1,6 @@
 use crate::fallow::{self, Diagnostic, VERSION};
 use crate::foreign;
-use crate::report::Outcome;
+use crate::report::{Location, Outcome};
 use crate::work::{CheckError, TempFolder, io};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -64,18 +64,41 @@ pub struct Answers<'a> {
     pub functions: &'a str,
 }
 
+/// The place, the name of the rule and its figures. A name holds no figure, so it stays when the
+/// function changes.
+type Named = BTreeSet<(String, Option<u32>, String, Option<String>)>;
+
 /// The functions with a score of `LIMIT` or more. `judged` are the source files, without test
 /// files, of the packages whose tests all ran, and `cover` is what these runs said. A judged file
 /// that `cover` does not hold was loaded by no test.
 pub fn read(answers: &Answers<'_>, judged: &BTreeSet<String>, cover: &Cover) -> Outcome {
-    scored(answers, judged, cover).map_or_else(Outcome::Invalid, fallow::outcome)
+    scored(answers, judged, cover, |_, _, _| true).map_or_else(Outcome::Invalid, outcome)
+}
+
+fn outcome(places: Named) -> Outcome {
+    if places.is_empty() {
+        return Outcome::Pass;
+    }
+    Outcome::Findings {
+        count: places.len(),
+        locations: places
+            .into_iter()
+            .map(|(file, line, rule, message)| Location {
+                file,
+                line,
+                rule: Some(rule),
+                message,
+            })
+            .collect(),
+    }
 }
 
 fn scored(
     answers: &Answers<'_>,
     judged: &BTreeSet<String>,
     cover: &Cover,
-) -> Result<fallow::Places, String> {
+    keep: impl Fn(&str, u32, u32) -> bool,
+) -> Result<Named, String> {
     if !matches!(answers.code, Some(0 | 1)) {
         return Err("Fallow could not list the functions of the project".into());
     }
@@ -100,7 +123,10 @@ fn scored(
     if !judged.iter().any(|file| cover.contains_key(file)) {
         return Err("the tests gave no cover for these files, so no function is judged".into());
     }
-    let mut places = fallow::not_read(judged, &listed);
+    let mut places: Named = fallow::not_read(judged, &listed)
+        .into_iter()
+        .map(|(file, line, rule)| (file, line, rule, None))
+        .collect();
     let mut files: BTreeMap<&str, Vec<&Function>> = BTreeMap::new();
     for function in functions {
         // No test calls a template that stands as text in a source file.
@@ -113,8 +139,11 @@ fn scored(
         functions.sort_by_key(|one| (one.line, std::cmp::Reverse(one.end()), one.col));
         let hits = cover.get(file).unwrap_or(&unloaded);
         for (function, lines) in functions.iter().zip(own_lines(&functions, hits)) {
-            if let Some(rule) = fault(function.cyclomatic, &lines) {
-                places.insert((file.to_owned(), Some(function.line), rule));
+            if let Some((rule, figures)) = fault(function.cyclomatic, &lines)
+                && keep(file, function.line, function.end())
+            {
+                let place = (file.to_owned(), Some(function.line));
+                places.insert((place.0, place.1, rule.to_owned(), Some(figures)));
             }
         }
     }
@@ -156,7 +185,7 @@ fn own_lines(functions: &[&Function], hits: &BTreeMap<u32, u64>) -> Vec<Lines> {
     own
 }
 
-fn fault(complexity: u32, lines: &Lines) -> Option<String> {
+fn fault(complexity: u32, lines: &Lines) -> Option<(&'static str, String)> {
     let run = |hits: &&u64| **hits > 0;
     let others = lines.others.iter().filter(run).count();
     let first = lines.first.iter().filter(run).count();
@@ -166,11 +195,15 @@ fn fault(complexity: u32, lines: &Lines) -> Option<String> {
         return None;
     }
     Some(if first == 1 && lines.others.is_empty() {
-        format!(
-            "hard-eng.risk-not-measured (complexity {complexity} on one line: put the body on lines of its own)"
+        (
+            "hard-eng.risk-not-measured",
+            format!("complexity {complexity} on one line: put the body on lines of its own"),
         )
     } else {
-        format!("hard-eng.risk (complexity {complexity}, tests run {tested} of its {all} lines)")
+        (
+            "hard-eng.risk",
+            format!("complexity {complexity}, tests run {tested} of its {all} lines"),
+        )
     })
 }
 
@@ -186,13 +219,14 @@ fn reaches_limit(complexity: u32, untested: usize, lines: usize) -> bool {
     score >= u128::from(LIMIT) * all
 }
 
-/// Lists each function of the project and judges those in `judged`.
+/// Lists each function of the project and judges those in `judged` that `keep` names by their file,
+/// first line and last line.
 pub fn run(
     fallow: &Path,
     root: &Path,
     judged: &BTreeSet<String>,
     cover: &Cover,
-    _keep: impl Fn(&str, u32, u32) -> bool,
+    keep: impl Fn(&str, u32, u32) -> bool,
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
     let judged: BTreeSet<String> = judged
@@ -218,5 +252,5 @@ pub fn run(
         code: done.status.code(),
         functions: str::from_utf8(&done.stdout).unwrap_or_default(),
     };
-    Ok(read(&answers, &judged, cover))
+    Ok(scored(&answers, &judged, cover, keep).map_or_else(Outcome::Invalid, outcome))
 }
