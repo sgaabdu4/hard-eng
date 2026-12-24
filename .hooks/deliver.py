@@ -90,6 +90,17 @@ def add_spec_run_command(add_parser: Callable[..., ArgumentParser]) -> None:
         )
 
 
+def add_lookup_commands(add_parser: Callable[..., ArgumentParser]) -> None:
+    add_parser(
+        "decisions",
+        help="Print each Decision line of the plans that holds every given word",
+    ).add_argument("words", nargs="*")
+    add_parser(
+        "hot-paths",
+        help="List known slow patterns in the named files, else the whole repository",
+    ).add_argument("paths", nargs="*")
+
+
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     add_parser(
@@ -115,14 +126,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
         "shard-times",
         help="Rewrite hard-eng.shard-times.json from the JUnit files or folders of CI runs",
     ).add_argument("runs", nargs="*", type=Path)
-    add_parser(
-        "decisions",
-        help="Print each Decision line of the plans that holds every given word",
-    ).add_argument("words", nargs="*")
-    add_parser(
-        "hot-paths",
-        help="List known slow patterns in the named files, else the whole repository",
-    ).add_argument("paths", nargs="*")
+    add_lookup_commands(add_parser)
     mutating = add_parser(
         "mutation",
         help="Report changed lines whose tests miss small deliberate bugs",
