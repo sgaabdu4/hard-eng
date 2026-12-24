@@ -152,7 +152,7 @@ fn a_finding_of_each_other_job_is_told_too() -> Fine {
 fn a_project_that_the_jobs_refuse_is_still_judged_by_the_rules_and_never_passes() -> Fine {
     let repo = repo("whole-refused", false)?;
     fs::remove_dir_all(repo.root.join("packages"))?;
-    fs::remove_file(repo.root.join("package.json"))?;
+    fs::write(repo.root.join("bunfig.toml"), "[test]\nmade_up = true\n")?;
     fs::write(repo.root.join("load.ts"), DROP_NONE)?;
     commit(&repo)?;
     let told = whole(&repo)?;
@@ -177,6 +177,26 @@ fn a_project_that_the_jobs_refuse_is_still_judged_by_the_rules_and_never_passes(
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(1), "{}", told.said);
     assert_eq!(told.report["counts"], serde_json::json!({}));
+    Ok(())
+}
+
+#[test]
+fn a_project_with_no_package_names_each_file_that_no_type_job_judged() -> Fine {
+    let repo = repo("whole-no-package", false)?;
+    fs::remove_dir_all(repo.root.join("packages"))?;
+    fs::remove_file(repo.root.join("package.json"))?;
+    fs::write(repo.root.join("load.ts"), DROP_NONE)?;
+    fs::write(repo.root.join("main.sql"), "select 1;\n")?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    assert_eq!(told.code, Some(1), "{}", told.said);
+    for part in [
+        "load.ts:3 own-rules silent-drops",
+        "with no answer of the types job: load.ts",
+        "read by no job: .sql, main.sql",
+    ] {
+        assert!(told.said.contains(part), "{}", told.said);
+    }
     Ok(())
 }
 
