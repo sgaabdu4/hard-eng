@@ -707,12 +707,19 @@ def plan_inputs(
 
 
 def with_plan(
-    record: dict[str, object], rel: str, digest: str, decisions: list[str]
+    record: dict[str, object],
+    rel: str,
+    digest: str,
+    decisions: list[str],
+    further: list[str],
 ) -> None:
-    """Set the plan of this run on its record, and the Decision lines of the plan; a record carried from an earlier run keeps none of its own."""
+    """Set the plan of this run on its record, the further plans, also one with no Decision line yet, and the Decision lines; a record carried from an earlier run keeps none of its own."""
     record.pop("decisions", None)
+    record.pop("plans", None)
     if rel:
         record.update(plan=rel, plan_sha256=digest)
+    if further:
+        record["plans"] = further
     if decisions:
         record["decisions"] = decisions
 
@@ -762,6 +769,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     )
     from look_records import (
         lacks_record,
+        mark_uncaptured,
         stale_problem,
         with_owner_lines,
     )
@@ -838,8 +846,12 @@ def look_command(root: Path, argv: list[str]) -> int:
         )
         record = combined(images, held, base, fresh, root, head)
         stamped(record, [entry.key for entry in run], design_digest)
+        mark_uncaptured(root, record)
         record.update(head=head, tree=tree)
-        with_plan(record, rel_plan, plan_digest, decisions)
+        further = [
+            committed_plan(root, Path(plan), head)[0] for plan in (args.plan or [])[1:]
+        ]
+        with_plan(record, rel_plan, plan_digest, decisions, further)
         with_owner_lines(record, root, head, digests, rules, (old, same), start)
         with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]

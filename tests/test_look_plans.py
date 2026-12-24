@@ -76,3 +76,38 @@ def test_a_record_with_two_plans_carries_to_a_later_head(
     head = look.head_and_tree(project)[0]
     [carried] = look_records.records_for(project, head)
     assert carried["decisions"] == first["decisions"]
+
+
+def test_a_plan_path_with_a_space_carries_its_record(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    spaced = "features/my leads/PLAN.md"
+    text = full_plan("Show the status of a lead.", f"Surface: Existing\n\n{CHIP}")
+    (project / spaced).parent.mkdir(parents=True)
+    (project / spaced).write_text(text)
+    commit(project, "spaced plan")
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, {}))
+    run_look(project, "claude", images, extra=["--plan", spaced])
+    next_head(project)
+    assert len(look_records.records_for(project, look.head_and_tree(project)[0])) == 1
+
+
+def test_a_first_decision_in_the_second_plan_ends_the_carry(
+    tmp_path: Path, project: Path
+) -> None:
+    import look_records
+
+    decision_plan(project)
+    other_plan(project)
+    bare = (project / OTHER).read_text()
+    (project / OTHER).write_text(bare.replace(CHIP, "No choice yet."))
+    commit(project, "no decision yet")
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, {}))
+    run_look(project, "claude", images, extra=["--plan", PLAN, "--plan", OTHER])
+    (project / OTHER).write_text(bare)
+    commit(project, "first decision")
+    assert not look_records.records_for(project, look.head_and_tree(project)[0])
