@@ -213,6 +213,14 @@ fn run_checks(
         ],
     };
     let mut notes = Vec::new();
+    let rules_key = |context: &Context<'_>| {
+        let disk = store.as_ref().and(context.disk().as_ref().ok())?;
+        let (tree, base) = (&context.tree, &context.base);
+        Some(diff_key(jobs::OWN_RULES, tree, base, &diff_identity, disk))
+    };
+    let first_rules_key = own_rules::reads(&context.changes)
+        .then(|| rules_key(&context))
+        .flatten();
 
     if let Ok(disk) = context.disk()
         && let Some(cause) = context.judged(disk).fault()
@@ -236,8 +244,18 @@ fn run_checks(
                 None
             }
         };
-        let restored = match (&store, &saved) {
-            (Some(store), Some(entry)) => entry.restore(store, name)?,
+        let restored = match (&store, &saved, &first_rules_key) {
+            (Some(store), Some(entry), _) => entry.restore(store, name)?,
+            (Some(store), None, Some(key)) if name == jobs::OWN_RULES => {
+                let found = match store.lookup(key) {
+                    Lookup::Report(report) => own_rules::restored(&context.dir, &report, key)?,
+                    _ => None,
+                };
+                found.map(|(job, said)| {
+                    notes = said;
+                    job
+                })
+            }
             _ => None,
         };
         let hit = restored.is_some();
@@ -322,6 +340,14 @@ fn run_checks(
             return Ok(changed(job.name, ledger));
         }
     }
+    let rules_key = first_rules_key.filter(|key| rules_key(&context).as_ref() == Some(key));
+    if rules_key.is_none()
+        && finished
+            .iter()
+            .any(|(job, hit, _)| *hit && job.name == jobs::OWN_RULES)
+    {
+        return Ok(changed(jobs::OWN_RULES, ledger));
+    }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
     for (mut job, hit, entry) in finished {
@@ -339,6 +365,13 @@ fn run_checks(
         } else {
             if entry.is_some() && refusal.is_none() {
                 context.save(&job, &compiled);
+            }
+            if let (Some(store), Some(key), None) = (&store, &rules_key, refusal)
+                && job.name == jobs::OWN_RULES
+                && !matches!(job.outcome, Outcome::Invalid(_))
+                && let Ok(report) = fs::read(&job.evidence)
+            {
+                let _ = store.save_report(key, &report);
             }
             write_record(&context.stamp(), &job)?
         };
