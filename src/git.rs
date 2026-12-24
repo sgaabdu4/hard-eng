@@ -1210,6 +1210,25 @@ pub(crate) fn added_lines_keeping(
     Ok((added, kept))
 }
 
+/// The text at `base` of each file in `wanted` that the working tree holds changed.
+pub(crate) fn modified_texts(
+    root: &Path,
+    base: &str,
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>, GitError> {
+    let mut entries = raw_entries(root, base)?;
+    entries.retain(|entry| {
+        entry.status == 'M' && !has_no_lines(entry) && wanted.contains(entry.path.as_str())
+    });
+    let ids: Vec<&str> = entries.iter().map(|entry| entry.src_sha.as_str()).collect();
+    let olds = blobs(root, &ids)?;
+    let paths = entries.into_iter().map(|entry| entry.path);
+    Ok(paths
+        .zip(olds)
+        .filter_map(|(path, old)| Some((path, String::from_utf8(old).ok()?)))
+        .collect())
+}
+
 /// The path and the text at `base` of each file in `wanted` that Git calls renamed in `tree`.
 pub(crate) fn renamed(
     root: &Path,

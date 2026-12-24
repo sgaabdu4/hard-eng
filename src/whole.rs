@@ -1,6 +1,7 @@
 use crate::check::{self, Options};
 use crate::git::{self, Change, TreeHasher};
 use crate::own_rules;
+use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
@@ -60,7 +61,8 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         .iter()
         .any(|(job, _)| *job == jobs::OWN_RULES);
     if own_rules::reads(&root, &changes) && !has_rules {
-        match rules_alone(&root, &dir, &base, &tree, &changes) {
+        let reformatted = Reformatted::new(&root, &base, &options.tools.bun);
+        match rules_alone(&root, &dir, &reformatted, &base, &tree, &changes) {
             Ok(outcome) => ledger.outcomes.push((jobs::OWN_RULES, outcome)),
             Err(error) => seen.stopped.push(format!("{}: {error}", jobs::OWN_RULES)),
         }
@@ -101,6 +103,7 @@ fn refuse_records(root: &Path, options: &Options) -> Result<(), CheckError> {
 fn rules_alone(
     root: &Path,
     dir: &Path,
+    reformatted: &Reformatted<'_>,
     base: &str,
     tree: &str,
     changes: &[Change],
@@ -119,6 +122,7 @@ fn rules_alone(
         tree,
         changes,
         added: &added,
+        reformatted,
         texts,
     })?;
     Ok(job.outcome)

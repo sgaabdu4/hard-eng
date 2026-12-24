@@ -2,10 +2,11 @@ use crate::booking::Hashing;
 use crate::check::{self, Options};
 use crate::git;
 use crate::own_format::Split;
+use crate::reformatted::{Texts, formatted};
 use crate::report::Outcome;
 use crate::whole::some;
-use crate::work::{self, CheckError, Summary, TempFolder, Tool, io};
-use crate::{analyzer, jobs, tsc};
+use crate::work::{CheckError, Summary, TempFolder, io};
+use crate::{analyzer, jobs, tsc, work};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,7 +17,6 @@ const NAMED: usize = 20;
 const DART: &str = "hard-eng setup: there is nothing for setup to do in a Dart app, because it formats JavaScript and TypeScript files and sets their type settings. To judge the app, run hard-eng check --base <commit>.";
 
 type Places = BTreeSet<(String, String)>;
-type Texts = BTreeMap<String, Vec<u8>>;
 
 /// The text of a file before and after setup.
 struct Change {
@@ -152,40 +152,6 @@ fn judged(
         }
     }
     Ok((untidy.is_empty(), left.is_empty()))
-}
-
-/// The new text of each file, and what the format tool said about a file that it cannot read. It
-/// works on copies, so nothing in the project changes before each new text is known.
-fn formatted(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
-    const AT_ONCE: usize = 1000;
-    let mut heard = Vec::new();
-    if texts.is_empty() {
-        return Ok((Texts::new(), heard));
-    }
-    let copies = TempFolder::create("hard-eng-format")?;
-    for (file, text) in texts {
-        let copy = copies.path().join(file);
-        if let Some(folder) = copy.parent() {
-            fs::create_dir_all(folder).map_err(io)?;
-        }
-        fs::write(copy, text).map_err(io)?;
-    }
-    let files: Vec<String> = texts.keys().cloned().collect();
-    for part in files.chunks(AT_ONCE) {
-        let mut command = work::tool_command(&bun.path()?, copies.path());
-        command.args(check::format_args("--write", part));
-        let output = command.output().map_err(work::bun_error)?;
-        if !output.status.success() {
-            let said = check::escaped_output(&[output.stdout, output.stderr].concat());
-            heard.extend(said.lines().map(str::to_owned));
-            heard.push("The format tool cannot read each file, see above.".into());
-        }
-    }
-    let new = files.iter().map(|file| {
-        let text = fs::read(copies.path().join(file)).map_err(io)?;
-        Ok((file.clone(), text))
-    });
-    Ok((new.collect::<Result<_, CheckError>>()?, heard))
 }
 
 /// Writes the files and makes the commit. When one of both fails, each file gets its old text back.

@@ -2,6 +2,7 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
+use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::tsc;
 use crate::verify::is_test_file;
@@ -189,12 +190,19 @@ pub fn counted(packages: &BTreeSet<&str>, path: &str) -> bool {
         })
 }
 
-fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
+fn owed_added(loaded: &Loaded) -> Result<git::Added, CheckError> {
     let packages = loaded.pick.packages();
-    let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
-        owes(loaded, &packages, path)
-    })?;
-    from_added(loaded, &added)
+    let owed = |path: &str| owes(loaded, &packages, path);
+    Ok(git::added_lines_matching(
+        &loaded.root,
+        &loaded.base,
+        &loaded.changes,
+        owed,
+    )?)
+}
+
+fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
+    from_added(loaded, &owed_added(loaded)?)
 }
 
 fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, CheckError> {
@@ -336,6 +344,44 @@ fn has_no_code(
     }
 }
 
+/// The file, the line and the rule of each finding. A file that has no code leaves `required`.
+fn uncovered(
+    changed: &[Changed],
+    listed: &BTreeMap<String, BTreeMap<u32, u64>>,
+    required: &mut BTreeSet<String>,
+    has_no_code: &mut dyn FnMut(&str) -> Result<bool, CheckError>,
+) -> Result<Vec<(String, u32, String)>, CheckError> {
+    let mut findings = Vec::new();
+    for item in changed {
+        let mut found = |line: u32, rule: String| findings.push((item.file.clone(), line, rule));
+        if item.unknown {
+            found(1, UNKNOWN.to_owned());
+            continue;
+        }
+        match (listed.get(&item.file), &item.repair) {
+            (Some(hits), Some(repair)) => {
+                for (line, _) in hits.iter().filter(|(_, hits)| **hits == 0) {
+                    found(*line, format!("{UNCOVERED} (Bun line {line}, {repair})"));
+                }
+            }
+            (Some(hits), None) => {
+                for line in item.lines.iter().filter(|line| hits.get(line) == Some(&0)) {
+                    found(*line, UNCOVERED.to_owned());
+                }
+            }
+            (None, Some(repair)) => found(1, format!("{NOT_LOADED} ({repair})")),
+            (None, None) if has_no_code(&item.file)? => {
+                required.remove(&item.file);
+            }
+            (None, None) => {
+                let first = item.lines.first().copied().unwrap_or(1);
+                found(first, NOT_LOADED.to_owned());
+            }
+        }
+    }
+    Ok(findings)
+}
+
 fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
     serde_json::json!({ "file": file, "line": line, "rule": rule })
 }
@@ -361,7 +407,8 @@ fn judge(
     source: &Source,
     lease: &Booking<'_>,
 ) -> Result<(Job, BTreeSet<String>), CheckError> {
-    let changed = changed_source(loaded)?;
+    let added = owed_added(loaded)?;
+    let mut changed = from_added(loaded, &added)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
     let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
     let evidence = dir.join(crate::store::COVERAGE);
@@ -392,42 +439,20 @@ fn judge(
             Outcome::Invalid(why)
         }
         Ok(listed) => {
-            let mut findings = Vec::new();
-            for item in &changed {
-                if item.unknown {
-                    findings.push(finding(&item.file, 1, UNKNOWN));
-                    continue;
-                }
-                match (listed.get(&item.file), &item.repair) {
-                    (Some(hits), Some(repair)) => {
-                        findings.extend(hits.iter().filter(|(_, hits)| **hits == 0).map(
-                            |(line, _)| {
-                                finding(
-                                    &item.file,
-                                    *line,
-                                    &format!("{UNCOVERED} (Bun line {line}, {repair})"),
-                                )
-                            },
-                        ))
-                    }
-                    (Some(hits), None) => findings.extend(
-                        item.lines
-                            .iter()
-                            .filter(|line| hits.get(line) == Some(&0))
-                            .map(|line| finding(&item.file, *line, UNCOVERED)),
-                    ),
-                    (None, Some(repair)) => {
-                        findings.push(finding(&item.file, 1, &format!("{NOT_LOADED} ({repair})")))
-                    }
-                    (None, None) if has_no_code(lease, bun, &loaded.root, &item.file)? => {
-                        required.remove(&item.file);
-                    }
-                    (None, None) => {
-                        let first = item.lines.first().copied().unwrap_or(1);
-                        findings.push(finding(&item.file, first, NOT_LOADED));
-                    }
-                }
+            let mut probe = |file: &str| has_no_code(lease, bun, &loaded.root, file);
+            let mut findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
+            let blamed = findings.iter().map(|(file, ..)| file.as_str()).collect();
+            let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
+            if let Some(narrowed) = reformatted.narrowed(&added, &blamed)? {
+                changed = from_added(loaded, &narrowed.added)?;
+                let is_left = |file: &String| changed.iter().any(|item| item.file == *file);
+                required.retain(|file| listed.contains_key(file) || is_left(file));
+                findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
             }
+            let findings: Vec<_> = findings
+                .iter()
+                .map(|(file, line, rule)| finding(file, *line, rule))
+                .collect();
             let total: usize = changed.iter().map(|item| item.lines.len()).sum();
             let body = serde_json::json!({ "changed_lines": total, "findings": findings });
             fs::write(&evidence, body.to_string()).map_err(io)?;
