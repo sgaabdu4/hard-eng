@@ -92,8 +92,10 @@ impl Lab {
             .split_once("With no defect, reply ")
             .ok_or("no form")?;
         let (reply, _) = rest.split_once(". `diff` is").ok_or("no end of the form")?;
+        let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
+        let end = end.lines().next().ok_or("no word of the end mark")?;
         let file = self.top.join("reply.json");
-        fs::write(&file, reply)?;
+        fs::write(&file, reply.replace("<end mark>", end))?;
         let said = self.review(&["--reply", hard_eng::git::path_text(&file)?])?;
         assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
         Ok(())
