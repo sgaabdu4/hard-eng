@@ -538,15 +538,28 @@ fn an_added_rule_that_the_analyzer_ignores_is_refused() -> Fine {
     let old = "analyzer:\n  errors:\n    dead_code: ignore\n";
     let base = [APP, &[("analysis_options.yaml", old)]].concat();
     let new = format!(
-        "{old}    unused_import: ignore # later\n    todo: warning\n    unused_field: false\n    unused_label:\n      ignore\nformat:\n  mode: ignore\nlinter:\n  rules:\n    avoid_print: false\n"
+        "{old}    unused_import: ignore # later\n    todo: warning\n    unused_field: false\n    unused_label:\n      ignore\n    unused_import_prefix: IGNORE\n    unused_shown_name: \"False\"\nformat:\n  mode: ignore\nlinter:\n  rules:\n    avoid_print: false\n"
     );
-    let project = Project::new("dart-jobs-rule", &base, &[("analysis_options.yaml", &new)])?;
+    let shared = "analyzer:\n  errors:\n    unused_catch: ignore\n";
+    let edits = [
+        ("analysis_options.yaml", new.as_str()),
+        ("tool/shared.yaml", shared),
+        ("tool/other.yaml", "errors:\n  unused_catch: ignore\n"),
+    ];
+    let project = Project::new("dart-jobs-rule", &base, &edits)?;
     let said = project.run("check", 1)?;
     let lines = said
         .lines()
         .filter(|line| line.ends_with("(switch-offs-added)"));
     let places: Vec<_> = lines.filter_map(|line| line.split(' ').next()).collect();
-    let wanted = [4, 6, 7].map(|line| format!("analysis_options.yaml:{line}"));
+    let wanted = [
+        "analysis_options.yaml:4",
+        "analysis_options.yaml:6",
+        "analysis_options.yaml:7",
+        "analysis_options.yaml:9",
+        "analysis_options.yaml:10",
+        "tool/shared.yaml:3",
+    ];
     assert_eq!(places, wanted, "{said}");
     Ok(())
 }
