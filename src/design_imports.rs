@@ -373,6 +373,7 @@ pub(crate) struct Tree<'a> {
     pub read: &'a dyn Fn(&str) -> Option<String>,
     pub packages: BTreeMap<String, Package>,
     aliases: std::cell::RefCell<BTreeMap<String, Aliases>>,
+    page_endings: std::cell::RefCell<BTreeMap<String, Option<Vec<String>>>>,
 }
 
 /// Each folder above a path, the nearest first and the root, as an empty text, last.
@@ -443,7 +444,18 @@ impl<'a> Tree<'a> {
             read,
             packages,
             aliases: Default::default(),
+            page_endings: Default::default(),
         }
+    }
+
+    pub(crate) fn page_endings(&self, folder: &str) -> Option<Vec<String>> {
+        let held = self.page_endings.borrow().get(folder).cloned();
+        held.unwrap_or_else(|| {
+            let read = crate::design_pages::page_endings(self, folder);
+            let mut kept = self.page_endings.borrow_mut();
+            kept.insert(folder.to_owned(), read.clone());
+            read
+        })
     }
 
     /// The folder of the nearest `package.json` above a file.

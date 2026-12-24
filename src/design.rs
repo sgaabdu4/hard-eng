@@ -390,11 +390,23 @@ fn new_variants(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
     gained.collect()
 }
 
+/// The words of a text, where both marks of a list are one.
+fn rule_words(text: &str) -> Vec<&str> {
+    let lines = text.lines().map(|line| {
+        let line = line.trim_start();
+        line.strip_prefix("* ")
+            .map_or(("", line), |rest| ("-", rest))
+    });
+    lines
+        .flat_map(|(mark, rest)| mark.split_whitespace().chain(rest.split_whitespace()))
+        .collect()
+}
+
 /// The written design rules are a part of the design. A line that only breaks elsewhere is no change.
 fn new_rules(before: Option<String>, now: Option<String>) -> Option<Delta> {
     let before = before?;
     let now = now.unwrap_or_default();
-    (!before.split_whitespace().eq(now.split_whitespace())).then(|| Delta {
+    (rule_words(&before) != rule_words(&now)).then(|| Delta {
         subject: RULES_FILE.to_owned(),
         what: RULES,
         file: RULES_FILE.to_owned(),
