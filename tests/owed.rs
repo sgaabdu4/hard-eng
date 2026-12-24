@@ -1161,7 +1161,7 @@ fn settings_input(repo: &mut ws::Repo, case: &str) -> Fine {
         "package.json" | "jsconfig.json" | "tsconfig.json" => {
             fs::write(root.with_file_name(case), "{}")?
         }
-        "node_modules" => fs::create_dir(root.with_file_name(case))?,
+        "node_modules" => fs::create_dir_all(root.with_file_name(case).join("one"))?,
         "sibling-dangling" => symlink("absent", root.with_file_name("alias"))?,
         "sibling-outside" => symlink(".git", root.with_file_name("alias"))?,
         "nested" => fs::create_dir_all(extra.join(".git"))?,

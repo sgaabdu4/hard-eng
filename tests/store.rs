@@ -1640,7 +1640,7 @@ fn an_input_that_cannot_be_named_means_the_run_fails_and_nothing_is_stored() -> 
     assert!(passed(&hoisted)?.contains("miss, stored"));
     assert!(passed(&hoisted)?.contains("result store: hit"));
     let parent = hoisted.root.parent().ok_or("parent")?;
-    fs::create_dir(parent.join("node_modules"))?;
+    fs::create_dir_all(parent.join("node_modules/one"))?;
     let said = unsettled(&hoisted)?;
     assert!(note(&said).contains("node_modules lies above"), "{said}");
 
