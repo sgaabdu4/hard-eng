@@ -175,14 +175,21 @@ fn a_kept_failure_ends_with_the_next_change_of_the_file() -> Fine {
 #[test]
 fn a_type_check_that_misses_a_file_runs_again() -> Fine {
     let repo = ready("short-missing")?;
-    repo.append(LIST, "\nexport { gone } from \"./gone.ts\";\n")?;
     let numbers = [("HARD_ENG_STATS", "1")];
-    for _ in 0..2 {
-        let said = say(&repo.run_with_env("check", &numbers)?);
-        assert!(said.contains(" TS2307: "), "{said}");
-        if cfg!(target_os = "linux") {
-            assert!(said.contains("memory booking: starts, js-types "), "{said}");
+    for (line, code) in [
+        ("export { gone } from \"./gone.ts\";", " TS2307: "),
+        ("import \"./gone.ts\";", " TS2882: "),
+        ("declare module \"./gone.ts\" {}", " TS2664: "),
+    ] {
+        repo.append(LIST, &format!("\n{line}\n"))?;
+        for _ in 0..2 {
+            let said = say(&repo.run_with_env("check", &numbers)?);
+            assert!(said.contains(code), "{said}");
+            if cfg!(target_os = "linux") {
+                assert!(said.contains("memory booking: starts, js-types "), "{said}");
+            }
         }
+        repo.edit(LIST, |text| text.replace(&format!("\n{line}\n"), ""))?;
     }
     Ok(())
 }
@@ -216,5 +223,25 @@ fn a_passed_verify_prints_the_same_text_from_the_store() -> Fine {
     assert!(first.status.success(), "{}", say(&first));
     assert_eq!(say(&first).lines().count(), 2, "{}", say(&first));
     assert_eq!(say(&repo.run("verify")?), say(&first));
+    Ok(())
+}
+
+#[test]
+fn a_store_that_cannot_be_written_is_told_without_a_request() -> Fine {
+    let repo = ready("short-unwritable")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    repo.run("check")?;
+    let store = repo.xdg.join("hard-eng/store");
+    std::fs::remove_dir_all(&store)?;
+    std::fs::write(&store, "no folder")?;
+    let out = repo.run("verify")?;
+    let said = say(&out);
+    assert!(
+        out.status.success() && said.contains("not stored ("),
+        "{said}"
+    );
     Ok(())
 }

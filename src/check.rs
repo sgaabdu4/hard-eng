@@ -616,18 +616,27 @@ impl Context<'_> {
 
 /// The key does not name a file outside the project, so a report that misses one can go out of date.
 fn misses_a_file(outcome: &Outcome) -> bool {
-    const MISSING: [&str; 9] = [
-        "TS2307", "TS2688", "TS2732", "TS2792", "TS2834", "TS2835", "TS5083", "TS6053", "TS7016",
+    const CODES: [&str; 11] = [
+        "TS2307", "TS2664", "TS2688", "TS2732", "TS2792", "TS2834", "TS2835", "TS2882", "TS5083",
+        "TS6053", "TS7016",
+    ];
+    const WORDS: [&str; 5] = [
+        "find module",
+        "find file",
+        "find a declaration file",
+        "find type definition file",
+        "not found",
     ];
     let Outcome::Findings { locations, count } = outcome else {
         return false;
     };
-    let has_place = locations.len() == *count;
     let missing = |place: &Location| {
-        let rule = place.rule.as_deref();
-        rule.is_some_and(|rule| MISSING.contains(&rule))
+        let rule = place.rule.as_deref().unwrap_or_default();
+        let is_code = CODES.contains(&rule);
+        let said = place.message.as_deref().unwrap_or_default();
+        is_code || rule.starts_with("TS") && WORDS.iter().any(|words| said.contains(words))
     };
-    !has_place || locations.iter().any(missing)
+    locations.len() != *count || locations.iter().any(missing)
 }
 
 fn pinned(name: &str) -> Result<String, CheckError> {

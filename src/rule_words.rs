@@ -99,7 +99,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "ui-drag-source",
-        "dragging is written by hand. Use a maintained drag library, which also gives touch and keyboard moves",
+        "this drag code leaves out keyboard, touch or text input. Use a maintained drag library with a keyboard sensor, and drag by a handle",
     ),
     (
         "ui-duplicate-react-key",
