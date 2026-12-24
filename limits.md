@@ -482,8 +482,8 @@ The others have limits:
 
 ## Dead code, copies and complexity
 
-- No check calls Fallow yet, and nothing works out the list of generated files. Until then a generated file is judged as any other one. The part for the risk score takes no such list, so its caller must leave these files out.
-- No check calls the risk score yet. The caller must give the cover of whole test runs. A file that is not in the cover counts as loaded by no test, so a package whose tests did not run must stay out of the judged files.
+- No check calls the search of Fallow for dead code and copies yet, and nothing works out its list of generated files. Until then a generated file is judged there as any other one.
+- The risk score takes the cover of whole test runs. A file that is not in the cover counts as loaded by no test. `test-rules` gives it the cover after a passed `js-test`, and leaves generated files out.
 - The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
 - A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
 - React Doctor is not used. 27 rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
@@ -495,7 +495,18 @@ The others have limits:
 - A file that only an `.ignore` file above the project hides is `fallow/not-read`, and the answer does not name that file. A Vue or Svelte file that is hidden so is not named at all.
 - A test file is `fallow/unused-file` when its package has no `test` script that starts `bun test` and no `@types/bun`.
 - A link to a file of the project is judged only for its use. Its text is judged at its target.
-- A finding has no name that stays the same when the function changes: `fallow/unused-file` has no line, `fallow/high-complexity` has only the line of the start of the function, and the risk score writes its numbers into the name. A comparison with an older state of the project must take this into account.
+- A finding has no place that stays the same when the file changes: `fallow/unused-file` has no line, and `fallow/high-complexity` and the risk score have only the line of the start of the function. A comparison with an older state of the project must take this into account.
+
+## Limits of the test rules
+
+- The floor is for the whole package. A package that is far below 70% fails on each change of one of its files, also a change of a file that is no source, until enough tests are there.
+- A package with no test file of Bun is not judged, also one that only Playwright tests. A change that removes the last test file of a package is a finding of `js-test`.
+- A file that no test loads counts only the lines on which a statement starts, and Bun lists more lines for a loaded file, such as the further lines of a long call, of an object or of JSX. So such a file weighs less than it would after a test loads it, and a package can pass with more untested code than the percent says.
+- A file that cannot be parsed, and that no test loads, counts each line with text.
+- In a file that no test loads, an import that serves only as a type but has no `type` counts as a line when the file has other code. A `namespace` that holds only types can count one line.
+- The risk score judges a function that holds a changed line. A change that only removes lines, also lines of a test, judges no function; the floor still counts the cover of the package.
+- The 60 s are the time on the machine that ran the tests, so a busy machine can push a file over. Each test file that ran is judged, not only a changed one. A test file has no way to ask for more time.
+- A project cannot change the floor, the score or the time.
 
 ## Dart tests, coverage and format
 
