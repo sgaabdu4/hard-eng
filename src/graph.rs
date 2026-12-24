@@ -558,7 +558,7 @@ fn workspace_patterns(manifest: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-const DEPENDENCY_SECTIONS: [&str; 4] = [
+pub(crate) const DEPENDENCY_SECTIONS: [&str; 4] = [
     "dependencies",
     "devDependencies",
     "optionalDependencies",
