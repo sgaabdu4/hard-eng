@@ -31,6 +31,14 @@ const boxesOf = (el) => {
   range.selectNodeContents(el);
   return [...range.getClientRects()];
 };
+const rowBoxes = (el) => {
+  const s = getComputedStyle(el);
+  return /^(absolute|fixed)$/.test(s.position) || cutOut(s) ? [] : boxesOf(el).filter((r) => r.width > 1 && r.height > 1);
+};
+const listRow = (el, b, part) => {
+  for (let n = el; n !== part; n = n.parentElement) for (let o = n.nextElementSibling; o; o = o.nextElementSibling) if (o.localName === n.localName && o.className === n.className && o.querySelector(CONTROLS) && o.getBoundingClientRect().top >= b.bottom - 1) return true;
+  return false;
+};
 const underTitle = (el, b) => {
   if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
   let block = pageHead;
@@ -40,11 +48,11 @@ const underTitle = (el, b) => {
   const row = [];
   let next = block.nextElementSibling;
   for (; next && !next.contains(el); next = next.nextElementSibling) {
-    const boxes = boxesOf(next);
+    const boxes = rowBoxes(next);
     if (!boxes.every((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1)) return false;
     if (boxes.length) row.push(next);
   }
-  if (!next) return false;
+  if (!next || (holder.matches("main,[role=main]") && listRow(el, b, next))) return false;
   row.push(next);
   for (let n = el.parentElement; n !== holder; n = n.parentElement) if (boxed(n) || getComputedStyle(n).boxShadow !== "none") return false;
   const above = (r) => r.bottom <= b.top + 1, inRow = (n) => row.some((part) => part.contains(n));
