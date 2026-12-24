@@ -1,5 +1,9 @@
+#[cfg(target_os = "linux")]
+mod counted;
 mod dart_sdk;
 mod faults;
+#[cfg(target_os = "linux")]
+mod hook_work;
 mod learn;
 mod scratch;
 mod support;
