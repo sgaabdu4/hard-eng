@@ -41,6 +41,13 @@ near:
 }
 
 #[test]
+fn every_embedded_rule_file_passes_its_own_examples() -> Result<(), String> {
+    let checked = Engine::load(FILES)?;
+    assert_eq!(checked.rules.len(), Engine::embedded()?.rules.len());
+    Ok(())
+}
+
+#[test]
 fn later_calls_keep_their_lines_after_a_damaged_initializer() -> Result<(), String> {
     let engine = Engine::embedded()?;
     for (id, path, text, want) in [
@@ -455,7 +462,7 @@ near: ['void run() { badger(); }']
     ])?;
     assert!(scan.partial_files.is_empty());
     assert_eq!(scan.findings.len(), 2);
-    assert_eq!(engine.parses.get(), 1);
+    assert_eq!(engine.parses.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(
         engine
             .scan([("lib/x.dart", "void run( {")])?
@@ -639,7 +646,7 @@ fn generated_sources_are_skipped_before_parsing() -> Result<(), String> {
                 .is_empty()
         );
     }
-    assert_eq!(engine.parses.get(), 3);
+    assert_eq!(engine.parses.load(std::sync::atomic::Ordering::Relaxed), 3);
     Ok(())
 }
 
@@ -1006,7 +1013,7 @@ near:
         .findings;
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].file, "a.ts");
-    assert_eq!(engine.parses.get(), 2);
+    assert_eq!(engine.parses.load(std::sync::atomic::Ordering::Relaxed), 2);
     refused(&numbers.replace("below:", "belwo:"), "belwo");
     refused(&numbers.replace("VALUE:", "TYPO:"), "TYPO");
     Ok(())
@@ -1101,7 +1108,7 @@ fn two_rules_share_one_parse_and_both_files_are_read() -> Result<(), String> {
     let second = SAMPLE.replace("first", "second");
     let engine = Engine::load(&[(NAME, SAMPLE), ("second.typescript.yml", &second)])?;
     let hits = engine.scan([("a.ts", "bad()")])?.findings;
-    assert_eq!(engine.parses.get(), 1);
+    assert_eq!(engine.parses.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(
         hits.iter().map(|h| h.rule.as_deref()).collect::<Vec<_>>(),
         [Some("first"), Some("second")]
