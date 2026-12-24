@@ -1,6 +1,8 @@
 mod bump;
 #[path = "version_only/bun.rs"]
 mod bun;
+#[path = "version_only/cargo.rs"]
+mod cargo;
 #[path = "version_only/dart.rs"]
 mod dart;
 mod faults;
@@ -9,6 +11,8 @@ mod requirements;
 #[path = "version_only/run.rs"]
 mod run;
 mod scratch;
+#[path = "version_only/uv.rs"]
+mod uv;
 mod ws;
 
 use hard_eng::git::Edit;
