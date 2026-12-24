@@ -1,6 +1,6 @@
 # An environment picked by the event name is production only on the events that pick it (#1823)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -102,12 +102,14 @@ N/A — nothing visible changes but the absence of one finding line.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: Red first: 15 failed and 20 passed on the unchanged code. The reader's faults: 13, then 2, then 6 failed before their fixes. After all fixes: the five release test files give 668 passed and the 1 baseline failure. A comparison of base and head, with its own evaluator of the expression, over 90,000 generated workflows, now also with a merge queue, `workflow_run`, `workflow_call`, `prod` and arms in brackets: 4,102 changed, each only by a dropped pull request finding with no production on any tried assignment; 0 new findings; 0 changed push findings. The same comparison with the first two pull request events only reports 171 unsound cases in 20,000, so it can fail. The rule reports 0 findings on this repository and on its two skill submodules, on base and head, and it adds no refusal.
+Hook cost: `hook_work.py` on 24 Dec 2026, all five hook entries: no more imports, file opens, process starts or pattern compiles than `origin/develop`, and the CPU time is inside the control band.
+Not run: an installed project.
 E2E: N/A — no person takes a journey; the tests call the rule that `check` runs on real workflow text.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model or paid call.
-Retro: Pending
+Retro: A production rule read the job condition for event tests but not the environment expression, so a push-only production choice was refused → `tests/test_production_environment.py::test_an_environment_expression_table`. No rule text.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
