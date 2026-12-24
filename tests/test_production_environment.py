@@ -185,6 +185,15 @@ def test_a_called_workflow_has_the_event_name_of_its_caller(released: Path) -> N
     assert hits(released, triggers, f"${{{{ {test} && {PICK}") == found(PULL)
 
 
+@pytest.mark.parametrize("event", [*OTHER_STARTS[:5], "pull_request_target"])
+def test_a_called_workflow_that_picks_production_on_a_caller_event_is_refused(
+    released: Path, event: str
+) -> None:
+    triggers = REQUEST + "  workflow_call:\n"
+    environment = f"${{{{ github.event_name == '{event}' && {PICK}"
+    assert hits(released, triggers, environment) == found(PULL)
+
+
 @pytest.mark.parametrize(
     "event", ["workflow_dispatch", "schedule", "release", "repository_dispatch"]
 )
