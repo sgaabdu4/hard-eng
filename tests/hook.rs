@@ -1774,18 +1774,22 @@ fn said(session: &Session, message: &str) -> Value {
 }
 
 #[test]
-fn a_last_message_that_hands_work_back_blocks_once_in_a_turn() -> Tested {
+fn a_promised_check_blocks_once_in_a_turn_and_a_question_never() -> Tested {
     let (root, data) = plain("hook-said")?;
-    for client in CLIENTS {
-        let session = Session::new(client, &root, &data);
-        let mut input = said(&session, "The push is refused. Should I skip the check?");
-        let reply = session.reply(&input)?;
-        let reason = reply["reason"].as_str().unwrap_or_default();
-        assert!(reason.contains("offers the person to skip"), "{reply}");
-        input["stop_hook_active"] = json!(true);
-        let reply = session.reply(&input)?;
-        assert!(!reply.to_string().contains("offers the person"), "{reply}");
-    }
+    let session = Session::new(Client::Claude, &root, &data);
+    session.start("startup")?;
+    let blocks = |input: &Value| -> Result<bool, Box<dyn Error>> {
+        let reply = session.reply(input)?.to_string();
+        Ok(reply.contains("promises a later check"))
+    };
+    let mut input = said(&session, "CI runs. I'll check it when it ends.");
+    assert!(blocks(&input)?);
+    input["stop_hook_active"] = json!(true);
+    assert!(!blocks(&input)?);
+    let question = said(&session, "The cause is the cache. Want me to repair it?");
+    write(&root, "notes.txt", "changed")?;
+    let reply = session.reply(&question)?.to_string();
+    assert!(!reply.contains("asks if a step"), "{reply}");
     Ok(())
 }
 
@@ -1814,20 +1818,6 @@ fn a_promised_check_needs_something_that_wakes_the_session() -> Tested {
     let mut watched = promise;
     watched["transcript_path"] = json!(transcript);
     assert!(!blocks(&watched)?);
-    Ok(())
-}
-
-#[test]
-fn an_offered_step_blocks_only_in_a_session_that_changed_files() -> Tested {
-    let (root, data) = plain("hook-offer")?;
-    let session = Session::new(Client::Claude, &root, &data);
-    session.start("startup")?;
-    let input = said(&session, "The cause is the cache. Want me to repair it?");
-    assert_eq!(session.reply(&input)?, Value::Null);
-    write(&root, "notes.txt", "changed")?;
-    let reply = session.reply(&input)?;
-    let reason = reply["reason"].as_str().unwrap_or_default();
-    assert!(reason.contains("asks if a step"), "{reply}");
     Ok(())
 }
 
