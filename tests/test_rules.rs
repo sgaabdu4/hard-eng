@@ -307,6 +307,33 @@ fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_
     passes(&repo)
 }
 
+/// The second verify reads the stored answer, and it says the same.
+#[test]
+fn a_removed_test_of_a_guard_that_went_is_named_in_a_pass() -> Fine {
+    let guard = "  if (a === 0) return true;\n";
+    let code =
+        format!("export function isBig(a: number): boolean {{\n{guard}  return a > 10;\n}}\n");
+    let zero = "\ntest(\"zero\", () => {\n  expect(isBig(0)).toBe(true);\n});\n";
+    let tests = format!(
+        "import {{ expect, test }} from \"bun:test\";\nimport {{ isBig }} from \"./big\";\n\n\
+         test(\"far\", () => {{\n  expect(isBig(99)).toBe(true);\n  expect(isBig(10)).toBe(false);\n}});\n{zero}"
+    );
+    let repo = app_two("rules-guard", &[("big.ts", code), ("big.test.ts", tests)])?;
+    repo.edit("packages/app-two/src/big.ts", |text| {
+        text.replace(guard, "")
+    })?;
+    repo.edit(BIG_TEST, |text| text.replace(zero, ""))?;
+    let line = format!(
+        "{JOB}: these removed tests fail against the new code, because the change takes lines away: {BIG_TEST}:9 zero"
+    );
+    for _ in 0..2 {
+        let out = repo.run("verify")?;
+        assert!(out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains(&line), "{}", said(&out));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_package_leaves_with_its_tests_and_cannot_move_without_them() -> Fine {
     let (mut repo, _) = decided("rules-package-gone")?;

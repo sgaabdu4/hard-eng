@@ -395,6 +395,56 @@ fn a_test_of_old_behaviour_is_removed_only_when_a_test_still_runs_its_lines() ->
     Ok(())
 }
 
+/// The other tests run the same line, so only a test of the new behaviour shows that the change is meant.
+#[test]
+fn a_case_that_a_change_breaks_goes_only_with_a_new_test_of_the_changed_line() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let broken = PRICE.replace("count > 10", "count > 9");
+    let project = start("removed-broken", &[BULK, EDGE])?;
+    project.write("src/price.ts", &broken)?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: it fails against the new code, and no new or changed test runs the changed line src/price.ts:2";
+    let refused = [finding("src/price.test.ts", 4, message)];
+    assert_eq!(judged(&project)?, refused);
+    // A new test of something else says nothing about the change.
+    let other = "test(\"sum\", () => expect(1 + 1).toBe(2));\n";
+    project.write("src/price.test.ts", &file(&[BULK, other]))?;
+    assert_eq!(judged(&project)?, refused);
+    // A case that only moved is not new.
+    project.write("src/price.test.ts", &file(&[]))?;
+    project.write("src/other.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?, refused);
+    let ten = "test(\"ten\", () => expect(price(10)).toBe(1));\n";
+    project.write("src/other.test.ts", &file(&[BULK, ten]))?;
+    assert_eq!(judged(&project)?, []);
+    project.remove("src/other.test.ts")?;
+    project.write("src/price.test.ts", &file(&[&BULK.replace("11", "10")]))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_case_of_lines_that_the_change_only_takes_away_can_go_and_is_named() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let guarded = "export function price(count: number) {\n  if (count === 0) return 0;\n  return count > 10 ? 1 : 2;\n}\n";
+    let none = "test(\"no price\", () => expect(price(0)).toBe(0));\n";
+    let project = Project::new(
+        "removed-guard",
+        &[
+            ("src/price.ts", guarded),
+            ("src/price.test.ts", &file(&[BULK, EDGE, none])),
+        ],
+    )?;
+    project.write("src/price.ts", PRICE)?;
+    project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 #[test]
 fn a_row_that_leaves_a_table_of_cases_is_judged_like_a_case() -> Fine {
     if ran_apart()? {

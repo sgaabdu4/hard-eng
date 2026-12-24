@@ -779,15 +779,17 @@ fn verify_changed(
         is_told
     });
     let mut finished = vec![(tested, reuse.hit), (covered, coverage_hit)];
-    let mut not_run = None;
+    let mut rules_note = None;
+    let mut has_rules = true;
     match rules {
         Some(test_rules::Answer::Done { job, hit, note }) => {
-            not_run = note;
+            rules_note = note;
             ledger.note_failure(&job);
             finished.push((job, hit));
         }
         Some(test_rules::Answer::Owed { said, command }) => {
-            not_run = Some(test_rules::not_run(&said, &command));
+            rules_note = Some(test_rules::not_run(&said, &command));
+            has_rules = false;
             ledger.owes(jobs::TEST_RULES, Why::NoTool, command);
         }
         None => {}
@@ -843,17 +845,17 @@ fn verify_changed(
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
         let unsettled = refusal.as_ref().map(|cause| cause.unsettled("verify"));
         return Ok(Summary {
-            passed: refusal.is_none() && not_run.is_none() && label != work::FAILED,
+            passed: refusal.is_none() && has_rules && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len() + others.len(),
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(not_run).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
         });
     }
-    lines.extend(not_run);
+    lines.extend(rules_note);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(scope.unjudged(&loaded.changes));
