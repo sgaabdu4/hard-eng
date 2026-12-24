@@ -51,34 +51,72 @@ impl Version {
     }
 }
 
-/// `None` when a range that holds the version names no release that ends it, or when a version
-/// cannot be read: a wrong release would send the reader to a faulty one.
-pub(crate) fn release(installed: &str, ranges: &[&Events]) -> Option<String> {
-    let installed = Version::read(installed)?;
-    let mut last: Option<(Version, String)> = None;
-    for events in ranges {
-        let mut starts = Vec::new();
-        let mut ends = Vec::new();
+/// What a range says at one version. At the same version a fault that starts again comes after the
+/// fix, and the last faulty version is faulty itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Event {
+    Fixed,
+    Introduced,
+    LastAffected,
+}
+
+struct Range {
+    events: Vec<(Version, Event, String)>,
+}
+
+impl Range {
+    fn read(events: &Events) -> Option<Range> {
+        let mut read = Vec::new();
         for (kind, text) in events.iter().flatten() {
-            let text = text.as_str()?;
-            let at = Version::read(text)?;
-            match kind.as_str() {
-                "introduced" => starts.push(at),
-                "fixed" => ends.push((at, text.to_owned())),
+            let kind = match kind.as_str() {
+                "introduced" => Event::Introduced,
+                "fixed" => Event::Fixed,
+                "last_affected" => Event::LastAffected,
                 _ => return None,
-            }
+            };
+            let text = text.as_str()?;
+            read.push((Version::read(text)?, kind, text.to_owned()));
         }
-        let Some(start) = starts.into_iter().filter(|at| *at <= installed).max() else {
-            continue;
-        };
-        // The range ended before this version.
-        if ends.iter().any(|(at, _)| start < *at && *at <= installed) {
-            continue;
-        }
-        let end = ends.into_iter().filter(|(at, _)| *at > installed).min()?;
-        last = last.max(Some(end));
+        read.sort();
+        Some(Range { events: read })
     }
-    last.map(|(_, text)| text)
+
+    fn holds(&self, version: &Version) -> bool {
+        let is_past = |(at, kind, _): &&(Version, Event, String)| {
+            at < version || at == version && *kind != Event::LastAffected
+        };
+        let last = self.events.iter().take_while(is_past).last();
+        last.is_some_and(|(_, kind, _)| *kind == Event::Introduced)
+    }
+
+    fn end(&self, version: &Version) -> Option<(Version, String)> {
+        let mut later = self.events.iter().filter(|(at, ..)| at > version);
+        let (at, _, text) = later.find(|(_, kind, _)| *kind == Event::Fixed)?;
+        Some((at.clone(), text.clone()))
+    }
+}
+
+/// The first release after the installed one that no range holds. `None` when a range that holds a
+/// version on the way names no release that ends it, or when a range or a version cannot be read:
+/// a wrong release would send the reader to a faulty one.
+pub(crate) fn release(installed: &str, ranges: &[&Events]) -> Option<String> {
+    let ranges: Vec<Range> = ranges
+        .iter()
+        .map(|events| Range::read(events))
+        .collect::<Option<_>>()?;
+    let mut at = Version::read(installed)?;
+    let mut found = None;
+    loop {
+        let mut ends = Vec::new();
+        for range in ranges.iter().filter(|range| range.holds(&at)) {
+            ends.push(range.end(&at)?);
+        }
+        let Some((next, text)) = ends.into_iter().max() else {
+            return found;
+        };
+        at = next;
+        found = Some(text);
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +167,51 @@ mod tests {
                 "1.0.0",
                 &["introduced 0, fixed 1.1.0", "introduced 0, fixed 1.10.0"],
                 Some("1.10.0"),
+            ),
+            // The end of one range lies in another one, or the fault starts again there.
+            (
+                "1.0.0",
+                &["introduced 0, fixed 1.5.0", "introduced 1.5.0, fixed 2.0.0"],
+                Some("2.0.0"),
+            ),
+            (
+                "1.0.0",
+                &["introduced 0, fixed 1.5.0", "introduced 1.2.0, fixed 2.0.0"],
+                Some("2.0.0"),
+            ),
+            (
+                "1.0.0",
+                &["introduced 0, fixed 1.5.0, introduced 1.5.0, fixed 1.7.0"],
+                Some("1.7.0"),
+            ),
+            (
+                "1.0.0",
+                &["introduced 0, fixed 1.5.0", "introduced 1.4.0"],
+                None,
+            ),
+            (
+                "1.0.0",
+                &[
+                    "introduced 0, last_affected 1.3.0",
+                    "introduced 0, fixed 1.5.0",
+                ],
+                None,
+            ),
+            (
+                "1.4.0",
+                &[
+                    "introduced 0, last_affected 1.3.0",
+                    "introduced 0, fixed 1.5.0",
+                ],
+                Some("1.5.0"),
+            ),
+            (
+                "1.0.0",
+                &[
+                    "introduced 0, fixed 1.5.0",
+                    "introduced 1.4.0, last_affected 1.5.0",
+                ],
+                None,
             ),
             // One range that holds it has no end.
             (

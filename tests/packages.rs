@@ -245,7 +245,7 @@ fn each_advisory_names_package_version_id_severity_and_the_release_that_fixes_it
         [shown.first(), shown.last()].map(|line| line.map(String::as_str)),
         [
             Some(
-                "flatmap-stream@0.1.1: GHSA-9x64-5r7x-2q53 (CRITICAL), the advisory names no release that fixes it"
+                "flatmap-stream@0.1.1: GHSA-9x64-5r7x-2q53 (CRITICAL), the advisory names no fixed release that the program can read"
             ),
             Some("minimist@1.2.0: GHSA-xvch-5gv4-984h (CRITICAL), fixed in 1.2.6"),
         ]
@@ -968,6 +968,32 @@ fn a_young_version_that_leaves_a_known_fault_behind_passes() -> Result<(), Box<d
     })?)?;
     let checked = project.updated();
     assert!(checked.passed(), "{checked:?}");
+    Ok(())
+}
+
+#[test]
+fn a_range_of_commits_beside_the_one_of_versions_hides_no_repair() -> Result<(), Box<dyn Error>> {
+    let root = scratch("packages-commits")?;
+    let commits = json!({ "type": "GIT", "repo": "https://git.example/a",
+        "events": [{ "introduced": "0" }, { "fixed": "7efb22a518e53b06f5b02a1038a88bd6290c2846" }] });
+    let mut report: Value = serde_json::from_str(FOUND)?;
+    let minimist = report_of(&mut report, "minimist").ok_or("no minimist")?;
+    for advisory in minimist["vulnerabilities"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        for affected in advisory["affected"].as_array_mut().into_iter().flatten() {
+            if let Some(ranges) = affected["ranges"].as_array_mut() {
+                ranges.push(commits.clone());
+            }
+        }
+    }
+    let lock = lock(&root, &recorded_lock())?;
+    let checked = read_advisories(&report.to_string(), Some(1), &lock);
+    let shown = checked.found.last().map(ToString::to_string);
+    let wanted = "minimist@1.2.0: GHSA-xvch-5gv4-984h (CRITICAL), fixed in 1.2.6";
+    assert_eq!(shown.as_deref(), Some(wanted));
     Ok(())
 }
 
