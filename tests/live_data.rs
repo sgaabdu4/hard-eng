@@ -37,7 +37,7 @@ fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         ("scripts/fix.sql", "delete from a where id = 1;\n"),
         (
             "package.json",
-            "{\"scripts\": {\"build\": \"vite build\", \"fix\": \"tsx scripts/fix.ts\", \"again\": \"bun run fix\", \"fix-live\": \"tsx --env-file=.env.production scripts/fix.ts\", \"fix-sourced\": \"set -a && . ./.env.production && node scripts/fix.ts\", \"fix-assigned\": \"DOTENV_CONFIG_PATH=.env.production node -r dotenv/config scripts/fix.ts\", \"fix-again\": \"npm run fix-live\", \"build-live\": \"env-cmd -f .env.production vite build\", \"fix-local\": \"tsx --env-file=.env.local scripts/fix.ts\"}}",
+            "{\"scripts\": {\"build\": \"vite build\", \"fix\": \"tsx scripts/fix.ts\", \"again\": \"bun run fix\", \"fix-live\": \"tsx --env-file=.env.production scripts/fix.ts\", \"fix-sourced\": \"set -a && . ./.env.production && node scripts/fix.ts\", \"fix-assigned\": \"DOTENV_CONFIG_PATH=.env.production node -r dotenv/config scripts/fix.ts\", \"fix-again\": \"npm run fix-live\", \"fix-env\": \"env $(cat .env.production | xargs) node scripts/fix.ts\", \"fix-one\": \"DATABASE_URL=$(grep DATABASE .env.production) node scripts/fix.ts\", \"fix-mode\": \"NODE_ENV=production bun scripts/fix.ts\", \"fix-shell\": \"sh -c '. ./.env.production; node scripts/fix.ts'\", \"test-mode\": \"NODE_ENV=test bun scripts/fix.ts\", \"build-live\": \"env-cmd -f .env.production vite build\", \"fix-local\": \"tsx --env-file=.env.local scripts/fix.ts\"}}",
         ),
         ("environments/production.json", "{}"),
     ] {
@@ -275,6 +275,10 @@ fn a_package_script_that_names_the_production_values_itself_is_judged_as_the_com
         "npm run fix-sourced",
         "npm run fix-assigned",
         "npm run fix-again",
+        "npm run fix-env",
+        "npm run fix-one",
+        "npm run fix-mode",
+        "npm run fix-shell",
         "npm run build && npm run fix-live",
     ];
     judge(&root, &commands, None)?;
@@ -283,6 +287,7 @@ fn a_package_script_that_names_the_production_values_itself_is_judged_as_the_com
     let other = [
         "npm run build-live",
         "npm run fix-local",
+        "npm run test-mode",
         "npm run fix",
         "npm run none",
         "echo npm run fix-live",

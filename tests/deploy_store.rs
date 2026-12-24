@@ -68,6 +68,10 @@ fn a_store_release_starts_only_from_the_release_branch() {
             push(&[("v+([0-9]).+([0-9])", "")]),
             vec!["a push to `v1.1`"],
         ),
+        (
+            push(&[("[[:alpha:]]*", "")]),
+            vec!["? a push to any branch"],
+        ),
         (push(&[("!(main)", "")]), vec!["? a push to any branch"]),
         (push(&[("develop", OUT)]), vec!["? a push to any branch"]),
         (
@@ -173,4 +177,47 @@ fn a_file_that_holds_no_workflow_that_can_be_read_is_named() {
         assert!(judged.refused.is_empty() && judged.unknown.is_empty());
     }
     assert!(judged_in("definitions: {}\n", None).unread.is_empty());
+}
+
+/// The host lets this variable win over `track`.
+#[test]
+fn the_variables_of_the_workflow_give_the_track() {
+    let develop = patterns("push", &[("develop", "")]);
+    let refused = vec!["a push to `develop`"];
+    let unknown = vec!["? a push to `develop`"];
+    let live = "        GOOGLE_PLAY_TRACK: production\n";
+    let test = "        GOOGLE_PLAY_TRACK: internal\n";
+    for (vars, track, wanted) in [
+        (live, "        track: internal\n", refused.clone()),
+        (live, "        credentials: $KEY\n", refused.clone()),
+        (test, "        track: production\n", vec![]),
+        (
+            "        GOOGLE_PLAY_TRACK: $OTHER\n",
+            "        track: internal\n",
+            unknown.clone(),
+        ),
+        ("        T: internal\n", "        track: $T\n", vec![]),
+        (
+            "        T: production\n",
+            "        track: ${T}\n",
+            refused.clone(),
+        ),
+        ("        T: internal\n", "        track: $U\n", unknown),
+        (
+            test,
+            "        track: beta\n        release_promotion:\n          track: production\n",
+            refused,
+        ),
+        (
+            live,
+            "        track: production\n        submit_as_draft: true\n",
+            vec![],
+        ),
+    ] {
+        let text = build(&develop, &format!("      google_play:\n{track}")).replace(
+            "    scripts:\n",
+            &format!("    environment:\n      vars:\n{vars}    scripts:\n"),
+        );
+        assert_eq!(ways(&judged_in(&text, Some("develop"))), wanted, "{text}");
+    }
 }
