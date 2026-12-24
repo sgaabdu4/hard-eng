@@ -586,7 +586,7 @@ The others have limits:
 ## Limits of the gate after a merge
 
 - `proved.sh` asks for the newest run at the time of the push. A request run that somebody starts again after that is not seen.
-- The note that names the judged tree and base is written by the request's own run, so it can only take the skip away: the equal tree of the head, the passed run and the merged request come from the host.
+- The note that names the judged tree and base is written by the request's own run, and so is the base that the tests compared with. The equal tree of the head, the passed run and the merged request come from the host, which also shows that the head holds that base.
 - A changed runner image between the request and the push is not seen, because the parts do not run. The next request runs them on the new image.
 - A cache is found by its key. A request that changes only the cached paths in the workflow, and no lock file, finds the old key, so change the key with the paths.
 - A push of several requests at once, or of a commit with no request, runs both parts.
