@@ -310,12 +310,12 @@ def test_update_recovery_preserves_intent_to_add_and_staged_edits(
     (update_checkout / "staged.txt").write_text("Keep this staged\n")
     git(update_checkout, "add", "staged.txt")
     refusal = str(checkout_state.save_worktree_edits(update_checkout))
-    recovery = refusal.split("`")[1].replace("<branch>", "saved-edits")
+    recovery = refusal.split("`")[1]
     attempt = subprocess.run(
         ["bash", "-c", recovery], capture_output=True, text=True, check=False
     )
     assert attempt.returncode == 0, attempt.stderr
-    assert git(update_checkout, "branch", "--show-current") == "saved-edits"
+    assert git(update_checkout, "branch", "--show-current") == ""
     assert (update_checkout / name).read_text() == "Save this text\n"
     assert git(update_checkout, "diff", "--diff-filter=A", "--name-only") == name
     assert git(update_checkout, "show", ":staged.txt") == "Keep this staged"

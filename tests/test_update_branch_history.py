@@ -428,6 +428,19 @@ def test_the_note_reads_the_default_branch_of_a_project_with_another_name(
     assert update_runner.freshness_note(repository) == words[note]
 
 
+def test_the_note_reads_the_default_branch_before_a_left_over_main(
+    repository: Path,
+) -> None:
+    """The project names no shipping base, its default branch is trunk, and origin still has an old main."""
+    hold_an_update(repository, Held("same", "ready"), "trunk")
+    git(repository, "update-ref", "refs/remotes/origin/main", BRANCH)
+    assert update_runner.freshness_note(repository) == update_runner.ready_message(NEXT)
+    git(repository, "update-ref", "refs/remotes/origin/main", "origin/trunk")
+    git(repository, "update-ref", "refs/remotes/origin/trunk", BRANCH)
+    note = update_runner.freshness_note(repository)
+    assert note.startswith(f"Hard Eng update {NEXT} is already on origin/trunk;")
+
+
 COUNT = """
 import sys
 sys.path.insert(0, sys.argv[1])

@@ -43,6 +43,15 @@ def stash(place: Path) -> str:
     return f"git -C {shlex.quote(str(place))} stash push --include-untracked"
 
 
+def leave(holder: Path, checkout: Path) -> str:
+    where = shlex.quote(str(holder))
+    return (
+        f"The checkout {checkout} has edits that are not committed. Leave {BRANCH} with "
+        f"`git -C {where} -c core.hooksPath=/dev/null switch --detach`; the edits stay in "
+        f"{checkout}, {RERUN} {WHOSE}"
+    )
+
+
 def back(place: Path) -> str:
     where = shlex.quote(str(place))
     return f"git -C {where} -c core.hooksPath=/dev/null stash branch <branch>"
@@ -206,14 +215,11 @@ def test_the_stash_step_brings_the_edits_back(
     edit = leave_edits(repository, holder, owner, candidate)
     assert (holder / "note.txt").read_text() == edit
     refusal = str(update_checkout.save_worktree_edits(holder))
-    assert refusal == (
-        f"Save the edits in {holder} with `{stash(holder)}`, put the edits back on a new "
-        f"branch of their own with `{back(holder)}`, {RERUN} {WHOSE}"
-    )
+    assert refusal == leave(holder, holder)
     follow(refusal)
     assert (holder / "note.txt").read_text() == edit
     assert git(repository, "stash", "list") == ""
-    assert git(holder, "branch", "--show-current") == "mine"
+    assert git(holder, "branch", "--show-current") == ""
     assert update_checkout.update_checkout(repository) == (None, False)
     assert update_checkout.land_prepared_update(repository, None, candidate, start)
 
@@ -227,11 +233,7 @@ def test_the_stash_step_of_a_submodule_brings_the_edits_back(
     nested = tree / "component"
     (nested / "mine.txt").write_text("My edits\n")
     refusal = str(update_checkout.save_worktree_edits(tree))
-    assert refusal == (
-        f"Save the edits in {nested} with `{stash(nested)}`, move {tree} to a new "
-        f"branch and put the edits back with `git -C {tree} -c core.hooksPath=/dev/null switch -c "
-        f"<branch> && git -C {nested} stash pop`, {RERUN} {WHOSE}"
-    )
+    assert refusal == leave(tree, nested)
     follow(refusal)
     assert (nested / "mine.txt").read_text() == "My edits\n"
     assert update_checkout.update_checkout(project) == (None, False)
@@ -275,6 +277,42 @@ def test_the_steps_of_update_end_with_the_edits_in_the_tree(
     assert update_runner.apply_update(target) == 0
     assert NO_NEWER in update_result(target)
     assert (linked / "project.txt").read_text() == "an edit\n"
+
+
+@pytest.mark.parametrize("name", ["11", "12"])
+def test_the_step_for_edits_never_drops_a_commit_of_a_person(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A person has a commit on the update branch and one more edit; after the printed step the next run still sees the commit."""
+    _, target, _ = feature
+    in_row(feature, monkeypatch, ROWS[name])
+    linked = target.parent / "linked"
+    git(target, "worktree", "add", "-q", str(linked), BRANCH)
+    (linked / "project.txt").write_text("an edit\n")
+    kept = git(target, "rev-parse", BRANCH)
+    assert update_runner.apply_update(target) == 0
+    follow(update_result(target))
+    assert update_runner.apply_update(target) == 0
+    assert ROWS[name].says in update_result(target)
+    assert git(target, "rev-parse", BRANCH) == kept
+    assert (linked / "project.txt").read_text() == "an edit\n"
+
+
+@pytest.mark.parametrize("text", [FORMATTER_EDITS, WAITING_RECORD])
+@pytest.mark.parametrize("detached", [False, True])
+def test_the_printed_way_back_works_from_a_branch_and_from_a_commit(
+    repository: Path, text: str, detached: bool
+) -> None:
+    if detached:
+        git(repository, "switch", "-q", "--detach")
+    start = git(repository, "rev-parse", "HEAD")
+    branch = git(repository, "branch", "--show-current")
+    git(repository, "switch", "-q", "-c", "mine")
+    next_release(repository)
+    (step,) = re.findall(r"go back with `([^`]+)`", text)
+    subprocess.run(["bash", "-c", step], cwd=repository, check=True)
+    assert git(repository, "rev-parse", "HEAD") == start
+    assert git(repository, "branch", "--show-current") == branch
 
 
 def test_the_stash_step_of_a_waiting_record_brings_the_edits_back(
