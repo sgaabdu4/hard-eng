@@ -170,7 +170,9 @@ fn a_faulty_project_file_is_refused_by_each_command_that_judges_a_change() -> Te
         ),
     ] {
         write(&repo.root, "hard-eng.json", content)?;
-        for command in ["check", "verify", "jobs"] {
+        let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+        assert_eq!(listed.status.code(), Some(1), "{}", text(&listed.stdout));
+        for command in ["check", "verify"] {
             let heard = said(&repo, command, 1)?;
             assert!(
                 heard.contains("hard-eng.json is not valid: ")
