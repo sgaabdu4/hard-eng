@@ -340,12 +340,17 @@ def test_a_minimum_of_pytest_that_both_runs_miss_fails(
     assert ran(tmp_path) == ["app", "heavy"]
 
 
-def test_a_run_that_failed_with_its_minimum_reached_stays_failed(
-    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("minimum", [10, 90], ids=["reached", "missed"])
+def test_a_run_that_failed_for_a_cause_of_its_own_stays_failed(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, minimum: int
 ) -> None:
     """A plugin, such as one for snapshots, can fail a run whose tests all pass."""
-    group = python_project(tmp_path, "--cov-fail-under=10")
-    ends = "def pytest_sessionfinish(session):\n    session.exitstatus = 1\n"
+    group = python_project(tmp_path, f"--cov-fail-under={minimum}")
+    ends = (
+        "def pytest_sessionfinish(session):\n"
+        "    if any('test_app' in item.nodeid for item in session.items):\n"
+        "        session.exitstatus = 1\n"
+    )
     write(tmp_path, "conftest.py", ends)
     write(tmp_path, "pkg/heavy.py", "def heavy():\n    return 1\n")
     write(
