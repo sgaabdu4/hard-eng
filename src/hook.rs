@@ -90,7 +90,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                         )
                 },
                 in_background: *in_background,
-                packaged: &|folder, name| live_data::packaged(&event.cwd, folder, name),
+                packaged: &|wanted| live_data::packaged(&event.cwd, wanted),
                 has: &|folder, name| event.cwd.join(folder).join(name).is_file(),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };

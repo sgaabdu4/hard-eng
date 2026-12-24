@@ -1,5 +1,5 @@
 use crate::git;
-use crate::guard::Script;
+use crate::guard::{Packed, Script};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -56,12 +56,61 @@ fn is_kept(top: &Path, script: &Path) -> Result<(), String> {
     }
 }
 
-/// The text of a script in the nearest `package.json`.
-pub(crate) fn packaged(cwd: &Path, folder: &str, name: &str) -> Option<String> {
-    let folder = cwd.join(folder);
-    let found = folder
-        .ancestors()
-        .find_map(|above| fs::read(above.join("package.json")).ok())?;
-    let package: Value = serde_json::from_slice(&found).ok()?;
-    Some(package.get("scripts")?.get(name)?.as_str()?.to_owned())
+/// The folder and the text of each script of a package that the name can mean.
+pub(crate) fn packaged(cwd: &Path, wanted: &Packed) -> Vec<(String, String)> {
+    let folder = cwd.join(&wanted.folder);
+    let Some(package) = &wanted.package else {
+        let names: &[&str] = if wanted.is_deno {
+            &["deno.json", "deno.jsonc", "package.json"]
+        } else {
+            &["package.json"]
+        };
+        let above = folder.ancestors().find_map(|above| {
+            let mut all = names.iter().filter(|name| above.join(name).is_file());
+            all.find_map(|name| text_of(above, name, &wanted.name))
+        });
+        return above.into_iter().collect();
+    };
+    let Ok(top) = git::repository(&folder) else {
+        return Vec::new();
+    };
+    let files = git::tree_files(&top, ".").unwrap_or_default();
+    let packages: Vec<&str> = files
+        .iter()
+        .filter_map(|file| file.strip_suffix("package.json"))
+        .filter(|below| below.is_empty() || below.ends_with('/'))
+        .collect();
+    let of = |below: &str| text_of(&top.join(below), "package.json", &wanted.name);
+    let named = package.trim_start_matches("./").trim_end_matches('/');
+    let is_it = |below: &str| {
+        let name = manifest(&top.join(below), "package.json")
+            .and_then(|it| Some(it.get("name")?.as_str()?.to_owned()));
+        let is_name = |name: String| name == named || name.ends_with(&format!("/{named}"));
+        below.trim_end_matches('/') == named || name.is_some_and(is_name)
+    };
+    let own: Vec<&str> = packages.iter().copied().filter(|one| is_it(one)).collect();
+    // A pattern can mean any package.
+    let all = if named.is_empty() || own.is_empty() {
+        packages
+    } else {
+        own
+    };
+    all.into_iter().filter_map(of).collect()
+}
+
+fn manifest(folder: &Path, file: &str) -> Option<Value> {
+    let text = fs::read_to_string(folder.join(file)).ok()?;
+    jsonc_parser::parse_to_serde_value(&text, &Default::default()).ok()
+}
+
+fn text_of(folder: &Path, file: &str, name: &str) -> Option<(String, String)> {
+    let manifest = manifest(folder, file)?;
+    let list = if file == "package.json" {
+        "scripts"
+    } else {
+        "tasks"
+    };
+    let held = manifest.get(list)?.get(name)?;
+    let text = held.as_str().or_else(|| held.get("command")?.as_str())?;
+    Some((folder.to_str()?.to_owned(), text.to_owned()))
 }

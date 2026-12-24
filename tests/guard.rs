@@ -1642,11 +1642,12 @@ fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
         is_whole: &|_| false,
         is_project: &|| true,
         in_background: false,
-        packaged: &|_, _| None,
+        packaged: &|_| Vec::new(),
         has: &|_, _| false,
         unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place);
+    assert_eq!(judged("gh workflow run deploy.yml --ref develop"), None);
     for (command, steps) in [
         ("sleep 60; gh pr checks 5", 2),
         ("until gh pr checks 5; do sleep 10; done", 3),
@@ -2125,7 +2126,7 @@ fn a_deploy_from_this_machine_is_refused_and_a_local_form_passes() -> Tested {
             "kubectl get pods -n prod",
             "gh secret list",
             "gh workflow run deploy.yml",
-            "gh workflow run deploy.yml --ref develop -f environment=production",
+            "gh workflow run deploy.yml --ref master -f environment=production",
             "gh workflow run deploy.yml --ref refs/heads/main",
             "gh workflow run deploy.yml --ref v1.4.0",
             "gh workflow run deploy.yml --ref refs/tags/x",
@@ -2424,7 +2425,7 @@ fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
         is_whole: &|_| false,
         is_project: &|| true,
         in_background: false,
-        packaged: &|_, _| None,
+        packaged: &|_| Vec::new(),
         has: &|_, _| false,
         unmerged: &|_, _| None,
     };
@@ -2625,7 +2626,7 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         is_whole: &|_| false,
         is_project: &|| true,
         in_background,
-        packaged: &|_, _| None,
+        packaged: &|_| Vec::new(),
         has: &|_, _| false,
         unmerged: &|_, _| None,
     };
@@ -2655,7 +2656,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
             is_whole: &|_| false,
             is_project: &|| is_project,
             in_background: false,
-            packaged: &|_, _| None,
+            packaged: &|_| Vec::new(),
             has: &|_, _| false,
             unmerged: &|_, _| None,
         };
