@@ -862,34 +862,35 @@ pub enum CaseEnd {
     Skipped,
 }
 
-/// Each case of the report with its name, in the order of the report.
-pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
-    let named = |case: GroupedCase| (case.title, case.end);
-    Ok(grouped_cases(text)?.into_iter().map(named).collect())
-}
-
-pub(crate) struct GroupedCase {
+/// One case of a JUnit report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) file: Option<String>,
     pub(crate) groups: Vec<String>,
-    pub(crate) title: String,
+    pub(crate) name: String,
     pub(crate) end: CaseEnd,
 }
 
-pub(crate) fn grouped_cases(text: &str) -> Result<Vec<GroupedCase>, String> {
+/// Each case of the report with its name, in the order of the report.
+pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
+    let named = |case: Ended| (case.name, case.end);
+    Ok(junit_ended(text)?.into_iter().map(named).collect())
+}
+
+pub(crate) fn junit_ended(text: &str) -> Result<Vec<Ended>, String> {
     let end = |case: &Case| match case {
         Case { errored: true, .. } => CaseEnd::Failed(None),
         Case { failed: true, .. } => CaseEnd::Failed(case.kind.clone()),
         Case { skipped: true, .. } => CaseEnd::Skipped,
         _ => CaseEnd::Passed,
     };
-    let named = |case: Case| {
-        let end = end(&case);
-        GroupedCase {
-            groups: case.groups,
-            title: case.name,
-            end,
-        }
+    let ended = |case: Case| Ended {
+        end: end(&case),
+        file: case.file,
+        groups: case.groups,
+        name: case.name,
     };
-    Ok(read_junit(text)?.into_iter().map(named).collect())
+    Ok(read_junit(text)?.into_iter().map(ended).collect())
 }
 
 /// The times of a report as it writes them, each with its file.
