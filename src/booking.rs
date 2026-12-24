@@ -1,4 +1,7 @@
+#[cfg(test)]
+mod limit_tests;
 mod linux;
+mod processes;
 mod signals;
 pub(crate) use signals::{Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
@@ -441,7 +444,7 @@ pub(crate) fn stop_tools(is_done: impl Fn() -> bool) {
     const CLEANUP: Duration = Duration::from_secs(1);
     let started = std::time::Instant::now();
     loop {
-        linux::kill_children();
+        processes::stop_own();
         signals::kill_groups();
         if is_done() || started.elapsed() > CLEANUP {
             return;
@@ -450,13 +453,16 @@ pub(crate) fn stop_tools(is_done: impl Fn() -> bool) {
     }
 }
 
+/// Whether a job waits until its usual memory is free. On a Mac it always starts at once: the owner's rule there is no queue, no wait and no load limit. To change that, a Mac also needs the memory reader that `linux` holds for Linux.
+const WAITS_FOR_MEMORY: bool = cfg!(target_os = "linux");
+
 pub fn run<T>(
     root: &Path,
     job: &str,
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
-    if !linux::available() {
+    if !(WAITS_FOR_MEMORY && linux::available()) {
         static MESSAGE: std::sync::Once = std::sync::Once::new();
         MESSAGE.call_once(|| stat("memory booking is off on this platform"));
         return Booking::unbooked(job).measure(start);
