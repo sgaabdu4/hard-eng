@@ -632,8 +632,14 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 - A new fault is a part that is too wide or cut off, a text with too little contrast, a touch target that is too small, an error of a script, a script, stylesheet, image or other request that fails, or a script, style or image that the page gets and refuses.
 - A fault that the base has in the same place is old. It is counted and does not block. The answer gives the reason for each new fault and the way to its element.
 - A page that cannot be measured is never a pass. The command then names the page and the reason, and judges nothing.
-- `--state <name>` after a route adds a screen that needs steps: `--click`, `--hover`, `--press` and `--fill`. The steps must change the page by more than a pointer on the element does. The page must look the same each time it opens, because a clock or a random text would look like the work of a dead button.
-- With `--browser` and a digest of each app, the captures are kept for the next run. A changed byte in the folder of the browser, in the tool, in this program or in an app makes them void. A browser file that only starts a browser in another folder does not tell when that browser changes.
+- `--state <name>` after a route adds a screen that needs steps: `--click`, `--hover`, `--press` and `--fill`. The steps must change the page by more than a pointer on the element does. The page must look the same each time it opens, because a clock would look like the work of a dead button. The answer then names the elements that differ.
+- With `--browser` and a digest of each app, the captures are kept for the next run. A changed byte in the folder of the browser, in the tool, in the files of this program that take a capture or in an app makes them void. A browser file that only starts a browser in another folder does not tell when that browser changes.
+- Each page opens in a new browser with no memory, and `Math.random` gives the same values in the same order at each opening. The two apps are measured side by side.
+- The findings of a page and its look come from one state: a page that changes while it is measured is measured again, at most three times.
+- An answer of the browser tool that is lost is asked again one time, by a new opening of the page. A state is opened again only with `--steps-keep-data`.
+- The answer names each screen that looks different from the base, also when it has no new fault. A move of one pixel counts.
+- When a screen cannot be measured, the answer still names the new faults of the others that the base shows without them.
+- A browser that does not start names what this machine lacks: a library, a sandbox or the program file.
 - The browser starts with empty settings, so the user's own agent-browser settings do not count.
 
 ## Dead code, copies and complexity

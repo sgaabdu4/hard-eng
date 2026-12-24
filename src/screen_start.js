@@ -6,6 +6,14 @@
   const POLICIES = { script: "script", style: "stylesheet", img: "image", font: "font" };
   const kept = { objects: [], refused: [] };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
+  let seed = 1;
+  // Each opening of a page then gets the same values, in the same order.
+  Math.random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
   let left = MOST;
   const text = (value, depth = 0) => {
     left -= 1;

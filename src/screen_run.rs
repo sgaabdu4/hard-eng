@@ -3,9 +3,10 @@ use crate::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Finding, Judged, New, Refused, RequestKind, Screens,
     is_route, judge,
 };
+use crate::screen_browser::NoBrowser;
 use crate::screen_page::{
     AUDIT_TAGS, Answers, Asked, Audit, BLOCK_SCRIPT, Capture, SETTLE_SCRIPT, START_SCRIPT, Unread,
-    capture, done, is_still, look, look_script, place_key,
+    capture, done, elements, elements_script, is_still, look, look_script, place_key,
 };
 use crate::screen_state::{BadState, Reader, States, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -28,12 +29,16 @@ pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address
   every user of the machine can read the text of a --fill in the list of processes, so never give a real secret";
 const NOT_JUDGED: &str =
     "Nothing was judged, so no screen passed. Fix each line above and run the same command again.";
+const ALSO_NEW: &str = "Not each screen was measured, so no screen passed. Fix each line above, also the new faults, and run the same command again.";
 pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// The time that the tool gets to end after its answer.
 const END_TIME: Duration = Duration::from_secs(2);
 /// Ends the browser of a run that was stopped before it could close it.
 const IDLE_TIME: &str = "2m";
+/// A page that changes one time, such as from its loading view to its content, is measured again.
+const STEADY_ROUNDS: usize = 3;
+const SHOWN_WAYS: usize = 5;
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
 const WIDTHS: std::ops::RangeInclusive<u32> = 200..=4000;
@@ -320,15 +325,16 @@ fn local_address(text: &str) -> Option<(String, u16)> {
     ))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Why {
     NoStart,
     NoAnswer,
-    NoBrowser,
+    NoBrowser(NoBrowser),
     /// The number of the step, from 1.
     Step(usize),
     SameAsPlain,
-    Unstable,
+    /// The way to the first elements that differ.
+    Unstable(Vec<String>),
     Unread(Unread),
 }
 
@@ -346,24 +352,29 @@ impl fmt::Display for NotMeasured {
         let app = self.app.word();
         let screen = screen_text(&self.route, self.state.as_deref(), self.width);
         write!(out, "{app} {screen}: ")?;
-        match self.why {
+        match &self.why {
             Why::NoStart => out.write_str("the browser tool did not start"),
             Why::NoAnswer => write!(
                 out,
                 "the browser tool gave no answer in {} seconds",
                 CALL_TIME.as_secs()
             ),
-            Why::NoBrowser => out
-                .write_str("the browser did not start; give its program file with --browser <file>"),
+            Why::NoBrowser(fault) => fault.fmt(out),
             Why::Step(number) => {
                 write!(out, "step {number} of the state does not work on this page")
             }
             Why::SameAsPlain => out.write_str(
                 "the last click, or each step, changes nothing more than a pointer on the element does, so this is not a state; for a look under a pointer use --hover",
             ),
-            Why::Unstable => out.write_str(
-                "two captures of this page are not the same, so neither is stored or judged; give the app fixed data and a fixed time",
-            ),
+            Why::Unstable(ways) => {
+                out.write_str(
+                    "two captures of this page are not the same, so neither is stored or judged; give the app fixed data and a fixed time",
+                )?;
+                if ways.is_empty() {
+                    return Ok(());
+                }
+                write!(out, "; what differs: {}", ways.join(", "))
+            }
             Why::Unread(unread) => unread.fmt(out),
         }
     }
@@ -403,6 +414,7 @@ impl<'a> Browser<'a> {
         let mut command = tool_command(self.tool, folder);
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
+            .env("AGENT_BROWSER_NO_WEBMCP", "1")
             .env(
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
@@ -469,11 +481,11 @@ impl<'a> Browser<'a> {
         let width = asked.width.to_string();
         let address = format!("{}{}", asked.origin, asked.path);
         self.close();
-        self.act(&["open", "about:blank"])
-            .map_err(|why| match why {
-                Why::Unread(Unread::ToolFailed) => Why::NoBrowser,
-                why => why,
-            })?;
+        let started = self.call(&["open", "about:blank"], "")?;
+        done(&started).map_err(|why| match why {
+            Unread::ToolFailed => Why::NoBrowser(NoBrowser::read(&started)),
+            why => Why::Unread(why),
+        })?;
         for words in [
             &["set", "viewport", &width, PAGE_HEIGHT][..],
             &["open", &address],
@@ -525,30 +537,19 @@ impl<'a> Browser<'a> {
         is_proved: bool,
     ) -> Result<Capture, Vec<Why>> {
         let path = browser_path(origin, shown.route);
-        let asked = &Asked {
-            origin,
-            route: shown.route,
-            path: &path,
-            state: shown.state.map(|(name, _)| name),
-            width: shown.width,
-        };
+        let (asked, steps) = &asked(origin, &path, shown);
         let one = |why| vec![why];
-        let steps = shown.state.map_or(&[][..], |(_, steps)| steps);
         let dead_look = if is_proved && !steps.is_empty() {
             let first = self.dead_look(asked, steps).map_err(one)?;
             if first.is_some() && self.dead_look(asked, steps).map_err(one)? != first {
-                return Err(one(Why::Unstable));
+                return Err(one(self.unstable(asked, steps)));
             }
             first
         } else {
             None
         };
         self.show(asked, steps, None).map_err(one)?;
-        let audit = self
-            .call(&["a11y", "--tags", AUDIT_TAGS], "")
-            .map_err(one)?;
-        let audit = Audit::read(&audit).map_err(|why| one(Why::Unread(why)))?;
-        let page = self.eval(&audit.script()).map_err(one)?;
+        let (audit, page) = self.audited_page()?;
         let console = self.call(&["console"], "").map_err(one)?;
         let errors = self.call(&["errors"], "").map_err(one)?;
         let requests = self.call(&["network", "requests"], "").map_err(one)?;
@@ -567,6 +568,56 @@ impl<'a> Browser<'a> {
     }
 }
 
+impl Browser<'_> {
+    /// The audit and the page script read the page one after the other, so both count only when the page looks the same before and after.
+    fn audited_page(&self) -> Result<(Audit, String), Vec<Why>> {
+        let one = |why| vec![why];
+        let unread = |why| vec![Why::Unread(why)];
+        for _ in 0..STEADY_ROUNDS {
+            let before = look(&self.eval(&look_script()).map_err(one)?).map_err(unread)?;
+            let audit = self
+                .call(&["a11y", "--tags", AUDIT_TAGS], "")
+                .map_err(one)?;
+            let audit = Audit::read(&audit).map_err(unread)?;
+            let page = self.eval(&audit.script()).map_err(one)?;
+            // A page that cannot be read gets each of its reasons later.
+            if look(&page).is_ok_and(|after| after != before) {
+                is_still(&self.eval(SETTLE_SCRIPT).map_err(one)?).map_err(unread)?;
+                continue;
+            }
+            return Ok((audit, page));
+        }
+        Err(unread(Unread::PageChanges))
+    }
+
+    fn unstable_screen(&self, origin: &str, shown: &Shown<'_>) -> Why {
+        let path = browser_path(origin, shown.route);
+        let (asked, steps) = asked(origin, &path, shown);
+        self.unstable(&asked, steps)
+    }
+
+    fn unstable(&self, asked: &Asked<'_>, steps: &[Step]) -> Why {
+        let take = || -> Result<_, Why> {
+            self.show(asked, steps, None)?;
+            elements(&self.eval(&elements_script())?).map_err(Why::Unread)
+        };
+        let (Ok(first), Ok(second)) = (take(), take()) else {
+            return Why::Unstable(Vec::new());
+        };
+        let ways: BTreeSet<&String> = first.keys().chain(second.keys()).collect();
+        let ways: Vec<&String> = ways
+            .into_iter()
+            .filter(|way| first.get(*way) != second.get(*way))
+            .collect();
+        let is_outer = |way: &str| {
+            let inner = format!("{way} >");
+            ways.iter().any(|other| other.starts_with(&inner))
+        };
+        let inner = ways.iter().filter(|way| !is_outer(way));
+        Why::Unstable(inner.take(SHOWN_WAYS).map(ToString::to_string).collect())
+    }
+}
+
 impl Drop for Browser<'_> {
     fn drop(&mut self) {
         self.close();
@@ -576,6 +627,8 @@ impl Drop for Browser<'_> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stopped {
     NotMeasured(Vec<NotMeasured>),
+    /// Some screens are not measured, and the others have new faults already.
+    AlsoNew(Vec<NotMeasured>, Vec<String>),
     Refused(Vec<Refused>),
     NoFolder(String),
 }
@@ -584,6 +637,11 @@ impl Stopped {
     fn lines(&self) -> Vec<String> {
         match self {
             Stopped::NotMeasured(missed) => missed.iter().map(ToString::to_string).collect(),
+            Stopped::AlsoNew(missed, known) => missed
+                .iter()
+                .map(ToString::to_string)
+                .chain(known.iter().map(|line| format!("new: {line}")))
+                .collect(),
             Stopped::NoFolder(error) => vec![error.clone()],
             Stopped::Refused(all) => all
                 .iter()
@@ -601,6 +659,8 @@ pub struct Outcome {
     pub measured: usize,
     pub stored: usize,
     ways: BTreeMap<String, String>,
+    /// Each screen of the head that does not look the same as at the base, also when it has no fault.
+    pub changed: Vec<Place>,
 }
 
 impl Outcome {
@@ -610,8 +670,22 @@ impl Outcome {
     }
 }
 
+/// A screen by its route, its state and its width.
+pub type Place = (String, Option<String>, u32);
+
 fn way_key(route: &str, state: Option<&str>, width: u32, place: &str) -> String {
     format!("{} {place}", screen_text(route, state, width))
+}
+
+fn asked<'a>(origin: &'a str, path: &'a str, shown: &Shown<'a>) -> (Asked<'a>, &'a [Step]) {
+    let asked = Asked {
+        origin,
+        route: shown.route,
+        path,
+        state: shown.state.map(|(name, _)| name),
+        width: shown.width,
+    };
+    (asked, shown.state.map_or(&[], |(_, steps)| steps))
 }
 
 /// What one app shows.
@@ -621,6 +695,7 @@ struct Taken {
     missed: Vec<NotMeasured>,
     alone: Vec<NotMeasured>,
     ways: BTreeMap<String, String>,
+    looks: BTreeMap<Place, String>,
     measured: usize,
     stored: usize,
 }
@@ -632,6 +707,8 @@ impl Taken {
             let key = way_key(&facts.route, facts.state.as_deref(), facts.width, &place);
             self.ways.insert(key, way);
         }
+        let place = (facts.route.clone(), facts.state.clone(), facts.width);
+        self.looks.insert(place, capture.look);
         self.found.push(facts);
     }
 }
@@ -650,13 +727,29 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         };
         Ok(taker.take_all())
     };
-    let base = take(App::Base, &plan.base)?;
-    let head = take(App::Head, &plan.head)?;
-    let mut missed = [base.missed, head.missed].concat();
+    let (base, head) = std::thread::scope(|scope| {
+        let base = scope.spawn(|| take(App::Base, &plan.base));
+        let head = take(App::Head, &plan.head);
+        (base.join(), head)
+    });
+    let base = base.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+    let head = head?;
+    let mut missed = [base.missed.clone(), head.missed.clone()].concat();
     if !missed.is_empty() {
         missed.sort_unstable();
-        return Err(Stopped::NotMeasured(missed));
+        let known = known_faults(&base, head);
+        return Err(if known.is_empty() {
+            Stopped::NotMeasured(missed)
+        } else {
+            Stopped::AlsoNew(missed, known)
+        });
     }
+    let changed = head
+        .looks
+        .iter()
+        .filter(|(place, look)| base.looks.get(*place) != Some(*look))
+        .map(|(place, _)| place.clone())
+        .collect();
     let facts = Facts {
         head: head.found,
         base: base.found,
@@ -668,6 +761,40 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         measured: base.measured + head.measured,
         stored: base.stored + head.stored,
         ways: head.ways,
+        changed,
+    })
+}
+
+/// The new faults that no missing screen can explain: the base shows the same screen without them.
+fn known_faults(base: &Taken, head: Taken) -> Vec<String> {
+    let both = |facts: &&CaptureFacts| {
+        let place = (facts.route.clone(), facts.state.clone(), facts.width);
+        base.looks.contains_key(&place)
+    };
+    let facts = Facts {
+        head: head.found.iter().filter(both).cloned().collect(),
+        base: base.found.clone(),
+    };
+    let Ok(screens) = Screens::new(&facts) else {
+        return Vec::new();
+    };
+    judge(&screens)
+        .new_findings()
+        .iter()
+        .filter(|new| matches!(new.cause, Cause::CleanAtBase | Cause::WorseThanBase))
+        .filter(|new| is_shown_at(&facts.base, new))
+        .map(|new| new_line(new, |key| head.ways.get(key)))
+        .collect()
+}
+
+/// The base shows the element on the same screen, so the cause does not come from another page.
+fn is_shown_at(base: &[CaptureFacts], new: &New) -> bool {
+    let seen = &new.seen;
+    base.iter().any(|facts| {
+        (&facts.route, &facts.state, facts.width) == (&seen.route, &seen.state, seen.width)
+            && facts.measured.get(&seen.finding.part).is_some_and(|part| {
+                element_of(&seen.finding).is_none_or(|element| part.elements.contains(element))
+            })
     })
 }
 
@@ -800,10 +927,24 @@ impl Taker<'_> {
         }
         let is_compared =
             kept.is_some() || self.plan.digests.is_some() && (is_plain || self.plan.is_data_kept);
-        let measure = || self.browser.measure(self.origin, shown, is_proved);
+        let may_repeat = is_plain || self.plan.is_data_kept;
+        let measure = || {
+            let first = self.browser.measure(self.origin, shown, is_proved);
+            let is_lost =
+                matches!(&first, Err(all) if all[..] == [Why::Unread(Unread::AnswerLost)]);
+            if !is_lost || !may_repeat {
+                return first;
+            }
+            let name = screen_text(shown.route, shown.state.map(|(name, _)| name), shown.width);
+            println!(
+                "{} {name}: the answer of the browser tool was lost, so this screen is taken again",
+                self.app.word()
+            );
+            self.browser.measure(self.origin, shown, is_proved)
+        };
         let capture = measure()?;
         if is_compared && measure()? != capture {
-            return Err(vec![Why::Unstable]);
+            return Err(vec![self.browser.unstable_screen(self.origin, shown)]);
         }
         if let Some(kept) = kept {
             kept.save(shown, is_proved, &capture);
@@ -1005,7 +1146,11 @@ pub fn command(words: &[&str]) -> ExitCode {
             for line in stopped.lines() {
                 eprintln!("hard-eng: {line}");
             }
-            eprintln!("{NOT_JUDGED}");
+            let end = match stopped {
+                Stopped::AlsoNew(..) => ALSO_NEW,
+                _ => NOT_JUDGED,
+            };
+            eprintln!("{end}");
             ExitCode::FAILURE
         }
     }
@@ -1021,6 +1166,13 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
         .is_some_and(|[base, head]| base == head)
     {
         println!("screen: both digests are the same, so the app was compared with itself");
+    }
+    for (route, state, width) in &outcome.changed {
+        let place = screen_text(route, state.as_deref(), *width);
+        println!("looks different from the base: {place}");
+    }
+    if outcome.changed.is_empty() {
+        println!("each screen looks the same as at the base");
     }
     let old = outcome.judged.old_findings().len();
     let counts = format!(

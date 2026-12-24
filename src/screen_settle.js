@@ -67,7 +67,21 @@
     if (holdAtBest(animation, times) === 0) animation.play();
   };
 
-  await document.fonts.ready;
+  const LOAD_TIME = 10000;
+  const isAwaited = (image) => {
+    if (image.loading !== "lazy" || image.complete) return true;
+    const box = image.getBoundingClientRect();
+    return image.checkVisibility() && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+  };
+  const images = roots().flatMap((root) => [...root.querySelectorAll("img")]).filter(isAwaited);
+  // An image that cannot be shown is a failed request, which the page script tells.
+  const loaded = Promise.all([document.fonts.ready, ...images.map((image) => image.decode().catch(() => {}))]);
+  const late = new Promise((done) => setTimeout(done, LOAD_TIME, "late"));
+  if ((await Promise.race([loaded, late])) === "late") return "loading";
+  for (const media of roots().flatMap((root) => [...root.querySelectorAll("video, audio")])) {
+    media.pause();
+    media.currentTime = 0;
+  }
   await twoFrames();
   for (let round = 0; round < ROUNDS; round += 1) {
     const all = roots()

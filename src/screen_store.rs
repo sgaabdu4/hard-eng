@@ -9,7 +9,22 @@ use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "hard-eng-screen 4";
+const FORMAT: &str = "hard-eng-screen 5";
+
+/// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
+const SOURCES: [(&str, &str); 11] = [
+    ("screen.rs", include_str!("screen.rs")),
+    ("screen_block.js", BLOCK_SCRIPT),
+    ("screen_browser.rs", include_str!("screen_browser.rs")),
+    ("screen_page.js", PAGE_SCRIPT),
+    ("screen_page.rs", include_str!("screen_page.rs")),
+    ("screen_run.rs", include_str!("screen_run.rs")),
+    ("screen_settle.js", SETTLE_SCRIPT),
+    ("screen_start.js", START_SCRIPT),
+    ("screen_state.rs", include_str!("screen_state.rs")),
+    ("screen_store.rs", include_str!("screen_store.rs")),
+    ("forms.rs", include_str!("forms.rs")),
+];
 
 pub struct Sources {
     /// The digest of all that the app is built from and serves: files, settings and data. The same for `head`.
@@ -87,19 +102,14 @@ impl KeptApp<'_> {
             text.push('\n');
         };
         line(&[FORMAT]);
-        line(&["program", env!("CARGO_PKG_VERSION"), env!("PROGRAM_BUILD")]);
         line(&["system", std::env::consts::OS, std::env::consts::ARCH]);
         line(&["app", self.app]);
         line(&["tool", &self.sources.tool]);
         line(&["browser", &self.sources.browser, &self.sources.program]);
         line(&["audit", AUDIT_TAGS]);
-        line(&[
-            "scripts",
-            &sha256_hex(START_SCRIPT.as_bytes()),
-            &sha256_hex(SETTLE_SCRIPT.as_bytes()),
-            &sha256_hex(BLOCK_SCRIPT.as_bytes()),
-            &sha256_hex(PAGE_SCRIPT.as_bytes()),
-        ]);
+        for (name, source) in SOURCES {
+            line(&["source", name, &sha256_hex(source.as_bytes())]);
+        }
         line(&["height", crate::screen_run::PAGE_HEIGHT]);
         line(&["width", &shown.width.to_string()]);
         line(&["route", shown.route]);
@@ -158,5 +168,26 @@ impl KeptApp<'_> {
         if let Ok(bytes) = serde_json::to_vec(&record) {
             let _ = self.store.save_report(&self.key(shown, is_proved), &bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SOURCES;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn each_source_of_a_screen_check_is_in_the_key_of_a_stored_capture() -> std::io::Result<()> {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut files = BTreeSet::from(["forms.rs".to_owned()]);
+        for entry in std::fs::read_dir(folder)? {
+            let name = entry?.file_name().into_string().unwrap_or_default();
+            if name == "screen.rs" || name.starts_with("screen_") {
+                files.insert(name);
+            }
+        }
+        let named = SOURCES.map(|(name, _)| name.to_owned());
+        assert_eq!(files, BTreeSet::from(named));
+        Ok(())
     }
 }

@@ -224,6 +224,8 @@
 - An animation that never comes to rest is held at one moment. A page that a script keeps changing is refused only when two captures of it are compared: both apps have a digest, or the page is a state of the head.
 - After Ctrl-C or a kill, the browser can stay for about 2 minutes. The folder `hs-*` in the folder for temporary files stays, and a run that starts more than 24 hours later removes it.
 - A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
+- `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
+- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.

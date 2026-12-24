@@ -59,6 +59,7 @@ pub mod risk;
 pub mod rule_words;
 pub mod rules;
 pub mod screen;
+pub mod screen_browser;
 pub mod screen_page;
 pub mod screen_run;
 pub mod screen_state;

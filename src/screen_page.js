@@ -1,4 +1,5 @@
 (async (targets) => {
+  const isListed = IS_LISTED;
   const FRAME_PARTS = {
     header: "header, [role=banner]",
     nav: "nav, [role=navigation]",
@@ -232,5 +233,6 @@
     overflow,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
+    elements: isListed ? await Promise.all(everyElement.filter(isShown).map(async (one) => [way(one), await digestOf([one])])) : [],
   });
 })(TARGETS)
