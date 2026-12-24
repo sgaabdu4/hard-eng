@@ -8,8 +8,16 @@ const MARKER: &str = "# hard-eng pre-push";
 const OURS: &str = "command -v hard-eng >/dev/null || ";
 const FILE: &str = "pre-push";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
-/// The first words of a line that may run before the line of Hard Eng: none of them reads the refs.
-const BEFORE: [&str; 2] = ["set", "export"];
+/// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
+const LETTERS: &str = "aefhuvxC";
+const OPTIONS: [&str; 6] = [
+    "allexport",
+    "errexit",
+    "noglob",
+    "nounset",
+    "pipefail",
+    "xtrace",
+];
 
 pub(super) struct PushHook {
     pub file: Target,
@@ -68,7 +76,7 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
     }
     let (line, mark) = line_of(prefix);
     let common = git::common_dir(&root).map_err(failed)?;
-    let Some(folder) = folder(&top, &common, &line)? else {
+    let Some(folder) = folder(&top, &common, &line, &mark)? else {
         return Ok(None);
     };
     let path = folder.path.join(FILE);
@@ -80,11 +88,8 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
             fs::Permissions::from_mode(0o755),
         )),
         Some(found) => {
-            if !folder.husky && found.permissions.mode() & 0o111 == 0 {
-                return Err(InstallError::new(
-                    format!("Git skips {name}, because it is not executable."),
-                    format!("run `chmod +x {}`", shell_word(Path::new(&name))),
-                ));
+            if !folder.husky {
+                is_run(&name, &found.permissions)?;
             }
             let held = Held {
                 name: &name,
@@ -119,9 +124,24 @@ fn failed(error: GitError) -> InstallError {
     InstallError::new(error.0, "repair that fault".into())
 }
 
+fn is_run(name: &str, permissions: &fs::Permissions) -> Result<(), InstallError> {
+    if permissions.mode() & 0o111 != 0 {
+        return Ok(());
+    }
+    Err(InstallError::new(
+        format!("Git skips {name}, because it is not executable."),
+        format!("run `chmod +x {}`", shell_word(Path::new(name))),
+    ))
+}
+
 /// The folder whose `pre-push` Git runs for this repository, as far as install may write there.
 /// `None`: the folder is outside the repository and already calls the program.
-fn folder(top: &Path, common: &Path, line: &str) -> Result<Option<Folder>, InstallError> {
+fn folder(
+    top: &Path,
+    common: &Path,
+    line: &str,
+    mark: &str,
+) -> Result<Option<Folder>, InstallError> {
     let Some(set) = git::hooks_path(top).map_err(failed)? else {
         refuse_links(common, Path::new("hooks"))?;
         return Ok(Some(Folder {
@@ -150,9 +170,23 @@ fn folder(top: &Path, common: &Path, line: &str) -> Result<Option<Folder>, Insta
         Some((anchor, path.strip_prefix(way).ok()?))
     });
     let Some((anchor, rest)) = inside else {
-        let held = fs::read_to_string(path.join(FILE))
-            .is_ok_and(|text| text.lines().any(|held| held == line));
-        if held {
+        let file = path.join(FILE);
+        if let Ok(text) = fs::read_to_string(&file)
+            && text.lines().any(|held| held == line)
+        {
+            let name = shown(&file);
+            if !husky {
+                let found =
+                    fs::metadata(&file).map_err(|error| failed(GitError(error.to_string())))?;
+                is_run(&name, &found.permissions())?;
+            }
+            let held = Held {
+                name: &name,
+                text: &text,
+                husky,
+                tracked: false,
+            };
+            held.with(line, mark)?;
             return Ok(None);
         }
         return Err(InstallError::new(
@@ -212,6 +246,19 @@ impl Held<'_> {
     fn with(&self, line: &str, mark: &str) -> Result<Option<String>, InstallError> {
         let mut lines: Vec<&str> = self.text.split_inclusive('\n').collect();
         let plain = |held: &str| held.trim_end_matches(['\n', '\r']).to_owned();
+        let first = lines.first().copied().unwrap_or_default();
+        if !self.husky && first.starts_with("#!") && !is_shell(first) {
+            return Err(InstallError::new(
+                format!(
+                    "{} is not a POSIX shell script, so install cannot add its line.",
+                    self.name
+                ),
+                format!(
+                    "make {} a shell script that starts your own program",
+                    self.name
+                ),
+            ));
+        }
         let new = format!("{line}\n");
         let called = lines.iter().position(|held| {
             let held = plain(held);
@@ -234,19 +281,6 @@ impl Held<'_> {
                 }
                 _ => None,
             });
-        }
-        let first = lines.first().copied().unwrap_or_default();
-        if !self.husky && first.starts_with("#!") && !is_shell(first) {
-            return Err(InstallError::new(
-                format!(
-                    "{} is not a POSIX shell script, so install cannot add its line.",
-                    self.name
-                ),
-                format!(
-                    "make {} a shell script that starts your own program",
-                    self.name
-                ),
-            ));
         }
         let ours = lines.iter().enumerate().all(|(at, held)| {
             held.trim().is_empty()
@@ -277,14 +311,48 @@ impl Held<'_> {
     }
 }
 
+/// Whether the line leaves the refs, the arguments and the next line to the line of Hard Eng.
 fn reads_no_refs(line: &str) -> bool {
     let line = line.trim();
-    let first = line.split_whitespace().next().unwrap_or_default();
-    line.is_empty()
-        || line.starts_with('#')
-        || BEFORE.contains(&first)
-        || first.starts_with("PATH=")
-        || (line.starts_with(OURS) && line.contains(MARKER))
+    if line.is_empty() || line.starts_with('#') || (line.starts_with(OURS) && line.contains(MARKER))
+    {
+        return true;
+    }
+    // Two commands, a command inside a value, a redirection, or a value that goes on below.
+    if line.contains([';', '&', '|', '`', '<', '>', '(', '\\', '\'']) {
+        return false;
+    }
+    // A quoted part counts as one letter, so the words are those of the shell.
+    let outside = line.split('"').step_by(2).collect::<Vec<_>>().join("q");
+    if line.matches('"').count() % 2 != 0 {
+        return false;
+    }
+    let mut words = outside.split_whitespace();
+    match words.next() {
+        Some("export") => true,
+        Some("set") => sets_harmless_options(words),
+        Some(word) => word.starts_with("PATH=") && words.next().is_none(),
+        None => false,
+    }
+}
+
+fn sets_harmless_options<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
+    while let Some(word) = words.next() {
+        let Some(letters) = word.strip_prefix(['-', '+']) else {
+            return false;
+        };
+        let (letters, is_named) = match letters.strip_suffix('o') {
+            Some(letters) => (letters, true),
+            None => (letters, false),
+        };
+        if !letters.chars().all(|letter| LETTERS.contains(letter))
+            || (letters.is_empty() && !is_named)
+            || (is_named && !words.next().is_some_and(|name| OPTIONS.contains(&name)))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_shell(first: &str) -> bool {
