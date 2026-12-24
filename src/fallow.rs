@@ -28,6 +28,9 @@ const SETTINGS: &str = r#"{
   "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false }
 }
 "#;
+/// A history with no commit. Fallow otherwise reads the whole history of Git for advice that is no
+/// finding, and that takes most of its time.
+const NO_HISTORY: &str = r#"{ "schema": "fallow-churn/v1", "events": [] }"#;
 /// What to change first, made from the other findings.
 const ADVICE: &str = "fallow/refactoring-target";
 const COMPLEX: &str = "fallow/high-";
@@ -705,10 +708,12 @@ pub(crate) fn marked(
         return Ok(Ok(Marked::new()));
     }
     let own = TempFolder::create("hard-eng-fallow")?;
-    let (settings, facts) = (
+    let (settings, facts, history) = (
         own.path().join("fallow.json"),
         own.path().join("facts.json"),
+        own.path().join("history.json"),
     );
+    fs::write(&history, NO_HISTORY).map_err(io)?;
     let read = self::settings(SETTINGS, &sources)?;
     fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
@@ -719,7 +724,9 @@ pub(crate) fn marked(
     judge
         .args(["--no-production", "--no-baseline", "--no-package-baselines"])
         .args(["--format", "sarif", "--json-file"])
-        .arg(&facts);
+        .arg(&facts)
+        .arg("--churn-file")
+        .arg(&history);
     let done = output(judge).map_err(io)?;
     let answers = Answers {
         listed: str::from_utf8(&listed.stdout).unwrap_or_default(),
