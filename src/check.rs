@@ -610,8 +610,7 @@ pub(crate) fn run_checks(
             Answer::Done { job, hit, note } => {
                 ledger.note_failure(&job);
                 passed &= job.outcome == Outcome::Pass;
-                format_findings |=
-                    job.name == jobs::PY_FORMAT && matches!(job.outcome, Outcome::Findings { .. });
+                format_findings |= languages::is_format(&job);
                 ran += 1;
                 lines.extend(describe(&job));
                 notes.extend(note);

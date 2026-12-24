@@ -13,6 +13,8 @@ pub(super) const TOOL: &str = "ruff";
 const SETTINGS: &str = include_str!("python-settings.toml");
 const MANIFEST: &str = "pyproject.toml";
 const PINNED: &str = ".python-version";
+pub(super) const IMPORT_ORDER: &str = "I001";
+const SORT_IMPORTS: [&str; 4] = ["check", "--fix-only", "--ignore-noqa", "--select=I001"];
 
 pub(super) fn is_source(path: &str) -> bool {
     path.ends_with(".py") || path.ends_with(".pyi")
@@ -275,14 +277,15 @@ pub(super) fn write_format(
     let read = |file: &String| git::read_project_file(root, file);
     let before: Vec<_> = files.iter().map(read).collect();
     for start in starts {
-        let mut command = work::tool_command(program, &start.folder);
-        command.args(start.args(&["format"]));
-        let output = command.output().map_err(io)?;
-        if !output.status.success() {
-            let said = [output.stdout, output.stderr].concat();
-            return Ok(Err(crate::check::escaped_output(&said)
-                .trim_end()
-                .to_owned()));
+        for step in [&SORT_IMPORTS[..], &["format"]] {
+            let mut command = work::tool_command(program, &start.folder);
+            command.args(start.args(step));
+            let output = command.output().map_err(io)?;
+            if !output.status.success() {
+                let said = [output.stdout, output.stderr].concat();
+                let said = crate::check::escaped_output(&said);
+                return Ok(Err(said.trim_end().to_owned()));
+            }
         }
     }
     let changed = files
