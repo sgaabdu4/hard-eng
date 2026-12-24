@@ -60,7 +60,7 @@ Each command with `--base` compares with the commit that HEAD and the named comm
 
 The same run gives a second record, for the job `changed-lines-covered`.
 
-- Changed lines are the lines that git shows as added, from the base to the working tree, in source files of the picked packages. Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*` with one of the eight endings that Bun runs: `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` and `cts`, in upper or lower case) and files that are not source are left out. Below the folder where a run starts, Bun looks in no folder whose name starts with a dot. So a test file in such a folder below its package is not expected to run, and `check` gives a changed one a line `not judged by tests`.
+- Changed lines are the lines that git shows as added, from the base to the working tree, in source files of the picked packages, without the lines that only the format changed (see "A line that only the format changed"). Test files (`*.test.*`, `*.spec.*`, `*_test.*`, `*_spec.*` with one of the eight endings that Bun runs: `js`, `jsx`, `ts`, `tsx`, `mjs`, `cjs`, `mts` and `cts`, in upper or lower case) and files that are not source are left out. Below the folder where a run starts, Bun looks in no folder whose name starts with a dot. So a test file in such a folder below its package is not expected to run, and `check` gives a changed one a line `not judged by tests`.
 - Playwright runs a test file whose `test` comes from `@playwright/test`: imported from the package, or by a relative path through a helper file. When a `package.json` of the project names that package, `verify` tells Bun to leave such a file out, and `verify` and `check` tell their number in one line `not judged by tests`, with the first name and each changed one.
 - A changed line that the LCOV report lists as executable with 0 hits is a finding, with its file and line.
 - A changed file that the LCOV report does not list is a finding at its first changed line. The one exception is a file with no executable line: Bun's own transpiler (`bun build --no-bundle`) prints nothing for it, for example a file of types only.
@@ -265,6 +265,16 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 - The evidence file `own-rules.evidence.json` holds the count of the files and of the old findings, the findings, the unread parts, the files that were not judged with the cause and the rules that were not read with their languages.
 - The engine loads the rules of the changed languages only, and one Git process reads all base files. The answer goes to the store under the key of the record, so a second check of the same state loads no rule and starts no Git process for this job.
 
+## A line that only the format changed
+
+A reformat of old code is no change of it. So the commit of `setup` passes `check` and `verify`, and so does each later commit of that branch with the default branch as `--base`.
+
+- A job that finds something in a changed JavaScript or TypeScript file asks for the base text of that file as the pinned `bun fmt` writes it, with the arguments of `js-format`. When the file is closer to this text than to the base text, it holds the format. A line of it then counts as added only when it also differs from the formatted base. Of lines with one text, as many count as the comparison with the formatted base has.
+- This holds for `changed-lines-covered`, `switch-offs-added`, `own-rules` and `secrets`. `own-rules` also takes the findings of the formatted base as old. `secrets` reads the files one more time when it has a finding in such a file.
+- `js-lint` judges whole files. A file whose bytes are those of its formatted base has no change of its own, so its findings are left out, and `check` says `js-lint: <count> with no change but the format, <count> left out`. With one other change the lint judges the whole file.
+- `js-types` judges a package, and each of its findings stays.
+- A run with no such finding starts no format tool for this. A run with one starts it for the files that a job asks about, and for each file one time.
+
 ## A check of a whole project
 
 `hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.
@@ -283,11 +293,12 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 
 `hard-eng setup` prepares a project one time, on a branch of its own, so that its first change is judged on its own work.
 
-- It writes the format of every JavaScript and TypeScript file of the project, as `hard-eng format` does for a change.
+- It writes the format of every JavaScript and TypeScript file of the project, as `hard-eng format` does for a change. A project with no package gets only this.
 - It corrects the type settings that `check` refuses: `checkJs` with the `allowJs` that it needs, `strict`, the nine settings that `strict` holds, and `noCheck`. It writes them into the file that `check` names, also when an inherited file holds the old value. Comments and all other settings stay.
 - Both go into one commit, with no other file. The commit runs the Git hooks of the project. When a hook gives a file another format than `check` wants, that is named and is no pass. A second run finds nothing to change and makes no commit.
-- It never makes a rule weaker and never repairs a type error. After the commit it runs the types job again. A finding that is left is named, and the exit code is then 1.
-- It changes nothing when the project has changes that are not in a commit, when a merge, a rebase or other work of Git is in progress, on the default branch, on no branch, or when the types job cannot run. The packages must be installed.
+- It never makes a rule weaker and never repairs a type error. Of the jobs of `check` it runs only the types job: one time before the commit, and one more time after a commit. A finding that is left is named, and the exit code is then 1.
+- It changes nothing when the project has changes that are not in a commit, when a merge, a rebase or other work of Git is in progress, on the default branch, on no branch, or when the types job cannot run. When a `package.json` names a package to install and there is no `node_modules` folder, it stops and names the install step.
+- In a standalone Dart app it has nothing to do. It says so, names `check` and exits 0.
 
 ## The merge decision
 
