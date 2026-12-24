@@ -101,15 +101,16 @@ GitHub: 4 waits, 2 conditions, 9 guards and 4 `rest` jobs, and 5 cells with a va
 
 Row 3 in one sentence: the join runs when the `rest` job failed, was skipped or is missing its result, its guard then fails, and a failed required check stops the merge.
 
-A guard counts in three forms. Each has a near miss that does not count:
+A guard counts in four forms. Each has a near miss that does not count:
 
 | Form that counts | Near miss |
 |---|---|
 | the generated block: the first four lines of the step, `if [ "$CHECKS" != success ] \|\| [ "$TESTS" != success ]; then`, the `echo`, `exit 1` and `fi`, with one of the two variables set to `${{ needs.<rest>.result }}` in the `env` of the step | the same block with no `exit 1` |
 | a step with only `if: needs.<rest>.result != 'success'` and `run: exit 1` | the same step with `== 'failure'` |
 | a step with only `run: test "${{ needs.<rest>.result }}" = success` | the same step that reads another job |
+| the generated Swift block, the two lines of `Require every check job to pass` and no more, with `IMPACT`, and `LINUX` or `APPLE` for the job, set to the results in the `env` of the step | the same block with one more line, or with a value that is typed |
 
-Such a step can have a `name`. A guard step with another condition, or one that may fail, does not count.
+Such a step can have a `name`, an `id` and a `timeout-minutes`, and its condition can stand in `${{ }}`. A guard step with another condition, or one that may fail, does not count.
 
 GitLab: 9 waits, 5 conditions and 3 script tests, and the cells with a value that `develop` refuses.
 
@@ -161,7 +162,18 @@ Row 1 in one sentence: a failed `rest` line fails the job, the job has no `allow
 
 Changed cells, from accepted on `develop` to refused: GitHub 84 with `local` and 108 with `ci`; GitLab 76 with each policy. No cell goes from refused to accepted.
 
+### A Swift workflow that a person splits by hand
+
+The printed shard note asks a person to split the `hard-eng` job. In a Swift workflow that gives `impact`, `linux`, `apple`, the numbered tests and the join. The `apple` job has the generated condition `${{ needs.impact.outputs.apple != 'false' }}`, so it can be skipped. The first form of this branch refused this safe workflow, and `develop` accepts it.
+
+- A job with exactly this condition, `needs: impact` and only `--only-language swift` in its checks counts as the Swift part. The join must name and guard it with the other part.
+- Its guard may let `skipped` pass only when it also stops on each result of `impact` that is not `success`. So the printed step is `- {if: needs.impact.result != 'success' || needs.apple.result != 'success' && needs.apple.result != 'skipped', run: exit 1}`, and the edit of `needs` names `impact` too.
+
 ### Stated limits
+
+- A shard from a variable is not resolved. `--shard "$SHARD"` with a matrix that holds `rest` does not count as the `rest` job, so that workflow is refused. A join with `--shard "$SHARD"` and `SHARD: merge` is not seen as a join, so it is accepted, as on `develop`. The repair of both is the word itself in the command.
+- The check does not judge how the `impact` job makes its output `apple`; `develop` does not either.
+- A safe guard in a form outside the table is refused. The line says that the join does not prove its result, not that it is unsafe.
 
 - A same-job form in another order, or with both checks in one step or line, is refused although a failed `rest` check fails that job too. The closed form is one order, and the repair is to move one step.
 - A same-job form is refused when the merge step, or a step between the `rest` step and the merge step, has a condition that names `success()`, `always()`, `cancelled()` or `failure()`. This holds also for an upload with `if: always()` between them, although the failed `rest` step fails that job too. The check does not read such a condition. The repair is to remove the condition, or to move that step to a place after the merge step. A step before the `rest` step, or after the merge step, can have each condition.
@@ -195,7 +207,7 @@ The rulings of 22 Dec 2026 on the open points:
 - R7: a job with the whole check counts as the `rest` job, so the join must wait for it.
 - R8, no change: a stated limit.
 - R9: the join waits for each language part; a called workflow does not count.
-- R10: three guard forms count.
+- R10: three guard forms count. The fresh read of 24 Dec 2026 added the generated Swift block.
 - R11: one refusal lists every edit, in the order in which a person makes them.
 - R12: the GitHub facts are in `.hooks/workflow_blocking.py`.
 
@@ -203,7 +215,7 @@ The rulings of 22 Dec 2026 on the open points:
 
 The file check puts `<file>:1 ` before the line. The policy check puts its usual sentence before it and names the file in the same way. For a workflow that it refuses today, its first sentence stays. `join`, `checks` and `parts` stand for the job names of the project. The line starts with these words, then lists the edits, with a number when there is more than one. The Reader changed the first words of this plan; the edits are the same:
 
-`` job `join` can end green without a successful `check --shard rest` of the same run: (1) <edit>, (2) <edit> ``
+`` job `join` does not prove that it ends green only after a successful `check --shard rest` of the same run: (1) <edit>, (2) <edit> ``
 
 A GitLab join that runs only after success, and whose `needs` does not name the `rest` job, gets this start in its place. When that job runs the whole check, the line says `check` and not `check --shard rest`:
 
@@ -221,6 +233,8 @@ For a GitLab join that also runs after a failed job, the first sentence ends wit
 | GitHub, no guard counts | add this as the first step of job `join`: `- {if: needs.checks.result != 'success', run: exit 1}` |
 | GitLab, the join runs after any result | set `when: on_success` in job `join` (in a rule: in each merge request rule of job `join`), so that it does not run when job `checks` fails |
 
+A job name that YAML reads as something else, such as `rest: all` or `yes`, stands in double quotes in the `needs` edit.
+
 The guard is not the form with `test` in `run`, because `zizmor` with the persona of the gate reports template injection for it. It reports none for the printed step. 
 The edits come in the order of this table. The `needs` line keeps the jobs that the join names now and adds the numbered test jobs and the `rest` job. The check does not look at the runner and the tools of a new `rest` job, so the edit names them.
 
@@ -228,7 +242,7 @@ A job that runs the `rest` check and the merge itself, in a form that is not acc
 
 `` job `join` runs `check --shard rest` itself, but not in the form that Hard Eng can prove: <edit> ``
 
-A missing `!cancelled()` or a condition on the `rest` step keeps the sentence on a green end, because it is true there. The edits:
+A missing `!cancelled()` or a condition on the `rest` step gets the sentence of the first form. The edits:
 
 | Fault | Edit |
 |---|---|
@@ -255,6 +269,11 @@ A missing `!cancelled()` or a condition on the `rest` step keeps the sentence on
 - [x] Logic: each cell of the same-job table has its result for both forges and both policies (review round 1; a fault of the first form of this branch) → `tests/test_join_own_rest.py::test_each_cell_of_the_same_job_table_has_its_result`
 - [x] Logic: no printed edit makes a job need itself (review round 1; a fault of the first form of this branch) → `tests/test_join_own_rest.py::test_no_printed_edit_makes_a_job_need_itself`
 - [x] Logic: each refusal of the same-job form is word for word, and its edits give a pass (review round 1; a fault of the first form of this branch) → `tests/test_join_own_rest.py::test_each_same_job_refusal_is_word_for_word_and_its_edits_give_a_pass`
+- [x] Logic: the Swift split that the shard note asks for is accepted, and with one-line guards too (fresh read of 24 Dec 2026; a fault of the first form of this branch) → `tests/test_join_swift_split.py::test_the_split_that_the_shard_note_asks_for_is_accepted` + `tests/test_join_swift_split.py::test_a_swift_split_with_one_line_guards_is_accepted`
+- [x] Logic: a changed Swift guard block and a Swift job in another form are refused → `tests/test_join_swift_split.py::test_a_changed_guard_block_is_refused` + `tests/test_join_swift_split.py::test_a_swift_job_in_another_form_is_no_language_part`
+- [x] Logic: the printed edits of a Swift split give a pass → `tests/test_join_swift_split.py::test_the_printed_edits_of_a_swift_split_give_a_pass`
+- [x] Logic: a guard can have an `id`, a `timeout-minutes` and `${{ }}` → `tests/test_join_swift_split.py::test_a_guard_may_have_an_id_a_time_limit_and_expression_marks`
+- [x] Logic: a job name that needs quotes has them in the printed edit → `tests/test_join_swift_split.py::test_a_job_name_that_needs_quotes_has_them_in_the_printed_edit`
 - [x] `actionlint` and `zizmor` report nothing on the printed edits → N/A — a run of two tools on the edited texts; the result goes in Verification
 - [x] one function in `.hooks/workflow_blocking.py` judges the facts of both forges, and `FORBIDDEN_WHEN` does not change → N/A — a place in the code; the table test proves its result
 - [x] each changed hook file stays under 1,000 lines, and no code moves only to make room → `tests/test_gitlab_ci.py::test_gitlab_paths_protected_and_hooks_stay_under_limits` (exists, no change)
@@ -285,7 +304,7 @@ Passing rows read before the tables, each with a join in its text (recorded from
 - Shared reach: `ci_default.push_checks_gap` also calls `workflow_gap`, so setup does not write `ci` for an unsafe sharded workflow. Other local branches also change `.hooks/ci_jobs.py` and `.hooks/comments.py` (#962), `.hooks/comments.py` and `.hooks/whole_project.py` (#999), `.hooks/whole_project.py` (#1718) and `.hooks/gitlab_ci.py` (#1494). Which of them are still open is not checked.
 - Cost: a project with no sharded gate, or a workflow with no join, gets no added work but one text search. A sharded project gets a second walk over the parsed jobs. The scan of a change opens the config one time, only for an unsafe join. No new pattern and no new import. Measured in a fresh process, each changed hook file loads the same number of modules and compiles the same number of patterns as on `develop`. The result of `hook_work.py` is in Verification.
 - Boundary: no path outside the project folder.
-- Size: `.hooks/ci_jobs.py` 992 lines, `.hooks/gitlab_ci.py` 981, `.hooks/workflow_blocking.py` 805, `.hooks/whole_project.py` 996 and `.hooks/comments.py` 998. After the join of `main`, `.hooks/gitlab_ci.py` had 1,001 lines. So the reader of the GitLab join facts is in `.hooks/workflow_blocking.py`, beside the judgement that uses it.
+- Size: `.hooks/ci_jobs.py` 992 lines, `.hooks/gitlab_ci.py` 981, `.hooks/workflow_blocking.py` 860, `.hooks/whole_project.py` 996 and `.hooks/comments.py` 998. After the join of `main`, `.hooks/gitlab_ci.py` had 1,001 lines. So the reader of the GitLab join facts is in `.hooks/workflow_blocking.py`, beside the judgement that uses it.
 
 ## ux_reference
 
@@ -295,6 +314,7 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: On 23 Dec 2026, on the joined `develop`: static and quick pass. In the rest shard all gates pass but `source-freshness`, which gets HTTP 403 on this machine because it cannot read other repositories; CI runs it. The nine test files of the two checks: 653 passed. The red proof on the head before the rebase: six red runs, none wrong. `hook_work.py` on the head before the rebase: no hook entry has more imports, file opens, process starts or pattern compiles than its base, and the CPU time is inside the band. A Reader with no context read the changed reason for a step condition; it named the right change for both forms and found no false statement.
+Repair of 24 Dec 2026: before it, 20 of the 24 rows of `tests/test_join_swift_split.py` failed; after it all pass, with the two other join test files (128 tests). `actionlint` reports nothing on a Swift split with the printed guards. Static and quick pass, and the rest shard passes but for `source-freshness` (HTTP 403).
 Earlier runs: The final test files on `develop`: 34 failed, 124 passed; the first form, before the rulings, gave 18 failed, 27 passed. On the head the same files passed, 158 tests. The new GitLab sentence: 10 failed, 58 passed without its fix, and 68 passed with it. The clear words for a join with `when: always`: 5 failed, 63 passed without the fix, and 68 passed with it. The first static run found one fault, a set that a loop built each time; it is repaired in its own commit, and static, quick and rest then passed. They passed again after the rebase onto `56a211d87`. The 70 test files that name a sharded gate or one of the two workflow files: 4,291 passed, 1 failed; the one failure is `tests/test_swift.py::test_xccov_coverage_fails_for_a_production_file_missing_from_the_report`, which needs a Swift compiler that this machine does not have. The wording and the function form changed after that run; the tests of this change and of the two policy files ran again.
 Review round 1 gave three faults, and rules X, Y and Z repair them. The tests of these rules on the head before the repair: 31 failed, 73 passed. After it they pass, 36 in the new file. The first static run after the repair found an in-process cache; it is removed, and the join judgement reads fewer steps instead. Each newly refused same-job cell names its edits, and the edits give a pass, for both forges and both checks.
 A new Reader read eight same-job lines with their files. It named the right change for each one. It found "a step of its own", "remove the line", a plain `check` and "a failed job" unclear; each is reworded, and it then named no unclear target.
