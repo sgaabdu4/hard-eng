@@ -2556,6 +2556,44 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// The regular files under `root` at `rev`, in the plain path form from `root`, each with its blob.
+pub(crate) fn blobs_at(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
+    let out = git(root, &["ls-tree", "-r", "-z", rev, "--", "."], None)?;
+    let mut blobs = BTreeMap::new();
+    for row in out.split(|byte| *byte == 0).filter(|row| !row.is_empty()) {
+        let mut halves = row.splitn(2, |byte| *byte == b'\t');
+        let facts = utf8(halves.next().unwrap_or_default())?;
+        let facts: Vec<&str> = facts.split(' ').collect();
+        match (facts.as_slice(), halves.next()) {
+            ([mode, "blob", blob], Some(name)) if mode.starts_with("100") => {
+                blobs.insert(plain_path(name), (*blob).to_owned());
+            }
+            ([_, _, _], Some(_)) => {}
+            _ => {
+                return Err(GitError(
+                    "git ls-tree printed a row that cannot be read".into(),
+                ));
+            }
+        }
+    }
+    Ok(blobs)
+}
+
+pub(crate) fn blob(root: &Path, id: &str) -> Result<Vec<u8>, GitError> {
+    git(root, &["cat-file", "blob", id], None)
+}
+
+/// The blobs that Git would store now for these files of the working tree, in their order.
+pub(crate) fn blobs_here(root: &Path, names: &[String]) -> Result<Vec<String>, GitError> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let names = names.iter().map(String::as_str);
+    let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(names).collect();
+    let out = git(root, &args, None)?;
+    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+}
+
 /// The newest commits up to `rev`, at most 50, that added or removed `word` in `path`, which starts at `root`.
 pub(crate) fn commits_with(
     root: &Path,
