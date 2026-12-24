@@ -309,6 +309,36 @@ fn a_switch_off_in_a_file_that_a_tool_wrote_is_no_finding_and_one_in_a_test_or_a
 }
 
 #[test]
+fn a_use_that_is_not_of_react_is_no_hook_and_the_one_of_react_is() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-lint-use")?;
+    repo.append(
+        "packages/shared/src/list.ts",
+        "\nexport const ready = async (use: (one: number) => Promise<void>, end: () => void): Promise<void> => {\n  try {\n    await use(1);\n  } finally {\n    end();\n  }\n};\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nimport { use } from \"react\";\nexport const load = (one: Promise<string>): string => use(one);\n",
+    )?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    let hooks: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("rules-of-hooks"))
+        .collect();
+    assert_eq!(hooks.len(), 1, "{errors}");
+    assert!(
+        hooks
+            .iter()
+            .all(|line| line.starts_with("packages/shared/src/money.ts:")),
+        "{errors}"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_inline_disable_comment_is_refused_by_the_switch_off_rule() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-disable")?;
     let before = fs::read_to_string(repo.root.join("packages/shared/src/list.ts"))?

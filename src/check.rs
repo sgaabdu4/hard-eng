@@ -7,6 +7,7 @@ use crate::key;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
+use crate::react_use;
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules;
@@ -891,14 +892,16 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
         return Err(CheckError("lint settings changed during the run".into()));
     }
     let evidence = context.dir.join(LINT_REPORT);
-    fs::write(&evidence, &run.stdout).map_err(io)?;
+    let format = Format::BunLint(context.lintable.len());
+    let kept = react_use::without_other_use(&context.root, &run.stdout);
+    fs::write(&evidence, kept.as_ref().unwrap_or(&run.stdout)).map_err(io)?;
+    let mut outcome = report::read(&format, run.code, &evidence);
+    if kept.is_some() && run.code == Some(1) && !matches!(outcome, Outcome::Findings { .. }) {
+        outcome = report::read(&format, Some(0), &evidence);
+    }
     Ok(Job {
         name: NAME,
-        outcome: report::read(
-            &Format::BunLint(context.lintable.len()),
-            run.code,
-            &evidence,
-        ),
+        outcome,
         skipped: false,
         inputs: identity(
             &context.root,

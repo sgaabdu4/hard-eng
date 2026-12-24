@@ -236,6 +236,20 @@
 - A WebSocket that fails and a worker script that is missing are not told.
 - Code that the page makes from a text, and that its policy refuses, is told only by the error that the page itself shows.
 
+## React rules of the lint
+
+These 12 rules were counted on 11 real projects with 583 past changes, and most of their findings were wrong. So they are off, and a fault that only one of them names gets no answer:
+
+- `react/refs` (7 of 12 findings that were read were real) and `react/exhaustive-deps` (5 of 8) find real faults too, but too few to block a change.
+- `react/hooks`, `react/immutability`, `react/purity`, `react/set-state-in-effect`, `react/no-array-index-key`, `react/jsx-no-constructed-context-values` and `react/iframe-missing-sandbox`.
+- `jsx-a11y/prefer-tag-over-role`, `jsx-a11y/control-has-associated-label` and `jsx-a11y/no-noninteractive-element-interactions`.
+
+Three more have a limit:
+
+- `react/rules-of-hooks` drops a finding about `use` when the file does not take that name from `react`. A `use` of React that another file passes on is missed.
+- `react/no-unstable-nested-components` does not judge a function that is given as a property.
+- `react/globals` does not judge test files.
+
 ## Merge limits
 
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.

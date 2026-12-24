@@ -43,6 +43,7 @@ mod plan_text;
 mod prepared;
 mod private;
 pub mod project;
+mod react_use;
 pub mod record;
 mod refresh;
 pub mod regression;

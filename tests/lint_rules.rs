@@ -137,8 +137,8 @@ fn a_rule_whose_plugin_is_not_loaded_is_dropped_in_silence_and_the_comparison_se
 }
 
 #[test]
-fn the_settings_file_has_only_the_keys_plugins_categories_and_rules() -> Result<(), Box<dyn Error>>
-{
+fn the_settings_file_has_no_other_key_and_only_one_rule_is_off_in_test_files()
+-> Result<(), Box<dyn Error>> {
     let settings = list()?;
     let keys: BTreeSet<&str> = settings
         .as_object()
@@ -146,7 +146,15 @@ fn the_settings_file_has_only_the_keys_plugins_categories_and_rules() -> Result<
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, BTreeSet::from(["categories", "plugins", "rules"]));
+    assert_eq!(
+        keys,
+        BTreeSet::from(["categories", "overrides", "plugins", "rules"])
+    );
+    let tests = serde_json::json!([{
+        "files": ["**/*.test.*", "**/*_test.*", "**/*.spec.*", "**/*_spec.*"],
+        "rules": { "react/globals": "off" }
+    }]);
+    assert_eq!(settings["overrides"], tests);
     Ok(())
 }
 
@@ -166,6 +174,7 @@ fn named_option_forms() -> Value {
             "allowNamedExports": true
         }],
         "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
+        "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
         "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
     })
 }
@@ -225,7 +234,7 @@ fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box
 #[test]
 fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
 -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, &str, &str, &str); 5] = [
+    let cases: [(&str, &str, &str, &str); 6] = [
         (
             "eqeqeq",
             "a.ts",
@@ -249,6 +258,12 @@ fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
             "a.tsx",
             "export const a = <a href=\"https://example.com\" target=\"_blank\">x</a>;\n",
             "export const a = <a href=\"https://example.com\" target=\"_blank\" rel=\"noopener\">x</a>;\n",
+        ),
+        (
+            "react/no-unstable-nested-components",
+            "a.tsx",
+            "export function View() {\n  const Inner = () => <p>x</p>;\n  return <Inner />;\n}\n",
+            "import { List } from \"list\";\nexport function View() {\n  return <List row={() => <p>x</p>} parts={{ p: () => <p>y</p> }} />;\n}\n",
         ),
         (
             "typescript/consistent-type-assertions",

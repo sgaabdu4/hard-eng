@@ -1,16 +1,4 @@
 {
-  "jsx_a11y/control-has-associated-label": {
-    "bad": "export function View() {\n  return <button type=\"button\" />;\n}\n",
-    "clean": "export function View() {\n  return <button type=\"button\">Save</button>;\n}\n"
-  },
-  "jsx_a11y/no-noninteractive-element-interactions": {
-    "bad": "export function View() {\n  return <li onClick={() => undefined}>x</li>;\n}\n",
-    "clean": "export function View() {\n  return <button type=\"button\" onClick={() => undefined}>x</button>;\n}\n"
-  },
-  "jsx_a11y/prefer-tag-over-role": {
-    "bad": "export function View() {\n  return <div role=\"button\">x</div>;\n}\n",
-    "clean": "export function View() {\n  return <button type=\"button\">x</button>;\n}\n"
-  },
   "react/checked-requires-onchange-or-readonly": {
     "bad": "export function View() {\n  return <input type=\"checkbox\" checked />;\n}\n",
     "clean": "export function View() {\n  return <input type=\"checkbox\" checked readOnly />;\n}\n"
@@ -18,10 +6,6 @@
   "react/error-boundaries": {
     "bad": "declare function Risky(): null;\nexport function View() {\n  try { return <Risky />; } catch { return null; }\n}\n",
     "clean": "export function View() {\n  return <p>x</p>;\n}\n"
-  },
-  "react/exhaustive-deps": {
-    "bad": "import { useEffect } from \"react\";\nexport function View({ id }: { id: string }) {\n  useEffect(() => { console.log(id); }, []);\n  return null;\n}\n",
-    "clean": "import { useEffect } from \"react\";\nexport function View({ id }: { id: string }) {\n  useEffect(() => { console.log(id); }, [id]);\n  return null;\n}\n"
   },
   "react/forward-ref-uses-ref": {
     "bad": "import { forwardRef } from \"react\";\nexport const View = forwardRef((props: { a: string }) => <p>{props.a}</p>);\n",
@@ -31,33 +15,13 @@
     "bad": "let seen = 0;\nexport function View() {\n  seen = 1;\n  return <p>x</p>;\n}\nexport const told = () => seen;\n",
     "clean": "let seen = 0;\nexport function View() {\n  return <button type=\"button\" onClick={() => { seen = 1; }}>x</button>;\n}\nexport const told = () => seen;\n"
   },
-  "react/hooks": {
-    "bad": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  if (on) { useState(1); }\n  return null;\n}\n",
-    "clean": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  const [n] = useState(on ? 1 : 2);\n  return n;\n}\n"
-  },
-  "react/iframe-missing-sandbox": {
-    "bad": "export function View() {\n  return <iframe src=\"https://example.com\" title=\"x\" />;\n}\n",
-    "clean": "export function View() {\n  return <iframe src=\"https://example.com\" title=\"x\" sandbox=\"allow-scripts\" />;\n}\n"
-  },
-  "react/immutability": {
-    "bad": "export function View({ one }: { one: { name: string } }) {\n  one.name = \"x\";\n  return <p>{one.name}</p>;\n}\n",
-    "clean": "export function View({ all }: { all: string[] }) {\n  const more = [...all, \"x\"];\n  return <p>{more.length}</p>;\n}\n"
-  },
   "react/jsx-key": {
     "bad": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one) => <li>{one}</li>)}</ul>;\n}\n",
     "clean": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one) => <li key={one}>{one}</li>)}</ul>;\n}\n"
   },
-  "react/jsx-no-constructed-context-values": {
-    "bad": "import { createContext } from \"react\";\nconst Place = createContext({ a: \"\" });\nexport function View({ a }: { a: string }) {\n  return <Place.Provider value={{ a }}>x</Place.Provider>;\n}\n",
-    "clean": "import { createContext, useMemo } from \"react\";\nconst Place = createContext({ a: \"\" });\nexport function View({ a }: { a: string }) {\n  const value = useMemo(() => ({ a }), [a]);\n  return <Place.Provider value={value}>x</Place.Provider>;\n}\n"
-  },
   "react/jsx-props-no-spread-multi": {
     "bad": "export function View(all: object) {\n  return <p {...all} {...all} />;\n}\n",
     "clean": "export function View(all: object) {\n  return <p {...all} />;\n}\n"
-  },
-  "react/no-array-index-key": {
-    "bad": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one, i) => <li key={i}>{one}</li>)}</ul>;\n}\n",
-    "clean": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one, i) => <li key={one}>{i}</li>)}</ul>;\n}\n"
   },
   "react/no-children-prop": {
     "bad": "export function View() {\n  return <p children=\"x\" />;\n}\n",
@@ -123,14 +87,6 @@
     "bad": "import React from \"react\";\nexport class View extends React.Component {\n  componentWillUpdate() { this.setState({ n: 1 }); }\n  render() { return null; }\n}\n",
     "clean": "import React from \"react\";\nexport class View extends React.Component {\n  componentWillUpdate() { document.title = \"x\"; }\n  render() { return null; }\n}\n"
   },
-  "react/purity": {
-    "bad": "export function View() {\n  const at = Date.now();\n  return <p>{at}</p>;\n}\n",
-    "clean": "import { useState } from \"react\";\nexport function View() {\n  const [at] = useState(() => Date.now());\n  return <p>{at}</p>;\n}\n"
-  },
-  "react/refs": {
-    "bad": "import { useRef } from \"react\";\nexport function View() {\n  const box = useRef(0);\n  return <p>{box.current}</p>;\n}\n",
-    "clean": "import { useRef } from \"react\";\nexport function View() {\n  const box = useRef(0);\n  return <button type=\"button\" onClick={() => { box.current += 1; }}>x</button>;\n}\n"
-  },
   "react/require-render-return": {
     "bad": "import React from \"react\";\nexport class View extends React.Component {\n  render() { <p>x</p>; }\n}\n",
     "clean": "import React from \"react\";\nexport class View extends React.Component {\n  render() { return <p>x</p>; }\n}\n"
@@ -138,10 +94,6 @@
   "react/rules-of-hooks": {
     "bad": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  if (on) { useState(1); }\n  return null;\n}\n",
     "clean": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  const [n] = useState(on ? 1 : 2);\n  return n;\n}\n"
-  },
-  "react/set-state-in-effect": {
-    "bad": "import { useEffect, useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  useEffect(() => { setN(1); }, []);\n  return <p>{n}</p>;\n}\n",
-    "clean": "import { useEffect, useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  useEffect(() => {\n    const later = setTimeout(() => setN(1), 9);\n    return () => clearTimeout(later);\n  }, []);\n  return <p>{n}</p>;\n}\n"
   },
   "react/set-state-in-render": {
     "bad": "import { useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  setN(1);\n  return <p>{n}</p>;\n}\n",

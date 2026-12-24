@@ -1,4 +1,4 @@
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 const MODIFIERS: [&str; 9] = [
     "only",
@@ -27,19 +27,7 @@ pub fn named<'a>(file: &str, source: &'a str, name: &str) -> Result<Calls<'a>, N
     if !source.contains(name) {
         return Ok(Calls::None);
     }
-    let grammar = if file.ends_with(".tsx") || file.ends_with(".jsx") || file.ends_with(".js") {
-        tree_sitter_typescript::LANGUAGE_TSX
-    } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
-    };
-    let mut parser = Parser::new();
-    parser
-        .set_language(&grammar.into())
-        .map_err(|_| NotParsed)?;
-    let tree = parser.parse(source, None).ok_or(NotParsed)?;
-    if tree.root_node().has_error() {
-        return Err(NotParsed);
-    }
+    let tree = parsed(file, source)?;
     let mut found = Calls::None;
     let mut waiting = vec![tree.root_node()];
     while let Some(node) = waiting.pop() {
@@ -53,6 +41,23 @@ pub fn named<'a>(file: &str, source: &'a str, name: &str) -> Result<Calls<'a>, N
         waiting.extend(node.named_children(&mut node.walk()));
     }
     Ok(found)
+}
+
+pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
+    let grammar = if file.ends_with(".tsx") || file.ends_with(".jsx") || file.ends_with(".js") {
+        tree_sitter_typescript::LANGUAGE_TSX
+    } else {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT
+    };
+    let mut parser = Parser::new();
+    parser
+        .set_language(&grammar.into())
+        .map_err(|_| NotParsed)?;
+    let tree = parser.parse(source, None).ok_or(NotParsed)?;
+    if tree.root_node().has_error() {
+        return Err(NotParsed);
+    }
+    Ok(tree)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
