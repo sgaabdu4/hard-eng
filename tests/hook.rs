@@ -631,7 +631,8 @@ fn claude_code_outside_the_repository_checks_the_named_project() -> Tested {
     session.cwd = worktree(&root, "lost")?;
     fs::remove_dir_all(root.join(".git/worktrees/lost"))?;
     let reason = session.blocked()?;
-    assert!(reason.contains("not a git repository: "), "{reason}");
+    assert!(reason.contains("git rev-parse failed: fatal: "), "{reason}");
+    assert!(reason.contains("lost"), "{reason}");
     assert!(reason.contains("Next step: "), "{reason}");
     Ok(())
 }
