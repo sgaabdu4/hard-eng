@@ -121,7 +121,7 @@ def started(triggering: object, release: str) -> tuple[list[str], bool]:
 
 def parts(condition: str, joint: str) -> list[str] | None:
     """The parts that `joint` joins at the top level; None when a quote or bracket does not close."""
-    from release_deploys import cut_points, unwrapped
+    from release_expressions import cut_points, unwrapped
 
     text = unwrapped(condition.strip())
     cuts = cut_points(text, joint)

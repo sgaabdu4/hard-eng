@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable, Collection
 
-from release_deploys import cut_points, unwrapped
+from release_expressions import cut_points, unwrapped
 from release_staging import COMPARISON, Unread, flat, names, refs, rule_read
 
 type Truth = bool | None
