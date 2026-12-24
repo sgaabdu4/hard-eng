@@ -1,6 +1,6 @@
 use tree_sitter::{Node, Parser, Tree};
 
-const MODIFIERS: [&str; 9] = [
+pub(crate) const MODIFIERS: [&str; 9] = [
     "only",
     "skip",
     "todo",
@@ -81,7 +81,7 @@ fn call_named<'a>(node: Node<'_>, source: &'a str, name: &str) -> Option<Calls<'
     source.get(node.byte_range()).map(Calls::One)
 }
 
-fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+pub(crate) fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     let is_plain = matches!(node.kind(), "string" | "template_string")
         && node
             .named_children(&mut node.walk())

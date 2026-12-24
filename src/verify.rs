@@ -159,7 +159,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     Ok(found)
 }
 
-fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
+pub(crate) fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
     let changed: BTreeSet<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
     let read = |file: &str| {
         if !changed.contains(file) {
