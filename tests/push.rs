@@ -656,12 +656,18 @@ fn a_change_that_no_test_can_reach_passes_with_its_stored_results() -> Fine {
     let (project, _) = workspace("push-no-test-run")?;
     write(
         &project.root,
-        "tool/notes.ts",
+        "packages/consumer/src/note.ts",
         "export type Note = string;\n",
     )?;
     project.commit_all("a type")?;
     project.passed("check")?;
     project.passed("verify")?;
+    let records = project.records(&["changed-lines-covered"])?;
+    assert_eq!(
+        records["changed-lines-covered"].result,
+        Outcome::Success,
+        "{records:?}"
+    );
     has(&project.push("feature")?, true, &["stored pass"]);
     Ok(())
 }
@@ -755,6 +761,16 @@ impl Project {
     fn hooks_path(&self, folder: &str) -> Fine {
         git(&self.root, &["config", "core.hooksPath", folder])?;
         Ok(())
+    }
+    /// What husky writes: a folder that Git ignores, whose script adds the packages to `PATH`.
+    fn husky(&self) -> Result<&'static str, Box<dyn Error>> {
+        self.hooks_path(".husky/_")?;
+        write(&self.root, ".husky/_/.gitignore", "*\n")?;
+        let runner = "s=$(dirname \"$(dirname \"$0\")\")/$(basename \"$0\")\n[ -f \"$s\" ] || exit 0\nexport PATH=\"node_modules/.bin:$PATH\"\nsh -e \"$s\" \"$@\"\n";
+        write(&self.root, ".husky/_/h", runner)?;
+        let stub = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"\n";
+        self.hook(".husky/_/pre-push", stub)?;
+        Ok(stub)
     }
 }
 
@@ -1088,13 +1104,7 @@ fn only_a_plain_setting_may_stand_above_the_line() -> Fine {
 #[test]
 fn a_husky_project_gets_the_line_in_the_file_that_husky_runs() -> Fine {
     let mut project = plain("push-install-husky")?;
-    // What husky writes: a folder that Git ignores, whose script adds the packages to `PATH`.
-    project.hooks_path(".husky/_")?;
-    write(&project.root, ".husky/_/.gitignore", "*\n")?;
-    let runner = "s=$(dirname \"$(dirname \"$0\")\")/$(basename \"$0\")\n[ -f \"$s\" ] || exit 0\nexport PATH=\"node_modules/.bin:$PATH\"\nsh -e \"$s\" \"$@\"\n";
-    write(&project.root, ".husky/_/h", runner)?;
-    let stub = "#!/usr/bin/env sh\n. \"$(dirname \"$0\")/h\"\n";
-    project.hook(".husky/_/pre-push", stub)?;
+    let stub = project.husky()?;
     project.publish_main()?;
     project.compiled_rules()?;
 
@@ -1109,6 +1119,24 @@ fn a_husky_project_gets_the_line_in_the_file_that_husky_runs() -> Fine {
         true,
         &["hard-eng push: feature: pass"],
     );
+    Ok(())
+}
+
+#[test]
+fn the_path_that_husky_adds_changes_no_stored_result() -> Fine {
+    let (project, _) = workspace("push-husky-path")?;
+    project.husky()?;
+    has(&project.install()?, true, &[".husky/pre-push"]);
+    project.append(
+        "packages/shared/src/list.ts",
+        "\nexport type Count = number;\n",
+    )?;
+    project.commit_all("set up")?;
+    project.check_in_the_shell_that_pushes("check")?;
+    project.check_in_the_shell_that_pushes("verify")?;
+    let path = program_on_path()?;
+    let out = project.git_push(&["push", "origin", "feature"], &path)?;
+    has(&out, true, &["hard-eng push: feature: pass"]);
     Ok(())
 }
 
