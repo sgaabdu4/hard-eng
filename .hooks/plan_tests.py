@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from plan_parent import outside_code, read_plan, without_code
+from plan_parent import PlanFaults, outside_code, read_plan, without_code
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
@@ -310,6 +310,8 @@ def unchanged_plan_test_problem(
     """A change to a test file also judges every other Complete plan that names a test in it."""
     note_regression_rows(root, judged)
     tests = [name for name in changed if names_tests(PurePosixPath(name))]
+    faults: list[str] = []
+    stale: set[Path] = set()
     for path in paths:
         if path in judged:
             continue
@@ -328,11 +330,18 @@ def unchanged_plan_test_problem(
             lines = {
                 f"{path}::{name}": number for number, (path, name) in reversed(named)
             }
-            raise ValueError(
+            stale.add(path)
+            faults.append(
                 f"{path.relative_to(root)}: acceptance names tests that do not exist: "
                 + ", ".join(f"{found} (line {lines[found]})" for found in missing)
                 + ". Update that plan to the replacement test"
             )
+            from plan_runs import plan_rules_run
+
+            if not plan_rules_run():  # Hooks stop at the first fault.
+                break
+    if faults:
+        raise PlanFaults(faults, invalid=frozenset(stale))
 
 
 ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")

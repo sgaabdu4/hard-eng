@@ -66,6 +66,7 @@ def progress_check(root: Path, point: str | None, invalid: frozenset[Path]) -> N
             parents[path] = name
         elif above and (parent := find_plan(root, above)) and parent not in invalid:
             parents[parent] = above
+    parents.update(_former_parents(root, point or "HEAD", changed, invalid))
     faults = []
     for parent, name in parents.items():
         try:
@@ -74,6 +75,27 @@ def progress_check(root: Path, point: str | None, invalid: frozenset[Path]) -> N
             faults.extend(fault_entries(error))
     if faults:
         raise PlanFaults(faults)
+
+
+def _former_parents(
+    root: Path, point: str, changed: set[str], invalid: frozenset[Path]
+) -> dict[Path, str]:
+    """The parents that a changed or deleted plan named at `point`, so a step that leaves its parent cannot hide the parent's proven rows."""
+    from plans import held_text, is_plan_path
+
+    found: dict[Path, str] = {}
+    for name in changed:
+        if not is_plan_path(Path(name)):
+            continue
+        if (before := held_text(root, point, name)) is None:
+            continue
+        try:
+            above = parent_name(root / name, before)
+        except ValueError:
+            continue
+        if above and (parent := find_plan(root, above)) and parent not in invalid:
+            found[parent] = above
+    return found
 
 
 def progress_problem(
