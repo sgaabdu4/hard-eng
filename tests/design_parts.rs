@@ -3,10 +3,13 @@ mod screens;
 mod ws;
 
 use hard_eng::record::Outcome;
-use screens::{Fine, answer, based, check, check_with, commit, project, put};
-use serde_json::json;
+use screens::{Fine, Ran, based, check, check_with, commit, project, put};
+use serde_json::{Value, json};
+use std::error::Error;
 use std::fs;
-use ws::git;
+use std::io::Write;
+use std::process::Stdio;
+use ws::{Repo, git, text};
 
 const UI: &str = "packages/shared/src/ui";
 const BUTTON: &str = "/** The one button. */\nexport function Button() {\n  return null;\n}\n";
@@ -21,6 +24,59 @@ fn base_files() -> Vec<(&'static str, &'static str)> {
         ("packages/shared/src/ui/button.tsx", BUTTON),
         ("packages/shared/src/ui/spinner.tsx", SPINNER),
     ]
+}
+
+/// The records that the job prints for `hard-eng ask`.
+fn records(ran: &Ran) -> Vec<Value> {
+    let records = ran.said.lines().filter(|line| line.starts_with('{'));
+    records
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+/// Runs the program as an agent session of the project does.
+fn hard_eng(repo: &Repo, args: &[&str], input: &str) -> Result<(String, bool), Box<dyn Error>> {
+    let mut program = ws::program()?;
+    program
+        .args(args)
+        .current_dir(&repo.root)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("CLAUDE_CODE_SESSION_ID", "s1")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = program.spawn()?;
+    let mut stdin = child.stdin.take().ok_or("no input")?;
+    stdin.write_all(input.as_bytes())?;
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    Ok((text(&out.stdout) + &text(&out.stderr), out.status.success()))
+}
+
+/// Asks with the record that the job printed, and lets the person answer with the number.
+fn answer(repo: &Repo, record: &Value, number: u8) -> Fine {
+    let (printed, _) = hard_eng(repo, &["ask"], &record.to_string())?;
+    let id = if let Some((_, after)) = printed.split_once("not asked again. ") {
+        after.split(':').next().ok_or("no id")?
+    } else {
+        assert!(printed.contains(" is open."), "{printed}");
+        printed.split_whitespace().nth(3).ok_or("no id")?
+    };
+    let message = json!({
+        "session_id": "s1",
+        "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+        "transcript_path": repo.xdg.join("transcript.jsonl"),
+        "cwd": repo.root,
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": format!("{id} {number}"),
+    });
+    let (said, heard) = hard_eng(repo, &["hook"], &message.to_string())?;
+    assert!(heard && said.contains("stored the answer"), "{said}");
+    Ok(())
 }
 
 #[test]
@@ -46,7 +102,7 @@ fn a_new_part_needs_the_yes_of_the_person_and_the_printed_record_gives_it() -> F
         "{}",
         ran.said
     );
-    let records = ran.records();
+    let records = records(&ran);
     assert_eq!(records.len(), 1, "{}", ran.said);
     assert_eq!(records[0]["act"], "design-part:PromoSpinner");
     assert_eq!(records[0]["scope"], "branch task/screens");
@@ -114,8 +170,7 @@ fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine 
         "export const Primary = () => null;\n",
     )?;
     let ran = check(&repo)?;
-    let mut asked: Vec<String> = ran
-        .records()
+    let mut asked: Vec<String> = records(&ran)
         .iter()
         .filter_map(|record| record["act"].as_str().map(str::to_owned))
         .collect();
@@ -141,15 +196,14 @@ fn a_moved_part_owes_nothing_and_a_removed_renamed_or_second_one_does() -> Fine 
     put(&repo, &format!("{UI}/copy.tsx"), "")?;
     repo.append(&format!("{UI}/copy.tsx"), BUTTON)?;
     let ran = check(&repo)?;
-    assert_eq!(ran.records().len(), 1, "{}", ran.said);
-    assert_eq!(ran.records()[0]["act"], "design-part:Button");
+    assert_eq!(records(&ran).len(), 1, "{}", ran.said);
+    assert_eq!(records(&ran)[0]["act"], "design-part:Button");
     fs::remove_file(repo.root.join(UI).join("copy.tsx"))?;
 
     let spinner = format!("{UI}/spinner.tsx");
     repo.edit(&spinner, |text| text.replace("Spinner", "Loader"))?;
     let ran = check(&repo)?;
-    let acts: Vec<String> = ran
-        .records()
+    let acts: Vec<String> = records(&ran)
         .iter()
         .filter_map(|record| record["act"].as_str().map(str::to_owned))
         .collect();
@@ -178,8 +232,7 @@ fn a_new_library_folder_needs_a_yes_and_so_does_a_project_that_drops_one() -> Fi
         "export function Chip() {\n  return null;\n}\n",
     )?;
     let ran = check(&repo)?;
-    let acts: Vec<String> = ran
-        .records()
+    let acts: Vec<String> = records(&ran)
         .iter()
         .filter_map(|record| record["act"].as_str().map(str::to_owned))
         .collect();
@@ -196,7 +249,7 @@ fn a_new_library_folder_needs_a_yes_and_so_does_a_project_that_drops_one() -> Fi
     fs::remove_dir_all(repo.root.join(other))?;
     let ran = check(&repo)?;
     assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
-    assert_eq!(ran.records().len(), 2, "{}", ran.said);
+    assert_eq!(records(&ran).len(), 2, "{}", ran.said);
     Ok(())
 }
 
@@ -261,8 +314,7 @@ fn a_dart_widget_and_a_swift_view_are_parts_and_an_unread_language_is_named() ->
     )?;
     put(&repo, &format!("{UI}/Tag.kt"), "fun Tag() {}\n")?;
     let ran = check(&repo)?;
-    let mut acts: Vec<String> = ran
-        .records()
+    let mut acts: Vec<String> = records(&ran)
         .iter()
         .filter_map(|record| record["act"].as_str().map(str::to_owned))
         .collect();

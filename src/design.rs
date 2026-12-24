@@ -1,6 +1,8 @@
 //! The design library of a project: its parts need the person's yes, and its pages use its templates.
 
 use crate::approval::{self, Answer};
+use crate::design_imports::Tree;
+use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_parts::{self as parts, Lang};
 use crate::git::{self, Change};
 use crate::jobs;
@@ -15,6 +17,7 @@ use std::path::Path;
 pub(crate) const EVIDENCE: &str = "design.evidence.json";
 const FILE: &str = "hard-eng.json";
 const PART_RULE: &str = "design-part";
+const PAGE_RULE: &str = "page-template";
 const NAMED: usize = 8;
 
 /// The screen folders at the base and at the head.
@@ -519,10 +522,18 @@ pub(crate) fn unsettled(
     Ok(owed)
 }
 
+/// Both lists, each folder one time.
+fn union(one: &[String], two: &[String]) -> Vec<String> {
+    let all: BTreeSet<&String> = one.iter().chain(two).collect();
+    all.into_iter().cloned().collect()
+}
+
 pub(crate) struct Run<'a> {
     pub root: &'a Path,
     pub dir: &'a Path,
     pub base: &'a str,
+    /// The tree of the work tree, which shows where a new file came from.
+    pub tree: Option<&'a str>,
     pub changes: &'a [Change],
     pub config: &'a Config,
     /// A CI runner holds no answer of a person.
@@ -589,6 +600,119 @@ impl Judged {
     }
 }
 
+/// The pages that are not at the base under their path or under the path that they came from.
+fn new_pages<'p>(
+    run: &Run<'_>,
+    tree: &Tree<'_>,
+    folders: &[String],
+    found: &'p [String],
+) -> Result<BTreeSet<&'p str>, CheckError> {
+    let all = found.iter().map(String::as_str);
+    if git::resolve(run.root, run.base).is_err() {
+        return Ok(all.collect());
+    }
+    let before: BTreeSet<String> = git::files_at(run.root, run.base, ".")?
+        .into_iter()
+        .collect();
+    let mut new: BTreeSet<&str> = all.filter(|path| !before.contains(*path)).collect();
+    if let Some(now) = run.tree
+        && run.changes.iter().any(|change| change.deleted)
+        && !new.is_empty()
+    {
+        for (path, (from, _)) in git::renamed(run.root, run.base, now, &new)? {
+            if under(folders, &from) && matches!(pages::page_of(tree, &from), Page::Yes(_)) {
+                new.remove(path.as_str());
+            }
+        }
+    }
+    Ok(new)
+}
+
+impl Judged {
+    fn pages(&mut self, run: &Run<'_>) -> Result<(), CheckError> {
+        let config = run.config;
+        let folders = union(&config.base.pages, &config.head.pages);
+        let library = union(&config.base.library, &config.head.library);
+        if folders.is_empty() {
+            return Ok(());
+        }
+        let read = |path: &str| read_now(run.root, path);
+        let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
+        let library_files: Files = tree
+            .files
+            .iter()
+            .filter(|path| under(&library, path))
+            .map(|path| (path.clone(), read(path)))
+            .collect();
+        let templates = pages::templates(&library, &library_files);
+        let found: Vec<String> = tree
+            .files
+            .iter()
+            .filter(|path| under(&folders, path) && !under(&library, path))
+            .cloned()
+            .collect();
+        let new = new_pages(run, &tree, &folders, &found)?;
+        let is_changed = |path: &str| run.changes.iter().any(|change| change.path == path);
+        let mut walker = Walker::new(tree, &templates);
+        let (mut old, mut unjudged, mut unjudged_old) = (Vec::new(), Vec::new(), 0);
+        let mut without_frame = Vec::new();
+        for path in &found {
+            let app = match pages::page_of(&walker.tree, path) {
+                Page::Yes(app) => app,
+                Page::Unjudged(why) if is_changed(path) => {
+                    unjudged.push(format!("{path} ({why})"));
+                    continue;
+                }
+                Page::Unjudged(_) | Page::No => continue,
+            };
+            let Some(frame) = pages::usable(&walker.tree, &templates, app, path) else {
+                without_frame.push(path.clone());
+                continue;
+            };
+            let frame = format!("{} ({})", frame.name, frame.file);
+            match walker.page(app, path) {
+                Reached::Template | Reached::Nothing => {}
+                Reached::Bare if new.contains(path.as_str()) => self.findings.push(Location {
+                    file: path.clone(),
+                    line: None,
+                    rule: Some(PAGE_RULE.to_owned()),
+                    message: Some(format!(
+                        "the page uses no template of the library. Use {frame}, directly or through its layout, or add a template that fits this page"
+                    )),
+                }),
+                Reached::Bare => old.push(path.clone()),
+                Reached::Unjudged(why) if is_changed(path) => {
+                    unjudged.push(format!("{path} ({why})"));
+                }
+                Reached::Unjudged(_) => unjudged_old += 1,
+            }
+        }
+        if !unjudged.is_empty() {
+            self.notes
+                .push(format!("pages not judged: {}", named(&unjudged)));
+        }
+        if unjudged_old > 0 {
+            self.notes.push(format!(
+                "{unjudged_old} pages that this change does not touch are not judged"
+            ));
+        }
+        if !old.is_empty() {
+            self.notes.push(format!(
+                "{} old pages use no template of the library: {}",
+                old.len(),
+                named(&old)
+            ));
+        }
+        if !without_frame.is_empty() {
+            self.notes.push(format!(
+                "the library holds no page template that these pages can import, so they are not judged: {}",
+                named(&without_frame)
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     judged.notes.extend(run.config.note.clone());
@@ -603,6 +727,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.notes.push(named(&unread));
     }
     judged.parts(run, deltas)?;
+    judged.pages(run)?;
     written(run, judged)
 }
 
@@ -665,6 +790,7 @@ pub(crate) fn also<T>(
         root: &root,
         dir: &folder,
         base: &base,
+        tree: None,
         changes: &changes,
         config: &config,
         in_ci,
