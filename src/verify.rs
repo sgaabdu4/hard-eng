@@ -1,4 +1,5 @@
 use crate::booking::{self, Booking};
+use crate::check::Keys;
 use crate::covered::{self, Source};
 use crate::git::{self, TreeHasher};
 use crate::graph;
@@ -420,6 +421,83 @@ impl Naming<'_> {
             store,
         )
     }
+}
+
+/// The bytes of each coverage report, by the number of the start that wrote it.
+pub type Reports = BTreeMap<usize, Vec<u8>>;
+
+/// The keys that a CI run of `verify` writes for this tree when its tests wrote these reports.
+pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
+    let loaded = work::load(&options.root, &options.base)?;
+    let hasher = TreeHasher::new(&loaded.root);
+    let refused = if loaded.changes.is_empty() {
+        Some("no file changed, so verify writes no record")
+    } else if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
+        Some("nothing is installed")
+    } else {
+        None
+    };
+    if let Some(cause) = refused {
+        return Ok(Keys {
+            tree: hasher.hash()?,
+            jobs: BTreeMap::new(),
+            refused: Some(cause.to_owned()),
+        });
+    }
+    let tests = scope(&loaded)?.tests;
+    let (plans, owners) = plan_starts(&loaded, &tests);
+    let naming = Naming {
+        options,
+        loaded: &loaded,
+        plans: &plans,
+        owners: &owners,
+        left_out: left_out(options, &work::absolute(&options.records)?),
+    };
+    let (tree, reuse) = Reuse::open(options, true, &naming, &hasher)?;
+    let (test, coverage) = match &reuse.named {
+        None => (
+            Ok(test_identity(&loaded, &tests)),
+            Err("no test starts, so verify makes no coverage key".to_owned()),
+        ),
+        Some(named) => {
+            let named = named
+                .as_ref()
+                .and_then(|named| named.fault().map_or(Ok(named), Err));
+            match named {
+                Ok(named) => (
+                    Ok(named.key.clone()),
+                    coverage_of(&loaded, named, &plans, reports)?.map_err(|cause| cause.0),
+                ),
+                Err(cause) => (Err(cause.0.clone()), Err(cause.0.clone())),
+            }
+        }
+    };
+    Ok(Keys {
+        tree,
+        jobs: BTreeMap::from([
+            (jobs::TEST.to_owned(), test),
+            (jobs::COVERED.to_owned(), coverage),
+        ]),
+        refused: None,
+    })
+}
+
+fn coverage_of(
+    loaded: &work::Loaded,
+    test: &Named,
+    plans: &[Plan],
+    reports: &Reports,
+) -> Result<Result<String, Unnamed>, CheckError> {
+    let folder = work::TempFolder::create("hard-eng-reports")?;
+    let mut parts = Vec::new();
+    for (number, plan) in plans.iter().enumerate() {
+        let path = folder.path().join(number.to_string());
+        if let Some(bytes) = reports.get(&number) {
+            fs::write(&path, bytes).map_err(io)?;
+        }
+        parts.push((plan.folder.clone(), path));
+    }
+    Ok(key::coverage(loaded, test, &parts))
 }
 
 struct Reuse {
@@ -873,6 +951,16 @@ fn run_tests(
     Ok(Ran { starts })
 }
 
+fn test_identity(loaded: &work::Loaded, tests: &BTreeSet<String>) -> String {
+    let changed = loaded.changes.iter().filter(|change| !change.deleted);
+    let files: BTreeSet<&String> = tests
+        .iter()
+        .chain(changed.map(|change| &change.path))
+        .collect();
+    let files: Vec<String> = files.into_iter().cloned().collect();
+    identity(&loaded.root, jobs::TEST, &[], &files)
+}
+
 fn test_job(
     loaded: &work::Loaded,
     dir: &Path,
@@ -880,21 +968,7 @@ fn test_job(
     ran: Option<&Ran>,
     key: Option<&str>,
 ) -> Result<Job, CheckError> {
-    let tests = &scope.tests;
-    let mut files: Vec<String> = tests.iter().cloned().collect();
-    files.extend(
-        loaded
-            .changes
-            .iter()
-            .filter(|change| !change.deleted)
-            .map(|change| change.path.clone()),
-    );
-    files.sort();
-    files.dedup();
-    let inputs = key.map_or_else(
-        || identity(&loaded.root, jobs::TEST, &[], &files),
-        str::to_owned,
-    );
+    let inputs = key.map_or_else(|| test_identity(loaded, &scope.tests), str::to_owned);
     let Some(ran) = ran else {
         let evidence = dir.join("js-test.txt");
         if scope.vanished.is_empty() {
