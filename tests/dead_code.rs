@@ -307,6 +307,53 @@ fn an_old_complex_function_blocks_only_when_it_gets_more_complex() -> Fine {
     project.names(&[&format!("{one}:2 fallow/high-")])
 }
 
+/// Each number of a function counts alone: more conditions in one line, or the same ones deeper.
+#[test]
+fn an_old_complex_function_is_named_when_one_of_its_numbers_rises() -> Fine {
+    let mut project = Project::new("dead-complex-numbers")?;
+    let one = "packages/shared/src/one.ts";
+    let ending =
+        |part: &str| long("one", 25).replace("  return total;", &format!("{part}  return total;"));
+    let flat =
+        "  if (n > 90 || n < 1) {\n    total += 1;\n  }\n  if (n > 80) {\n    total += 2;\n  }\n";
+    project.write(one, &ending(flat))?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.commit()?;
+    let named = format!("{one}:1 fallow/high-");
+    project.write(one, &ending(&flat.replace("n < 1)", "n < 1 || n === 7)")))?;
+    project.names(&[&named])?;
+    let deep = "  if (n > 90 || n < 1) {\n    total += 1;\n    if (n > 80) {\n      total += 2;\n    }\n  }\n";
+    project.write(one, &ending(deep))?;
+    project.names(&[&named])
+}
+
+/// An old function answers for one place only.
+#[test]
+fn a_second_complex_function_of_an_old_name_is_named() -> Fine {
+    let mut project = Project::new("dead-complex-twice")?;
+    let one = "packages/shared/src/one.ts";
+    let group = |name: &str, count| {
+        let text = long("run", count).replace("export function run(", "  run(");
+        format!("export const {name} = {{\n{}\n}};\n", text.trim_end())
+    };
+    project.write(one, &group("one", 25))?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.commit()?;
+    project.write(one, &[group("one", 25), group("two", 24)].concat())?;
+    project.write(INDEX, &used(&["one", "two"])?.replace("./two", "./one"))?;
+    let (lines, passed) = project.judged()?;
+    assert!(!passed, "{lines:#?}");
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.contains("fallow/high-"))
+            .count(),
+        1,
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_new_complex_function_needs_no_test_result_to_be_named() -> Fine {
     let project = Project::new("dead-complex-new")?;
