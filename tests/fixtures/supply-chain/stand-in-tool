@@ -16,7 +16,7 @@ for arg in "$@"; do
         output=${arg#--output=}
         name=report
         ;;
-    ./n | ./p) cp -R "$arg" "$fake/" ;;
+    ./n | ./p | ./m | ./q) cp -R "$arg" "$fake/" ;;
     --download-offline-databases)
         name=download
         cp bun.lock "$fake/download.lock"
