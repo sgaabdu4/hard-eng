@@ -2567,3 +2567,91 @@ fn a_tool_setting_that_the_code_of_the_project_uses_owes_a_test() -> Fine {
     assert!(all.contains("price.config.ts:1 no test loads"), "{all}");
     Ok(())
 }
+
+fn pinned_bun() -> Result<String, Box<dyn Error>> {
+    let lock = hard_eng::tools::embedded_lock()?;
+    Ok(lock.tools.get("bun").ok_or("no bun")?.version.clone())
+}
+
+/// A project with this field in its root manifest, or this `.bun-version`, and a change with tests.
+fn pinning(name: &str, field: &str, file: Option<&str>) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    let at = "\"type\": \"module\",\n";
+    repo.edit("package.json", |text| {
+        text.replace(at, &format!("{at}  {field}"))
+    })?;
+    if let Some(version) = file {
+        fs::write(repo.root.join(".bun-version"), version)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "--allow-empty", "-m", "pin"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    Ok(repo)
+}
+
+#[test]
+fn a_project_that_pins_another_bun_is_stopped_before_any_test_starts() -> Result<(), Box<dyn Error>>
+{
+    let bun = pinned_bun()?;
+    for (name, field, file, told) in [
+        (
+            "verify-pin",
+            "\"packageManager\": \"bun@0.0.1+sha512.abc\",\n",
+            None,
+            format!("set packageManager to bun@{bun}"),
+        ),
+        (
+            "verify-pin-engines",
+            "\"engines\": { \"bun\": \"=0.0.1\" },\n",
+            None,
+            format!("set engines.bun to {bun}"),
+        ),
+        (
+            "verify-pin-file",
+            "",
+            Some("0.0.1\n"),
+            format!("set .bun-version to {bun}"),
+        ),
+    ] {
+        let repo = pinning(name, field, file)?;
+        let out = repo.run("verify")?;
+        let errors = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{errors}");
+        let line = errors
+            .lines()
+            .find(|line| line.contains("this project pins Bun 0.0.1 "))
+            .ok_or_else(|| format!("no line names the pin: {errors}"))?;
+        assert!(line.contains(&format!("with Bun {bun}, so")), "{line}");
+        assert!(line.contains("run hard-eng setup"), "{line}");
+        assert!(line.contains(&told), "{line}");
+        assert!(line.contains("in CI too"), "{line}");
+        assert!(repo.records(&JOBS)?.is_empty());
+
+        let checked = repo.run("check")?;
+        let said = text(&checked.stdout) + &text(&checked.stderr);
+        assert!(!said.contains("pins Bun"), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pin_of_this_bun_a_range_and_another_manager_let_the_tests_run() -> Result<(), Box<dyn Error>> {
+    let bun = pinned_bun()?;
+    let same = format!("\"packageManager\": \"bun@{bun}+sha512.abc\",\n");
+    let other = "\"packageManager\": \"pnpm@0.0.1\",\n  \"engines\": { \"bun\": \">=0.0.1\" },\n";
+    for (name, field) in [
+        ("verify-pin-same", same.as_str()),
+        ("verify-pin-other", other),
+    ] {
+        let repo = pinning(name, field, None)?;
+        let out = repo.run("verify")?;
+        let errors = text(&out.stderr);
+        assert!(!errors.contains("pins Bun"), "{errors}");
+        assert!(repo.records(&JOBS)?.contains_key("js-test"), "{errors}");
+    }
+    Ok(())
+}
