@@ -27,15 +27,13 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
         match above(file, LOCK, is_lock) {
             Some((lock, folder)) => projects.entry(lock).or_default().push((file, folder)),
             None => {
-                found
-                    .unread
-                    .insert(format!("{file}: no {LOCK} holds its packages"));
+                found.leave(format!("{file}: no {LOCK} holds its packages"));
             }
         }
     }
     for (lock, manifests) in projects {
         if let Err(why) = project(tree, &lock, &manifests, found) {
-            found.unread.insert(format!("{lock}: it {why}"));
+            found.leave(format!("{lock}: it {why}"));
         }
     }
 }
@@ -56,13 +54,11 @@ fn project(
     for (file, folder) in manifests {
         match object(tree, file) {
             Err(why) => {
-                found.unread.insert(format!("{file}: it {why}"));
+                found.leave(format!("{file}: it {why}"));
             }
             Ok(manifest) => match disagrees(&held, folder, &manifest) {
                 Some(why) => {
-                    found
-                        .unread
-                        .insert(format!("{file}: {lock} {why}. {REPAIR}"));
+                    found.leave(format!("{file}: {lock} {why}. {REPAIR}"));
                 }
                 None => {
                     known.insert(folder, file);
@@ -84,9 +80,7 @@ fn project(
             Some(entry) => add(entry, &one.name, file, top, found),
             None => {
                 let name = &one.name;
-                found
-                    .unread
-                    .insert(format!("{file}: {lock} holds no version of {name}"));
+                found.leave(format!("{file}: {lock} holds no version of {name}"));
             }
         }
     }
@@ -96,7 +90,7 @@ fn project(
     let overrides = held.get("overrides").and_then(Value::as_object);
     for (name, value) in overrides.into_iter().flatten() {
         if !value.is_string() {
-            found.unread.insert(format!(
+            found.leave(format!(
                 "{root}: the override {name} holds other overrides, and they are not read"
             ));
             continue;
@@ -119,6 +113,7 @@ fn add(entry: Entered, name: &str, file: &str, folder: &str, found: &mut Found) 
             kind: Kind::Package,
             name: real,
             file: file.to_owned(),
+            line: None,
             version: source,
             from: From::Bun {
                 folder: folder.to_owned(),
@@ -131,7 +126,7 @@ fn add(entry: Entered, name: &str, file: &str, folder: &str, found: &mut Found) 
         .iter()
         .any(|start| source.starts_with(start));
     if !is_own {
-        found.unread.insert(format!(
+        found.leave(format!(
             "{file}: {name} comes from {source}, and no registry orders its versions"
         ));
     }

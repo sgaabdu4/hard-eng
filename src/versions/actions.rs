@@ -1,0 +1,184 @@
+//! The actions that workflow files pin, and what their repository says about one.
+use super::rule::{Known, Next, Verdict, judge, order};
+use super::tree::{Found, From, Held, Kind, Tree};
+use crate::host::{Host, Release, is_repo_name};
+use crate::packages::unix_seconds;
+use crate::version_only::split;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::SupportLang;
+use std::collections::{BTreeMap, BTreeSet};
+use tree_sitter::Node;
+
+const FOLDER: &str = ".github/workflows";
+
+/// The value of one `uses:`, as it stands in the text.
+struct Use<'a> {
+    line: usize,
+    value: &'a str,
+    /// The rest of the line behind the value.
+    rest: &'a str,
+}
+
+fn is_read(file: &str) -> bool {
+    let (folder, name) = split(file);
+    match name.rsplit_once('.') {
+        Some((stem, "yml" | "yaml")) => folder == FOLDER || stem == "action",
+        _ => false,
+    }
+}
+
+pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
+    for file in tree.files.iter().filter(|file| is_read(file)) {
+        let text = match tree.text(file) {
+            Ok(text) => text,
+            Err(why) => {
+                found.leave(format!("{file}: it {why}"));
+                continue;
+            }
+        };
+        let Some(uses) = uses(&text) else {
+            found.leave(format!("{file}: it cannot be read as YAML"));
+            continue;
+        };
+        for one in uses {
+            // An action or workflow of the project itself has no version.
+            if one.value.starts_with("./") {
+                continue;
+            }
+            match pin(&one) {
+                Some((name, commit, tag)) => {
+                    found.held.insert(Held {
+                        kind: Kind::Action,
+                        name: name.to_owned(),
+                        file: file.clone(),
+                        line: Some(one.line),
+                        version: tag.to_owned(),
+                        from: From::Host { commit },
+                    });
+                }
+                None => {
+                    found.note(format!("not a full pin {file}:{}: {}", one.line, one.value));
+                }
+            }
+        }
+    }
+}
+
+/// The repository, the commit and the tag of `owner/name/path@<commit> # <tag>`.
+fn pin<'a>(one: &Use<'a>) -> Option<(&'a str, String, &'a str)> {
+    let (path, commit) = one.value.split_once('@')?;
+    let is_commit = commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let end = path
+        .match_indices('/')
+        .nth(1)
+        .map_or(path.len(), |(at, _)| at);
+    let name = path.get(..end).filter(|name| is_repo_name(name))?;
+    let note = one.rest.trim_start().strip_prefix('#')?;
+    let tag = note.split_whitespace().next()?;
+    (is_commit && order(tag).is_some()).then(|| (name, commit.to_ascii_lowercase(), tag))
+}
+
+/// Each `uses:` of a step or a job. A comment and the text of a script have no place in the tree.
+fn uses(text: &str) -> Option<Vec<Use<'_>>> {
+    let doc = StrDoc::try_new(text, SupportLang::Yaml).ok()?;
+    if doc.tree.root_node().has_error() {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut cursor = doc.tree.walk();
+    loop {
+        let node = cursor.node();
+        if is_pair(&node) && key(&node, text) == Some("uses") && is_step(&node, text) {
+            let value = node.child_by_field_name("value")?;
+            let end = value.end_byte();
+            let line = text.get(end..)?.lines().next().unwrap_or_default();
+            let line = line.trim_start_matches([' ', '}', ',']);
+            found.push(Use {
+                line: value.start_position().row + 1,
+                value: text.get(value.byte_range())?.trim_matches(['"', '\'']),
+                rest: line,
+            });
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return Some(found);
+            }
+        }
+    }
+}
+
+fn is_pair(node: &Node<'_>) -> bool {
+    matches!(node.kind(), "block_mapping_pair" | "flow_pair")
+}
+
+fn key<'a>(pair: &Node<'_>, text: &'a str) -> Option<&'a str> {
+    let key = pair.child_by_field_name("key")?;
+    Some(text.get(key.byte_range())?.trim_matches(['"', '\'']))
+}
+
+/// The names from the top down to the pair, with `[]` for a list.
+fn is_step(pair: &Node<'_>, text: &str) -> bool {
+    let mut names = Vec::new();
+    let mut above = pair.parent();
+    while let Some(node) = above {
+        if is_pair(&node) {
+            names.push(key(&node, text).unwrap_or_default());
+        } else if matches!(node.kind(), "block_sequence" | "flow_sequence") {
+            names.push("[]");
+        }
+        above = node.parent();
+    }
+    names.reverse();
+    matches!(
+        names.as_slice(),
+        ["jobs", _] | ["jobs", _, "steps", "[]"] | ["runs", "steps", "[]"]
+    )
+}
+
+/// The releases of the repository, and the commits of the tags that the verdict can name.
+pub(super) fn ask(host: &Host, repo: &str, held: &[&Held], read: u64) -> Result<Known, String> {
+    let failed = |error: crate::host::HostError| error.0;
+    let releases = host.releases(repo).map_err(failed)?;
+    let latest = host.latest_release(repo).map_err(failed)?;
+    let mut known = Known {
+        latest: Some(latest.tag_name),
+        releases: stable(releases),
+        ..Known::default()
+    };
+    let mut tags: BTreeSet<String> = BTreeSet::new();
+    for one in held {
+        tags.insert(one.version.clone());
+        match judge(&one.version, &known, &BTreeSet::new(), read) {
+            Verdict::Due { to, next, .. } => {
+                tags.insert(to);
+                tags.extend(next.map(|next| next.to));
+            }
+            Verdict::Soon(Next { to, .. }) => {
+                tags.insert(to);
+            }
+            _ => {}
+        }
+    }
+    for tag in tags {
+        // A tag that went away leaves the pin with nothing to compare.
+        if let Some(commit) = host.tag_commit(repo, &tag).map_err(failed)? {
+            known.commits.insert(tag, commit);
+        }
+    }
+    Ok(known)
+}
+
+fn stable(releases: Vec<Release>) -> BTreeMap<String, Option<u64>> {
+    releases
+        .into_iter()
+        .filter(|one| !one.draft && !one.prerelease)
+        .filter(|one| order(&one.tag_name).is_some_and(|version| version.is_release()))
+        .map(|one| {
+            let at = one.published_at.as_deref().and_then(unix_seconds);
+            (one.tag_name, at.and_then(|at| u64::try_from(at).ok()))
+        })
+        .collect()
+}

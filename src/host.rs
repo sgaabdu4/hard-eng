@@ -337,6 +337,29 @@ pub struct Sha {
     pub sha: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Release {
+    pub tag_name: String,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub published_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Tag {
+    object: TagTarget,
+}
+
+#[derive(Debug, Deserialize)]
+struct TagTarget {
+    #[serde(rename = "type")]
+    kind: String,
+    sha: String,
+}
+
+/// More pages of releases than this are not read.
+const RELEASE_PAGES: u64 = 10;
+
 #[derive(Debug, Deserialize)]
 struct Artifacts {
     total_count: u64,
@@ -673,6 +696,58 @@ impl Host {
 
     pub fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compared, HostError> {
         self.json(&format!("/repos/{repo}/compare/{base}...{head}?per_page=1"))
+    }
+
+    pub fn releases(&self, repo: &str) -> Result<Vec<Release>, HostError> {
+        let mut all = Vec::new();
+        for number in 1..=RELEASE_PAGES {
+            let path = format!("/repos/{repo}/releases?per_page={PAGE}&page={number}");
+            let (releases, next): (Vec<Release>, Next) = self.page(&path)?;
+            all.extend(releases);
+            match next {
+                Next::No => return Ok(all),
+                Next::Yes => {}
+                Next::Unread => {
+                    return Err(HostError(format!(
+                        "GET {path}: the link to the next page cannot be read"
+                    )));
+                }
+            }
+        }
+        Err(HostError(format!(
+            "{repo} has more than {} releases, and the program reads no more",
+            RELEASE_PAGES * PAGE
+        )))
+    }
+
+    pub fn latest_release(&self, repo: &str) -> Result<Release, HostError> {
+        self.json(&format!("/repos/{repo}/releases/latest"))
+    }
+
+    /// The commit that a tag names, `None` when the repository has no such tag.
+    pub fn tag_commit(&self, repo: &str, tag: &str) -> Result<Option<String>, HostError> {
+        let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._".contains(&byte);
+        if tag.is_empty() || !tag.bytes().all(is_plain) {
+            return Err(HostError(format!(
+                "the tag {tag:?} of {repo} has a character that the program does not send"
+            )));
+        }
+        let path = format!("/repos/{repo}/git/ref/tags/{tag}");
+        let url = format!("{}{path}", self.api);
+        if let Answer::Reply { status: 404, .. } = self.fetch(&url, path.clone(), Side::Api) {
+            return Ok(None);
+        }
+        let mut target = self.json::<Tag>(&path)?.object;
+        if target.kind == "tag" {
+            let path = format!("/repos/{repo}/git/tags/{}", target.sha);
+            target = self.json::<Tag>(&path)?.object;
+        }
+        if target.kind != "commit" {
+            return Err(HostError(format!(
+                "the tag {tag} of {repo} names no commit"
+            )));
+        }
+        Ok(Some(target.sha))
     }
 
     pub fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError> {
