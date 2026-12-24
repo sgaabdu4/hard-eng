@@ -19,6 +19,8 @@ use zip::write::SimpleFileOptions;
 const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
+/// The rules that the scanner had for this report.
+const PASSWORD_RULES: &str = "aaad3ca4593ee859aef34148c7cfff55cf5aa5df1f2e7cbd616461ddb49edafe";
 // Read with a YAML parser from the rule files of that release of the scanner.
 const DISTANCES: &str = include_str!("fixtures/supply-chain/kingfisher-2.23.0-distances.txt");
 const STAND_IN: &str = concat!(
@@ -637,22 +639,39 @@ fn a_scanner_that_does_not_end_is_stopped() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn a_plain_password_on_a_changed_line_is_found_by_the_programs_own_rule()
+fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
 -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-password")?;
-    let source = b"old\nnew\nenv\n";
-    project.write("db.ts", source)?;
-    let size = copy_size(source);
-    let recorded = [changed("src/db.ts", 133, &[2, 3])];
+    let old = "0ld-p1ace";
+    let found_ones = ["Passw0rd", "Welcome1", "letmein99", "9f3a7c9b", "aabbcc11"];
+    let missed = ["11111111", "it's4fun99", "changeme"];
+    let source: String = [old]
+        .iter()
+        .chain(&found_ones)
+        .chain(&missed)
+        .map(|value| format!("const db = {{ password: \"{value}\" }};\n"))
+        .chain(["const db = { password: process.env.DB_PASSWORD };\n".to_owned()])
+        .collect();
+    project.write("src/db.ts", source.as_bytes())?;
+    project.answer("report.json", PASSWORD)?;
+    project.answer("report.exit", "200")?;
+    let changed: Vec<_> = (2..=10).map(|line| ("src/db.ts", line)).collect();
     assert_eq!(
-        read(PASSWORD, Some(200), &recorded),
-        found(vec![at("src/db.ts", Some(2), "hard-eng.password")])
+        project.scan(&added(&changed, &[])),
+        found(
+            (2..=6)
+                .map(|line| at("src/db.ts", Some(line), "hard-eng.password"))
+                .collect()
+        )
     );
-    project.answer("report.json", &answer(&[], &[size], 1))?;
-    assert_eq!(project.scan(&added(&[("db.ts", 2)], &[])), Outcome::Pass);
     let rules = String::from_utf8(project.given("rules.yml")?)?;
     assert!(rules.contains("id: hard-eng.password\n"), "{rules}");
     assert_eq!(rules_hash(), sha256_hex(rules.as_bytes()));
+    assert_eq!(
+        rules_hash(),
+        PASSWORD_RULES,
+        "the recorded report is of other rules: record it again"
+    );
     Ok(())
 }
 
