@@ -117,7 +117,7 @@ A job that the program books, such as `js-test` or `js-types`, has one set of li
 | Hang | less than 1 s of processor time in 300 s | The tool waits for something that does not come |
 | Whole job | 7,200 s | A last guard. The wait for memory before the job does not count |
 
-The program then stops the whole process group of the tool, and each process below it, before it removes a temporary folder, so the limit is the fault that is told. A process that left the group and still holds the output of the tool does not hold the job. After an interrupt, the group has 10 seconds to clean up when its leader has ended.
+The program then stops the whole process group of the tool, and each process below it, before it removes a temporary folder, so the limit is the fault that is told. A process that left the group and still holds the output of the tool does not hold the job. After an interrupt, each group has 10 seconds from the signal to clean up. Then the whole group is ended, also a tool that ignores the signal, and the run ends as interrupted. A second interrupt ends it at once.
 
 ## What a killed run leaves behind
 

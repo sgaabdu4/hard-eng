@@ -16,7 +16,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 struct Active {
-    groups: BTreeMap<i32, bool>,
+    /// The group of each running tool, and after a signal the end of its grace time.
+    groups: BTreeMap<i32, Option<Instant>>,
     hashes: usize,
     pending: Option<i32>,
 }
@@ -89,14 +90,15 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
             } else if state.groups.is_empty() {
                 end_by(number);
             }
-            for (&group, sent) in &mut state.groups {
-                let signal = if *sent {
-                    Signal::SIGKILL
+            for (&group, end) in &mut state.groups {
+                let (signal, grace) = if end.is_some() {
+                    (Signal::SIGKILL, Duration::ZERO)
                 } else {
-                    Signal::try_from(number).unwrap_or(Signal::SIGTERM)
+                    let first = Signal::try_from(number).unwrap_or(Signal::SIGTERM);
+                    (first, GRACE)
                 };
                 let _ = killpg(Pid::from_raw(group), signal);
-                *sent = true;
+                *end = Some(Instant::now() + grace);
             }
         }
     })?;
@@ -117,10 +119,14 @@ fn listen() -> io::Result<()> {
 }
 
 pub(super) fn kill_groups() {
-    for (&group, sent) in &mut active().groups {
+    for (&group, end) in &mut active().groups {
         let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);
-        *sent = true;
+        *end = Some(Instant::now());
     }
+}
+
+fn grace_end(group: i32) -> Option<Instant> {
+    active().groups.get(&group).copied().flatten()
 }
 
 pub(crate) struct Hashing(());
@@ -157,8 +163,6 @@ impl Drop for Hashing {
 pub(crate) struct Tool {
     child: Option<Box<dyn ChildWrapper>>,
     group: i32,
-    /// When the leader was seen to have ended after a signal.
-    leaderless: Option<Instant>,
     bound: Option<Bound>,
 }
 
@@ -183,11 +187,10 @@ impl Tool {
         )?);
         let child = wrapped.spawn()?;
         let group = i32::try_from(child.id()).map_err(io::Error::other)?;
-        state.groups.insert(group, false);
+        state.groups.insert(group, None);
         Ok(Self {
             child: Some(child),
             group,
-            leaderless: None,
             bound: None,
         })
     }
@@ -198,7 +201,7 @@ impl Tool {
 
     /// The exit of a program that runs beside the caller, or an error after an interrupt.
     pub(crate) fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
-        if active().groups.get(&self.group) == Some(&true) {
+        if grace_end(self.group).is_some() {
             return Err(interrupted());
         }
         self.child
@@ -281,11 +284,14 @@ impl Tool {
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(100));
         };
-        self.child = None;
-        let cancelled = active().groups.remove(&self.group);
-        if cancelled == Some(true) {
+        let mut state = active();
+        if state.groups.get(&self.group).is_some_and(Option::is_some) {
+            drop(state);
             return Err(interrupted());
         }
+        state.groups.remove(&self.group);
+        drop(state);
+        self.child = None;
         Ok(Output {
             status,
             stdout: stdout?,
@@ -311,11 +317,8 @@ impl Tool {
 
     /// An error ends the wait, and dropping the tool then stops its whole group.
     fn look(&mut self, reached: &impl Fn(u32) -> Option<Reached>) -> io::Result<()> {
-        if active().groups.get(&self.group) == Some(&true)
-            && let Some(child) = self.child.as_mut()
-            && child.try_wait()?.is_some()
-            && self.leaderless.get_or_insert_with(Instant::now).elapsed() >= GRACE
-        {
+        if grace_end(self.group).is_some_and(|end| Instant::now() >= end) {
+            linux::stop(self.id());
             return Err(interrupted());
         }
         self.check_bound()?;
@@ -341,7 +344,7 @@ impl std::fmt::Display for OutOfBounds {
 impl std::error::Error for OutOfBounds {}
 
 const LOOK: Duration = Duration::from_secs(1);
-/// The time that a group has to clean up after a signal ended its leader.
+/// The time that a group has to clean up after a signal.
 const GRACE: Duration = Duration::from_secs(10);
 
 fn interrupted() -> io::Error {
@@ -361,9 +364,23 @@ fn drain(mut pipe: impl Read) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Waits until no process of the group runs or its grace time is over.
+fn clean_up(child: &mut dyn ChildWrapper, group: i32) {
+    let id = group.unsigned_abs();
+    while grace_end(group).is_some_and(|end| Instant::now() < end) {
+        let _ = child.try_wait();
+        if !linux::group_alive(&[id], &BTreeMap::new()).unwrap_or(true) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// After a signal, each way out of a run gives the group the rest of its grace time.
 impl Drop for Tool {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
+            clean_up(child.as_mut(), self.group);
             active().groups.remove(&self.group);
             let _ = killpg(Pid::from_raw(self.group), Signal::SIGKILL);
             let _ = child.wait();
