@@ -244,11 +244,17 @@ These 12 rules were counted on 11 real projects with 583 past changes, and most 
 - `react/hooks`, `react/immutability`, `react/purity`, `react/set-state-in-effect`, `react/no-array-index-key`, `react/jsx-no-constructed-context-values` and `react/iframe-missing-sandbox`.
 - `jsx-a11y/prefer-tag-over-role`, `jsx-a11y/control-has-associated-label` and `jsx-a11y/no-noninteractive-element-interactions`.
 
-Three more have a limit:
+`react/no-unknown-property` is off too. It refuses correct properties of three.js scenes, `<style jsx>`, `css` and `command`. A wrong HTML name such as `class` on a React element then gets an answer only from the types.
+
+The others have limits:
 
 - `react/rules-of-hooks` drops a finding about `use` when the file does not take that name from `react`. A `use` of React that another file passes on is missed.
 - `react/no-unstable-nested-components` does not judge a function that is given as a property.
 - `react/globals` does not judge test files.
+- The 27 rules that are only for React do not judge a file when neither the nearest `package.json` above it nor the file names `react`. A component in such a package, for example one that gets React only from the root of the workspace, is then judged only by the other rules.
+- In a `.ts` file with no JSX, `react/no-direct-mutation-state`, `react/no-did-mount-set-state`, `react/no-will-update-set-state`, `react/no-is-mounted` and `react/no-unsafe` find nothing in a class.
+- `react/rules-of-hooks` refuses a hook in the `render` function of a Storybook story. Put the body into a component.
+- `react/use-memo` refuses a function that is not written in place, such as `useCallback(debounce(save, 300), [])`. `react/static-components` refuses a component that a function gives back while the page renders.
 
 ## Merge limits
 
