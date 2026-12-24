@@ -86,6 +86,8 @@ mod evals;
 mod fallow;
 #[path = "../fixture.rs"]
 mod fixture;
+#[path = "../fold.rs"]
+mod fold;
 #[path = "../foreign_files.rs"]
 mod foreign_files;
 #[path = "../format_left.rs"]
