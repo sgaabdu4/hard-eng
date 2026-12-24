@@ -176,15 +176,20 @@ pub(super) fn ask(host: &Host, repo: &str, held: &[&Held], read: u64) -> Result<
     let mut tags: BTreeSet<String> = BTreeSet::new();
     for one in held {
         tags.insert(one.version.clone());
-        match judge(&one.version, &known, &BTreeSet::new(), read) {
-            Verdict::Due { to, next, .. } => {
-                tags.insert(to);
-                tags.extend(next.map(|next| next.to));
-            }
-            Verdict::Soon(Next { to, .. }) => {
-                tags.insert(to);
-            }
-            _ => {}
+        // A hold can come after the refresh, so the release that then counts is asked for too.
+        let mut barred = BTreeSet::new();
+        for _ in 0..2 {
+            let to = match judge(&one.version, &known, &barred, read) {
+                Verdict::Due { to, next, .. } => {
+                    tags.extend(next.map(|next| next.to));
+                    to
+                }
+                Verdict::Soon(Next { to, .. }) => to,
+                _ => break,
+            };
+            let held = known.releases.get_key_value(&to);
+            barred.extend(held.map(|(tag, _)| tag.as_str()));
+            tags.insert(to);
         }
     }
     for tag in tags {
