@@ -2,7 +2,7 @@ use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::design;
 use crate::git::{self, shell_word, shown};
-use crate::review_run::{Stored, stored};
+use crate::review_run::{Stored, is_documents_since, stored};
 use crate::small_change::{package_folders, small};
 use crate::stored_proof::{self, Fault};
 use crate::work::CheckError;
@@ -90,6 +90,16 @@ impl Place<'_> {
             }
             Stored::Open { .. } => return Ok(None),
             Stored::Outdated { points, .. } if *points > 0 => return Ok(None),
+            Stored::Outdated {
+                read, start: from, ..
+            } if from == start
+                && is_documents_since(self.root, read, self.head)
+                    .map_err(|error| CheckError(error.0))? =>
+            {
+                return Ok(Some(format!(
+                    "the stored review of {read} has no open must-fix point, and the lines since then are a change of documents only"
+                )));
+            }
             _ => {}
         }
         let edits = git::edits_between(self.root, start, self.head)?;
