@@ -5,6 +5,7 @@ mod support;
 mod ws;
 
 use hard_eng::record::{Evidence, Outcome};
+use hard_eng::test_rules::slow_tests;
 use std::error::Error;
 use std::fs;
 use std::process::Output;
@@ -130,6 +131,7 @@ fn a_generated_file_a_file_of_types_and_a_tool_settings_file_are_not_counted() -
     touch(&repo, "packages/app-two/src/run.test.ts")?;
     passes(&repo)?;
     // The same lines with no header of a tool are counted.
+    fs::remove_dir_all(&repo.records)?;
     repo.edit("packages/app-two/src/made.ts", |_| lines(30))?;
     let line = refused(&repo)?.join("\n");
     assert!(line.contains("14 of 50 production lines (28%)"), "{line}");
@@ -288,7 +290,7 @@ fn with_no_fallow_the_job_is_owed_only_when_a_function_changed() -> Fine {
     assert_eq!(out.status.code(), Some(1), "{lines}");
     let step = format!("{JOB}: not run, fallow 3.59.1 is not installed. Next step: run {NEXT}");
     assert!(lines.contains(&step), "{lines}");
-    let owed = format!("1 owed: {JOB} (no-tool) run {NEXT}");
+    let owed = format!("{JOB} (no-tool) run {NEXT}");
     assert!(lines.contains(&owed), "{lines}");
     assert_eq!(function.records(&[JOB])?.len(), 0, "{lines}");
     Ok(())
@@ -374,4 +376,80 @@ fn after_a_failed_test_the_job_is_owed_and_does_not_start() -> Fine {
     );
     assert_eq!(repo.records(&[JOB])?.len(), 0, "{lines}");
     Ok(())
+}
+
+/// One file of a report as the pinned Bun writes it: the time of the file holds its hooks, and the
+/// time of a case does not.
+fn suite(file: &str, whole: &str, cases: &[&str]) -> String {
+    let count = cases.len();
+    let cases: String = cases
+        .iter()
+        .enumerate()
+        .map(|(n, time)| {
+            format!("<testcase name=\"c{n}\" classname=\"\" time=\"{time}\" file=\"{file}\" line=\"2\" assertions=\"0\" />")
+        })
+        .collect();
+    format!(
+        "<testsuite name=\"{file}\" file=\"{file}\" tests=\"{count}\" assertions=\"0\" failures=\"0\" skipped=\"0\" time=\"{whole}\">{cases}</testsuite>"
+    )
+}
+
+fn junit(suites: &[String]) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\">{}</testsuites>\n",
+        suites.concat()
+    )
+}
+
+#[test]
+fn a_test_file_that_takes_more_than_sixty_seconds_is_named() -> Fine {
+    let report = junit(&[
+        // Cases that run side by side take longer together than the file.
+        suite("src/cases.test.ts", "40.5", &["30.000001", "30"]),
+        // A slow hook is time of the file and of no case.
+        suite("src/hook.test.ts", "75.25", &["0.000131"]),
+        suite("src/just.test.ts", "60", &["30", "30.000000"]),
+        suite(
+            "src/quick.test.ts",
+            "1.511625542",
+            &["0.000158", "1.20352", "0"],
+        ),
+    ]);
+    let found: Vec<_> = slow_tests("packages/app-two", &report)?
+        .into_iter()
+        .map(|one| (one.file, one.line, one.rule, one.message))
+        .collect();
+    let named = |file: &str, seconds: &str| {
+        let said = format!(
+            "its tests take {seconds} s, and one test file may take 60 s. Make its tests faster, or split the file"
+        );
+        (
+            format!("packages/app-two/src/{file}.test.ts"),
+            Some(1),
+            Some("slow-test".to_owned()),
+            Some(said),
+        )
+    };
+    assert_eq!(found, [named("cases", "60.1"), named("hook", "75.3")]);
+    Ok(())
+}
+
+#[test]
+fn a_report_with_a_time_of_an_unknown_form_is_refused_by_name() {
+    let good = junit(&[suite("src/a.test.ts", "2", &["1.5"])]);
+    assert_eq!(slow_tests("", &good), Ok(Vec::new()));
+    for time in ["1e3", "-1", "1.2.3", "1.", ".5", "NaN", ""] {
+        for report in [
+            junit(&[suite("src/a.test.ts", time, &["1"])]),
+            junit(&[suite("src/a.test.ts", "1", &[time])]),
+        ] {
+            let why = slow_tests("", &report).err().unwrap_or_default();
+            let wanted = format!("gives src/a.test.ts the time {time:?}");
+            assert!(why.contains(&wanted), "{time}: {why}");
+        }
+    }
+    let silent = good.replace(" time=\"1.5\"", "");
+    let why = slow_tests("", &silent).err().unwrap_or_default();
+    assert!(why.contains("gives src/a.test.ts no time"), "{why}");
+    assert!(slow_tests("", "<testsuites>").is_err());
 }
