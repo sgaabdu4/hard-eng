@@ -38,6 +38,19 @@ def _before_recovery(
     )
 
 
+def _one_line(width: int, found: Sequence[str | Problem]) -> str | Problem | None:
+    """The problems of one width as one: their sentences joined, with the step of the last one, which other widths can share."""
+    if len(found) < 2:
+        return found[0] if found else None
+    *first, last = [
+        item if isinstance(item, Problem) else Problem("", item) for item in found
+    ]
+    sentences = [f"{p.sentence}; {p.step}" if p.step else p.sentence for p in first]
+    return Problem(
+        f"{width} px", "; also, ".join([*sentences, last.sentence]), last.step
+    )
+
+
 def _unchanged_width_problem(
     root: Path,
     by_image: Mapping[str, tuple[Path, dict[str, object]]],
@@ -50,6 +63,7 @@ def _unchanged_width_problem(
     allow_dirty_after: bool,
     edits: "Edits | None",
 ) -> str | Problem | None:
+    """Every problem of the pair at this width in one line; a missing record, a page off the surface, a needed Before capture or different bytes stands alone, as its step takes the captures again or ends the claim."""
     from capture_fresh import (
         base_capture_counts,
         capture_current,
@@ -72,12 +86,13 @@ def _unchanged_width_problem(
             else missing
         )
     _, before = before_entry
-    for side, record in (("Before", before), ("After", after)):
-        if off_surface(str(record.get("route", "")), routes):
-            return (
-                f"the unchanged {side} capture {record['image']} is of the page "
-                f"{record.get('route') or 'unknown'}, but the plan names {', '.join(routes)}; capture the changed screen"
-            )
+    if wrong := [
+        f"the unchanged {side} capture {record['image']} is of the page "
+        f"{record.get('route') or 'unknown'}, but the plan names {', '.join(routes)}; capture the changed screen"
+        for side, record in (("Before", before), ("After", after))
+        if off_surface(str(record.get("route", "")), routes)
+    ]:
+        return _one_line(width, wrong)
     same_bytes = before["sha256"] == after["sha256"]
     before_counts = same_bytes and base_capture_counts(
         root, before, base, head, allow_dirty=True, require_ancestor=False
@@ -91,8 +106,9 @@ def _unchanged_width_problem(
         return problem
     if not same_bytes:
         return f"the unchanged pair differs at {width} px; the screen changed, so write a real ux_reference"
+    problems: list[str | Problem] = []
     if not (before_counts and after_counts):
-        return (
+        problems.append(
             f"the unchanged pair must be a Before taken at the base ({base[:12]}) and an After taken at the head ({head[:12]}) at {width} px, "
             "or taken at an earlier clean commit from which only test files, plans and Hard Eng files changed since"
         )
@@ -103,10 +119,18 @@ def _unchanged_width_problem(
             if before.get("dirty")
             else recovery(root, after, head)
         )
-        return f"the unchanged pair was taken with uncommitted changes at {width} px; {step}"
+        problems.append(
+            f"the unchanged pair was taken with uncommitted changes at {width} px; {step}"
+        )
     if (since := predates_edit(root, after, after_path, edits)) is not None:
-        return f"the unchanged pair predates the latest UI edit{since} at {width} px; capture again"
-    return _unchanged_findings_problem(before, after, width, commits)
+        problems.append(
+            f"the unchanged pair predates the latest UI edit{since} at {width} px; capture again"
+        )
+    if before_counts and (
+        found := _unchanged_findings_problem(before, after, width, commits)
+    ):
+        problems.append(found)
+    return _one_line(width, problems)
 
 
 def _unchanged_findings_problem(
@@ -162,16 +186,18 @@ def _unchanged_findings_problem(
 
 
 def pair_stems(source: Path, found: re.Match[str]) -> tuple[list[str], str]:
-    """The capture names of the plan's unchanged pair, or the first link that names no capture in `.hard-eng/browser`."""
+    """The capture names of the plan's unchanged pair, or none and the links that name no capture in `.hard-eng/browser`."""
     folder = (source / ".hard-eng/browser").resolve()
-    stems = []
+    stems: list[str] = []
+    wrong: list[str] = []
     for link in (found[1], found[2]):
         path = (source / link).resolve()
         name = CAPTURE_NAME.fullmatch(path.name)
         if path.parent != folder or name is None:
-            return [], link
-        stems.append(name[1])
-    return stems, ""
+            wrong.append(link)
+        else:
+            stems.append(name[1])
+    return ([], " and ".join(wrong)) if wrong else (stems, "")
 
 
 PICTURES = (".png", ".jpg", ".jpeg", ".webp")
@@ -369,12 +395,17 @@ def _tracked_pair_problem(
     """A native project's pair: Git blobs of the Before at the base and the After at the head. A golden that nobody rendered again is equal too, so a commit of this branch must have written the After after the last screen change, and that commit changes no screen file itself. A commit whose author time is before its parent's committer time was moved onto that parent after the picture was made; a rebase or reset that only drops the commits just before the After is not seen."""
     # git names a path without a leading ./
     after = PurePosixPath(after).as_posix()
-    blobs = []
+    blobs: list[str] = []
+    missing: list[str] = []
     for side, link, commit in (("Before", before, base), ("After", after, head)):
         if not (blob := _picture_blob(root, commit, link)):
             where = "base" if commit == base else "head"
-            return f"the unchanged {side} picture {link} must be a tracked picture that the {where} commit ({commit[:12]}) holds"
+            missing.append(
+                f"the unchanged {side} picture {link} must be a tracked picture that the {where} commit ({commit[:12]}) holds"
+            )
         blobs.append(blob)
+    if missing:
+        return "; also, ".join(missing)
     if blobs[0] != blobs[1]:
         return "the unchanged pair differs; the screen changed, so write a real ux_reference"
     if dirty:
