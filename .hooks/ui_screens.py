@@ -25,6 +25,8 @@ FRAMES = frozenset(
 )
 LANGUAGE_PARTS = ("[locale]", "[lang]", "[language]", "[lng]")
 WORD_ENDS = "`.,;:()\"'"
+STYLE_SUFFIXES = (".css", ".scss", ".sass", ".less")
+PLAIN_SCRIPTS = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
 READ_SCREENS = (".tsx", ".jsx", ".vue", ".svelte")
 DEFAULT = re.compile(r"\bdefault\b")
 MORE_PAIRS = (
@@ -320,6 +322,13 @@ def _sends_on(text: str) -> bool:
     return "edirect(" in code and TAG.search(code) is None
 
 
+def _draws_nothing_itself(name: str, text: str) -> bool:
+    """A stylesheet, or a script file with no markup: with no page that can be read for it, nothing says which picture would show it."""
+    return name.endswith(STYLE_SUFFIXES) or (
+        name.endswith(PLAIN_SCRIPTS) and TAG.search(code_of(text)) is None
+    )
+
+
 def _judged_files(
     unchanged: set[str], plans: Mapping[str, str], visible: list[str]
 ) -> list[str]:
@@ -349,7 +358,7 @@ def screens_problem(
     visible: list[str],
     routes: Sequence[str],
 ) -> Problems:
-    """One problem for each changed screen file that no pair of the unchanged plans shows: a page needs its own pair, a part that pages share a pair of one of them, and a file with no readable route a pair that names it. The only changed file is proved by any pair, unless it is a page. `routes` are those of the other visual plans, whose captures show those pages."""
+    """One problem for each changed screen file that no pair of the unchanged plans shows: a page needs its own pair, a part that pages share a pair of one of them, and a file with no readable route a pair that names it, unless it draws nothing itself. The only changed file is proved by any pair, unless it is a page. `routes` are those of the other visual plans, whose captures show those pages."""
     names = {name for name, _, _ in unchanged}
     held = {
         name: text
@@ -375,7 +384,12 @@ def screens_problem(
     return [
         Problem("", f"{owner}: {name}: {lack}", MORE_PAIRS)
         for name in files
-        if (lack := _lack(project, name, above.get(name, set()), shown, alone, loose))
+        if (
+            name in alone
+            or above[name] & project.pages.keys()
+            or not _draws_nothing_itself(name, held[name])
+        )
+        and (lack := _lack(project, name, above.get(name, set()), shown, alone, loose))
     ]
 
 
