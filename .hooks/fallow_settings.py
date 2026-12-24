@@ -167,9 +167,15 @@ def without_coverage(gate: Gate, directory: Path) -> Gate:
     return {**gate, "command": command}
 
 
-def run_preview(run: Callable[[Group, Gate], bool], group: Group, gate: Gate) -> None:
-    """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked."""
+def run_preview(
+    run: Callable[[Group, Gate], bool], group: Group, gate: Gate, tests: str
+) -> None:
+    """#1048: a Fallow gate that failed tests block runs once as one native command without coverage, judged as a static run, so its other findings show in the same round; the gate stays blocked, and `adopt` reads what was found."""
+    from debt_blocked import BLOCKED, preview_findings
     from gate_schedule import STATIC_RUN
+
+    key = f"{group['path']}/{gate['name']}"
+    BLOCKED[key] = (tests, None)
 
     named = KEPT.get("references", {}).get(("freshness base",))
     if not isinstance(named, tuple) or gate.get("report", {}).get("type") != "fallow":
@@ -180,11 +186,15 @@ def run_preview(run: Callable[[Group, Gate], bool], group: Group, gate: Gate) ->
     if names_coverage(preview["command"], root, directory):
         return
     print(f"{gate['name']}: preview; coverage scores not checked", flush=True)
+    report = directory / gate.get("report", {}).get("path", "")
+    if report.is_file() and report.resolve().is_relative_to(directory.resolve()):
+        report.unlink()
     STATIC_RUN.preview.on = True
     try:
-        run(group, {**preview, "name": f"{gate['name']}-preview"})
+        failed = run(group, {**preview, "name": f"{gate['name']}-preview"})
     finally:
         STATIC_RUN.preview.on = False
+    BLOCKED[key] = (tests, preview_findings(report, directory, failed))
 
 
 def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:

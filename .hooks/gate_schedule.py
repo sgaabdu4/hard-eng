@@ -366,7 +366,7 @@ def start(
         )
         from fallow_settings import run_preview
 
-        run_preview(run, group, gate)
+        run_preview(run, group, gate, source)
         return True
 
     return blocked

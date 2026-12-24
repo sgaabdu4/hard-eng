@@ -528,7 +528,10 @@ def print_new(
 
 def judge_later(root: Path, base: str) -> bool:
     """With no scaffold proof the check runs its gates first; the judge then takes the findings of the changed gates that run held."""
+    from debt_blocked import BLOCKED
+
     RAN.clear()
+    BLOCKED.clear()
     LATE[:] = [(root, base)]
     return False
 
@@ -666,6 +669,9 @@ def settled_run(
         before, updating, merged = recording_base(root, base, update)
     except Waiting:
         return
+    from debt_blocked import start_recording
+
+    start_recording(root, updating)
     current = before if merged or conflicted(root) else load_record(root)
     if current is not None and not current.gates and before and not updating:
         return
@@ -677,6 +683,7 @@ def settled_run(
     run()
     if worktree(root) != before:
         OUTPUTS.clear()
+        start_recording(root, updating)
         run()
 
 
@@ -748,8 +755,10 @@ def record(
         head,
         limit,
     )
+    from debt_blocked import report_blocked
     from gate_times import STOPPED_AT_LIMIT
 
+    report_blocked(groups if ran is None else ran, updating and head is not None)
     first: list[str] = refused if head is None else []
     if blocked := first + sorted((STOPPED_AT_LIMIT & failed) - set(first)):
         print(
@@ -792,6 +801,9 @@ def derived(
     if head is not None and limit is None:
         for key in [*refused, *(gate_keys(groups) - gate_keys(ran))]:
             gates.update({key: head.gates[key]} if key in head.gates else {})
+        from debt_blocked import blocked_lines
+
+        blocked_lines(ran, gates, refused, head)
     rules, rule_counts, notes = (
         known_rule_lines(root, base, limit, left_out)
         if scan_rules
