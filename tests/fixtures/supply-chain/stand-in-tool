@@ -17,6 +17,7 @@ for arg in "$@"; do
         output=${arg#--output=}
         name=report
         ;;
+    --rules-path=*) cp "${arg#--rules-path=}" "$fake/" ;;
     ./n | ./p | ./m | ./q) cp -R "$arg" "$fake/" ;;
     --download-offline-databases)
         name=download
