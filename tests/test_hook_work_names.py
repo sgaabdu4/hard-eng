@@ -10,6 +10,7 @@ from test_hook_work import (
     case_repository,
     count_table,
     hooks_repository,
+    quiet_calls,
     run_command,
     verdicts,
     write_hooks,
@@ -228,6 +229,7 @@ def test_pre_push_groups_pytest_writes_and_keeps_the_extra_read(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    quiet_calls(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
     if mode == "hidden":
         hidden = tmp_path / ".cache/tmp"
