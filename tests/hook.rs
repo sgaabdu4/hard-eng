@@ -498,7 +498,7 @@ fn input_that_is_no_hook_json_ends_with_two_and_the_reason() -> Tested {
         let said = text(&out.stderr);
         assert!(
             said.starts_with(
-                "hard-eng hook: the input is not the hook JSON of Claude Code or Codex: "
+                "hard-eng hook: the input is not the hook JSON of Claude Code, Codex or Antigravity: "
             ) && said.contains("Next step: "),
             "{said}"
         );
@@ -1527,5 +1527,107 @@ fn two_refusals_that_differ_in_a_number_are_no_repeat() -> Tested {
         assert!(reason.contains(name), "{reason}");
         session.told()?;
     }
+    Ok(())
+}
+
+/// The input of Antigravity, with the fields that its page names.
+fn antigravity(event: &str, root: &Path, more: &Value) -> Value {
+    let mut input = json!({
+        "hookEventName": event,
+        "cwd": root,
+        "conversationId": "ec33ebf9",
+        "rootConversationId": "ec33ebf9",
+        "workspacePaths": [root],
+        "transcriptPath": "/transcripts/transcript.jsonl",
+        "artifactDirectoryPath": "/artifacts",
+        "modelName": "a-model",
+    });
+    if let (Some(input), Some(more)) = (input.as_object_mut(), more.as_object()) {
+        input.extend(more.clone());
+    }
+    input
+}
+
+#[test]
+fn antigravity_is_guarded_in_its_own_form() -> Tested {
+    let (root, data) = plain("hook-antigravity-guard")?;
+    let session = Session::new(Client::Codex, &root, &data);
+    let call = |name: &str, command: &str| {
+        let args = json!({ "CommandLine": command, "WaitMsBeforeAsync": 5000 });
+        let call = json!({ "toolCall": { "id": "1", "name": name, "args": args }, "stepIdx": 19 });
+        session.reply(&antigravity("PreToolUse", &root, &call))
+    };
+    let denied = call("run_command", "git commit --no-verify -m x")?;
+    let reason = denied["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("--no-verify"), "{denied}");
+    assert_eq!(denied, json!({ "decision": "deny", "reason": reason }));
+    assert_eq!(call("run_command", "git status")?, Value::Null);
+    assert_eq!(call("write_file", "git commit --no-verify")?, Value::Null);
+    let odd = json!({ "toolCall": { "name": "run_command", "args": {} } });
+    let out = session.send(&antigravity("PreToolUse", &root, &odd).to_string())?;
+    assert_eq!(out.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn the_loop_of_antigravity_ends_without_an_already_stopped_field() -> Tested {
+    let (root, data) = plain("hook-antigravity-stop")?;
+    let session = Session::new(Client::Codex, &root, &data);
+    let stop = |more: Value| {
+        let mut all =
+            json!({ "terminationReason": "NO_TOOL_CALL", "error": "", "fullyIdle": true });
+        if let (Some(all), Some(more)) = (all.as_object_mut(), more.as_object()) {
+            all.extend(more.clone());
+        }
+        session.reply(&antigravity("Stop", &root, &all))
+    };
+    let first = stop(json!({ "executionNum": 0 }))?;
+    let reason = first["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("no package was found"), "{first}");
+    assert_eq!(first, json!({ "decision": "continue", "reason": reason }));
+    assert_eq!(stop(json!({ "executionNum": 1 }))?, Value::Null);
+    assert_eq!(stop(json!({ "executionNum": 0 }))?, Value::Null);
+
+    write(&root, "note.txt", "a")?;
+    for end in ["USER_CANCELED", "ERROR", "MAX_INVOCATIONS"] {
+        assert_eq!(
+            stop(json!({ "terminationReason": end }))?,
+            Value::Null,
+            "{end}"
+        );
+    }
+    assert_eq!(
+        stop(json!({ "rootConversationId": "other" }))?,
+        Value::Null,
+        "a helper"
+    );
+    assert_eq!(stop(json!({ "cwd": "" }))?, Value::Null, "no workspace");
+    assert_eq!(stop(json!({}))?["decision"], "continue");
+
+    fs::remove_dir_all(data.join("hard-eng/turn-ends"))?;
+    write(&data, "hard-eng/turn-ends", "a file is in the way")?;
+    assert_eq!(stop(json!({ "executionNum": 0 }))?["decision"], "continue");
+    assert_eq!(stop(json!({ "executionNum": 1 }))?, Value::Null);
+    assert_eq!(stop(json!({ "continuationActive": true }))?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn antigravity_gets_the_line_at_a_session_start_and_is_not_judged_by_older_changes() -> Tested {
+    let (root, data) = plain("hook-antigravity-start")?;
+    let mut session = Session::new(Client::Codex, &root, &data);
+    let elsewhere = root.with_file_name("elsewhere");
+    fs::create_dir_all(&elsewhere)?;
+    session.env = vec![("CLAUDE_PROJECT_DIR", elsewhere)];
+    let send = |event: &str| session.reply(&antigravity(event, &root, &json!({})));
+    assert_eq!(
+        send("SessionStart")?,
+        json!({ "injectSteps": [{ "systemMessage": {
+            "systemMessage": "Hard Eng: the base branch is `main`.",
+        }}]})
+    );
+    assert_eq!(send("Stop")?, Value::Null);
+    write(&root, "note.txt", "a")?;
+    assert_eq!(send("Stop")?["decision"], "continue");
     Ok(())
 }
