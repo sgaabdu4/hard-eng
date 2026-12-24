@@ -37,7 +37,7 @@ fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         ("scripts/fix.sql", "delete from a where id = 1;\n"),
         (
             "package.json",
-            "{\"scripts\": {\"build\": \"vite build\", \"fix\": \"tsx scripts/fix.ts\", \"again\": \"bun run fix\"}}",
+            "{\"scripts\": {\"build\": \"vite build\", \"fix\": \"tsx scripts/fix.ts\", \"again\": \"bun run fix\", \"fix-live\": \"tsx --env-file=.env.production scripts/fix.ts\", \"fix-sourced\": \"set -a && . ./.env.production && node scripts/fix.ts\", \"fix-assigned\": \"DOTENV_CONFIG_PATH=.env.production node -r dotenv/config scripts/fix.ts\", \"fix-again\": \"npm run fix-live\", \"build-live\": \"env-cmd -f .env.production vite build\", \"fix-local\": \"tsx --env-file=.env.local scripts/fix.ts\"}}",
         ),
         ("environments/production.json", "{}"),
     ] {
@@ -258,4 +258,34 @@ fn a_run_with_other_values_and_a_command_that_runs_no_script_pass() -> Tested {
         "NODE_ENV=production bun test",
     ];
     judge(&root, &mode, None)
+}
+
+#[test]
+fn a_package_script_that_names_the_production_values_itself_is_judged_as_the_command_would_be()
+-> Tested {
+    let root = project("live-package")?;
+    let commands = [
+        "npm run fix-live",
+        "/usr/local/bin/npm run fix-live",
+        "npm run --silent fix-live",
+        "pnpm fix-live",
+        "yarn fix-live",
+        "bun run fix-live",
+        "bun fix-live",
+        "npm run fix-sourced",
+        "npm run fix-assigned",
+        "npm run fix-again",
+        "npm run build && npm run fix-live",
+    ];
+    judge(&root, &commands, None)?;
+    support::write(&root, "scripts/fix.ts", "export const a = 1;\n")?;
+    judge(&root, &commands, Some("not committed"))?;
+    let other = [
+        "npm run build-live",
+        "npm run fix-local",
+        "npm run fix",
+        "npm run none",
+        "echo npm run fix-live",
+    ];
+    judge(&root, &other, None)
 }
