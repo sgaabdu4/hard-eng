@@ -4071,8 +4071,10 @@ fn base_workflow() -> Value {
         json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
     let tools =
         json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
-    let bun =
-        json!({"name": "Install the pinned Bun", "run": "cargo run --locked -- tools install bun"});
+    let bun = json!({
+        "name": "Install the tools that the tests start",
+        "run": "for tool in bun agent-browser fallow; do cargo run --locked -- tools install \"$tool\"; done"
+    });
     let download = json!({
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
@@ -4382,7 +4384,7 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
             {
                 "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
                 "with": {
-                    "path": "~/.cache/kingfisher",
+                    "path": "~/.local/share/hard-eng/secret-rules",
                     "key": "secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}"
                 }
             },
