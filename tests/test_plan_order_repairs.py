@@ -10,12 +10,21 @@ from plan_order import order_problem
 from plan_order_full import full_order_problem
 from project_files import keeping
 from test_plan_order import FIX, PLAN, REGRESSION, TEST, fix_plan, write
+from test_plan_order_gitlab_release import ORIGIN, gitlab_request
+from test_plan_order_join import default_tip, develop_beside, join
+from test_plan_order_release import (
+    BASE_REPOSITORY,
+    SHIPPING,
+    ci_target,
+    last_release,
+)
 from test_regression_red import _ordered_red, _python_group, _write_py_report
 
 TAX = "def test_tax():\n    assert True\n"
 TWO = "\n\ndef test_two():\n    assert True\n"
 SECOND = REGRESSION.replace("test_tax", "test_two")
 OLD, NEW = "tests/test_a.py", "tests/test_b.py"
+CALC, CALC_TEST = "src/calc.py", "tests/test_calc.py"
 
 Step = dict[str, str]
 
@@ -256,6 +265,125 @@ def test_a_test_that_did_not_only_move_is_a_new_test(
     move = {old: "\n", new: after, PLAN: fix_plan(moved_row(new, name))}
     fixed = steps(repository, move, {FIX: "TOTAL = 1\n"})[1]
     assert verdicts(repository, base, monkeypatch) == ("", "", [(name, fixed)])
+
+
+def calc_start(root: Path) -> str:
+    """A release that holds the unfixed file and a test gate."""
+    gates = json.loads(SHIPPING) | {"packages": [_python_group()], "shared": []}
+    return steps(
+        root,
+        {
+            "hard-eng.gates.json": json.dumps(gates),
+            CALC: "def total(x):\n    return x\n",
+        },
+    )[0]
+
+
+def calc_requests(root: Path) -> list[str]:
+    """Three requests, each squashed or in order; the second holds a test, its row and its fix in one commit, and the third changes the same file."""
+    row = f"- [ ] Regression: the total; `{CALC}` → `{CALC_TEST}::"
+    test = "from src.calc import total\n\n\ndef test_one():\n    assert total(1) == 2\n"
+    more = "\n\ndef test_zero():\n    assert total(0) == 1\n"
+    fixed = "def total(x):\n    return x + 1\n"
+    made = steps(
+        root,
+        {PLAN: fix_plan(f"{row}test_one`")},
+        {CALC_TEST: test},
+        {CALC: "def total(x):\n    return x + 1 if x else 0\n"},
+        {
+            PLAN: fix_plan(f"{row}test_one`\n{row}test_zero`"),
+            CALC_TEST: test + more,
+            CALC: fixed,
+        },
+        {CALC: f"{fixed}\n# later request\n"},
+    )
+    _write_py_report(root, CALC_TEST, ["test_one", "test_zero"])
+    return made
+
+
+def release_of(root: Path, monkeypatch: pytest.MonkeyPatch, forge: str) -> str:
+    """The last release on `forge`, and a release request of its shipping base."""
+    last_release(root, BASE_REPOSITORY if forge == "github" else ORIGIN)
+    main = calc_start(root)
+    git(root, "update-ref", "refs/remotes/origin/main", main)
+    if forge == "github":
+        ci_target(monkeypatch)
+    else:
+        gitlab_request(monkeypatch)
+    return main
+
+
+@pytest.mark.parametrize("forge", ["github", "gitlab"])
+def test_a_release_request_makes_no_repair_of_a_landed_row(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, forge: str
+) -> None:
+    main = release_of(repository, monkeypatch, forge)
+    made = calc_requests(repository)
+    git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
+    assert verdicts(repository, main, monkeypatch) == ("", "", [("test_one", made[2])])
+    assert _ordered_red(repository, main, [_python_group()]) == []
+
+
+def test_a_join_makes_no_repair_of_a_landed_row(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calc_start(repository)
+    default, develop = develop_beside(repository)
+    default_tip(repository, calc_requests(repository)[-1])
+    join(repository, default, develop)
+    assert verdicts(repository, develop, monkeypatch) == ("", "", [])
+    assert _ordered_red(repository, develop, [_python_group()]) == []
+
+
+@pytest.mark.parametrize("where", ["github", "gitlab", "join"])
+def test_an_own_repair_row_after_landed_work_is_still_a_repair(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    landed = ({PLAN: fix_plan()}, {TEST: TAX}, {FIX: "TOTAL = 1\n"})
+    if where == "join":
+        steps(repository, {FIX: "TOTAL = 0\n"})
+        default, base = develop_beside(repository)
+        made = steps(repository, *landed)
+        default_tip(repository, made[-1])
+        join(repository, default, base)
+    else:
+        base = release_of(repository, monkeypatch, where)
+        made = steps(repository, *landed)
+        git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
+    repair = steps(
+        repository,
+        {FIX: "TOTAL = 2\n"},
+        {PLAN: fix_plan(f"{REGRESSION}\n{SECOND}"), TEST: TAX + TWO},
+        {FIX: "TOTAL = 3\n"},
+    )[-1]
+    kept = [] if where == "join" else [("test_tax", made[2])]
+    assert verdicts(repository, base, monkeypatch) == (
+        "",
+        "",
+        [*kept, ("test_two", repair)],
+    )
+
+
+@pytest.mark.parametrize("where", ["github", "gitlab", "join"])
+def test_a_moved_test_that_landed_keeps_its_replay(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    held = {FIX: "TOTAL = 0\n", OLD: TAX, PLAN: fix_plan(moved_row(OLD))}
+    if where == "join":
+        steps(repository, held)
+        default, base = develop_beside(repository)
+    else:
+        release_of(repository, monkeypatch, where)
+        base = steps(repository, held)[0]
+        git(repository, "update-ref", "refs/remotes/origin/main", base)
+    move = {OLD: "\n", NEW: TAX, PLAN: fix_plan(moved_row(NEW))}
+    fixed = steps(repository, move, {FIX: "TOTAL = 1\n"})[1]
+    if where == "join":
+        default_tip(repository, fixed)
+        join(repository, default, base)
+    else:
+        git(repository, "update-ref", "refs/remotes/origin/develop", fixed)
+    assert verdicts(repository, base, monkeypatch) == ("", "", [("test_tax", fixed)])
 
 
 HEX = {
