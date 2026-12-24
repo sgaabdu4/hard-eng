@@ -195,6 +195,8 @@
 - A joined tree with no `bun.lock` is installed with the newest packages that its manifests allow.
 - Each head is joined from its merge base with the base branch. So a pull request that is built on another one of the batch can be told as in conflict with it, though Git would only move forward. Give the last one of such a stack alone.
 - When a job of the joined tree fails, a pull request that fails alone over every package stops the batch, also when a later one, or the present base branch, repairs it. The program cannot place the fault without that check.
+- A pull request can be set aside because of one that is itself set aside later. A second batch without the pull requests that were set aside can keep more.
+- An interrupt between two tools can leave a checkout in the temporary folder that `git worktree list` still shows. Remove it with `git worktree remove --force <folder>`.
 - One run judges each tree. A test that fails only sometimes can set aside a pull request that has no fault.
 - Each check is a whole run of every package, one after the other, and the result store is not used. With one bad pull request among many, the count of runs grows with the logarithm of the list for each one that is set aside.
 - The heads are joined in the order of the command line. Another order can keep other pull requests.

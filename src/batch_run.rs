@@ -263,7 +263,12 @@ impl Judging<'_> {
             .collect();
         let was_joined = |tree: &String| {
             let made = crate::batch::Joined::Tree(tree.clone());
-            facts.joins.values().any(|joined| *joined == made)
+            facts.joins.iter().any(|(join, joined)| {
+                *joined == made
+                    && !aside.iter().any(|one| {
+                        one.member == join.member && matches!(one.cause, Cause::Paths(_))
+                    })
+            })
         };
         self.batch
             .members()
