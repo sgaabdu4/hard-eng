@@ -78,9 +78,13 @@ impl Project {
 
     /// The ref lines as Git writes them to the pre-push hook.
     fn push_lines(&self, lines: &str) -> Result<Output, Box<dyn Error>> {
+        self.push_with(&["push", "origin", "../origin.git"], lines)
+    }
+
+    fn push_with(&self, words: &[&str], lines: &str) -> Result<Output, Box<dyn Error>> {
         let mut child = self
             .command(env!("CARGO_BIN_EXE_hard-eng"))?
-            .args(["push", "origin", "../origin.git"])
+            .args(words)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -442,6 +446,106 @@ fn a_commit_that_is_not_checked_out_is_refused_with_the_step() -> Fine {
     Ok(())
 }
 
+/// `git push` by hand: `hard-eng push --root site` with `HEAD` for the branch `feature`.
+fn push_of_site(project: &Project) -> Result<Output, Box<dyn Error>> {
+    let line = format!("HEAD {} refs/heads/feature {NONE}\n", project.head()?);
+    project.push_with(
+        &["push", "--root", "site", "origin", "../origin.git"],
+        &line,
+    )
+}
+
+#[test]
+fn a_secret_of_a_branch_that_changes_no_file_in_the_end_is_refused() -> Fine {
+    let mut project = plain("push-no-net-change")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    has(&project.push("feature")?, true, &["no file changed"]);
+    project.commit("src/key.py", PLANTED)?;
+    fs::remove_file(project.root.join("src/key.py"))?;
+    project.commit_all("remove the key")?;
+    has(&project.push("feature")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
+#[test]
+fn a_secret_outside_the_project_folder_is_refused() -> Fine {
+    let mut project = plain("push-outside-the-folder")?;
+    write(&project.root, "site/app.py", "def price():\n    return 1\n")?;
+    project.commit_all("site")?;
+    project.compiled_rules()?;
+    let base = project.publish_main()?;
+    project.commit("other/key.txt", PLANTED)?;
+    has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
+
+    let words = ["check", "--base", &base, "--root", "site"];
+    let check = |project: &Project| -> Fine {
+        let mut command = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        has(&command.args(words).output()?, true, &[]);
+        Ok(())
+    };
+    project.commit("site/app.py", "def price():\n    return 2\n")?;
+    check(&project)?;
+    has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
+
+    git(&project.root, &["reset", "-q", "--soft", &base])?;
+    project.commit_all("one commit")?;
+    check(&project)?;
+    has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
+
+    git(&project.root, &["checkout", "-q", &base, "--", "site"])?;
+    fs::remove_file(project.root.join("other/key.txt"))?;
+    project.commit_all("nothing is left")?;
+    has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
+    Ok(())
+}
+
+#[test]
+fn a_dart_app_that_owes_no_secret_job_gets_the_whole_scan() -> Fine {
+    let mut project = plain("push-dart")?;
+    fs::remove_dir_all(project.root.join("src"))?;
+    write(&project.root, "pubspec.yaml", "name: app\n")?;
+    write(&project.root, "lib/main.dart", "void main() {}\n")?;
+    write(&project.root, ".gitignore", ".dart_tool/\n")?;
+    write(
+        &project.root,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    project.commit_all("app")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let sdk = project.root.with_file_name("sdk");
+    write(&sdk, "version", "3.14.1")?;
+    let dart = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
+    write(&sdk, "bin/dart", dart)?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let path = format!(
+        "{}:{}",
+        hard_eng::git::path_text(&sdk.join("bin"))?,
+        program_on_path()?
+    );
+    has(&project.install()?, true, &[]);
+    project.commit("lib/main.dart", "void main() { }\n")?;
+    let checked = || -> Fine {
+        has(
+            &project.run_with_env("check", &[("PATH", &path)])?,
+            true,
+            &[],
+        );
+        Ok(())
+    };
+    let push = ["push", "origin", "feature"];
+    checked()?;
+    let clean = project.git_push(&["push", "--dry-run", "origin", "feature"], &path)?;
+    has(&clean, true, &["hard-eng push: feature: pass"]);
+    project.commit("lib/key.dart", PLANTED)?;
+    checked()?;
+    has(&project.git_push(&push, &path)?, false, &["lib/key.dart:1"]);
+    assert_eq!(project.remote_branch("feature")?, "");
+    Ok(())
+}
+
 const MARK: &str = "# hard-eng pre-push";
 
 fn program_on_path() -> Result<String, Box<dyn Error>> {
@@ -731,6 +835,91 @@ fn a_hooks_folder_outside_the_repository_is_not_written() -> Fine {
     );
     assert_eq!(fs::read_dir(shared)?.count(), 0);
     assert!(!project.root.join("AGENTS.md").exists());
+    Ok(())
+}
+
+#[test]
+fn a_hook_outside_the_repository_that_holds_the_line_is_judged_like_each_other() -> Fine {
+    let project = plain("push-install-outside-held")?;
+    let shared = project.root.with_file_name("shared-hooks");
+    fs::create_dir_all(&shared)?;
+    project.hooks_path(hard_eng::git::path_text(&shared)?)?;
+    let told = said(&project.install()?);
+    let line = marked_line(&told)?;
+    let file = shared.join("pre-push");
+    for (text, mode, reason) in [
+        (format!("#!/bin/sh\n{line}\n"), 0o644, "chmod +x"),
+        (
+            format!("#!/bin/sh\nexit 0\n{line}\n"),
+            0o755,
+            "below other commands",
+        ),
+        (
+            format!("#!/usr/bin/env python3\n{line}\n"),
+            0o755,
+            "not a POSIX shell script",
+        ),
+    ] {
+        fs::write(&file, &text)?;
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode))?;
+        has(&project.install()?, false, &["shared-hooks", reason]);
+        assert_eq!(fs::read_to_string(&file)?, text);
+        assert!(!project.root.join("AGENTS.md").exists());
+    }
+    fs::write(&file, format!("#!/bin/sh\nset -e\n{line}\n"))?;
+    has(&project.install()?, true, &["AGENTS.md"]);
+    Ok(())
+}
+
+#[test]
+fn only_a_plain_setting_may_stand_above_the_line() -> Fine {
+    let project = plain("push-install-above")?;
+    has(&project.install()?, true, &[]);
+    let written = project.read(".git/hooks/pre-push")?;
+    let line = marked_line(&written)?;
+    let install = |above: &str| -> Result<String, Box<dyn Error>> {
+        let text = format!("#!/bin/sh\n{above}\n{line}\n");
+        project.hook(".git/hooks/pre-push", &text)?;
+        Ok(said(&project.install()?))
+    };
+    for above in [
+        "export REFS=\"$(cat)\"",
+        "export REFS=`cat`",
+        "set -e; exit 0",
+        "set +e; exit 0",
+        "set -n",
+        "set -en",
+        "set -o noexec",
+        "set -- one two",
+        "set one",
+        "PATH=/x exec cat",
+        "export A=1 && exit 0",
+        "export A=1 | cat",
+        "export A=\"",
+        "export A=1 \\",
+        "export A=1 < /dev/stdin",
+        "exporting",
+    ] {
+        let told = install(above)?;
+        assert!(told.contains("below other commands"), "{above}: {told}");
+    }
+    for above in [
+        "set -eu",
+        "set -euo pipefail",
+        "set +x -o errexit",
+        "PATH=\"$HOME/my bin:$PATH\"",
+        "PATH=/x:$PATH",
+        "export PATH=\"/x:$PATH\" LC_ALL=C",
+        "export LC_ALL",
+        "# exit 0; cat",
+        "",
+    ] {
+        assert_eq!(
+            install(above)?.trim(),
+            "hard-eng install: unchanged",
+            "{above}"
+        );
+    }
     Ok(())
 }
 
