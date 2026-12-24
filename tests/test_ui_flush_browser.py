@@ -92,6 +92,14 @@ FLUSH = {
         ),
         [("left", "Pay rent")],
     ),
+    "a-drawn-button-in-a-wrapper-with-no-box": (
+        split(
+            PAD,
+            "padding:16px 0",
+            f"<div style='display:contents'>{button()}</div><p style='padding:0 16px'>Due on Monday</p>",
+        ),
+        [("left", "Pay rent")],
+    ),
     "a-drawn-button-at-the-far-side": (
         frame(
             "padding:16px 0",
@@ -198,6 +206,82 @@ NEAR = {
     )
     + "<script>document.querySelector('main>div').scrollTop = 34;</script>",
 }
+PLACEHOLDER = "background:#cbd5e1"
+MEDIA = "<svg width=100% height=120><rect width=100% height=120 fill='#64748b'/></svg>"
+
+
+def tiles(gap: int, content: str = "") -> str:
+    one = (
+        f"<a href=#p aria-label=Photo style='height:120px;{PLACEHOLDER}'>{content}</a>"
+    )
+    return frame(
+        "",
+        f"<div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:{gap}px'>{one * 9}</div>",
+    )
+
+
+def arrow(name: str) -> str:
+    return button("", name)
+
+
+def between(row: str) -> str:
+    return frame(
+        "", f"<div style='{PAD}'>{TEXT}</div>{row}<div style='{PAD}'>{TEXT}</div>"
+    )
+
+
+def side_nav(padding: str, corners: str) -> str:
+    links = "".join(
+        f"<a href=#{n} style='display:block;padding:12px;border-radius:{corners};background:#dbeafe'>{n}</a>"
+        for n in ("Home", "Rent")
+    )
+    return split("", PAD, divider=f"border-right:{LINE};padding:{padding}").replace(
+        "<p>Unit 4</p><p>Unit 5</p><p>Unit 6</p>", links
+    )
+
+
+def cells(padding: str, content: str) -> str:
+    one = f"<div style='border:{LINE};height:100px;padding:{padding}'>{content}</div>"
+    return f"<div style='display:grid;grid-template-columns:repeat(7,1fr)'>{one * 14}</div>"
+
+
+NEAR |= {
+    "thumbnail-links-at-the-edge-of-list-rows": frame(
+        "",
+        f"<div style='display:flex;gap:16px'><a href=#u aria-label=Photo style='display:block;width:120px;height:90px;{PLACEHOLDER}'><svg width=120 height=90></svg></a><p style='{PAD}'>Unit 4</p></div>"
+        * 3,
+    ),
+    "photo-links-with-a-small-gap": tiles(2),
+    "photo-links-with-a-wide-gap": tiles(8),
+    "photo-buttons-filled-by-a-picture": between(
+        "<div style='display:flex;gap:8px'>"
+        + f"<button aria-label=Photo style='width:140px;height:120px;border:0;padding:0;{PLACEHOLDER}'>{MEDIA}</button>"
+        * 4
+        + "</div>"
+    ),
+    "the-active-item-of-a-side-nav-joined-to-the-divider": side_nav(
+        "16px 0 16px 12px", "8px 0 0 8px"
+    ),
+    "carousel-arrows-beside-a-picture": between(
+        f"<div style='display:flex;align-items:center'>{arrow('Back')}<img alt=Front style='flex:1;height:160px;{PLACEHOLDER}'>{arrow('Next')}</div>"
+    ),
+    "a-row-action-as-high-as-its-tinted-row": between(
+        f"<div style='display:flex;background:#f1f5f9'><p style='flex:1;{PAD}'>Mail 1</p>{button('', 'Archive')}</div>"
+    ),
+    "a-table-made-of-roles": f"<div role=table style='{FRAME}'>"
+    + f"<div role=row style='display:flex;border-bottom:{LINE}'><div role=cell style='flex:1;border-right:{LINE};height:70px'>Unit</div><div role=cell style='flex:1'>Paid</div></div>"
+    * 3
+    + "</div>",
+    "a-vertical-label-in-a-strip": frame(
+        "display:flex",
+        f"<div style='writing-mode:vertical-rl;line-height:1.2;background:#dbeafe'>Week 14</div><div style='{PAD}'>{TEXT}{TEXT}</div>",
+    ),
+    "day-cells-with-a-2-px-inset": cells("2px", "14"),
+    "an-event-button-over-most-of-a-day-cell": cells(
+        "0",
+        "<p style='padding:4px 8px'>14</p><button style='display:block;width:90%;background:#dbeafe;border:0'>Visit</button>",
+    ),
+}
 
 
 @pytest.mark.parametrize(("body", "expected"), FLUSH.values(), ids=FLUSH)
@@ -274,6 +358,52 @@ BARS = {
         1,
     ),
     "no-frame-under-the-bar": (tabs("margin-left:40px") + TEXT, 0),
+}
+
+
+def switch(wrapper: str = "", bar: str = "", tab: str = "padding:12px 16px") -> str:
+    one = f"<button role=tab style='border:0;background:none;{tab}'>"
+    return f"<div style='{wrapper}'><div role=tablist style='display:inline-flex;background:#e2e8f0;{bar}'>{one}Monthly</button>{one}Yearly</button></div></div>"
+
+
+PRICES = (
+    "<div style='display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px;margin-top:16px'>"
+    + f"<div style='border:{LINE};{PAD}'>{TEXT}</div>" * 3
+    + "</div>"
+)
+WIDE = f"<div style='border:{LINE};{PAD};margin-top:16px'>{TEXT}</div>"
+RIGHT_TO_LEFT = "background:none;margin-right:17px"
+BARS |= {
+    "a-wrapper-centres-the-bar-over-cards": (
+        switch("display:flex;justify-content:center") + PRICES,
+        0,
+    ),
+    "text-align-centres-the-bar-over-cards": (switch("text-align:center") + PRICES, 0),
+    "a-column-centres-the-bar-over-cards": (
+        f"<div style='display:flex;flex-direction:column;align-items:center'>{switch()}{PRICES.replace('display:grid', 'width:100%;display:grid')}</div>",
+        0,
+    ),
+    "a-wrapper-puts-the-bar-at-the-far-side": (
+        switch("display:flex;justify-content:flex-end") + PRICES,
+        0,
+    ),
+    "a-left-bar-over-a-frame-that-a-wrapper-centres": (
+        switch()
+        + f"<div style='display:flex;justify-content:center;margin-top:16px'>{CARD}</div>",
+        0,
+    ),
+    "right-to-left-tab-text-at-the-content-edge": (
+        f"<div dir=rtl>{switch(bar=RIGHT_TO_LEFT, tab='padding:12px 0;margin-left:16px')}{WIDE}</div>",
+        0,
+    ),
+    "a-right-to-left-bar-that-is-moved-in": (
+        f"<div dir=rtl>{switch(bar='background:none;margin-right:60px')}{WIDE}</div>",
+        1,
+    ),
+    "a-bar-that-is-moved-in-over-an-empty-spacer": (
+        tabs("margin:0 0 0 40px") + "<div style='height:12px'></div>" + CARD,
+        1,
+    ),
 }
 
 

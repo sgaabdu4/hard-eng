@@ -79,6 +79,15 @@ GROUPED = {
         f"<div style='{GRID}'>{FULL}<span>12 visits</span>{ACTION}</div>{LATER}"
     ),
     "a-row-in-the-colour-of-its-wrapper": painted("background:#fff", "background:#fff"),
+    "an-empty-live-region-before-the-row": page(
+        f"<div><header>{TITLE}</header><div role=status></div>{ROW}{LATER}</div>"
+    ),
+    "an-empty-live-region-directly-in-main": page(
+        f"<header>{TITLE}</header><div role=status></div>{ROW}{LATER}"
+    ),
+    "a-visually-hidden-line-before-the-row": page(
+        f"<div><header>{TITLE}</header><p style='position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)'>Loaded</p>{ROW}{LATER}</div>"
+    ),
 }
 FAR = {
     "a-bare-title-directly-in-main": page(f"{TITLE}{ROW}{LATER}"),
@@ -92,6 +101,9 @@ FAR = {
         f"<div style='{GRID}'>{FULL}<span>12 visits</span><span>3 today</span><span>Last visit</span>{ACTION}</div>{LATER}"
     ),
     "a-row-in-another-colour": painted("background:#dbeafe", "background:#fff"),
+    "the-first-row-of-a-list-under-a-header-in-main": page(
+        f"<header>{TITLE}</header><div>{ROW}{LATER}</div>"
+    ),
     "a-row-with-a-border": painted("border:1px solid #888"),
     "a-row-with-a-ring": painted("box-shadow:0 0 0 1px #888"),
     "a-gradient-card": painted("background:linear-gradient(#fff,#dbeafe)"),
