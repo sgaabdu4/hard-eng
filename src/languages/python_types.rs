@@ -187,11 +187,9 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
 }
 
 /// The projects of the changed files. In a workspace of uv each member can import each other one.
-fn judged(root: &Path, changed: &[String]) -> Result<Vec<(String, Vec<String>)>, CheckError> {
-    let all: Vec<String> = git::tree_files(root, "")?
-        .into_iter()
-        .filter(|path| is_source(path) && !has_modules_folder(path) && !is_in_pack(path))
-        .collect();
+fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
+    let root = run.root;
+    let all = run.files(|path| is_source(path) && !has_modules_folder(path) && !is_in_pack(path));
     let reached = projects(root, changed);
     let is_workspace = text_of(root, MANIFEST)
         .and_then(|text| text.parse::<toml::Table>().ok())
@@ -200,9 +198,9 @@ fn judged(root: &Path, changed: &[String]) -> Result<Vec<(String, Vec<String>)>,
             uv.is_some_and(|uv| uv.get("workspace").is_some())
         });
     let found = projects(root, &all).into_iter();
-    Ok(found
+    found
         .filter(|(owner, _)| is_workspace || reached.contains_key(owner))
-        .collect())
+        .collect()
 }
 
 pub(super) fn judge(
@@ -211,7 +209,7 @@ pub(super) fn judge(
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
     let mut told = Told::default();
-    for (number, (owner, mut sources)) in judged(run.root, &files.judged)?.into_iter().enumerate() {
+    for (number, (owner, mut sources)) in judged(run, &files.judged).into_iter().enumerate() {
         sources.retain(|path| !is_generated(run.root, path));
         if sources.is_empty() {
             continue;

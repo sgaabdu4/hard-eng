@@ -30,6 +30,19 @@ pub(crate) struct Run<'a> {
     pub(crate) dir: &'a Path,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
+    /// Each file that Git lists.
+    pub(crate) listed: &'a BTreeSet<String>,
+}
+
+impl Run<'_> {
+    /// The files of the project that `is_one` accepts.
+    fn files(&self, is_one: impl Fn(&str) -> bool) -> Vec<String> {
+        let found = self.listed.iter().filter(|path| is_one(path));
+        found
+            .filter(|path| git::is_project_file(self.root, path))
+            .cloned()
+            .collect()
+    }
 }
 
 /// What a changed file means for a job.
