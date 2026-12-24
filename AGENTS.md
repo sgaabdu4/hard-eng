@@ -3,7 +3,7 @@
 These rules are for building Hard Eng. The block that Hard Eng writes into a project is a different text and lives in the program.
 
 - This branch is the from-scratch rebuild. A brief names the spec parts that govern a task. Build only what its done-line needs.
-- Gate: `./gate.sh` passes before every commit. The CI job runs the same file.
+- Gate: `./gate.sh` passes before every commit. CI runs the same file in parts.
 - After a clone: `git config core.hooksPath .githooks`, so a push runs the gate. Never skip that hook.
 - Never weaken the gate: no `#[allow]`, `#[expect]`, `#[ignore]` or `rustfmt::skip`; no lint level lowered; no test removed or loosened to pass. Fix the code.
 - One cargo run at a time. The build machine is small.

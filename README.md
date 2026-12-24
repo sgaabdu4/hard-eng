@@ -10,7 +10,7 @@ This branch is the from-scratch rebuild. It starts empty. The version that proje
 ./gate.sh
 ```
 
-The gate runs the format check, the lints as errors, the switch-off scan and the tests. CI runs the same file.
+The gate runs the format check, the lints as errors, the switch-off scan and the tests. `./gate.sh lint` runs all but the tests. `./gate.sh tests <part>/<parts>` runs one part of the test files. CI runs the same file in these parts, side by side. A test file that cargo knows is always in exactly one part; `tests/seconds.txt` only makes the parts even.
 
 The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned Bun installation from the caller's data folder. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
 
@@ -285,7 +285,7 @@ The whole input is checked before any decision. If a required string is empty, i
 
 ## Workflows
 
-`.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The job `gate` is this repository's own gate. The two host jobs `check` and `verify` run the command of that name once each. The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs the command, and keeps all its records as the artifact `records-check-<attempt>` or `records-verify-<attempt>`.
+`.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The jobs `lint` and `tests` run this repository's own gate in parts. The job `gate` always runs after them and fails when one part failed, was cancelled or was skipped, so it is the one check to require. The built packages of the lock file come from a cache; the program and its tests are built in each job. The two host jobs `check` and `verify` run the command of that name once each. The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs the command, and keeps all its records as the artifact `records-check-<attempt>` or `records-verify-<attempt>`.
 
 The program's rules own the map from an expected job to the host job that makes its record, in `jobs::host_job`: `js-format`, `js-lint`, `switch-offs-added` and `js-types` come from `check`; `js-test` and `changed-lines-covered` come from `verify`. The decision reads this map. An expected job passes only when the host gives `success` for its host job in the newest attempt and the record of the expected job is in that host job's artifact, with the right writer, tree and base. A record of one host job found in the other's artifact does not count. A skipped or failed host job refuses every expected job that it makes.
 
