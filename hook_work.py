@@ -65,11 +65,12 @@ GATE_RESULT = re.compile(r"^(?:PASS|FAIL) ([^\s:(]+)(?:.* @ (\S+))?$", re.MULTIL
 
 def prepare_trees(
     source: Path, commits: dict[str, str], scratch: Path, names: list[str]
-) -> None:
-    """The hook code of each side as Git holds it, and, for each padding the entries use, a copy of each with equal installed paths in the padded folders."""
+) -> dict[str, str]:
+    """The hook code of each side as Git holds it, and, for each padding the entries use, a copy of each with equal installed paths in the padded folders. Returns the digest of each side's installed tree."""
     pads = {padded_tree(ENTRIES[name]) for name in names}
+    digests: dict[str, str] = {}
     for side in ("base", "head"):
-        extract_tree(source, commits[side], scratch / f"{side}-tree")
+        digests[side] = extract_tree(source, commits[side], scratch / f"{side}-tree")
         for suffix, _, _ in pads:
             copy_tree(scratch / f"{side}-tree", scratch / f"{side}-tree{suffix}")
     for suffix, folders, new_skills in pads:
@@ -78,6 +79,18 @@ def prepare_trees(
             scratch / f"head-tree{suffix}",
             folders,
             new_skills=new_skills,
+        )
+    return digests
+
+
+def print_equal_code(commits: dict[str, str], digest: str, names: list[str]) -> None:
+    """Both sides install the same tree into the same case, so a run of an entry could only show noise."""
+    print(
+        f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, equal installed trees; no case was built and no hook was run"
+    )
+    for name in names:
+        print(
+            f"{name}: equal code: no measure needed (installed tree {digest[:12]}); counts head <= base: yes"
         )
 
 
@@ -900,6 +913,10 @@ def main(argv: list[str]) -> int:
         measured: dict[str, Measured] = {}
         unmeasured: set[str] = set()
         with scratch_folder() as scratch:
+            trees = prepare_trees(source, commits, scratch, names)
+            if trees["base"] == trees["head"]:
+                print_equal_code(commits, trees["head"], names)
+                return 0
             sealed = environment(scratch / "case", None, scratch)
             case = args.case.resolve() if args.case else standard_case(scratch, sealed)
             branch = case_branch(case, args.case_base)
@@ -908,7 +925,6 @@ def main(argv: list[str]) -> int:
             record = functools.partial(record_path, source, case_ids, sealed)
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
-            prepare_trees(source, commits, scratch, names)
             roots = open_roots(source)
             built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
