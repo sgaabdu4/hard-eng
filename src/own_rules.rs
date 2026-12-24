@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+const WORKERS: usize = 8;
 const EVIDENCE: &str = "own-rules.evidence.json";
 const NOT_READ: [&str; 6] = [
     "ui-atomic-layers",
@@ -46,14 +48,36 @@ type Texts = BTreeMap<String, String>;
 type Group = (String, String, String);
 
 fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFile>), CheckError> {
-    let (mut found, partial) = engine
-        .scan(
-            texts
-                .iter()
-                .map(|(path, text)| (path.as_str(), text.as_str())),
-        )
-        .map_err(CheckError)?
-        .into_parts();
+    let files: Vec<(&str, &str)> = texts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let read = || {
+        let mut scans = Vec::new();
+        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            scans.push(engine.scan([*file])?.into_parts());
+        }
+        Ok::<_, String>(scans)
+    };
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let scans = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..workers.min(files.len()).min(WORKERS))
+            .map(|_| scope.spawn(read))
+            .collect();
+        let mut scans = read()?;
+        for other in others {
+            scans.extend(other.join().map_err(|_| "a rule stopped the scan")??);
+        }
+        Ok::<_, String>(scans)
+    })
+    .map_err(CheckError)?;
+    let (mut found, mut partial) = (Vec::new(), Vec::new());
+    for (places, files) in scans {
+        found.extend(places);
+        partial.extend(files);
+    }
+    partial.sort_by(|a: &PartialFile, b| a.file.cmp(&b.file));
     let settings: Texts = texts
         .iter()
         .filter(|(path, _)| rules::reading(path) == Some(Reading::Settings))
