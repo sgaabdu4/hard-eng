@@ -1,3 +1,4 @@
+use crate::apps_deploy::Deploy;
 use crate::booking::{self, Hashing, Program};
 use crate::git::{self, TreeHasher};
 use crate::jobs;
@@ -19,6 +20,7 @@ const USAGE: &str = "usage: hard-eng apps --base <commit> --start <words> [--bui
 const NOT_RUN: &str = "hard-eng apps: stopped, so nothing is judged.";
 const PORT: &str = "{port}";
 const DIGESTS: [&str; 2] = ["{base-digest}", "{head-digest}"];
+const DEPLOY: [&str; 2] = ["{live-url}", "{deploy-url}"];
 const PROGRAMS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const LOOPBACK: &str = "127.0.0.1";
 const FIXED: [(&str, &str); 3] = [
@@ -278,7 +280,11 @@ impl Config {
         self.until_ready(&mut base)?;
         let mut head = self.start(head, ports[1].number, bun)?;
         self.until_ready(&mut head)?;
-        self.judge([&mut base, &mut head], digests.as_ref())
+        let asks = |mark: &&str| self.program.iter().any(|word| word.contains(*mark));
+        let deploy = DEPLOY.iter().any(asks);
+        let deploy = deploy.then(|| Deploy::between(ports[0].number, ports[1].number));
+        let deploy = deploy.transpose().map_err(io)?;
+        self.judge([&mut base, &mut head], digests.as_ref(), deploy.as_ref())
     }
 
     fn ground(
@@ -512,11 +518,15 @@ impl Config {
         &self,
         mut apps: [&mut Running<'_>; 2],
         digests: Option<&[String; 2]>,
+        deploy: Option<&Deploy>,
     ) -> Result<ExitStatus, CheckError> {
         let mut marks = vec![
             ("{base-url}", apps[0].address.as_str()),
             ("{head-url}", apps[1].address.as_str()),
         ];
+        if let Some(deploy) = deploy {
+            marks.extend(DEPLOY.into_iter().zip([&*deploy.live, &*deploy.switch]));
+        }
         if let Some(digests) = digests {
             marks.extend(DIGESTS.into_iter().zip(digests.iter().map(String::as_str)));
         }

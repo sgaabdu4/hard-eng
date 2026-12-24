@@ -2,6 +2,7 @@ mod address;
 mod analyzer;
 pub mod approval;
 mod apps;
+mod apps_deploy;
 pub mod batch;
 pub mod batch_git;
 pub mod batch_run;
