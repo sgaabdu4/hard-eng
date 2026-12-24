@@ -18,7 +18,13 @@ def candidate(path: str) -> RegressionCandidate:
     return RegressionCandidate(path, "test_x", "test_x", frozenset({"x.py"}), "fix")
 
 
-def project(root: Path, language: str = "python", depends: bool = False) -> list:
+def project(
+    root: Path,
+    language: str = "python",
+    depends: bool = False,
+    lockless: bool = False,
+    generated: bool = False,
+) -> list:
     def command(name: str, role: str) -> dict[str, object]:
         return {"name": f"{role}", "role": role, "command": [name]}
 
@@ -32,6 +38,10 @@ def project(root: Path, language: str = "python", depends: bool = False) -> list
         }
         for path in TESTS
     ]
+    if lockless:
+        del packages[1]["checks"][0]
+    if generated:
+        packages[1]["checks"].insert(1, command("generate", "generated"))
     (root / "hard-eng.gates.json").write_text(json.dumps({"packages": packages, "shared": []}))
     for test in TESTS.values():
         (root / test).parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +105,15 @@ SECOND = [TESTS["two"]]
         (["one", "two"], {ONE: False, TWO: False}, {}, []),
         (["one"], {ONE: False, TWO: True}, {"depends": True}, []),
         (["one"], {ONE: False, "go:two": True}, {"language": "go"}, []),
+        (["one"], {ONE: False, TWO: True}, {"lockless": True}, []),
+        (["one"], {ONE: False}, {"lockless": True}, []),
+        (["one"], {ONE: True, TWO: True}, {}, SECOND),
+        (["two"], {ONE: True, TWO: True}, {}, [TESTS["one"]]),
+        (["one"], {ONE: False, TWO: False}, {"generated": True}, []),
+        (["one"], {ONE: False}, {"generated": True}, []),
+        (["one"], {ONE: False, TWO: True}, {"generated": True}, SECOND),
+        (["one"], {ONE: False, "go:two": True}, {}, []),
+        (["one"], {TWO: True}, {"depends": True}, []),
     ],
     ids=[
         "first-failed",
@@ -104,6 +123,15 @@ SECOND = [TESTS["two"]]
         "both-failed",
         "second-depends-on-first",
         "unsupported-language",
+        "second-has-no-lockfile-gate",
+        "no-lockfile-gate-and-no-mark",
+        "failed-gate-with-a-passed-mark",
+        "failed-second-gate-with-a-passed-mark",
+        "second-lock-and-generate-failed",
+        "second-with-generate-did-not-run",
+        "second-with-generate-passed",
+        "mark-of-another-language",
+        "second-depends-on-first-without-a-mark",
     ],
 )
 def test_only_a_proof_with_its_own_passed_install_runs(
@@ -127,6 +155,25 @@ def test_only_a_proof_with_its_own_passed_install_runs(
             for line in printed.splitlines()
         )
         assert owed is (path not in reached)
+
+
+def test_a_lockfile_gate_that_this_run_lacks_owes_the_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A workspace member is granted by the lockfile gate of a root that was not selected."""
+    packages = project(tmp_path)
+    elsewhere = {"name": "lockfiles", "role": "lockfiles", "command": ["root"]}
+    granted = proof_owner.service_grants
+
+    def grants(root: Path, group: gate_config.Group) -> dict:
+        own = granted(root, group)
+        if group["path"] != "two":
+            return own
+        return {"lockfiles": [*own["lockfiles"], elsewhere]}
+
+    monkeypatch.setattr(proof_owner, "service_grants", grants)
+    installs = {ONE: False, TWO: True}
+    assert run(tmp_path, monkeypatch, packages, ["one"], installs, BOTH) == []
 
 
 def test_with_no_failed_lockfile_gate_each_proof_goes_on(
