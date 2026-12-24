@@ -1,3 +1,4 @@
+use super::age::Ages;
 use super::holds::{self, Hold, Holds, Judged};
 use super::rule::{Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
@@ -96,7 +97,7 @@ pub(super) fn run(asked: &Asked) -> Result<Said, String> {
         &copy,
         &here,
         base.as_ref(),
-        (&holds, &asked.repair()),
+        (&holds, &Ages::read(&root, &here), &asked.repair()),
     ))
 }
 
@@ -107,7 +108,7 @@ fn verdict(
     copy: &Copy,
     here: &Found,
     base: Option<&Found>,
-    (holds, repair): (&Holds, &str),
+    (holds, ages, repair): (&Holds, &Ages<'_>, &str),
 ) -> Said {
     let mut rows = Rows::new();
     let mut is_late = false;
@@ -137,7 +138,7 @@ fn verdict(
             verdict,
             hold,
             fault,
-        } = holds.judge(held, known, copy.read);
+        } = holds.judge(held, known, (ages, copy.read));
         if let Some(hold) = hold {
             add(Word::Held, waits(held, hold));
         }

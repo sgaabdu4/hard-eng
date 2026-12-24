@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const DAY: u64 = 86_400;
 /// In seconds. A release is offered when it is at least this old.
 pub const AGE: u64 = crate::packages::RELEASE_AGE_FLOOR;
-/// In seconds. A release that is this old and not taken is overdue.
+/// In seconds. A release that is this old and not taken is overdue, and later by as much as the
+/// project asks for more than `AGE`.
 pub const LATE: u64 = 7 * DAY;
 
 /// What a registry said about one name.
@@ -68,18 +69,20 @@ struct Offer<'a> {
     text: &'a str,
     released: Option<u64>,
     faults: BTreeSet<&'a str>,
+    /// In seconds, the age that it needs.
+    age: u64,
 }
 
 impl Offer<'_> {
     fn is_old(&self, today: u64) -> bool {
         self.released
-            .is_some_and(|released| first_day(released, AGE) <= today)
+            .is_some_and(|released| first_day(released, self.age) <= today)
     }
 
     fn next(&self) -> Option<Next> {
         Some(Next {
             to: self.text.to_owned(),
-            day: first_day(self.released?, AGE),
+            day: first_day(self.released?, self.age),
         })
     }
 }
@@ -97,6 +100,17 @@ fn faults_of<'a>(known: &'a Known, version: &str) -> BTreeSet<&'a str> {
 /// The version in use against the releases, on the UTC day of the second `read`. The start of
 /// that day counts, so each release that is due is old enough at every hour of it.
 pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -> Verdict {
+    judge_by(&|_| AGE, version, known, barred, read)
+}
+
+/// As `judge`, with the age in seconds that each release needs.
+pub(super) fn judge_by(
+    age: &dyn Fn(&str) -> u64,
+    version: &str,
+    known: &Known,
+    barred: &BTreeSet<&str>,
+    read: u64,
+) -> Verdict {
     let today = read / DAY;
     let Some(now) = order(version) else {
         return Verdict::NotKnown(format!("the version {version} cannot be ordered"));
@@ -118,6 +132,7 @@ pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -
                 text,
                 released: released.filter(|released| *released <= read),
                 faults: faults_of(known, text),
+                age: age(text),
             })
         })
         .filter(|offer| offer.faults.is_subset(&own))
@@ -140,12 +155,15 @@ pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -
     }
     let newest = highest(&is_dated);
     if let Some(offer) = highest(&|offer| offer.is_old(today)) {
-        let first = offers.iter().filter_map(|offer| offer.released).min();
+        let first = offers
+            .iter()
+            .filter_map(|offer| Some(first_day(offer.released?, offer.age)))
+            .min();
         let first = first.unwrap_or_default();
         return Verdict::Due {
             to: offer.text.to_owned(),
-            since: first_day(first, AGE),
-            is_late: first_day(first, LATE) <= today,
+            since: first,
+            is_late: first.saturating_add((LATE - AGE) / DAY) <= today,
             next: newest
                 .filter(|newest| newest.order > offer.order)
                 .and_then(Offer::next),

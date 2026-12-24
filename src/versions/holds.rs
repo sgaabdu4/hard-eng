@@ -1,5 +1,6 @@
 //! The releases that the project does not take yet, each for some days and with its reason.
-use super::rule::{Known, Verdict, judge};
+use super::age::Ages;
+use super::rule::{Known, Verdict, judge_by};
 use super::tell::date;
 use super::tree::{Held, Kind};
 use crate::git;
@@ -45,8 +46,17 @@ pub(super) struct Judged<'a> {
 }
 
 impl Holds {
-    pub(super) fn judge(&self, held: &Held, known: &Known, read: u64) -> Judged<'_> {
-        let verdict = judge(&held.version, known, &BTreeSet::new(), read);
+    pub(super) fn judge(
+        &self,
+        held: &Held,
+        known: &Known,
+        (ages, read): (&Ages<'_>, u64),
+    ) -> Judged<'_> {
+        let judge = |barred: &BTreeSet<&str>| match ages.of(held) {
+            Ok(age) => judge_by(&age, &held.version, known, barred, read),
+            Err(why) => Verdict::NotKnown(why),
+        };
+        let verdict = judge(&BTreeSet::new());
         let Some(hold) = self.by_name.get(&held.key()) else {
             return Judged {
                 verdict,
@@ -55,7 +65,7 @@ impl Holds {
             };
         };
         let barred = BTreeSet::from([hold.version.as_str()]);
-        let rest = judge(&held.version, known, &barred, read);
+        let rest = judge(&barred);
         let is_hidden = match (&verdict, &rest) {
             (Verdict::Fault { .. }, Verdict::Fault { .. }) => false,
             (Verdict::Fault { .. }, _) | (Verdict::Soon(_), Verdict::NoRepair(_)) => true,
