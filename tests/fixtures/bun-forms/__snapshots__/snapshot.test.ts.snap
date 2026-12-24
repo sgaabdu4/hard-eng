@@ -1,0 +1,19 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`a stored snapshot keeps its form 1`] = `
+{
+  "at": 1970-01-01T00:00:00.000Z,
+  "lines": [
+    "tea",
+    {
+      "a key": null,
+    },
+  ],
+  "of": 
+Map {
+    "x" => 1n,
+  }
+,
+  "total": 3.5,
+}
+`;
