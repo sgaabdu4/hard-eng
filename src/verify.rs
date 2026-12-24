@@ -590,6 +590,7 @@ fn no_package(
         lines.len() - 1
     };
     lines.splice(at..at, loaded.unjudged().into_iter().chain(screens.notes));
+    lines.splice(at..at, ledger.told.clone());
     lines.push(end);
     if let Some(cause) = &refusal {
         lines.insert(0, cause.unsettled("verify"));
@@ -690,18 +691,19 @@ fn other_languages(
     (tree, dir): (&str, &Path),
     ledger: &mut work::RunLedger,
 ) -> Result<Vec<Job>, CheckError> {
-    let mut jobs = languages::verify(loaded, dir)?;
-    if jobs.is_empty() {
-        return Ok(jobs);
+    let mut verified = languages::verify(loaded, dir)?;
+    if verified.jobs.is_empty() {
+        return Ok(verified.jobs);
     }
     let disk = own_disk(options, loaded)?;
-    for job in &mut jobs {
+    for job in &mut verified.jobs {
         ledger.note_failure(job);
         if let Ok(disk) = &disk {
             job.inputs = diff_key(loaded, tree, job.name, disk);
         }
     }
-    Ok(jobs)
+    ledger.told.extend(verified.notes);
+    Ok(verified.jobs)
 }
 
 fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
@@ -990,7 +992,7 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
@@ -1002,6 +1004,7 @@ fn verify_changed(
     lines.extend(foreign::lines(&loaded.root, &loaded.changes));
     lines.extend(loaded.dart.unjudged(&loaded.changes));
     lines.extend(screens.notes);
+    lines.extend(ledger.told.clone());
     lines.push(next_step(refusal.is_none(), &dir));
     lines.push(end);
     Ok(Summary {

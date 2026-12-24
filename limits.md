@@ -859,6 +859,8 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A Python file in no project, where a project is a folder with a test or a `pyproject.toml`, is named by `check` as not judged by tests.
 - A project that leaves slow tests out by a mark in its settings gets a finding for each of them. They belong in a file that is not named as a test, which another run starts.
 - Code of the project that runs inside pytest can still hide a test: a hook in `conftest.py` that makes or changes the reports, `__test__ = False`, a test class with an `__init__`. pytest warns of the last one and of a test that returns a value, and `py-test` does not repeat the warnings.
+- A removed Python test that passes against the new code can go with no line, because no fault is planted in Python code. A removed test is judged only when the other tests of its project pass and the change touches a file that is no test. The copy in which it runs holds no file that Git ignores and no other project of the repository, so a removed test that needs one fails at the base too and is not judged. Two removed tests that fail together share one reason. The memory limit does not hold on a Mac.
+- A test that stays and whose own text became weaker is not compared with its old text.
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A file `tests.py`, usual in Django, is not run and not named.
 - `py-covered` counts a statement over several lines by its first line. A lambda or one side of an `if ... else` inside it can have never run and still count as reached.

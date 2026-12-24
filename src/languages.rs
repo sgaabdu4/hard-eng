@@ -564,9 +564,9 @@ pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
 }
 
 /// Runs the tests of the languages in this module.
-pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<Vec<Job>, CheckError> {
+pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verified, CheckError> {
     if wanted_tests(loaded).is_empty() {
-        return Ok(Vec::new());
+        return Ok(python_tests::Verified::default());
     }
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     python_tests::run(loaded, dir, &added)
