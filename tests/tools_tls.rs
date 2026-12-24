@@ -167,10 +167,15 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     let sent = format!("has SHA-256 {}", sha256_hex(body));
     assert!(text.contains(&sent), "{text}");
     assert!(text.contains("Nothing was installed"), "{text}");
-    let asked =
-        ["registry.npmjs.org", "github.com"].map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
+    let asked = [
+        "registry.npmjs.org",
+        "github.com",
+        "github.com",
+        "github.com",
+    ]
+    .map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
     assert_eq!(proxy.seen()?, asked);
-    assert!(text.ends_with("Missing: agent-browser, bun. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
+    assert!(text.ends_with("Missing: agent-browser, bun, kingfisher, osv-scanner. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
@@ -193,7 +198,7 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
         );
         assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
     }
-    assert_eq!(proxy.seen()?.len(), 6);
+    assert_eq!(proxy.seen()?.len(), 12);
     Ok(())
 }
 
