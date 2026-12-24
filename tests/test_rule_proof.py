@@ -58,7 +58,7 @@ class Proof(unittest.TestCase):
                        GIT_OBJECT_DIRECTORY=str(root / '.git/objects'), GIT_CONFIG_COUNT='0',
                        BASE_SHA='keep')
             output = subprocess.check_output([proof.ROOT / '.githooks/pre-push'], cwd=cwd, env=env,
-                                             text=True)
+                                             text=True, input=f'refs/a {"1" * 40} refs/a {"0" * 40}\n')
             self.assertIn('BASE_SHA=keep', output.splitlines())
             self.assertEqual([line.split('=', 1)[0] for line in output.splitlines()
                               if line.startswith('GIT_')], [])
