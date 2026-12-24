@@ -404,7 +404,8 @@ The others have limits:
 - A row that the base holds unchanged needs no run, also when its script or the code that it calls changed since.
 - A record of an MCP call holds while the row is the same, so a later change of the code does not ask for a new call.
 - An MCP tool that tells an error as a normal answer counts as a success. Claude Code starts `PostToolUse` only after a tool that succeeded, except for a hook in managed settings, which also gets some failed calls with the error as text. So do not install this hook as a managed setting.
-- A later call of an MCP tool that fails leaves the record of an earlier call that succeeded.
+- A failed call takes a pass away only when the client tells the hook of it. Claude Code tells none for a call that the person refuses or cancels, or that fails the check of its input. Codex documents no event for a call that gives no result.
+- A run of `hard-eng service` that the person ends, or that cannot start, records nothing, so an earlier pass stays.
 - A call in Antigravity writes no record: its documentation does not say that the event of a failed MCP call carries an error.
 - A record lies on the machine that made the run. A merge from another machine, or from CI, asks for a new run.
 - A person or a program that writes a file in `services/` of the data folder with the right digests is not told apart from the program.

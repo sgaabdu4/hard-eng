@@ -130,14 +130,16 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
     let inputs = record::inputs(&root, &name)?;
     let bun = bun().map_err(CheckError)?;
     let ran = start(&root, &row, &name, &bun)?;
-    if record::inputs(&root, &name)? != inputs || git::resolve(&root, "HEAD")? != head {
+    let is_moved = record::inputs(&root, &name)? != inputs || git::resolve(&root, "HEAD")? != head;
+    // A failed run counts also then, so that no earlier pass stays in its place.
+    if is_moved && ran.failure.is_none() {
         return Err(CheckError(
             "what the script reads changed while it ran, so the run proves no commit. Next step: leave the files of the project as they are until the run ends, then run the same command again.".into(),
         ));
     }
     let place = Place::of(&root, &config.file, &row.raw)?;
     let count = ran.calls.len();
-    let commit = place.write(&root, inputs, ran.calls.clone(), ran.failure.clone())?;
+    place.write(&root, &head, inputs, ran.calls.clone(), ran.failure.clone())?;
     if let Some(why) = ran.failure {
         return Ok(Summary {
             passed: false,
@@ -146,7 +148,7 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
     }
     let plural = if count == 1 { "call" } else { "calls" };
     let mut lines = vec![format!(
-        "hard-eng service: passed; {count} {plural} against {} ({}), recorded for row {} at the commit {commit}.",
+        "hard-eng service: passed; {count} {plural} against {} ({}), recorded for row {} at the commit {head}.",
         row.service, row.environment, row.id
     )];
     let names = ran.calls.iter().take(SHOWN_CALLS);
@@ -221,7 +223,7 @@ fn start(root: &Path, row: &ServiceRow<'_>, script: &str, bun: &Tool) -> Result<
         Err(error) => return Err(work::bun_error(error)),
     };
     show(&output);
-    judged(&output, &report)
+    Ok(judged(&output, &report))
 }
 
 /// The last lines go to the caller as they are, and nowhere else.
@@ -240,13 +242,13 @@ fn show(output: &Output) {
 }
 
 /// Passed: exit 0, a report in form, at least one call, and each call ok.
-fn judged(output: &Output, report: &Path) -> Result<Ran, CheckError> {
+fn judged(output: &Output, report: &Path) -> Ran {
     let exit = match output.status.code() {
         Some(0) => None,
         Some(code) => Some(format!("the script ended with exit code {code}")),
         None => Some("the script was ended by a signal".into()),
     };
-    let read = read_report(report)?;
+    let read = read_report(report);
     let calls: Vec<String> = match &read {
         Ok(calls) => calls.iter().map(|(name, _)| name.clone()).collect(),
         Err(_) => Vec::new(),
@@ -262,25 +264,21 @@ fn judged(output: &Output, report: &Path) -> Result<Ran, CheckError> {
         Some(format!("the call \"{}\" is not ok{others}", first.0))
     });
     let failure = exit.or_else(|| fault.unwrap_or_else(Some));
-    Ok(Ran { calls, failure })
+    Ran { calls, failure }
 }
 
 /// Each call with its name and whether it was ok, or why the report does not count.
-fn read_report(report: &Path) -> Result<Result<Vec<(String, bool)>, String>, CheckError> {
-    let size = match fs::metadata(report) {
-        Ok(found) => found.len(),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(Err(
-                "the script wrote no report into the file of HARD_ENG_SERVICE_REPORT".into(),
-            ));
+fn read_report(report: &Path) -> Result<Vec<(String, bool)>, String> {
+    let unread = |error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound => {
+            "the script wrote no report into the file of HARD_ENG_SERVICE_REPORT".to_owned()
         }
-        Err(error) => return Err(work::io(error)),
+        _ => format!("the report cannot be read: {error}"),
     };
-    if size > MOST_REPORT {
-        return Ok(Err("the report is larger than 1 MiB".into()));
+    if fs::metadata(report).map_err(unread)?.len() > MOST_REPORT {
+        return Err("the report is larger than 1 MiB".into());
     }
-    let bytes = fs::read(report).map_err(work::io)?;
-    Ok(calls_of(&bytes))
+    calls_of(&fs::read(report).map_err(unread)?)
 }
 
 /// No value of the report goes into a message, because it can hold data of people.

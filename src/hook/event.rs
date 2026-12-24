@@ -35,7 +35,8 @@ pub(super) enum Kind {
     Called {
         tool: String,
         input: Value,
-        answer: Value,
+        /// None when the client told that the call failed.
+        answer: Option<Value>,
     },
     /// A message to the session, or an answer in the question tool.
     Heard {
@@ -190,7 +191,12 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "PostToolUse" if input.tool_name.starts_with("mcp__") => Kind::Called {
             tool: input.tool_name,
             input: input.tool_input,
-            answer: input.tool_response,
+            answer: Some(input.tool_response),
+        },
+        "PostToolUseFailure" if input.tool_name.starts_with("mcp__") => Kind::Called {
+            tool: input.tool_name,
+            input: input.tool_input,
+            answer: None,
         },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),

@@ -96,21 +96,20 @@ impl Place {
         }
     }
 
-    /// The commit that the record names.
     pub(crate) fn write(
         self,
         root: &Path,
+        commit: &str,
         inputs: Inputs,
         calls: Vec<String>,
         failure: Option<String>,
-    ) -> Result<String, CheckError> {
-        let commit = git::resolve(root, "HEAD")?;
+    ) -> Result<(), CheckError> {
         let lock = LOCKS
             .iter()
             .find_map(|name| git::read_project_file(root, name));
         let record = Record {
             key: self.key,
-            commit: commit.clone(),
+            commit: commit.to_owned(),
             at: now(),
             lock: lock.map(|bytes| sha256_hex(&bytes)),
             inputs,
@@ -118,8 +117,7 @@ impl Place {
             failure,
         };
         let text = serde_json::to_vec(&record).map_err(|error| CheckError(error.to_string()))?;
-        Store::save_stats(&self.path, &text).map_err(io)?;
-        Ok(commit)
+        Store::save_stats(&self.path, &text).map_err(io)
     }
 }
 
