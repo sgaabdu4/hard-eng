@@ -2461,7 +2461,9 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         let lower = line.to_lowercase();
         let needs_modules = lower.contains("with installed packages");
         let needs_map = lower.contains("with a deploy map");
-        let needs_tsconfig = lower.contains("a tsconfig.json in each typescript package");
+        // `check` ran before, and its failed job fails `verify` on the same tree.
+        let needs_tsconfig =
+            command == "verify" || lower.contains("a tsconfig.json in each typescript package");
         assert!(lower.contains("in a workspace"), "{line}");
         for kind in &kinds {
             let is_other = kind.name == "plain" && !needs_map;
