@@ -201,9 +201,9 @@ def bun_and_mise_caches(shared: Path) -> tuple[list[Path], list[Path]]:
     return old, kept
 
 
-def test_old_bun_and_mise_cache_entries_go(shared: Path) -> None:
+def test_old_bun_and_mise_cache_entries_go(shared: Path, tmp_path: Path) -> None:
     old, kept = bun_and_mise_caches(shared)
-    assert shared.is_relative_to(shared.parent)
+    assert shared.is_relative_to(tmp_path)
 
     daily_tidy(shared)
 
