@@ -2298,6 +2298,7 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
     let file = repo.root.join("hard-eng.json");
     let mut project: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
     project["screens"] = json!({"library": ["packages/shared/src/ui"]});
+    project["base_branch"] = json!("develop");
     fs::write(&file, project.to_string())?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "screens"])?;
@@ -2332,6 +2333,23 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
     let mut world = standard(&case)?;
     world.pulls[0]["head"]["ref"] = json!("task/promo");
     let answer = ask(&case, &start(world)?, &[])?;
+    assert!(
+        !answer.err.contains("design-yes-missing"),
+        "{}{}",
+        answer.out,
+        answer.err
+    );
+
+    // #1891: a release holds the landed change of the task, and only a landed one takes its yes along.
+    let mut world = standard(&case)?;
+    world.pulls[0]["head"]["ref"] = json!("develop");
+    let release = start(world)?;
+    ask(&case, &release, &[])?.line("design-yes-missing: ")?;
+    git(
+        &case.repo.root,
+        &["update-ref", "refs/remotes/origin/develop", &case.head],
+    )?;
+    let answer = ask(&case, &release, &[])?;
     assert!(
         !answer.err.contains("design-yes-missing"),
         "{}{}",
