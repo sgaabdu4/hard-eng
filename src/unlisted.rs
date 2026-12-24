@@ -176,6 +176,44 @@ fn whole_folders<'a>(
     Ok(whole)
 }
 
+/// The files that `rootDir` allows. One other file in the compile makes the compiler check no file at all.
+fn held_by_root_dir<'a>(
+    settings: &str,
+    layers: &[tsc::Layer],
+    files: &[&'a String],
+    lines: &mut Vec<String>,
+) -> Vec<&'a String> {
+    const OWN_FOLDER: &str = "${configDir}";
+    let set = layers.iter().find_map(|(file, layer)| {
+        let value = layer.get("compilerOptions")?.get("rootDir")?.as_str()?;
+        Some(match value.strip_prefix(OWN_FOLDER) {
+            Some(rest) => (folder_of(settings), format!(".{rest}")),
+            None => (folder_of(file), value.to_owned()),
+        })
+    });
+    // A rootDir that leaves the project holds each file of it.
+    let Some(root) = set.and_then(|(base, value)| covered::project_path(base, &value)) else {
+        return files.to_vec();
+    };
+    let is_declaration = |file: &str| {
+        [".d.ts", ".d.mts", ".d.cts"]
+            .iter()
+            .any(|ending| file.ends_with(ending))
+    };
+    let (held, outside): (Vec<&String>, Vec<&String>) = files
+        .iter()
+        .copied()
+        .partition(|file| is_declaration(file) || below(&root, file).is_some());
+    if !outside.is_empty() {
+        let outside: Vec<String> = outside.into_iter().cloned().collect();
+        lines.push(format!(
+            "{settings}: its rootDir does not hold these files, and the compiler would check nothing with one of them, so setup added none: {}. Next step: move them, or read them with a settings file of their own.",
+            named(&outside)
+        ));
+    }
+    held
+}
+
 fn widen(
     compiler: &Compiler<'_>,
     package: &Package,
@@ -190,6 +228,8 @@ fn widen(
         return Err(cannot("it cannot be read".into()));
     };
     let folder = folder_of(settings);
+    let files = held_by_root_dir(settings, &layers, files, lines);
+    let files = files.as_slice();
     let is_set = |key: &str| layers.iter().any(|(_, layer)| layer.contains_key(key));
     let whole = match own.get("include") {
         Some(Value::Array(_)) if folder == package.name => {
