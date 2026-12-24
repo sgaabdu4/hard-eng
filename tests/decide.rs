@@ -2706,7 +2706,7 @@ fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof(
     write_all(
         &repo,
         &[
-            (".gitignore", "node_modules\n"),
+            (".gitignore", "node_modules\nlive/generated\n"),
             (
                 "package.json",
                 r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
@@ -2727,7 +2727,9 @@ fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof(
     let proof = json!({
         "kind": "service", "service": "sums", "environment": "staging", "script": "live/sum.ts",
     });
-    let script = "await Bun.write(process.env.HARD_ENG_SERVICE_REPORT!, JSON.stringify([{ call: \"add\", status: 200, ok: true }]));\n";
+    let generated = "live/generated/rate.ts";
+    write_all(&repo, &[(generated, "export const rate = 1;\n")])?;
+    let script = "import { rate } from \"./generated/rate\";\nString(rate);\nawait Bun.write(process.env.HARD_ENG_SERVICE_REPORT!, JSON.stringify([{ call: \"add\", status: 200, ok: true }]));\n";
     let case = case_from(repo, "", |repo| {
         write_all(
             repo,
@@ -2749,6 +2751,12 @@ fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof(
     }
     let told = case.follow(line)?;
     assert!(told.contains("passed"), "{told}");
+    judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
+    write_all(&case.repo, &[(generated, "export const rate = 2;\n")])?;
+    let changed = judged(&case)?;
+    let line = changed.line("proof-failed: ")?;
+    assert!(line.contains("live/generated/rate.ts changed"), "{line}");
+    write_all(&case.repo, &[(generated, "export const rate = 1;\n")])?;
     judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
 
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
