@@ -82,6 +82,7 @@ mod registry;
 pub mod regression;
 mod regression_run;
 mod repair;
+pub mod removed_tests;
 pub mod report;
 pub mod review;
 pub mod review_lines;
