@@ -1,0 +1,113 @@
+mod scratch;
+mod screens;
+mod ws;
+
+use hard_eng::record::Outcome;
+use screens::{Fine, based, check, put};
+use serde_json::{Value, json};
+
+const UI: &str = "packages/shared/src/ui";
+const APP: &str = "packages/app-one/src/app";
+const BUTTON: &str = "import \"./button.css\";\nexport function Button({ className, style, children }) {\n  return (\n    <button className={[\"btn\", className].join(\" \")} style={style}>\n      {children}\n    </button>\n  );\n}\n";
+const BOX: &str = "export function Box({ style, children }) {\n  return <div style={style}>{children}</div>;\n}\n";
+const IMPORTS: &str = "import { Box } from \"../../../../shared/src/ui/box\";\nimport { Button } from \"../../../../shared/src/ui/button\";\nimport styles from \"./shop.module.css\";\n";
+
+fn folders() -> Value {
+    json!({ "library": [UI] })
+}
+
+fn base_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("packages/shared/src/ui/button.tsx", BUTTON),
+        (
+            "packages/shared/src/ui/button.css",
+            ".btn {\n  color: blue;\n}\n",
+        ),
+        ("packages/shared/src/ui/box.tsx", BOX),
+        (
+            "packages/app-one/src/app/globals.css",
+            ".page {\n  margin: 0;\n}\n",
+        ),
+    ]
+}
+
+fn view(body: &str) -> String {
+    format!("{IMPORTS}export function View() {{\n  return (\n{body}  );\n}}\n")
+}
+
+const PLACED: &str = "    <Box style={{ padding: 4, gap: 2 }}>\n      <Button style={{ marginTop: 8, width: \"100%\" }} className={styles.cta}>\n        <span style={{ color: \"red\" }}>buy</span>\n      </Button>\n    </Box>\n";
+const PAINTED: &str = "    <Box>\n      <Button style={{ backgroundColor: \"red\" }}>buy</Button>\n      <Button className={styles.cta}>sell</Button>\n    </Box>\n";
+
+#[test]
+fn only_the_library_styles_a_part_and_a_place_in_the_layout_passes() -> Fine {
+    let repo = based("design-style", &folders(), &base_files())?;
+    let shop = format!("{APP}/shop/view.tsx");
+    let module = format!("{APP}/shop/shop.module.css");
+    let globals = format!("{APP}/globals.css");
+    put(&repo, &shop, &view(PLACED))?;
+    put(
+        &repo,
+        &module,
+        ".cta {\n  margin-top: 4px;\n  width: 100%;\n}\n",
+    )?;
+    repo.append(
+        &globals,
+        ".sidebar .btn {\n  margin: 0;\n}\n.title {\n  color: red;\n}\n",
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+
+    put(&repo, &shop, &view(PAINTED))?;
+    put(
+        &repo,
+        &module,
+        ".cta {\n  margin-top: 4px;\n  background: red;\n}\n",
+    )?;
+    repo.append(&globals, ".sidebar .btn:hover {\n  padding: 2px;\n}\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [
+            format!("{globals}:11 part-style"),
+            format!("{module}:3 part-style"),
+            format!("{shop}:7 part-style"),
+        ],
+        "{}",
+        ran.said
+    );
+    assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
+    let told = ran.told();
+    assert!(told.contains("the part Button"), "{}", ran.said);
+    assert!(told.contains("add a kind to the part"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn an_old_style_and_a_class_that_the_project_uses_itself_do_not_block() -> Fine {
+    let old = view(PAINTED);
+    let mut files = base_files();
+    let shop = format!("{APP}/shop/view.tsx");
+    let module = format!("{APP}/shop/shop.module.css");
+    let link = format!("{APP}/shop/link.tsx");
+    files.push((&shop, &old));
+    files.push((&module, ".cta {\n  background: red;\n}\n"));
+    files.push((
+        &link,
+        "export function Link() {\n  return <a className=\"btn\">more</a>;\n}\n",
+    ));
+    let repo = based("design-style-old", &folders(), &files)?;
+    let globals = format!("{APP}/globals.css");
+    repo.append(&shop, "export const seen = true;\n")?;
+    repo.append(&module, ".other {\n  color: red;\n}\n")?;
+    repo.append(&globals, ".btn {\n  color: red;\n}\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    assert!(
+        ran.told()
+            .contains("the project puts the class btn on its own elements"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
