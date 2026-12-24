@@ -369,6 +369,20 @@ pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
     Edges::read(root, files, &BTreeSet::from([Language::Script]))
 }
 
+/// The files that each script of `scripts` names in an import, or None when an import cannot be read. The manifests are under `manifests`.
+pub(crate) fn named_by(
+    manifests: &Path,
+    files: &Paths,
+    scripts: &BTreeMap<String, String>,
+) -> Option<Paths> {
+    let resolver = Resolver::new(manifests, files);
+    let mut found = Paths::new();
+    for (file, source) in scripts {
+        found.extend(resolver.imports(file, source, Language::Script)?);
+    }
+    Some(found)
+}
+
 impl Edges {
     pub(crate) fn sources(&self, starts: Paths) -> Paths {
         closure(starts, self.imports.iter().map(|(from, to)| (from, to)))

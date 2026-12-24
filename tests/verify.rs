@@ -602,6 +602,40 @@ fn a_picked_package_that_lost_its_last_test_file_is_a_finding_of_the_test_job_na
     Ok(())
 }
 
+#[test]
+fn a_package_can_lose_its_last_tests_only_with_the_code_that_they_test()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-retired")?;
+    let folder = repo.root.join("packages/app-two/src");
+    fs::remove_dir_all(&folder)?;
+    let tested = "import { expect, test } from \"bun:test\";\nimport { old } from \"./old\";\n\ntest(\"old\", () => {\n  expect(old()).toBe(1);\n});\n";
+    put(&folder, "stays.ts", "export const stays = 1;\n")?;
+    put(&folder, "old.ts", "export const old = (): number => 1;\n")?;
+    put(&folder, "old.test.ts", tested)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "one feature"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_file(folder.join("old.test.ts"))?;
+    let kept = repo.run("verify")?;
+    assert_eq!(kept.status.code(), Some(1));
+    assert!(text(&kept.stderr).contains("packages/app-two"));
+    fs::remove_file(folder.join("old.ts"))?;
+    let gone = repo.run("verify")?;
+    assert!(
+        gone.status.success(),
+        "{}{}",
+        text(&gone.stdout),
+        text(&gone.stderr)
+    );
+    put(
+        &folder,
+        "deep/old.ts",
+        "export const old = (): number => 1;\n",
+    )?;
+    assert_eq!(repo.run("verify")?.status.code(), Some(1));
+    Ok(())
+}
+
 fn put(root: &Path, relative: &str, body: &str) -> Result<(), Box<dyn Error>> {
     let path = root.join(relative);
     if let Some(parent) = path.parent() {
