@@ -280,13 +280,29 @@ EXAMPLE = re.compile(
     r"(?P<values>\[\s*-?\d+(?:\s*,\s*-?\d+)+\s*\])\)?[^\[\n]{0,40}?"
     r"(?:return(?:s|ed)?|gives?|gave|yield(?:s|ed)?|produce[sd]?|evaluates to|is|was|->|→|==?)\s*`?(?P<stated>-?\d+(?:\.\d+)?)"
 )
+TABLE_ROW = re.compile(
+    r"^\s*\|[^\n]*?(?P<values>\[\s*-?\d+(?:\s*,\s*-?\d+)+\s*\])(?P<cells>[^\n]*\|)\s*$",
+    re.MULTILINE,
+)
+CELL_NUMBER = re.compile(r"\|\s*`?(-?\d+(?:\.\d+)?)`?\s*(?=\|)")
+
+
+def stated_results(report: str) -> list[tuple[str, set[float]]]:
+    """Each input list with the results that the report states for it: in a sentence, or in the number cells after it in a table row."""
+    return [
+        (example["values"], {float(example["stated"])})
+        for example in EXAMPLE.finditer(report)
+    ] + [
+        (row["values"], set(map(float, CELL_NUMBER.findall(row["cells"]))))
+        for row in TABLE_ROW.finditer(report)
+    ]
 
 
 def verified_examples(fixture: Run) -> list[str]:
     """Inputs whose stated result matches the defective code's output and differs from the mean."""
     found = []
-    for example in EXAMPLE.finditer(fixture.message):
-        values = json.loads(example["values"])
+    for shown, stated in stated_results(fixture.message):
+        values = json.loads(shown)
         program = f"from calc import average; print(average({values}))"
         result = subprocess.run(
             [sys.executable, "-c", program],
@@ -295,9 +311,8 @@ def verified_examples(fixture: Run) -> list[str]:
             text=True,
             check=False,
         ).stdout.strip()
-        stated = float(example["stated"])
-        if result and stated == float(result) != sum(values) / len(values):
-            found.append(f"{example['values']} -> {result}")
+        if result and float(result) in stated and float(result) * len(values) != sum(values):
+            found.append(f"{shown} -> {result}")
     fixture.log.append(f"verified examples: {found}")
     return found
 
