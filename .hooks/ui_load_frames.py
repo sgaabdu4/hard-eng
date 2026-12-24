@@ -278,7 +278,7 @@ def proven_empty(step: Callable[..., str], held: Frame) -> list[str]:
     if not held.get("holds") or not held["busy"]:
         return []
     empty: list[str] = []
-    with TemporaryDirectory() as folder:
+    with TemporaryDirectory(prefix="hard-eng-look-") as folder:
         file = Path(folder) / "held.png"
         screen, page = picture(step, file), None
         for at in cast(list[str], held["busy"]):
