@@ -1225,6 +1225,29 @@ fn a_playwright_test_is_named_and_not_run_by_bun_and_every_other_test_still_runs
 }
 
 #[test]
+fn playwright_named_only_in_a_folder_with_its_own_install_counts_too() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("verify-playwright-own-install")?;
+    let browser = "packages/shared/e2e/a.spec.ts";
+    let test = "import { test } from \"@playwright/test\";\n\ntest(\"opens\", () => {});\n";
+    put(&repo.root, browser, test)?;
+    let run = |code: i32, wanted: &str| -> Result<(), Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        assert!(said.contains(wanted), "{wanted}: {said}");
+        Ok(())
+    };
+    run(1, browser)?;
+    let named = "{\"devDependencies\": {\"@playwright/test\": \"1.61.0\"}}\n";
+    put(&repo.root, "site/package.json", named)?;
+    run(
+        0,
+        &format!("1 test file, first {browser}, changed: {browser}"),
+    )
+}
+
+#[test]
 fn a_package_whose_tests_all_go_to_playwright_has_lost_them_and_one_that_had_no_other_has_not()
 -> Result<(), Box<dyn Error>> {
     let mut repo = ready("verify-only-playwright")?;
