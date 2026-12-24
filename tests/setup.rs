@@ -440,3 +440,302 @@ fn setup_runs_only_the_types_job_and_once_when_it_changes_nothing() -> Fine {
     assert_eq!(compiled, 4, "one start for each package");
     Ok(())
 }
+
+const SHARED_DIR: &str = "packages/shared";
+const ONE: &str = "export const one = 1;\n";
+
+fn settings(body: &str) -> String {
+    format!("{{\n  // The settings of the package.\n  {body}\n}}\n")
+}
+
+/// The old project with these files in the shared package, committed.
+fn widening(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = old_project(name)?;
+    for (file, content) in files {
+        support::write(&repo.root.join(SHARED_DIR), file, content)?;
+    }
+    commit(&mut repo)?;
+    Ok(repo)
+}
+
+fn parsed(repo: &Repo, file: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+    let text = fs::read_to_string(repo.root.join(SHARED_DIR).join(file))?;
+    Ok(jsonc_parser::parse_to_serde_value(
+        text.trim_start_matches('\u{feff}'),
+        &Default::default(),
+    )?)
+}
+
+fn second_run_changes_nothing(repo: &mut Repo) -> Fine {
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let (_, said) = setup(repo)?;
+    assert!(said.contains("nothing to change"), "{said}");
+    assert_eq!(made(repo)?, "0");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_the_settings_leave_out_goes_into_files_and_a_whole_folder_into_include() -> Fine {
+    let held = settings(
+        "\"extends\": \"../../tsconfig.base.json\",\n  \"include\": [\"src\", \"scripts\", \"gone\"],\n  \"exclude\": [\"scripts/**/*.test.mjs\"],",
+    );
+    let mut repo = widening(
+        "setup-widen",
+        &[
+            ("tsconfig.json", &held),
+            ("scripts/run.mjs", ONE),
+            ("scripts/run.test.mjs", ONE),
+            ("performance/b.test.mjs", ONE),
+            ("performance/a.test.mjs", ONE),
+            ("vite.config.mobile.ts", ONE),
+            ("capacitor.config.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(made(&repo)?, "1");
+    let now = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(
+        now["include"],
+        serde_json::json!(["src", "scripts", "gone", "performance"])
+    );
+    assert_eq!(
+        now["files"],
+        serde_json::json!([
+            "capacitor.config.ts",
+            "scripts/run.test.mjs",
+            "vite.config.mobile.ts"
+        ])
+    );
+    assert_eq!(now["exclude"], serde_json::json!(["scripts/**/*.test.mjs"]));
+    let text = fs::read_to_string(repo.root.join(SHARED))?;
+    assert!(text.contains("// The settings of the package."), "{text}");
+    second_run_changes_nothing(&mut repo)?;
+    repo.append("packages/shared/src/text.ts", "export const size = 8;\n")?;
+    let checked = repo.run("check")?;
+    assert!(checked.status.success(), "{}", ws::text(&checked.stderr));
+    Ok(())
+}
+
+#[test]
+fn files_with_no_include_anywhere_keeps_the_default_include() -> Fine {
+    let held =
+        settings("\"extends\": \"../../tsconfig.base.json\",\n  \"exclude\": [\"performance\"]");
+    let mut repo = widening(
+        "setup-widen-default",
+        &[
+            ("tsconfig.json", &held),
+            ("performance/a.ts", ONE),
+            ("performance/b.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    let now = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(now["include"], serde_json::json!(["**/*"]));
+    assert_eq!(
+        now["files"],
+        serde_json::json!(["performance/a.ts", "performance/b.ts"])
+    );
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn a_folder_that_exclude_matches_goes_into_files_and_not_into_include() -> Fine {
+    let held = settings(
+        "\"extends\": \"../../tsconfig.base.json\",\n  \"include\": [\"src\"],\n  \"exclude\": [\"**/*.test.mjs\"]",
+    );
+    let mut repo = widening(
+        "setup-widen-excluded",
+        &[
+            ("tsconfig.json", &held),
+            ("performance/a.test.mjs", ONE),
+            ("performance/b.test.mjs", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    let now = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(now["include"], serde_json::json!(["src"]));
+    assert_eq!(
+        now["files"],
+        serde_json::json!(["performance/a.test.mjs", "performance/b.test.mjs"])
+    );
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn an_inherited_include_and_inherited_files_stay_in_force() -> Fine {
+    let base = "{\n  \"extends\": \"../../../tsconfig.base.json\",\n  \"files\": [\"../extra/kept.ts\"],\n  \"include\": [\"../src\"]\n}\n";
+    let held = settings("\"extends\": \"./config/base.json\"");
+    let mut repo = widening(
+        "setup-widen-inherited",
+        &[
+            ("tsconfig.json", &held),
+            ("config/base.json", base),
+            ("extra/kept.ts", ONE),
+            ("scripts/tool.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    let now = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(
+        now["files"],
+        serde_json::json!(["extra/kept.ts", "scripts/tool.ts"])
+    );
+    assert!(now.get("include").is_none(), "{now}");
+    let kept = fs::read_to_string(repo.root.join(SHARED_DIR).join("config/base.json"))?;
+    assert_eq!(kept, base);
+    second_run_changes_nothing(&mut repo)
+}
+
+const WRONG: &str = "/** @type {number} */\nexport const size = \"one\";\n";
+
+#[test]
+fn a_package_with_no_settings_gets_new_ones_and_its_type_errors_are_named() -> Fine {
+    let mut repo = widening(
+        "setup-new-settings",
+        &[("tools/run.mjs", WRONG), (".tools/dot.mjs", ONE)],
+    )?;
+    fs::remove_file(repo.root.join(SHARED))?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("packages/shared/tools/run.mjs:2 "), "{said}");
+    assert!(said.contains("1 finding of js-types is left"), "{said}");
+    assert_eq!(made(&repo)?, "1");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    let added = git(
+        &repo.root,
+        &[
+            "show",
+            "--name-only",
+            "--diff-filter=A",
+            "--format=",
+            "HEAD",
+        ],
+    )?;
+    assert_eq!(added, SHARED);
+    assert_eq!(
+        parsed(&repo, "tsconfig.json")?,
+        serde_json::json!({
+            "compilerOptions": {
+                "strict": true,
+                "allowJs": true,
+                "checkJs": true,
+                "noEmit": true,
+                "module": "Preserve",
+                "moduleResolution": "bundler",
+                "target": "ESNext",
+                "skipLibCheck": true,
+                "types": ["bun"]
+            },
+            "include": ["**/*"],
+            "files": [".tools/dot.mjs"]
+        })
+    );
+    assert_eq!(
+        fs::read_to_string(repo.root.join("packages/shared/tools/run.mjs"))?,
+        WRONG
+    );
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn a_new_settings_file_is_removed_when_the_commit_fails() -> Fine {
+    let mut repo = widening("setup-new-removed", &[])?;
+    fs::remove_file(repo.root.join(SHARED))?;
+    commit(&mut repo)?;
+    hook(&repo, "pre-commit", "exit 1")?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("Each file is as it was before"), "{said}");
+    assert!(!repo.root.join(SHARED).exists(), "{said}");
+    assert_eq!(made(&repo)?, "0");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    Ok(())
+}
+
+#[test]
+fn settings_above_or_beside_that_read_the_files_stop_a_new_settings_file() -> Fine {
+    let mut repo = widening("setup-covered-above", &[])?;
+    fs::remove_file(repo.root.join(SHARED))?;
+    let above = "{ \"extends\": \"./tsconfig.base.json\", \"include\": [\"packages/shared\"] }\n";
+    fs::write(repo.root.join("tsconfig.json"), above)?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!repo.root.join(SHARED).exists(), "{said}");
+    assert!(said.contains("tsconfig.json above already reads"), "{said}");
+
+    fs::remove_file(repo.root.join("tsconfig.json"))?;
+    support::write(&repo.root, "packages/shared/jsconfig.json", "{}\n")?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(!repo.root.join(SHARED).exists(), "{said}");
+    assert!(said.contains("packages/shared/jsconfig.json"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn with_references_a_file_goes_into_the_nearest_settings_file() -> Fine {
+    let root = "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.lib.json\" }, { \"path\": \"./test\" }] }\n";
+    let lib = "{ \"extends\": \"../../tsconfig.base.json\", \"include\": [\"src\"] }\n";
+    let test = "{ \"extends\": \"../../../tsconfig.base.json\", \"include\": [\"a.ts\"] }\n";
+    let mut repo = widening(
+        "setup-references",
+        &[
+            ("tsconfig.json", root),
+            ("tsconfig.lib.json", lib),
+            ("test/tsconfig.json", test),
+            ("test/a.ts", ONE),
+            ("test/b.ts", ONE),
+            ("tool.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(
+        parsed(&repo, "test/tsconfig.json")?["files"],
+        serde_json::json!(["b.ts"])
+    );
+    assert_eq!(
+        parsed(&repo, "tsconfig.lib.json")?["files"],
+        serde_json::json!(["tool.ts"])
+    );
+    let kept = fs::read_to_string(repo.root.join(SHARED))?;
+    assert_eq!(kept, root);
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn with_two_references_as_near_setup_changes_nothing_and_names_the_files() -> Fine {
+    let root = "{ \"files\": [], \"references\": [{ \"path\": \"./tsconfig.app.json\" }, { \"path\": \"./tsconfig.node.json\" }] }\n";
+    let app = "{ \"extends\": \"../../tsconfig.base.json\", \"include\": [\"src\"] }\n";
+    let node = "{ \"extends\": \"../../tsconfig.base.json\", \"include\": [\"vite.config.ts\"] }\n";
+    let repo = widening(
+        "setup-references-unsure",
+        &[
+            ("tsconfig.json", root),
+            ("tsconfig.app.json", app),
+            ("tsconfig.node.json", node),
+            ("vite.config.ts", ONE),
+            ("tool.ts", ONE),
+        ],
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("cannot tell which settings file")
+            && said.contains("packages/shared/tool.ts"),
+        "{said}"
+    );
+    for (file, held) in [("tsconfig.app.json", app), ("tsconfig.node.json", node)] {
+        let now = fs::read_to_string(repo.root.join(SHARED_DIR).join(file))?;
+        assert_eq!(now, held);
+    }
+    Ok(())
+}
