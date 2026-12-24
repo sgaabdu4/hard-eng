@@ -12,6 +12,8 @@ mod batch_git;
 mod batch_run;
 #[path = "../blocked.rs"]
 mod blocked;
+#[path = "../blocked_tell.rs"]
+mod blocked_tell;
 #[path = "../check.rs"]
 mod check;
 #[path = "../clean_run.rs"]
