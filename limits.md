@@ -637,6 +637,20 @@ The others have limits:
 - The packages come from the package cache of the person as they are there. A package that was changed in the cache by hand is not seen.
 - `PATH` of an app holds the pinned Bun and the folders of the system only. A tool from another folder must be a package of the project.
 
+## Local backend limits
+
+- `hard-eng stack` that is killed with no chance to act leaves the stack running. `hard-eng stack --stop` stops it.
+- A Supabase container with no `com.supabase.cli.workdir` label counts as one of this checkout. Containers that Appwrite starts outside its compose file, such as function runtimes, are not stopped.
+- `--stop` needs the pinned CLI and, for Appwrite, a compose file with no shared name, as a start does.
+- The key is given to the Appwrite CLI as an argument, so another program of the same machine can read it while the CLI runs.
+- The rule reads the workflows of `.github/workflows`, their local actions, `.gitlab-ci.yml` and its local files. An action, a workflow or a GitLab file of another repository is not read. A reusable workflow or an include of another repository makes the job name the backend as not judged.
+- A condition such as `if:` or `rules:` is not judged, so a job that never runs counts.
+- One start counts for each backend of its kind. A `docker compose up` of another compose file also counts.
+- A script in another language, a Makefile or a test config that names a start makes the job name the backend as not judged. So do `nx`, `lerna` and `yarn workspaces`.
+- An app is a `package.json` with a known web framework or a `dev`, `serve` or `start` script, or a Flutter `pubspec.yaml`. A project that `check` gives no `own-rules` job gets neither finding.
+- The compose rule reads the compose file of the folder and its override. Files of `include` and `extends`, and names from other variables, are named as not judged. The label `traefik.constraint-label-stack` is not judged.
+- No test here runs Docker. The labels and the output of the real Supabase CLI, the Console calls and key scopes on a real Appwrite server, the push of the real Appwrite CLI and the form of `docker compose config` are proved against stand-in programs only.
+
 ## Time limit limits
 
 - The processor time is read once a second, on Linux from `/proc` and on a Mac from `/bin/ps`. A system that gives neither has only the limit for the whole job.
