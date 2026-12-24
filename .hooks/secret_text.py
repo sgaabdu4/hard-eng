@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Iterable
+from itertools import takewhile
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
 
@@ -431,6 +432,7 @@ DISK_FOLDERS = frozenset(
         "workspace",
     ]
 )
+PATH_ENDS = frozenset(")>\"'`|]?#")
 WEB_SUFFIXES = frozenset(
     [
         "html",
@@ -484,7 +486,9 @@ def inside_web_address(before: str) -> bool:
 
 def on_disk(root: str, rest: str) -> bool:
     """A path below an account that a file system has and a web route has not: anything below `/Users/<name>/`; below `/home/<name>/` a dot folder, a folder of `DISK_FOLDERS`, or a file with a line number or a suffix that no web page has."""
-    path = re.split(r"[\s)>\"'`|\]?#]", rest, maxsplit=1)[0]
+    path = "".join(
+        takewhile(lambda sign: not sign.isspace() and sign not in PATH_ENDS, rest)
+    )
     parts = [part for part in path.split("/") if part]
     if not parts or root == "/Users/":
         return bool(parts)
