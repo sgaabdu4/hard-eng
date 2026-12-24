@@ -7,9 +7,11 @@ use hard_eng::screen_run::{Outcome, Plan, Stopped, Why, run};
 use hard_eng::tools;
 use hard_eng::work::TempFolder;
 use std::collections::BTreeMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -493,6 +495,83 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
         let (found, text) = told(words)?;
         assert_eq!(found, Some(code), "{text}");
         assert!(text.contains(part), "{text}");
+    }
+    Ok(())
+}
+
+/// A browser that a program beside other files can start.
+fn browser_file() -> Result<PathBuf, String> {
+    if let [_, file] = browser()?.as_slice() {
+        return Ok(file.into());
+    }
+    [
+        "/usr/bin/google-chrome",
+        "/usr/bin/chromium",
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ]
+    .into_iter()
+    .map(PathBuf::from)
+    .find(|file| file.is_file())
+    .ok_or_else(|| "no browser is known; give one in HARD_ENG_TEST_BROWSER".into())
+}
+
+#[test]
+fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
+    let folder = TempFolder::create("screen-browser")?;
+    let name = "tools/agent-browser";
+    let data = folder.path().join("data");
+    link_tree(&data_home()?.join(name), &data.join("hard-eng").join(name))?;
+    let near = folder.path().join("near");
+    fs::create_dir(&near)?;
+    let start = near.join("browser");
+    let script = format!(
+        "#!/bin/sh\nexec '{}' \"$@\"\n",
+        hard_eng::git::path_text(&browser_file()?)?
+    );
+    let made = Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(&start)
+        .arg(script)
+        .status()?;
+    assert!(made.success(), "{made}");
+    let part = near.join("part");
+    fs::write(&part, "one part")?;
+    let time = fs::metadata(&part)?.modified()?;
+    let base = serve(BTreeMap::from([("/a", html("a"))]))?;
+    let head = serve(BTreeMap::from([("/a", html("a"))]))?;
+    let told = || -> Result<String, Box<dyn std::error::Error>> {
+        let out = program()?
+            .env("XDG_DATA_HOME", &data)
+            .args(["screen", "--base", &base, "--head", &head, "--width", "390"])
+            .args(["--route", "/a", "--browser"])
+            .arg(&start)
+            .args(["--base-digest", &"a".repeat(64)])
+            .args(["--head-digest", &"b".repeat(64)])
+            .output()?;
+        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+    };
+    let (measured, stored) = (
+        "screen: 2 screens measured now, 0 taken from the store",
+        "screen: 0 screens measured now, 2 taken from the store",
+    );
+    for (bytes, wanted) in [
+        ("one part", measured),
+        ("one part", stored),
+        ("one past", measured),
+        ("one past", stored),
+    ] {
+        if fs::read_to_string(&part)? != bytes {
+            // A digest is kept only for files that are older than the last run.
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            assert!(told()?.contains(stored));
+            fs::write(&part, bytes)?;
+            fs::File::options()
+                .write(true)
+                .open(&part)?
+                .set_modified(time)?;
+        }
+        let text = told()?;
+        assert!(text.contains(wanted), "{text}");
     }
     Ok(())
 }
