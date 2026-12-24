@@ -1,4 +1,4 @@
-use super::python::{Lowest, MANIFEST, PINNED, is_source, lowest, projects};
+use super::python::{MANIFEST, PINNED, is_source, lowest, manifest, projects};
 use super::{Files, Run, Told, Tools, agrees, is_generated, is_in_pack, report, text_of};
 use crate::git;
 use crate::graph::join;
@@ -26,6 +26,8 @@ const INSTALLS: [(&str, &str); 3] = [
     ),
 ];
 
+const INSTALL_OWN: &str = "python3 -m venv .venv && .venv/bin/pip install -e .";
+
 /// These files change what the types of a project are.
 pub(super) fn is_input(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -48,42 +50,6 @@ struct Found {
     severity: String,
 }
 
-/// The lowest version as `3.9`. Pyrefly takes one version and no range.
-fn version(lowest: &Lowest) -> Result<Option<String>, String> {
-    if let Some(target) = &lowest.ruff {
-        let digits = target.strip_prefix("py3").filter(|rest| is_number(rest));
-        let minor = digits.ok_or_else(|| format!("target-version {target} names no Python"))?;
-        return Ok(Some(format!("3.{minor}")));
-    }
-    let Some(asked) = &lowest.project else {
-        return Ok(None);
-    };
-    let unknown = || format!("the Python version {asked} names no lowest version");
-    let mut least: Option<u32> = None;
-    for clause in asked.split(',').map(str::trim) {
-        let starts = clause
-            .find(|c: char| c.is_ascii_digit())
-            .ok_or_else(unknown)?;
-        let (sign, number) = clause.split_at_checked(starts).ok_or_else(unknown)?;
-        let mut parts = number.split('.').map(str::trim);
-        let is_three = parts.next() == Some("3");
-        let minor = parts.next().unwrap_or("0");
-        match sign.trim() {
-            ">=" | "==" | "===" | "~=" | ">" | "" if is_three && is_number(minor) => {
-                let minor = minor.parse().map_err(|_| unknown())?;
-                least = least.max(Some(minor));
-            }
-            "<" | "<=" | "!=" => {}
-            _ => return Err(unknown()),
-        }
-    }
-    Ok(least.map(|minor| format!("3.{minor}")))
-}
-
-fn is_number(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
-}
-
 /// The installed packages of a project, and the folders that they link to inside the repository.
 struct Installed {
     packages: Vec<PathBuf>,
@@ -97,16 +63,25 @@ fn folders(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// An editable install is one line with a folder in a `.pth` file. Pyrefly reads these files only when it starts the Python of the project.
+/// An editable install is one line with a folder in a `.pth` file, from the root of the disk or from the folder of the file. Pyrefly reads these files only when it starts the Python of the project.
 fn linked(root: &Path, packages: &Path) -> Vec<PathBuf> {
     let files = folders(packages).into_iter();
     let lists = files.filter(|file| file.extension().is_some_and(|ending| ending == "pth"));
     let texts = lists.filter_map(|file| fs::read_to_string(file).ok());
     let lines: Vec<PathBuf> = texts
-        .flat_map(|text| text.lines().map(PathBuf::from).collect::<Vec<_>>())
+        .flat_map(|text| {
+            let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+            lines.map(|line| packages.join(line)).collect::<Vec<_>>()
+        })
         .collect();
-    let is_own = |folder: &PathBuf| folder.starts_with(root) && folder.is_dir();
-    lines.into_iter().filter(is_own).collect()
+    let Ok(root) = root.canonicalize() else {
+        return Vec::new();
+    };
+    let real = lines
+        .into_iter()
+        .filter_map(|line| line.canonicalize().ok());
+    real.filter(|folder| folder.starts_with(&root) && folder.is_dir())
+        .collect()
 }
 
 fn installed(root: &Path, owner: &str) -> Option<Installed> {
@@ -126,11 +101,17 @@ fn installed(root: &Path, owner: &str) -> Option<Installed> {
 /// Why the types of a project cannot be judged, when it needs packages and none are installed.
 fn needs_packages(root: &Path, owner: &str) -> Option<String> {
     let above = Path::new(owner).ancestors().filter_map(Path::to_str);
-    let (folder, step) = above
+    let listed = above
         .flat_map(|folder| INSTALLS.map(|one| (folder, one)))
         .find_map(|(folder, (list, step))| {
             git::is_project_file(root, &join(folder, list)).then_some((folder, step))
-        })?;
+        });
+    let named = || {
+        let table = manifest(root, owner).ok()??;
+        let packages = table.get("project")?.get("dependencies")?.as_array()?;
+        (!packages.is_empty()).then_some((owner, INSTALL_OWN))
+    };
+    let (folder, step) = listed.or_else(named)?;
     let place = if folder.is_empty() { "." } else { folder };
     Some(format!(
         "the Python packages of {place} are not installed. Next step: run {step} in {place}"
@@ -186,18 +167,19 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
     search.extend(packages.linked);
     let mut seen = BTreeSet::new();
     search.retain(|folder| folder.is_dir() && seen.insert(folder.clone()));
-    let version = version(&lowest(root, owner)?)?;
+    let version = lowest(root, owner)?;
     let settings = [
         ("preset", json!("strict")),
         ("check-unannotated-defs", json!(true)),
         ("enabled-ignores", json!([])),
         ("skip-interpreter-query", json!(true)),
-        ("disable-search-path-heuristics", json!(true)),
+        // Python looks in the folder of the started file. Pyrefly does so only with both of these.
+        ("disable-search-path-heuristics", json!(false)),
         ("enable-fallback-search-path", json!(true)),
         ("search-path", json!(search)),
         ("site-package-path", json!(packages.packages)),
     ];
-    let version = version.map(|version| ("python-version", json!(version)));
+    let version = version.map(|version| ("python-version", json!(format!("3.{version}"))));
     let lines = settings.into_iter().chain(version);
     Ok(lines
         .map(|(key, value)| format!("{key} = {value}\n"))
@@ -257,6 +239,7 @@ pub(super) fn judge(
             Ok(read) => read,
             Err(why) => return Ok(Told::fault(why)),
         };
+        // An import that is found from the folder of the file is a warning of Pyrefly and right in Python.
         let errors = found
             .errors
             .into_iter()

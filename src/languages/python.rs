@@ -1,4 +1,4 @@
-use super::{Files, Run, Told, Tools, agrees, report, switch_offs, text_of};
+use super::{Files, Run, Told, Tools, agrees, python_version, report, switch_offs, text_of};
 use crate::git;
 use crate::report::Location;
 use crate::work::{self, CheckError, TempFolder, io, path_args};
@@ -14,106 +14,116 @@ const SETTINGS: &str = include_str!("python-settings.toml");
 pub(super) const MANIFEST: &str = "pyproject.toml";
 pub(super) const PINNED: &str = ".python-version";
 pub(super) const IMPORT_ORDER: &str = "I001";
+/// Tools whose settings belong to a project: they install it, build it or say where its imports start.
+const OWNERS: [&str; 8] = [
+    "poetry",
+    "uv",
+    "pdm",
+    "hatch",
+    "flit",
+    "pixi",
+    "setuptools",
+    "pyrefly",
+];
 const SORT_IMPORTS: [&str; 4] = ["check", "--fix-only", "--ignore-noqa", "--select=I001"];
 
 pub(super) fn is_source(path: &str) -> bool {
     path.ends_with(".py") || path.ends_with(".pyi")
 }
 
-/// The lowest Python that a folder names, as the lines of a `pyproject.toml` that Ruff reads.
-#[derive(Default)]
-pub(super) struct Lowest {
-    pub(super) project: Option<String>,
-    pub(super) ruff: Option<String>,
+/// The settings of Ruff for the lowest Python of a project. Without one its own default counts.
+fn settings(lowest: Option<u32>) -> String {
+    let target = lowest.map_or_else(String::new, |minor| {
+        format!("target-version = \"py3{minor}\"\n")
+    });
+    SETTINGS.replacen("[tool.ruff]\n", &format!("[tool.ruff]\n{target}"), 1)
 }
 
-impl Lowest {
-    fn text(&self) -> String {
-        let quoted = |word: &str| Value::String(word.to_owned()).to_string();
-        let line = |key: &str, word: &Option<String>| {
-            word.as_ref()
-                .map(|word| format!("{key} = {}\n", quoted(word)))
-                .unwrap_or_default()
-        };
-        let project = line("requires-python", &self.project);
-        let ruff = line("target-version", &self.ruff);
-        let settings = SETTINGS.replacen("[tool.ruff]\n", &format!("[tool.ruff]\n{ruff}"), 1);
-        format!("[project]\nname = \"judged\"\nversion = \"0\"\n{project}\n{settings}")
-    }
-}
-
-fn within<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a str> {
+fn at<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
     let (last, folders) = path.split_last()?;
-    let mut at = table;
+    let mut inner = table;
     for name in folders {
-        at = at.get(*name)?.as_table()?;
+        inner = inner.get(*name)?.as_table()?;
     }
-    at.get(*last)?.as_str()
+    inner.get(*last)
 }
 
-/// What the `pyproject.toml` of a folder says.
-fn named_in(root: &Path, folder: &str) -> Result<Option<Lowest>, String> {
+/// The `pyproject.toml` of a folder.
+pub(super) fn manifest(root: &Path, folder: &str) -> Result<Option<toml::Table>, String> {
     let file = crate::graph::join(folder, MANIFEST);
     let Some(text) = text_of(root, &file) else {
         return Ok(None);
     };
-    let table: toml::Table = text
-        .parse()
-        .map_err(|error: toml::de::Error| format!("{file} is not TOML: {}", error.message()))?;
-    let asked = within(&table, &["project", "requires-python"]).map(str::to_owned);
-    let poetry = within(&table, &["tool", "poetry", "dependencies", "python"]).map(|asked| {
-        match asked.strip_prefix(['^', '~']) {
-            Some(lowest) => format!(">={}", lowest.trim_start_matches('=')),
-            None => asked.to_owned(),
-        }
-    });
-    if let Some(project) = asked.or(poetry) {
-        return Ok(Some(Lowest {
-            project: Some(project),
-            ruff: None,
-        }));
-    }
-    let ruff = within(&table, &["tool", "ruff", "target-version"]).map(str::to_owned);
-    Ok(ruff.map(|ruff| Lowest {
-        project: None,
-        ruff: Some(ruff),
-    }))
+    text.parse()
+        .map(Some)
+        .map_err(|error: toml::de::Error| format!("{file} is not TOML: {}", error.message()))
 }
 
-fn pinned_in(root: &Path, folder: &str) -> Option<Lowest> {
+/// The lowest version that the `pyproject.toml` of a folder names. The inner `None` is a range without a lowest one.
+fn named_in(root: &Path, folder: &str) -> Result<Option<Option<u32>>, String> {
+    let Some(table) = manifest(root, folder)? else {
+        return Ok(None);
+    };
+    let text = |path: &[&str]| at(&table, path).and_then(toml::Value::as_str);
+    let asked = text(&["project", "requires-python"])
+        .or_else(|| text(&["tool", "poetry", "dependencies", "python"]));
+    if let Some(asked) = asked {
+        return python_version::of_range(asked).map(Some);
+    }
+    let target = text(&["tool", "ruff", "target-version"]);
+    target.map(python_version::of_target).transpose()
+}
+
+fn pinned_in(root: &Path, folder: &str) -> Option<Result<Option<u32>, String>> {
     let text = text_of(root, &crate::graph::join(folder, PINNED))?;
     let mut lines = text.lines().map(str::trim);
     let version = lines.find(|line| line.starts_with(|c: char| c.is_ascii_digit()))?;
-    Some(Lowest {
-        project: Some(format!(">={version}")),
-        ruff: None,
-    })
+    Some(python_version::of_range(version))
 }
 
 /// A `pyproject.toml` on the way up wins over each `.python-version`, which names the version of one machine.
-pub(super) fn lowest(root: &Path, folder: &str) -> Result<Lowest, String> {
+pub(super) fn lowest(root: &Path, folder: &str) -> Result<Option<u32>, String> {
     for folder in above(folder) {
         if let Some(found) = named_in(root, folder)? {
             return Ok(found);
         }
     }
     let pinned = above(folder).find_map(|folder| pinned_in(root, folder));
-    Ok(pinned.unwrap_or_default())
+    pinned.unwrap_or(Ok(None))
+}
+
+/// A `pyproject.toml` that only holds settings of a formatter or another tool makes no project of its folder. One with a fault does, so that the fault is named.
+fn is_project(root: &Path, folder: &str) -> bool {
+    let Ok(found) = manifest(root, folder) else {
+        return true;
+    };
+    let has_owner = found.is_some_and(|table| {
+        let of_tool = |name: &&str| at(&table, &["tool", name]).is_some();
+        ["project", "build-system"]
+            .iter()
+            .any(|key| table.contains_key(*key))
+            || OWNERS.iter().any(of_tool)
+            || at(&table, &["tool", "ruff", "target-version"]).is_some()
+    });
+    has_owner || git::is_project_file(root, &crate::graph::join(folder, PINNED))
 }
 
 fn above(folder: &str) -> impl Iterator<Item = &str> {
     Path::new(folder).ancestors().filter_map(Path::to_str)
 }
 
-/// The files of each Python project: the nearest folder that names a Python, or the root.
+/// The files of each Python project: the nearest folder with a project or a pinned Python, or the root.
 pub(super) fn projects(root: &Path, files: &[String]) -> BTreeMap<String, Vec<String>> {
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut known: BTreeMap<String, bool> = BTreeMap::new();
     for file in files {
         let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
         let owner = above(folder)
             .find(|folder| {
-                let has = |name| git::is_project_file(root, &crate::graph::join(folder, name));
-                has(MANIFEST) || has(PINNED)
+                let is_known = known.get(*folder).copied();
+                let is_project = is_known.unwrap_or_else(|| is_project(root, folder));
+                known.insert((*folder).to_owned(), is_project);
+                is_project
             })
             .unwrap_or("");
         found
@@ -131,7 +141,6 @@ struct Start {
     files: Vec<String>,
 }
 
-/// Ruff takes the lowest version from `requires-python` only in a file with this name.
 fn starts(
     root: &Path,
     dir: &Path,
@@ -146,7 +155,7 @@ fn starts(
         let place = dir.join(format!("python-{number}"));
         fs::create_dir_all(&place).map_err(io)?;
         let settings = place.join(MANIFEST);
-        fs::write(&settings, lowest.text()).map_err(io)?;
+        fs::write(&settings, self::settings(lowest)).map_err(io)?;
         let inside = |file: String| match file.strip_prefix(&format!("{owner}/")) {
             Some(rest) if !owner.is_empty() => rest.to_owned(),
             _ => file,

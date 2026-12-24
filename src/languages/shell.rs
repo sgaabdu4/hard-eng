@@ -81,7 +81,7 @@ pub(super) fn judge(
             message: Some(one.message),
         })
         .collect();
-    findings.extend(switch_offs::added(run, files, &switch_offs::SHELL));
+    findings.extend(switch_offs::added_in_shell(run, files));
     Ok(Told {
         findings,
         reports: vec![raw],
