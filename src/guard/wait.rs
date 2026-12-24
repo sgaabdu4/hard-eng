@@ -13,10 +13,10 @@ pub(super) const UNKNOWN_SECONDS: f64 = 5.0;
 /// Refuses a wait that holds the turn of the agent.
 pub(super) fn refusal(command: &str) -> Option<Refusal> {
     let mut left = values::MOST;
-    let mut texts = vec![(command.to_owned(), 1.0)];
+    let mut texts = vec![(command.to_owned(), 1.0, f64::INFINITY)];
     let mut read = HashMap::new();
     let mut seen = HashSet::new();
-    while let Some((text, times)) = texts.pop() {
+    while let Some((text, times, most)) = texts.pop() {
         let Ok(reading) = shell::read(&text) else {
             continue;
         };
@@ -38,9 +38,13 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                     unwrap(&mut made, &mut inner);
                     let limit = made.limit.as_ref();
                     let limit = limit.and_then(|limit| seconds(&reading, limit, call.at));
+                    // `timeout 0` sets no end.
+                    let limit = limit.filter(|limit| *limit > 0.0);
                     if limit.is_some_and(|most| most < LONG) {
                         continue;
                     }
+                    // What `timeout` ends holds the turn no longer than that, in each round around it.
+                    let most = limit.map_or(most, |limit| most.min(times(limit) * limit));
                     made.piped.clone_from(&piped);
                     inner.extend(started(&made));
                     let program = fed::text(&made);
@@ -51,14 +55,16 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                     let mut waits = waits.iter();
                     if let Some(refusal) = waits.find_map(|wait| {
                         let rounds = wait.rounds * listed * times(wait.seconds);
-                        long_program(rounds, rounds * wait.seconds)
+                        long_program(rounds, rounds * wait.seconds, most)
                     }) {
                         return Some(refusal);
                     }
                     let times = times(UNKNOWN_SECONDS);
                     let inner = inner.into_iter();
-                    let inner = inner.filter(|text| seen.insert((text.clone(), times.to_bits())));
-                    texts.extend(inner.map(|text| (text, times)));
+                    let inner = inner.filter(|text| {
+                        seen.insert((text.clone(), times.to_bits(), most.to_bits()))
+                    });
+                    texts.extend(inner.map(|text| (text, times, most)));
                     if let Some(slept) = slept(&reading, &made) {
                         let slept = slept.unwrap_or(UNKNOWN_SECONDS);
                         longest = Some(slept.max(longest.unwrap_or(0.0)));
@@ -73,7 +79,7 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
             if count == 1.0 && total >= LONG {
                 return Some(long("This `sleep`", "30 seconds or more", ""));
             }
-            if count != 1.0 && total > LONG_LOOP {
+            if count != 1.0 && total > LONG_LOOP && most > LONG_LOOP {
                 let end = ", or give it an end: `timeout 25 bash -c '<command>'`";
                 return Some(long("This loop with `sleep`", "more than 60 seconds", end));
             }
@@ -82,12 +88,12 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
     None
 }
 
-fn long_program(rounds: f64, total: f64) -> Option<Refusal> {
+fn long_program(rounds: f64, total: f64, most: f64) -> Option<Refusal> {
     let what = "A wait in this program";
     if rounds == 1.0 && total >= LONG {
         return Some(long(what, "30 seconds or more", ""));
     }
-    (rounds != 1.0 && total > LONG_LOOP).then(|| {
+    (rounds != 1.0 && total > LONG_LOOP && most > LONG_LOOP).then(|| {
         long(
             what,
             "more than 60 seconds",

@@ -9,7 +9,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-const WORKFLOW_FOLDER: &str = ".github/workflows";
+/// What decides about a pull request: the workflows with their local actions, and the pinned program.
+const JUDGES: [&str; 4] = [
+    ".github/workflows/",
+    ".github/actions/",
+    ".he/",
+    "hard-eng.lock",
+];
 
 pub struct Config {
     pub repo: String,
@@ -58,7 +64,10 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     })?;
     let base = git::resolve(&config.root, &first.base.sha)?;
     let head_tree = git::tree_of(&config.root, &head)?;
-    let changed_workflows = git::changed_between(&config.root, &base, &head, WORKFLOW_FOLDER)?;
+    // What only the base changed is no change of the pull request.
+    let from = git::merge_base(&config.root, &base, &head).unwrap_or_else(|_| base.clone());
+    let mut changed_workflows = git::changed_between(&config.root, &from, &head, "")?;
+    changed_workflows.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
     if !changed_workflows.is_empty() {
         return Ok(early(
             Reason::WorkflowChanged(changed_workflows),

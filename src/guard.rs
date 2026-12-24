@@ -43,8 +43,10 @@ impl Refusal {
 
 /// What the guard has to know of the place where a command starts.
 pub struct Place<'p> {
-    /// The base branch of the project, if it is known.
-    pub base: &'p dyn Fn() -> Option<String>,
+    /// The base branches of the project, as far as they are known.
+    pub base: &'p dyn Fn() -> Vec<String>,
+    /// True for the full path of a folder that holds the whole project.
+    pub is_whole: &'p dyn Fn(&str) -> bool,
     pub is_project: &'p dyn Fn() -> bool,
     /// The client does not wait for the command, or does not say.
     pub in_background: bool,
@@ -98,7 +100,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 if let Some(refusal) = record::judge(&made) {
                     return Some(refusal.text());
                 }
-                staging.see(&reading, call, &made, starter);
+                staging.see(&reading, (call, &made), starter, place.is_whole);
                 made.piped.clone_from(&piped);
                 made.files.extend(reading.poured(call.at));
                 let (mut inner, mut inner_carried) = (Vec::new(), Vec::new());
@@ -107,7 +109,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                     Err(refusal) => return Some(refusal.text()),
                 };
                 for carried in &carried {
-                    staging.see(&reading, call, carried, Starter::Carried);
+                    staging.see(&reading, (call, carried), Starter::Carried, place.is_whole);
                     live.see(carried);
                 }
                 live.see(&made);
@@ -148,7 +150,14 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
     let ask = Ask {
         packaged: place.packaged,
         has: place.has,
-        unmerged: &|script| (place.unmerged)(base().as_deref(), script),
+        unmerged: &|script| {
+            let bases = base();
+            if bases.is_empty() {
+                return (place.unmerged)(None, script);
+            }
+            let mut each = bases.iter();
+            each.find_map(|base| (place.unmerged)(Some(base), script))
+        },
     };
     if let Some(refusal) = live.refusal(&ask)
         && (place.is_project)()
@@ -198,7 +207,7 @@ fn program(word: &str) -> &str {
 
 fn judge(
     mut call: Call,
-    base: &dyn Fn() -> Option<String>,
+    base: &dyn Fn() -> Vec<String>,
     texts: &mut Vec<String>,
 ) -> Option<Refusal> {
     unwrap(&mut call, texts);
