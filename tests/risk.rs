@@ -280,3 +280,30 @@ fn a_list_that_is_not_whole_is_never_read_as_a_pass() {
         );
     }
 }
+
+#[test]
+fn a_file_of_a_skill_has_no_risk_score_and_stops_no_run() -> Fine {
+    let folder = TempFolder::create("risk-skill")?;
+    let root = fs::canonicalize(folder.path())?;
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"one","private":true}"#,
+    )?;
+    fs::create_dir(root.join("node_modules"))?;
+    let source = format!("export function pick(a: number): string {{\n{}", body("}"));
+    let files = ["src/a.ts", ".agents/skills/one/a.ts"];
+    let mut cover = Cover::new();
+    for file in files {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, &source)?;
+        cover.insert(file.to_owned(), (1..=18).map(|line| (line, 0)).collect());
+    }
+    let judged = files.map(str::to_owned).into();
+    let outcome = run(&tool("fallow")?, &root, &judged, &cover, |mut command| {
+        command.output()
+    })?;
+    let named: Vec<String> = named(outcome)?.into_iter().map(|(file, ..)| file).collect();
+    assert_eq!(named, ["src/a.ts"]);
+    Ok(())
+}
