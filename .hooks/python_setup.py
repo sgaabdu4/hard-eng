@@ -495,7 +495,7 @@ def types_command(
 
 
 def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
-    """Pyrefly settings that read dot folders in a run by hand, less the folders that hold only installed files."""
+    """Pyrefly settings that read dot folders in a run by hand, less the folders that hold only installed files, also through the skill links of Claude Code."""
     record = json.loads(changes.get(SOURCE_FILE, "{}")).get("files", [])
     installed = {
         "/".join(name.split("/")[: 1 if name.startswith(".hooks/") else 3])
@@ -503,6 +503,11 @@ def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
         if name.endswith(".py") and package["path"] == "."
     }
     excludes = ["**/.venv/**", "**/node_modules/**", "**/__pycache__/**"]
+    installed |= {
+        name.replace(".agents/", ".claude/", 1)
+        for name in installed
+        if name.startswith(".agents/skills/")
+    }
     excludes += [f"{folder}/**" for folder in sorted(installed)]
     lines = "".join(f"    {json.dumps(name)},\n" for name in excludes)
     return f"{DOT_FOLDERS} = true\nproject-excludes = [\n{lines}]\n"
