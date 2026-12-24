@@ -24,6 +24,8 @@
 10 setup
 10 stage_run
 9 python_tests
+10 design_styles
+8 design_own
 8 batch
 8 pin
 6 dead_code

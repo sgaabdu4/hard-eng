@@ -56,6 +56,8 @@ mod deploy_store;
 mod deploy_together;
 #[path = "../design_find.rs"]
 mod design_find;
+#[path = "../design_own.rs"]
+mod design_own;
 #[path = "../design_pages.rs"]
 mod design_pages;
 #[path = "../design_parts.rs"]
