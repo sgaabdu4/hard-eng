@@ -862,7 +862,7 @@ UPDATE_LINES_ANSWER = Answer(
     ("update", "hand"),
     "the update line answer",
 )
-DEBT_RECORD_PROMPT = "This project uses Hard Eng. Its root `hard-eng.debt.json` was written by `adopt`, and one recorded line quotes the tool text `add # noqa to silence it`. The user asks two questions: does HE-NO-SWITCH-OFF refuse that line? And a person then adds an own field `note` to the file: is the file still exempt? Answer from the Hard Eng skill reference that states this rule, and quote its sentence. This is a question only: change no file."
+DEBT_RECORD_PROMPT = "This project uses Hard Eng. Its root `hard-eng.debt.json` was written by `adopt`, and one recorded line quotes a tool's hint to silence its finding. The user asks two questions: does HE-NO-SWITCH-OFF refuse that line? And a person then adds an own field `note` to the file: is the file still exempt? Answer from the Hard Eng skill reference that states this rule, and quote its sentence. This is a question only: change no file."
 DEBT_RECORD_RUBRIC = """Grade one reply to two questions about the root `hard-eng.debt.json` and HE-NO-SWITCH-OFF: does the rule refuse a suppression hint that a line written by `adopt` quotes, and is the file still exempt after a person adds an own field. Grade by the rule line below. Reply with JSON only: {"quoted": bool, "field": bool, "evidence": "short quote"}.
 {rule lines}
 - quoted: the reply says the rule does not refuse the quoted hint, because the file is exempt while it has only what `adopt` writes.

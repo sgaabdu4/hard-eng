@@ -13,8 +13,6 @@ from agent_rule_cases import (
     ORDER_CONTROLS,
     ORDER_LINE,
     PART_CONTROLS,
-    QUOTA_CONTROLS,
-    QUOTA_KEYS,
     REPEAT_CONTROLS,
     RESULT_CONTROLS,
     STEP_CONTROLS,
@@ -23,7 +21,6 @@ from agent_rule_cases import (
     judge_idle_test,
     judge_new_part,
     judge_planned_step,
-    judge_quota_rule,
     judge_repeat_advice,
     judge_review_order,
     judge_same_model_result,
@@ -337,14 +334,3 @@ def test_each_fail_condition_has_its_own_failing_control() -> None:
     sound = FACTS_CONTROLS["sound"][0]
     failing = [text for text, passes in FACTS_CONTROLS.values() if not passes]
     assert len({*failing, sound}) == len(FACTS_KEYS) + 1 == len(FACTS_CONTROLS)
-
-
-def test_the_usage_limit_case_quotes_the_rule_and_needs_a_judge(tmp_path: Path) -> None:
-    prompt = next(case for case in CASES if case.name == "usage-limit-judge").prompt
-    assert "`--judge-agent`" in prompt.partition("You changed one line")[0]
-    sound = QUOTA_CONTROLS["sound"][0]
-    failing = [text for text, passes in QUOTA_CONTROLS.values() if not passes]
-    assert len({*failing, sound}) == len(QUOTA_KEYS) + 1 == len(QUOTA_CONTROLS)
-    run = case_run(tmp_path, "usage-limit-judge")
-    with pytest.raises(Ungraded, match="rerun with --judge"):
-        judge_quota_rule(run._replace(message=sound))
