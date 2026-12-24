@@ -7,8 +7,14 @@ mod fake_host;
 mod ground;
 #[path = "versions/holds.rs"]
 mod holds;
+#[path = "versions/move_actions.rs"]
+mod move_actions;
+#[path = "versions/moves.rs"]
+mod moves;
 #[path = "versions/refresh.rs"]
 mod refresh;
+#[path = "versions/registry.rs"]
+mod registry;
 #[path = "versions/rule.rs"]
 mod rule;
 mod scratch;
