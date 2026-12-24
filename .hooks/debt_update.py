@@ -551,12 +551,10 @@ def judge_update(
                 fresh.gates[key] = fresh.gates.get(key, Counter()) | unseen
         fresh.rules = current.rules if only else fresh.rules
         fresh.schedules = added_schedule(fresh, start)
-        extra = (flat(current) - flat(fresh)).total()
-        missing = (flat(fresh) - flat(current)).total()
-        if extra or missing:
-            problems.append(
-                f"HE-DEBT-SHRINK-ONLY: the update's {DEBT_FILE} holds {extra} line{'s' * (extra != 1)} a fresh scan does not find and lacks {missing} it finds; run {UPDATE_ADOPT} on this branch"
-            )
+        if flat(current) != flat(fresh):
+            from debt_blocked import mismatch
+
+            problems.append(mismatch(current, fresh))
         elif not cleared_record(
             actual,
             kind,
