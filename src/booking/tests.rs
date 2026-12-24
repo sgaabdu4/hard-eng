@@ -147,6 +147,51 @@ fn an_unbooked_tool_runs_and_keeps_its_own_result() -> Test {
 }
 
 #[test]
+fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
+    let s = Scheduler {
+        dir: temp(),
+        facts: || {
+            Ok(Facts {
+                hard: 15 * 1024 * 1024,
+                cpus: 4,
+            })
+        },
+    };
+    for (job, workers) in [
+        (jobs::TEST, 4),
+        (jobs::PY_TEST, 4),
+        (jobs::DART_TEST, 2),
+        (jobs::LINT, 1),
+        (jobs::COVERED, 1),
+    ] {
+        let first = s.acquire("one", job)?;
+        assert_eq!(first.workers, workers, "{job}");
+        // The guess is booked, so another job sees the memory as taken.
+        if job == jobs::TEST {
+            assert_eq!(first.booked, 10 * 1024 * 1024 + 256 * 1024);
+            let beside = s.acquire("two", jobs::TEST)?;
+            assert_eq!((beside.workers, beside.booked), (1, 512 * 1024));
+            beside.finish(Cost::default())?;
+        }
+        first.finish(Cost {
+            shared: 1,
+            worker: 2,
+        })?;
+        // What was measured counts from now on, not the guess.
+        s.update(|table| {
+            let record = &table.costs[&format!("one/{job}")];
+            assert_eq!(
+                (record.cost.shared, record.cost.worker, record.measured_at),
+                (1, 2, workers)
+            );
+            Ok(())
+        })?;
+    }
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
 fn part_runs_can_only_raise_an_existing_record() -> Test {
     let s = schedule(temp());
     let mut part = s.acquire("one", jobs::TEST)?;
