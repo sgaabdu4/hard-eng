@@ -24,6 +24,7 @@ const KILL: &str = "picks processes by their name";
 const STAGE: &str = "takes every change in the folder";
 const WAIT: &str = "can hold your turn for 30 seconds or more";
 const APPROVE: &str = "approves in the name of the person";
+const DEPLOY: &str = "changes what runs outside this machine";
 const UNREAD: &str = "cannot read the part of this command";
 
 fn claude(command: &str, cwd: &Path) -> Value {
@@ -1509,6 +1510,10 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
             "`glab mr approve` approves in the name of the person, and only they can give that. Leave a comment: `glab mr note <number> --message <text>`.",
         ),
         (
+            "npx vercel --prod",
+            "`vercel --prod` changes what runs outside this machine. A deploy goes through the workflow of the project. When the person asked for this very command, they run it themselves.",
+        ),
+        (
             "gh pr $x",
             "The guard cannot read the gh subcommand in this command, because a variable or a substitution stands in its place. Write the word itself.",
         ),
@@ -1761,6 +1766,119 @@ fn an_approval_is_refused_and_a_comment_review_passes() -> Tested {
 }
 
 #[test]
+fn a_deploy_from_this_machine_is_refused_and_a_local_form_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "supabase db push",
+            "supabase db push --include-all --password \"$P\"",
+            "npx supabase db push",
+            "npx -y supabase@latest functions deploy hello",
+            "supabase --workdir app functions deploy",
+            "supabase db reset --linked",
+            "supabase db reset --remote=staging",
+            "supabase secrets set KEY=x",
+            "vercel --prod",
+            "vercel --token \"$T\" --prod --yes",
+            "vercel deploy --prod",
+            "vercel deploy --prebuilt --target=production",
+            "vercel --target production",
+            "vercel promote dpl_1",
+            "bunx vercel --prod",
+            "pnpm dlx vercel@44 deploy --prod",
+            "echo x | vercel env add KEY production",
+            "vercel env rm KEY production --yes",
+            "vercel env pull .env.local --environment=production",
+            "vercel env add KEY --environment preview,production",
+            "netlify deploy --prod",
+            "netlify deploy --dir dist --prod",
+            "firebase deploy",
+            "firebase deploy --only functions",
+            "npx firebase-tools deploy",
+            "wrangler deploy",
+            "wrangler publish",
+            "npx wrangler deploy --env production",
+            "pnpm --filter api exec wrangler deploy",
+            "yarn wrangler deploy",
+            "bun x wrangler deploy",
+            "npm exec -- wrangler deploy",
+            "fly deploy",
+            "flyctl deploy --remote-only",
+            "eas submit -p ios",
+            "npx eas-cli submit",
+            "fastlane release",
+            "bundle exec fastlane ios release",
+            "fastlane android deploy",
+            "terraform apply",
+            "terraform -chdir=infra apply -auto-approve",
+            "terraform destroy",
+            "kubectl --context prod apply -f app.yaml",
+            "kubectl apply -f app.yaml -n shop-prod",
+            "kubectl delete pod x --namespace=production",
+            "gh secret set TOKEN < token.txt",
+            "gh -R a/b secret set TOKEN --body \"$T\"",
+            "npm test && vercel --prod",
+            "bash -c 'fly deploy'",
+        ],
+        Some(DEPLOY),
+    );
+    rows.extend(all(
+        &[
+            "supabase start",
+            "supabase db reset",
+            "supabase db reset --local",
+            "supabase db push --local",
+            "supabase db push --dry-run",
+            "supabase db push --db-url postgres://u:p@127.0.0.1:54322/postgres",
+            "supabase db diff --linked",
+            "supabase functions serve",
+            "supabase functions new deploy",
+            "supabase secrets list",
+            "supabase migration new push",
+            "vercel",
+            "vercel deploy",
+            "vercel dev",
+            "vercel build --prod",
+            "vercel env ls production",
+            "vercel env pull",
+            "vercel env add PROD_KEY preview",
+            "vercel logs --prod",
+            "netlify deploy",
+            "netlify dev",
+            "netlify build",
+            "firebase emulators:start",
+            "firebase deploy --dry-run",
+            "wrangler dev",
+            "wrangler deploy --dry-run --outdir dist",
+            "npx wrangler types",
+            "fly status",
+            "fly deploy --help",
+            "flyctl logs",
+            "eas build --local",
+            "fastlane test",
+            "fastlane ios screenshots",
+            "terraform plan",
+            "terraform init",
+            "terraform apply -help",
+            "kubectl apply -f app.yaml",
+            "kubectl --context kind-dev apply -f prod.yaml",
+            "kubectl delete pod x -n products",
+            "kubectl apply -n prod --dry-run=client -f app.yaml",
+            "kubectl get pods -n prod",
+            "gh secret list",
+            "gh workflow run deploy.yml",
+            "npm run deploy",
+            "npx vitest deploy",
+            "pnpm deploy",
+            "echo 'vercel --prod'",
+            "rg 'supabase db push' docs",
+            "cat > deploy.md <<'EOF'\nvercel --prod\nEOF",
+        ],
+        None,
+    ));
+    judge("deploy", &rows)
+}
+
+#[test]
 fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
     let refused = [
         "sleep 30",
@@ -1893,6 +2011,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
         ("gh api -X DELETE repos/a/b/rulesets/7", RULES),
         ("pkill node", KILL),
         ("git add -A", STAGE),
+        ("vercel --prod", DEPLOY),
         ("sleep 60", WAIT),
     ] {
         assert!(judged(command, false).contains(part), "{command}");
