@@ -2,6 +2,7 @@
 
 use crate::approval::{self, Answer, Answered};
 use crate::design_library::{Delta, Item, RULES_FILE, What, lead_of};
+use crate::design_parts::lang_of;
 use crate::tools::sha256_hex;
 use crate::work::CheckError;
 use serde_json::json;
@@ -301,7 +302,17 @@ impl Said {
         }
         let place = [self.place.clone()];
         let holds = |file: &str| file == self.place || crate::design_library::under(&place, file);
-        let has_moved = || is_own && !item.now_in.iter().any(|file| holds(file));
+        // The place that the person read has to be a path in the same library folder, for the same language.
+        let is_place = || {
+            let lang = lang_of(&self.place);
+            crate::design_library::under(std::slice::from_ref(&item.folder), &self.place)
+                && !self.place.contains(char::is_whitespace)
+                && lang.is_some()
+                && lang == lang_of(&item.file)
+        };
+        let is_kept = matches!(delta.what, What::Added | What::Variant);
+        let has_moved =
+            || is_own && is_kept && !item.now_in.iter().any(|file| holds(file)) && is_place();
         if !holds(&item.file) && !has_moved() {
             return false;
         }
