@@ -55,7 +55,7 @@ Execution: One builder. Order: this plan, the red test, the fix, the record of t
 ## Risks + recovery
 
 - Every turn that was held before is still held, and a check runs in the same cases as before. The existing tests of `tests/test_plans.py`, `tests/test_planning_handoffs.py` and `tests/test_stop_checks.py` prove it.
-- When the session changed one plan, other waiting plans stay out of the text, as before.
+- When the session changed one plan, waiting plans that it did not change stay out of the text, as before.
 - Existing tests: two expected values change: the row `unchanged-question` of `tests/test_plans.py::test_native_stop_reports_incomplete_visual_planning`, and `tests/test_planning_handoffs.py::test_unchanged_draft_session_gets_a_freshness_note_without_blocking`. The session there did not change the plan, so it gets the count.
 - Shared reach: `planning_feedback` has one caller, `checked_session`.
 - Recovery: revert the fix commit. No stored file changes its form.
@@ -68,7 +68,8 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: On the branch over `adc93c13c`. The Regression test failed for both cases before the fix and passes after it; the local copy of the CI red-test proof gives the same. Seven related test files gave 704 passed and 4 failed: one is the Git count above, one expected the old text and was changed (see Risks), and two expected the words "no code checks run", which the text now keeps. After that repair the new test file and the three files with those tests gave 235 passed. `check --static`: no gate failed. `check --quick --base origin/develop`: no gate failed. `check --shard rest`: the gates passed but for three that this change does not reach: `source-freshness` (this machine may not read other repositories), `freshness` (a newer `types-pyyaml`, repaired in its own branch) and `secrets-history` (a commit of another branch in the same Git folder). The hook cost comparison with `origin/develop`: for stop, pre-push, session, guard and guard-sibling, the counts are not above the base and the CPU difference is inside the control band. A trial merge with the branch for #999 had no conflict.
-Not checked: the independent review through `challenge` is still owed; the full test suite runs in CI; the cost comparison has no case with waiting plans, where the new code only counts plans that the hook read before; the tests did not run on the trial merge with #999.
+After a later reader found that a push hid the question of the session's own plan, two new tests failed and then passed with the repair. On the joined group of fixes, 49 related test files gave 2,711 passed and 5 failed: `swiftc` is not on this machine, a root user can write a read-only file, the Git count above, and two cases of one test, because `.hooks/plans.py` was three lines too long for it; the file is shorter now and that test passes. There `check --static` and `check --quick` gave no failed gate, and `check --shard rest` failed only for `source-freshness`. The cost comparison with the group before the repair gives the same counts for each hook entry.
+Not checked: the independent review through `challenge` is still owed; the full test suite runs in CI; the cost comparison has no case with waiting plans, where the new code only counts plans that the hook read before; the cost of the one Git call after a push was counted by a test and not timed.
 E2E: N/A — no user journey; the test runs the Stop command in a real Git repository.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — the product calls no model.
