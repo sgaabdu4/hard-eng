@@ -206,6 +206,27 @@ def test_a_run_with_another_judge_model_is_not_reused(
     assert found is (earlier == now)
 
 
+@pytest.mark.parametrize("judge", ["codex", "claude"])
+@pytest.mark.parametrize(
+    ("named", "moved", "reused"),
+    [(None, False, True), (None, True, False), ("a-1", True, True)],
+)
+def test_a_run_with_another_default_judge_is_not_reused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    judge: str,
+    named: str | None,
+    moved: bool,
+    reused: bool,
+) -> None:
+    """The local overlay can move the default judge on the same clean tree; a named judge stays."""
+    earlier = _key("codex", named, judge)
+    if moved:
+        other = CLIENTS[judge]._replace(default_model="made-up-9")
+        monkeypatch.setitem(CLIENTS, judge, other)
+    assert _reused(tmp_path, earlier, _key("codex", named, judge)) is reused
+
+
 @pytest.mark.parametrize(("model", "kept"), [("claude-named-2", True), ("opus", False)])
 def test_controls_are_kept_only_for_a_name_with_a_version(
     tmp_path: Path, model: str, kept: bool
