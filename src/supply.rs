@@ -28,7 +28,6 @@ pub(crate) struct Run<'a> {
     pub(crate) dir: &'a Path,
     pub(crate) base: &'a str,
     pub(crate) added: &'a Added,
-    pub(crate) changes: &'a [Change],
     pub(crate) store: Option<&'a Store>,
     /// The key of the record of the secrets job, when it can be named.
     pub(crate) key: Option<String>,
@@ -257,13 +256,10 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         },
         Err(why) => return refuse(why),
     };
-    let base_text = if run.changes.iter().any(|change| change.path == LOCK) {
-        match packages::base_lock(run.root, run.base) {
-            Ok(text) => text.unwrap_or_default(),
-            Err(why) => return refuse(why),
-        }
-    } else {
-        text.clone()
+    // A lock that Git ignores is in no change, so the base is asked each time.
+    let base_text = match packages::base_lock(run.root, run.base) {
+        Ok(text) => text.unwrap_or_default(),
+        Err(why) => return refuse(why),
     };
     // With no readable base every package counts as new.
     let (base_text, base) = match known(&base_text) {
@@ -272,8 +268,10 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     };
     let mut judged = Judged::default();
     let mut hit = true;
-    if !head.published.is_empty() {
-        let list = match list_state() {
+    let state = list_state();
+    let needs_list = text != base_text || matches!(state, Stored::Fresh(_));
+    if !head.published.is_empty() && needs_list {
+        let list = match state {
             Stored::Fresh(list) => list,
             Stored::Old => {
                 let said = "the list of known faults is older than 24 hours";
@@ -284,19 +282,35 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
                 return Ok(Err(refresh_owed(run, Why::NoList, said.into())));
             }
         };
-        let [after, before] = match faults(run, &list, [(&text, &head), (&base_text, &base)])? {
-            Ok(Faults { found, started }) => {
-                hit = !started;
+        let mut faults_of = |text: &str, lock: &Lock| -> Result<_, CheckError> {
+            Ok(faults(run, &list, text, lock)?.map(|(found, started)| {
+                hit &= !started;
                 found
-            }
-            Err(Unread::Owed(owed)) => return Ok(Err(owed)),
-            Err(Unread::Refused(why)) => return refuse(why),
+            }))
         };
-        judged.faults(&after, &before);
-        let unknown = match judged.young(run, (&head, &after), (&base, &before)) {
-            Ok(unknown) => unknown,
+        let stop = |unread| match unread {
+            Unread::Owed(owed) => Ok(Err(owed)),
+            Unread::Refused(why) => refuse(why),
+        };
+        let after = match faults_of(&text, &head)? {
+            Ok(found) => found,
+            Err(unread) => return stop(unread),
+        };
+        let (young, unknown) = match young(run, &head, &base) {
+            Ok(young) => young,
             Err(why) => return refuse(why),
         };
+        // The base only excuses, so a clean lock needs no scan of it.
+        let before = if after.is_empty() && young.is_empty() {
+            Vec::new()
+        } else {
+            match faults_of(&base_text, &base)? {
+                Ok(found) => found,
+                Err(unread) => return stop(unread),
+            }
+        };
+        judged.faults(&after, &before);
+        judged.young(young, &packages::fixed(&base, &before, &head, &after));
         if judged.found.is_empty() && !unknown.is_empty() {
             let said = format!(
                 "the release time of {} new packages is not known here, the first is {}",
@@ -356,82 +370,61 @@ fn refresh_owed(run: &Run<'_>, why: Why, said: String) -> Owed {
     Owed { why, said, command }
 }
 
-struct Faults {
-    found: [Vec<Advisory>; 2],
-    started: bool,
-}
-
 enum Unread {
     Owed(Owed),
     Refused(String),
 }
 
-/// The known faults of the packages in each lock, from the store or from the scanner.
+/// The known faults of the packages in a lock, from the store or from the scanner, and whether the
+/// scanner started. The answer is stored at once, so a run that is stopped later keeps it.
 fn faults(
     run: &Run<'_>,
     list: &str,
-    locks: [(&String, &Lock); 2],
-) -> Result<Result<Faults, Unread>, CheckError> {
-    let mut found = BTreeMap::new();
-    let mut open = BTreeMap::new();
-    for (text, lock) in locks {
-        let key = answer_key(list, text);
-        if lock.published.is_empty() {
-            found.insert(text, Vec::new());
-        } else if let Some(answer) = answered(run.store, &key) {
-            found.insert(text, answer);
-        } else {
-            open.insert(text, (lock, key));
-        }
+    text: &str,
+    lock: &Lock,
+) -> Result<Result<(Vec<Advisory>, bool), Unread>, CheckError> {
+    if lock.published.is_empty() {
+        return Ok(Ok((Vec::new(), false)));
     }
-    let started = !open.is_empty();
-    if started {
-        let program = match scanner(PACKAGES_TOOL) {
-            Ok(program) => program,
-            Err(owed) => return Ok(Err(Unread::Owed(owed))),
-        };
-        let folder = list_folder().map_err(CheckError)?;
-        if let Err(why) = packages::usable(&folder, SystemTime::now()) {
-            return Ok(Err(Unread::Owed(refresh_owed(run, Why::NoList, why))));
-        }
-        let scanner = Scanner {
-            program: &program,
-            list: &folder,
-        };
-        let stopped = RefCell::new(None);
-        let scans = booking::run(run.root, jobs::PACKAGES, BTreeSet::<&str>::new(), |lease| {
-            Ok(open
-                .into_iter()
-                .map(|(text, (lock, key))| {
-                    let start = |command| {
-                        lease
-                            .output(command)
-                            .map_err(|error| not_run(&stopped, PACKAGES_TOOL, error))
-                    };
-                    Ok((text, key, scanner.faults(text, lock, start)?))
-                })
-                .collect::<Result<Vec<_>, String>>())
-        })?;
-        if let Some(error) = stopped.into_inner() {
-            return Err(error);
-        }
-        if packages::stored(&folder, SystemTime::now()) != Stored::Fresh(list.to_owned()) {
-            let why = "the list of known faults changed during the run. Next step: run the same command again.";
-            return Ok(Err(Unread::Refused(why.into())));
-        }
-        let scans = match scans {
-            Ok(scans) => scans,
-            Err(why) => return Ok(Err(Unread::Refused(why))),
-        };
-        for (text, key, answer) in scans {
-            if let (Some(store), Ok(report)) = (run.store, serde_json::to_vec(&answer)) {
-                let _ = store.save_report(&key, &report);
-            }
-            found.insert(text, answer);
-        }
+    let key = answer_key(list, text);
+    if let Some(answer) = answered(run.store, &key) {
+        return Ok(Ok((answer, false)));
     }
-    let found = locks.map(|(text, _)| found.get(text).cloned().unwrap_or_default());
-    Ok(Ok(Faults { found, started }))
+    let program = match scanner(PACKAGES_TOOL) {
+        Ok(program) => program,
+        Err(owed) => return Ok(Err(Unread::Owed(owed))),
+    };
+    let folder = list_folder().map_err(CheckError)?;
+    if let Err(why) = packages::usable(&folder, SystemTime::now()) {
+        return Ok(Err(Unread::Owed(refresh_owed(run, Why::NoList, why))));
+    }
+    let scanner = Scanner {
+        program: &program,
+        list: &folder,
+    };
+    let stopped = RefCell::new(None);
+    let scan = booking::run(run.root, jobs::PACKAGES, BTreeSet::<&str>::new(), |lease| {
+        Ok(scanner.faults(text, lock, |command| {
+            lease
+                .output(command)
+                .map_err(|error| not_run(&stopped, PACKAGES_TOOL, error))
+        }))
+    })?;
+    if let Some(error) = stopped.into_inner() {
+        return Err(error);
+    }
+    if packages::stored(&folder, SystemTime::now()) != Stored::Fresh(list.to_owned()) {
+        let why = "the list of known faults changed during the run. Next step: run the same command again.";
+        return Ok(Err(Unread::Refused(why.into())));
+    }
+    let answer = match scan {
+        Ok(answer) => answer,
+        Err(why) => return Ok(Err(Unread::Refused(why))),
+    };
+    if let (Some(store), Ok(report)) = (run.store, serde_json::to_vec(&answer)) {
+        let _ = store.save_report(&key, &report);
+    }
+    Ok(Ok((answer, true)))
 }
 
 #[derive(Default)]
@@ -440,8 +433,6 @@ struct Judged {
     found: BTreeSet<(String, String)>,
     old: BTreeSet<String>,
 }
-
-type Known<'a> = (&'a Lock, &'a [Advisory]);
 
 impl Judged {
     /// A fault is old when the base has the same advisory for as many versions of the package. A
@@ -472,37 +463,44 @@ impl Judged {
         }
     }
 
-    /// Gives the new packages whose release time is not stored.
-    fn young(
-        &mut self,
-        run: &Run<'_>,
-        (head, after): Known<'_>,
-        (base, before): Known<'_>,
-    ) -> Result<Vec<String>, String> {
-        let added: Vec<&Package> = head.published.difference(&base.published).collect();
-        let mut unknown = Vec::new();
-        if added.is_empty() {
-            return Ok(unknown);
-        }
-        let list = list_folder()?;
-        let age = packages::setting(run.root)?;
-        let fixes = packages::fixed(base, before, head, after);
-        for package in added {
-            let id = format!("{}@{}", package.name, package.version);
-            let Some(published) = release_time(&list, package) else {
-                unknown.push(id);
-                continue;
-            };
-            let required = packages::required(age.as_ref(), package);
-            let now = SystemTime::now();
-            if let Some(young) = packages::judge_age(package, &published, required, now)?
-                && !fixes.contains(&(package.name.clone(), package.version.clone()))
-            {
-                self.found.insert((id, young.to_string()));
+    /// A young version that ends a known fault of the base passes.
+    fn young(&mut self, young: Young<'_>, fixes: &BTreeSet<(String, String)>) {
+        for (package, why) in young {
+            if !fixes.contains(&(package.name.clone(), package.version.clone())) {
+                let id = format!("{}@{}", package.name, package.version);
+                self.found.insert((id, why));
             }
         }
-        Ok(unknown)
     }
+}
+
+type Young<'a> = Vec<(&'a Package, String)>;
+
+/// The new packages that are too young, and those whose release time is not stored.
+fn young<'a>(
+    run: &Run<'_>,
+    head: &'a Lock,
+    base: &'a Lock,
+) -> Result<(Young<'a>, Vec<String>), String> {
+    let (mut found, mut unknown) = (Vec::new(), Vec::new());
+    let added: Vec<&Package> = head.published.difference(&base.published).collect();
+    if added.is_empty() {
+        return Ok((found, unknown));
+    }
+    let list = list_folder()?;
+    let age = packages::setting(run.root)?;
+    for package in added {
+        let Some(published) = release_time(&list, package) else {
+            unknown.push(format!("{}@{}", package.name, package.version));
+            continue;
+        };
+        let required = packages::required(age.as_ref(), package);
+        let now = SystemTime::now();
+        if let Some(young) = packages::judge_age(package, &published, required, now)? {
+            found.push((package, young.to_string()));
+        }
+    }
+    Ok((found, unknown))
 }
 
 /// One file for each package, because a release time never changes.

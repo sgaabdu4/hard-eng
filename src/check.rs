@@ -351,7 +351,6 @@ pub(crate) fn run_checks(
         dir: &context.dir,
         base: &context.base,
         added: &added,
-        changes: &context.changes,
         store: store.as_ref(),
         key: secrets_key.clone(),
         expected: &expected,
