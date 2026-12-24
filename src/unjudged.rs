@@ -198,13 +198,13 @@ fn places(kind: &str, files: &[&str]) -> Option<String> {
     Some(format!("{} {kind} {word}, first {first}", files.len()))
 }
 
-/// Programs of the older Hard Eng, which came with it and are no code of the project.
+/// Programs of the older Hard Eng. With one of them in the change, the files of its folder get one line and not one for each language.
 const OLDER: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
 
 fn is_older_hard_eng(changes: &[Change], path: &str) -> bool {
     let is_one = |change: &Change| {
         let name = change.path.strip_prefix(".hooks/");
-        name.is_some_and(|name| OLDER.contains(&name))
+        !change.deleted && name.is_some_and(|name| OLDER.contains(&name))
     };
     path.starts_with(".hooks/") && changes.iter().any(is_one)
 }
@@ -225,7 +225,14 @@ pub(crate) fn lines(
             })
             .collect()
     };
+    let older: Vec<&str> = changes
+        .iter()
+        .map(|change| change.path.as_str())
+        .filter(|path| is_older_hard_eng(changes, path))
+        .collect();
     let mut lines = Vec::new();
+    let shown = places("changed", &older);
+    lines.extend(shown.map(|shown| format!("{START}{NO_JOB}: the older Hard Eng, {shown}")));
     let judged = |files: &[&str]| {
         let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(path));
         if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
