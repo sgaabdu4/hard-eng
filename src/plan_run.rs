@@ -9,7 +9,6 @@ use crate::plan_text;
 use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
-use crate::rules::Engine;
 use crate::service;
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
@@ -51,18 +50,20 @@ pub(crate) fn run_and_name_copies(
             config.file
         )));
     }
+    let named_rules = rules_named(&text);
+    let rules = if named_rules.is_empty() {
+        BTreeSet::new()
+    } else {
+        // Before the work a rule can wait for the first file that it reads.
+        own_rules::read_of(
+            named_rules,
+            (config.moment == Moment::Verify).then_some(&head),
+        )?
+    };
     let mut trees = Trees {
         base: plain(git::files_at(&root, &base, ".")?),
         head,
-        rules: if names_a_rule(&text) {
-            {
-                let mut read = Engine::embedded().map_err(CheckError)?.ids();
-                read.retain(|rule| own_rules::why_not_read(rule).is_none());
-                read
-            }
-        } else {
-            BTreeSet::new()
-        },
+        rules,
     };
     let mut landings = vec![trees.landing(&root, &base, &config.file)?];
     for commit in landed_elsewhere(&root, &base)? {
@@ -96,10 +97,10 @@ pub(crate) fn run_and_name_copies(
 }
 
 /// The compile of the rules takes most of the time of a run, and only a row of the kind rule asks for them.
-fn names_a_rule(text: &str) -> bool {
-    rows_of(text)
-        .iter()
-        .any(|row| row["proof"]["kind"].as_str() == Some("rule"))
+fn rules_named(text: &str) -> BTreeSet<String> {
+    let rows = rows_of(text);
+    let rules = rows.iter().filter_map(|row| row["proof"]["rule"].as_str());
+    rules.map(str::to_owned).collect()
 }
 
 /// The newest commits of the default branch and of the base branch of the project that HEAD holds and the
