@@ -94,7 +94,7 @@ fn command(args: &[String]) -> ExitCode {
             format!("hard-eng install --root {}", shell_word(Path::new(dir))),
         ),
         _ => {
-            eprintln!("{USAGE}");
+            eprintln!("{USAGE} | {WHOLE_USAGE}");
             ExitCode::from(2)
         }
     }
