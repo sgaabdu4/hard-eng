@@ -574,7 +574,7 @@ def _sync_xcode_for_items(
 def overlay_paths(
     root: Path, pre_fix: str, items: list[Target]
 ) -> list[tuple[str, str]]:
-    """Each path that the pre-fix tree takes from the checkout, with its diff status; `D` means that the tree loses it."""
+    """Each path that the pre-fix tree takes from the checkout, also a test input that Git does not track yet, with its diff status; `D` means that the tree loses it."""
     all_fixed = {f for item in items for f in item.files}
     explicit = {item.path for item in items}
     for item in items:
@@ -587,6 +587,14 @@ def overlay_paths(
         (status, rel)
         for status, rel in zip(parts[::2], parts[1::2], strict=False)
         if rel and rel not in all_fixed and (rel in explicit or _is_test_input(rel))
+    ]
+    others = ("-c", "core.quotepath=off", "ls-files", "-z", "--others")
+    ask = partial(_git, root, *others, "--exclude-standard")
+    listed = keep("references", ("overlay others", str(root)), ask)
+    chosen += [
+        ("A", rel)
+        for rel in listed.stdout.split("\0")
+        if rel not in all_fixed and not rel.endswith("/") and _is_test_input(rel)
     ]
     names = sorted(explicit)
     files = ("-c", "core.quotepath=off", "ls-files", "-z", "--", *names)

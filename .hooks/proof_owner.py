@@ -537,7 +537,7 @@ def _ci_proofs(
             targets.append(result)
             judged.append(cand)
     heads.save()
-    tally.ran = len(targets) + len(problems) + len(again)
+    tally.ran += len(targets) + len(problems) + len(again)
     tally.kept += len(again)
     failed = run_targets(root, targets, partial(_kept_proof, root, tally))
     if proved is not None:
@@ -693,6 +693,15 @@ def _record(root: Path, made: ProvedRow, heads: object) -> dict[str, object]:
     return {"inputs": inputs, "heads": heads, "place": place(root), DERIVED: held}
 
 
+def _converted(root: Path, present: dict[str, str]) -> bool:
+    """Git stores one of these files with other bytes than the checkout holds, such as other line ends, so no record can tell its commit from an open edit."""
+    held = [name for name, blob in present.items() if blob]
+    if not held:
+        return False
+    done = _git(root, "hash-object", "--", *held)
+    return done.stdout.split() != [present[name] for name in held]
+
+
 def _keep_rows(
     root: Path,
     folder: Path,
@@ -702,8 +711,13 @@ def _keep_rows(
 ) -> None:
     """Record each proved row, and each owed row whose test gave no result, when its content and inputs are still those of the run."""
     for (row, key, made, present), owed in ended:
-        same = row_key(root, row, noted.changed) == key and all(
-            blob_id(root / name, noted.point) == blob for name, blob in present.items()
+        same = (
+            row_key(root, row, noted.changed) == key
+            and all(
+                blob_id(root / name, noted.point) == blob
+                for name, blob in present.items()
+            )
+            and not _converted(root, present)
         )
         now = row_inputs(root, gates, row, _packages)
         if same and made and now and now[0] == made[0]:
