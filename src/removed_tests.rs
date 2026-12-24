@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use cases::{Case, Written, only, removed};
 use gone::{is_code, shim, support, without_gone_imports};
 
+const ENDLESS: &str = "it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
 const RULE: &str = "removed-test";
 /// Files that change how a run works, so a base version of them is never put into the copy.
 const SETTINGS: [&str; 5] = [
@@ -214,6 +215,12 @@ impl<'a> Judge<'a> {
                 continue;
             };
             let tested = self.base_run(&wanted, &wanted.lines())?;
+            if tested.stopped {
+                for case in &wanted.cases {
+                    self.find(case, ENDLESS);
+                }
+                continue;
+            }
             let loaded = tested
                 .cases
                 .iter()
@@ -237,7 +244,7 @@ impl<'a> Judge<'a> {
                 .partition(|case| failed.contains(&case.line));
             if !broken.is_empty() {
                 let ran = self.base_run(&wanted, &failed)?;
-                if ran.unread.is_some() {
+                if ran.stopped || ran.unread.is_some() {
                     for case in &broken {
                         self.find(case, "it fails against the new code, and a run of it gives no report that can be read");
                     }
@@ -302,7 +309,7 @@ impl<'a> Judge<'a> {
         let over = self.base_files(wanted, lines)?;
         let tests = Paths::from([wanted.file.clone()]);
         self.bench
-            .over(&over, || self.bench.run(&tests, Limit::NONE, false))
+            .over(&over, || self.bench.run(&tests, Limit::UNKNOWN, false))
     }
 
     fn imports_are_gone(&self, file: &str) -> Result<bool, CheckError> {

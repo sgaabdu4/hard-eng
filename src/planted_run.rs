@@ -86,6 +86,13 @@ impl Limit {
         time: None,
         memory: u64::MAX,
     };
+
+    /// For tests that may never end against the new code, with no run before them to measure. A test file of a project
+    /// has no more than this time either.
+    pub(crate) const UNKNOWN: Limit = Limit {
+        time: Some(Duration::from_secs(60)),
+        memory: 3 * LEAST_MEMORY,
+    };
 }
 
 pub(crate) struct Clean {

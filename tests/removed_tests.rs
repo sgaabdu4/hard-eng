@@ -425,6 +425,31 @@ fn a_case_that_a_change_breaks_goes_only_with_a_new_test_of_the_changed_line() -
     Ok(())
 }
 
+/// Without its guard the loop never ends and eats all memory.
+#[test]
+fn a_removed_case_that_never_ends_against_the_new_code_is_named() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let parts = "export function price(count: number) {\n  if (count > 10 || count < 1) return 1;\n  const all: number[][] = [];\n  for (let at = 0; at < 10; at += count) all.push(new Array(1000000).fill(at));\n  return 2;\n}\n";
+    let none = "test(\"none\", () => expect(price(0)).toBe(1));\n";
+    let project = Project::new(
+        "removed-endless",
+        &[
+            ("src/price.ts", parts),
+            ("src/price.test.ts", &file(&[BULK, EDGE, none])),
+        ],
+    )?;
+    project.write("src/price.ts", &parts.replace(" || count < 1", ""))?;
+    project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
+    let message = "none: it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 5, message)]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_case_of_lines_that_the_change_only_takes_away_can_go_and_is_named() -> Fine {
     if ran_apart()? {
