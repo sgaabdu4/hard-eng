@@ -65,13 +65,6 @@ fn end_marker(body: &str) -> String {
     )
 }
 
-/// Only the words count, because a formatter adds blank lines and wraps long ones.
-fn words_digest(text: &str) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let digest = sha256_hex(words.join(" ").as_bytes());
-    digest.get(..16).unwrap_or(&digest).to_owned()
-}
-
 fn failed(error: GitError) -> InstallError {
     InstallError::new(error.0, "repair that fault".into())
 }

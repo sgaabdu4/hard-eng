@@ -15,6 +15,7 @@ concurrency:
 
 jobs:
   stage:
+    name: stage
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -23,7 +24,9 @@ jobs:
       verify: ${{ steps.stage.outputs.verify }}
     permissions:
       contents: read
+      # The runs of the pull request that this push merged, and their records.
       actions: read
+      # Which pull request that was.
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,6 +58,7 @@ jobs:
           retention-days: 7
 
   check:
+    name: check
     needs: stage
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
     runs-on: ubuntu-24.04
@@ -88,7 +92,9 @@ jobs:
           COMMAND: ${{ github.job }}
         run: test "$COMMAND" != check || .he/hard-eng packages refresh --base "$BASE_SHA"
       - name: Run the command
-        run: .he/hard-eng ${{ github.job }} --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
+        env:
+          COMMAND: ${{ github.job }}
+        run: .he/hard-eng "$COMMAND" --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
       - name: Keep the records
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -101,6 +107,7 @@ jobs:
           retention-days: 14
 
   verify:
+    name: verify
     needs: stage
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
     runs-on: ubuntu-24.04

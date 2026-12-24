@@ -1,4 +1,4 @@
-use super::{Existing, InstallError, Target, failed, read, refuse_no_folder, words_digest};
+use super::{Existing, InstallError, Target, failed, read, refuse_no_folder};
 use crate::git::{self, shell_word, shown};
 use crate::jobs::WORKFLOW;
 use crate::project::{self, Project};
@@ -35,7 +35,12 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
     let Some(lock) = read(&root.join(LOCK), LOCK)? else {
         return Ok(None);
     };
-    refuse_ignored(root)?;
+    if let Some(name) = ignored(root, &[LOCK, PROGRAM, FETCH])? {
+        return Err(InstallError::new(
+            format!("{}.", why_ignored(name)),
+            step_for_ignored(name),
+        ));
+    }
     let builds = builds(&lock.text).map_err(|why| {
         InstallError::new(
             format!("{LOCK} is not a lock file of Hard Eng: {why}."),
@@ -57,23 +62,28 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
     Ok(Some(Pin { files, open }))
 }
 
-/// A lock file that Git ignores would pin this clone alone.
-fn refuse_ignored(root: &Path) -> Result<(), InstallError> {
+/// The first of these files that Git ignores: it would stay in this clone alone.
+fn ignored<'a>(root: &Path, names: &[&'a str]) -> Result<Option<&'a str>, InstallError> {
     let Ok(place) = root.canonicalize() else {
-        return Ok(());
+        return Ok(None);
     };
     let Ok(top) = git::repository(&place) else {
-        return Ok(());
+        return Ok(None);
     };
-    for name in [LOCK, PROGRAM, FETCH] {
+    for name in names {
         if git::is_ignored(&top, &place.join(name)).map_err(failed)? {
-            return Err(InstallError::new(
-                format!("Git ignores {name}, so no other clone would get it."),
-                format!("take out the line that `git check-ignore -v {name}` names"),
-            ));
+            return Ok(Some(name));
         }
     }
-    Ok(())
+    Ok(None)
+}
+
+fn why_ignored(name: &str) -> String {
+    format!("Git ignores {name}, so no other clone would get it")
+}
+
+fn step_for_ignored(name: &str) -> String {
+    format!("take out the line that `git check-ignore -v {name}` names")
 }
 
 /// The program of each platform, by the rules of `release/fetch.sh`.
@@ -84,7 +94,8 @@ fn builds(text: &str) -> Result<BTreeMap<&str, &str>, String> {
                 .bytes()
                 .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     };
-    let mut lines = text.lines();
+    let is_allowed = |c: char| c.is_ascii_alphanumeric() || " ./:_-".contains(c);
+    let mut lines = text.strip_suffix('\n').unwrap_or(text).split('\n');
     if lines.next() != Some("hard-eng-lock 1") {
         return Err("its first line is not `hard-eng-lock 1`".into());
     }
@@ -93,10 +104,13 @@ fn builds(text: &str) -> Result<BTreeMap<&str, &str>, String> {
         let words: Vec<&str> = line.split(' ').collect();
         match *words {
             [name, archive, program, address]
-                if PLATFORMS.contains(&name)
+                if line.chars().all(is_allowed)
+                    && PLATFORMS.contains(&name)
                     && is_sha256(archive)
                     && is_sha256(program)
-                    && address.starts_with("https://") =>
+                    && address
+                        .strip_prefix("https://")
+                        .is_some_and(|rest| !rest.is_empty()) =>
             {
                 if builds.insert(name, program).is_some() {
                     return Err(format!("it has two lines for {name}"));
@@ -178,6 +192,13 @@ fn workflow(
             "the hosted machine has no Dart or Flutter yet, so `check` would refuse there".into(),
         ));
     }
+    if let Some(name) = ignored(root, &[WORKFLOW, project::FILE])? {
+        return Ok(Err(format!(
+            "{}. Next step: {}, then run install again",
+            why_ignored(name),
+            step_for_ignored(name)
+        )));
+    }
     let named = Project::base_branch(root)
         .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
     let mut files = Vec::new();
@@ -233,7 +254,7 @@ fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target,
     }
     let new = old
         .as_ref()
-        .is_none_or(|old| words_digest(&old.text) != words_digest(&text))
+        .is_none_or(|old| lines_digest(&old.text) != lines_digest(&text))
         .then(|| (text, old.as_ref().map(|old| old.permissions.clone())));
     Ok(Target {
         name: WORKFLOW.to_owned(),
@@ -243,10 +264,17 @@ fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target,
     })
 }
 
+/// A formatter may add or remove blank lines. Each other change can give the workflow another meaning.
+fn lines_digest(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let digest = sha256_hex(lines.join("\n").as_bytes());
+    digest.get(..16).unwrap_or(&digest).to_owned()
+}
+
 fn stamp(body: &str) -> String {
     format!(
         "# Written by `hard-eng install`, sha256:{}. Keep your own jobs in another file.",
-        words_digest(body)
+        lines_digest(body)
     )
 }
 
