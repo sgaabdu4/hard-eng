@@ -27,18 +27,23 @@ lint() {
     listed_files
 }
 
-# Each test file stands in the one program and in the table of times, and each name there has its file.
+# Each test file stands directly in tests/, in the one program and in the table of times, and each name there has its file.
 listed_files() {
     names=$(for file in tests/*.rs; do [ ! -e "$file" ] || basename "$file" .rs; done | LC_ALL=C sort)
+    for file in tests/*/main.rs; do
+        [ -e "$file" ] && [ "$file" != tests/all/main.rs ] || continue
+        echo "gate: no part runs $file. Put its tests in a file directly in tests/." >&2
+        exit 1
+    done
     [ -n "$names" ] || return 0
     for list in tests/all/main.rs tests/seconds.txt; do
         case $list in
             *.rs) found=$(sed -n 's/^mod \(.*\);$/\1/p' "$list" | LC_ALL=C sort) ;;
             *) found=$(sed 's/^[0-9]* //' "$list" | LC_ALL=C sort) ;;
         esac
-        other=$(printf '%s\n' "$names" "$found" | LC_ALL=C sort | uniq -u)
-        if [ -n "$other" ]; then
-            echo "gate: $list and the files of tests/ differ in: $other" >&2
+        if [ "$names" != "$found" ]; then
+            other=$(printf '%s\n' "$names" "$found" | LC_ALL=C sort | uniq -c | awk '$1 != 2 { print $2 }')
+            echo "gate: $list must hold each file of tests/ one time. Look at: $other" >&2
             exit 1
         fi
     done
@@ -74,7 +79,10 @@ guarded() {
     scratch=$scratch/run.$$
     export HARD_ENG_TEST_SCRATCH="$scratch"
     guard=$(mktemp -d)
-    trap 'rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
+    other=
+    trap '[ -z "$other" ] || kill "$other" 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
     export HARD_ENG_TEST_GUARD="$guard"
     export XDG_DATA_HOME="$guard"
@@ -129,6 +137,7 @@ run_named() {
     fi
     if [ -n "$beside" ]; then
         wait "$other" || ended=$?
+        other=
         cat "$guard.beside"
     fi
     return "$ended"
