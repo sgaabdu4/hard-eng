@@ -58,6 +58,7 @@ pub enum Unread {
     PageMoved,
     PageIsMoving,
     PageIsLoading,
+    PageIsWaiting,
     PageChanges,
     PageBlank,
     PageWidth(u32),
@@ -85,6 +86,9 @@ impl fmt::Display for Unread {
             Unread::PageIsLoading => {
                 out.write_str("a font or an image of the page is not there after 10 seconds")
             }
+            Unread::PageIsWaiting => out.write_str(
+                "a request of the page has no answer after 10 seconds; when the app holds a request open, name an element of the finished page with --see",
+            ),
             Unread::PageChanges => out.write_str(
                 "the page changes while it is measured, three times one after the other; give the app fixed data and a fixed time",
             ),
@@ -843,6 +847,17 @@ fn requests(
     });
     let failed = failed.collect();
     Ok((failed, addresses))
+}
+
+/// Whether the page has no answer yet to a request that can change what it shows. Until then the tool names neither a status nor an error.
+pub(crate) fn is_waiting(answer: &str) -> Result<bool, Unread> {
+    let told: RequestsData = data(answer)?;
+    Ok(told.requests.iter().any(|request| {
+        let kinds = ["Document", "Script", "Stylesheet", "Fetch", "XHR"];
+        kinds.contains(&request.resource_type.as_str())
+            && request.status.is_none()
+            && request.error.is_none()
+    }))
 }
 
 /// The address without the one of the app and without a query.

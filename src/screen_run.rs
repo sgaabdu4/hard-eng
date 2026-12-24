@@ -9,7 +9,8 @@ use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
     LATE_VIEW, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, capture, done, elements,
-    elements_script, is_filled, is_shown, is_still, look, look_script, place_key, start_script,
+    elements_script, is_filled, is_shown, is_still, is_waiting, look, look_script, place_key,
+    start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -52,6 +53,9 @@ const BROWSERS: &str = "screen";
 const IDLE_TIME: &str = "2m";
 /// How long a stop signal waits at most before a call of the browser tool ends.
 const STOP_TIME: Duration = Duration::from_millis(50);
+const ANSWER_TIME: Duration = Duration::from_secs(10);
+/// `--see` names an element of the finished page, so a request that the app holds open costs less time.
+const NAMED_TIME: Duration = Duration::from_secs(3);
 /// A page that changes one time, such as from its loading view to its content, is measured again.
 const STEADY_ROUNDS: usize = 3;
 const SHOWN_WAYS: usize = 5;
@@ -686,7 +690,7 @@ impl<'a> Browser<'a> {
             self.sign_in(asked.origin, sign_in)?;
         }
         self.act(&["open", &address])?;
-        self.act(&["wait", "--load", "networkidle"])?;
+        self.answered(entry)?;
         self.see_all(entry)?;
         for (at, step) in steps.iter().enumerate() {
             if dead == Some(at) {
@@ -698,7 +702,7 @@ impl<'a> Browser<'a> {
             })?;
         }
         if !steps.is_empty() {
-            self.act(&["wait", "--load", "networkidle"])?;
+            self.answered(entry)?;
             self.see_all(entry)?;
         }
         if asked.state == Some(LATE_VIEW) {
@@ -715,6 +719,33 @@ impl<'a> Browser<'a> {
             })?;
         }
         Ok(())
+    }
+
+    /// The tool takes a page for quiet while a request is still without an answer, so the requests are read too.
+    fn answered(&self, entry: Entry<'_>) -> Result<(), Why> {
+        let limit = match entry.see {
+            [] => ANSWER_TIME,
+            _ => NAMED_TIME,
+        };
+        self.act(&["wait", "--load", "networkidle"])?;
+        let start = Instant::now();
+        let mut waited = None;
+        loop {
+            let requests = self.call(&["network", "requests"], "")?;
+            if is_waiting(&requests).map_err(Why::Unread)? {
+                if start.elapsed() > limit {
+                    return match entry.see {
+                        [] => Err(Why::Unread(Unread::PageIsWaiting)),
+                        _ => Ok(()),
+                    };
+                }
+                waited = Some(Instant::now());
+            } else if waited.is_none_or(|last| last.elapsed() > QUIET_TIME) {
+                // The last answer can bring the next request.
+                return Ok(());
+            }
+            std::thread::sleep(POLL_TIME);
+        }
     }
 
     /// The look when the last click and each key after it do nothing, or with no step when none is a click. A later step that then fails proves that the click does something.
@@ -1672,6 +1703,54 @@ fn new_line<'a>(new: &New, way: impl Fn(&str) -> Option<&'a String>) -> String {
     )
 }
 
+/// Where a system keeps its fonts and the choice between them.
+fn font_places() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let own = [
+        ".fonts",
+        ".fonts.conf",
+        ".local/share/fonts",
+        ".config/fontconfig",
+        "Library/Fonts",
+    ];
+    let shared = [
+        "/etc/fonts",
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        "/Library/Fonts",
+        "/System/Library/Fonts",
+    ];
+    let own = own.iter().filter_map(|one| Some(home.as_ref()?.join(one)));
+    own.chain(shared.map(PathBuf::from)).collect()
+}
+
+/// The digest of the name, size and time of each font file. Text is wider in another font, so a capture belongs to its fonts.
+fn fonts(places: &[PathBuf]) -> String {
+    let mut found = BTreeSet::new();
+    let mut folders = BTreeSet::new();
+    let mut waiting = places.to_vec();
+    while let Some(path) = waiting.pop() {
+        let Ok(held) = fs::metadata(&path) else {
+            continue;
+        };
+        if held.is_dir() {
+            // A link can lead back to a folder above.
+            if fs::canonicalize(&path).is_ok_and(|real| folders.insert(real)) {
+                let inside = fs::read_dir(&path).into_iter().flatten().flatten();
+                waiting.extend(inside.map(|one| one.path()));
+            }
+            continue;
+        }
+        found.insert(format!(
+            "{path:?} {} {:?}",
+            held.len(),
+            held.modified().ok()
+        ));
+    }
+    let lines: Vec<String> = found.into_iter().collect();
+    tools::sha256_hex(lines.join("\n").as_bytes())
+}
+
 const TOOL: &str = "agent-browser";
 const BROWSER: &str = "chrome-headless-shell";
 
@@ -1723,7 +1802,8 @@ impl Installed {
         let program = plan.browser.as_deref()?;
         let real = fs::canonicalize(program).ok()?;
         let folder = real.parent()?;
-        let name = tools::sha256_hex(program.file_name()?.as_encoded_bytes());
+        let name = program.file_name()?.as_encoded_bytes();
+        let name = tools::sha256_hex(&[name, fonts(&font_places()).as_bytes()].concat());
         let read = || {
             Ok(Sources {
                 base,
