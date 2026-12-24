@@ -58,7 +58,7 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
         CLAUDE => "Bash|Monitor|PowerShell|AskUserQuestion|Artifact",
         _ => "Bash",
     };
-    let mut events = vec![
+    vec![
         ("SessionStart", "", json!({ "hooks": [(short())] })),
         ("UserPromptSubmit", "", json!({ "hooks": [(short())] })),
         (
@@ -71,15 +71,28 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
             "",
             json!({ "hooks": [(handler(command, turn_end_seconds()))] }),
         ),
-    ];
-    if name == CLAUDE {
-        events.push((
-            "PostToolUse",
-            "AskUserQuestion",
-            json!({ "matcher": "AskUserQuestion", "hooks": [(short())] }),
-        ));
+    ]
+}
+
+/// The tools whose finished call the hook reads: the question tool of Claude Code, and the MCP tools, which a
+/// service row can name. The matcher of the client starts the hook for no other tool.
+fn place_after_tool(name: &str, groups: &CstArray) {
+    let read: &[&str] = match name {
+        CLAUDE => &["AskUserQuestion", "mcp__.*"],
+        _ => &["mcp__.*"],
+    };
+    let open: Vec<&str> = read
+        .iter()
+        .copied()
+        .filter(|tool| !has_wrapper("PostToolUse", tool, groups))
+        .collect();
+    if open.is_empty() {
+        remove_own(groups, None);
+        return;
     }
-    events
+    let matcher = open.join("|");
+    let group = json!({ "matcher": (matcher), "hooks": [(handler(SHORT.to_string()))] });
+    put_own(groups, group);
 }
 
 /// The text of a hook file with the hooks of Hard Eng, and each other byte as it was where the form allows it.
@@ -128,6 +141,10 @@ pub(super) fn place(
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
         place_group(event, tool, &groups, group);
     }
+    let groups = hooks
+        .array_value_or_create("PostToolUse")
+        .ok_or_else(|| shape(name, "hooks.PostToolUse"))?;
+    place_after_tool(name, &groups);
     Ok(root.to_string())
 }
 

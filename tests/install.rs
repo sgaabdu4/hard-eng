@@ -1772,11 +1772,11 @@ const NEW_HOOKS: &str = r#"{
 }
 "#;
 
-/// The group for the question tool, which only Claude Code has.
-const NEW_QUESTIONS: &str = r#",
+/// The group for a finished call: of an MCP tool, and in Claude Code also of the question tool.
+const NEW_CALLS: &str = r#",
     "PostToolUse": [
       {
-        "matcher": "AskUserQuestion",
+        "matcher": "AskUserQuestion|mcp__.*",
         "hooks": [
           {
             "type": "command",
@@ -1790,10 +1790,10 @@ const NEW_QUESTIONS: &str = r#",
 }
 "#;
 
-/// The text with the group that Claude Code gets, which also reads the cards of its question tool and the pages that it publishes.
+/// The text with the groups that the client gets. Only Claude Code has the question tool and the tool that publishes pages.
 fn for_client(name: &str, text: &str) -> String {
     if name != ".claude/settings.json" {
-        return text.to_owned();
+        return text.replace("\"AskUserQuestion|mcp__.*\"", "\"mcp__.*\"");
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
@@ -1802,11 +1802,8 @@ fn for_client(name: &str, text: &str) -> String {
 }
 
 fn new_hooks(name: &str) -> String {
-    if name == ".codex/hooks.json" {
-        return NEW_HOOKS.to_owned();
-    }
     let start = NEW_HOOKS.strip_suffix("\n  }\n}\n").unwrap_or_default();
-    for_client(name, &format!("{start}{NEW_QUESTIONS}"))
+    for_client(name, &format!("{start}{NEW_CALLS}"))
 }
 
 #[test]
@@ -1824,7 +1821,10 @@ fn install_writes_the_hooks_of_each_client_and_a_second_run_writes_nothing() -> 
     }
     support::write(&root, ".codex/hooks.json", "")?;
     installed(&root)?;
-    assert_eq!(read(&root, ".codex/hooks.json")?, NEW_HOOKS);
+    assert_eq!(
+        read(&root, ".codex/hooks.json")?,
+        new_hooks(".codex/hooks.json")
+    );
     fs::remove_file(root.join(".claude/settings.json"))?;
     assert_eq!(
         installed(&root)?,
@@ -1875,11 +1875,13 @@ fn a_wrapper_of_the_person_for_an_answer_event_leaves_no_own_group_beside_it() -
     let root = scratch::scratch("install-hooks-answers")?;
     let name = ".claude/settings.json";
     let wrapper = |matcher: &str| serde_json::json!([{ "matcher": matcher, "hooks": [{ "type": "command", "command": "env hard-eng hook" }] }]);
-    for (matcher, count) in [
-        ("AskUserQuestion", 1),
-        ("Edit|AskUserQuestion", 1),
-        ("", 1),
-        ("Edit", 2),
+    for (matcher, own) in [
+        ("AskUserQuestion", Some("mcp__.*")),
+        ("Edit|AskUserQuestion", Some("mcp__.*")),
+        ("mcp__.*", Some("AskUserQuestion")),
+        ("AskUserQuestion|mcp__.*", None),
+        ("", None),
+        ("Edit", Some("AskUserQuestion|mcp__.*")),
     ] {
         let text = serde_json::json!({ "hooks": {
             "UserPromptSubmit": wrapper("x"), "PostToolUse": wrapper(matcher),
@@ -1889,7 +1891,13 @@ fn a_wrapper_of_the_person_for_an_answer_event_leaves_no_own_group_beside_it() -
         let now: Value = serde_json::from_str(&read(&root, name)?)?;
         let groups = |event: &str| now["hooks"][event].as_array().map(Vec::len);
         assert_eq!(groups("UserPromptSubmit"), Some(1), "{now}");
+        let count = 1 + usize::from(own.is_some());
         assert_eq!(groups("PostToolUse"), Some(count), "{matcher}: {now}");
+        assert_eq!(
+            now["hooks"]["PostToolUse"][1]["matcher"].as_str(),
+            own,
+            "{matcher}: {now}"
+        );
     }
     Ok(())
 }
@@ -1913,8 +1921,8 @@ const OWN_START: &str = r#"            {
                     }
                 ]
             }"#;
-const OWN_QUESTION: &str = r#"            {
-                "matcher": "AskUserQuestion",
+const OWN_CALLS: &str = r#"            {
+                "matcher": "AskUserQuestion|mcp__.*",
                 "hooks": [
                     {
                         "type": "command",
@@ -1935,7 +1943,7 @@ const OWN_STOP: &str = r#"            {
 
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(
-        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_QUESTION}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_CALLS}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
         guards.join(",\n"),
         stops.join(",\n"),
     )

@@ -31,6 +31,12 @@ pub(super) enum Kind {
         input: Value,
         transcript: Option<PathBuf>,
     },
+    /// A call of an MCP tool has ended.
+    Called {
+        tool: String,
+        input: Value,
+        answer: Value,
+    },
     /// A message to the session, or an answer in the question tool.
     Heard {
         words: Words,
@@ -180,6 +186,11 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "PreToolUse" if input.tool_name == "Artifact" => Kind::Page {
             input: input.tool_input,
             transcript: input.transcript_path,
+        },
+        "PostToolUse" if input.tool_name.starts_with("mcp__") => Kind::Called {
+            tool: input.tool_name,
+            input: input.tool_input,
+            answer: input.tool_response,
         },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),

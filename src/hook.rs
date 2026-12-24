@@ -10,6 +10,7 @@ use crate::install::START;
 use crate::live_data;
 use crate::project::Project;
 use crate::question_card;
+use crate::service_call;
 use crate::tools::sha256_hex;
 use crate::work::{Found, Summary};
 use event::{Client, Event, Kind, Reply, Words};
@@ -127,6 +128,16 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             Some(Reply::Deny(question_card::HELPER.into()))
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
+        Kind::Called {
+            tool,
+            input,
+            answer,
+        } => {
+            let root = project(&event).ok()?;
+            let base = base_commit(&root).ok();
+            let line = service_call::heard(&root, base.as_deref(), tool, input, answer)?;
+            Some(Reply::Context("PostToolUse", line))
+        }
         Kind::TurnEnd { has_helper } => {
             let has_helper = *has_helper;
             turn_end(event, has_helper, check)

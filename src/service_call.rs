@@ -1,0 +1,122 @@
+//! A finished MCP call as the run of a service row. It reads only what the client sent.
+
+use crate::criteria::ServiceCall;
+use crate::git;
+use crate::service::{self, ServiceRow};
+use crate::service_record::{Inputs, Place};
+use crate::stored_proof;
+use crate::work::CheckError;
+use serde_json::Value;
+use std::path::Path;
+
+/// The line for the agent, when a row asks for this tool.
+pub(crate) fn heard(
+    root: &Path,
+    base: Option<&str>,
+    tool: &str,
+    input: &Value,
+    answer: &Value,
+) -> Option<String> {
+    let call = Call {
+        root,
+        base,
+        tool,
+        input,
+        answer,
+    };
+    match call.record() {
+        Ok(lines) => (!lines.is_empty()).then(|| lines.join("\n")),
+        Err(error) => Some(format!(
+            "Hard Eng: this call of {tool} could not be recorded: {error}. Next step: repair that, then call the tool again."
+        )),
+    }
+}
+
+struct Call<'a> {
+    root: &'a Path,
+    /// Not known in a clone with no base branch; then each row counts as one of this change.
+    base: Option<&'a str>,
+    tool: &'a str,
+    input: &'a Value,
+    answer: &'a Value,
+}
+
+impl Call<'_> {
+    fn record(&self) -> Result<Vec<String>, CheckError> {
+        let mut lines = Vec::new();
+        for found in git::working_files_holding(self.root, self.tool)? {
+            let file = git::plain_path(found.as_bytes());
+            let Some(body) = git::read_project_file(self.root, &found) else {
+                continue;
+            };
+            if !file.ends_with(".json") || !stored_proof::is_criteria(&file, &body) {
+                continue;
+            }
+            let Ok(text) = String::from_utf8(body) else {
+                continue;
+            };
+            let reading = service::read(&text)?;
+            for row in service::rows(&reading, &text) {
+                if matches!(row.call, ServiceCall::Tool(tool) if tool == self.tool) {
+                    lines.extend(self.of_row(&file, row)?);
+                }
+            }
+        }
+        Ok(lines)
+    }
+
+    fn of_row(&self, file: &str, row: ServiceRow<'_>) -> Result<Option<String>, CheckError> {
+        let landed: Vec<String> = self.base.map(str::to_owned).into_iter().collect();
+        if service::is_settled(self.root, &landed, file, &row.raw)? {
+            return Ok(None);
+        }
+        let (tool, id) = (self.tool, row.id);
+        let not = if self.answer.is_null() {
+            Some(format!(
+                "the event holds no answer of {tool}, so this call is no record of row {id} of {file}."
+            ))
+        } else if is_error(self.answer) {
+            Some(format!(
+                "the call of {tool} failed, so it is no record of row {id} of {file}."
+            ))
+        } else if !holds(self.input, &row.raw["proof"]["input"]) {
+            Some(format!(
+                "row {id} of {file} asks for {tool} with another input, so this call is no record of it."
+            ))
+        } else {
+            None
+        };
+        if let Some(line) = not {
+            return Ok(Some(format!("Hard Eng: {line}")));
+        }
+        Place::of(self.root, file, &row.raw)?.write(
+            self.root,
+            Inputs::Tool(tool.to_owned()),
+            vec![tool.to_owned()],
+            None,
+        )?;
+        Ok(Some(format!(
+            "Hard Eng: this call is recorded for row {id} of {file} ({}, {}).",
+            row.service, row.environment
+        )))
+    }
+}
+
+/// The MCP result of a failed call says so.
+fn is_error(answer: &Value) -> bool {
+    let is_marked = |one: &Value| one["isError"] == true || one["is_error"] == true;
+    is_marked(answer) || answer.as_array().into_iter().flatten().any(is_marked)
+}
+
+/// Whether `input` has each key of `wanted` with its value; an object may have more keys, at each depth.
+fn holds(input: &Value, wanted: &Value) -> bool {
+    match wanted {
+        Value::Object(wanted) => {
+            input.is_object()
+                && wanted
+                    .iter()
+                    .all(|(key, value)| input.get(key).is_some_and(|given| holds(given, value)))
+        }
+        _ => input == wanted,
+    }
+}

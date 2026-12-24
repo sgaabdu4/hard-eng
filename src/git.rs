@@ -3167,6 +3167,29 @@ pub(crate) fn files_holding<'a>(
         .collect()
 }
 
+/// The files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
+pub(crate) fn working_files_holding(root: &Path, word: &str) -> Result<Vec<String>, GitError> {
+    let args = [
+        "grep",
+        "-l",
+        "-z",
+        "-a",
+        "-F",
+        "--untracked",
+        "--no-full-name",
+        "--no-color",
+        "-e",
+        word,
+        "--",
+        ".",
+    ];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    split_nul(&succeeded(&args, output)?)
+}
+
 /// The name that `plain_path` wrote as `text`.
 pub(crate) fn name_of(text: &str) -> Option<String> {
     let mut parts = text.split('%');
