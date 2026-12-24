@@ -1153,6 +1153,30 @@ fn a_submodule_commit_that_no_clone_holds_is_no_lost_object() -> Tested {
 }
 
 #[test]
+fn a_changed_submodule_commit_shows_when_a_setting_hides_it_from_git() -> Tested {
+    let lab = Lab::new("review-submodule-ignore")?;
+    let settings = "[submodule \"part\"]\n\tpath = part\n\turl = ./part\n\tignore = all\n";
+    let put = |id: &str| -> Tested {
+        let entry = format!("160000,{},part", id.repeat(40));
+        lab.git(&["update-index", "--add", "--cacheinfo", &entry])?;
+        lab.git(&["commit", "-q", "-m", "part"])?;
+        Ok(())
+    };
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, ".gitmodules", settings)?;
+    lab.git(&["add", ".gitmodules"])?;
+    put("1")?;
+    fs::create_dir_all(lab.root.join("part"))?;
+    lab.git(&["switch", "-q", "-C", "work"])?;
+    put("2")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(brief.out.contains("\nChanged files:\n  part\n"));
+    assert!(brief.out.contains("\n+Subproject commit 2222"));
+    Ok(())
+}
+
+#[test]
 fn a_form_that_the_command_does_not_know_gives_the_usage() -> Tested {
     let lab = Lab::new("review-usage")?;
     let base = ["review", "--base", "main"];
