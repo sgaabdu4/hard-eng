@@ -710,7 +710,7 @@ fn missing_generated_files_give_one_line_and_the_command() -> Fine {
         "'package:app/a.freezed.dart'",
     )?;
     report.add("lib/b.dart", "undefined_class", "import")?;
-    let line = "2 generated files that Git ignores are missing, the first is app/lib/a.freezed.dart, named by app/lib/a.dart:1. Run `dart run build_runner build` in app. Then check again, or remove the reference. 4 findings that follow from it are not listed";
+    let line = "2 generated files that Git ignores are missing, the first is app/lib/a.freezed.dart, named by app/lib/a.dart:1. Run `dart run build_runner build` in app. Then check again, or remove the reference. 4 findings that follow from this are not listed";
     let (said, passed, _) = project.check()?;
     assert!(!passed && said.contains(line), "{said}");
     assert!(
@@ -770,7 +770,7 @@ fn only_undefined_names_that_can_come_from_a_missing_generated_file_are_left_out
     write(app, OPTIONS, "include: package:lost/all.yaml\n")?;
     let mut report = Report::new(&project);
     report.add("lib/a.dart", "uri_has_not_been_generated", "'a.g.dart'")?;
-    let one = "1 finding that follows from it is not listed";
+    let one = "1 finding that follows from this is not listed";
     let (said, _, _) = project.check()?;
     assert!(said.contains(one), "{said}");
     report.add("lib/a.dart", "undefined_function", "_made")?;
@@ -806,7 +806,7 @@ fn only_undefined_names_that_can_come_from_a_missing_generated_file_are_left_out
     }
     for words in [
         "1 generated file that Git ignores is missing, the first is app/lib/a.g.dart, named by app/lib/a.dart:1.",
-        "3 findings that follow from it are not listed",
+        "3 findings that follow from this are not listed",
     ] {
         assert!(said.contains(words), "{words}: {said}");
     }

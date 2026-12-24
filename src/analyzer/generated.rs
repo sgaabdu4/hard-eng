@@ -220,8 +220,8 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         n => format!("{n} generated files that Git ignores are"),
     };
     let left_out = match count - kept.len() {
-        1 => "1 finding that follows from it is".to_owned(),
-        n => format!("{n} findings that follow from it are"),
+        1 => "1 finding that follows from this is".to_owned(),
+        n => format!("{n} findings that follow from this are"),
     };
     let mut lines = vec![format!(
         "{}: {files} missing, the first is {}{cause}. {} Then check again, or remove the reference. {left_out} not listed, see {}",
