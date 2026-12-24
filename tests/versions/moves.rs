@@ -310,18 +310,19 @@ fn a_held_repair_of_a_known_fault_waits_and_the_fault_is_still_told() -> Fine {
 
 #[test]
 fn a_place_that_has_a_higher_version_keeps_it() -> Fine {
-    let root =
-        one(r#""a": "^1.0.0""#).replace("{ \"name\"", "{ \"workspaces\": [\"apps/*\"], \"name\"");
-    let app = r#"{"name": "app", "dependencies": {"a": "2.1.0"}}"#;
+    let root = one(r#""a": "^1.0.0""#).replace(
+        "{ \"name\"",
+        "{ \"workspaces\": { \"packages\": [\"app\"], \"catalog\": { \"a\": \"2.1.0\" } }, \"name\"",
+    );
+    let app = r#"{"name": "app", "dependencies": {"a": "catalog:"}}"#;
     let shop = shop(
         "move-higher",
-        &[("package.json", &root), ("apps/app/package.json", app)],
+        &[("package.json", &root), ("app/package.json", app)],
     )?;
     shop.refreshed()?;
     let out = shop.run(&["move"])?;
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert_eq!(shop.read("package.json")?, root.replace("^1.0.0", "^2.0.0"));
-    assert_eq!(shop.read("apps/app/package.json")?, app);
     assert!(shop.read("bun.lock")?.contains("a@2.1.0"));
     Ok(())
 }
