@@ -57,7 +57,7 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner's messages of 23 Dec 2026, as the coordinator passed them on: "get all the 220+ issues done" and "giving you full autonomy right now"; the coordinator owns review, push and delivery.
 Decision: a hook is inside the repository when its folder, with links followed, is below the real root and not in `.git`. The hook's own link is not followed.
-Decision: Husky runs the file two folder names above the path that Git uses (`dirname` of `dirname`), read as text. The installed Husky ran `.husky/<hook>` for `.husky/_`, `.husky/_/.`, `.husky//_`, a link inside `.husky`, and a linked parent folder. For a link in another folder (`hk` to `.husky/_`) it ran no project hook. There the result stays as on the base: a launcher in `.husky/` would never run, so the checks before a push would be lost.
+Decision: Husky runs the file two folder names above the path that Git uses (`dirname` of `dirname`), read as text. The installed Husky ran `.husky/<hook>` for `.husky/_`, `.husky/_/.`, `.husky//_`, a link inside `.husky`, and a linked parent folder. For a link in another folder (`hk` to `.husky/_`) it ran no project hook. There no project hook is chained: a launcher in `.husky/` would never run, so the checks before a push would be lost.
 Decision: PATH cannot fix `npx bun`. With Bun 1.4.5 on PATH, the real `npx --yes bun --version` printed 1.5.0: npx runs its own copy of the npm package. So this form starts the store's Bun directly, as `bunx` does since #1631. This departs from the brief, which asks for an unchanged command; that holds for the shell forms.
 Decision: the types gate gives Pyrefly a file list, and the real Pyrefly 1.5.3 reads each listed file, also when a setting excludes it. So the two settings alone change nothing in the gate. The gate adds the project's own Python files in dot folders to its list when the package has `disable-project-excludes-heuristics = true`.
 Decision: a file in a dot folder stays out of the list when the project's own `project-excludes` name it. Real runs of Pyrefly 1.5.3 gave the rule: `*` and `?` also match `/`, `**/` also matches no folder, a pattern that names a folder covers all below it, and case counts. The reader and the real tool ran on the same 109 pattern lists: 92 agree, none differ, and 17 are not read. A list with a pattern that is not read adds no file.
@@ -77,7 +77,7 @@ Role `tests` or `tests-behind-utc`. "Store first" means that the store's Bun fol
 | a shell script in which `bun` has only setup words: `install`, `i`, `add`, `remove`, `update`, `pm`, `--version`, `-v`, `--revision` | exactly as on the base |
 | `sh` or `bash` with a script file, then `-c` and words | exactly as on the base |
 | `npx bun …`, `npx --yes bun …`, `npx -y bun …` | starts the store's Bun with the words after `bun` |
-| a script with `bun` only as an argument, in a path, in a comment or in a quoted argument | exactly as on the base |
+| a script with `bun` only as an argument, in a path, in a comment, in a quoted argument, or alone, as in a pattern of `case` | exactly as on the base |
 | `npx <other tool> … bun`, `npx bun@<version>`, `npx bunx`, `npx` with another option | exactly as on the base |
 | each other command and each other role | exactly as on the base |
 
@@ -120,6 +120,9 @@ Execution: One builder for the first build, in the order #1721, #1491, #1616, #1
 - Boundary: reads and writes stay inside the project and the tool store.
 - Limit: a login shell (`bash -lc`) runs `/etc/profile`, which on some systems sets PATH anew. Then the store's Bun is not first, and the gate runs the Bun of that PATH. Use `bash -c`. No login shell was run: the session of the builder refused that probe, so this limit is not tested. A script that sets PATH has the same limit.
 - Limit: a script that starts Bun by a path or through `npx bun`, and `npx <wrapper> … bun`, keep the Bun of the base.
+- Limit: a script that starts Bun behind another program or a redirection (`timeout 60 bun …`, `nohup bun …`, `env -u X bun …`), in `$(…)`, `eval` or a second `sh -c`, and a gate that starts with `env sh`, `dash` or `zsh`, keep the Bun of the base. #1616 stays open for these.
+- Limit: a list such as `arr=(bun test)` counts as a start of Bun.
+- Limit: a run of Pyrefly by hand in a new project reads a virtual environment with another name than `.venv` when `.gitignore` does not name it. The gate does not.
 - Limit: only the setup words in the table count as setup. `bun ci`, `bun a`, `bun rm` and `bun` with an option before the setup word count as a start of Bun.
 - Limit: a shell with `--rcfile <file>`, or with another word between `-c` and the script, keeps the result of the base.
 - Limit: the types gate does not read `project-includes`, so a dot folder file outside them is added.

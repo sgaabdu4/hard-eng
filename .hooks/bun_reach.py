@@ -54,7 +54,10 @@ def script_bun(script: str) -> str | None:
     for _, line, _ in logical_shell_lines(script):
         for segment in split_shell_segments(line):
             for word, after in pairwise([*segment.tokens, ""]):
-                if word == "bun" and after in SETS_UP:
+                # With no word after it, the name is a pattern of `case` or a function, or Bun prints its help.
+                if word in BUN_NAMES and (
+                    not after or (word == "bun" and after in SETS_UP)
+                ):
                     break
                 if word in BUN_NAMES:
                     return word
