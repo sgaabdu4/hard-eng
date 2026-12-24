@@ -7,11 +7,16 @@ from dataclasses import dataclass
 
 PAGE_TEXT = "document.body ? document.body.innerText : ''"
 QUIET_MS = 5000
+MARK_MS = 60_000
 STAMP = re.compile(r"\d{10,}(\.\d+)?")
+CACHE_MARK = (
+    "(number) => Math.abs(number * (number.split('.')[0].length < 12 ? 1000 : 1)"
+    f" - performance.timeOrigin - entry.start) < {MARK_MS} ? '0' : number"
+)
 TEXT_AND_REQUESTS = (
     f"((sent) => [{PAGE_TEXT}, sent.filter((entry) => !entry.end"
     f" || performance.now() - entry.start < {QUIET_MS}).length,"
-    f" new Set(sent.map((entry) => entry.key.replace(/{STAMP.pattern}/g, '0'))).size < sent.length])"
+    f" new Set(sent.map((entry) => entry.key.replace(/{STAMP.pattern}/g, {CACHE_MARK}))).size < sent.length])"
     "((window.__heRequests || []).filter((entry) => !entry.prefetch))"
 )
 REQUESTS = (
@@ -60,7 +65,7 @@ Step = Callable[..., str]
 
 @dataclass
 class Held:
-    """The held page: its text, layout, loading marks and skeleton bones, the loaded page's marks (None when unknown), whether it is a loading view, the keys of its data requests, the number that the loaded page sends only after a reply, the wait selectors that it shows already and the frame parts of the loaded page."""
+    """The held page: its text, layout, loading marks and skeleton bones, the loaded page's marks (None when unknown), whether it is a loading view, the keys of its data requests, the number that the loaded page sends only after a reply, the wait selectors that it shows already, the frame parts of the loaded page and the place of the first blocked read."""
 
     text: str
     layout: int
@@ -72,6 +77,7 @@ class Held:
     later: int = 0
     shown: tuple[str, ...] = ()
     parts: tuple[str, ...] = ()
+    place: str = ""
 
 
 def unstamped(key: str) -> str:
@@ -112,12 +118,14 @@ def loading_view(step: Step, held: Held, limited: bool) -> Held:
     return held
 
 
-def still_held(step: Step, opened: tuple[bool, str] | None, held: Held) -> bool:
-    """Whether the open page still shows the held loading view while a data request is pending or started in the last `QUIET_MS`, or after the page sent one request more than once, since such a page retries and may wait longer than that before its next try."""
+def still_held(
+    step: Step, opened: tuple[bool, str] | None, held: Held, failed: bool = True
+) -> bool:
+    """Whether the open page still shows the held loading view while a data request is pending or started in the last `QUIET_MS`, or, when its requests `failed`, after it sent one request to the same address more than once (a number that is the time of the send, as a cache mark is, makes no new address), since such a page retries and may wait longer than that before its next try."""
     if opened is None or not held.loading:
         return False
     text, recent, repeated = json.loads(step("eval", TEXT_AND_REQUESTS))
-    return bool(recent or repeated) and in_loading_view(step, held, text)
+    return bool(recent or (failed and repeated)) and in_loading_view(step, held, text)
 
 
 def in_loading_view(step: Step, held: Held, text: str) -> bool:
