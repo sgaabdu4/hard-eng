@@ -192,14 +192,72 @@ def _picture_blob(root: Path, commit: str, link: str) -> str:
     return entry[2] if entry[:1] and entry[0].startswith("100") else ""
 
 
+# The Gradle block that makes a module an Android one, and the Kotlin source sets of a browser target.
+ANDROID_BLOCK = re.compile(r"^\s*(?:android|androidLibrary)\s*\{", re.MULTILINE)
+WEB_SOURCE_SET = re.compile(r"(?:^|/)src/(?:js|wasmJs|web)Main/")
+
+
+def _in_android_module(
+    root: Path, commit: str, name: str, manifests: tuple[str, ...]
+) -> bool:
+    """Whether the file is under `src/` of a module that holds an Android manifest or whose own Gradle file has the Android block."""
+    from native_ui import _read_at
+
+    if name.startswith(manifests):
+        return True
+    parts = PurePosixPath(name).parts
+    return any(
+        ANDROID_BLOCK.search(_read_at(root, f"{module}{build}", commit) or "")
+        for module in (
+            "".join(f"{folder}/" for folder in parts[:at])
+            for at, part in enumerate(parts)
+            if part == "src"
+        )
+        for build in ("build.gradle.kts", "build.gradle")
+    )
+
+
+def android_only(visible: Sequence[str], root: Path, commit: str) -> bool:
+    """True when the commit holds an Android manifest and no web code, and each changed screen file is Kotlin, Java, XML or an image of an Android module; each HTML file and each source set of a browser target counts as web code."""
+    from native_ui import (
+        ASSETS,
+        _gate_ui_context,
+        _repo_is_native_only,
+        _repo_paths,
+    )
+
+    paths = _repo_paths(root, commit)
+    manifests = tuple(
+        "/".join((*path.parts[:-3], "src", ""))
+        for path in paths
+        if path.name == "AndroidManifest.xml" and path.parts[-3:-2] == ("src",)
+    )
+    sources = (".kt", ".java", ".xml", *ASSETS)
+    if (
+        not manifests
+        or any(WEB_SOURCE_SET.search(path.as_posix()) for path in paths)
+        or not all(
+            name.lower().endswith(sources)
+            and _in_android_module(root, commit, name, manifests)
+            for name in visible
+        )
+    ):
+        return False
+    packages, ui_paths = _gate_ui_context(root, commit)
+    return _repo_is_native_only(
+        root, packages, ui_paths, commit, exempt_swift_resources=False, native=True
+    )
+
+
 def _native_project(
     root: Path, visible: Sequence[str], commits: tuple[str, ...]
 ) -> bool:
-    """Whether the changed screens are native and no named commit holds web code."""
+    """Whether the changed screens are native, of Dart, Swift or an Android module, and no named commit holds web code."""
     from native_ui import _origin_is_native
 
     return bool(visible) and all(
         _origin_is_native(list(visible), root, commit, verify_native=True)
+        or android_only(visible, root, commit)
         for commit in commits
     )
 

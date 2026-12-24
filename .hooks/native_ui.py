@@ -717,6 +717,7 @@ def _repo_is_native_only(
     commit: str | None = None,
     *,
     exempt_swift_resources: bool = True,
+    native: bool = False,
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
@@ -724,7 +725,7 @@ def _repo_is_native_only(
     has_swift = any(language == "swift" for _, language in packages) or any(
         path.suffix.lower() == ".swift" for path in repo_paths
     )
-    has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
+    has_native = native or any(lang in NATIVE_LANGUAGES for _, lang in packages)
     for path in repo_paths:
         if (path.parts and path.parts[0] in SKIP_DIRS) or nonproduction_source(
             Path(path.as_posix())

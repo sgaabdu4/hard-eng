@@ -79,6 +79,8 @@ const dialogs = [...document.querySelectorAll(boxes)]
 return JSON.stringify({ dialogs, text: lines(document.body).join("") });
 })()"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
+META_NAME = re.compile(r"[A-Za-z0-9_.:-]+")
+BUILD_ID = re.compile(r"[0-9a-f]{7,64}")
 
 
 class Page(NamedTuple):
@@ -233,10 +235,48 @@ def _control_absent(
     return count.returncode == 0 and count.stdout.strip() == "0"
 
 
+def refuse_other_build(tool: str, root: Path, session: str) -> None:
+    """With `browser.build_meta` set in hard-eng.gates.json, refuse a page whose meta tag of that name does not hold the commit of the checkout, as a server of an older build shows; only a `file:` page, such as an HTML mock, may have no tag."""
+    from browser import output_folder, require, run_tool
+
+    path = root / "hard-eng.gates.json"
+    settings = json.loads(path.read_text()) if path.is_file() else {}
+    section = settings.get("browser") if isinstance(settings, dict) else None
+    name = section.get("build_meta") if isinstance(section, dict) else None
+    if name is None:
+        return
+    if not isinstance(name, str) or not META_NAME.fullmatch(name):
+        raise TypeError("browser.build_meta must be the name of a meta tag")
+    script = (
+        "JSON.stringify([location.protocol, "
+        f"document.querySelector('meta[name=\"{name}\"]')?.content ?? null])"
+    )
+    folder = output_folder(root)
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    protocol, shown = json.loads(json.loads(reply))
+    if shown is None and protocol == "file:":
+        return
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    build = str(shown or "").strip().lower()
+    if BUILD_ID.fullmatch(build) and head.startswith(build):
+        return
+    other = f"names build {build[:12]}" if BUILD_ID.fullmatch(build) else "names none"
+    raise ValueError(
+        f"the meta tag {name} of the page {other}, but the checkout is at commit {head[:12]}. "
+        "No image was kept. Start or build the app again from this commit, then capture again"
+    )
+
+
 def absent_record(root: Path, image: Path, width: int, step: int, opening: str) -> Path:
     """Keep, in place of the image, the record that the click step's control is absent at this commit and width; `keep_replay` adds the steps."""
     from browser import forget
-    from capture_fresh import engine_pins
+    from capture_inputs import recorded_inputs
     from ui_measure import checkout_state
 
     forget([image])
@@ -245,7 +285,7 @@ def absent_record(root: Path, image: Path, width: int, step: int, opening: str) 
         "width": width,
         "viewport_height": 900,
         **checkout_state(root),
-        "engine": engine_pins(),
+        **recorded_inputs(root),
     }
     if opening:
         payload["replay"] = {"opening": opening}
@@ -373,7 +413,7 @@ def page_line(name: str, images: list[Path]) -> tuple[str, bool]:
     return line, bool(found or missing)
 
 
-def refuse_route_scripts(folder: Path, session: str) -> None:
+def refuse_route_scripts(folder: Path, session: str, between: bool) -> None:
     from browser import INIT_SCRIPTS
     from browser_notes import ROUTE_FLAG, route_scripts
 
@@ -382,9 +422,14 @@ def refuse_route_scripts(folder: Path, session: str) -> None:
 
         own = os.environ.get(INIT_SCRIPTS, "").split(",")
         ready = ",".join(dict.fromkeys(name for name in (*own, *scripts) if name))
+        closes = (
+            "between pages or widths, and the first close ends them"
+            if between
+            else "to restore the IndexedDB of the saved state, and that close ends them"
+        )
         raise ValueError(
             f"session {session} holds start scripts from {ROUTE_FLAG}. This capture closes "
-            "the session between pages or widths, and the first close ends them, so nothing "
+            f"the session {closes}, so nothing "
             f"was captured. Set {INIT_SCRIPTS}={quote(ready)} and capture with "
             "another session name; then they run at every width and page."
         )
@@ -419,8 +464,9 @@ def run_capture(root: Path, argv: list[str]) -> int:
         args.state = CaptureState(str(Path(args.state).resolve()))
     tool, folder = ensure_tool(), output_folder(root)
     args.reused = limit_sessions(tool, folder, args.session)
-    if len(pages) > 1 or pages[0].steps:
-        refuse_route_scripts(folder, args.session)
+    between = len(pages) > 1 or bool(pages[0].steps)
+    if between or (args.state and args.state.copy):
+        refuse_route_scripts(folder, args.session, between)
     found = False
     try:
         for index, page in enumerate(pages):
@@ -460,6 +506,7 @@ def _absent_or_error(
     if not _control_absent(tool, folder, args, start, failed.selector):
         require(failed.done)
         raise failed
+    refuse_other_build(tool, root, args.session)
     image = folder / f"{args.name}-{width}.png"
     opening = "" if reused else "fresh"
     return absent_record(root, image, width, failed.step, opening)

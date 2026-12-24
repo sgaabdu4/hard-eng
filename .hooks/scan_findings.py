@@ -9,6 +9,10 @@ from dart_test_report import failure_summary
 from fallow_report import located
 
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError)
+TOOL_MISSING = "This gate did not run: exit 127 means that"
+OTHER_VERSION = (
+    "so this result is not from a version that Hard Eng or this project pins"
+)
 # Semgrep prints this when its own engine rejects a rule file and a weaker check takes over.
 SEMGREP_FELL_BACK = "semgrep-core rule validation failed"
 # Semgrep prints each of these titles on a line of its own, in a box, in every scan that is not quiet; quiet mode hides the line above.
@@ -226,3 +230,10 @@ def validate_semgrep_log(log: TextIO) -> None:
             "check instead. Run the same scan with --debug to see which rule and why, "
             "then fix that rule file"
         )
+
+
+def scan_unjudged(output: str) -> bool:
+    """The output says that the tool did not scan in full, that it was missing or that another version of it ran."""
+    marks = (SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY, TOOL_MISSING, OTHER_VERSION)
+    stopped = f"\n{SEMGREP_STOPPED}" in f"\n{output}"
+    return stopped or any(mark in output for mark in marks)

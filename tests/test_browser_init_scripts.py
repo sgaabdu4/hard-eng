@@ -143,6 +143,7 @@ def capture_calls(
     source: str,
     held: bool,
     own: str = "",
+    state: str = "",
 ) -> tuple[int, list[tuple[str, ...]]]:
     """The exit code and the tool steps of a capture of session `s1`, which holds a route start script or not, with the start scripts of the environment."""
     monkeypatch.setenv("AGENT_BROWSER_INIT_SCRIPTS", own)
@@ -164,6 +165,8 @@ def capture_calls(
             there.chdir(root)
             keep_route_scripts(browser.output_folder(root), "s1", HELD)
     words = ["capture", *capture_source(root, source), "--session", "s1"]
+    if state:
+        words += ["--state", state]
     return int(browser.browser_command(root, words)), calls
 
 
@@ -227,6 +230,59 @@ def test_a_capture_that_keeps_its_session_or_has_no_route_start_scripts_goes_on(
     assert (code, calls) == (0, [("close",)] * closes)
 
 
+def saved_state(root: Path, origin: str, indexed: bool) -> str:
+    """A saved sign-in state file, with or without a copy of IndexedDB."""
+    saved: dict[str, object] = {"cookies": [], "origins": []}
+    if indexed:
+        stores = list[str]()
+        databases = [{"name": "account", "version": 1, "stores": stores}]
+        saved["hardEngIndexedDB"] = {"origin": origin, "databases": databases}
+    path = root / "role.json"
+    path.write_text(json.dumps(saved))
+    return str(path)
+
+
+@pytest.mark.parametrize("source", ["url", "states-no-steps", "again-no-steps"])
+def test_a_capture_that_restores_indexed_db_refuses_route_start_scripts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    source: str,
+) -> None:
+    """Regression #1435: the close that restores IndexedDB ended the route start scripts before the first width."""
+    state = saved_state(tmp_path, "http://127.0.0.1:9", indexed=True)
+    code, calls = capture_calls(
+        browser, tmp_path, monkeypatch, source, held=True, state=state
+    )
+    assert (code, calls) == (1, [])
+    held = [str((tmp_path / name).resolve()) for name in HELD]
+    ready = f"AGENT_BROWSER_INIT_SCRIPTS='{','.join(held)}'"
+    assert (
+        "session s1 holds start scripts from --init-script. This capture closes the "
+        "session to restore the IndexedDB of the saved state, and that close ends them, "
+        f"so nothing was captured. Set {ready} and capture with another session name; "
+        "then they run at every width and page."
+    ) in capsys.readouterr().err
+    assert route_scripts(browser.output_folder(tmp_path), "s1") == held
+
+
+@pytest.mark.parametrize(("held", "indexed"), [(True, False), (False, True)])
+def test_a_capture_with_a_saved_state_and_no_loss_is_not_refused(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+    held: bool,
+    indexed: bool,
+) -> None:
+    state = saved_state(tmp_path, "http://127.0.0.1:9", indexed)
+    code, _ = capture_calls(
+        browser, tmp_path, monkeypatch, "url", held=held, state=state
+    )
+    assert code == 0, capsys.readouterr().err
+
+
 def mark_script(root: Path) -> Path:
     """A start script that adds an element for `--ring`, so a width without the script keeps no image."""
     script = root / "own.js"
@@ -237,14 +293,22 @@ def mark_script(root: Path) -> Path:
     return script
 
 
+def opened_with_mark(
+    root: Path, site: str, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str]:
+    """A session that opened one page with the mark script as its route start script; its name and the page's address."""
+    monkeypatch.delenv("AGENT_BROWSER_INIT_SCRIPTS", raising=False)
+    page(root, "a.html", "<p>Text</p>")
+    name, url = session(), f"{site}/a.html"
+    script = str(mark_script(root))
+    plain_step(root, name, "open", "--init-script", script, url)
+    return name, url
+
+
 def test_a_route_start_script_runs_at_each_width_of_one_page_with_no_steps(
     tmp_path: Path, site: str, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
 ) -> None:
-    monkeypatch.delenv("AGENT_BROWSER_INIT_SCRIPTS", raising=False)
-    page(tmp_path, "a.html", "<p>Text</p>")
-    name, url = session(), f"{site}/a.html"
-    script = str(mark_script(tmp_path))
-    plain_step(tmp_path, name, "open", "--init-script", script, url)
+    name, url = opened_with_mark(tmp_path, site, monkeypatch)
     states = tmp_path / "states.json"
     states.write_text(json.dumps([{"name": "a", "url": url, "steps": []}]))
     words = ["--states", str(states), "--session", name, "--ring", "#mark"]
@@ -255,6 +319,17 @@ def test_a_route_start_script_runs_at_each_width_of_one_page_with_no_steps(
         "a-390.png",
         "a-768.png",
     ]
+
+
+def test_a_route_start_script_runs_at_each_width_of_a_url_capture_with_a_saved_state(
+    tmp_path: Path, site: str, monkeypatch: pytest.MonkeyPatch, browser: ModuleType
+) -> None:
+    name, url = opened_with_mark(tmp_path, site, monkeypatch)
+    state = saved_state(tmp_path, site, indexed=False)
+    words = [url, "--state", state, "--session", name, "--ring", "#mark"]
+    browser.browser_command(tmp_path, ["capture", *words])
+    images = (tmp_path / ".hard-eng/browser").glob("*.png")
+    assert len(list(images)) == 3
 
 
 def test_start_scripts_of_the_environment_run_at_each_width_and_page(

@@ -25,6 +25,7 @@ from update_runner import (
     fetch_base,
     installed_revision,
     landed,
+    last_result,
     lock_file,
     locked_update,
     revision_at,
@@ -404,12 +405,14 @@ def branch_commits(
 def project_setup_edit(root: Path, base: str, names: set[str]) -> bool:
     """Whether a commit since base that no update wrote changes a file that setup writes and the release does not install, so the change mixes project work with the update; no scan runs when a file setup never writes already makes it mixed, which the update proof finds by path."""
     from local_edits import setup_may_write
+    from project_files import left_out
     from update import maybe_installed
 
     rest = {name for name in names if not maybe_installed(name)}
     if not rest or not all(map(setup_may_write, rest)):
         return False
-    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
+    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", "--full-history"]
+    listing += [f"{base}..HEAD", *left_out()]
     return any(
         not subject.startswith(UPDATE_SUBJECT)
         and subject != REPAIR_SUBJECT
@@ -585,9 +588,9 @@ def update_lease(root: Path, base: str, remote: str) -> str | None:
             return tip[0]
         strays = on_no_other_branch(root, strays)
     if strays:
-        from update_checkout import landed_on_default
+        from update_carriers import landed_elsewhere
 
-        if landed_on_default(root, update_bases(root)[1], remote):
+        if landed_elsewhere(root, update_bases(root)[1], remote):
             return tip[0]
         print(refusal(strays))
         return None
@@ -890,6 +893,8 @@ def waiting(root: Path, base: str, tip: str) -> tuple[str, Listing, bool] | int:
 
 
 def publish(root: Path, merge: bool = True) -> int:
+    from update_drops import still_named
+
     wait_for_running_update(root)
     base = update_base(root)
     tip = fetch_base(root, base)
@@ -900,6 +905,8 @@ def publish(root: Path, merge: bool = True) -> int:
     if note := project_commit_note(root, listed, UPDATE_BRANCH, fetch=True):
         print(note)
         return 1
+    if naming := still_named(root, tip, UPDATE_REF, last_result(root)):
+        print(naming, flush=True)
     lease, fetched = push_lease(root, base, not repair)
     if lease is None:
         return 1

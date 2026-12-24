@@ -38,20 +38,20 @@ def hits(root: Path, triggers: str, environment: str, condition: str = "") -> li
     return release_hits(root, {WORKFLOW: text})
 
 
-# Refused at (develop push, request): where the test picks `production`, then `staging`.
+# Refused at (develop push, request): the test picks `production`, then `staging`; a push that only gives `staging` passes.
 TABLE = [
-    (PUSH, ALONE, (True, False), (True, True)),
+    (PUSH, ALONE, (True, False), (False, True)),
     (PUSH, AND_MAIN, (False, False), (True, True)),
-    (PUSH, OR_MAIN, (False, False), (True, True)),
-    (NOT_PR, ALONE, (True, False), (True, True)),
+    (PUSH, OR_MAIN, (True, False), (False, True)),
+    (NOT_PR, ALONE, (True, False), (False, True)),
     (NOT_PR, AND_MAIN, (False, False), (True, True)),
-    (NOT_PR, OR_MAIN, (False, False), (True, True)),
-    (PR, ALONE, (True, True), (True, False)),
+    (NOT_PR, OR_MAIN, (True, False), (False, True)),
+    (PR, ALONE, (False, True), (True, False)),
     (PR, AND_MAIN, (False, False), (True, True)),
-    (PR, OR_MAIN, (False, False), (True, False)),
-    (NOT_PUSH, ALONE, (True, True), (True, False)),
+    (PR, OR_MAIN, (False, True), (True, False)),
+    (NOT_PUSH, ALONE, (False, True), (True, False)),
     (NOT_PUSH, AND_MAIN, (False, False), (True, True)),
-    (NOT_PUSH, OR_MAIN, (False, False), (True, False)),
+    (NOT_PUSH, OR_MAIN, (False, True), (True, False)),
     ("vars.DEPLOY", ALONE, (False, False), (True, True)),
     ("vars.DEPLOY", AND_MAIN, (False, False), (True, True)),
     ("vars.DEPLOY", OR_MAIN, (False, False), (True, True)),
@@ -218,3 +218,79 @@ def test_a_name_that_goes_on_after_its_first_line_stays_refused(
 ) -> None:
     environment = f"{key}${{{{ {PUSH} && {PICK}\n        -production"
     assert hits(released, REQUEST, environment) == found(PULL)
+
+
+@pytest.mark.parametrize("key", ["{}", "\n      name: {}\n      url: https://a"])
+@pytest.mark.parametrize(
+    ("triggers", "way"),
+    [
+        (REQUEST + TARGET, PULL),
+        (REQUEST + "  issue_comment:\n", PULL),
+        (REQUEST + "  workflow_run:\n", PULL),
+        (TARGET, PULL),
+    ],
+)
+def test_a_branch_test_does_not_skip_a_request_that_runs_on_the_release_branch(
+    released: Path, triggers: str, way: str, key: str
+) -> None:
+    pick = "github.ref != 'refs/heads/main' && 'staging' || 'production'"
+    environment = key.format(f"${{{{ {pick} }}}}")
+    assert hits(released, triggers, environment) == found(way)
+
+
+DEV = "github.ref == 'refs/heads/develop'"
+
+
+@pytest.mark.parametrize(
+    ("expression", "triggers", "ways"),
+    [
+        (f"{PR} && vars.PREVIEW_ENV || 'production'", REQUEST, [PULL]),
+        (f"{PR} && inputs.target || 'production'", REQUEST, [PULL]),
+        (f"{DEV} && vars.DEV_ENV || 'production'", PUSH_MORE, [DEV_PUSH]),
+        (f"{DEV} && needs.a.outputs.name || 'production'", PUSH_MORE, [DEV_PUSH]),
+        (f"{DEV} && 'staging' || 'production'", PUSH_MORE, []),
+        (
+            f"{PUSH} && ({MAIN} && 'staging' || 'production') || 'preview'",
+            PUSH_MORE,
+            [DEV_PUSH],
+        ),
+        (
+            f"{PUSH} && ({MAIN} && 'production' || 'staging') || 'preview'",
+            PUSH_MORE,
+            [],
+        ),
+    ],
+)
+def test_a_value_that_only_the_run_knows_and_a_bracketed_pick_stay_refused(
+    released: Path, expression: str, triggers: str, ways: list[str]
+) -> None:
+    assert hits(released, triggers, f"${{{{ {expression} }}}}") == found(*ways)
+
+
+@pytest.mark.parametrize(
+    "condition",
+    [
+        f"!({PR} || github.actor == 'dependabot[bot]') || github.event_name == 'workflow_dispatch'",
+        'contains(fromJSON(\'["Push", "release"]\'), github.event_name)',
+    ],
+)
+def test_a_negated_event_group_and_an_event_list_let_a_develop_push_start(
+    released: Path, condition: str
+) -> None:
+    assert hits(released, PUSH_MORE, "production", condition) == found(DEV_PUSH)
+
+
+@pytest.mark.parametrize(
+    ("other", "ways"),
+    [
+        ("github.event_name == 'workflow_dispatch'", ()),
+        (PUSH, (DEV_PUSH,)),
+        ("github.ref == 'refs/heads/develop'", (DEV_PUSH,)),
+    ],
+)
+def test_each_alternative_of_a_production_test_is_judged_for_a_push(
+    released: Path, other: str, ways: tuple[str, ...]
+) -> None:
+    for test in (f"({MAIN} || {other})", f"({other} || {MAIN})"):
+        expression = f"${{{{ {test} && 'production' || 'staging' }}}}"
+        assert hits(released, PUSH_MORE + DISPATCH, expression) == found(*ways), test

@@ -5,10 +5,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import plans
 import pytest
-from conftest import SOURCE, init
+from conftest import SOURCE, commit, git, init, ux_rules_block
 from conftest import draft_plan as draft
 from conftest import plan_stage as stage
 from conftest import ready_plan as ready
@@ -649,3 +650,187 @@ def test_a_before_line_with_two_pictures_is_told_to_keep_one(
     )
     with pytest.raises(ValueError, match="needs exactly one Markdown image"):
         stage(tmp_path, two)
+
+
+def _cited(root: Path, verdict: str, status: str = "Complete") -> None:
+    """A changed plan of the /account screen whose Craft line holds this verdict."""
+    block = ux_rules_block(Craft=verdict)
+    assert f"- Craft: {verdict}" in block
+    (root / "features/task").mkdir(parents=True, exist_ok=True)
+    (root / "features/task/PLAN.md").write_text(
+        f"# Task\nStatus: {status}\n## ux_reference\n"
+        f"Surface: Existing — /account, rendered by src/App.tsx\n{block}\n"
+    )
+
+
+def _judge(root: Path, monkeypatch: pytest.MonkeyPatch, *, quick: bool = False) -> str:
+    """What the runner's rules for changed plans refuse; empty when they pass."""
+    import gate_runner
+
+    monkeypatch.setattr(gate_runner, "ROOT", root)
+    monkeypatch.setattr("source_scan.reply_candidates", Mock(return_value=[]))
+    try:
+        gate_runner.changed_file_rules(
+            {"features/task/PLAN.md"}, quick=quick, verify_plan=True
+        )
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+def _outside_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "HARD_ENG_PUSH_REF"):
+        monkeypatch.delenv(name, raising=False)
+
+
+NO_CAPTURE = (
+    "features/task/PLAN.md: UX Rules: Craft cites `{}`, and that file does not exist; "
+    "make the capture, or cite the one that you judged"
+)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "missing"),
+    [
+        ("Pass — clean edges in `shots/new.png`", "shots/new.png"),
+        ("Pass — `shots/here.png` and `shots/new.webm` agree", "shots/new.webm"),
+        ("Pass — clean edges in `shots/here.png`", ""),
+        ("Pass — clean edges in `pictures/beside.png`", ""),
+        ("Pass — clean edges in `pictures/none.png`", "pictures/none.png"),
+        ("Pass — clean edges in shots/new.png", ""),
+        ("Pass — clean edges in the last picture", ""),
+        ("Pass — each `shots/*.png` is clean", ""),
+        ("Pass — the `https://example.test/new.png` picture is clean", ""),
+        ("Pass — the `.png` files use `src/App.tsx`", ""),
+        ("N/A — no `shots/new.png` for this", ""),
+    ],
+)
+def test_a_pass_line_that_cites_a_missing_capture_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, verdict: str, missing: str
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    _outside_ci(monkeypatch)
+    _cited(root, verdict)
+    (root / "shots").mkdir()
+    (root / "shots/here.png").write_bytes(b"png")
+    (root / "features/task/pictures").mkdir()
+    (root / "features/task/pictures/beside.png").write_bytes(b"png")
+    wanted = NO_CAPTURE.format(missing) if missing else ""
+    assert _judge(root, monkeypatch) == wanted
+
+
+@pytest.mark.parametrize("words", ["the final look run", "the look record."])
+def test_a_pass_line_that_cites_a_missing_look_record_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: str
+) -> None:
+    from test_local_ui_proof import web_change_repo, write_clean_browser, write_look
+
+    _outside_ci(monkeypatch)
+    root = web_change_repo(tmp_path)
+    head = git(root, "rev-parse", "HEAD").strip()
+    _cited(root, f"Pass — judged in {words}")
+    refusal = (
+        "features/task/PLAN.md: UX Rules: Craft cites a look record, and no clean look "
+        f"record of this plan's screens backs {head[:12]}; run `python3 "
+        ".hooks/hard-eng.py look --plan features/task/PLAN.md <After images>`"
+    )
+    assert _judge(root, monkeypatch) == refusal
+    write_look(root, head, write_clean_browser(root, route="/other"))
+    assert _judge(root, monkeypatch) == refusal
+    write_look(root, head, write_clean_browser(root, route="/account"))
+    assert _judge(root, monkeypatch) == ""
+    (root / "src/App.tsx").write_text("export const App = () => <p>new</p>;\n")
+    commit(root, "a screen change after the look")
+    assert "no clean look record" in _judge(root, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("label", "verdict", "cited"),
+    [
+        ("Craft", "Pass — clean edges in `shots/new.PNG`", True),
+        ("No clutter", "Pass — 7 kept, 3 removed (`shots/new.png`, a badge)", False),
+        ("Craft", "Pass — the mark of `old-hero.png` is gone", False),
+        ("Craft", "Pass — ran `look --plan PLAN.md shots/new.png`", False),
+        ("Craft", "Pass — see `shots/new.png:12`", False),
+        ("Craft", "Pass — judged in the look run", True),
+        ("Craft", "Pass — 3 parts, Judged by the final look record.", True),
+        ("Craft", "Pass — clean (judged from the look record)", True),
+        ("No clutter", "Pass — judged in the look run, 0 removed", True),
+        ("Craft", "Pass — no look record is needed", False),
+        ("Craft", "Pass — the look record shows it", False),
+        ("Craft", "Pass — judged with the look run", False),
+        ("Craft", "Pass — judged in a look run", False),
+        ("Craft", "Pass — judged in the very last look run", False),
+        ("Craft", "Pass — judged in the look runner", False),
+        ("Craft", "Pass — judged in the first look. Run it again", False),
+        ("Craft", "Pass — judged at the end", False),
+    ],
+)
+def test_only_the_closed_forms_are_citations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    verdict: str,
+    cited: bool,
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    _outside_ci(monkeypatch)
+    (root / "start.txt").write_text("start\n")
+    commit(root, "the branch point")
+    _cited(root, "Pass — 3 parts")
+    plan = root / "features/task/PLAN.md"
+    lines = [
+        f"- {label}: {verdict}" if line.startswith(f"- {label}: ") else line
+        for line in plan.read_text().splitlines()
+    ]
+    plan.write_text("\n".join(lines) + "\n")
+    assert f"- {label}: {verdict}" in lines
+    refusal = _judge(root, monkeypatch)
+    assert (f"UX Rules: {label} cites " in refusal) is cited
+    assert bool(refusal) is cited
+
+
+def test_a_plan_with_no_route_needs_a_look_record_that_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "project"
+    init(root)
+    _outside_ci(monkeypatch)
+    (root / "start.txt").write_text("start\n")
+    commit(root, "the branch point")
+    _cited(root, "Pass — judged in the look run")
+    plan = root / "features/task/PLAN.md"
+    plan.write_text(plan.read_text().replace("/account, rendered", "Account, rendered"))
+    for owner, refused in (
+        ("features/other/PLAN.md", True),
+        (None, True),
+        ("features/task/PLAN.md", False),
+    ):
+        record: dict[str, object] = {"outcome": "clean", "plan": owner, "images": []}
+        monkeypatch.setattr(
+            "look_records.record_files", Mock(return_value=[(plan, record)])
+        )
+        found = _judge(root, monkeypatch)
+        assert ("no clean look record" in found) is refused, owner
+
+
+def test_only_a_changed_complete_plan_is_judged_outside_ci_and_a_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import plan_runs
+
+    root = tmp_path / "project"
+    init(root)
+    _outside_ci(monkeypatch)
+    verdict = "Pass — judged in the look run, `shots/new.png`"
+    _cited(root, verdict, "Ready")
+    assert _judge(root, monkeypatch) == ""
+    _cited(root, verdict)
+    plan_runs.cited_proof_check(root, {"src/App.tsx"})
+    assert _judge(root, monkeypatch, quick=True) == ""
+    for name in ("CI", "HARD_ENG_PUSH_REF"):
+        with monkeypatch.context() as set_name:
+            set_name.setenv(name, "true")
+            assert _judge(root, monkeypatch) == "", name

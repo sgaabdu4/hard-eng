@@ -840,7 +840,7 @@ for (const el of rounded) {
 GEOMETRY_JS
 TELLS_JSFN
 VIEW_JS
-const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, shared_parts: sharedParts(), padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
+const measured = { texts: [...textFacts.values()], gaps, reach, sizes, radii, shapes, parts: screenParts, lines: lineRows, shared_parts: sharedParts(), part_boxes: partBoxes(), spot_counts: spotCounts(), motions: [...motions].sort(), padding_sides: PART_SIDES_JSON, empty_share: emptyShare, tells, view, root_px: parseFloat(getComputedStyle(document.documentElement).fontSize), skipped, ...(window.__heFrames.filter((entry) => entry.kind === "canvas").at(-1)?.on ? { canvas_app: true } : {}) };
 const route = found.some((item) => item.element_path) ? location.href : "";
 return JSON.stringify({ found, measured: { ...measured, ...(await window.__heMotionNote?.()) }, route, reduced: window.__heReduced?.scheme, folds: FOLDS_EXPR });
 })()"""
@@ -960,7 +960,7 @@ def write_record(
     unmoved: bool = False,
 ) -> Path:
     from browser_notes import loaded_address, opened_route
-    from capture_fresh import engine_pins
+    from capture_inputs import recorded_inputs
     from route_privacy import capture_location
 
     saved_route, route_redacted = capture_location(route)
@@ -971,7 +971,7 @@ def write_record(
         "findings": findings,
         "route": saved_route,
         **checkout_state(root),
-        "engine": engine_pins(),
+        **recorded_inputs(root),
     }
     if ring_boxes:
         payload["ring_boxes"] = list(ring_boxes)

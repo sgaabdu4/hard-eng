@@ -27,6 +27,7 @@ import stale_updates
 import tidy_guards
 import tool_setup
 from conftest import OLD, commit, git, init
+from test_shared_prune import pinned_uv
 from test_tidy import age, age_folders, linked, tidy
 from tool_setup import TOOL_VERSIONS
 
@@ -437,7 +438,6 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
 ) -> None:
     shared = tmp_path / "tools"
     scanner_uv = shared / "uv-cache"
-    default_uv = tmp_path / "default-uv"
     dart_pm = tmp_path / "home/.dartServer/.plugin_manager"
     stale_plugin = dart_pm / "oldhash"
     fresh_plugin = dart_pm / "newhash"
@@ -445,7 +445,6 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     link_target = tmp_path / "outside"
     for path in (
         scanner_uv,
-        default_uv,
         stale_plugin,
         fresh_plugin,
         open_plugin,
@@ -472,25 +471,27 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
     ) -> subprocess.CompletedProcess[str]:
         del cwd, limit
         calls.append(list(command))
-        if command[:3] == ("uv", "cache", "dir"):
-            return subprocess.CompletedProcess(command, 0, f"{default_uv}\n", "")
         return subprocess.CompletedProcess(command, 0, "", "")
 
+    pinned = pinned_uv(shared)
+
+    # A CI machine names tool folders of its own, which hold another uv.
+    for name in ("RUNNER_TEMP", "HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tidy_guards, "tidy_run", fake_run)
-    with (default_uv / ".lock").open("a") as held:
-        fcntl.flock(held, fcntl.LOCK_SH)
-        tidy_guards.prune_shared_caches(
-            shared=shared,
-            home=tmp_path / "home",
-            opened={str(open_plugin / "plugin.aot")},
-        )
+    tidy_guards.prune_shared_caches(
+        shared=shared,
+        home=tmp_path / "home",
+        opened={str(open_plugin / "plugin.aot")},
+    )
 
     assert not stale_plugin.exists()
     assert fresh_plugin.exists()
     assert open_plugin.exists()
     assert link_target.exists()
-    assert ["uv", "cache", "prune", "--cache-dir", str(scanner_uv)] in calls
-    assert ["uv", "cache", "prune"] not in calls
+    assert [str(pinned), "cache", "prune", "--cache-dir", str(scanner_uv)] in calls
+    # The person's own uv cache is not asked for and not pruned.
+    assert [command for command in calls if command[0] == "uv"] == []
 
     calls.clear()
     tidy_guards.prune_shared_caches(shared=shared, home=tmp_path / "home", opened=set())

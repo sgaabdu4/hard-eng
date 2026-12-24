@@ -16,6 +16,7 @@ BESIDE_THEIR_TARGET = {
     "sandbox_uv_cache.py",
     "text_readers.py",
     "tool_setup.py",
+    "bun_reach.py",
 }
 WORDS = [
     "challenge",

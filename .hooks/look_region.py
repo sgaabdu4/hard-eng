@@ -1,4 +1,4 @@
-"""Whether the element of a judgement item looks the same as on the base: its measured boxes lie in pixels that the head picture and the base capture of the same screen share (see references/look.md)."""
+"""Whether the element of a judgement item looks the same as on the base: its measured boxes lie in pixels that the head picture and the base capture of the same screen share (see references/look.md). The new-page rule of `ui_new_page` compares a shared part of two routes with the same reader."""
 
 import hashlib
 import re
@@ -17,7 +17,9 @@ MARGIN = 8
 SAMPLES = {0: 1, 2: 3, 4: 2, 6: 4}
 NOT_CUT = ("", "the window")
 NUMBER_KEY = re.compile(r" #\d+$")
+NO_BOX = (-1, -1, 0, 0, "", "")
 Box = tuple[int, int, int, int, str, str]
+Area = tuple[int, int, int, int]
 Rows = dict[int, tuple[bytes, bytes]]
 
 
@@ -146,13 +148,93 @@ def differing_rows(base: Scan, head: Scan, last: int = 0) -> Rows:
     return rows
 
 
+def same_area(base: Scan, head: Scan, before: Area, after: Area) -> bool:
+    """Whether two areas (x, y, width, height) have one size, lie in their pictures and hold equal pixels."""
+    x, y, width, height = before
+    u, v = after[:2]
+    if after[2:] != (width, height) or min(x, y, u, v) < 0 or min(width, height) <= 0:
+        return False
+    inside = x + width <= base.width and u + width <= head.width
+    inside = inside and y + height <= base.height and v + height <= head.height
+    if not inside or base.bpp != head.bpp:
+        return False
+    old, new, bpp = _Pixels(base), _Pixels(head), base.bpp
+    return all(
+        old.get(y + n)[x * bpp : (x + width) * bpp]
+        == new.get(v + n)[u * bpp : (u + width) * bpp]
+        for n in range(height)
+    )
+
+
+def picture_of(evidence: Path, record: Mapping[str, object]) -> Scan | None:
+    """The scan of the picture of a capture record, or None when the file is gone, has other bytes or cannot be compared."""
+    from ui_proof import KEPT_CAPTURES
+
+    folder = KEPT_CAPTURES.get() or evidence / ".hard-eng/browser"
+    name = str(record.get("image"))
+    if Path(name).name != name:
+        return None
+    try:
+        png = (folder / name).read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(png).hexdigest() != record.get("sha256"):
+        return None
+    return scan_of(png)
+
+
+class View(NamedTuple):
+    """The window of a capture, the sorted boxes of each element name and, for a capture with a modal dialog, the boxes of the page behind it and the area of each dialog. A name on a dialog that has no box there holds `NO_BOX`, which equals no pixels, when it ends in a number or a box behind has it, with or without a number."""
+
+    window: tuple[int, int]
+    boxes: dict[str, list[Box]]
+    behind: dict[str, list[Box]]
+    dialogs: list[Area] | None
+
+
 class Compared(NamedTuple):
-    head: dict[str, list[Box]]
-    base: dict[str, list[Box]]
+    head: View
+    base: View
     rows: Rows
     foot: Rows
     size: tuple[int, int, int]
-    window: tuple[int, int]
+    drawn: tuple[int, ...]
+
+    def behind(self) -> tuple[dict[str, list[Box]], ...]:
+        """The boxes behind the dialog in the head and the base, when both captures have them. For an element on the dialog, two kinds of box are left out: one wholly within a dialog's area, which is taken as hidden by the dialog although a translucent one still shows it, and one that both captures have in equal pixels, also when it is cut or partly under the dialog."""
+        if self.head.dialogs is None or self.base.dialogs is None:
+            return {}, {}
+        return tuple(
+            {
+                name: kept
+                for name, boxes in view.behind.items()
+                if (
+                    kept := [
+                        box
+                        for box in boxes
+                        if name not in self.head.boxes
+                        or not (
+                            _under(box, view.dialogs or [])
+                            or box in other.behind.get(name, [])
+                            and self.equal(box)
+                        )
+                    ]
+                )
+            }
+            for view, other in ((self.head, self.base), (self.base, self.head))
+        )
+
+    def apart(self, box: Box) -> bool:
+        """True for a box behind a dialog when the dialogs cover the areas they cover on the base and no part of the box is under one, neither where the window has it nor where the full-page picture can draw it."""
+        x, y, width, height = box[:4]
+        return self.head.dialogs == self.base.dialogs and not any(
+            x < left + wide
+            and left < x + width
+            and y < top + down + high
+            and top + down < y + height
+            for left, top, wide, high in self.head.dialogs or []
+            for down in self.drawn
+        )
 
     def clear(self, rows: Rows, x: int, y: int, width: int, height: int) -> bool:
         """True when the box lies in the part that both pictures have and no pixel differs in it or within `MARGIN` of it."""
@@ -169,19 +251,36 @@ class Compared(NamedTuple):
         )
 
     def same(self, box: Box) -> bool:
-        """True when no inner box cuts the element and its pixels are equal. A box inside the first window can be a fixed element, which the full-page picture draws in its last window, so it must be equal there too."""
-        x, y, width, height, cut, _ = box
-        if cut not in NOT_CUT or not self.clear(self.rows, x, y, width, height):
+        """True when no inner box cuts the element and its pixels are equal."""
+        return box[4] in NOT_CUT and self.equal(box)
+
+    def equal(self, box: Box) -> bool:
+        """True when the pixels of the box are equal. A box inside the first window can be a fixed element, which the full-page picture draws in its last window, so it must be equal there too."""
+        x, y, width, height = box[:4]
+        if not self.clear(self.rows, x, y, width, height):
             return False
-        across, down = self.window
+        across, down = self.head.window
         inside = x + width <= across + 1 and y + height <= down + 1
         return not inside or self.clear(self.foot, x, y, width, height)
 
 
-def view_of(
-    record: Mapping[str, object],
-) -> tuple[tuple[int, int], dict[str, list[Box]]] | None:
-    """The window of the capture and the sorted boxes of each element name, or None when the record has no view."""
+def _under(box: Box, areas: list[Area]) -> bool:
+    x, y, width, height = box[:4]
+    return any(
+        left <= x and top <= y and x + width <= left + wide and y + height <= top + high
+        for left, top, wide, high in areas
+    )
+
+
+def _named(found: list[tuple[str, Box]]) -> dict[str, list[Box]]:
+    boxes: dict[str, list[Box]] = {}
+    for name, box in sorted(found):
+        boxes.setdefault(fact_key(name).casefold(), []).append(box)
+    return boxes
+
+
+def view_of(record: Mapping[str, object]) -> View | None:
+    """The view facts of the capture, or None when the record has none."""
     measured = record.get("measured")
     view = measured.get("view") if isinstance(measured, dict) else None
     if not isinstance(view, dict):
@@ -189,14 +288,36 @@ def view_of(
     window, items = view.get("window"), view.get("items")
     if not isinstance(window, list) or len(window) != 2 or not isinstance(items, list):
         return None
-    boxes: dict[str, list[Box]] = {}
+    shown: list[tuple[str, Box]] = []
     for row in cast(list[list[object]], items):
         x, y, width, height = cast(list[int], row[2:6])
         box = (x, y, width, height, str(row[6] or ""), str(row[7] or ""))
-        boxes.setdefault(fact_key(row[0]).casefold(), []).append(box)
-    for found in boxes.values():
-        found.sort()
-    return (cast(int, window[0]), cast(int, window[1])), boxes
+        shown.append((str(row[0]), box))
+    behind, dialogs = view.get("behind"), view.get("dialog")
+    names = view.get("dialogNames")
+    held: list[tuple[str, Box]] = []
+    areas = None
+    if (
+        isinstance(behind, list)
+        and isinstance(dialogs, list)
+        and isinstance(names, list)
+    ):
+        areas = [cast(Area, tuple(area)) for area in cast(list[list[int]], dialogs)]
+        for row in cast(list[list[object]], behind):
+            x, y, width, height = cast(list[int], row[1:5])
+            held.append((str(row[0]), (x, y, width, height, str(row[5] or ""), "")))
+    boxed, outside = _named(shown), _named(held)
+    related = {*outside, *(NUMBER_KEY.sub("", name) for name in outside)}
+    for name in map(str, cast(list[object], names if areas is not None else [])):
+        key = fact_key(name).casefold()
+        if key not in boxed and (key in related or NUMBER_KEY.search(key)):
+            boxed[key] = [NO_BOX]
+    return View(
+        (cast(int, window[0]), cast(int, window[1])),
+        boxed,
+        outside,
+        areas,
+    )
 
 
 class SameAsBase:
@@ -223,9 +344,12 @@ class SameAsBase:
 
     @staticmethod
     def _holds(compared: Compared, item: Item) -> bool:
-        known = {*compared.head, *compared.base} - {NO_NAME}
+        head, base = compared.head.boxes, compared.base.boxes
         element = item.element.casefold()
-        own = {element, NUMBER_KEY.sub("", element)} & known
+        asked = {element, NUMBER_KEY.sub("", element)}
+        back_head, back_base = compared.behind()
+        known = {*head, *base, *back_head, *back_base} - {NO_NAME}
+        own = asked & known
         if not own:
             return False
         note = item.note.casefold()
@@ -235,26 +359,13 @@ class SameAsBase:
             if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", note)
         }
         return all(
-            (boxes := compared.head.get(name, []))
-            and boxes == compared.base.get(name)
+            head.get(name, []) == base.get(name, [])
+            and back_head.get(name, []) == back_base.get(name, [])
+            and (boxes := head.get(name, []) + (back := back_head.get(name, [])))
             and all(compared.same(box) for box in boxes)
+            and all(compared.apart(box) for box in back)
             for name in names
         )
-
-    def _picture(self, record: Mapping[str, object]) -> Scan | None:
-        from ui_proof import KEPT_CAPTURES
-
-        folder = KEPT_CAPTURES.get() or self.root / ".hard-eng/browser"
-        name = str(record.get("image"))
-        if Path(name).name != name:
-            return None
-        try:
-            png = (folder / name).read_bytes()
-        except OSError:
-            return None
-        if hashlib.sha256(png).hexdigest() != record.get("sha256"):
-            return None
-        return scan_of(png)
 
     def _compare(self, frame: str) -> list[Compared]:
         """The compare with each nearest base capture of the screen; empty when the head capture does not say that its picture holds each element where it was measured, or when one base picture cannot be compared."""
@@ -268,8 +379,8 @@ class SameAsBase:
         if not own or own.get("unmoved") is not True:
             return []
         shown = view_of(own)
-        after = self._picture(own)
-        if not shown or not after or shown[0][0] != after.width:
+        after = picture_of(self.root, own)
+        if not shown or not after or shown.window[0] != after.width:
             return []
         same = [
             record
@@ -280,23 +391,22 @@ class SameAsBase:
         found: list[Compared] = []
         for record in nearest_captures(self.root, self.start, eligible):
             view = view_of(record)
-            before = self._picture(record)
-            if not view or not before or view[0] != shown[0]:
+            before = picture_of(self.root, record)
+            if not view or not before or view.window != shown.window:
                 return []
             if (before.width, before.bpp) != (after.width, after.bpp):
                 return []
             both = min(before.height, after.height)
             taller = max(before.height, after.height)
+            high = shown.window[1]
             found.append(
                 Compared(
-                    shown[1],
-                    view[1],
+                    shown,
+                    view,
                     rows := differing_rows(before, after),
-                    differing_rows(before, after, shown[0][1])
-                    if taller > shown[0][1]
-                    else rows,
+                    differing_rows(before, after, high) if taller > high else rows,
                     (after.width, both if both == taller else both - MARGIN, after.bpp),
-                    shown[0],
+                    (0, max(0, before.height - high), max(0, after.height - high)),
                 )
             )
         return found

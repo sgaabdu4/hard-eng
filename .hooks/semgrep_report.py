@@ -483,6 +483,10 @@ def run_settled(
     except BaseException as error:
         name_the_slow(error, command, report_path, streams[1])
         raise
+    if owner[1].get("report", {}).get("type") == "fallow" and command[:1] != ["fallow"]:
+        from tool_copies import refuse_other_version
+
+        refuse_other_version(directory / owner[1]["report"]["path"], directory)
     scan = 1
     while (
         report_path is not None

@@ -123,8 +123,53 @@ def deferred_run(verification: str) -> str | None:
     return found[0] if found else None
 
 
-def deferred_problem(root: Path, plan: Path | None, base: str) -> str | None:
-    """Why delivery is not proven: the plan on the fetched base branch still puts the real run off."""
+def merged_open_runs(root: Path, pull: _PullRequest) -> tuple[list[str], bool]:
+    """The plans that a merged request changed and that leave a dated real-service run open on the fetched base branch, a parent of another one left out; when this clone lacks a commit of the request, each such plan of the base branch and False."""
+    from plan_parent import named_parents
+    from plan_runs import changed_plan_names, open_run
+    from plan_texts import batch_git_texts, held_plans
+    from project_files import git_stdout
+    from shipping import remote_ref
+
+    ref, known = remote_ref(pull.base_ref), True
+    try:
+        if not pull.base_sha:
+            raise ShippingError("the request names no base commit")
+        span = f"{pull.base_sha}...{pull.head_sha}"
+        names = changed_plan_names(root, "AM", span)
+    except ShippingError:
+        known = False
+        fetched = git_stdout(root, "rev-parse", "--verify", "-q", ref)
+        held = held_plans(root, ref) if fetched else []
+        names = [path.relative_to(root).as_posix() for path in held]
+    found = batch_git_texts(root, [f"{ref}:{name}" for name in names])
+    texts = {spec.removeprefix(f"{ref}:"): text for spec, text in found.items()}
+    parents = named_parents(texts)
+    waiting = [
+        name for name, text in texts.items() if open_run(text) and name not in parents
+    ]
+    return waiting, known
+
+
+def deferred_problem(root: Path, plan: Path | None, pull: _PullRequest) -> str | None:
+    """Why delivery is not proven: a plan on the fetched base branch leaves the real run open or puts it off."""
+    base = pull.base_ref
+    waiting, known = merged_open_runs(root, pull)
+    if waiting:
+        start = f"{', '.join(waiting)}: the Real service run is still open on {base}"
+        if not known:
+            commits = " ".join(filter(None, (pull.base_sha, pull.head_sha)))
+            start += (
+                ", and this clone lacks a commit of this request, so ship cannot tell "
+                f"whether the plan is part of it. Run `git fetch origin {commits}` and "
+                "run ship again. If the plan is part of it, or the fetch fails"
+            )
+        return (
+            f"{start}{'. Do' if known else ', do'} "
+            "the run, write Passed and set the plan to Complete, merge that plan "
+            f"change into {base} through a PR, then run ship again for this PR "
+            "(HE-REAL-SERVICE-RUN)"
+        )
     if plan is None:
         return None
     from plans import plan_sections
@@ -218,6 +263,35 @@ def plan_target_problem(root: Path, verification: str) -> str | None:
     return None if policy is None else target_problem(target, policy["delivery"])
 
 
+def target_notes(root: Path, base: str | None) -> list[str]:
+    """One line for each changed plan whose target stops at the PR, beside the target that the shipping settings give."""
+    from change_size import judged_point
+    from gate_config import changed_files
+    from plans import _parse_sections, is_plan_path
+
+    try:
+        policy = load_policy(root, required=False)
+    except ShippingError:
+        return []
+    if policy is None:
+        return []
+    fits = "Deploy" if policy["delivery"] else "Merge"
+    changed = changed_files(root, base or judged_point(root) or "HEAD") or set()
+    notes: list[str] = []
+    for name in sorted(changed):
+        if not is_plan_path(Path(name)) or not (root / name).is_file():
+            continue
+        sections, _ = _parse_sections((root / name).read_text(errors="replace"))
+        if _verification_target(sections.get("Verification", "")) == "PR":
+            notes.append(
+                f"{name}: the delivery target is PR, and the shipping settings of this "
+                f"repository deliver with {fits}. ship --stage merge refuses PR. If the "
+                f"person asked for the merge, write `Delivery target: {fits}` before "
+                "the review."
+            )
+    return notes
+
+
 def ship_size(root: Path, hotfix: str | None = None) -> tuple[bool, str]:
     """The size verdict `ship` reads: a big change that only moves dependency versions or pins is small, by the rule `check` applies, so it ships with no plan and no review. A hotfix's waiver compares with the commit of its target that `hotfix_point` names."""
     from change_size import merge_point, size_verdict
@@ -301,16 +375,13 @@ def delivery_scope(
 
 def branch_plans(root: Path, hotfix: str | None = None) -> list[Path]:
     """The plans that the branch adds or changes since it left the base branch, or, for a hotfix, its target."""
-    from plans import default_branch_point, is_plan_path
-    from shipping import git
+    from plan_runs import changed_plan_names
+    from plans import default_branch_point
 
     point = _merge_base(root, hotfix) if hotfix else default_branch_point(root)
     if point is None:
         return []
-    names = git(
-        root, "diff", "--name-only", "--no-renames", "--diff-filter=AM", point, "HEAD"
-    )
-    return [root / name for name in names.splitlines() if is_plan_path(Path(name))]
+    return [root / name for name in changed_plan_names(root, "AM", point, "HEAD")]
 
 
 def plan_scope(
@@ -325,14 +396,28 @@ def plan_scope(
     from ship_record import route
 
     try:
-        return delivery_scope(root, plan, policy["delivery"], infer, hotfix)
+        found = delivery_scope(root, plan, policy["delivery"], infer, hotfix)
     except ShippingError:
         if plan is not None or route(root, pull, policy["base"]) not in (
             "release",
             "join",
         ):
             raise
-        return None, "Deploy" if policy["delivery"] else "Merge"
+        found = None, "Deploy" if policy["delivery"] else "Merge"
+    refuse_open_runs(root, pull)
+    return found
+
+
+def refuse_open_runs(root: Path, pull: _PullRequest) -> None:
+    """Refuse a request that is not merged while a plan of the branch leaves its run open; `deferred_problem` judges a merged one by the base branch, where the run can have passed later."""
+    from plan_runs import open_runs
+
+    if not pull.merged and (waiting := open_runs(root, branch_plans(root))):
+        raise ShippingError(
+            f"{', '.join(waiting)}: the Real service run is still open. Do the run, "
+            "write Passed and set the plan to Complete, then run ship again "
+            "(HE-REAL-SERVICE-RUN)"
+        )
 
 
 def resolve_scope(
@@ -360,7 +445,10 @@ def resolve_scope(
         name = resolved_plan.resolve().relative_to(root.resolve()).as_posix()
         if problem := record_problem(root, name, default_branch_point(root)):
             raise ShippingError(problem)
-    return resolved_plan, target, fetch() if pull is None else pull
+    if pull is None:
+        pull = fetch()
+        refuse_open_runs(root, pull)
+    return resolved_plan, target, pull
 
 
 def _plan_reader(
@@ -668,9 +756,7 @@ def verify_stage_files_and_checks(
     """Verify delivered files and UI evidence before reading required CI checks; a release shows no screens, because each came in through a PR into the base that showed them."""
     from ship_record import route
 
-    if stage == "delivered" and (
-        problem := deferred_problem(root, plan, pull.base_ref)
-    ):
+    if stage == "delivered" and (problem := deferred_problem(root, plan, pull)):
         raise ShippingError(problem)
     files = delivered_files(root, pull, identity, policy, plan, stage)
     if policy["ui_paths"] and route(root, pull, policy["base"]) != "release":

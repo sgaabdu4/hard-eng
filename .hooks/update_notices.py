@@ -555,15 +555,33 @@ def _verified_update_tree(
         return rev_base, rev_update, required, sharded
 
 
+def github_task(root: Path, repository: str, task: str, base: str) -> bool:
+    """Whether the PR at `task` brings work of its own from a branch of this repository into `base`."""
+    import json
+
+    from shipping import _pr_url, gh
+
+    owner, name, number = _pr_url(task)
+    if f"{owner}/{name}".lower() != repository:
+        return False
+    fields = "baseRefName,headRefName,isCrossRepository"
+    viewed = json.loads(
+        gh(root, "pr", "view", str(number), "-R", repository, "--json", fields)
+    )
+    return (
+        isinstance(viewed, dict)
+        and viewed.get("baseRefName") == base
+        and viewed.get("headRefName") != UPDATE_BRANCH
+        and viewed.get("isCrossRepository") is False
+    )
+
+
 def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str] | None:
     import json
 
-    from shipping import _pr_url, _sha, gh, git, origin_repository
+    from shipping import _sha, gh, git, origin_repository
 
     repository = origin_repository(git(root, "remote", "get-url", "origin").strip())
-    task_owner, task_repo, task_number = _pr_url(task)
-    if f"{task_owner}/{task_repo}".lower() != repository:
-        return None
     rows = json.loads(
         gh(
             root,
@@ -593,24 +611,7 @@ def _github_blocked_pr(root: Path, task: str, base: str) -> tuple[str, str, str]
     )
     if pull is None or not isinstance(url := pull.get("url"), str) or not url:
         return None
-    viewed = json.loads(
-        gh(
-            root,
-            "pr",
-            "view",
-            str(task_number),
-            "-R",
-            repository,
-            "--json",
-            "baseRefName,headRefName,isCrossRepository",
-        )
-    )
-    if (
-        not isinstance(viewed, dict)
-        or viewed.get("baseRefName") != base
-        or viewed.get("headRefName") == UPDATE_BRANCH
-        or viewed.get("isCrossRepository") is not False
-    ):
+    if not github_task(root, repository, task, base):
         return None
     return url, repository, _sha(pull.get("headRefOid"), "update PR head")
 
@@ -648,7 +649,7 @@ def _suite_matches_pr(prs: object, pr_number: int) -> bool:
 
 
 def _github_head_suites(
-    root: Path, repository: str, head: str, pr_number: int
+    root: Path, repository: str, head: str, pr_number: int, source: str
 ) -> dict[int, tuple[int, str, str]]:
     from shipping import _api_items
 
@@ -680,7 +681,7 @@ def _github_head_suites(
             "pull_request",
             "pull_request_target",
         } or _suite_matches_pr(run.get("pull_requests"), pr_number)
-        if event in applicable_events and branch == UPDATE_BRANCH and pr_ok:
+        if event in applicable_events and branch == source and pr_ok:
             applicable[suite_id] = (wf_id, event, branch)
     return applicable
 
@@ -723,14 +724,19 @@ def _required_github_checks_ok(
     )
 
 
-def _github_update_failed_checks(
-    root: Path, repository: str, head: str, required: list[str], pr_number: int
+def github_failed_checks(
+    root: Path,
+    repository: str,
+    head: str,
+    required: list[str],
+    pr_number: int,
+    source: str = UPDATE_BRANCH,
 ) -> set[str] | None:
     from gate_config import JsonValue
     from shipping import _api_items, _check_revision, newest_run
     from update_pr import FAILED, SKIPPED
 
-    applicable = _github_head_suites(root, repository, head, pr_number)
+    applicable = _github_head_suites(root, repository, head, pr_number, source)
     endpoint = f"repos/{repository}/commits/{head}/check-runs?per_page=100&filter=all"
     listed = _api_items(root, endpoint, "check_runs", "update checks")
     grouped: dict[tuple[str, tuple[int, str, str]], list[dict[str, JsonValue]]] = {}
@@ -893,7 +899,7 @@ def _base_blocked_detail(root: Path, task: str) -> tuple[str, str, str] | None:
             if verified is None:
                 return None
             rev_base, rev_update, required, _ = verified
-            failed = _github_update_failed_checks(
+            failed = github_failed_checks(
                 root, repository, head, required, _pr_url(url)[2]
             )
             if not failed:
@@ -911,14 +917,9 @@ def base_blocked(root: Path, task: str) -> tuple[str, str] | None:
     return (detail[0], detail[1]) if detail is not None else None
 
 
-def base_first_note(root: Path, revision: str, task: str) -> str | None:
-    """Ship goes on for the task PR/MR at `task` when it targets the update base and a failing verified update needs a base repair first."""
-    if update_running(root):
-        return None
-    if (blocked := _base_blocked_detail(root, task)) is None:
-        return None
-    url, base, reason = blocked
-    follow = (
+def after_merge_steps(base: str) -> str:
+    """What brings the open update onto `base` after another PR/MR merged there first."""
+    return (
         f"After it merges, run `{UPDATE_COMMAND}`. "
         f"If `{UPDATE_BRANCH}` or `origin/{UPDATE_BRANCH}` stays behind `origin/{base}` "
         f"with cleanup or debt-record commits, save each tip locally first "
@@ -934,6 +935,16 @@ def base_first_note(root: Path, revision: str, task: str) -> str | None:
         f"`git push --force-with-lease={UPDATE_BRANCH}:$(git rev-parse <remote-backup>) origin --delete {UPDATE_BRANCH}` "
         f"and run `{UPDATE_COMMAND}` again."
     )
+
+
+def base_first_note(root: Path, revision: str, task: str) -> str | None:
+    """Ship goes on for the task PR/MR at `task` when it targets the update base and a failing verified update needs a base repair first."""
+    if update_running(root):
+        return None
+    if (blocked := _base_blocked_detail(root, task)) is None:
+        return None
+    url, base, reason = blocked
+    follow = after_merge_steps(base)
     if reason == "base":
         return (
             f"Hard Eng: newer verified revision {revision} came before this PR opened, but the update "

@@ -146,9 +146,10 @@ Details: [setup.sh](setup.sh) · [setup.py](setup.py) · [new_project.py](new_pr
 
 **Small change criteria** (docs-only, or **all four** hold):
 
-- **Size:** ≤20 changed lines across ≤3 non-doc files.
-- **Files:** No added, deleted, renamed, or binary files. Exception: up to 3 files renamed with no edit, when import lines of app code follow them. Those lines do not count. A move, a test file, a file that a tool may find by its name or folder (such as `index`, or a file below `api`, `app` or `pages`) and a file beside another of the old or new name stay big.
-- **Protected paths:** No edits to dependencies, CI, Hard Eng folders, gate/instruction files, or database/backend configs (`Deno`, `Prisma`, `Appwrite`, `Supabase`, `*.sql`, `migrations/`).
+- **Size:** ≤20 changed lines across ≤3 non-doc files. Lines added to a normal test file do not count.
+- **Files:** No added, deleted, renamed, or binary files. Exception: up to 3 files renamed with no edit, when import lines of app code follow them. Those lines do not count. A move, a test file, a file that a tool may find by its name or folder (such as `index`, or a file below `api`, `app` or `pages`) and a file beside another of the old or new name stay big. A new normal test file is also allowed; it counts as a file.
+- **Normal test file:** A runner collects it by its name (`test_*.py`, `*_test.py`, `*.test.ts`, `*.spec.tsx`, `*_test.dart`, `*_test.go`), and no other file imports or names it: apart from documents, no file uses its name without the ending as a word, except in a `def` or `class` of that name (a Go test needs no such search). A tool that loads files by a pattern, such as `import.meta.glob`, is not seen. A helper, fixture or `conftest.py` is not one, nor is a file below a folder such as `fixtures`, `pages`, `api`, `plugins` or `migrations`. A file with an added line that can switch a test off or loosen a run (skip, `only`, ignore, timeout, retry) is not one.
+- **Protected paths:** No edits to dependencies (except a `bun.lock` that only moves packages of this repository), CI, Hard Eng folders, gate/instruction files, or database/backend configs (`Deno`, `Prisma`, `Appwrite`, `Supabase`, `*.sql`, `migrations/`).
 - **Tests:** No removed test lines (blank lines and non-test imports excluded). Exception: a line replaced in place, when only a quoted text differs. App code must change that text in the same way at a place that a person sees: in a common HTML element, in its `title`, `alt`, `label`, `aria-label` or `placeholder`, or in a Dart `Text`. Each other changed line of app code must be such a change too. A text in a constant, a locale file or Python does not count.
 
 **[HE Plan](.agents/skills/he-plan/SKILL.md) steps:**

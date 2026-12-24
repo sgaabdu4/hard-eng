@@ -80,7 +80,7 @@ def test_the_check_keeps_an_environment_that_the_developer_activated(
 
 
 def test_the_check_marks_the_process_that_it_starts_again(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[tuple[str | None, list[str]]] = []
 
@@ -91,6 +91,8 @@ def test_the_check_marks_the_process_that_it_starts_again(
         return None
 
     monkeypatch.setenv(tool_setup.RESTARTED, "")
+    # An empty cache, so the restart does not depend on what this machine's cache holds.
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(importlib.util, "find_spec", no_module)
     monkeypatch.setattr(os, "execvp", restart)
     tool_setup.ensure_python_runtime()

@@ -11,9 +11,11 @@ import sys
 import tempfile
 import time
 import unicodedata
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
+
+from bun_reach import UNNAMED_TOOL_MARK, unmark_tools
 
 
 def idle(stamp: float) -> bool:
@@ -261,22 +263,81 @@ def next_build_cache(worktree: Path) -> bool:
 
 
 DART_PLUGIN_DAYS = 7
+SHARED_CACHE_DAYS = 30
 CACHE_PRUNE_STAMP = "cache-pruned"
 
 
-def _prune_uv_dir(cache_dir: Path, explicit: bool) -> None:
-    if not cache_dir.is_dir() or shutil.which("uv") is None:
-        return
+def _prune_uv_dir(cache_dir: Path, uv: str) -> bool:
+    """Whether the prune ran; a cache in use is left for the next tidy."""
+    if not cache_dir.is_dir():
+        return False
     with (cache_dir / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             note(f"skipped uv cache prune ({cache_dir}): cache in use")
-            return
-    arguments = ("--cache-dir", str(cache_dir)) if explicit else ()
-    done = tidy_run(cache_dir, 120, "uv", "cache", "prune", *arguments)
+            return False
+    arguments = ("cache", "prune", "--cache-dir", str(cache_dir))
+    # uv refuses to prune a cache that holds its working folder.
+    done = tidy_run(cache_dir.parent, 120, uv, *arguments)
     if done.returncode == 0:
         note(f"pruned uv cache {cache_dir}")
+    return done.returncode == 0
+
+
+def _own(path: Path, root: Path) -> bool:
+    """Whether the path, with each link followed, is inside the shared tool folder."""
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def _data_folders(root: Path, storage: Path) -> set[Path]:
+    """The store's own mise data folder, and the one that checks use."""
+    from tool_setup import native_data_dir
+
+    return {storage / "mise/data", native_data_dir(root)}
+
+
+def _pinned_uv(root: Path, storage: Path) -> str | None:
+    """The uv that the scanners use, as the tool store holds it."""
+    from tool_setup import TOOL_VERSIONS
+
+    for data in _data_folders(root, storage):
+        install = data / "installs/uv" / TOOL_VERSIONS["uv"]
+        for found in (*install.glob("*/uv"), install / "bin/uv", install / "uv"):
+            if found.is_file() and os.access(found, os.X_OK):
+                return str(found.resolve())
+    return None
+
+
+def _prune_scanner_uv(root: Path, storage: Path, cache: Path) -> bool:
+    """uv removes each folder that it does not know, so only the pinned uv prunes the scanners' cache, while no check holds it. The warmed marks stay when uv keeps each folder."""
+    uv = _pinned_uv(root, storage)
+    if uv is None or not cache.is_dir() or not _own(cache, root):
+        return False
+
+    def prune() -> bool:
+        warmed = cache / "hard-eng-warmed"
+        marks = [mark.name for mark in warmed.iterdir()] if warmed.is_dir() else []
+        folders = [path for path in cache.iterdir() if path.is_dir() and path != warmed]
+        ran = _prune_uv_dir(cache, uv)
+        if marks and all(folder.is_dir() for folder in folders):
+            warmed.mkdir(exist_ok=True)
+            for mark in marks:
+                (warmed / mark).touch()
+        return ran
+
+    return _while_no_check_runs(storage, prune)
+
+
+def once_a_day(stamp: Path, prune: Callable[[], bool]) -> None:
+    """Run the prune unless it ran within a day; only a prune that ran writes the stamp."""
+    with suppress(OSError):
+        if stamp.is_file() and not idle(stamp.stat().st_mtime):
+            return
+    with suppress(*ITEM_ERRORS):
+        if prune():
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(f"{time.time()}\n")
 
 
 def entry_stale(entry: Path, cutoff: float) -> bool:
@@ -313,6 +374,114 @@ def _prune_dart_plugins(home: Path, opened: set[str] | None, now: float) -> None
         note(f"removed stale dart plugin cache {entry}")
 
 
+def _while_no_check_runs(storage: Path, prune: Callable[[], object]) -> bool:
+    """Each check, of an older revision too, holds the store's use lock, so an exclusive lock shows that none runs."""
+    storage.mkdir(parents=True, exist_ok=True)
+    with (storage / "use.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            note(f"kept {storage}: a check is using it")
+            return False
+        return prune() is not False
+
+
+def _prune_bun_cache(cache: Path, cutoff: float) -> None:
+    """Bun keeps one folder for each release, below its scope folder for a scoped name, so a folder goes whole. Installed files are hard links or copies. `links` is Bun's own store and stays."""
+    scopes = [p for p in cache.glob("@*") if p.is_dir() and not p.is_symlink()]
+    for folder in (cache, *scopes):
+        for entry in folder.iterdir():
+            if entry in scopes or entry.name == "links" or entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if entry_stale(entry, cutoff):
+                    shutil.rmtree(entry, ignore_errors=True)
+            elif entry.stat().st_mtime < cutoff:
+                entry.unlink()
+
+
+def _prune_mise_cache(cache: Path, cutoff: float) -> None:
+    """Each mise cache file stands alone, so old files go one by one, and then the folders that they leave empty."""
+    for folder, _, files in os.walk(cache, topdown=False):
+        for name in files:
+            path = Path(folder, name)
+            if path.lstat().st_mtime < cutoff:
+                path.unlink()
+        if folder != str(cache):
+            with suppress(OSError):
+                os.rmdir(folder)
+
+
+def _prune_aged(
+    root: Path, storage: Path, cache: Path, prune: Callable[[Path, float], None]
+) -> bool:
+    if not cache.is_dir() or cache.is_symlink() or not _own(cache, root):
+        return False
+    cutoff = time.time() - SHARED_CACHE_DAYS * 86400
+    return _while_no_check_runs(storage, lambda: prune(cache, cutoff))
+
+
+def _named_tools() -> set[str]:
+    from tool_setup import PACKAGES, install_folder
+
+    return {install_folder(package) for package in PACKAGES.values()} | {"bun"}
+
+
+def _old_contents(tool: Path, cutoff: float) -> bool:
+    """Nothing in the tool folder was written after the cutoff; the age mark does not count."""
+    return all(
+        entry_stale(entry, cutoff)
+        if entry.is_dir() and not entry.is_symlink()
+        else entry.lstat().st_mtime <= cutoff
+        for entry in tool.iterdir()
+        if entry.name != UNNAMED_TOOL_MARK
+    )
+
+
+def _prune_unnamed_tools(installs: Path) -> None:
+    """A tool folder that the table does not name goes 30 days after it was first seen so, when its contents are that old too. That gives a checkout on an older revision time to update; a check that provisions the tool, or a tidy that names it, takes the mark away."""
+    named = _named_tools()
+    cutoff = time.time() - SHARED_CACHE_DAYS * 86400
+    marked = False
+    for tool in installs.iterdir():
+        if tool.name in named or tool.is_symlink() or not tool.is_dir():
+            continue
+        mark = tool / UNNAMED_TOOL_MARK
+        marked = True
+        if not mark.exists():
+            mark.touch()
+        elif mark.stat().st_mtime < cutoff and _old_contents(tool, cutoff):
+            shutil.rmtree(tool, ignore_errors=True)
+            note(f"removed tool folder {tool}: no pinned tool is named so")
+    if marked:
+        (installs / UNNAMED_TOOL_MARK).touch()
+    else:
+        (installs / UNNAMED_TOOL_MARK).unlink(missing_ok=True)
+
+
+def _own_installs(root: Path, storage: Path) -> list[Path]:
+    """The installs folders that are inside the shared tool folder; a MISE_DATA_DIR outside it is the person's own mise store."""
+    found = [data / "installs" for data in _data_folders(root, storage)]
+    return [
+        installs for installs in found if installs.is_dir() and _own(installs, root)
+    ]
+
+
+def _prune_tools(root: Path, storage: Path) -> bool:
+    from tool_setup import prune_tool_versions
+
+    ran = []
+    storage.mkdir(parents=True, exist_ok=True)
+    for installs in _own_installs(root, storage):
+        prune_tool_versions(storage, installs)
+        ran.append(
+            _while_no_check_runs(
+                storage, lambda found=installs: _prune_unnamed_tools(found)
+            )
+        )
+    return bool(ran) and all(ran)
+
+
 def _prune_browser_namespaces(keep_checkouts: Iterable[Path]) -> None:
     from browser_engine import remove_stale_namespaces
 
@@ -327,33 +496,40 @@ def prune_shared_caches(
     keep_checkouts: Iterable[Path] | None = None,
     sweep_namespaces: bool = True,
 ) -> None:
-    """At most once a day, prune unlocked uv caches, stale Dart analyzer plugin caches and stale browser namespaces."""
-    from tool_setup import shared_tool_folder
+    """Each at most once a day: prune Hard Eng's own uv cache, never the person's, old entries of the shared Bun and mise caches, old tool folders, stale Dart analyzer plugin caches and stale browser namespaces."""
+    from tool_setup import shared_tool_folder, tool_storage
 
     root = shared_tool_folder() if shared is None else shared
     user_home = Path.home() if home is None else home
-    stamp = root / CACHE_PRUNE_STAMP
-    with suppress(OSError):
-        if stamp.is_file() and not idle(stamp.stat().st_mtime):
-            return
-    with suppress(OSError):
-        root.mkdir(parents=True, exist_ok=True)
-        stamp.write_text(f"{time.time()}\n")
-    with suppress(*ITEM_ERRORS):
-        _prune_uv_dir(root / "uv-cache", True)
-    with suppress(*ITEM_ERRORS):
-        if shutil.which("uv") is not None:
-            found = tidy_run(user_home, 30, "uv", "cache", "dir")
-            default = Path(found.stdout.strip()) if found.returncode == 0 else None
-            if default is not None and not same_place(default, root / "uv-cache"):
-                _prune_uv_dir(default, False)
-    with suppress(*ITEM_ERRORS):
-        _prune_dart_plugins(
-            user_home, open_paths() if opened is None else opened, time.time()
-        )
-    if sweep_namespaces and keep_checkouts is not None:
+    uv_cache, storage = root / "uv-cache", tool_storage(root)
+
+    def sweep() -> bool:
         with suppress(*ITEM_ERRORS):
-            _prune_browser_namespaces(keep_checkouts)
+            _prune_dart_plugins(
+                user_home, open_paths() if opened is None else opened, time.time()
+            )
+        if sweep_namespaces and keep_checkouts is not None:
+            with suppress(*ITEM_ERRORS):
+                _prune_browser_namespaces(keep_checkouts)
+        return True
+
+    # On each tidy: the day's stamp may be of a revision that does not name the tool.
+    with suppress(*ITEM_ERRORS):
+        for installs in _own_installs(root, storage):
+            unmark_tools(str(installs.parent), _named_tools())
+    once_a_day(
+        root / "uv-cache-pruned", lambda: _prune_scanner_uv(root, storage, uv_cache)
+    )
+    once_a_day(
+        root / "bun-cache-pruned",
+        lambda: _prune_aged(root, storage, root / "bun/cache", _prune_bun_cache),
+    )
+    once_a_day(
+        root / "mise-cache-pruned",
+        lambda: _prune_aged(root, storage, storage / "mise/cache", _prune_mise_cache),
+    )
+    once_a_day(root / "tools-pruned", lambda: _prune_tools(root, storage))
+    once_a_day(root / CACHE_PRUNE_STAMP, sweep)
 
 
 def quiet_folders(target: Path) -> bool:

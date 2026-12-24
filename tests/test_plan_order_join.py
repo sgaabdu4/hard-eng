@@ -18,6 +18,7 @@ from test_plan_order import (
     autonomous_branch,
     fix_plan,
     on_this_machine,
+    pin_plan,
     plan,
     screen_project,
     write,
@@ -424,8 +425,9 @@ def test_a_followup_fixing_the_same_file_after_a_join_is_judged_on_its_own_commi
         order_problem(repository, develop)
 
 
+@pytest.mark.parametrize("starts", ["with the fix", "with other work"])
 def test_an_ordinary_late_test_branch_skips_hotfix_git_lookups(
-    repository: Path, monkeypatch: pytest.MonkeyPatch
+    repository: Path, monkeypatch: pytest.MonkeyPatch, starts: str
 ) -> None:
     import forge
     import plan_hotfix
@@ -441,6 +443,9 @@ def test_an_ordinary_late_test_branch_skips_hotfix_git_lookups(
     monkeypatch.setattr(forge, "release_branch", fail_if_called)
     monkeypatch.setattr(plan_hotfix, "unlanded_commits", fail_if_called)
     base = git(repository, "rev-parse", "HEAD")
+    if starts == "with other work":
+        write(repository, "src/other.py", "OTHER = 1\n")
+        commit(repository, "work that no plan row names")
     write(repository, FIX, "TOTAL = 1\n")
     commit(repository, "fix before test")
     write(repository, TEST, "def test_tax():\n    assert True\n")
@@ -552,3 +557,290 @@ def test_an_unmerged_hotfix_branch_skips_rev_list_when_merge_base_matches_point(
     with pytest.raises(ValueError, match="regression first"):
         order_problem(repository, point)
     assert not any("rev-list" in cmd for cmd in seen)
+
+
+OLD, NEW = "src/old.py", "src/new.py"
+OLD_PIN = f"- [ ] Pin: the old module keeps its shape; `{OLD}` → `{TEST}::test_old_pin`"
+OWN_PLAN = "features/own/PLAN.md"
+
+
+def landed_pin(root: Path, monkeypatch: pytest.MonkeyPatch, push: str) -> str:
+    """The default branch lands a refactor plan with its Pin row in order. Returns the commit that develop holds."""
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    _, develop = develop_beside(root)
+    write(root, OLD, "OLD = 1\n")
+    commit(root, "the module")
+    write(root, PLAN, pin_plan(OLD_PIN))
+    commit(root, "the refactor plan first")
+    write(root, TEST, "def test_old_pin():\n    assert True\n")
+    commit(root, "the pin test")
+    write(root, OLD, "OLD = 2\n")
+    commit(root, "the refactor")
+    return develop
+
+
+def move(root: Path) -> str:
+    git(root, "mv", OLD, NEW)
+    return commit(root, "move the module")
+
+
+def own_late_fix(root: Path, name: str, row: str) -> None:
+    """An own plan, then its fix, then its test: the order that each check refuses."""
+    write(root, name, fix_plan(row))
+    commit(root, "own plan first")
+    write(root, FIX, "TOTAL = 'own'\n")
+    commit(root, "own fix before its test")
+    tests = (root / TEST).read_text()
+    write(root, TEST, f"{tests}def test_own():\n    assert True\n")
+    commit(root, "own test after the fix")
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+def test_a_join_does_not_judge_a_landed_pin_row_whose_file_the_default_branch_moved(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, push: str
+) -> None:
+    start = git(repository, "rev-parse", "HEAD")
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    develop = landed_pin(repository, monkeypatch, push)
+    default_tip(repository, move(repository))
+    join(repository, default, develop)
+    order_problem(repository, develop)
+    if push:
+        return
+    default_tip(repository, start)
+    with pytest.raises(ValueError, match="a Pin row needs an acceptance row"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+def test_own_late_work_beside_a_landed_pin_row_of_a_moved_file_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, push: str
+) -> None:
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    develop = landed_pin(repository, monkeypatch, push)
+    default_tip(repository, move(repository))
+    join(repository, default, develop)
+    own_late_fix(repository, OWN_PLAN, REGRESSION.replace("test_tax", "test_own"))
+    with pytest.raises(ValueError, match="regression first.*test_own") as found:
+        order_problem(repository, develop)
+    assert PLAN not in str(found.value)
+
+
+@pytest.mark.parametrize("own", ["moves the file", "refactors before its pin"])
+def test_own_work_against_a_landed_pin_row_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, own: str
+) -> None:
+    """The default branch still holds the file of its row, or has an open row whose test is not written."""
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    develop = landed_pin(repository, monkeypatch, "")
+    if own == "refactors before its pin":
+        row = f"- [ ] Pin: the total keeps its shape; `{FIX}` → `{TEST}::test_own`"
+        write(repository, PLAN, pin_plan(f"{OLD_PIN}\n{row}"))
+        commit(repository, "an open Pin row")
+        default_tip(repository, move(repository))
+    else:
+        default_tip(repository, git(repository, "rev-parse", "HEAD"))
+    join(repository, default, develop)
+    if own == "moves the file":
+        move(repository)
+        with pytest.raises(ValueError, match="a Pin row needs an acceptance row"):
+            order_problem(repository, develop)
+        return
+    write(repository, FIX, "TOTAL = 'own'\n")
+    commit(repository, "own refactor before its pin")
+    tests = (repository / TEST).read_text()
+    write(repository, TEST, f"{tests}def test_own():\n    assert True\n")
+    commit(repository, "own pin after the refactor")
+    with pytest.raises(ValueError, match="pin first.*test_own") as found:
+        order_problem(repository, develop)
+    assert "needs an acceptance row" not in str(found.value)
+
+
+def landed_row(
+    root: Path, monkeypatch: pytest.MonkeyPatch, kind: str, renamed: bool, push: str
+) -> tuple[str, str]:
+    """An older change of one file and then a plan whose row names its test, all landed on the default branch; `renamed` gives that test a new name later. The branch joins it. Returns the row's test and the commit that develop holds."""
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    test = "test_tax" if kind == "Regression" else "test_tax_pin"
+    default, develop = develop_beside(root)
+    write(root, FIX, "TOTAL = 1\n")
+    commit(root, "an earlier landed change of the same file")
+    write(root, PLAN, fix_plan() if kind == "Regression" else pin_plan())
+    commit(root, "plan first")
+    write(root, TEST, f"def {test}():\n    assert True\n")
+    commit(root, "the test of the row")
+    write(root, FIX, "TOTAL = 2\n")
+    tip = commit(root, "the change of the row")
+    if renamed:
+        write(root, TEST, "def test_total():\n    assert True\n")
+        tip = commit(root, "rename the test")
+    default_tip(root, tip)
+    join(root, default, develop)
+    return test, develop
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_a_join_does_not_judge_a_landed_row_whose_test_the_default_branch_renamed(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str, push: str
+) -> None:
+    _, develop = landed_row(repository, monkeypatch, kind, True, push)
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+def test_an_own_late_test_with_the_old_name_of_a_landed_row_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, push: str
+) -> None:
+    test, develop = landed_row(repository, monkeypatch, "Regression", True, push)
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "own fix")
+    tests = (repository / TEST).read_text()
+    write(repository, TEST, f"{tests}def {test}():\n    assert True\n")
+    commit(repository, "own test after the fix")
+    with pytest.raises(ValueError, match=f"regression first.*{test}"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_an_own_rename_of_the_test_of_a_landed_row_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The default branch still holds the test, so the missing test is the branch's own work."""
+    test, develop = landed_row(repository, monkeypatch, kind, False, "")
+    write(repository, TEST, "def test_total():\n    assert True\n")
+    commit(repository, "an own rename of the test")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    with pytest.raises(ValueError, match=f"{test}` is not defined"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_a_join_does_not_judge_a_renamed_test_that_an_earlier_join_brought(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The branch point holds the old name too, but the default branch gave it that name."""
+    _, held = landed_row(repository, monkeypatch, kind, False, "")
+    git(repository, "switch", "-qc", "earlier", held)
+    git(repository, "merge", "-q", "--no-ff", "join", "-m", "Earlier join")
+    develop = git(repository, "rev-parse", "HEAD")
+    default = git(repository, "rev-parse", "refs/remotes/origin/HEAD")
+    git(repository, "switch", "-qc", "later", default)
+    write(repository, TEST, "def test_total():\n    assert True\n")
+    default_tip(repository, commit(repository, "rename the test"))
+    git(repository, "switch", "-qc", "again", develop)
+    git(repository, "merge", "-q", "--no-ff", "later", "-m", "Join")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("kind", ["Regression", "Pin"])
+def test_a_join_that_drops_the_own_test_of_an_open_row_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The default branch never had the test that develop added for the row, so its absence after the join is the work of the join."""
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", "")
+    test = "test_tax" if kind == "Regression" else "test_tax_pin"
+    plan = fix_plan() if kind == "Regression" else pin_plan()
+    other = "def test_other():\n    assert True\n"
+    default = git(repository, "rev-parse", "--abbrev-ref", "HEAD")
+    write(repository, PLAN, plan)
+    write(repository, TEST, other)
+    commit(repository, "the open plan on both branches")
+    git(repository, "switch", "-qc", "develop")
+    write(repository, TEST, f"{other}def {test}():\n    assert True\n")
+    commit(repository, "the test of the row")
+    write(repository, FIX, "TOTAL = 2\n")
+    develop = commit(repository, "the change of the row")
+    git(repository, "switch", "-q", default)
+    write(repository, PLAN, f"{plan}\nA note.\n")
+    write(repository, TEST, f"{other}def test_main():\n    assert True\n")
+    default_tip(repository, commit(repository, "edit the plan and the test file"))
+    git(repository, "switch", "-qc", "join", develop)
+    git(repository, "merge", "-q", "--no-ff", "-X", "theirs", default, "-m", "Join")
+    write(repository, FIX, "TOTAL = 3\n")
+    commit(repository, "an own edit of the fixed file")
+    with pytest.raises(ValueError, match=f"{test}` is not defined"):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("new_mock", [False, True])
+def test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, new_mock: bool, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    on_this_machine(monkeypatch)
+    default, develop = develop_beside(repository)
+    autonomous_branch(repository)
+    default_tip(repository, git(repository, "rev-parse", "HEAD"))
+    join(repository, default, develop)
+    text = (repository / PLAN).read_text().replace("- [ ]", "- [x]", 1)
+    if new_mock:
+        write(repository, "previews/later.png", "later png bytes")
+        text = text.replace("previews/after.png", "previews/later.png")
+    write(repository, PLAN, text)
+    commit(repository, "tick a row of the landed plan")
+    if not new_mock:
+        order_problem(repository, develop)
+        return
+    with pytest.raises(ValueError, match="previews/later.png.*`look`"):
+        order_problem(repository, develop)
+
+
+def join_from_the_default_branch(root: Path, default: str) -> None:
+    """The branch starts from the default branch and merges develop, so the merge equals its first parent for each judged file."""
+    git(root, "switch", "-qc", "join", default)
+    git(root, "merge", "-q", "--no-ff", "develop", "-m", "Join develop")
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+@pytest.mark.parametrize("kind", ["regression first", "plan first"])
+def test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    start = git(repository, "rev-parse", "HEAD")
+    default, develop = develop_beside(repository)
+    default_tip(repository, landed_changes(repository, kind))
+    join_from_the_default_branch(repository, default)
+    write(repository, "src/other.py", "OTHER = 1\n")
+    commit(repository, "own work that no plan row names")
+    order_problem(repository, develop)
+    default_tip(repository, start)
+    with pytest.raises(ValueError, match=kind):
+        order_problem(repository, develop)
+
+
+@pytest.mark.parametrize("push", ["refs/heads/join", ""])
+def test_own_late_work_after_a_join_that_starts_from_the_default_branch_is_still_judged(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, push: str
+) -> None:
+    monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
+    default, develop = develop_beside(repository)
+    default_tip(repository, landed_changes(repository, "regression first"))
+    join_from_the_default_branch(repository, default)
+    own_late_fix(repository, OWN_PLAN, REGRESSION.replace("test_tax", "test_own"))
+    with pytest.raises(ValueError, match="regression first.*test_own") as found:
+        order_problem(repository, develop)
+    assert "test_tax" not in str(found.value)
+
+
+@pytest.mark.parametrize("end", ["\n", "\r"], ids=["line feed", "lone return"])
+def test_the_history_read_takes_no_fact_from_a_commit_message(
+    repository: Path, end: str
+) -> None:
+    from plan_order import read_history
+
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, FIX, "TOTAL = 1\n")
+    lines = (f"commit {base}", f"parent {base}", ":100644 100644 a b M\tsrc/no.py")
+    fixed = commit(repository, end.join(("fix", "", *lines, "author no one")))
+    write(repository, "src/other.py", "OTHER = 1\n")
+    commit(repository, end.join(("other work", "", *lines, *lines)))
+    found = read_history(repository, base, {FIX, "src/no.py"})
+    assert [(c.sha, set(c.files)) for c in found] == [(fixed, {FIX})]

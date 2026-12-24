@@ -251,3 +251,76 @@ def test_every_generated_gitlab_check_job_gives_no_finding(
         "macos" in rendered,
         workflow_blocking.workflow_hits(".gitlab-ci.yml", rendered),
     ) == (swift, [])
+
+
+MATRIX: dict[str, tuple[str, set[str]]] = {
+    "one value": ("matrix: [{CI_SERVER_HOST: x}]", {"CI_SERVER_HOST"}),
+    "list of values": ("matrix: [{CI_NODE_TOTAL: [1, 2]}]", {"CI_NODE_TOTAL"}),
+    "second entry": ("matrix: [{STACK: a}, {STACK: b, PATH: /x}]", {"PATH"}),
+    "two names": (
+        "matrix: [{CI: 'false', STACK: [a, b], ENV: x}]",
+        {"CI", "ENV"},
+    ),
+    "base with another value": ("matrix: [{BASE_SHA: HEAD}]", {"BASE_SHA"}),
+    "base with a list": (
+        "matrix: [{BASE_SHA: [$CI_MERGE_REQUEST_DIFF_BASE_SHA, HEAD]}]",
+        {"BASE_SHA"},
+    ),
+    "reference to a matrix": (
+        "matrix: !reference [.shared, bad]",
+        {"CI_COMMIT_SHA"},
+    ),
+    "reference inside a matrix": (
+        "matrix: [{STACK: a}, !reference [.shared, bad]]",
+        {"CI_COMMIT_SHA"},
+    ),
+    "anchor": ("matrix: *entries", {"CI_COMMIT_SHA"}),
+    "anchor inside a matrix": ("matrix: [{STACK: a}, *entries]", {"CI_COMMIT_SHA"}),
+    "reference that does not resolve": (
+        "matrix: !reference [.missing, matrix]",
+        {"unresolved !reference in parallel"},
+    ),
+}
+SHARED = ".shared:\n  bad: &entries\n    - CI_COMMIT_SHA: x\n"
+
+
+def _matrix_findings(pipeline: str) -> set[str]:
+    """The names that a finding on the matrix gives, or its words about a reference."""
+    marks = ("overrides ", "uses ")
+    return {
+        hit.split(mark, 1)[1].split(": ", 1)[0].split(" to ", 1)[0]
+        for hit in workflow_blocking.workflow_hits(".gitlab-ci.yml", pipeline)
+        for mark in marks
+        if mark in hit
+    }
+
+
+@pytest.mark.parametrize("inherited", [False, True], ids=["own", "extends"])
+@pytest.mark.parametrize(("matrix", "refused"), MATRIX.values(), ids=MATRIX)
+def test_a_refused_name_in_a_job_matrix_is_a_finding(
+    matrix: str, refused: set[str], inherited: bool
+) -> None:
+    holder = ".base" if inherited else "hard-eng"
+    pipeline = (
+        f"{SHARED}{holder}:\n  parallel:\n    {matrix}\n"
+        + ("hard-eng:\n  extends: .base\n" if inherited else "")
+        + f"  script:\n    - {CHECK_LINE}\n"
+    )
+    assert _matrix_findings(pipeline) == refused
+
+
+@pytest.mark.parametrize(
+    "parallel",
+    [
+        "3",
+        "{matrix: [{STACK: [a, b], REGION: x}, {STACK: c}]}",
+        "{matrix: [{NODE_ENV: test, MY_CI: x, STACK: $CI_SERVER_HOST}]}",
+        "{matrix: [{BASE_SHA: $CI_MERGE_REQUEST_DIFF_BASE_SHA}]}",
+    ],
+)
+def test_a_job_matrix_with_no_refused_name_gives_no_finding(parallel: str) -> None:
+    pipeline = (
+        "deploy:\n  parallel: {matrix: [{CI_SERVER_HOST: x}]}\n  script: [echo ok]\n"
+        f"hard-eng:\n  parallel: {parallel}\n  script:\n    - {CHECK_LINE}\n"
+    )
+    assert workflow_blocking.workflow_hits(".gitlab-ci.yml", pipeline) == []

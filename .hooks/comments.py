@@ -14,8 +14,8 @@ from pathlib import Path, PurePosixPath
 from gate_config import ALL_ZERO_OBJECT_ID, changed_files, initial_point
 from generated_marks import RECORD, generated_sources, record_skip
 from plans import _is_test as is_test_path
-from plans import default_branch_point, design_edit_refusals
-from project_files import GIT_LISTING, UNOWNED, instruction_lint
+from plans import default_branch_point
+from project_files import GIT_LISTING, UNOWNED, instruction_lint, left_out
 from source_scan import (
     HASH,
     JAVASCRIPT,
@@ -580,16 +580,13 @@ def diff_lines(
 ) -> ChangedLines:
     """Added and removed (line number, text) pairs per file; untracked files count as added."""
     diff = subprocess.check_output(
-        [*DIFF, "-M", base, "--"], cwd=root, text=True, errors="replace"
+        [*DIFF, "-M", base, "--", *left_out()], cwd=root, text=True, errors="replace"
     )
     added, removed = changed_lines(diff, joins, files, gone)
     if home_files is not None:
         home_files.update(map(header_path, home_diff_headers(diff)))
-    untracked = subprocess.check_output(
-        [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
-        cwd=root,
-        text=True,
-    )
+    others = [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"]
+    untracked = subprocess.check_output([*others, *left_out()], cwd=root, text=True)
     for other in filter(None, untracked.split("\0")):
         if files is not None:
             files.add(other)
@@ -943,7 +940,10 @@ def validate_suppressions(
         )
     changed = files | added.keys() | removed.keys()
     refusals = [switch_off_refusal(found)] if found else []
-    refusals += design_edit_refusals(root, changed, empty)
+    if "DESIGN.md" in changed and not empty:
+        from design_change import edit_refusals
+
+        refusals += edit_refusals(root, changed, diff_point)
     if any(added.values()):
         from secret_text import one_piece_keys, private_text
 

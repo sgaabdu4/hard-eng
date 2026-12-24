@@ -642,7 +642,7 @@ def biome_scope_update(root: Path, pin_move: bool, wrapped: bool) -> str:
             json.dumps({"packages": packages, "shared": []})
         )
     (root / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
-    commit(root, "Update Hard Eng")
+    commit(root, "Update Hard Eng to b")
     return base
 
 
@@ -704,7 +704,7 @@ def judge_cleared_split(root: Path, keys: list[str], job: str) -> int:
     updated(root, "b" * 40)
     (root / PIN_FILE).write_text(pins % "2.6.11")
     (root / DEBT_FILE).unlink()
-    commit(root, "Update Hard Eng")
+    commit(root, "Update Hard Eng to b")
     assert first_record_kind(root, base) == "sole"
     languages, ran = {
         "linux": (LanguageFilter(skip=("swift",)), web),

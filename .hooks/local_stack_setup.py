@@ -796,7 +796,7 @@ def write_command(root: Path) -> int:
     """`local-stack write`: add the missing start script and CI job in this checkout."""
     import json
 
-    from gate_config import json_file
+    from gates_layout import gates_text
     from gitlab_ci import GITLAB_CI_FILE, GITLAB_MANAGED_MARKER, configure_gitlab_ci
 
     changes: dict[str, str] = {}
@@ -806,7 +806,8 @@ def write_command(root: Path) -> int:
     managed = gitlab.is_file() and gitlab.read_text().startswith(GITLAB_MANAGED_MARKER)
     gates = root / "hard-eng.gates.json"
     if (workflow.is_file() or managed) and gates.is_file():
-        config = json.loads(gates.read_text())
+        text = gates.read_text()
+        config = json.loads(text)
         before = json.dumps(config)
         if managed:
             configure_gitlab_ci(root, config, changes)
@@ -816,7 +817,7 @@ def write_command(root: Path) -> int:
             if updated != content:
                 changes[".github/workflows/hard-eng.yml"] = updated
         if json.dumps(config) != before:
-            changes["hard-eng.gates.json"] = json_file(root, config)
+            changes["hard-eng.gates.json"] = gates_text(root, text, config)
     for name, text in sorted(changes.items()):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)

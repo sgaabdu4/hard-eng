@@ -4,10 +4,12 @@ import json
 import os
 import re
 import shutil
+import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+from command_words import MANAGERS, PACKAGE_COMMANDS
 from gate_config import (
     GateConfig,
     Group,
@@ -15,7 +17,7 @@ from gate_config import (
     repository_files,
 )
 from generated_marks import generated_sources
-from project_files import read_project_file
+from project_files import keeping, read_project_file
 
 WHITESPACE_RUN = re.compile(r"\s+")
 BLOCK_OR_LINE_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*", re.DOTALL)
@@ -31,6 +33,16 @@ TEST_FLAGS = (
     "-skip-test-configuration",
     "-testPlan",
 )
+APPLE_TOOLS = ("xcodebuild", "simctl")
+XCODE_MISSING = ("requires Xcode", "active developer directory", "Command Line Tools")
+XCRUN_VALUE_FLAGS = frozenset({"--sdk", "-sdk", "--toolchain", "-toolchain"})
+TIMEOUT_VALUE_FLAGS = frozenset({"-s", "--signal", "-k", "--kill-after"})
+WRAPPER_VALUE_FLAGS = {
+    "nice": frozenset({"-n", "--adjustment"}),
+    "arch": frozenset({"-d", "-e"}),
+    "caffeinate": frozenset({"-t", "-w"}),
+}
+FIRST_LAUNCH_SECONDS = 120
 SERIAL_TESTS = "-parallel-testing-enabled NO"
 STARTER_NAMES = {
     "AppDelegate.swift",
@@ -321,6 +333,126 @@ def require_swift_groups(
                 f"{path}: Swift folders {', '.join(folders)} are outside the group's "
                 "sources or its format, duplicate and security commands; add them to each"
             )
+
+
+def require_first_launch(groups: list[Group], root: Path = Path()) -> None:
+    """After an Xcode update each simulator step waits for an admin and says nothing until the first-launch step has run, so a run that holds an Apple gate asks Xcode before its first gate."""
+    with keeping("manifests"):
+        if not any(
+            starts_apple(gate["command"], root / group["path"], scripts=True)
+            for group in groups
+            for gate in group["checks"]
+        ):
+            return
+    if shutil.which("xcodebuild") is None:
+        return
+    from process_group import run_in_group
+
+    try:
+        done = run_in_group(
+            ["xcodebuild", "-checkFirstLaunchStatus"],
+            timeout=FIRST_LAUNCH_SECONDS,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except subprocess.TimeoutExpired:
+        reason = f"it gave no answer in {FIRST_LAUNCH_SECONDS} seconds"
+    else:
+        if not done.returncode:
+            return
+        said = " ".join(done.stdout.split())
+        if any(words in said for words in XCODE_MISSING):
+            return
+        reason = f"exit {done.returncode}" + (f": {said}" if said else "")
+    raise ValueError(
+        "Xcode is not ready for the Apple gates, which would wait with no message, so no gate started. "
+        f"`xcodebuild -checkFirstLaunchStatus` says so ({reason}). A person with admin rights "
+        "runs `sudo xcodebuild -runFirstLaunch` in a terminal; then run the same command again."
+    )
+
+
+def starts_apple(words: list[str], directory: Path, scripts: bool) -> bool:
+    """Whether the command starts `xcodebuild`, or `xcrun` with `xcodebuild` or `simctl`: itself, in the text of a shell's `-c`, or, with `scripts`, in the package script that it runs."""
+    looked_for = (*APPLE_TOOLS, *MANAGERS) if scripts else APPLE_TOOLS
+    line = " ".join(words)
+    if not [name for name in looked_for if name in line]:
+        return False
+    from command_guard import SHELL_RUNNERS
+    from workflow_shell import skip_flags
+
+    program = started(words)
+    name = Path(program[0]).name if program else ""
+    if name == "xcodebuild":
+        return True
+    if name == "xcrun":
+        at = skip_flags(program, 1, XCRUN_VALUE_FLAGS.__contains__)
+        only_finds = {"-f", "--find"} & set(program[1:at])
+        return not only_finds and "".join(program[at : at + 1]) in APPLE_TOOLS
+    if name in SHELL_RUNNERS:
+        text = next(
+            (
+                program[at + 1]
+                for at, flag in enumerate(program[1:-1], 1)
+                if flag[:1] == "-" != flag[1:2] and "c" in flag
+            ),
+            "",
+        )
+        return shell_starts_apple(text, directory, scripts)
+    if scripts and name in MANAGERS:
+        return shell_starts_apple(script_text(program, directory), directory, False)
+    return False
+
+
+def shell_starts_apple(text: str, directory: Path, scripts: bool) -> bool:
+    from merge_guard import command_segments
+
+    try:
+        commands = command_segments(text, fold=False)
+    except ValueError:
+        return False
+    return any(starts_apple(words, directory, scripts) for words in commands)
+
+
+def started(words: list[str]) -> list[str]:
+    """The words from the program on, past shell keywords, assignments and programs that only start another one; `command -v` starts nothing."""
+    from workflow_shell import skip_flags, skip_launcher_prefix
+
+    while words:
+        if words[0] == "command" and words[1:2] in (["-v"], ["-V"]):
+            return []
+        rest = skip_launcher_prefix(words)
+        name = Path(rest[0]).name if rest else ""
+        if name == "timeout":
+            words = rest[skip_flags(rest, 1, TIMEOUT_VALUE_FLAGS.__contains__) + 1 :]
+        elif name == "mise" and "--" in rest:
+            words = rest[rest.index("--") + 1 :]
+        elif name in WRAPPER_VALUE_FLAGS:
+            words = rest[skip_flags(rest, 1, WRAPPER_VALUE_FLAGS[name].__contains__) :]
+        else:
+            return rest
+    return []
+
+
+def script_text(words: list[str], directory: Path) -> str:
+    """The text of the package script that a package manager's command runs, or nothing."""
+    from project_setup import package_directory, project_scripts
+
+    try:
+        arguments, folder = package_directory(words, directory)
+    except ValueError:
+        return ""
+    manager = Path(arguments[0]).name
+    named = [word for word in arguments[1:] if not word.startswith("-")]
+    name = "".join(named[:1])
+    if name in {"run", "run-script"}:
+        name = "".join(named[1:2])
+    elif not (
+        (manager != "bun" and name in {"test", "start"})
+        or (manager != "npm" and name not in PACKAGE_COMMANDS)
+    ):
+        return ""
+    return str(project_scripts(folder).get(name, ""))
 
 
 def parent_groups(

@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 
 from release_deploys import VALUE, Node, staging
+from release_expressions import cut_points, unwrapped
 
 GLOB_MARKS = set("*?[+!")
 COMPARISON = re.compile(r"\s*([A-Za-z_][\w.-]*)\s*(==|!=)\s*'((?:[^']|'')*)'\s*")
@@ -122,21 +123,10 @@ def and_arms(condition: str) -> list[str]:
         text = text[3:-2]
     if "${{" in text or "}}" in text:
         raise Unread
-    cuts: list[int] = []
-    either, depth, quoted = False, 0, False
-    for at, c in enumerate(text):
-        if c == "'":
-            quoted = not quoted
-        elif not quoted and c in "()[]":
-            depth += 1 if c in "([" else -1
-        elif not quoted and depth == 0 and text[at : at + 2] in ("&&", "||"):
-            either = either or c == "|"
-            cuts += [at] if c == "&" and at - 1 not in cuts else []
-        if depth < 0:
-            raise Unread
-    if depth or quoted:
+    cuts, either = cut_points(text, "&&", "'"), cut_points(text, "||", "'")
+    if cuts is None or either is None:
         raise Unread
-    bounds = cuts if not either else []
+    bounds: list[int] = [] if either else cuts
     parts = [
         text[a:b]
         for a, b in zip(
@@ -144,20 +134,6 @@ def and_arms(condition: str) -> list[str]:
         )
     ]
     return [unwrapped(part.strip()) for part in parts]
-
-
-def unwrapped(arm: str) -> str:
-    """An arm without the brackets that open at its start and close at its end."""
-    while arm.startswith("("):
-        depth = 0
-        for at, c in enumerate(arm):
-            depth += 1 if c == "(" else -1 if c == ")" else 0
-            if depth == 0:
-                break
-        if at != len(arm) - 1:
-            return arm
-        arm = arm[1:-1].strip()
-    return arm
 
 
 def github_guard(arm: str, release: str, target: bool) -> bool:

@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 
 HELD = "planning_notice"
+HELD_BEFORE = "planning_notice_before"
 AGY_POLL_COMMAND = (
     'python3 "$(git rev-parse --show-toplevel)/.hooks/polling.py" 2>/dev/null || true'
 )
@@ -153,22 +154,29 @@ def compared_with(root: Path, base: str, point: str, untracked: list[str]) -> st
 
 
 def planning_hold(
-    state: Path | None, notice: str, seen: tuple[str, dict[str, str]], plans_only: bool
+    state: Path | None,
+    notice: str,
+    seen: tuple[str, dict[str, str]],
+    plans_only: bool,
+    second: bool = False,
 ) -> JsonObject:
-    """Hold the turn for an unfinished plan. A session that changed plans alone is held once for each notice on each base and state of its files: the same again is no new fact, so it is shown and holds no second turn. Changed code holds every turn, since no check has run on it, and so does a session with no record."""
+    """Hold the turn for an unfinished plan. A session that changed plans alone is held once for each notice on each base and state of its files: the same again is no new fact, so it is shown and holds no second turn. Changed code holds every turn, since no check has run on it, and so does a session with no record. The first look of a turn can find no unfinished plan where the second look finds one, so the `second` one also reads what the first one just put aside."""
     import hashlib
 
     told = hashlib.sha256(
         json.dumps([notice, seen[0], sorted(seen[1].items())]).encode()
     ).hexdigest()
     saved = json.loads(state.read_text()) if state and state.exists() else None
-    if plans_only and isinstance(saved, dict) and saved.get(HELD) == told:
+    known = (HELD, HELD_BEFORE) if second else (HELD,)
+    again = isinstance(saved, dict) and told in [saved.get(key) for key in known]
+    if state is not None and isinstance(saved, dict) and saved.get(HELD) != told:
+        saved.pop(HELD_BEFORE, None)
+        state.write_text(json.dumps({**saved, HELD: told}))
+    if plans_only and again:
         return {
             "systemMessage": notice
             + ". Said before, and nothing changed since; the plan is still not ready."
         }
-    if state is not None and isinstance(saved, dict):
-        state.write_text(json.dumps({**saved, HELD: told}))
     return {
         "decision": "block",
         "systemMessage": notice,
@@ -178,10 +186,14 @@ def planning_hold(
 
 
 def planning_clear(state: Path | None) -> None:
-    """A plan that is no longer unfinished ends the memory of its notice, so the same notice later holds a turn again."""
+    """A plan that is no longer unfinished ends the memory of its notice, so the same notice later holds a turn again. It stays aside for the second look of the same turn; the next clearing drops it."""
     saved = json.loads(state.read_text()) if state and state.exists() else None
-    if state is not None and isinstance(saved, dict) and HELD in saved:
-        del saved[HELD]
+    if state is None or not isinstance(saved, dict):
+        return
+    held, before = saved.pop(HELD, None), saved.pop(HELD_BEFORE, None)
+    if held is not None:
+        saved[HELD_BEFORE] = held
+    if held is not None or before is not None:
         state.write_text(json.dumps(saved))
 
 

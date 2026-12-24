@@ -48,6 +48,8 @@ from project_files import (
 NO_CHANGE = "no change"
 MAX_SMALL_LINES = 20
 MAX_SMALL_FILES = 3
+# A name with none of these has no line that the size verdict leaves out.
+QUIET_MARKS = ("test", ".spec.", "bun.lock")
 PROTECTED_NAMES = VERSION_READ_FILES | {
     "go.mod",
     "hard-eng.gates.json",
@@ -130,20 +132,37 @@ def _resolve_change(
     return _branch_change(root, point)
 
 
-def _counted_lines(counts: list[str], names: set[str]) -> tuple[int, list[str]] | str:
-    """Changed lines, the test files that lose lines, or the first reason a file needs a plan."""
+def _counted_lines(
+    counts: list[str], names: set[str], tests: set[str], locks: set[str]
+) -> tuple[int, list[str]] | str:
+    """Changed lines, the test files that lose lines, or the first reason a file needs a plan; a line added to one of `tests` and a line of `locks` do not count."""
     total = 0
     losing: list[str] = []
     for entry in filter(None, counts):
         added, removed, name = entry.split("\t", 2)
-        if name not in names:
+        if name not in names or name in locks:
             continue
         if reason := _file_reason(name, added, removed):
             return reason
-        total += int(added) + int(removed)
-        if int(removed) and _is_test(PurePosixPath(name)):
+        total += int(removed) + (0 if name in tests else int(added))
+        if int(removed) and (name in tests or _is_test(PurePosixPath(name))):
             losing.append(name)
     return total, sorted(losing)
+
+
+def _not_counted(
+    root: Path,
+    point: str,
+    revision: str | None,
+    names: set[str],
+    kinds: dict[str, str],
+    counts: list[str],
+) -> tuple[set[str], set[str]]:
+    if not any(mark in name for name in names for mark in QUIET_MARKS):
+        return set(), set()
+    from small_change import not_counted
+
+    return not_counted(root, point, revision, counts, names, kinds)
 
 
 def _removed_check(
@@ -154,17 +173,9 @@ def _removed_check(
     revision: str | None,
 ) -> str | None:
     """The reason a test file among `losing` loses more than the change explains, or None."""
-    from comments import HASH, SLASH
-    from small_change import unfollowed_test
+    from small_change import removed_reason
 
-    for name in losing:
-        if Path(name).suffix not in HASH | SLASH:
-            return f"it removes lines from the test file {name}"
-    try:
-        found = unfollowed_test(root, point, revision, losing, names)
-    except (subprocess.CalledProcessError, OSError):
-        return "the change cannot be measured"
-    return None if found is None else f"it removes lines from the test file {found}"
+    return removed_reason(root, point, losing, names, revision)
 
 
 def configured_packages(root: Path, *, revision: str | None = None) -> dict[str, Group]:
@@ -392,21 +403,21 @@ def _verdict(
         if name != DEBT_FILE
         and (not documentation(name) or _is_protected(PurePosixPath(name)))
     }
-    added = sorted(
-        {
-            name
-            for kind, name in zip(status[0::2], status[1::2], strict=False)
-            if kind[:1] in {"A", "D", "T"} and name in names
-        }
-        | names.intersection(untracked)
-    )
-    if SOURCE_FILE in added:
+    kinds = {
+        name: kind[:1]
+        for kind, name in zip(status[0::2], status[1::2], strict=False)
+        if kind[:1] in {"A", "D", "T"} and name in names
+    }
+    kinds.update(dict.fromkeys(names.intersection(untracked), "A"))
+    if SOURCE_FILE in kinds:
         return False, "this branch installs Hard Eng"
+    tests, locks = _not_counted(root, point, revision, names, kinds, counts)
+    added = sorted(set(kinds) - tests)
     found = _renames_left_out(root, point, revision, names, added, counts)
     if found is None:
         return False, f"it adds, deletes or renames the file {added[0]}"
     names, counts, renames = found
-    counted = _counted_lines(counts, names)
+    counted = _counted_lines(counts, names, tests, locks)
     if isinstance(counted, str):
         whole = {*status[1::2], *untracked}
         if (
@@ -867,8 +878,9 @@ def deferred_stage(
     """#1028: the stage that the plans reach; a plan refusal waits until the gates have run, so their faults show in the same run, and the run still fails. A full check reads the spec run records, and one asked for Complete the real-service run records."""
     if not verify:
         return stage, []
-    from plans import ScopeError
+    from plans import ScopeError, note_targets
 
+    note_targets(root, base, stage, quick)
     records: list[str] = []
     if not quick:
         point = base or default_branch_point(root)

@@ -842,6 +842,25 @@ def reused_check(root: Path, base: str) -> bool:
     return head is not None
 
 
+def _open_run(root: Path, base: str) -> bool:
+    """Whether the change holds a plan with a dated real-service run still open: a pass of its PR allowed that run to wait, so it covers no later run."""
+    from plan_runs import changed_plan_names, open_runs
+    from shipping import ShippingError
+
+    try:
+        names = changed_plan_names(root, "AM", base, "HEAD")
+    except ShippingError:
+        return False
+    waiting = open_runs(root, [root / name for name in names])
+    if waiting:
+        print(
+            f"Running the checks again; no earlier pass covers {', '.join(waiting)}, "
+            "whose Real service run is still open.",
+            flush=True,
+        )
+    return bool(waiting)
+
+
 def reused_pull_request(root: Path, base: str) -> str | None:
     """The commit whose passed required checks already cover this branch push or release PR; a GitHub server error is asked again."""
     from shipping import ShippingError, load_policy
@@ -854,7 +873,7 @@ def reused_pull_request(root: Path, base: str) -> str | None:
             policy = load_policy(root, required=False)
         except ShippingError:
             return None
-        if policy is None:
+        if policy is None or _open_run(root, base):
             return None
         from gitlab_tools import gitlab_reused_pull_request
 
@@ -867,6 +886,8 @@ def reused_pull_request(root: Path, base: str) -> str | None:
         if case is None:
             return None
     except ShippingError:
+        return None
+    if _open_run(root, base):
         return None
     ref, release, promoted = case
     if promoted:

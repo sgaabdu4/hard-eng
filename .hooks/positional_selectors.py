@@ -87,6 +87,23 @@ XPATH_OBJECT = re.compile(
 )
 QUOTED_VALUE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 CY_CALL = re.compile(r"\bcy\s*\.")
+# A statement that surely brings a value of WebdriverIO into the file.
+WDIO_NAMES = ("webdriverio", "@wdio/globals")
+WDIO_IMPORT = re.compile(
+    r"(?<![\w$.])(?:import\s++(?!type\b)(?P<names>(?:(?!\bimport\b)[\w$*{},\s])+?)\s*from"
+    r"|(?:const|let|var)\s+(?:[A-Za-z_]\w*|\{[\w$:,\s]*\})\s*=\s*(?:await\s+import|require)\s*\()"
+    r"\s*(['\"])(?:webdriverio|@wdio/globals)\2"
+)
+IMPORTED_VALUE = re.compile(r"\s*[\w$*]|.*?[{,]\s*(?!type\s+[\w$])[\w$*]", re.DOTALL)
+# The file has a dollar of another library, or a dollar name that is no plain call: it binds it, hands it on or uses a member of it.
+OTHER_DOLLAR = re.compile(
+    r"\bfunction\s*\*?\s*\$\$?\s*\(|(?<![\w$.])\$\$?(?![\w${/])(?!\s*[(<])"
+)
+OTHER_LIBRARY = re.compile(r"jquery|cheerio", re.IGNORECASE)
+PAGE_SCRIPT = re.compile(
+    r"\.\s*(?:execute(?:Async)?|addInitScript|evaluate\w*)\s*(?:\?\.\s*)?(?=[<(])"
+)
+WRITTEN_IN_PLACE = re.compile(r"\s*(?:async\b|function\b|\(|[\w$]+\s*=>|['\"`])")
 MOUSE_CLICK = re.compile(r"\bmouse\s*\.\s*click\s*\(")
 TAP_AT_OFFSET = re.compile(r"\.\s*tapAt\s*\(\s*(?:const\s+)?Offset\s*\(")
 SELECTOR_CALL = re.compile(
@@ -94,6 +111,7 @@ SELECTOR_CALL = re.compile(
     r"|\bcy\s*\.\s*(?P<cy_method>get|xpath)"
     r"|\b(?:cy|Cypress|\w*[pP]age|\w*[bB]rowser|\w*[fF]rame)\s*\??\.\s*"
     r"(?P<dollar>\$x|\$\$?(?:eval)?)"
+    r"|(?<![\w$])(?<![^.]\.)(?P<bare>\$\$?)"
     r"|\b(?P<doc>document)\s*\.\s*(?P<doc_method>evaluate)"
     r"|\.\s*(?P<method>locator|frameLocator|frame_locator"
     r"|querySelector(?:All)?|query_selector(?:_all)?|waitForSelector|waitForXPath"
@@ -552,10 +570,48 @@ def _slash_call_name(kind: str, call: re.Match[str], is_ui: bool) -> str | None:
     if kind != "javascript":
         method = call["method"]
         return method if method and method not in UI_ONLY_CALLS else None
-    if call["cy_method"] or call["dollar"]:
-        return call["cy_method"] or call["dollar"]
+    if named := call["cy_method"] or call["dollar"] or call["bare"]:
+        return named
     method = call["method"]
     return None if method in UI_ONLY_CALLS and not is_ui else method
+
+
+def _wdio_dollar(
+    context: _SlashContext, spans: list[tuple[int, int, bool]]
+) -> list[tuple[int, int]] | None:
+    """The scripts of the page, in which a bare dollar is not WebdriverIO's; None when no bare dollar of the file surely is, because the file imports no value of WebdriverIO, can have the name from elsewhere or hands a function of its own to the page."""
+    text, masked = context.comment_blanked, context.masked
+    if not any(name in text for name in WDIO_NAMES) or OTHER_LIBRARY.search(text):
+        return None
+    own = [
+        found.span()
+        for found in WDIO_IMPORT.finditer(text)
+        if not covered(spans, found.start(), False)
+        and (found["names"] is None or IMPORTED_VALUE.match(found["names"]))
+    ]
+    if not own or any(
+        not covered(spans, name.start(), False)
+        and not any(start <= name.start() < end for start, end in own)
+        for name in OTHER_DOLLAR.finditer(text)
+    ):
+        return None
+    scripts: list[tuple[int, int]] = []
+    for script in PAGE_SCRIPT.finditer(masked):
+        opened = _after_type_arguments(masked, script.end())
+        if opened is None or not WRITTEN_IN_PLACE.match(text, opened + 1):
+            return None
+        scripts.append((opened, closing(masked, opened)))
+    return scripts
+
+
+def _after_type_arguments(masked: str, start: int) -> int | None:
+    """Where the bracket of a call opens whose type arguments, if any, start at an offset; None when it is no call."""
+    depth = 0
+    for at in range(start, len(masked)):
+        depth += (masked[at] == "<") - (masked[at] == ">" and masked[at - 1] != "=")
+        if not depth and masked[at] != ">" and not masked[at].isspace():
+            return at if masked[at] == "(" else None
+    return None
 
 
 def _slash_selector_hits(
@@ -566,7 +622,12 @@ def _slash_selector_hits(
     is_ui: bool,
 ) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
+    scripts = _wdio_dollar(context, spans)
     for call in SELECTOR_CALL.finditer(context.text):
+        if call["bare"] and (
+            scripts is None or any(start < call.start() < end for start, end in scripts)
+        ):
+            continue
         if covered(spans, call.start(), False):
             continue
         call_name = _slash_call_name(kind, call, is_ui)

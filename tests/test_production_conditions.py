@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Callable
 from itertools import product
 from pathlib import Path
 
@@ -139,14 +140,9 @@ def test_production_reader_table(
     loaded = release_hits(released, {WORKFLOW: text})
     monkeypatch.setitem(sys.modules, "yaml", None)
     indent = release_hits(released, {WORKFLOW: text})
-    if trigger == "inline" or arms in {"develop", "request"}:
-        assert loaded == indent
-    else:
-        assert bool(loaded) is unsafe
+    assert bool(loaded) is unsafe
     assert not indent or loaded
-    assert bool(indent) is (
-        trigger != "inline" and style != "plain" and arms in {"develop", "default"}
-    )
+    assert bool(indent) is (unsafe and trigger != "inline" and style != "plain")
 
 
 @pytest.mark.parametrize(
@@ -425,7 +421,7 @@ def test_inline_verdicts(released: Path, label: str) -> None:
     assert release_hits(released, {name: text}) == []
 
 
-KNOWN_MISSES = [
+ALTERNATIVES = [
     (
         WORKFLOW,
         deploy(
@@ -470,8 +466,12 @@ KNOWN_MISSES = [
 
 
 @pytest.mark.parametrize(
-    ("name", "text"),
-    KNOWN_MISSES,
+    ("case", "way"),
+    zip(
+        ALTERNATIVES,
+        [DEV_PUSH, DEV_PUSH, DEV_PUSH, PULL, "a push to any branch", None, None, None],
+        strict=True,
+    ),
     ids=[
         "folded",
         "gitlab-folded",
@@ -483,12 +483,22 @@ KNOWN_MISSES = [
         "compact-manual",
     ],
 )
-def test_known_misses(released: Path, name: str, text: str) -> None:
-    assert release_hits(released, {name: text}) == []
+def test_alternative_forms(released: Path, case: Case, way: str | None) -> None:
+    if way:
+        assert_deploy(released, case, way)
+    else:
+        name, text = case
+        assert release_hits(released, {name: text}) == []
 
 
 EXPECTED = {
+    "1.1 request": PULL,
+    "1.1 pipeline": "a push to any branch",
+    "1.2 workflow": "a push to any branch",
+    "1.2 job": "a push to any branch",
+    "1.3 conjunction": "a push to any branch",
     "1.4 needed": DEV_PUSH,
+    "1.5 needed request": PULL,
     "2.1 negative": GLOB,
     "2.1 ignore": ANY,
     "2.2 subscript": DEV_PUSH,
@@ -502,13 +512,7 @@ def test_review_families(released: Path, form: str) -> None:
     for label, (name, text) in review_cases(form).items():
         if "broken: [" in text:
             continue
-        way = EXPECTED.get(label) if form != "inline" else None
-        if form == "folded" and label in {
-            "1.1 pipeline",
-            "1.3 conjunction",
-            "1.2 workflow",
-        }:
-            way = ANY
+        way = EXPECTED.get(label)
         expected = (
             [
                 f"{name}: job `ship` deploys to production on {way}; only a push to `main` may start it"
@@ -540,13 +544,154 @@ def test_unreadable_file(released: Path, form: str) -> None:
 
 @pytest.mark.parametrize("form", FORMS)
 def test_inline_rules_and_folded_needs(released: Path, form: str) -> None:
-    case = pipeline(form, f"{LAB_MAIN} || {LAB_DEV}")
-    if form == "inline":
-        name, text = case
-        assert release_hits(released, {name: text}) == []
-    else:
-        assert_deploy(released, case, ANY if form == "folded" else DEV_PUSH)
-    name, text = workflow(
-        form, "true", ON_PR, condition(f"{REQUEST} || {MAIN_REF}", form, "      ")
-    )
-    assert release_hits(released, {name: text}) == []
+    assert_deploy(released, pipeline(form, f"{LAB_MAIN} || {LAB_DEV}"), DEV_PUSH)
+    needed = condition(f"{REQUEST} || {MAIN_REF}", form, "      ")
+    assert_deploy(released, workflow(form, "true", ON_PR, needed), PULL)
+
+
+TOPIC_REF = "github.ref == 'refs/heads/topic'"
+GITHUB_ARMS = (
+    MAIN_REF,
+    DEV_REF,
+    TOPIC_REF,
+    REQUEST,
+    DISPATCH,
+    "github.event_name == 'push'",
+    "github.ref != 'refs/heads/main'",
+    "github.actor == 'release-bot'",
+    "vars.ENABLED == 'true'",
+    "success()",
+    f"({DEV_REF} || {TOPIC_REF}) && success()",
+)
+GITLAB_ARMS = (
+    LAB_MAIN,
+    LAB_DEV,
+    LAB_PUSH,
+    '$CI_PIPELINE_SOURCE == "merge_request_event"',
+    "$CI_COMMIT_TAG",
+    "$CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH",
+)
+JOINED = ("{} || {}", "({}) || ({})", "{} || " + "({})", "{} ||{}")
+
+
+def github_job(text: str) -> Case:
+    triggers = "  push:\n    branches: [main, develop, topic]\n  pull_request:\n"
+    return WORKFLOW, deploy(triggers, json.dumps(text))
+
+
+def gitlab_job(text: str) -> Case:
+    job = f"ship:\n  environment: production\n  rules:\n    - if: {json.dumps(text)}\n"
+    return GITLAB, PIPELINE + job
+
+
+@pytest.mark.parametrize(
+    ("job", "arms"),
+    [(github_job, GITHUB_ARMS), (gitlab_job, GITLAB_ARMS)],
+    ids=["github", "gitlab"],
+)
+def test_a_condition_admits_what_each_arm_admits(
+    released: Path, job: Callable[[str], Case], arms: tuple[str, ...]
+) -> None:
+    def found(text: str) -> set[str]:
+        name, source = job(text)
+        return set(release_hits(released, {name: source}))
+
+    alone = {arm: found(arm) for arm in arms}
+    assert set().union(*alone.values())
+    for (left, right), joined in product(product(arms, arms), JOINED):
+        text = joined.format(left, right)
+        assert found(text) == alone[left] | alone[right], text
+    first, second, third = arms[0], arms[1], arms[2]
+    assert found(f"{first} || {second} || {third}") == alone[second] | alone[third]
+
+
+def ways(released: Path, case: Case) -> list[str]:
+    name, text = case
+    return [
+        hit.split("deploys to production on ")[1].split(";")[0]
+        for hit in release_hits(released, {name: text})
+    ]
+
+
+SIX_FORMS = {
+    "folded": (
+        deploy(
+            "  push:\n    branches: [main, develop]\n",
+            f"{MAIN_REF}\n      || {DEV_REF}",
+        ),
+        DEV_PUSH,
+    ),
+    "inline": (
+        deploy("", "").replace("on:", "on: {push: {branches: [develop]}}", 1),
+        DEV_PUSH,
+    ),
+    "inline-request": (
+        deploy("", "").replace("on:", "on: {" + ON_PR + "}", 1),
+        PULL,
+    ),
+    "gitlab-folded": (
+        (
+            "ship:\n  environment: production\n  rules:\n"
+            f"    - if: {LAB_MAIN}\n        || {LAB_DEV}\n"
+        ),
+        DEV_PUSH,
+    ),
+    "request-then-main": (
+        deploy(
+            "  push:\n    branches: [main]\n  pull_request:\n",
+            f"{REQUEST}\n      || {MAIN_REF}",
+        ),
+        PULL,
+    ),
+    "gitlab-main-then-push": (
+        PIPELINE + "ship:\n  environment: production\n  rules:\n"
+        f"    - if: {LAB_MAIN}\n        || {LAB_PUSH}\n",
+        DEV_PUSH,
+    ),
+    "default-branch-inline": (
+        deploy("", f"'{DEFAULT}'").replace(
+            "on:", "on: {push: {branches: [develop]}}", 1
+        ),
+        DEV_PUSH,
+    ),
+}
+
+
+@pytest.mark.parametrize("label", SIX_FORMS)
+def test_the_six_reported_forms_are_refused(
+    released: Path, monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    on_default(monkeypatch, "develop")
+    text, way = SIX_FORMS[label]
+    name = GITLAB if label.startswith("gitlab") else WORKFLOW
+    assert ways(released, (name, text)) == [way]
+
+
+BOTH = "  push:\n    branches: [main, develop]\n"
+REQUESTS = BOTH + "  pull_request:\n"
+
+
+@pytest.mark.parametrize(
+    ("triggers", "guard", "found"),
+    [
+        (BOTH + "  workflow_dispatch:\n", DISPATCH, []),
+        (BOTH, f"{MAIN_REF} || 'schedule' == github.event_name", []),
+        (BOTH, "github.event_name != 'push'", []),
+        (BOTH, f"false || {MAIN_REF}", []),
+        (BOTH, f"{DISPATCH} && github.actor == 'x'", []),
+        (BOTH, f"({DISPATCH} || {REQUEST}) && success()", []),
+        (REQUESTS, "github.event.pull_request.merged", [PULL]),
+        (REQUESTS, f"{MAIN_REF} || github.event.pull_request.merged", [PULL]),
+        (REQUESTS, f"{MAIN_REF} || github.event.head_commit", [DEV_PUSH]),
+        (REQUESTS, "github.event.pull_request.merged == false", [DEV_PUSH, PULL]),
+        (REQUESTS, f"{REQUEST} && github.actor == 'x'", [PULL]),
+        (BOTH, f"{MAIN_REF} || !({DEV_REF})", []),
+        (BOTH, f"{MAIN_REF} || !(success())", []),
+        (BOTH, f"{MAIN_REF} || !(github.event_name == 'push')", []),
+        (BOTH, f"{MAIN_REF} || !(false)", [DEV_PUSH]),
+    ],
+)
+def test_an_event_test_keeps_a_way_out(
+    released: Path, triggers: str, guard: str, found: list[str]
+) -> None:
+    assert ways(released, (WORKFLOW, deploy(triggers, json.dumps(guard)))) == found

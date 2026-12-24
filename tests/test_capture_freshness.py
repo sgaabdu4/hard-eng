@@ -274,13 +274,11 @@ def test_a_ui_file_change_refuses_the_carried_capture(
     assert "src/App.tsx" in problem
 
 
-@pytest.mark.parametrize("name", ["DESIGN.md", "UI-LIBRARY.md"])
-def test_a_design_file_change_refuses_the_carried_capture(
-    tmp_path: Path, name: str
-) -> None:
-    root, _ = captured_then(tmp_path, {name: "# changed\n"})
+def test_a_design_file_change_refuses_the_carried_capture(tmp_path: Path) -> None:
+    spacing = "---\nspacing:\n  sm: 4px\n---\n"
+    root, _ = captured_then(tmp_path, {"DESIGN.md": spacing})
     problem = after_problem(root)
-    assert problem is not None and name in problem
+    assert problem is not None and "DESIGN.md" in problem
 
 
 @pytest.mark.parametrize(
@@ -388,6 +386,7 @@ IMAGE_NEUTRAL_HOOK_FILES = {".hooks/bun_reach.py", ".hooks/process_group.py"}
 ENGINE_PIN_HOOK_FILES = {".hooks/tool_setup.py"}
 CHECKOUT_STATE_HOOK_FILES = {
     ".hooks/capture_fresh.py",
+    ".hooks/capture_inputs.py",
     ".hooks/plans.py",
     ".hooks/update.py",
 }
@@ -494,15 +493,17 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     assert not capture_threads(threads)
     extras = IMAGE_NEUTRAL_HOOK_FILES | ENGINE_PIN_HOOK_FILES
     extras.add(".hooks/project_files.py")
-    expected = set(capture_fresh.TAKING_FILES) | extras | {".hooks/capture_fresh.py"}
+    recorders = {".hooks/capture_fresh.py", ".hooks/capture_inputs.py"}
+    expected = set(capture_fresh.TAKING_FILES) | extras | recorders
     if not with_state:
         expected.remove(".hooks/browser_indexed_db.py")
     assert reached == expected
     setup_names = {"bun_node", "link_bun_outside_mise", "native_browser_within"}
-    setup_names |= {"shared_tool_folder", "without_store_bun"}
+    setup_names |= {"install_launcher", "shared_tool_folder", "without_store_bun"}
+    setup_names |= {"shared_lock", "unmark_tools"}
     assert tool_setup_reached_names() == setup_names
     assert not extras & capture_fresh.TAKING_FILES
-    assert not CHECKOUT_STATE_HOOK_FILES & capture_fresh.TAKING_FILES
+    assert not (CHECKOUT_STATE_HOOK_FILES | recorders) & capture_fresh.TAKING_FILES
 
 
 def test_the_dirty_flag_of_a_capture_reaches_only_the_screen_neutral_rule(

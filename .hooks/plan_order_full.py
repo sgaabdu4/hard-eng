@@ -16,6 +16,8 @@ from test_boundaries import (
     TEMPLATE_SUFFIXES,
     first_test_commit,
     has_todo_placeholder,
+    holds_test,
+    same_test,
     test_only_commit,
 )
 
@@ -45,7 +47,9 @@ def _norm_path(raw: str) -> str:
     return PurePosixPath(raw).as_posix()
 
 
-def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
+def _is_repo_file(
+    root: Path, changed: set[str] | frozenset[str], raw: str
+) -> str | None:
     if not plain_path(raw):
         return None
     norm = _norm_path(raw)
@@ -70,17 +74,28 @@ def row_references(rest: str) -> list[tuple[str, str, str]]:
     ]
 
 
+def _commit_id(word: str) -> bool:
+    return 7 <= len(word) <= 40 and set(word) <= set("0123456789abcdefABCDEF")
+
+
 def full_ordered_rows(
     sections: dict[str, str],
     label: str,
     keep_file: Callable[[str], str | None] | None = None,
     marks: list[bool] | None = None,
+    repo_file: Callable[[str], str | None] | None = None,
 ) -> OrderedRows:
-    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked."""
+    """Parse full `Regression:`/`Pin:` rows preserving class/param nodeids and normalized plain paths; a row whose words are all prose keeps no file. `marks` gets whether each row is ticked; a word in the form of a commit ID is a file only when `repo_file` finds it (#1735)."""
     found: list[OrderedRow] = []
     bad = False
     keep = keep_file or (
-        lambda w: _norm_path(w) if plain_path(w) and not w.isspace() else None
+        lambda w: (
+            repo_file(w)
+            if repo_file and _commit_id(w)
+            else _norm_path(w)
+            if plain_path(w) and not w.isspace()
+            else None
+        )
     )
     for match in plan_order.CHECKBOX_REST.finditer(
         sections.get("Acceptance + steps", "")
@@ -131,8 +146,11 @@ def unresolved_param_problem(
     head_file = root / path
     if not head_file.is_file():
         return None
+    return _missing_test(head_file.read_text(errors="replace"), plan, kind, path, node)
+
+
+def _missing_test(text: str, plan: str, kind: str, path: str, node: str) -> str | None:
     if path.endswith(".py"):
-        text = head_file.read_text(errors="replace")
         if "[" in node and py_case_unresolvable(text, node):
             return (
                 f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
@@ -145,7 +163,7 @@ def unresolved_param_problem(
     if (
         suffix in TEMPLATE_SUFFIXES
         and suffix != ".dart"
-        and has_todo_placeholder(head_file.read_text(errors="replace"), node)
+        and has_todo_placeholder(text, node)
     ):
         return (
             f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo`/`test.skip` "
@@ -176,10 +194,11 @@ def first_change(
     path: str,
     files: frozenset[str],
     test_commits: dict[int, set[str]],
+    start: int = 0,
 ) -> int | None:
-    """Index of the first commit changing any file in `files`, skipping inline-test-only commits to `path`."""
+    """Index of the first commit from `start` changing any file in `files`, skipping inline-test-only commits to `path`."""
     other = files - {path}
-    for index, commit in enumerate(branch.commits):
+    for index, commit in enumerate(branch.commits[start:], start):
         if not other.isdisjoint(commit.files):
             return index
         if path in files and path in commit.files:
@@ -196,13 +215,160 @@ def row_first_change(
     path: str,
     files: frozenset[str],
     tests: dict[tuple[str, str], int | None],
+    start: int = 0,
 ) -> int | None:
     by_commit: dict[int, set[str]] = {}
     if path in files:
         for (where, item), idx in tests.items():
             if where == path and idx is not None:
                 by_commit.setdefault(idx, set()).add(item.split("[", 1)[0])
-    return first_change(branch, path, files, by_commit)
+    return first_change(branch, path, files, by_commit, start)
+
+
+def _row_tests(text: str, label: str = "") -> set[tuple[str, str]]:
+    """The path and node of each test that an acceptance row of a plan text names, of rows with this label only when one is given."""
+    return {
+        (path, node)
+        for rest in plan_order.CHECKBOX_REST.findall(text)
+        if rest.strip().startswith(label)
+        for path, _, node in row_references(rest)
+    }
+
+
+def moved_test(branch: Branch, plan: str, row: OrderedRow) -> bool:
+    """Whether a row only follows its test to a new file (#1586): the plan at the branch point has the row with the same fixed files and another path, that path held the test with the body of the head, and at the head neither that file nor a row of the plan still has it there."""
+    path, _, node, files = row
+    root = branch.root
+    sections, _ = _parse_sections(
+        "\n".join(branch.lines_before(plan, 0)), allow_placeholders=True
+    )
+    old, _ = full_ordered_rows(
+        sections, "Regression:", repo_file=lambda raw: _is_repo_file(root, files, raw)
+    )
+    places = {r[0] for r in old if r[2:] == (node, files) and r[0] != path}
+    if not places:
+        return False
+    places -= {
+        where
+        for where, name in _row_tests(judged_text(root, plan, branch.head))
+        if name == node
+    }
+    after = plan_order._held(root, branch.head, path) or ""
+    return any(
+        same_test(path, before, after, node)
+        and not holds_test(where, plan_order._held(root, branch.head, where), node)
+        for where in sorted(places)
+        if (before := plan_order._held(root, branch.point, where))
+    )
+
+
+class LeftRow(NamedTuple):
+    """A Regression row that the rules refuse, with the range and the test commits that it was judged on."""
+
+    problem: str
+    judged: Branch
+    plan: str
+    row: OrderedRow
+    tests: dict[tuple[str, str], int | None]
+
+
+def own_test(whole: Branch, row: OrderedRow) -> bool:
+    """Whether the commit of the whole range that adds the row's test is one that both the default branch and the shipping base lack (#1614)."""
+    from plan_hotfix import unlanded_commits
+
+    path, leaf, node, _ = row
+    if (added := first_test_commit(whole, path, leaf, node)) is None:
+        return False
+    sha = whole.commits[added].sha
+    if all(c.sha != sha for c in whole.unshipped().commits):
+        return False
+    found = unlanded_commits(whole.root, whole.point, whole.head)
+    return found is None or sha in found[1]
+
+
+def replayed(root: Path, path: str) -> bool:
+    """Whether the replay before the fix can run the tests of this file, by the rules of `regression_red` (#1614)."""
+    from proof_packages import UNREADABLE, row_owners, tests_gates
+    from regression_red import _gate_block, _ranked_owners
+
+    try:
+        owners = row_owners(tests_gates(root), path)
+    except UNREADABLE:
+        return False
+    if any(_gate_block(root, *owner, set(), None, set()) for owner in owners):
+        return False
+    return bool(_ranked_owners(path, owners, root))
+
+
+def repair_change(
+    whole: Branch,
+    branch: Branch,
+    plan: str,
+    row: OrderedRow,
+    tests: dict[tuple[str, str], int | None],
+    first_at: int | None = None,
+) -> int | None:
+    """The first change of the row's files after its test, when an own commit adds the test, the plan was there at their first change, the row came into it only later and the replay can run the test (#1614). The path does not count, so a new path makes no old row new. `first_at` is that first change when the caller has it."""
+    path, _, node, files = row
+    added, changed_at = tests[(path, node)], first_at
+    if changed_at is None:
+        changed_at = row_first_change(branch, path, files, tests)
+    if added is None or changed_at is None or added < changed_at:
+        return None
+    later = row_first_change(branch, path, files, tests, added + 1)
+    if later is None or not own_test(whole, row):
+        return None
+    commits = whole.commits[: whole.place(branch, changed_at) + 1]
+    if plan_order._held(branch.root, commits[-1].sha, plan) is None:
+        return None
+    shas = {c.sha for c in commits if plan in c.files}
+    for sha in (branch.point, commits[-1].sha, *shas):
+        text = plan_order._held(branch.root, sha, plan) or ""
+        held = _row_tests(text, "Regression:")
+        if any(node == name for _, name in held):
+            return None
+    return later if replayed(whole.root, path) else None
+
+
+def push_row_passes(
+    whole: Branch,
+    branch: Branch,
+    plan: str,
+    test: tuple[str, str],
+    files: frozenset[str],
+) -> bool:
+    """The push path's late row passes when, of the rows of the plan with its test name and files, one is a repair or follows a moved test, and no other is late under the full rule: a row in order and a row whose test the branch does not add are not late."""
+    sections, _ = _parse_sections(
+        judged_text(branch.root, plan, branch.head), allow_placeholders=True
+    )
+    where, named = _norm_path(test[0]), {_norm_path(name) for name in files}
+    rows = [
+        row
+        for row in full_ordered_rows(
+            sections,
+            "Regression:",
+            repo_file=lambda raw: _is_repo_file(branch.root, set(), raw),
+        )[0]
+        if row[:2] == (where, test[1]) and row[3] <= named
+    ]
+    tests = _added(branch, rows)
+    cleared = False
+    for row in rows:
+        path, _, node, held = row
+        if unresolved_param_problem(branch.root, plan, "Regression", path, node):
+            return False
+        if (added := tests[(path, node)]) is None:
+            continue
+        if moved_test(whole, plan, row) and own_test(whole, row):
+            cleared = True
+            continue
+        at = row_first_change(branch, path, held, tests)
+        if at is None or added < at or branch.before_update(at):
+            continue
+        if repair_change(whole, branch, plan, row, tests, at) is None:
+            return False
+        cleared = True
+    return cleared
 
 
 def _late_ordered(
@@ -302,25 +468,34 @@ def row_order_problems(
     rows: list[OrderedRow],
     kind: str,
     ticked: Ticked | None = None,
+    whole: Branch | None = None,
+    left: list[LeftRow] | None = None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
-    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. `ticked` holds one mark for each Regression row."""
+    """Each row judged on the whole range; only a late row is judged again on the commits that the shipping base lacks, and every other row keeps the whole range's verdict and replay candidate. An own moved test has no replay. `whole` is the unfiltered range, and `left` gets each refused row whose test the branch adds. `ticked` holds one mark for each Regression row."""
     added = _added(branch, rows)
     again: dict[tuple[str, str], int | None] | None = None
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
     for at, row in enumerate(rows):
-        judged = branch
+        judged, tests = branch, added
+        new = added[(row[0], row[2])] is not None
+        issues: list[str] = []
         if ticked is not None and ticked.marked(plan, at):
-            problems += unfixed_row(branch, plan, row, added[(row[0], row[2])], ticked)
+            issues = unfixed_row(branch, plan, row, added[(row[0], row[2])], ticked)
         problem, changed_at = _late_ordered(branch, plan, row, added, kind)
-        late = problem is not None and added[(row[0], row[2])] is not None
+        late = problem is not None and new
         if late and (fresh := branch.unshipped()) is not branch:
-            judged = fresh
             again = _added(fresh, rows) if again is None else again
+            judged, tests = fresh, again
             problem, changed_at = _late_ordered(fresh, plan, row, again, kind)
-        if problem:
-            problems.append(problem)
-        elif kind == "regression" and changed_at is not None:
+        issues += [problem] if problem else []
+        problems += issues
+        if new and kind == "regression" and issues and left is not None:
+            left += [LeftRow(text, judged, plan, row, tests) for text in issues]
+        if problem or kind != "regression" or changed_at is None:
+            continue
+        every = whole or branch
+        if not (new and moved_test(every, plan, row) and own_test(every, row)):
             p, leaf, n, files = row
             candidates.append(
                 plan_order.RegressionCandidate(
@@ -335,6 +510,8 @@ def full_regression_first(
     fixes: dict[str, OrderedRows],
     causes: dict[str, str],
     ticked: Ticked | None,
+    whole: Branch | None = None,
+    left: list[LeftRow] | None = None,
 ) -> tuple[list[str], list[RegressionCandidate]]:
     problems: list[str] = []
     candidates: list[RegressionCandidate] = []
@@ -347,7 +524,9 @@ def full_regression_first(
                 f"acceptance row {plan_order.REGRESSION_FORM}; the test fails before the "
                 "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
             )
-        found, ready = row_order_problems(branch, plan, rows, "regression", ticked)
+        found, ready = row_order_problems(
+            branch, plan, rows, "regression", ticked, whole, left
+        )
         problems += found
         candidates += ready
     return problems, candidates
@@ -371,6 +550,10 @@ def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudge
     pin_rows: dict[str, OrderedRows] = {}
     texts: dict[str, str] = {}
     ticked = Ticked()
+
+    def repo_file(raw: str) -> str | None:
+        return _is_repo_file(root, changed, raw)
+
     for path in judged_plans(root, head):
         name = path.relative_to(root).as_posix()
         text = judged_text(root, name, head) if name in changed else ""
@@ -385,7 +568,9 @@ def _full_judged(root: Path, changed: set[str], head: str = "HEAD") -> FullJudge
         if not (cause := plan_order.same_cause(sections)).startswith("N/A"):
             causes[name] = cause
             marks: list[bool] = []
-            fixes[name] = full_ordered_rows(sections, "Regression:", marks=marks)
+            fixes[name] = full_ordered_rows(
+                sections, "Regression:", marks=marks, repo_file=repo_file
+            )
             ticked.add(name, fixes[name][0], marks)
         if (
             "Pin:" in sections.get("Acceptance + steps", "")
@@ -414,6 +599,80 @@ def _judges_rows(root: Path) -> bool:
     return policy is not None and policy["base"] == target
 
 
+def _own_pins(
+    branch: Branch, found: FullJudged, landed: set[str], merged: str
+) -> dict[str, OrderedRows]:
+    """The Pin rows after a join: a landed row that names no file here is a fault of the branch only when the default branch holds a file of that row."""
+    judged = dict(found.pins)
+    for plan in landed & found.pins.keys():
+        rows, bad = found.pins[plan]
+        if not bad:
+            continue
+        sections, _ = _parse_sections(found.texts[plan], allow_placeholders=True)
+        here = {name for row in rows for name in row[3]}
+        lost = {
+            name
+            for row in full_ordered_rows(sections, "Pin:")[0]
+            if here.isdisjoint(row[3])
+            for name in row[3]
+        }
+        moved = any(
+            plan_order._held(branch.root, merged, name) is not None
+            for name in sorted(lost)
+        )
+        judged[plan] = (rows, moved)
+    return judged
+
+
+def _own_faults(
+    branch: Branch,
+    faults: list[str],
+    kind: str,
+    judged: dict[str, OrderedRows],
+    landed: set[str],
+    merged: str,
+) -> list[str]:
+    """The faults without each missing test of a landed row that the default branch lacks in the same way, unless the join dropped a test that only the branch point had."""
+    theirs: set[str] = set()
+    shared: str | None = None
+    for plan in landed & judged.keys() if faults else ():
+        for path, _, node, _ in judged[plan][0]:
+            fault = unresolved_param_problem(branch.root, plan, kind, path, node)
+            if fault not in faults:
+                continue
+            text = plan_order._held(branch.root, merged, path)
+            if text is None or fault != _missing_test(text, plan, kind, path, node):
+                continue
+            shared = _merge_base(branch, merged) if shared is None else shared
+            if not _own_proof(branch, shared, plan, kind, path, node):
+                theirs.add(fault)
+    return [fault for fault in faults if fault not in theirs]
+
+
+def _merge_base(branch: Branch, merged: str) -> str:
+    """The newest commit that the branch point and the merged default-branch commit both hold; empty when there is none."""
+    done = subprocess.run(
+        ["git", "merge-base", branch.point, merged],
+        cwd=branch.root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip()
+
+
+def _own_proof(
+    branch: Branch, shared: str, plan: str, kind: str, path: str, node: str
+) -> bool:
+    """Whether the branch point holds this test and `shared` lacks it, so the default branch never had it to remove or rename."""
+
+    def holds(commit: str) -> bool:
+        text = plan_order._held(branch.root, commit, path)
+        return text is not None and not _missing_test(text, plan, kind, path, node)
+
+    return holds(branch.point) and not (shared and holds(shared))
+
+
 def _full_order_problems(
     branch: Branch,
     found: FullJudged,
@@ -422,41 +681,56 @@ def _full_order_problems(
     screens: set[str],
 ) -> tuple[list[str], list[RegressionCandidate]]:
     plan_issues = full_plan_first(branch, found.plans)
+    left: list[LeftRow] = []
     fix_issues, candidates = full_regression_first(
-        branch, found.fixes, found.causes, found.ticked
+        branch, found.fixes, found.causes, found.ticked, left=left
     )
     pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
-    mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
+    mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens)
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return [], candidates
-    landed, unlanded = plan_order._landed(branch, found.texts)
-    if unlanded is None:
-        return plan_issues + fix_issues + pin_issues + mock_issues, candidates
-    own = [c for c in branch.commits if c.sha in unlanded]
-    extra = plan_order.Branch(branch.root, branch.point, own, branch.head)
-    if plan_issues:
-        plan_issues = full_plan_first(branch, found.plans, extra)
-    judged_fixes = {
-        k: (rows, bad and k not in landed)
-        for k, (rows, bad) in found.fixes.items()
-        if k not in landed or rows
-    }
-    fix_issues, candidates = full_regression_first(
-        extra, judged_fixes, found.causes, found.ticked
-    )
-    if pin_issues:
-        pin_issues = pin_first(extra, found.pins)
-    if mock_issues:
-        mock_issues = plan_order._mock_issues(
-            branch, mocks, patterns, screens, landed, unlanded
+    from plan_hotfix import landed_work
+
+    landed, unlanded, merged = landed_work(branch, found.texts)
+    if unlanded is not None:
+        left.clear()
+        extra = branch.only(unlanded)
+        fixes = {
+            k: (rows, bad and k not in landed)
+            for k, (rows, bad) in found.fixes.items()
+            if k not in landed or rows
+        }
+        fix_issues, candidates = full_regression_first(
+            extra, fixes, found.causes, found.ticked, branch, left
         )
+        if pin_issues:
+            pin_issues = pin_first(extra, _own_pins(branch, found, landed, merged))
+            pin_issues = _own_faults(
+                branch, pin_issues, "pin", found.pins, landed, merged
+            )
+    for item in left:
+        if moved_test(branch, item.plan, item.row) and own_test(branch, item.row):
+            fix_issues.remove(item.problem)
+        elif later := repair_change(branch, *item[1:]):
+            fix_issues.remove(item.problem)
+            sha = item.judged.commits[later].sha
+            candidates.append(plan_order.RegressionCandidate(*item.row, sha))
+    fix_issues = _own_faults(
+        branch, fix_issues, "regression", found.fixes, landed, merged
+    )
+    if not (plan_issues or mock_issues) or (own := branch.own_shas(unlanded)) is None:
+        return plan_issues + fix_issues + pin_issues + mock_issues, candidates
+    if plan_issues:
+        plan_issues = full_plan_first(branch, found.plans, branch.only(own))
+    if mock_issues:
+        mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, own)
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 
 
 def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
     """Full-check plan/Regression/Pin commit-order enforcement and Regression candidate caching."""
     from capture_fresh import ui_patterns
-    from plan_features import feature, screen_key
+    from plan_features import feature, screen_key, unplanned_features
     from project_files import KEPT
 
     changed = judged_changed(root, point, head) or set()
@@ -499,7 +773,7 @@ def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
     if "references" in KEPT:
         KEPT["references"][("regression_targets", str(root), point)] = candidates
     if features:
-        problems += plan_order.unplanned_features(
+        problems += unplanned_features(
             branch, sorted(mocks), features, patterns, found.texts
         )
     if problems:

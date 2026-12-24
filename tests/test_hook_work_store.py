@@ -1,7 +1,9 @@
 """A rerun of `hook-work` on the same base counts only the head; a doubt counts the base again."""
 
 import json
+import re
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -19,9 +21,14 @@ from test_hook_work import (
 )
 
 import hook_work
+import hook_work_case
 
 STORED = "stored by an earlier run"
 DROPPED = "stored counts not used: "
+EQUAL = re.compile(
+    r"^(\S+): equal code: no measure needed \(installed tree [0-9a-f]{12}\); counts head <= base: yes$"
+)
+ELAPSED = re.compile(r"^  session: elapsed [0-9.]+ s(, expected ([0-9.]+) s)?$")
 OTHER_CHECKOUT = """
 import json, subprocess, sys
 from pathlib import Path
@@ -51,6 +58,9 @@ class Repeated:
         self.log = tmp_path / "fake.log"
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         quiet_calls(monkeypatch)
+        # Other tests put tools in the shared folder at the same time, which rightly makes a new record.
+        versions = hook_work_case.tool_versions()
+        monkeypatch.setattr(hook_work_case, "tool_versions", lambda: versions)
 
     def run(self, *words: str) -> tuple[int, str, list[str]]:
         """The hook runs of base, the counts verdict and the output of one run."""
@@ -200,3 +210,97 @@ def test_two_commits_of_this_tool_share_the_record_of_the_standard_case(
     again = run_as("b" * 40)
     assert not any(STORED in line for line in first)
     assert sum(STORED in line for line in again) == 2, again
+
+
+def test_a_head_with_the_installed_tree_of_base_is_not_measured(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    source, base, _ = hooks_repository(tmp_path)
+    git(source, "reset", "-q", "--hard", base)
+    (source / "hook_work.py").write_text("# the tool of head\n")
+    head = commit(source, "a change outside the installed folders")
+    words = ["--source", str(source), "--case", str(case_repository(tmp_path))]
+    words += ["--base", base, "--head", head, *OPTIONS]
+    assert hook_work.main([*words, "--entry", "session", "--entry", "guard"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [m[1] for line in lines if (m := EQUAL.match(line))] == ["session", "guard"]
+    timed = [line for line in lines if re.search(r"elapsed \d+\.\d s", line)]
+    assert len(timed) == 2
+    assert not log.exists()
+
+
+def add_file(root: Path) -> None:
+    (root / ".hooks/added.py").write_text("")
+
+
+def change_bytes(root: Path) -> None:
+    with (root / ".hooks/gate_runner.py").open("a") as runner:
+        runner.write("\n")
+
+
+def change_mode(root: Path) -> None:
+    (root / ".hooks/gate_runner.py").chmod(0o755)
+
+
+def retarget_link(root: Path) -> None:
+    (root / ".agents/link.py").unlink()
+    (root / ".agents/link.py").symlink_to("../.hooks/polling.py")
+
+
+def file_for_link(root: Path) -> None:
+    (root / ".agents/link.py").unlink()
+    (root / ".agents/link.py").write_text("../.hooks/gate_runner.py")
+
+
+@pytest.mark.parametrize(
+    "change", [add_file, change_bytes, change_mode, retarget_link, file_for_link]
+)
+def test_a_head_whose_installed_tree_differs_is_measured(
+    change: Callable[[Path], None],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    source, _, _ = hooks_repository(tmp_path)
+    (source / ".agents").mkdir()
+    (source / ".agents/link.py").symlink_to("../.hooks/gate_runner.py")
+    base = commit(source, "a link")
+    change(source)
+    head = commit(source, "one difference")
+    case = case_repository(tmp_path)
+    lines = run_command(capsys, source, case, base, head, "--entry", "guard")
+    assert verdicts(lines)["guard"][0] == "yes", lines
+    assert not any(EQUAL.match(line) for line in lines)
+    assert any(line.startswith("guard: exit codes") for line in lines)
+
+
+def test_each_entry_prints_its_time_and_the_time_of_the_stored_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+
+    def times() -> list[str | None]:
+        return [m[2] for line in runs.run()[2] if (m := ELAPSED.match(line))]
+
+    assert times() == [None]
+    [record] = [p for p in runs.records() if "seconds" in json.loads(p.read_text())]
+    stored = json.loads(record.read_text())
+    record.write_text(json.dumps({**stored, "seconds": 1234.5}))
+    assert times() == ["1234.5"]
+    old = json.loads(record.read_text())
+    del old["seconds"]
+    record.write_text(json.dumps(old))
+    assert times() == [None]
+    assert "seconds" in json.loads(record.read_text())
+
+
+@pytest.mark.parametrize(
+    "seconds", ["9" * 401, "NaN", "Infinity", "-5", "true", '"soon"', "null"]
+)
+def test_a_damaged_stored_time_gives_no_expected_time(
+    tmp_path: Path, seconds: str
+) -> None:
+    record = tmp_path / "record.json"
+    record.write_text(f'{{"seconds": {seconds}}}')
+    assert hook_work_case.stored_seconds(record) is None

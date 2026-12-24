@@ -34,7 +34,7 @@ STATUS_CALL = re.compile(rf"\b(?:{STATUS_NAMES})\(\)")
 STATUS_COMPARISON = re.compile(
     rf"({STATUS_NAMES})\(\)(==|!=)(true|false)|(true|false)(==|!=)({STATUS_NAMES})\(\)"
 )
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+EXPRESSION = re.compile(r"\$\{\{((?:'[^']*'|[^'}]|\}(?!\})|'(?![^']*'))*)\}\}")
 SECRET_READ = re.compile(
     r"\bsecrets\.([A-Za-z_][\w-]*)"
     r"|\bsecrets\[\s*['\"]([^'\"]+)['\"]\s*\]"

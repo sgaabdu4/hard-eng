@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from env_config_names import ENV_DIR, PRODUCTION_DOTENVS
 from env_config_values import TRACKED_LOCAL_ENV, has_symlink_component
-from project_files import UNOWNED
+from project_files import UNOWNED, left_out
 
 DOTENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 DOTENV_BASE_VARIANTS = PRODUCTION_DOTENVS | {
@@ -117,7 +117,7 @@ def tracked_git_paths(root: Path) -> set[str] | None:
     if not (root / ".git").exists():
         return None
     result = subprocess.run(
-        ["git", "-c", "core.fsmonitor=", "ls-files", "-z"],
+        ["git", "-c", "core.fsmonitor=", "ls-files", "-z", *left_out()],
         cwd=root,
         capture_output=True,
         text=True,

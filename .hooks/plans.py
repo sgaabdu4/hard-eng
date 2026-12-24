@@ -14,12 +14,16 @@ from plan_parent import (
     each_stage,
     fault_entries,
     judged_plans,
+    names_seen,
     scope_problem,
 )
-from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep
+from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep, left_out
 
 BACKTICKED_TEXT = re.compile(r"`([^`]+)`")
 SMALL_SIZE = "Size: small ("
+PLANNING_PASS = (
+    "Hard Eng: planning checks passed — ready for build within the authorized scope."
+)
 QUICK_PASS = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
@@ -85,21 +89,10 @@ def plan_files(root: Path) -> list[Path]:
 
 
 def _plan_files(root: Path) -> list[Path]:
-    names = subprocess.check_output(
-        [
-            *GIT_LISTING,
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "--",
-            ":(icase)plan.md",
-            ":(icase,glob)features/**/plan.md",
-        ],
-        cwd=root,
-        text=True,
-    )
+    listing = ("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--")
+    places = (":(icase)plan.md", ":(icase,glob)features/**/plan.md", *left_out())
+    command = [*GIT_LISTING, *listing, *places]
+    names = subprocess.check_output(command, cwd=root, text=True)
     return [
         root / name
         for name in sorted(set(names.split("\0")) - {""})
@@ -146,6 +139,7 @@ def report_stage(
     others: tuple[list[str], list[str], list[str], list[str], bool] | None = None,
 ) -> None:
     from gate_schedule import CI_LEAVES
+    from gate_times import STOP_LOOK
 
     owed = CI_LEAVES.owed if CI_LEAVES.is_set() else ()
     if failed:
@@ -154,20 +148,16 @@ def report_stage(
         where = recap(gates, others)
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
         return
-    if ran == 0:
+    if STOP_LOOK == ["passed"]:
+        print(f"Hard Eng: gates run in this look: {ran}; plan stage: {stage}.")
+    elif ran == 0:
         print(f"{NO_GATES}; no gate verified this change.")
     elif stage == "Ready":
-        print(
-            "Hard Eng: planning checks passed — ready for build within the authorized scope."
-        )
+        print(PLANNING_PASS)
     elif stage == "Complete" and not owed:
-        print(
-            STATIC_PASS
-            if static
-            else QUICK_PASS
-            if quick
-            else "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
-        )
+        from plan_runs import complete_line
+
+        print(STATIC_PASS if static else QUICK_PASS if quick else complete_line())
     if owed:
         print(f"Hard Eng: no gate failed here; owed to CI: {', '.join(owed)}.")
 
@@ -634,7 +624,7 @@ def _validate_complete_shipping(
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
-    from plan_tests import claimed_tests, missing_tests, untested_requirements
+    from plan_tests import named_test_problem
 
     try:
         edited = str(path.relative_to(root)) in changed
@@ -642,19 +632,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         status = validate_plan(path, changed=edited, age=age)
         scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
-            sections = plan_sections(path.read_text())
-            references, requirements = acceptance_tests(sections)
-            named = {"acceptance": references, **claimed_tests(sections)}
-            for line, found in named.items():
-                if missing := missing_tests(root, found):
-                    raise ValueError(
-                        f"{line} names tests that do not exist: " + ", ".join(missing)
-                    )
-            if untested := untested_requirements(root, requirements):
-                raise ValueError(
-                    "acceptance names unknown, retired or untested requirements: "
-                    + ", ".join(untested)
-                )
+            named_test_problem(root, plan_sections(path.read_text()))
         if status == "Complete":
             _validate_complete_shipping(root, path, age, edited=edited)
         elif status == "Ready":
@@ -680,6 +658,8 @@ def _is_test(path: PurePosixPath) -> bool:
 
 
 def _git_output(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
+    if args[0] == "diff" and args[-1] == "--":
+        args = (*args, *left_out())
     return subprocess.check_output(
         ["git", *args], cwd=root, env=env, text=True, stderr=subprocess.DEVNULL
     )
@@ -752,27 +732,33 @@ def default_branch_point(
 ) -> str | None:
     if protected is not None:
         shipping_base, env = protected
-        return _point(root, env, shipping_base)
+        return _point(root, env, shipping_base)[0]
+    return point_and_reference(root)[0]
+
+
+def point_and_reference(root: Path) -> tuple[str | None, str]:
     return keep("references", ("branch_point", str(root)), lambda: _point(root))
 
 
 def _point(
     root: Path, env: dict[str, str] | None = None, shipping_base: str | None = None
-) -> str | None:
+) -> tuple[str | None, str]:
     for reference in release_references(root, shipping_base=shipping_base):
         try:
-            return _git_output(root, "merge-base", "HEAD", reference, env=env).strip()
+            point = _git_output(root, "merge-base", "HEAD", reference, env=env)
+            return point.strip(), reference
         except (subprocess.CalledProcessError, OSError):
             continue
-    return None
+    return None, ""
 
 
-def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str]:
-    if empty or "DESIGN.md" not in changed:
-        return []
-    from design_change import edit_refusals
+def note_targets(root: Path, base: str | None, stage: str | None, quick: bool) -> None:
+    """The full Ready check names each changed plan whose target stops at the PR."""
+    if stage == "Ready" and not quick:
+        from ship_scope import target_notes
 
-    return edit_refusals(root, changed)
+        for note in target_notes(root, base):
+            print(note, flush=True)
 
 
 class ScopeError(ValueError):
@@ -889,19 +875,6 @@ def accepted_decisions(root: Path) -> list[tuple[str, str, list[str]]]:
     return found
 
 
-def matched_decisions(root: Path, names: list[str]) -> dict[str, str]:
-    """ADR path to its title and Decision text, for each Accepted ADR whose prefix a name starts with."""
-    matched = {}
-    for name, content, prefixes in accepted_decisions(root):
-        if any(file.startswith(prefix) for file in names for prefix in prefixes):
-            title = content.splitlines()[0].lstrip("# ")
-            decision = DECISION_SECTION.search(content)
-            matched[name] = (
-                f"{title} ({name})\n{decision[1].strip() if decision else ''}"
-            )
-    return matched
-
-
 def validate_decisions(root: Path, base: str | None = None) -> None:
     point = base or default_branch_point(root) or "HEAD"
     changed = changed_files(root, point)
@@ -925,9 +898,8 @@ def validate_decisions(root: Path, base: str | None = None) -> None:
     if accepted := accepted_decisions(root):
         before: list[str] = []
         try:
-            before = _git_output(
-                root, "ls-tree", "-r", "--name-only", "-z", point
-            ).split("\0")
+            listed = _git_output(root, "ls-tree", "-r", "--name-only", "-z", point)
+            before = names_seen(listed.split("\0"))
         except (subprocess.CalledProcessError, OSError):
             pass
         now = regular_files(root, listed_with_blobs(root))[1]

@@ -74,18 +74,24 @@ def command(args: Namespace) -> int:
 
 
 def _session_call(root: Path, tool: str) -> str:
-    """When this session's log shows that the MCP tool's last call started, for a call after the head commit, with no code change left open, that the host did not mark as an error; ValueError says why none counts."""
+    """When the logs of this session and its subagents show that the MCP tool's last call started, for a call after the head commit, with no code change left open, whose result is the reply of the tool and has no error mark; ValueError says why none counts."""
     from capture_fresh import status_entries
-    from person_words import cited_log, last_call
+    from person_words import newest_call, seconds, session_logs
 
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-    if (data := cited_log({}, session)) is None:
-        raise ValueError("no Claude Code log of this session was found")
-    if (call := last_call(data, tool)) is None:
-        raise ValueError(f"this session's log holds no returned call of {tool}")
-    at, returned = call
-    if not returned:
-        raise ValueError(f"the last call of {tool} returned an error")
+    try:
+        logs = session_logs(os.environ.get("CLAUDE_CODE_SESSION_ID", "")) or (
+            session_logs(os.environ.get("CODEX_THREAD_ID", ""))
+        )
+    except OSError as error:
+        why = f"a log of this session cannot be read ({error.strerror})"
+        raise ValueError(why) from None
+    if not logs:
+        raise ValueError("no Claude Code or Codex log of this session was found")
+    if (call := newest_call(logs, tool)) is None:
+        raise ValueError(f"this session's logs hold no returned call of {tool}")
+    at, fault = call
+    if fault:
+        raise ValueError(f"the last call of {tool} {fault}")
     raw = _git(root, "status", "--porcelain=v1", "-z", "-uall") or ""
     for _, edit in status_entries(raw):
         if not edit.endswith(".md"):
@@ -93,11 +99,7 @@ def _session_call(root: Path, tool: str) -> str:
                 f"{edit} is not committed; commit it if it belongs to the change, else move it out of the repository, then call {tool} again"
             )
     committed = _git(root, "log", "-1", "--format=%ct")
-    try:
-        called = datetime.fromisoformat(at).timestamp()
-    except ValueError:
-        called = 0
-    if committed is None or called < int(committed):
+    if committed is None or seconds(at) < int(committed):
         raise ValueError(
             f"the last call of {tool} ran before the head commit; call it again"
         )

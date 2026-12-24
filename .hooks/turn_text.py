@@ -1,12 +1,19 @@
 """The end of a turn: a last message that asks the person to click, merge or reply, asks more than one question, offers a step it can do or offers a skip the person did not name hands work back to the person; so does a plan line that this session adds with a user skip that quotes none of the person's words. The rules load only when a word that they need is there."""
 
+import json
 import os
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gate_config import JsonObject
 
+if TYPE_CHECKING:
+    from taken_plans import Again
+
 REVIEWER = "HARD_ENG_REVIEWER"
+NOT_YOURS = "Hard Eng: these plans belong to another task:"
 HANDS = ("click", "tap", "merge", "reply", "respond")
 SKIP_WORDS = ("waiv", "n/a", "excluded by", "skip", "overrid", "no-verify")
 WORDS = (*HANDS, "let me know", *SKIP_WORDS)
@@ -130,3 +137,117 @@ def small_pass(output: str) -> str:
     if NO_GATES in output:
         return "Hard Eng: no quick check applies to this change; the full check runs the tests and the other gates."
     return QUICK_PASS
+
+
+def held_elsewhere(building: bool) -> JsonObject:
+    step = "check --plan-stage Ready" if building else "check"
+    return {
+        "decision": "block",
+        "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+    }
+
+
+def failed_block(output: str, notes: str, learning: str) -> JsonObject:
+    """The Stop response for a refused check. When the refusal names plans of another task, it asks only for the findings below that line."""
+    asked = "Fix every finding (unrelated too)"
+    if NOT_YOURS in output:
+        asked = "Fix every finding below the line about the plans of another task (unrelated too)"
+    return {
+        "decision": "block",
+        "reason": output.rstrip("\n")
+        + notes
+        + f"\n\nVerification failed; don't claim done. {asked} as its own commit, then reverify. Edits/commits not allowed → report + stop. "
+        + learning,
+    }
+
+
+type Seen = list[tuple[str, list[str], str]]
+type Turn = tuple[dict[str, str], JsonObject, Seen, Callable[["Again"], JsonObject]]
+
+
+def gates_said(again: "Again | None") -> str:
+    """What is true of the gates in a look that starts none; after `passed` the first look ran them."""
+    ran = again is not None and again.word == "passed"
+    return "the code checks passed" if ran else "no code checks run"
+
+
+def run_looks(
+    root: Path,
+    run: Callable[..., tuple[int, str]],
+    turn: Turn,
+    again: "Again | None",
+) -> tuple[int, str] | JsonObject:
+    """The exit code and the words of the check, or the whole answer when a second look decides. The first look starts the second one only after a refusal with no failed gate."""
+    if again:
+        code, output = again.check(run)
+        return again.refused(output) if code else (code, output)
+    code, output = run()
+    if code < 3:
+        return code, output
+    from taken_plans import REFUSED, second_look
+
+    current, saved, seen, look = turn
+    answer = second_look(root, (code, output, current), saved, seen, look)
+    if answer is None:
+        return code, output
+    return (code, str(answer[REFUSED])) if REFUSED in answer else answer
+
+
+def completion_notice(agent: str | None, output: str) -> JsonObject:
+    """Surface only the runner's explicit plan-stage handoff where supported."""
+    if agent not in {"claude", "codex"}:
+        return {}
+    lines = output.splitlines()
+    if lines and lines[-1].startswith("Hard Eng: ") and " checks passed" in lines[-1]:
+        return {"systemMessage": lines[-1]}
+    return {}
+
+
+def passed_notice(
+    building: bool, notice: str, agent: str | None, output: str
+) -> JsonObject:
+    from plans import SMALL_SIZE
+
+    if SMALL_SIZE in output:
+        return {"systemMessage": small_pass(output)}
+    if building:
+        return {
+            "systemMessage": "Hard Eng: build in progress; checks pass at Ready. "
+            "Finish needs Complete + `check --plan-stage Complete`."
+        }
+    return {"systemMessage": notice} if notice else completion_notice(agent, output)
+
+
+def matched_decisions(root: Path, names: list[str]) -> dict[str, str]:
+    """ADR path to its title and Decision text, for each Accepted ADR whose prefix a name starts with."""
+    from plans import DECISION_SECTION, accepted_decisions
+
+    matched = {}
+    for name, content, prefixes in accepted_decisions(root):
+        if any(file.startswith(prefix) for file in names for prefix in prefixes):
+            title = content.splitlines()[0].lstrip("# ")
+            decision = DECISION_SECTION.search(content)
+            matched[name] = (
+                f"{title} ({name})\n{decision[1].strip() if decision else ''}"
+            )
+    return matched
+
+
+def show_decisions(root: Path, names: list[str], state: Path | None) -> str:
+    """Accepted ADRs matching these files and not yet shown this session; records them as shown."""
+    if state is None or not state.exists():
+        return ""
+    saved = json.loads(state.read_text())
+    shown = saved.get("decisions", [])
+    pending = {
+        name: text
+        for name, text in matched_decisions(root, names).items()
+        if name not in shown
+    }
+    if not pending:
+        return ""
+    state.write_text(json.dumps({**saved, "decisions": [*shown, *pending]}))
+    return (
+        "\nAccepted decisions below apply to changed files; confirm each, fix if not.\n\n"
+        + "\n\n".join(pending.values())
+    )

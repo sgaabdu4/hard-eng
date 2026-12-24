@@ -4,7 +4,7 @@ import json
 import random
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -99,8 +99,13 @@ def capture(
     items: list[list[object]],
     window: int = HEIGHT,
     unmoved: bool = True,
+    dialog: "Dialog | None" = None,
 ) -> None:
-    view = {"window": [WIDTH, window], "items": items, "coverRule": 1}
+    view: dict[str, object] = {"window": [WIDTH, window], "items": items}
+    view["coverRule"] = 1
+    if dialog:
+        view["behind"], view["dialog"] = list(dialog.behind), [list(dialog.area)]
+        view["dialogNames"] = list(dialog.names)
     measured = values(texts=[text_fact("Order 1", align="start", centred=False)])
     measured["view"] = view
     record = ui_measure.write_record(
@@ -109,6 +114,15 @@ def capture(
     if unmoved:
         data = json.loads(record.read_text())
         record.write_text(json.dumps({**data, "unmoved": True}))
+
+
+@dataclass(frozen=True)
+class Dialog:
+    """The mark of a capture with a modal dialog: the boxes of the page behind it and the area of the dialog. The dialog holds the items of the capture."""
+
+    behind: tuple[list[object], ...]
+    area: tuple[int, int, int, int] = (200, 0, 190, HEIGHT)
+    names: tuple[str, ...] = ("Filters",)
 
 
 @dataclass(frozen=True)
@@ -124,6 +138,8 @@ class Setup:
     base: Callable[[Path], None] | None = None
     base_picture: bytes = b""
     rows: list[bytes] | None = None
+    base_dialog: Dialog | None = None
+    head_dialog: Dialog | None = None
 
 
 def screens(project: Path, setup: Setup = Setup()) -> list[Path]:
@@ -134,14 +150,23 @@ def screens(project: Path, setup: Setup = Setup()) -> list[Path]:
     images = make_images(project, 1)
     before = images[0].with_name("before-0.png")
     before.write_bytes(setup.base_picture or png(page(HEIGHT), WIDTH))
-    capture(project, before, setup.base_items or ITEMS, setup.window)
+    held = setup.base_items or ITEMS
+    capture(project, before, held, setup.window, dialog=setup.base_dialog)
     if setup.base:
         setup.base(before)
     if setup.design:
         (project / "DESIGN.md").write_text("# Design\n\nCards have a rule above.\n")
     next_head(project)
     images[0].write_bytes(png(setup.rows or page(HEIGHT, setup.changed), WIDTH))
-    capture(project, images[0], setup.head_items or ITEMS, setup.window, setup.unmoved)
+    shown = setup.head_items or ITEMS
+    capture(
+        project,
+        images[0],
+        shown,
+        setup.window,
+        setup.unmoved,
+        setup.head_dialog,
+    )
     return images
 
 
@@ -314,6 +339,157 @@ CASES: dict[str, tuple[Setup, str, bool]] = {
 }
 
 
+def beside(name: str, box: list[int], cut: str = "") -> list[object]:
+    return [name, *box, cut]
+
+
+FILTERS = [item("Filters", [220, 40, 100, 20])]
+PAGE = (beside("Order 1", TOP), beside("Order 9", BOTTOM))
+OPEN = Dialog(PAGE)
+ACCOUNT = beside("Filters", [240, 100, 100, 20])
+ON_DIALOG = "image-1.png: Filters [judgement] looks off"
+
+
+def over(
+    head: Dialog | None = OPEN,
+    base: Dialog | None = OPEN,
+    changed: tuple[tuple[int, int], ...] = ((20, 160),),
+    items: list[list[object]] = FILTERS,
+) -> Setup:
+    """A screen with a dialog at the right, on the base and on the head."""
+    return Setup(
+        changed=changed,
+        base_items=items,
+        head_items=items,
+        base_dialog=base,
+        head_dialog=head,
+    )
+
+
+def both(
+    *behind: list[object],
+    changed: tuple[int, int] = (20, 160),
+    names: tuple[str, ...] = ("Filters",),
+) -> Setup:
+    """The same dialog and the same boxes behind it in both captures."""
+    held = Dialog(behind, names=names)
+    return over(held, held, (changed,))
+
+
+BEHIND: dict[str, tuple[Setup, str, bool]] = {
+    "the box ends where the dialog starts": (
+        both(beside("Order 1", [100, 10, 100, 20])),
+        OLD_ITEM,
+        False,
+    ),
+    "a dialog item whose name is also wholly under the dialog": (
+        both(*PAGE, ACCOUNT, changed=(300, 110)),
+        ON_DIALOG,
+        False,
+    ),
+    "a dialog item of a capture with no mark": (over(None, None), ON_DIALOG, False),
+    "the pixels of the box differ": (over(changed=((20, 15),)), OLD_ITEM, True),
+    "the box moved": (
+        over(base=Dialog((beside("Order 1", [10, 40, 100, 20]),))),
+        OLD_ITEM,
+        True,
+    ),
+    "an inner box cuts it": (
+        both(beside("Order 1", TOP, cut="List")),
+        OLD_ITEM,
+        True,
+    ),
+    "the dialog covers another area": (
+        over(base=Dialog(PAGE, (210, 0, 180, HEIGHT))),
+        OLD_ITEM,
+        True,
+    ),
+    "the base has no dialog": (over(base=None), OLD_ITEM, True),
+    "the base capture has no mark": (
+        Setup(head_items=FILTERS, head_dialog=OPEN),
+        OLD_ITEM,
+        True,
+    ),
+    "the head capture has no mark": (
+        Setup(base_items=FILTERS, base_dialog=OPEN),
+        OLD_ITEM,
+        True,
+    ),
+    "a part of the box is under the dialog": (
+        both(beside("Order 1", [101, 10, 100, 20])),
+        OLD_ITEM,
+        True,
+    ),
+    "the whole box is under the dialog": (
+        both(beside("Order 1", [240, 10, 100, 20])),
+        OLD_ITEM,
+        True,
+    ),
+    "the dialog is drawn over the box in the last window": (
+        replace(
+            over(Dialog(PAGE, (0, 60, 390, 30)), Dialog(PAGE, (0, 60, 390, 30))),
+            window=100,
+        ),
+        NEW_ITEM,
+        True,
+    ),
+    "a changed element behind has the name of a dialog element": (
+        both(*PAGE, beside("Filters", [10, 100, 100, 20]), changed=(20, 110)),
+        ON_DIALOG,
+        True,
+    ),
+    "the note of a dialog item names a changed element behind": (
+        over(),
+        "image-1.png: Filters [judgement] repeats Order 9",
+        True,
+    ),
+    "an element on the dialog with no box has the name of one behind": (
+        both(*PAGE, names=("Filters", "Order 1")),
+        OLD_ITEM,
+        True,
+    ),
+    "the note names an element on the dialog with no box": (
+        both(*PAGE, names=("Filters", "Order 9"), changed=(300, 110)),
+        "image-1.png: Filters [judgement] repeats Order 9",
+        True,
+    ),
+    "a full dialog name with a number has no box and the stripped name is behind": (
+        both(*PAGE, names=("Filters", "Order 1 #1234")),
+        "image-1.png: Order 1 #1234 [judgement] looks off",
+        True,
+    ),
+    "a name with a number that only the dialog has leaves another item": (
+        both(*PAGE, names=("Filters", "Photo #2")),
+        OLD_ITEM,
+        False,
+    ),
+    "a dialog item whose name is on an unchanged box partly under the dialog": (
+        both(*PAGE, beside("Filters", [150, 100, 100, 20])),
+        ON_DIALOG,
+        False,
+    ),
+    "a dialog item whose name is on an unchanged cut box behind": (
+        both(*PAGE, beside("Filters", [10, 100, 100, 20], cut="List")),
+        ON_DIALOG,
+        False,
+    ),
+    "a changed box partly under the dialog has the name of a dialog item": (
+        both(*PAGE, beside("Filters", [150, 100, 100, 20]), changed=(160, 110)),
+        ON_DIALOG,
+        True,
+    ),
+    "a box partly under the dialog with the name of a dialog item moved": (
+        over(
+            Dialog((beside("Filters", [150, 100, 100, 20]),)),
+            Dialog((beside("Filters", [150, 130, 100, 20]),)),
+        ),
+        ON_DIALOG,
+        True,
+    ),
+}
+CASES |= BEHIND
+
+
 @pytest.mark.parametrize(("setup", "said", "counted"), CASES.values(), ids=CASES)
 def test_an_item_that_the_rule_cannot_place_in_equal_pixels_counts(
     tmp_path: Path,
@@ -366,3 +542,10 @@ def test_a_dirty_base_capture_is_not_a_base(tmp_path: Path, project: Path) -> No
 
     images = screens(project, Setup(base=dirtied))
     assert read(tmp_path, project, images, OLD_ITEM) == []
+
+
+def test_an_old_item_behind_a_dialog_is_not_counted(
+    tmp_path: Path, project: Path
+) -> None:
+    images = screens(project, over())
+    assert read(tmp_path, project, images, f"{OLD_ITEM}; {NEW_ITEM}") == [OLD_ITEM]

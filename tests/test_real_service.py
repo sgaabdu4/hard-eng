@@ -5,7 +5,9 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -262,7 +264,7 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
     policy = cast(ShippingPolicy, {"delivery": [], "base": "develop"})
 
     def fetch() -> _PullRequest:
-        return cast(_PullRequest, None)
+        return cast(_PullRequest, SimpleNamespace(merged=False))
 
     ship_scope.resolve_scope(root, root / PLAN, policy, fetch, False)
     with pytest.raises(ShippingError, match="no record of this run"):
@@ -310,10 +312,14 @@ def said(text: str) -> Row:
 
 
 def mcp_record(
-    root: Path, rows: list[Row] | None, tool: str = SQL
+    root: Path,
+    rows: list[Row] | None,
+    tool: str = SQL,
+    config: str = ".claude",
+    **env: str,
 ) -> subprocess.CompletedProcess[str]:
     home = root.parent / "home"
-    log = home / f".claude/projects/repo/{SESSION}.jsonl"
+    log = home / config / f"projects/repo/{SESSION}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
     if rows is not None:
@@ -325,7 +331,13 @@ def mcp_record(
         capture_output=True,
         text=True,
         check=False,
-        env=os.environ | {"HOME": str(home), "CLAUDE_CODE_SESSION_ID": SESSION},
+        env=os.environ
+        | {
+            "HOME": str(home),
+            "CLAUDE_CODE_SESSION_ID": SESSION,
+            "CLAUDE_CONFIG_DIR": "",
+        }
+        | env,
     )
 
 
@@ -431,5 +443,264 @@ def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
     }
     for case, rows in cases.items():
         done = mcp_record(root, rows)
+        assert done.returncode == 1 and "no record" in done.stderr, (case, done)
+        assert records(root) == [], case
+
+
+MOVED = (
+    f'MCP tool "{SQL}" is still running after 120s. It was moved to the background as task t1.',
+    f'MCP tool "{SQL}" started server-side task t2, running in the background',
+    f'MCP tool "{SQL}" started a task, but it was not moved to the background. A cancel was sent to the server; no result will follow.',
+)
+
+
+@pytest.mark.parametrize("content", [*MOVED, [{"type": "text", "text": MOVED[0]}]])
+def test_a_call_that_moved_to_the_background_gives_no_record(
+    tmp_path: Path, content: object
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    earlier = [use("call-1"), result("call-1")]
+    moved = [use("call-2"), result("call-2", content=content)]
+    done = mcp_record(root, earlier + moved)
+    assert done.returncode == 1 and records(root) == [], done
+    assert "moved to the background" in done.stderr
+    answer = "the job moved to the background as task t1"
+    done = mcp_record(root, moved + [use("call-3"), result("call-3", content=answer)])
+    assert done.returncode == 0, done.stderr
+
+
+def agent_log(
+    root: Path, rows: list[Row], name: str = "agent-a1.jsonl", session: str = SESSION
+) -> None:
+    log = root.parent / f"home/.claude/projects/repo/{session}/subagents/{name}"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+
+@pytest.mark.parametrize("name", ["agent-a1.jsonl", "workflows/wf_1/agent-b2.jsonl"])
+def test_a_call_of_a_subagent_of_the_session_is_recorded(
+    tmp_path: Path, name: str
+) -> None:
+    root, _, head = said_passed(tmp_path)
+    agent_log(root, [use("call-1"), result("call-1")], name)
+    done = mcp_record(root, [said("the subagent ran the query")])
+    assert done.returncode == 0, done.stderr
+    [entry] = records(root)
+    assert (entry["commit"], entry["mcp"], entry["called"]) == (head, SQL, LATER)
+    stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
+    assert SECRET not in stored + done.stdout + done.stderr
+
+
+def ran(call: str, returned: str, **extra: object) -> list[Row]:
+    return [use(call), result(call, **extra) | {"timestamp": returned}]
+
+
+FIRST = "2999-01-01T00:00:01.000Z"
+SECOND = "2999-01-01T00:00:02.000Z"
+
+
+def test_the_last_returned_call_of_the_session_decides(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    cases: dict[str, tuple[list[Row], list[Row], bool]] = {
+        "a subagent failed later": (
+            ran("call-1", FIRST),
+            ran("call-2", SECOND, is_error=True),
+            False,
+        ),
+        "a subagent failed at the same time": (
+            ran("call-1", FIRST),
+            ran("call-2", FIRST, is_error=True),
+            False,
+        ),
+        "a subagent's call moved later": (
+            ran("call-1", FIRST),
+            ran("call-2", SECOND, content=MOVED[1]),
+            False,
+        ),
+        "the session failed later": (
+            ran("call-1", SECOND, is_error=True),
+            ran("call-2", FIRST),
+            False,
+        ),
+        "a subagent passed later": (
+            ran("call-1", FIRST, is_error=True),
+            ran("call-2", SECOND),
+            True,
+        ),
+        "the session passed later": (
+            ran("call-1", SECOND),
+            ran("call-2", FIRST, is_error=True),
+            True,
+        ),
+    }
+    for case, (session, agent, recorded) in cases.items():
+        (root / ".git/hard-eng/real-service.jsonl").unlink(missing_ok=True)
+        agent_log(root, agent)
+        done = mcp_record(root, session)
+        assert (done.returncode == 0) is recorded, (case, done)
+        assert len(records(root)) == recorded, case
+
+
+def test_a_log_of_another_session_is_not_read(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    other = "9f9f9f9f-1111-2222-3333-444455556666"
+    agent_log(root, ran("call-9", SECOND), session=other)
+    done = mcp_record(root, [said("no call here")])
+    assert done.returncode == 1 and records(root) == [], done
+    beside = root.parent / "home/.claude/projects/repo/agent-c3.jsonl"
+    beside.write_text("".join(json.dumps(r) + "\n" for r in ran("call-8", SECOND)))
+    done = mcp_record(root, [said("no call here")])
+    assert done.returncode == 1 and records(root) == [], done
+    agent_log(root, ran("call-9", SECOND, is_error=True), session=other)
+    done = mcp_record(root, ran("call-1", FIRST))
+    assert done.returncode == 0, done.stderr
+
+
+ROLLOUT = f"sessions/2026/12/24/rollout-2026-12-24T10-00-00-{SESSION}.jsonl"
+STARTED = "2998-12-31T23:59:59.000+00:00"
+
+
+def codex_row(at: str, **payload: object) -> Row:
+    return {"timestamp": at, "type": "event_msg", "payload": payload}
+
+
+def codex_end(
+    result: Row | None = None, server: str = "database", at: str = LATER
+) -> Row:
+    """A `legacy` history row of a finished MCP call."""
+    return codex_row(
+        at,
+        type="mcp_tool_call_end",
+        call_id="call-1",
+        invocation={"server": server, "tool": "execute_sql", "arguments": [SECRET]},
+        duration={"secs": 1, "nanos": 0},
+        result=result or {"Ok": {"content": [{"type": "text", "text": SECRET}]}},
+    )
+
+
+def codex_item(
+    status: str = "completed", server: str = "database", at: str = LATER
+) -> Row:
+    """A `paginated` history row of a finished MCP call."""
+    item = {
+        "type": "McpToolCall",
+        "id": "call-1",
+        "server": server,
+        "tool": "execute_sql",
+        "arguments": {"query": SECRET},
+        "status": status,
+        "result": {"content": [{"type": "text", "text": SECRET}]},
+    }
+    started = datetime.fromisoformat(at).timestamp() - 1
+    return codex_row(
+        at, type="item_completed", item=item, started_at_ms=int(started * 1000)
+    )
+
+
+def test_a_call_in_a_moved_claude_config_folder_is_recorded(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    place = str(root.parent / "home/tools")
+    rows = [use("call-1"), result("call-1")]
+    done = mcp_record(root, rows, config="tools", CLAUDE_CONFIG_DIR=place)
+    assert done.returncode == 0, done.stderr
+    assert len(records(root)) == 1
+
+
+def test_an_odd_row_does_not_hide_a_good_call(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    odd = [use("call-9"), result("call-9")]
+    odd[0]["message"] = {"content": [{"type": "tool_use", "id": ["a"], "name": SQL}]}
+    odd[1]["message"] = {"content": [{"type": "tool_result", "tool_use_id": ["a"]}]}
+    good = [use("call-1"), result("call-1")]
+    done = mcp_record(root, [*odd, *good])
+    assert done.returncode == 0, done.stderr
+    log = root.parent / f"home/.claude/projects/repo/{SESSION}/subagents/agent-a.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"tool_result": ' + "[" * 100_000 + "]" * 100_000 + "}\n")
+    done = mcp_record(root, good)
+    assert done.returncode == 0, done.stderr
+
+
+def codex_record(
+    root: Path, rows: list[Row], tool: str = SQL
+) -> subprocess.CompletedProcess[str]:
+    home = root.parent / "home"
+    log = home / ".codex" / ROLLOUT
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    words = ["--plan", PLAN, "--target", "staging", "--", tool]
+    env = os.environ | {"HOME": str(home), "CODEX_HOME": str(home / ".codex")}
+    env.pop("CLAUDE_CODE_SESSION_ID", None)
+    return subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "real-service", *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env | {"CODEX_THREAD_ID": SESSION},
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "tool"),
+    [
+        (codex_end(), SQL),
+        (codex_item(), SQL),
+        (codex_item(server="my-database"), "mcp__my_database__execute_sql"),
+    ],
+    ids=["legacy", "paginated", "a name that Codex rewrites"],
+)
+def test_a_call_in_the_codex_log_of_the_session_is_recorded(
+    tmp_path: Path, row: Row, tool: str
+) -> None:
+    root, _, head = said_passed(tmp_path)
+    done = codex_record(root, [row], tool)
+    assert done.returncode == 0, done.stderr
+    [entry] = records(root)
+    assert (entry["commit"], entry["mcp"], entry["called"]) == (head, tool, STARTED)
+    stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
+    assert SECRET not in stored + done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [
+        {"started_at_ms": 10**20},
+        {"duration": {"secs": 10**400, "nanos": 0}},
+        {"duration": {"secs": 10**15, "nanos": 0}},
+    ],
+)
+def test_a_codex_row_with_an_impossible_time_does_not_hide_a_good_call(
+    tmp_path: Path, odd: Row
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    row = codex_end()
+    payload = row["payload"]
+    assert isinstance(payload, dict)
+    broken = row | {"payload": payload | odd}
+    done = codex_record(root, [broken])
+    assert done.returncode == 1 and "no record" in done.stderr, done
+    assert records(root) == []
+    done = codex_record(root, [broken, codex_end()])
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_codex_call_that_does_not_count_gives_no_record(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    claimed = json.dumps(codex_end())
+    cases: dict[str, list[Row]] = {
+        "no reply": [codex_end({"Err": "denied"})],
+        "an error reply": [codex_end({"Ok": {"content": [], "isError": True}})],
+        "a failed item": [codex_item("failed")],
+        "failed last": [codex_end(), codex_item("failed")],
+        "another server": [codex_item(server="other")],
+        "before the head commit": [codex_end(at=EARLIER)],
+        "only words": [
+            codex_row(LATER, type="agent_message", message=claimed),
+            {"timestamp": LATER, "type": "response_item", "payload": codex_end()},
+        ],
+    }
+    for case, rows in cases.items():
+        done = codex_record(root, rows)
         assert done.returncode == 1 and "no record" in done.stderr, (case, done)
         assert records(root) == [], case

@@ -42,18 +42,41 @@ TAKING_FILES = frozenset(
         ".hooks/secret_text.py",
         ".hooks/route_privacy.py",
         ".hooks/ui_view.py",
+        ".hooks/ui_view_behind.py",
         ".hooks/ui_view_svg.py",
         ".hooks/ui_faults.py",
         ".hooks/ui_late.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"
+UNBUILT_FILES = frozenset(
+    (
+        "CODEOWNERS",
+        ".github/CODEOWNERS",
+        "docs/CODEOWNERS",
+        ".editorconfig",
+        ".mailmap",
+        ".prettierrc",
+        ".prettierrc.json",
+        ".prettierignore",
+        ".eslintignore",
+        "renovate.json",
+        ".github/renovate.json",
+        ".gitlab/renovate.json",
+        ".github/dependabot.yml",
+    )
+)
+UNBUILT_FOLDERS = (".vscode/", ".idea/")
 STYLE_SUFFIXES = frozenset((".css", ".scss", ".sass", ".less", ".styl"))
 NAMING_SUFFIXES = (
     *("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "vue", "svelte", "astro"),
     *("css", "scss", "sass", "less", "styl", "html", "htm", "mdx"),
     *("erb", "hbs", "njk", "liquid", "ejs", "pug"),
     *("dart", "py", "swift", "kt", "java", "go", "rb", "php"),
+)
+BUILD_FILES = (
+    *("*.sh", "package.json", "pubspec.yaml", "Makefile", "Dockerfile*"),
+    *("*.json", "*.yml", "*.yaml", "*.toml"),
 )
 MARKDOWN_GLOB = r"\*\.([@+?*]?[{(]([^})]*[,|])? *)?[mM][dD]($|[^[:alnum:]_-])"
 ENGINE_MOVED = "the browser engine pins"
@@ -72,7 +95,9 @@ TOOL_FILE_NAMES = frozenset((".semgrepignore", "analysis_options.yaml"))
 CHANGES: dict[tuple[str, str, str], tuple[str, ...]] = {}
 ROUTES: dict[tuple[str, str, str, str], bool] = {}
 UPDATES: dict[tuple[str, str, str], tuple[str, str]] = {}
-SCREEN_CHANGES: dict[tuple[str, str, str, tuple[str, ...]], tuple[str, ...]] = {}
+SCREEN_CHANGES: dict[
+    tuple[str, str, str, tuple[str, ...], frozenset[str]], tuple[str, ...]
+] = {}
 PLAN_FOLDERS: dict[tuple[str, str], set[Path]] = {}
 
 
@@ -85,8 +110,13 @@ def ui_patterns(root: Path, key: str = "ui_paths") -> list[str]:
     return [item for item in patterns if isinstance(item, str)]
 
 
+def unbuilt(name: str) -> bool:
+    """Whether no build or server reads a file at this place by custom: the settings of an editor, a formatter or the repository, where its tool reads it. A framework loads other files with no name, so no search alone proves one unread."""
+    return name in UNBUILT_FILES or name.startswith(UNBUILT_FOLDERS)
+
+
 def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bool:
-    """Whether the name of a changed file says that it cannot change what a capture shows (`screen_changes` also asks whether app code loads it): a test-named file that is no stylesheet, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except such a test-named one."""
+    """Whether the name of a changed file says that it cannot change what a capture shows (`screen_changes` also asks whether app code loads it): a test-named file that is no stylesheet, a client report of the client-report skill, a plan file or capture, a file that a Hard Eng update writes, the tools' own settings, an `unbuilt` file, and a Markdown file outside every `ui_paths` root folder other than the design documents, since the capture measures read DESIGN.md; a file under `ui_paths` or that takes the capture never is, except such a test-named one."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
@@ -106,6 +136,7 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
         or path.name in TOOL_FILE_NAMES
         or name.startswith((".github/workflows/", ".gitlab/"))
         or name == ".gitlab-ci.yml"
+        or unbuilt(name)
         or (
             path.suffix.lower() == ".md"
             and path.name not in {"DESIGN.md", "UI-LIBRARY.md"}
@@ -115,7 +146,7 @@ def screen_neutral(name: str, patterns: Sequence[str], folders: set[Path]) -> bo
 
 
 def load_word(name: str) -> str:
-    """The word that code writes to load a file that only its name can make screen-neutral: the file name of a Markdown file, the name without its last ending of a test-named file; else the empty text."""
+    """The word that code writes to load a file that only its name can make screen-neutral: the file name of a Markdown or `unbuilt` file, but the folder name for one in a folder of those, since a pattern loads it with no file name; the name without its last ending of a test-named file; else the empty text."""
     from update import maybe_installed
 
     path = PurePosixPath(name)
@@ -125,19 +156,23 @@ def load_word(name: str) -> str:
         or maybe_installed(name)
     ):
         return ""
-    if path.suffix.lower() == ".md":
+    if unbuilt(name) and name.startswith(UNBUILT_FOLDERS):
+        return path.parts[0]
+    if path.suffix.lower() == ".md" or unbuilt(name):
         return path.name
     return path.stem if is_test_name(path) else ""
 
 
 def matching_lines(root: Path, rev: str, pattern: str) -> dict[str, list[str]] | None:
-    """The lines that match this extended pattern in each code and page file outside each test folder, without Hard Eng's own, at `rev` (in the checkout when it is empty); None when git cannot search. The pattern goes through standard input, so a long one fits."""
+    """The lines that match this extended pattern in each code, page and build file outside each test folder, without Hard Eng's own and the tools' own settings, which load nothing, at `rev` (in the checkout when it is empty); None when git cannot search. The pattern goes through standard input, so a long one fits."""
+    from capture_inputs import own_settings
     from update import maybe_installed
 
     done = subprocess.run(
         ["git", "grep", "-a", "-z", "-E", *([] if rev else ["--untracked"])]
         + ["-f", "-", *([rev] if rev else [])]
-        + ["--", *(f":(glob,icase)**/*.{suffix}" for suffix in NAMING_SUFFIXES)],
+        + ["--", *(f":(glob,icase)**/*.{suffix}" for suffix in NAMING_SUFFIXES)]
+        + [f":(glob,icase)**/{name}" for name in BUILD_FILES],
         cwd=root,
         input=f"{pattern}\n",
         capture_output=True,
@@ -157,13 +192,14 @@ def matching_lines(root: Path, rev: str, pattern: str) -> dict[str, list[str]] |
         if hit
         and not TEST_FOLDERS.intersection(PurePosixPath(hit).parts[:-1])
         and not maybe_installed(hit)
+        and not own_settings(hit)
     }
 
 
 def named_in(
     root: Path, rev: str, words: Mapping[str, str]
 ) -> dict[str, set[str]] | None:
-    """For each of these files that a code or page file names, the files that hold its word as a whole file name; None when git cannot search. One search serves all words."""
+    """For each of these files that a code, page or build file names, the files that hold its word as a whole file name; None when git cannot search. One search serves all words. A build file, such as package.json, names test files to run them, so it counts for no test-named file."""
     escaped = "|".join(
         "".join(f"\\{char}" if char in "[]\\.^$*+?(){}|" else char for char in word)
         for word in sorted(set(words.values()))
@@ -175,7 +211,13 @@ def named_in(
     found: dict[str, set[str]] = {}
     for hit, texts in lines.items():
         text = "\n".join(texts)
+        build = any(
+            fnmatch.fnmatch(PurePosixPath(hit).name.lower(), item.lower())
+            for item in BUILD_FILES
+        )
         for name, word in words.items():
+            if build and is_test_name(PurePosixPath(name)):
+                continue
             if word in text and re.search(
                 rf"(?<![A-Za-z0-9_-]){re.escape(word)}(?![A-Za-z0-9_-])", text
             ):
@@ -184,7 +226,7 @@ def named_in(
 
 
 def app_loaded(root: Path, rev: str, words: Mapping[str, str]) -> set[str]:
-    """Which of these files, each with its load word, app code names, also through test-named files that it names in turn; all of them when git cannot search. It searches once for each level of such files."""
+    """Which of these files, each with its load word, app code or a build file names, also through test-named files that it names in turn; all of them when git cannot search. It searches once for each level of such files."""
     named_by: dict[str, set[str]] = {}
     seen, level = set(words), dict(words)
     while level:
@@ -215,9 +257,16 @@ def screen_changes(
     patterns: Sequence[str],
     folders: set[Path],
     rev: str = "",
+    unread: frozenset[str] = frozenset(),
 ) -> list[str]:
-    """The changed files that can change what a capture shows: each one whose name does not make it neutral, and each test-named or Markdown file that app code loads at `rev`, or through a pattern for Markdown files, such as `*.md`, under `ui_paths`."""
-    screen = {n for n in names if not screen_neutral(n, patterns, folders)}
+    """The changed files that can change what a capture shows: each one whose name does not make it neutral and is not in `unread` (see `unread_inputs`), each one that a link of the repository reaches, and each test-named or Markdown file that app code loads at `rev`, or through a pattern for Markdown files, such as `*.md`, under `ui_paths`."""
+    screen = {
+        n for n in names if n not in unread and not screen_neutral(n, patterns, folders)
+    }
+    if rest := [n for n in names if n not in screen and load_word(n)]:
+        from capture_inputs import link_reached
+
+        screen |= link_reached(root, rev, rest)
     words = {n: word for n in names if n not in screen and (word := load_word(n))}
     screen |= app_loaded(root, rev, words)
     if pages := [n for n in words if n.lower().endswith(".md")]:
@@ -364,7 +413,11 @@ def screen_state(root: Path, head: str) -> dict[str, object]:
         for code, name in entries
     ):
         return {"dirty": False, "dirty_files": {}}
-    others = [name for name in names if name not in changed and load_word(name)]
+    others = [
+        name
+        for name in names
+        if name not in changed and load_word(name) and not unbuilt(name)
+    ]
     if (shown := disk_hashes(root, [*changed, *others])) is None:
         return {"dirty": True}
     return {
@@ -405,7 +458,21 @@ def disk_hashes(root: Path, names: Sequence[str]) -> dict[str, str] | None:
 def commit_hashes(root: Path, commit: str, names: Sequence[str]) -> dict[str, str]:
     """For each name, the hash of the file that the commit holds, the empty text when it holds none; a symlink or a submodule, or a git failure, gives a text that no record holds. It reads the whole tree, so no file name reaches git as a pattern or fills its command line."""
 
-    def read() -> dict[str, str] | None:
+    if not names:
+        return {}
+    if (tree := tree_entries(root, commit)) is None:
+        return dict.fromkeys(names, "?")
+    found: dict[str, str] = {}
+    for name in names:
+        mode, digest = tree.get(name, ("", ""))
+        found[name] = digest if not mode or mode.startswith("100") else "?"
+    return found
+
+
+def tree_entries(root: Path, commit: str) -> dict[str, tuple[str, str]] | None:
+    """The mode and hash of each file that the commit holds, or None when git cannot say; asked once while a check keeps `records` open."""
+
+    def read() -> dict[str, tuple[str, str]] | None:
         done = subprocess.run(
             ["git", "ls-tree", "-r", "-z", "--full-tree", commit],
             cwd=root,
@@ -416,19 +483,14 @@ def commit_hashes(root: Path, commit: str, names: Sequence[str]) -> dict[str, st
         )
         if done.returncode:
             return None
-        found: dict[str, str] = {}
+        found: dict[str, tuple[str, str]] = {}
         for entry in filter(None, done.stdout.split("\0")):
             facts, _, name = entry.partition("\t")
             mode, _, digest = facts.split()
-            found[name] = digest if mode.startswith("100") else "?"
+            found[name] = (mode, digest)
         return found
 
-    if not names:
-        return {}
-    tree = keep("records", ("commit_hashes", str(root), commit), read)
-    if tree is None:
-        return dict.fromkeys(names, "?")
-    return {name: tree.get(name, "") for name in names}
+    return keep("records", ("tree_entries", str(root), commit), read)
 
 
 class Edits(NamedTuple):
@@ -516,7 +578,12 @@ def carry_changes(
         if pins is None or pins != engine_pins():
             return [ENGINE_MOVED]
     patterns = ui_patterns(root)
-    key = (str(root), taken, head, tuple(patterns))
+    unread = frozenset[str]()
+    if record.get("capture_code") or record.get("design"):
+        from capture_inputs import unread_inputs
+
+        unread = unread_inputs(root, record, head, names, patterns)
+    key = (str(root), taken, head, tuple(patterns), unread)
     if key not in SCREEN_CHANGES:
         folders = (
             committed_plan_folders(root, head)
@@ -524,7 +591,7 @@ def carry_changes(
             else set()
         )
         SCREEN_CHANGES[key] = tuple(
-            screen_changes(root, names, patterns, folders, head)
+            screen_changes(root, names, patterns, folders, head, unread)
         )
     if not shown:
         return list(SCREEN_CHANGES[key])
@@ -928,5 +995,5 @@ def not_current_reason(root: Path, record: Mapping[str, object], head: str) -> s
         )
     return (
         f"; it was taken at an earlier commit ({commit}), and files that can change the screen changed since ({named(changed)}). "
-        "A capture carries across commits that change only test files, plans and Hard Eng files"
+        "A capture carries across a commit only when no changed file can change what it shows, such as test files, plans and comments of Hard Eng files"
     )

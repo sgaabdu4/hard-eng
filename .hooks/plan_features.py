@@ -4,8 +4,12 @@ import re
 import subprocess
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from plans import _is_test, plan_sections
+
+if TYPE_CHECKING:
+    from plan_order import Branch
 
 PAGE_FILES = frozenset(
     ("page.tsx", "page.jsx", "page.ts", "page.js", "page.mdx", "+page.svelte")
@@ -199,3 +203,45 @@ def rows_text(text: str) -> str:
             "ux_reference",
         )
     )
+
+
+def unplanned_features(
+    branch: "Branch",
+    plans: list[str],
+    features: set[str],
+    patterns: list[str],
+    texts: dict[str, str],
+) -> list[str]:
+    """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names; one that the default branch landed is not new."""
+    from plan_order import _moved, judged_text
+
+    root = branch.root
+
+    added = {
+        name: index
+        for index, commit in reversed(list(enumerate(branch.commits)))
+        for name, touch in commit.files.items()
+        if name in features and touch.status == "A"
+    }
+    if not added:
+        return []
+    routed = routed_screens(root, set(added), patterns)
+    text = "\n".join(rows_text(judged_text(root, plan, branch.head)) for plan in plans)
+    if not unplanned(sorted(added), text, root, routed):
+        return []
+    moved = _moved(root, branch.point, branch.head)
+    kept = [
+        name
+        for name in sorted(added)
+        if name not in moved and not branch.before_update(added[name])
+    ]
+    problems = unplanned(kept, text, root, routed)
+    if not problems:
+        return []
+    from plan_hotfix import landed_work
+
+    unlanded = landed_work(branch, texts)[1]
+    if unlanded is None:
+        return problems
+    own = [name for name in kept if branch.commits[added[name]].sha in unlanded]
+    return unplanned(own, text, root, routed)

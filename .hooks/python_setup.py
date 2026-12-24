@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import tomllib
 from collections.abc import Mapping
 from contextlib import suppress
@@ -494,8 +495,8 @@ def types_command(
     ]
 
 
-def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
-    """Pyrefly settings that read dot folders in a run by hand, less the folders that hold only installed files, also through the skill links of Claude Code."""
+def dot_folder_excludes(package: Group, changes: Mapping[str, str]) -> list[str]:
+    """What Pyrefly leaves out when it reads dot folders: environments, caches and the folders that hold only installed files, also through the skill links of Claude Code."""
     record = json.loads(changes.get(SOURCE_FILE, "{}")).get("files", [])
     installed = {
         "/".join(name.split("/")[: 1 if name.startswith(".hooks/") else 3])
@@ -508,9 +509,105 @@ def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
         for name in installed
         if name.startswith(".agents/skills/")
     }
-    excludes += [f"{folder}/**" for folder in sorted(installed)]
+    return excludes + [f"{folder}/**" for folder in sorted(installed)]
+
+
+def dot_folder_settings(package: Group, changes: Mapping[str, str]) -> str:
+    """Pyrefly settings that read dot folders in a run by hand, less the folders that hold only installed files."""
+    excludes = dot_folder_excludes(package, changes)
     lines = "".join(f"    {json.dumps(name)},\n" for name in excludes)
     return f"{DOT_FOLDERS} = true\nproject-excludes = [\n{lines}]\n"
+
+
+def unread_dot_files(
+    root: Path, group: Group, groups: list[Group], changes: Mapping[str, str]
+) -> tuple[set[Path], str]:
+    """The own files in dot folders that the types gate of a package with no dot folder setting would read with the settings of a new package, and the step that adds them."""
+    commands = [
+        gate["command"] for gate in group["checks"] if gate.get("role") == "types"
+    ]
+    if group.get("language") != "python" or not any(
+        word.startswith("pyrefly") for command in commands for word in command
+    ):
+        return set(), ""
+    directory = (root / group["path"]).resolve()
+    try:
+        file, options = pyrefly_options(directory)
+    except (OSError, ValueError, AttributeError):
+        # The types gate itself reports settings that it cannot read.
+        return set(), ""
+    if not isinstance(options, dict) or {
+        DOT_FOLDERS,
+        DOT_FOLDERS.replace("-", "_"),
+    } & set(options):
+        return set(), ""
+    own = options.get("project-excludes", options.get("project_excludes", []))
+    if not isinstance(own, list):
+        return set(), ""
+    excludes = list(
+        dict.fromkeys([*map(str, own), *dot_folder_excludes(group, changes)])
+    )
+    # The gate hands Pyrefly each file of the sources by name; of a folder that the command names, Pyrefly itself leaves out dot folders.
+    named = [directory / name for name in (*group.get("sources", []), "test", "tests")]
+    named += [
+        directory / word
+        for command in commands
+        for word in command
+        if os.path.isfile(directory / word)
+    ]
+    places = [path.resolve() for path in named if path.exists()]
+    files = {
+        path
+        for path in dot_folder_files(
+            root, group, groups, {"project-excludes": excludes}
+        )
+        if not any(path.is_relative_to(place) for place in places)
+    }
+    name = str(file.relative_to(root.resolve()))
+    where = f"at the top of {name}, before any [table] line"
+    if file.name == "pyproject.toml":
+        where = f"under [tool.pyrefly] in {name}"
+    return files, (
+        f"set {DOT_FOLDERS} = true and project-excludes = {json.dumps(excludes)} {where}"
+    )
+
+
+def unread_dot_files_line(root: Path, groups: list[Group], every: list[Group]) -> str:
+    """The one line of a full check about own tracked files that no types gate reads; empty when there is none, and in the push hook."""
+    if os.environ.get("HARD_ENG_PUSH_REF"):
+        return ""
+    record = root / SOURCE_FILE
+    try:
+        changes = {SOURCE_FILE: record.read_text()} if record.is_file() else {}
+        found = [unread_dot_files(root, group, every, changes) for group in groups]
+    except (OSError, ValueError, AttributeError, TypeError):
+        # Other checks report a record of the installed files that cannot be read.
+        return ""
+    if not any(files for files, _ in found):
+        return ""
+    listed = subprocess.check_output(["git", "ls-files", "-z"], cwd=root, text=True)
+    top = root.resolve()
+    tracked = {(top / name).resolve() for name in listed.split("\0") if name}
+    counted: set[Path] = set()
+    steps: list[str] = []
+    for files, step in found:
+        if files & tracked:
+            counted |= files & tracked
+            steps.append(step)
+    if not counted:
+        return ""
+    folders: set[str] = set()
+    for path in counted:
+        parts = path.relative_to(top).parts
+        first = next(index for index, part in enumerate(parts) if part[0] == ".")
+        folders.add("/".join(parts[: first + 1]))
+    count, them = f"{len(counted)} own Python files", "them"
+    if len(counted) == 1:
+        count, them = "1 own Python file", "it"
+    return (
+        f"Hard Eng: the types gate skips {count} in dot folders "
+        f"({', '.join(sorted(folders))}). To check {them}, {'; '.join(steps)}."
+    )
 
 
 def configure_python(

@@ -348,44 +348,89 @@ def gitlab_base_failed_jobs(root: Path, base: str, tip: str) -> set[str]:
     }
 
 
-def gitlab_blocked_mr(
-    root: Path, task: str, base: str, update_branch: str
-) -> tuple[str, str, dict[str, JsonValue]] | None:
-    """Open same-project update MR targeting `base` when `task` is a distinct same-project MR targeting `base`."""
-    from forge import gitlab_mr, pr_address
+def own_task(root: Path, task: str) -> tuple[str, str, int] | None:
+    """Host, project and number of the MR at `task` when it is one of the origin project."""
+    from forge import pr_address
 
     parsed = parse_gitlab_mr_url(pr_address(root, task))
     if parsed is None:
         return None
-    host, project, task_iid = parsed
-    origin_host, origin_project = gitlab_origin(
-        git(root, "remote", "get-url", "origin").strip()
+    origin = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
+    return parsed if origin == (parsed[0], parsed[1].lower()) else None
+
+
+def task_into(
+    root: Path, found: tuple[str, str, int], base: str, update_branch: str
+) -> bool:
+    """Whether that MR brings work of its own from a branch of its project into `base`."""
+    from forge import gitlab_mr
+
+    mr = gitlab_mr(root, *found)
+    return (
+        isinstance(mr, dict)
+        and mr.get("target_branch") == base
+        and _own_project(mr)
+        and mr.get("source_branch") != update_branch
     )
-    if origin_host != host or origin_project != project.lower():
+
+
+def _own_project(mr: dict[str, JsonValue]) -> bool:
+    source = mr.get("source_project_id")
+    return (
+        isinstance(source, int)
+        and not isinstance(source, bool)
+        and source == mr.get("target_project_id")
+    )
+
+
+def gitlab_open_mrs(
+    root: Path, host: str, project: str, base: str
+) -> list[dict[str, JsonValue]]:
+    """The open MRs of this project from its own branches into `base`."""
+    endpoint = (
+        f"projects/{project_api_path(project)}/merge_requests?state=opened"
+        f"&target_branch={quote(base, safe='')}"
+    )
+    rows = glab_api_items(root, endpoint, "open MR query", hostname=host)
+    return [
+        row for row in rows if row.get("target_branch") == base and _own_project(row)
+    ]
+
+
+def gitlab_merged_heads(root: Path, source_branch: str) -> list[str]:
+    """The head of each merged MR of this project from its own `source_branch`."""
+    host, project = gitlab_origin(git(root, "remote", "get-url", "origin").strip())
+    endpoint = (
+        f"projects/{project_api_path(project)}/merge_requests?state=merged"
+        f"&source_branch={quote(source_branch, safe='')}"
+    )
+    rows = glab_api_items(root, endpoint, "merged MR query", hostname=host)
+    return [
+        str(row.get("sha")).lower()
+        for row in rows
+        if row.get("state") == "merged" and _own_project(row)
+    ]
+
+
+def gitlab_blocked_mr(
+    root: Path, task: str, base: str, update_branch: str
+) -> tuple[str, str, dict[str, JsonValue]] | None:
+    """Open same-project update MR targeting `base` when `task` is a distinct same-project MR targeting `base`."""
+    if (found := own_task(root, task)) is None:
         return None
     mr = gitlab_open_mr(root, update_branch, base)
-    if mr is None or mr.get("target_branch") != base:
-        return None
     if (
-        not isinstance(mr.get("source_project_id"), int)
-        or isinstance(mr.get("source_project_id"), bool)
-        or mr.get("source_project_id") != mr.get("target_project_id")
+        mr is None
+        or mr.get("target_branch") != base
+        or not _own_project(mr)
         or mr.get("source_branch") != update_branch
-        or mr.get("iid") == task_iid
+        or mr.get("iid") == found[2]
     ):
         return None
     url = mr.get("web_url")
     if not isinstance(url, str) or not url:
         return None
-    task_mr = gitlab_mr(root, host, project, task_iid)
-    if (
-        not isinstance(task_mr, dict)
-        or task_mr.get("target_branch") != base
-        or not isinstance(task_mr.get("source_project_id"), int)
-        or isinstance(task_mr.get("source_project_id"), bool)
-        or task_mr.get("source_project_id") != task_mr.get("target_project_id")
-        or task_mr.get("source_branch") == update_branch
-    ):
+    if not task_into(root, found, base, update_branch):
         return None
     return url, _sha(mr.get("sha"), "update MR head"), mr
 

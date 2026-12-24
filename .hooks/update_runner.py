@@ -585,7 +585,7 @@ def repair_checkout(root: Path, previous: str) -> tuple[str, frozenset[str]]:
 
     import hook_chain
     import update
-    from ci_setup import GATES_FILE, without_workflow_gates
+    from gates_layout import GATES_FILE, without_workflow_gates
 
     hook_chain.install_worktree_hook(root)
     needs_hook = update.pre_push_missing(root) or hook_chain.foreign_hook(
@@ -752,10 +752,10 @@ def existing_update(
     same: bool = False,
     releases: "Releases | None" = None,
 ) -> str | None:
-    """Why the update branch is kept as it is; None when the newest release may replace it. The default branch is asked only when the shipping base lacks the commits, so only before a refusal."""
+    """Why the update branch is kept as it is; None when the newest release may replace it. The default branch and the forge are asked only when the shipping base lacks the commits, so only before a refusal."""
+    from update_carriers import update_landed
     from update_checkout import (
         UpdateWorktreeBlocked,
-        landed_on_default,
         refuse_running_checkout,
         save_worktree_edits,
         update_worktree_dirty,
@@ -767,7 +767,7 @@ def existing_update(
     unfinished = (
         not generated
         and not landed(root, tip, UPDATE_REF)
-        and not landed_on_default(root, default)
+        and not update_landed(root, default, commits, same)
     )
     if not unfinished and branch_current(root, tip):
         ready = ready_message(revision_at(root, UPDATE_REF) or "")
@@ -779,7 +779,7 @@ def existing_update(
         and worktree is not None
         and (not primary or update_worktree_dirty(worktree))
         and unrecorded_update(root, tip, commits)
-        and not landed_on_default(root, default)
+        and not update_landed(root, default, commits, same)
     )
     if not unrecorded and worktree is not None and update_worktree_dirty(worktree):
         raise save_worktree_edits(worktree)

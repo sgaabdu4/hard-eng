@@ -782,3 +782,37 @@ def test_each_history_reader_reads_the_commit_it_is_given(repository: Path) -> N
         held,
         judged,
     }
+
+
+def test_a_fold_keeps_the_fix_of_a_repair_row_apart(repository: Path) -> None:
+    fixed = "src/fix.py"
+    first, second = (f"{TEST}::test_{number}" for number in (0, 1))
+    zero = "def test_0():\n    assert True\n"
+    both = zero + "\n\ndef test_1():\n    assert True\n"
+    tests = {"name": "tests", "role": "tests", "command": ["pytest"]}
+    group = {"name": "app", "path": ".", "language": "python", "checks": [tests]}
+    gates = json.dumps({"packages": [group], "shared": []})
+    write(repository, "hard-eng.gates.json", gates)
+    commit(repository, "gates")
+    base = planned_steps(
+        repository,
+        regression_plan((first, fixed)),
+        (TEST, zero),
+        (fixed, "a = 1\n"),
+        (PLAN, regression_plan((first, fixed), (second, fixed))),
+        (TEST, both),
+        (fixed, "a = 2\n"),
+        ("src/c.py", "c = 1\n"),
+        ("src/d.py", "d = 1\n"),
+    )
+    fold(repository, base, 7)
+    assert subjects(repository, base) == [
+        "plan first",
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+    ]
+    order_problem(repository, base)

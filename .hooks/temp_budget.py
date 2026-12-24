@@ -4,6 +4,7 @@ import getpass
 import os
 import shlex
 import shutil
+import signal
 import stat
 import tempfile
 from collections.abc import Callable
@@ -26,6 +27,9 @@ OWN_LAUNCHERS = (
     ("poetry", "run", "uv", "run", "--active", "--no-sync"),
 )
 OWN_PACKAGES = frozenset({"pytest", "pytest-cov", "pytest-xdist"})
+KILLED = frozenset({-signal.SIGKILL, 128 + signal.SIGKILL})
+MOUNTS = Path("/proc/self/mounts")
+MEMORY_SYSTEMS = frozenset({"tmpfs", "ramfs", "devtmpfs"})
 
 
 def budget_bytes(gate: "Gate") -> int:
@@ -40,6 +44,40 @@ def validate_budget(gate: "Gate") -> None:
         raise ValueError(
             f"{gate['name']}: temp_budget_mb must be 1 to {BUDGET_MB} on a tests gate"
         )
+
+
+def memory_backed(folder: Path) -> bool:
+    """The mount that holds `folder` keeps its files in memory; False where no mount table can be read."""
+    try:
+        rows = [line.split() for line in MOUNTS.read_text().splitlines()]
+    except OSError:
+        return False
+    place = folder.resolve()
+    system, depth = "", 0
+    for _, point, kind, *_ in rows:
+        mount = Path(point.replace("\\040", " "))
+        # A later mount on the same point hides the earlier one.
+        if place.is_relative_to(mount) and len(mount.parts) >= depth:
+            system, depth = kind, len(mount.parts)
+    return system in MEMORY_SYSTEMS
+
+
+def gate_parent(
+    role: object, command: list[str], environment: dict[str, str]
+) -> Path | None:
+    """The disk folder for the folder of a pytest tests gate, when the temporary folder is memory-backed and the project names no temporary folder of its own; None keeps the default."""
+    from project_files import DISK_TEMPORARY
+
+    if (
+        role != "tests"
+        or "pytest" not in command
+        or any(environment.get(name) for name in ("TMPDIR", "TEMP", "TMP"))
+        or not memory_backed(Path(tempfile.gettempdir()))
+        or memory_backed(DISK_TEMPORARY)
+        or not os.access(DISK_TEMPORARY, os.W_OK)
+    ):
+        return None
+    return DISK_TEMPORARY
 
 
 def owned_command(command: list[str], temporary: Path) -> tuple[list[str], Path | None]:
@@ -236,6 +274,23 @@ def run_measured(
         return code
     stderr.write(problem + "\n")
     return 1
+
+
+def killed_line(role: object, command: list[str], code: int) -> str:
+    """What a pytest tests gate prints when a kill that is not the check's own stop ends it; empty for each other end."""
+    from process_group import STOPPED
+
+    if (
+        role != "tests"
+        or "pytest" not in command
+        or code not in KILLED
+        or STOPPED.is_set()
+    ):
+        return ""
+    return (
+        "\nHard Eng: the kill ended pytest early, so names of failed tests can be missing "
+        "from the output above.\n"
+    )
 
 
 def folder_sizes(top: Path) -> tuple[dict[Path, int], dict[Path, int]]:

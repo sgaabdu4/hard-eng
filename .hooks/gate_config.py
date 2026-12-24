@@ -27,6 +27,7 @@ from project_files import (
     group_locks,
     keep,
     kept_text,
+    left_out,
     parse_project_text,
     project_names,
     read_project_file,
@@ -424,15 +425,13 @@ def _changed(root: Path, base: str) -> set[str] | None:
             == 1
         ):
             base = initial_base(root)
-        changed = subprocess.check_output(
-            ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"],
-            cwd=root,
-            text=True,
-        )
-        changed += subprocess.check_output(
-            [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"],
-            cwd=root,
-            text=True,
+        tracked = ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"]
+        others = [*GIT_LISTING, "ls-files", "--others", "--exclude-standard", "-z"]
+        changed = "".join(
+            [
+                subprocess.check_output([*listing, *left_out()], cwd=root, text=True)
+                for listing in (tracked, others)
+            ]
         )
     except subprocess.CalledProcessError:
         print("Impact base unavailable; checking all packages.")
@@ -551,6 +550,7 @@ def affected_groups(
     *,
     prove_update: bool = False,
     dependents: bool = True,
+    names: set[str] | None = None,
 ) -> list[Group]:
     packages = groups[:-1]
     if guidance := dependency_review_guidance(packages):
@@ -560,7 +560,7 @@ def affected_groups(
     by_path = {group["path"]: group for group in packages}
     if len(by_path) != len(packages):
         return groups
-    names = changed_files(root, base)
+    names = changed_files(root, base) if names is None else names
     if names is None:
         return groups
     selected = changed_packages(root, by_path, base, names, prove_update=prove_update)

@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from hook_work_case import (
-    COUNTER,
     DEAD_PORT,
     PROXIES,
     SKILLS,
@@ -27,6 +26,8 @@ from hook_work_case import (
     OpenCounts,
     OpenPath,
     Record,
+    add_function_calls,
+    alive,
     build_clone,
     case_branch,
     copy_tree,
@@ -36,10 +37,10 @@ from hook_work_case import (
     grouped_open_name,
     link_submodules,
     load_record,
+    note_seconds,
     open_groups,
     open_lines,
     open_name,
-    open_roots,
     outside_names,
     parser,
     record_path,
@@ -47,8 +48,26 @@ from hook_work_case import (
     save_record,
     share_tool_store,
     standard_case,
-    stops_exit,
+    stored_seconds,
+    wait_for_processes,
 )
+from hook_work_probes import COUNTER, hook_cpu, timed_environment, write_start_files
+from hook_work_replay import Target, changed_functions, form_times, record_run
+from hook_work_rules import (
+    Bests,
+    Calls,
+    FunctionTime,
+    SideRuns,
+    Timings,
+    control_band,
+    cpu_lines,
+    inside_band,
+    more_lines,
+    print_equal_code,
+    steady_net,
+    steady_rose_alone,
+)
+from run_stops import run_hook, stops_exit, stops_wait
 
 INSTALLED = (".hooks", SKILLS)
 UPDATE_NOT_MEASURED = (
@@ -64,11 +83,12 @@ GATE_RESULT = re.compile(r"^(?:PASS|FAIL) ([^\s:(]+)(?:.* @ (\S+))?$", re.MULTIL
 
 def prepare_trees(
     source: Path, commits: dict[str, str], scratch: Path, names: list[str]
-) -> None:
-    """The hook code of each side as Git holds it, and, for each padding the entries use, a copy of each with equal installed paths in the padded folders."""
+) -> dict[str, str]:
+    """The hook code of each side as Git holds it, and, for each padding the entries use, a copy of each with equal installed paths in the padded folders. Returns the digest of each side's installed tree."""
     pads = {padded_tree(ENTRIES[name]) for name in names}
+    digests: dict[str, str] = {}
     for side in ("base", "head"):
-        extract_tree(source, commits[side], scratch / f"{side}-tree")
+        digests[side] = extract_tree(source, commits[side], scratch / f"{side}-tree")
         for suffix, _, _ in pads:
             copy_tree(scratch / f"{side}-tree", scratch / f"{side}-tree{suffix}")
     for suffix, folders, new_skills in pads:
@@ -78,6 +98,7 @@ def prepare_trees(
             folders,
             new_skills=new_skills,
         )
+    return digests
 
 
 FILE_OPENS = "file opens"
@@ -123,6 +144,8 @@ class Once(NamedTuple):
     failed: str
     ending: str
     opened: OpenCounts | None = None
+    functions: Calls | None = None
+    hook: float | None = None
 
 
 def session_payload(clone: Path) -> str:
@@ -201,31 +224,10 @@ def environment(clone: Path, counter: Path | None, counts: Path) -> dict[str, st
     return env
 
 
-def alive(process: int) -> bool:
-    try:
-        os.kill(process, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
-    """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
-    deadline = time.monotonic() + seconds
-    while any(alive(int(marker.stem)) for marker in folder.glob("*.live")):
-        if time.monotonic() > deadline:
-            raise ValueError(
-                f"a process that the hook started did not end in {seconds:.0f} s"
-            )
-        time.sleep(0.02)
-
-
 def read_counts(
-    folder: Path, roots: tuple[OpenPath, ...]
+    folder: Path, roots: tuple[OpenPath, ...], functions: Calls
 ) -> tuple[dict[str, int], OpenCounts]:
-    """The total work and named opens from every Python process of one run."""
+    """The total work and named opens from every Python process of one run; its calls by function go into `functions`."""
     total = dict.fromkeys(COUNTS, 0)
     opened: OpenCounts = Counter()
     for path in folder.iterdir():
@@ -234,6 +236,9 @@ def read_counts(
         for line in path.read_text().splitlines():
             if line == "unnamed":
                 opened["unnamed", ""] += 1
+                continue
+            if line.startswith("f "):
+                add_function_calls(line, roots, functions)
                 continue
             if line.startswith(("b ", "s ")):
                 kind, writing, encoded = line.split(" ", 2)
@@ -329,14 +334,11 @@ class Clone(NamedTuple):
     def start_session(self) -> None:
         """A real session start in the clone, at the base commit, before the change is applied; its folder is the state every run starts from."""
         words = (".hooks/hard-eng.py", "session", "claude")
-        done = subprocess.run(
+        done = run_hook(
             [sys.executable, str(self.path / words[0]), *words[1:]],
-            cwd=self.path,
-            input=session_payload(self.path),
-            text=True,
-            capture_output=True,
-            env=environment(self.path, None, self.scratch),
-            check=False,
+            self.path,
+            session_payload(self.path),
+            environment(self.path, None, self.scratch),
         )
         if done.returncode:
             raise ValueError(
@@ -344,6 +346,17 @@ class Clone(NamedTuple):
             )
         if (self.path / ".hard-eng").is_dir():
             shutil.copytree(self.path / ".hard-eng", self.state)
+
+    def record(self, targets: list[Target]) -> Path:
+        """One more run of the hook, not counted and not timed, that times the head's `targets` on its inputs."""
+        out = self.scratch / f"{self.path.name}-replay"
+        self.restore_state()
+        env = environment(self.home or self.path, None, out)
+        env["CLAUDE_PROJECT_DIR"] = str(self.path)
+        stdin = self.entry.stdin(self.path)
+        record_run(self.command(), self.path, stdin, env, self.scratch, out, targets)
+        wait_for_processes(out)
+        return out
 
     def once(self, count: bool) -> Once:
         counts = self.scratch / f"{self.path.name}-counts"
@@ -355,23 +368,21 @@ class Clone(NamedTuple):
         counter = self.counter if count else None
         env = environment(self.home or self.path, counter, counts)
         env["CLAUDE_PROJECT_DIR"] = str(self.path)
-        done = subprocess.run(
-            self.command(),
-            cwd=self.path,
-            input=self.entry.stdin(self.path),
-            text=True,
-            capture_output=True,
-            env=env,
-            check=False,
-        )
+        used = self.scratch / f"{self.path.name}-cpu"
+        if not count:
+            roots = (str(self.path), env["TMPDIR"])
+            env = timed_environment(env, self.scratch / "timer", used, roots)
+        done = run_hook(self.command(), self.path, self.entry.stdin(self.path), env)
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
         if count:
             wait_for_processes(counts)
+        functions: Calls = Counter()
         work, opened = (
             read_counts(
                 counts,
                 (("clone ", str(self.path)), ("temp ", env["TMPDIR"]), *self.roots),
+                functions,
             )
             if count
             else (dict.fromkeys(COUNTS, 0), None)
@@ -385,6 +396,8 @@ class Clone(NamedTuple):
             failed_gates(done.stdout),
             ending_of(done.returncode, done.stdout, done.stderr),
             opened,
+            functions,
+            None if count else hook_cpu(used),
         )
 
 
@@ -395,12 +408,6 @@ SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
-Bests = list[dict[str, float]]
-
-
-class Timings(NamedTuple):
-    bests: Bests
-    band: float
 
 
 class Measured(NamedTuple):
@@ -412,20 +419,12 @@ class Measured(NamedTuple):
     linked: "Measured | None" = None
     stored: bool = False
     recount: str = ""
+    elapsed: str = ""
 
 
 def turn(turns: int) -> tuple[str, ...]:
     shift = turns % len(SIDES)
     return SIDES[shift:] + SIDES[:shift]
-
-
-def control_band(readings: list[float], samples: int) -> float:
-    ordered = sorted(readings)
-    return ordered[-samples] - ordered[0]
-
-
-def inside_band(timing: Timings) -> bool:
-    return all(best["head"] - best["base"] <= timing.band for best in timing.bests)
 
 
 def values(counted: Counted, side: str, name: str) -> list[int]:
@@ -551,9 +550,9 @@ def verdict(
 
 def counted_runs(
     clones: dict[str, Clone], count_runs: int, sides: tuple[str, ...] = SIDES
-) -> tuple[Counted, dict[str, str], dict[str, OpenCounts]]:
+) -> tuple[SideRuns, dict[str, str], dict[str, OpenCounts]]:
     """The counts in turn order, last lines of unusual outcomes and named opens from each lowest file-open count."""
-    counted: Counted = {side: [] for side in SIDES}
+    counted = SideRuns(SIDES)
     last_lines: dict[str, str] = {}
     opened: dict[str, OpenCounts] = {}
     for round_number in range(count_runs):
@@ -563,6 +562,7 @@ def counted_runs(
                 values(counted, side, FILE_OPENS)
             ):
                 opened[side] = done.opened or Counter()
+            counted.functions[side].append(done.functions or Counter())
             counted[side].append(
                 {
                     **done.work,
@@ -592,7 +592,7 @@ def unlike_ends(counted: Counted) -> tuple[str, str] | None:
 
 def head_doubt(
     clones: dict[str, Clone],
-    counted: Counted,
+    counted: SideRuns,
     opened: dict[str, OpenCounts],
     source: Path,
 ) -> str:
@@ -606,6 +606,8 @@ def head_doubt(
             for name in sorted(names)
             for low in [lows(counted, name)]
         )
+    if (net := steady_net(counted)) > 0:
+        return f"head has {net} more steady calls"
     head, base = (outside_names(opened[side], source) for side in ("head", "base"))
     if head != base:
         return f"head opens other outside files: {sorted(head ^ base)}"
@@ -645,12 +647,14 @@ def count_form(
     if held and not doubt:
         counted, last_lines, opened = counted_runs(clones, count_runs, ("head",))
         counted.update(held.counted)
+        counted.functions.update(held.functions)
         opened.update(held.opened)
         doubt = head_doubt(clones, counted, opened, source)
         if not doubt:
             return Measured(counted, None, last_lines, opened, stored=True)
         again, lines, names = counted_runs(clones, count_runs, BASES)
         counted.update({side: again[side] for side in BASES})
+        counted.functions.update({side: again.functions[side] for side in BASES})
         last_lines.update(lines)
         opened.update(names)
     else:
@@ -665,6 +669,7 @@ def count_form(
                 {side: counted[side] for side in BASES},
                 {side: opened[side] for side in BASES},
                 warm["base"].work,
+                {side: counted.functions[side] for side in BASES},
             )
             save_record(record, kept)
     return Measured(counted, None, last_lines, opened, recount=doubt)
@@ -684,8 +689,10 @@ def measure(
         return form
     bests: Bests = []
     control_readings: list[float] = []
+    hooks: list[dict[str, list[float | None]]] = []
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
+        hooks.append({side: [] for side in SIDES})
         for sample in range(samples):
             for side in turn(sample):
                 done = clones[side].once(count=False)
@@ -698,9 +705,10 @@ def measure(
                 if side != "head":
                     control_readings.append(done.cpu)
                 best[side] = min(best[side], done.cpu)
+                hooks[-1][side].append(done.hook)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return form._replace(timing=Timings(bests, band))
+    return form._replace(timing=Timings(bests, band, tuple(hooks)))
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
@@ -721,36 +729,29 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
         lines.insert(1, "  base and control counts: stored by an earlier run")
     if measured.recount:
         lines.insert(1, f"  stored counts not used: {measured.recount}")
+    if measured.elapsed:
+        lines.insert(1, f"  {name}: {measured.elapsed}")
     for count in COUNTS:
         low = lows(counted, count)
         lines.append(
             f"  {count:<16}{low['base']:>12}{low['head']:>12}{low['control']:>12}{noise(counted, count):>10}"
         )
     opened = lows(counted, FILE_OPENS)
-    if len(set(opened.values())) == 1:
-        return lines
-    grouped = {side: open_groups(measured.opened[side], source) for side in SIDES}
+    equal = len(set(opened.values())) == 1
+    grouped = {
+        side: open_groups(measured.opened.get(side, Counter()), source)
+        for side in SIDES
+    }
     base, control = grouped["base"], grouped["control"]
     paths: list[str] = []
-    if opened["base"] != opened["control"]:
+    if equal or opened["base"] != opened["control"]:
         gap = (control - base) + (base - control)
         paths.extend(open_lines({"base": base, "control": control}, gap))
-    paths.extend(open_lines(grouped, grouped["head"] - (base | control)))
+    if not equal:
+        paths.extend(open_lines(grouped, grouped["head"] - (base | control)))
     if paths:
         lines.extend(["  file opens by path:", *paths])
     return lines
-
-
-def cpu_lines(name: str, timing: Timings | None) -> list[str]:
-    if timing is None:
-        return []
-    return [
-        *(
-            f"  {name} run {number}: base {best['base']:.1f} head {best['head']:.1f} control {best['control']:.1f} (head - base {best['head'] - best['base']:+.1f}, control - base {best['control'] - best['base']:+.1f})"
-            for number, best in enumerate(timing.bests, 1)
-        ),
-        f"  {name} CPU band: {timing.band:.3f} ms",
-    ]
 
 
 def timed_samples(chosen: int | None, name: str) -> int:
@@ -779,7 +780,6 @@ def prepare(
     base: str,
     head: str,
     built: dict[tuple[bool, bool], dict[str, Path]],
-    roots: tuple[OpenPath, ...],
 ) -> dict[str, Clone]:
     """Entries with the same install and session start share one clone for each side; each run restores the clone's state first."""
     entry = ENTRIES[name]
@@ -787,7 +787,7 @@ def prepare(
     clones: dict[str, Clone] = {}
     for side in SIDES:
         path = paths.get(side, scratch / f"{name}-{side}-case")
-        clone = Clone(entry, path, scratch, scratch / "counter", roots)
+        clone = Clone(entry, path, scratch, scratch / "counter")
         if side not in paths:
             suffix = padded_tree(entry)[0]
             tree = scratch / f"{'head' if side == 'head' else 'base'}-tree{suffix}"
@@ -820,11 +820,12 @@ def scratch_folder() -> Generator[Path]:
     try:
         yield folder
     finally:
-        for _ in range(40):
-            shutil.rmtree(folder, ignore_errors=True)
-            if not folder.exists():
-                break
-            time.sleep(0.25)
+        with stops_wait():
+            for _ in range(40):
+                shutil.rmtree(folder, ignore_errors=True)
+                if not folder.exists():
+                    break
+                time.sleep(0.25)
 
 
 def in_worktree(case: Path, clone: Clone) -> Clone:
@@ -837,16 +838,26 @@ def in_worktree(case: Path, clone: Clone) -> Clone:
     return clone._replace(path=path, home=clone.path, roots=roots)
 
 
+def steady_in_doubt(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """Only the linked steady calls rose. Its two runs show a sign by chance, so it is counted again like other linked doubts."""
+    if linked.timed or blocker(linked.counted, gates) or misfits(counted):
+        return False
+    rose = steady_rose_alone(counted, linked.counted)
+    return rose and not strict_over(linked.counted)
+
+
 def measure_entry(
     name: str,
     case: Path,
     clones: dict[str, Clone],
     args: argparse.Namespace,
     record: Callable[[Path, list[str]], Path],
+    began: float,
 ) -> Measured:
     """The entry in the plain clones and, for the entries that agents run in worktrees, the counts in linked ones too."""
     samples = timed_samples(args.samples, name)
     kept = record(clones["base"].path, [name, "plain", str(args.count_runs)])
+    expected = stored_seconds(kept)
     source = args.source.resolve()
     done = measure(clones, samples, args.runs, args.count_runs, kept, source)
     if name in LINKED and done.timing:
@@ -857,10 +868,55 @@ def measure_entry(
             return count_form(beside, runs, kept, source)
 
         linked = linked_form(min(args.count_runs, LINKED_RUNS))
-        if linked_in_doubt(done.counted, linked, ENTRIES[name].gates):
+        doubts = (linked_in_doubt, steady_in_doubt)
+        if any(doubt(done.counted, linked, ENTRIES[name].gates) for doubt in doubts):
             linked = linked_form(max(args.count_runs, LINKED_DOUBT_RUNS))
         done = done._replace(linked=linked)
-    return done
+    took = time.monotonic() - began
+    if done.timing:
+        note_seconds(kept, took)
+    elapsed = f"elapsed {took:.1f} s"
+    if expected is not None:
+        elapsed += f", expected {expected:.1f} s"
+    return done._replace(elapsed=elapsed)
+
+
+def print_counts(
+    measured: dict[str, Measured], unmeasured: set[str], source: Path
+) -> None:
+    for name, done in measured.items():
+        print("\n".join(count_lines(name, done, source)))
+        linked = done.linked
+        if linked and differs(done.counted, linked, ENTRIES[name].gates):
+            print("\n".join(count_lines(f"{name}-linked", linked, source)))
+        if name in unmeasured:
+            print(UPDATE_NOT_MEASURED)
+
+
+def entry_times(
+    case: Path,
+    clones: dict[str, Clone],
+    done: Measured,
+    changed: dict[Target, bool],
+) -> list[FunctionTime]:
+    """The time of each changed function, recorded in the control clone, which holds the base hooks."""
+    if not done.timing:
+        return []
+    held = clones["control"]
+    forms = [(done.counted, held.record)]
+    if done.linked:
+        forms.append((done.linked.counted, in_worktree(case, held).record))
+    return form_times(changed, forms)
+
+
+def entry_report(
+    name: str, done: Measured, timed: list[FunctionTime], chosen: int | None
+) -> list[str]:
+    """One entry's verdict line and the lines under it."""
+    said = verdict(name, *done[:2], done.timed, done.linked)
+    forms = [form.counted for form in (done, done.linked) if form]
+    samples = timed_samples(chosen, name)
+    return [said, *more_lines(name, said, forms, timed, done.timing, samples)]
 
 
 @stops_exit()
@@ -868,6 +924,7 @@ def main(argv: list[str]) -> int:
     args = parser(sorted(ENTRIES)).parse_args(argv)
     source = args.source.resolve()
     names = args.entry or list(ENTRIES)
+    began = time.monotonic()
     try:
         if args.runs < 1:
             raise ValueError("--runs must be at least 1")
@@ -877,41 +934,41 @@ def main(argv: list[str]) -> int:
         }
         measured: dict[str, Measured] = {}
         unmeasured: set[str] = set()
+        times: dict[str, list[FunctionTime]] = {}
         with scratch_folder() as scratch:
+            trees = prepare_trees(source, commits, scratch, names)
+            if trees["base"] == trees["head"]:
+                print_equal_code(commits, trees["head"], names, began)
+                return 0
             sealed = environment(scratch / "case", None, scratch)
             case = args.case.resolve() if args.case else standard_case(scratch, sealed)
             branch = case_branch(case, args.case_base)
             case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
             case_ids = [case_base, case_head] if args.case else []
             record = functools.partial(record_path, source, case_ids, sealed)
-            (scratch / "counter").mkdir()
-            (scratch / "counter/sitecustomize.py").write_text(COUNTER)
-            prepare_trees(source, commits, scratch, names)
-            roots = open_roots(source)
+            write_start_files(scratch, COUNTER)
+            changed = changed_functions(scratch / "base-tree", scratch / "head-tree")
             built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
+                began = time.monotonic()
                 clones = prepare(
-                    name, case, scratch, branch, case_base, case_head, built, roots
+                    name, case, scratch, branch, case_base, case_head, built
                 )
                 if (
                     name == "session"
                     and not (clones["base"].path / SOURCE_MARKER).exists()
                 ):
                     unmeasured.add(name)
-                measured[name] = measure_entry(name, case, clones, args, record)
+                done = measure_entry(name, case, clones, args, record, began)
+                measured[name] = done
+                times[name] = entry_times(case, clones, done, changed)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
     print(
         f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {', '.join(f'{timed_samples(args.samples, name)} for {name}' for name in names)} in {args.runs} runs, sides in turns"
     )
-    for name in names:
-        print("\n".join(count_lines(name, measured[name], source)))
-        linked = measured[name].linked
-        if linked and differs(measured[name].counted, linked, ENTRIES[name].gates):
-            print("\n".join(count_lines(f"{name}-linked", linked, source)))
-        if name in unmeasured:
-            print(UPDATE_NOT_MEASURED)
+    print_counts(measured, unmeasured, source)
     print(
         "CPU ms, one line for each run (counts above judge the work; CPU judges the time)"
     )
@@ -919,8 +976,11 @@ def main(argv: list[str]) -> int:
         print("\n".join(cpu_lines(name, measured[name].timing)))
     print()
     for name in names:
-        done = measured[name]
-        print(verdict(name, *done[:2], done.timed, done.linked))
+        print(
+            "\n".join(
+                entry_report(name, measured[name], times.get(name, []), args.samples)
+            )
+        )
     return 0
 
 

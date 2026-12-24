@@ -516,13 +516,8 @@ def test_each_form_of_a_fixed_traefik_network_label_is_read(tmp_path: Path) -> N
         "      - traefik.docker.network=back\n"
     )
     assert _compose_hits(root, twice) == [_label_hit("web"), _label_hit("back")]
-    kept = _labelled(
-        "      - traefik.docker.network=web\n", "networks:\n  web:\n    name: web\n"
-    )
-    assert _compose_hits(root, kept) == [
-        "appwrite/docker-compose.yml:1 fixes a container, network or volume name; remove `container_name:` and fixed `name:` lines so each checkout's stack gets its own names",
-        _label_hit("web"),
-    ]
+    spread = '      labels: [\n        "traefik.docker.network=web",\n      ]\n'
+    assert _compose_hits(root, _labelled(spread)) == [_label_hit("web")]
 
 
 def test_a_traefik_label_that_needs_no_change_passes(tmp_path: Path) -> None:
@@ -534,12 +529,20 @@ def test_a_traefik_label_that_needs_no_change_passes(tmp_path: Path) -> None:
         _labelled("      # - traefik.docker.network=proxy\n"),
         _labelled(label, "networks:\n  proxy:\n    external: true\n"),
         _labelled(label, "networks:\n  proxy: {external: true}\n"),
+        _labelled(label, "networks:\n  proxy:\n    external: True\n"),
+        _labelled(label, "networks:\n    proxy:\n        name: proxy\n"),
+        _labelled(label, "networks:\n  proxy: {name: proxy}\n"),
+        _labelled("      - traefik.docker.network=\n"),
+        _labelled('      - "traefik.docker.network="\n'),
+        _labelled("      traefik.docker.network: # none\n"),
     ):
         assert _compose_hits(root, compose) == [], compose
     renamed = _labelled(
         label,
         "networks:\n  edge:\n    name: proxy  # shared\n    external: true\n",
     )
+    kept = _labelled(label, "networks:\n  proxy:\n    name: proxy\n")
+    assert [hit for hit in _compose_hits(root, kept) if "traefik" in hit] == []
     assert not any("traefik" in hit for hit in _compose_hits(root, renamed))
     other = _labelled(label, "networks:\n  proxy:\n  shared:\n    external: true\n")
     assert _compose_hits(root, other) == [_label_hit("proxy")]

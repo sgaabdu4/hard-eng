@@ -23,7 +23,7 @@ from local_edits import (
     with_replaced_note,
 )
 from mcp_setup import retired_settings
-from project_files import keep, tell_once
+from project_files import keep, left_out, tell_once
 from project_files import replace_file as atomic_replace_file
 from release_history import (
     COMMIT_ID,
@@ -181,7 +181,7 @@ def newer_revisions(previous: str, opened: str | None) -> tuple[str | None, str 
 def freshness_notice(
     root: Path, opened: str | None, task: str | None = None
 ) -> str | None:
-    """The notice for a newer verified revision that came after the pull request at `task` opened at `opened`, or None. Raises when a newer verified revision came before it, unless that PR targets the update base and the update PR fails only where the base fails, or when the installed revision is not a published, verified commit."""
+    """The notice for a newer verified revision that came after the pull request at `task` opened at `opened`, or None. Raises when a newer verified revision came before it, unless `carried_note` says why that PR may ship first, or when the installed revision is not a published, verified commit."""
     if not (marker := root / SOURCE_FILE).exists():
         return None
     try:
@@ -195,9 +195,10 @@ def freshness_notice(
     except (OSError, ValueError, TypeError, subprocess.SubprocessError) as err:
         raise ValueError(f"Hard Eng freshness could not be verified: {err}") from err
     if before is not None:
-        from update_notices import base_first_note, stale_error
+        from update_carriers import carried_note
+        from update_notices import stale_error
 
-        if task and (note := base_first_note(root, before, task)):
+        if task and (note := carried_note(root, before, newest, task)):
             return note
         raise stale_error(root, before)
     if newest is None:
@@ -751,10 +752,13 @@ def install_revision(
         install_planned_hook(root, hook)
         return UP_TO_DATE
     from bun_reach import bun_move_note
+    from update_drops import naming_note
 
     note = bun_move_note(root, changes)
     local_settings(root)
     commit_update(root, changes, links, revision)
+    if None in (*changes.values(), *links.values()):
+        note += naming_note(root, "HEAD~1", "HEAD")
     retire_local_generation(root)
     if hook[0] not in changes:
         install_planned_hook(root, hook)
@@ -764,6 +768,10 @@ def install_revision(
     )
 
 
+OWN_FOLDERS = (".hooks/", ".agents/skills/", ".claude/skills/") + (
+    ".claude/rules/",
+    ".claude/output-styles/",
+)
 RULE_FILES = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md"}
 REPAIR_FILES = RULE_FILES | {
     "hard-eng.gates.json",
@@ -792,15 +800,7 @@ def maybe_installed(name: str) -> bool:
     return name in INSTALLED_FILES | {
         ".agents/biome.json",
         ".agents/models.json",
-    } or name.startswith(
-        (
-            ".hooks/",
-            ".agents/skills/",
-            ".claude/skills/",
-            ".claude/rules/",
-            ".claude/output-styles/",
-        )
-    )
+    } or name.startswith(OWN_FOLDERS)
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:
@@ -819,13 +819,12 @@ def update_in_diff(root: Path, base: str) -> tuple[str, str, set[str]] | None:
     if (found := recorded_revisions(root, base)) is None:
         return None
     revision, previous = found
+    listing = ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"]
     try:
         names = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", "--no-renames", "-z", base, "--"],
-                cwd=root,
-                text=True,
-            ).split("\0")
+            subprocess.check_output([*listing, *left_out()], cwd=root, text=True).split(
+                "\0"
+            )
         ) - {""}
         subjects = commit_subjects(root, base)
     except subprocess.CalledProcessError:

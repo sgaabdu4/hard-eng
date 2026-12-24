@@ -518,6 +518,7 @@ OPTIONS: list[tuple[str, str]] = [
     ("--related-tests", "reader"),
     ("--plan-stage Draft", "reader"),
     ("--quick", "none"),
+    ("--quick --stop-look owed", "none"),
     (f"--gate {READER}", "refusal"),
     ("--commit-secrets", "none"),
 ]

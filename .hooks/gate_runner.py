@@ -25,6 +25,7 @@ from dart_boundaries import (
     validate_dart_typing,
 )
 from debt import AFTER_RUN, OUTPUTS, conflicted, judge_later, remember, without_fixes
+from debt import rules_judged as judged_by_rest
 from dependency_graph import SOURCE_SUFFIXES, biome_children
 from gate_config import Gate, GateConfig, Group, nonproduction_source
 from generated_marks import generated_sources
@@ -35,7 +36,7 @@ from python_setup import (
     types_command,
     validate_pyrefly,
 )
-from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
+from tool_setup import gate_scanner, managed_command, provision_tools
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -268,6 +269,8 @@ def run_gate(
     if failed:
         FAILED_GATES.append(key)
         rerun_groups = all_groups or groups
+        from tool_copies import lost_scanner_note
+
         note = lost_scanner_note(OUTPUTS.get(name, ""))
         note += build_note(key, rerun_groups) if build_note else ""
         emit_rerun(output_lock, group, gate, rerun_groups, note)
@@ -579,6 +582,8 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_schedule import run_checks
     from process_group import emit_rerun
 
+    swift_setup.require_first_launch(groups, ROOT)
+    gate_times.name_scope(groups)
     lock = threading.Lock()
     FAILED_GATES.clear()
     config = gate_config.parse_config((ROOT / "hard-eng.gates.json").read_text())
@@ -602,7 +607,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     finally:
         CONFIGURED.clear()
     gate_memory.report_peaks(ROOT, related)
-    return result
+    return gate_times.note_run(groups, result)
 
 
 def mark_part(
@@ -618,12 +623,6 @@ def mark_part(
         mark_shard(ROOT, shard, proven)
         if judged is not None and shard == "rest":
             mark_rules(ROOT, base, judged)
-
-
-def judged_by_rest(base: str | None) -> bool:
-    from debt import rules_judged
-
-    return rules_judged(ROOT, base)
 
 
 def _finish_proven(base: str | None, shard: str | None, timeout: float | None) -> int:
@@ -698,26 +697,30 @@ def check(
                 or gate is not None
             )
             start = process_group.clean_start(lock, ROOT, base, plan_stage, narrowed)
-            every = gate_config.load_groups(
+            every = gate_times.groups_in_look(
                 ROOT,
                 plans.plan_base(ROOT, base, plan_stage, full),
                 dependents=dependents,
                 workflow_checked=(joining := ci_jobs.merging_in_workflow(shard)),
                 all_groups=gate is not None,
             )
-            groups = process_group.select_gate(
-                quick_groups(
-                    ROOT,
-                    ci_jobs.language_groups(every, languages, config["packages"]),
-                    quick,
-                    installed,
-                    static,
-                    ci_owned,
-                    combined,
+            groups = gate_times.owed(
+                ROOT,
+                base,
+                process_group.select_gate(
+                    quick_groups(
+                        ROOT,
+                        ci_jobs.language_groups(every, languages, config["packages"]),
+                        quick,
+                        installed,
+                        static,
+                        ci_owned,
+                        combined,
+                    ),
+                    gate,
+                    shard,
+                    config["packages"],
                 ),
-                gate,
-                shard,
-                config["packages"],
             )
             timeout = timeout or gate_times.gate_budget(ROOT)
             stage, late = change_size.deferred_stage(
@@ -725,7 +728,7 @@ def check(
             )
             part = ci_jobs.shard_scope(shard) == "part"
             rules: tuple[set[str], list[str]] = (set(), [])
-            if not (part or (joining and judged_by_rest(base))):
+            if not (part or (joining and judged_by_rest(ROOT, base))):
                 rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
                 changed_file_rules(rules[0], quick, verify_plan)
             plans.validate_records(ROOT, base)
@@ -773,9 +776,10 @@ def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> Non
 
             scan_refusal(ROOT, own)
     elif verify_plan:
-        from plan_runs import staging_skip_check
+        from plan_runs import cited_proof_check, staging_skip_check
 
         staging_skip_check(ROOT, changed)
+        cited_proof_check(ROOT, changed)
 
 
 def judge_settings(
@@ -844,7 +848,7 @@ def adopt(
     ensure_python_runtime()
     with nullcontext() if AFTER_RUN else gate_times.check_lock(ROOT, update):
         judged = resolved_update_base(ROOT, judged) if judged else None
-        groups = gate_config.load_groups(ROOT, judged, all_groups=True)
+        groups = gate_times.adopt_groups(ROOT, judged)
         update = update or judged is not None
         run = update_run(ROOT, groups, judged, chosen) if update else groups
         timeout = gate_times.gate_budget(ROOT)
@@ -879,6 +883,7 @@ def check_command(args: "Namespace") -> int:
 
         return commit_secrets_check(ROOT, args.base)
     drop_git_location()
+    gate_times.begin_look(ROOT, args)
     return check(
         base=args.base,
         plan_stage=args.plan_stage,
@@ -922,6 +927,7 @@ def main() -> int:
     checks.add_argument("--base", help="Git base; unknown impact runs all checks")
     checks.add_argument("--plan-stage", choices=("Draft", "Ready", "Complete"))
     ci_jobs.add_scope_options(checks)
+    gate_times.add_stop_look(checks)
     if sys.argv[1:2] != ["check"]:
         impacts = commands.add_parser(
             "impact",
@@ -964,7 +970,7 @@ def run() -> None:
         # ssh under `git push` shares this pipe and leaves it non-blocking.
         for stream in (sys.stdout, sys.stderr):
             os.set_blocking(stream.fileno(), True)
-        raise SystemExit(main())
+        raise SystemExit(gate_times.exit_code(main()))
     except (
         ImportError,
         OSError,
@@ -974,7 +980,7 @@ def run() -> None:
         subprocess.SubprocessError,
     ) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
-        raise SystemExit(1) from error
+        raise SystemExit(gate_times.exit_code(1, error)) from error
     finally:
         if (
             sys.argv[1:2] == ["check"]

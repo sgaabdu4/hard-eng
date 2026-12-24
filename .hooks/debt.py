@@ -12,7 +12,7 @@ from typing import cast
 
 from gate_config import DEBT_FILE, WAITING_ASK, Gate, Group
 from project_files import GIT_LISTING, git_file, read_project_file
-from scan_findings import SEMGREP_FELL_BACK, SEMGREP_NO_SUMMARY, SEMGREP_STOPPED
+from scan_findings import SEMGREP_STOPPED, scan_unjudged
 
 JUDGED = "judged.txt"
 WORD_CHARACTER = re.compile(r"\w")
@@ -139,22 +139,9 @@ def unrecordable_performance(root: Path, group: Group, gate: Gate, output: str) 
     return has_skipped_performance_tests(root / group["path"] / relative, report_type)
 
 
-def scan_unjudged(output: str) -> bool:
-    return SEMGREP_FELL_BACK in output or SEMGREP_NO_SUMMARY in output
-
-
 def unjudged(root: Path, group: Group, gate: Gate, output: str) -> bool:
     """A failure that says the check itself was not made in full; it is never an old finding to keep."""
     return scan_unjudged(output) or unrecordable_performance(root, group, gate, output)
-
-
-def held(
-    old: dict[str, Counter[str]] | None, key: str, output: str
-) -> dict[str, Counter[str]]:
-    """The recorded lines of a gate whose scan could not be judged in this run; they stay as they are."""
-    if old is None or key not in old or not scan_unjudged(output):
-        return {}
-    return {key: Counter(dict(sorted(old[key].items())))}
 
 
 def never_recorded(found: Counter[str]) -> int:
@@ -631,6 +618,8 @@ def judge(root: Path, group: Group, gate: Gate, failed: bool, output: str) -> bo
     if debt is None or gate.get("role") in NEVER or unjudged(root, group, gate, output):
         return failed
     current = fingerprints(root, group, gate, output) if failed else Counter()
+    if failed and not current:
+        return True
     if timers := never_recorded(current):
         print(
             f"FAIL {gate['name']} @ {group['path']}: {timers} zero-delay or next-frame calls are never recorded as old findings; fix each as its message says"
@@ -710,6 +699,8 @@ def recorded_gates(
     old: dict[str, Counter[str]] | None,
 ) -> tuple[dict[str, Counter[str]], list[str], Counter[str]]:
     """The gate lines to record, the gates that cannot be recorded, and the new lines left out per gate."""
+    from debt_unmatched import held, says_nothing
+
     gates: dict[str, Counter[str]] = {}
     refused = []
     left_out: Counter[str] = Counter()
@@ -718,17 +709,14 @@ def recorded_gates(
             key = f"{group['path']}/{gate['name']}"
             if key not in failed:
                 continue
-            found = fingerprints(root, group, gate, outputs.get(key, ""))
+            output = outputs.get(key, "")
+            found = fingerprints(root, group, gate, output)
             ruff = ruff_check(gate["command"]) >= 0
             current = debtable(found, ruff)
-            if (
-                not recordable(gate)
-                or not current
-                or UNREADABLE in current
-                or unjudged(root, group, gate, outputs.get(key, ""))
-            ):
+            unread = says_nothing(root, group, gate, found, output)
+            if unread or not recordable(gate) or not current:
                 refused.append(key)
-                gates.update(held(old, key, outputs.get(key, "")))
+                gates.update(held(old, key, unread))
                 continue
             left_out[key] = never_recorded(found)
             if old is not None:
@@ -752,7 +740,13 @@ def record(
 ) -> int:
     """An install, an update or the first PR after an update records what it finds; another PR only drops lines that are gone and counts itself."""
     from debt_blocked import report_blocked
-    from debt_change import UPDATE_ALONE, Waiting, beside_other_work, recording_base
+    from debt_change import (
+        UPDATE_ALONE,
+        Waiting,
+        beside_other_work,
+        recording_base,
+        subject_step,
+    )
     from plans import default_branch_point
 
     base = default_branch_point(root)
@@ -781,18 +775,20 @@ def record(
         )
         return 1
     if beside_other_work(root, base, before, updating, new):
-        print(UPDATE_ALONE)
+        print(UPDATE_ALONE + (subject_step(root, base) if base else ""))
         return 1
     if updating and before and base is not None:
         from debt_change import release_lines_only
 
         release_lines_only(root, base, new, before, left_out)
-    from debt_schedule import recorded_schedules
+    from debt_schedule import base_note, recorded_schedules
+    from debt_unmatched import show_unrecorded
 
     new.schedules = recorded_schedules(root, base, new, before, head, updating)
     if base is None and head is not None:
         print(f"No base branch was found, so this PR is not counted in {DEBT_FILE}.")
-    return written(root, new, +left_out)
+    show_unrecorded(root, (groups, outputs), head, new, left_out, refused)
+    return written(root, new, +left_out, base_note(root, base))
 
 
 def derived(
@@ -837,7 +833,7 @@ def added_schedule(new: Record, before: Record) -> list[tuple[int, int]]:
     return before.schedules + ([(added, 0)] if added else [])
 
 
-def written(root: Path, new: Record, left_out: Counter[str]) -> int:
+def written(root: Path, new: Record, left_out: Counter[str], note: str) -> int:
     path = root / DEBT_FILE
     if not new.lines():
         path.unlink(missing_ok=True)
@@ -846,7 +842,7 @@ def written(root: Path, new: Record, left_out: Counter[str]) -> int:
         path.write_text(new.text())
         allowed = new.allowed()
         print(
-            f"Recorded {new.lines()} old findings in {DEBT_FILE}; at most {allowed} may stay after this PR."
+            f"Recorded {new.lines()} old findings in {DEBT_FILE}; at most {allowed} may stay after this PR.{note}"
         )
         if new.lines() > allowed:
             print(f"Fix {new.lines() - allowed} more of them in this PR.")
@@ -935,14 +931,17 @@ def waiting_problems(
 def _shrink_at_base(
     root: Path, base: str | None, current: Record, full: bool
 ) -> list[str]:
-    from debt_change import received_base, record_problems
+    from debt_change import received_base, record_problems, subject_step
 
     before, updating = received_base(root, base)
     if base is not None and not updating:
         found = waiting_problems(root, base, current, before)
         if found is not None:
             return found
-    return record_problems(root, base, current, before, updating, full)
+    problems = record_problems(root, base, current, before, updating, full)
+    if problems and updating and base and (step := subject_step(root, base)):
+        problems[-1] = f"{problems[-1].rstrip('.')}.{step}"
+    return problems
 
 
 def shrink_problems(

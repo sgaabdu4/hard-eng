@@ -6,13 +6,21 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO
 
 from bun_reach import pinned_test_command, starts_bun_tests
 from gate_config import Gate, Group
-from process_group import run_in_group
-from project_files import GIT_LISTING, SANDBOX_UV_TOOLS
+from process_group import base_follows, run_in_group
+from project_files import (
+    GIT_LISTING,
+    PIN_TABLE,
+    SANDBOX_UV_TOOLS,
+    git_file,
+    runs_as_ci,
+)
 
 FALLBACK_ERRNOS = frozenset({errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EACCES})
 PUSHABLE = "--log-opts=--remotes --tags HEAD"
@@ -361,6 +369,42 @@ def new_commits_command(command: list[str], base: str | None) -> list[str]:
     ]
 
 
+def branch_point(root: Path) -> str | None:
+    """The commit where HEAD left a remote-tracking shipping base, once Hard Eng is on it; older commits were scanned on entry. A local base branch proves nothing about the remote. An update that refuses nothing starts no Git call for this: it asks for the point and for this file anyway."""
+    from plans import point_and_reference, release_references
+
+    point, found = point_and_reference(root)
+    if point is None or git_file(root, point, PIN_TABLE) is None:
+        return None
+    if found.startswith("origin/") or any(
+        base_follows(root, point, f"refs/remotes/{name}")
+        for name in release_references(root)
+        if name.startswith("origin/")
+    ):
+        return point
+    return None
+
+
+def own_history(root: Path, groups: list[Group]) -> list[Group]:
+    """For a caller that has no base: its shared history scan reads only the commits since the branch point, so a secret on another task's branch or tag does not fail it (#1455). A push and a CI run keep the wide scan, and so does a clone where no point is found."""
+    wide = [
+        gate
+        for group in groups
+        if group["path"] == "."
+        for gate in group["checks"]
+        if gate.get("role") == "secrets-history" and PUSHABLE in gate["command"]
+    ]
+    if not wide or runs_as_ci() or os.environ.get("HARD_ENG_PUSH_REF"):
+        return groups
+    if point := branch_point(root):
+        for gate in wide:
+            gate["command"] = [
+                f"--log-opts={point}..HEAD" if word == PUSHABLE else word
+                for word in gate["command"]
+            ]
+    return groups
+
+
 def history_range(role: object, command: list[str], repository: Path) -> list[str]:
     """Resolve the base of a history scan as it starts, and print the range it reads; other gates run as they are."""
     if role != "secrets-history":
@@ -414,6 +458,18 @@ def with_pinned_bun(
     return pinned_test_command(command, directory, environment)
 
 
+@contextmanager
+def nothing_left_at_limit(folder: str, stderr: IO[str]) -> Generator[None]:
+    """A gate that stops at its limit also stops the processes that carry the mark of its folder."""
+    try:
+        yield
+    except subprocess.TimeoutExpired:
+        from gate_leftovers import leftovers_note
+
+        stderr.write(leftovers_note(folder))
+        raise
+
+
 def run_gate_command(
     role: object,
     command: list[str],
@@ -436,7 +492,10 @@ def run_gate_command(
         )
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
     command = with_pinned_bun(role, command, directory, environment)
-    with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
+    from temp_budget import capped_command, gate_parent, killed_line, run_measured
+
+    parent = gate_parent(role, command, environment)
+    with tempfile.TemporaryDirectory(prefix="hard-eng-gate-", dir=parent) as temporary:
         if role == "ci-security":
             from update import github_token
 
@@ -450,28 +509,30 @@ def run_gate_command(
         if role == "deployment":
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
-        from temp_budget import capped_command, run_measured
-
         command = capped_command(role, command, environment, directory)
-        result = subprocess.CompletedProcess(
-            command,
-            run_measured(
+        with nothing_left_at_limit(temporary, stderr):
+            result = subprocess.CompletedProcess(
                 command,
-                Path(temporary),
-                space,
-                lambda words: (
-                    run_in_group(
-                        words,
-                        cwd=directory,
-                        timeout=timeout,
-                        env=environment,
-                        stdout=stdout,
-                        stderr=stderr,
-                    ).returncode
+                run_measured(
+                    command,
+                    Path(temporary),
+                    space,
+                    lambda words: (
+                        run_in_group(
+                            words,
+                            cwd=directory,
+                            timeout=timeout,
+                            env=environment,
+                            stdout=stdout,
+                            stderr=stderr,
+                            gate=True,
+                            mark=temporary,
+                        ).returncode
+                    ),
+                    stderr,
                 ),
-                stderr,
-            ),
-        )
+            )
+    stderr.write(killed_line(role, command, result.returncode))
     if role == "ci-security" and result.returncode == 3:
         from gate_config import has_workflows, repository_files
 

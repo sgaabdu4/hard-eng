@@ -690,6 +690,23 @@ def _job_variable_hits(name: str, scope: str, body: dict[object, object]) -> lis
     return hits
 
 
+def _matrix_variable_hits(
+    name: str, scope: str, job: dict[object, object]
+) -> list[str]:
+    """Each entry of `parallel:matrix` sets its names as job variables."""
+    if not isinstance(parallel := job.get("parallel"), dict):
+        return []
+    if _has_unresolved_ref(parallel):
+        return [f"{name}:1 {scope} uses unresolved !reference in parallel: {FIX}"]
+    entries = parallel.get("matrix")
+    return [
+        hit
+        for entry in _flatten_rules(entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict)
+        for hit in _job_variable_hits(name, f"{scope} matrix", {"variables": entry})
+    ]
+
+
 def gitlab_job_items(
     data: dict[object, object],
 ) -> Iterator[tuple[str, dict[object, object]]]:
@@ -748,6 +765,7 @@ def _check_job_hits(
         )
     hits += _job_rules_hits(name, job_name, job)
     hits += _job_variable_hits(name, f"job {job_name}", job)
+    hits += _matrix_variable_hits(name, f"job {job_name}", job)
     raw_before = job.get("before_script", default_before)
     if _has_unresolved_ref(raw_before):
         hits.append(

@@ -1,10 +1,10 @@
-"""Peak memory of each heavy gate, sampled from /proc on Linux, and the booking made from it."""
+"""What /proc on Linux tells of a gate: the peak memory of each heavy gate with the booking made from it, and the CPU time of a gate."""
 
 import json
 import os
 import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import process_group
@@ -24,8 +24,10 @@ BOOKING_PERCENT = 125
 LOW_PERCENT = 125
 HEADROOM_BYTES = 256 * MIB
 FLOOR_BYTES = 512 * MIB
+CPU_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 PAGE_BYTES = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
 STAT_SESSION = 3
+STAT_CPU = slice(11, 15)
 STAT_RESIDENT = 21
 TEST_WORKER_BYTES = 9_040_000_000 // 8
 
@@ -38,6 +40,21 @@ def booking(peak: int) -> int:
 def worker_cap(memory: int) -> int:
     """pytest-xdist workers that `memory` books, each at the measured size of one worker."""
     return max(1, memory // booking(TEST_WORKER_BYTES))
+
+
+def memory_note(cap: int | None) -> str:
+    """What the note of a signalled gate says about memory: the worker cap that it ran with, and its sampled peak."""
+    note = ""
+    if cap is not None:
+        workers = "worker" if cap == 1 else "workers"
+        note = f" The gate ran with at most {cap} pytest {workers}, as the available memory allowed."
+    key = getattr(process_group.TRACKING, "key", None)
+    peak = None if key is None else SAMPLER.peak(key)
+    if peak:
+        note += (
+            f" The largest memory sampled for this gate was {-(-peak // MIB):,} MiB."
+        )
+    return note
 
 
 def measurable(proc: Path = PROC) -> bool:
@@ -53,13 +70,14 @@ def may_share_session(pid: int, sessions: frozenset[int]) -> bool:
         return True
 
 
-def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
-    """Resident bytes of every process, summed for each wanted session id."""
-    totals: dict[int, int] = {}
+def session_stats(
+    proc: Path, sessions: frozenset[int]
+) -> Iterator[tuple[int, list[str]]]:
+    """The session id and the `stat` fields after the name of every process in a wanted session."""
     try:
         entries = [entry.name for entry in os.scandir(proc) if entry.name.isdecimal()]
     except OSError:
-        return totals
+        return
     for name in entries:
         if not may_share_session(int(name), sessions):
             continue
@@ -67,12 +85,31 @@ def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
             text = (proc / name / "stat").read_text(errors="replace")
             fields = text[text.rindex(")") + 2 :].split()
             session = int(fields[STAT_SESSION])
-            resident = int(fields[STAT_RESIDENT])
         except (OSError, ValueError, IndexError):
             continue
         if session in sessions:
+            yield session, fields
+
+
+def resident_by_session(proc: Path, sessions: frozenset[int]) -> dict[int, int]:
+    """Resident bytes of every process, summed for each wanted session id."""
+    totals: dict[int, int] = {}
+    for session, fields in session_stats(proc, sessions):
+        with suppress(ValueError, IndexError):
+            resident = int(fields[STAT_RESIDENT])
             totals[session] = totals.get(session, 0) + resident * PAGE_BYTES
     return totals
+
+
+def session_seconds(leader: int) -> float | None:
+    """CPU seconds of every live process in the session of `leader`, with those of the children that each one waited for; None where this system does not show them."""
+    if not measurable(SAMPLER.proc):
+        return None
+    ticks = 0
+    for _, fields in session_stats(SAMPLER.proc, frozenset({leader})):
+        with suppress(ValueError):
+            ticks += sum(map(int, fields[STAT_CPU]))
+    return ticks / CPU_TICKS
 
 
 class Sampler:

@@ -1,5 +1,6 @@
-"""The two forms of change that the size rule reads by content: a pure rename with the import lines that follow it, and a test line that follows a changed text."""
+"""The forms of change that the size rule reads by content: a pure rename with the import lines that follow it, a test line that follows a changed text, a test file that no other file loads and a lock file that only moves inner packages."""
 
+import json
 import os
 import posixpath
 import re
@@ -9,19 +10,81 @@ from collections.abc import Iterable, Iterator
 from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
-from change_size import _is_protected
+from change_size import MAX_SMALL_FILES, MAX_SMALL_LINES, _is_protected
 from comments import (
     DIFF,
     DIFF_HUNK_HEADER,
+    HASH,
     IMPORT,
     JAVASCRIPT,
+    SLASH,
     header_path,
     import_or_empty,
 )
 from generated_marks import generated_sources
-from plans import _git_output, _is_test
+from json_layout import JSONC
+from plans import _git_output, _is_test, is_test_name
+from project_files import PROTECTED_DIRECTORIES
 
 MAX_RENAMES = 3
+RUN_BY_NAME = re.compile(
+    r"(?:^test_.*|_test)\.py$|(?:\.test|\.spec|_test)\.[mc]?[jt]sx?$|_test\.(?:dart|go)$"
+)
+PLAIN_STEM = re.compile(r"[\w.+-]+")
+# A tool can read each file of such a folder, a test file too.
+NOT_ONLY_TESTS = {
+    "__fixtures__",
+    "__mocks__",
+    "__snapshots__",
+    "api",
+    "alembic",
+    "cogs",
+    "commands",
+    "composables",
+    "cron",
+    "dags",
+    "edge-functions",
+    "entrypoints",
+    "extensions",
+    "fixtures",
+    "functions",
+    "helpers",
+    "initializers",
+    "jobs",
+    "lambda",
+    "layouts",
+    "management",
+    "middleware",
+    "middlewares",
+    "migrations",
+    "netlify",
+    "pages",
+    "plugins",
+    "public",
+    "routes",
+    "seeds",
+    "static",
+    "subscribers",
+    "supabase",
+    "templatetags",
+    "testdata",
+}
+# A definition of the name is no use of it.
+DEFINITION = re.compile(r"\b(?:def|class)[ \t]+(\w+)")
+# A comma before a closing bracket; group 1 keeps each string as it is.
+LOOSE_COMMA = re.compile(r"""("(?:\\.|[^"\\])*")|,(?=\s*[}\]])""")
+# Words of a line that can switch a test off or loosen a run; a wrong hit only counts the lines.
+LOOSENS = re.compile(
+    r"\bskip|skip\b|xfail|expectedfailure|fixme|ignore|disable|noqa|@ts-|timeout|retry|retries"
+    r"|rerun|flaky|tolerance|threshold|deselect|pytestmark|filterwarnings|__test__"
+    r"|\.(?:only|todo|fail|fails|failing|if|runif|slow)\b|\bonly\s*:|\bsolo\b|@tags\b|@teston\b"
+    r"|\bfunc\s+init\s*\("
+    r"|\b[xf](?:it|test|describe|context|specify)\s*[(.\[`]|\[\s*[\"'`](?:only|todo|fails?|failing)\b|testmain|testing\.short|//\s*(?:go:build|\+build)"
+    r"|\bexit\b|\b_exit\b|\bquit\(|systemexit|\b(?:os|process)\.abort\("
+    r"|\btodo\s*:|\bpending\(|\bteston\s*:|\bflag\.set\("
+    r"|\bpytest_\w+|\bload_tests\b|__unittest_skip__|\bexitcode\b|\bos\.kill\(|\.each\(\[\]\)",
+    re.IGNORECASE,
+)
 READ_BY_NAME = {
     "__init__",
     "__main__",
@@ -703,3 +766,207 @@ def unfollowed_test(
     others = sorted(name for name in names if not _is_test(PurePosixPath(name)))
     made = _made_texts(root, point, revision, others)
     return next((name for name, changes in wanted if not changes <= made), None)
+
+
+def _runs_by_name(name: str) -> bool:
+    """Whether a runner collects the file by its own name, in a folder where no tool reads each file."""
+    path = PurePosixPath(name)
+    folders = {part.lower() for part in path.parts[:-1]}
+    return bool(
+        RUN_BY_NAME.search(path.name)
+        and (is_test_name(path) or path.suffix == ".go")
+        and not _is_protected(path)
+        and not NOT_ONLY_TESTS & folders
+        and not (path.suffix in JAVASCRIPT and "app" in folders)
+    )
+
+
+def _is_loaded(root: Path, revision: str | None, name: str) -> bool:
+    """Whether a file, apart from a document and the file itself, uses its name as a word, other than to define it; a build leaves a Go test file out."""
+    path = PurePosixPath(name)
+    if path.suffix == ".go":
+        return False
+    stem = path.stem
+    if not PLAIN_STEM.fullmatch(stem):
+        return True
+    command = ["git", "grep", "-hawF", "-e", stem]
+    command += ["--untracked"] if revision is None else [revision]
+    others = (
+        f":(exclude,literal){name}",
+        *(f":(exclude)*.{kind}" for kind in ("md", "mdx", "rst")),
+    )
+    found = subprocess.run(
+        [*command, "--", ".", *others], cwd=root, capture_output=True, check=False
+    )
+    if found.returncode:
+        return found.returncode != 1
+    used = DEFINITION.sub(
+        lambda match: "" if match[1] == stem else match[0],
+        found.stdout.decode(errors="replace"),
+    )
+    return re.search(rf"(?<!\w){re.escape(stem)}(?!\w)", used) is not None
+
+
+def _plain_text(root: Path, revision: str | None, name: str) -> str | None:
+    """The text of a plain file with mode 100644, else None."""
+    if revision is None:
+        path = root / name
+        mode = path.lstat().st_mode
+        if not path.is_file() or path.is_symlink() or mode & 0o111:
+            return None
+    elif _held(root, revision, [name]).get(name, ("",))[0] != "100644":
+        return None
+    text = _text(root, revision, name)
+    return None if "\0" in text else text
+
+
+def normal_tests(
+    root: Path,
+    point: str,
+    revision: str | None,
+    new: list[str],
+    edited: list[str],
+) -> set[str]:
+    """The files of `new` and `edited`, each a test by its name, that no other file loads and whose added lines switch off and loosen nothing."""
+    if not new + edited:
+        return set()
+    try:
+        added: dict[str, list[str]] = {}
+        if edited:
+            for name, _, lines in _hunks(_diff(root, point, revision, edited)):
+                added.setdefault(name, []).extend(lines)
+        found = set()
+        for name in new + edited:
+            text = _plain_text(root, revision, name)
+            if text is None:
+                continue
+            lines = text.split("\n") if name in new else added.get(name, [])
+            if not any(map(LOOSENS.search, lines)) and not _is_loaded(
+                root, revision, name
+            ):
+                found.add(name)
+    except (subprocess.CalledProcessError, OSError):
+        return set()
+    return found
+
+
+def _once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise ValueError("a key stands two times")
+    return found
+
+
+def _lock(text: str) -> tuple[str, dict[str, object]]:
+    """Everything of a bun.lock outside `workspaces` and `packages`, and its packages."""
+    plain = JSONC.sub(lambda match: match[1] or "", text)
+    plain = LOOSE_COMMA.sub(lambda match: match[1] or "", plain)
+    lock = json.loads(plain, object_pairs_hook=_once)
+    if not isinstance(lock, dict) or not isinstance(lock.get("workspaces"), dict):
+        raise TypeError("not a lock file")
+    packages = lock.get("packages", {})
+    if not isinstance(packages, dict):
+        raise TypeError("not a lock file")
+    rest = {k: v for k, v in lock.items() if k not in ("workspaces", "packages")}
+    return json.dumps(rest, sort_keys=True), packages
+
+
+def _is_inner(root: Path, revision: str | None, package: str, entry: object) -> bool:
+    """Whether a `packages` entry is only a pointer to a folder of this repository whose package.json has that name."""
+    if not isinstance(entry, list) or len(entry) != 1 or not isinstance(entry[0], str):
+        return False
+    name, mark, folder = entry[0].partition("@workspace:")
+    path = PurePosixPath(folder)
+    if not mark or name != package or path.is_absolute() or ".." in path.parts:
+        return False
+    manifest = str(path / "package.json")
+    held = json.loads(_text(root, revision, manifest))
+    return isinstance(held, dict) and held.get("name") == package
+
+
+def inner_locks(
+    root: Path, point: str, revision: str | None, names: list[str]
+) -> set[str]:
+    """The bun.lock files of `names` that change only `workspaces` and entries that point to them."""
+    found = set()
+    for name in names:
+        path = PurePosixPath(name)
+        if path.name != "bun.lock" or PROTECTED_DIRECTORIES & set(path.parts[:-1]):
+            continue
+        try:
+            text = _plain_text(root, revision, name)
+            if text is None or _held(root, point, [name]).get(name, ("",))[0] != (
+                "100644"
+            ):
+                continue
+            (rest, before), (new_rest, after) = (
+                _lock(_text(root, point, name)),
+                _lock(text),
+            )
+            moved = [
+                (package, side[package])
+                for package in before.keys() | after.keys()
+                if json.dumps(before.get(package)) != json.dumps(after.get(package))
+                for side in (before, after)
+                if package in side
+            ]
+            if rest == new_rest and all(
+                _is_inner(root, revision, *entry) for entry in moved
+            ):
+                found.add(name)
+        except (
+            subprocess.CalledProcessError,
+            OSError,
+            RecursionError,
+            TypeError,
+            ValueError,
+        ):
+            continue
+    return found
+
+
+def not_counted(
+    root: Path,
+    point: str,
+    revision: str | None,
+    counts: list[str],
+    names: set[str],
+    kinds: dict[str, str],
+) -> tuple[set[str], set[str]]:
+    """The test files and the lock files whose added lines do not count; `kinds` holds each added, deleted or retyped file. A changed test is read only when the lines are over the limit."""
+    locks = [name for name in names - kinds.keys() if name.endswith("bun.lock")]
+    quiet = inner_locks(root, point, revision, sorted(locks))
+    new = sorted(
+        name for name, kind in kinds.items() if kind == "A" and _runs_by_name(name)
+    )
+    counted = names - quiet
+    lines = sum(
+        int(added) + int(removed)
+        for added, removed, name in (entry.split("\t", 2) for entry in counts if entry)
+        if name in counted and added != "-"
+    )
+    edited = sorted(filter(_runs_by_name, names - kinds.keys()))
+    if lines <= MAX_SMALL_LINES:
+        edited.clear()
+    # More files than the limit make the change big, so no file is read.
+    if len(new) > MAX_SMALL_FILES or len(edited) > MAX_SMALL_FILES:
+        return set(), quiet
+    return normal_tests(root, point, revision, new, edited), quiet
+
+
+def removed_reason(
+    root: Path,
+    point: str,
+    losing: list[str],
+    names: set[str],
+    revision: str | None,
+) -> str | None:
+    """The reason a test file among `losing` loses more than the change explains, or None."""
+    for name in losing:
+        if Path(name).suffix not in HASH | SLASH:
+            return f"it removes lines from the test file {name}"
+    try:
+        found = unfollowed_test(root, point, revision, losing, names)
+    except (subprocess.CalledProcessError, OSError):
+        return "the change cannot be measured"
+    return None if found is None else f"it removes lines from the test file {found}"

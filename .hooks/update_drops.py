@@ -4,6 +4,16 @@ import subprocess
 from pathlib import Path
 
 REGULAR_MODES = {"100644", "100755"}
+SKILL_FOLDERS = (".agents/skills", ".claude/skills")
+SEARCH_SECONDS = 10
+MOST_LINES = 20
+NAMING_HEADING = (
+    "This update deletes files that these project lines still name; "
+    "fix the lines in this update:"
+)
+SEARCH_FAILED = (
+    "Hard Eng could not search for project lines that name the deleted files: "
+)
 
 
 def reach(root: Path, name: str, retiring: set[str]) -> str:
@@ -42,6 +52,74 @@ def dropped(
             )
         files[name] = None
     return files
+
+
+def deleted_names(root: Path, before: str, after: str) -> list[str]:
+    """The paths in Hard Eng's own folders that `after` lacks and `before` holds; a skill of which no file is left is one path."""
+    from plans import _git_output
+    from update import OWN_FOLDERS
+
+    span = ["--diff-filter=D", "--no-renames", before, after]
+    lines = _git_output(root, "diff", "--name-only", *span, "--").splitlines()
+    gone = [name for name in lines if name.startswith(OWN_FOLDERS)]
+    skills = {
+        "/".join(name.split("/")[:3]) for name in gone if name.startswith(SKILL_FOLDERS)
+    }
+    listing = ["ls-tree", "--name-only", after, "--", *sorted(skills)]
+    if skills:
+        skills -= set(_git_output(root, *listing).splitlines())
+    alone = {name for name in gone if "/".join(name.split("/")[:3]) not in skills}
+    return sorted(skills | alone)
+
+
+def naming_note(root: Path, before: str, after: str) -> str:
+    """The project lines at `after` that name a Hard Eng path which it deletes since `before`, as a note that starts with a line break; empty when none does."""
+    import re
+
+    from gate_config import SOURCE_FILE
+    from update import OWN_FOLDERS
+
+    if not (removed := deleted_names(root, before, after)):
+        return ""
+    own = [f":(exclude){name.rstrip('/')}" for name in (*OWN_FOLDERS, SOURCE_FILE)]
+    patterns = [part for path in removed for part in ("-e", path)]
+    search = ["git", "grep", "-n", "-F", "-I", "-z", "--no-color", "--no-column"]
+    try:
+        done = subprocess.run(
+            [*search, *patterns, after, "--", ".", *own],
+            cwd=root,
+            capture_output=True,
+            check=False,
+            timeout=SEARCH_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return f"\n{SEARCH_FAILED}it took more than {SEARCH_SECONDS} seconds."
+    except OSError as error:
+        return f"\n{SEARCH_FAILED}{error.strerror}."
+    if done.returncode > 1:
+        reason = done.stderr.decode(errors="replace").strip().partition("\n")[0]
+        return f"\n{SEARCH_FAILED}{reason}"
+    paths = "|".join(map(re.escape, removed))
+    start = r"(?:(?<![\w./+-])(?:\.{1,2}/)*|(?<=[})]/)|\$\w+/)"
+    named = re.compile(rf"{start}((?:{paths})(?:/[\w./-]*\w)?)(?![\w-]|\.\w)")
+    found: list[str] = []
+    for row in done.stdout.decode(errors="replace").split("\n"):
+        place, _, text = row.removeprefix(f"{after}:").partition("\0")
+        number, _, line = text.partition("\0")
+        hits = dict.fromkeys(named.findall(line))
+        found += [f"  {place}:{number}: {path}" for path in hits]
+    if not found:
+        return ""
+    more = len(found) - MOST_LINES
+    rest = [f"  and {more} more"] if more > 0 else []
+    return "\n".join(["", NAMING_HEADING, *found[:MOST_LINES], *rest])
+
+
+def still_named(root: Path, before: str, after: str, recorded: str) -> str:
+    """The note for `update-pr`, read again because a line can be corrected since; empty with no Git call when the recorded result of the update holds no such note."""
+    if NAMING_HEADING not in recorded and SEARCH_FAILED not in recorded:
+        return ""
+    return naming_note(root, before, after).lstrip("\n")
 
 
 def git_blob_mode(root: Path, revision: str, path: str) -> str | None:

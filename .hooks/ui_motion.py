@@ -87,7 +87,7 @@ const onward = (el) => el.getAnimations().filter((a) => a instanceof CSSAnimatio
 const stillRuns = (el) => [...runsOf(getComputedStyle(el)).filter(({ name, ms, count, paused }) => !paused && declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms)), ...onward(el).map((t) => ({ ms: t.duration }))].map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }));
 const probeStart = performance.now();
 const reduced = { scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-  runs: () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => (shown(el) || (info.has(el) && el.checkVisibility({ visibilityProperty: true }))) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns)))))),
+  runs: () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => (shown(el) || (info.has(el) && el.checkVisibility({ visibilityProperty: true }))) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns))))))),
   end: () => new Promise((done) => {
     busyNow().forEach((a) => a.finish());
     requestAnimationFrame(() => setTimeout(() => { (window.__heProbes ||= []).push([probeStart, performance.now()]); done(); }));
@@ -101,14 +101,13 @@ window.__heMotionNote = () => new Promise((done) => {
   const was = placed.map(inline);
   setTimeout(() => done(placed.some((n, i) => inline(n) !== was[i]) ? { script_motion: true } : {}), 100);
 });
-let animated = false;
 for (const el of els) {
   if (frameBox(el)) continue;
   const s = info.get(el).s;
   if (s.animationName !== "none" && !inBusy(el) && onward(el).length) window.__heReduced = reduced;
   for (const { name, ms, count } of runsOf(s)) {
-    animated = true;
     const props = [...animProps(el, name)];
+    motions.add(`animation ${name} ${ms} ${count} ${[...props].sort().join(",")}`);
     for (const property of props) layoutMove(el, property, ms, "[role=progressbar],progress");
     if (inBusy(el)) continue;
     const yes = props.length && !props.some((p) => FLOW.test(p)) ? approval("animations", name) : undefined;
@@ -124,7 +123,7 @@ for (const el of els) {
     const ms = durations[i % durations.length];
     if (!ms) return;
     const timing = timings[i % timings.length];
-    animated = true;
+    motions.add(`transition ${property} ${ms}`);
     if (property === "all") report(markSpot(el, { rule: "motion-limits", at: gist(el), why: "all", ms }));
     layoutMove(el, property, ms, "[role=progressbar]");
     judgeTime(el, ms, approval("transitions", property));
@@ -133,7 +132,7 @@ for (const el of els) {
 }
 const guarded = (rules) => [...rules].some((r) => (r.media && /prefers-reduced-motion/.test(r.media.mediaText)) || (r.cssRules && guarded(r.cssRules)));
 const guard = [...document.styleSheets].some((sheet) => { try { return guarded(sheet.cssRules); } catch (e) { return false; } });
-if (animated && !guard) report({ rule: "motion-guard" });
+if (motions.size && !guard) report({ rule: "motion-guard" });
 const ENTRY = /^(opacity|transform|translate|scale|rotate|all)$/;
 const fixedCB = (s) => s.transform !== "none" || (s.translate && s.translate !== "none") || (s.scale && s.scale !== "none") || (s.rotate && s.rotate !== "none") || s.filter !== "none" || s.perspective !== "none" || (s.backdropFilter && s.backdropFilter !== "none") || s.contentVisibility === "auto" || CB_CONTAIN.test(s.contain || "") || CB_WILL.test(s.willChange || "");
 const absCB = (s) => s.position !== "static" || fixedCB(s);

@@ -13,7 +13,7 @@ from typing import NamedTuple
 from comments import is_test_path
 from flutter_screens import screen_files
 from generated_marks import generated_sources
-from project_files import GIT_LISTING, UNOWNED
+from project_files import GIT_LISTING, UNOWNED, left_out
 from text_readers import Block, FileBlocks, read
 
 SLOT = ""
@@ -386,8 +386,9 @@ def read_all(
 
 def old_names(root: Path, point: str) -> dict[str, str]:
     """The base name of each renamed file, from one git call made only when a finding exists."""
+    renames = ["git", "diff", "-M", "--name-status", "-z", point, "--"]
     listing = subprocess.check_output(
-        ["git", "diff", "-M", "--name-status", "-z", point, "--"], cwd=root, text=True
+        [*renames, *left_out()], cwd=root, text=True
     ).split("\0")
     names: dict[str, str] = {}
     index = 0

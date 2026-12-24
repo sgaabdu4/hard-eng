@@ -4,15 +4,22 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 import threading
 import time
 import typing
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
+from functools import partial
+from io import StringIO
 from pathlib import Path
 
+import gate_config
 from gate_config import Gate, Group, JsonValue
-from project_files import KEPT, keep
+from project_files import KEPT, keep, runs_as_ci
+
+if typing.TYPE_CHECKING:
+    from argparse import ArgumentParser, Namespace
 
 MIB = 1024**2
 PEAKS_FILE = "hard-eng.gate-peaks.json"
@@ -21,11 +28,113 @@ STORE_FOLDER = Path("hard-eng", "gate-cache")
 TIMES_FILE = "hard-eng-gate-times.json"
 GATE_FLOOR_SECONDS = 600
 RECENT_PASSES = 5
+WALL_GUARD = 3
+LOOK_SECONDS = 30.0
+WORKING_SHARE = 0.01
 LOCK_WAIT_SECONDS = 5.0
 COMMON_FOLDER_LOCK = threading.Lock()
 STOPPED_AT_LIMIT: set[str] = set()
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
+STOP_LOOK: list[str] = []
+STOP_FROM = "HARD_ENG_STOP_FROM"
+GATES_FAILED: list[bool | None] = []
+SCOPE_LINES: list[str] = []
+
+
+def add_stop_look(checks: "ArgumentParser") -> None:
+    checks.add_argument(
+        "--stop-look",
+        choices=("first", "owed", "passed"),
+        help="Only the Stop hook uses this option. `first`: its first check, where a refusal with no failed gate exits with 3 when gates ran and with 4 when none ran. `passed`: its second check after exit code 3; the gates that passed in the first check do not run again. `owed`: its second check after exit code 4; it runs the gates. A second check leaves out the taken plans, which plan-checks.md defines",
+    )
+
+
+def begin_look(root: Path, args: "Namespace") -> None:
+    look = getattr(args, "stop_look", None)
+    if look is None:
+        return
+    if look != "first":
+        if args.static or not args.quick:
+            raise ValueError(
+                f"`--stop-look {look}` is only for the Stop hook, which gives it with `--quick` and without `--static`; run the check without `--stop-look`"
+            )
+        from taken_plans import hide
+
+        hide(root, int(os.environ.get(STOP_FROM, "0")))
+    STOP_LOOK[:] = [look]
+    # A printed rerun command repeats these words, and a person has no use for this option.
+    if "--stop-look" in sys.argv:
+        at = sys.argv.index("--stop-look")
+        del sys.argv[at : at + 2]
+
+
+def groups_in_look(
+    root: Path,
+    base: str | None,
+    *,
+    dependents: bool,
+    workflow_checked: bool,
+    all_groups: bool,
+) -> list[Group]:
+    """The groups that the change needs. In a later look the lines that name them wait for the first gate, because a look with no gate checks no package."""
+    load = partial(
+        gate_config.load_groups,
+        root,
+        base,
+        dependents=dependents,
+        workflow_checked=workflow_checked,
+        all_groups=all_groups,
+    )
+    if STOP_LOOK not in (["owed"], ["passed"]):
+        return load()
+    with redirect_stdout(StringIO()) as said:
+        groups = load()
+    SCOPE_LINES[:] = [said.getvalue()]
+    return groups
+
+
+def name_scope(groups: list[Group]) -> None:
+    if SCOPE_LINES and any(group["checks"] for group in groups):
+        print(SCOPE_LINES.pop(), end="")
+
+
+def owed(root: Path, base: str | None, groups: list[Group]) -> list[Group]:
+    """The groups with the gates that this check owes: after `passed` only those that the first check of the Stop did not select. With no base, its history scan starts at the branch point."""
+    if base is None:
+        from gitleaks_scan import own_history
+
+        groups = own_history(root, groups)
+    if STOP_LOOK != ["passed"]:
+        return groups
+    from taken_plans import owed_gates
+
+    return owed_gates(root, base, groups)
+
+
+def adopt_groups(root: Path, judged: str | None) -> list[Group]:
+    """Every gate group for `adopt`; with no update base to judge, the history scan starts at the branch point."""
+    groups = gate_config.load_groups(root, judged, all_groups=True)
+    if judged:
+        return groups
+    from gitleaks_scan import own_history
+
+    return own_history(root, groups)
+
+
+def note_run(groups: list[Group], failed: bool | None) -> bool | None:
+    GATES_FAILED[:] = [failed for group in groups if group["checks"]][:1]
+    return failed
+
+
+def exit_code(code: int, error: Exception | None = None) -> int:
+    """In the check that Stop starts, a refusal with no failed gate has one code when gates ran and passed, and another when none ran; each other fault keeps its code."""
+    refused = code and STOP_LOOK and isinstance(error, ValueError | None)
+    if not refused or GATES_FAILED not in ([], [False]):
+        return code
+    from taken_plans import REFUSED_AFTER_GATES, REFUSED_BEFORE_GATES
+
+    return REFUSED_AFTER_GATES if GATES_FAILED else REFUSED_BEFORE_GATES
 
 
 def print_covered(gate: Gate, started: float) -> None:
@@ -168,7 +277,8 @@ def stopped_at_limit(
         cause = cause.__context__
     if not isinstance(cause, subprocess.TimeoutExpired):
         return error, None
-    note = timeout_note(root, group, gate, related_base, cause.cmd)
+    work = "; ".join(getattr(cause, "__notes__", []))
+    note = timeout_note(root, group, gate, related_base, cause.cmd, work)
     return (
         cause,
         note if cause is error else f"{note}; a second error followed it: {error}",
@@ -176,9 +286,14 @@ def stopped_at_limit(
 
 
 def timeout_note(
-    root: Path, group: Group, gate: Gate, related_base: str | None, command: object
+    root: Path,
+    group: Group,
+    gate: Gate,
+    related_base: str | None,
+    command: object,
+    work: str = "",
 ) -> str:
-    """The recent passing times of a gate that stopped at its limit, and the command that timed out, to run alone."""
+    """The recent passing times of a gate that stopped at its limit, the work that it did, and the command that timed out, to run alone."""
     import shlex
 
     run = shlex.join(map(str, command)) if isinstance(command, list) else str(command)
@@ -191,8 +306,63 @@ def timeout_note(
     return (
         f"Hard Eng: {gate['name']} stopped at its limit"
         + (f"; recent passes took {took}" if took else "; no recent pass is recorded")
+        + (f"; {work}" if work else "")
         + f"; run it alone: `{run}` in {group['path']}"
     )
+
+
+def seconds_left(
+    limit: float, spent: float, used: float, machine: tuple[float, int]
+) -> float:
+    """How long a gate may go on until the next look. None on a machine that is not busy. None when its CPU time is what all cores give in its limit: then it is slow on a free machine too. Else until the wall guard, which is the limit times the load per core, at most three times."""
+    load, cores = machine
+    if load <= cores or used >= limit * cores:
+        return 0.0
+    guard = limit * min(WALL_GUARD, load / cores)
+    return min(LOOK_SECONDS, max(0.0, guard - spent))
+
+
+def past_limit(
+    process: "subprocess.Popen[str]", stopped: subprocess.TimeoutExpired
+) -> tuple[str, str]:
+    """The end of a gate that a busy machine held back; else raise `stopped` with a note of the gate's own work. CI and the check of Stop keep the plain limit, as each has an end of its own; so does a system that shows no CPU time."""
+    from gate_memory import session_seconds
+    from plan_limits import machine_load
+
+    limit = spent = stopped.timeout
+    used = session_seconds(process.pid)
+    if used is None:
+        raise stopped
+    machine = load, cores = machine_load()
+    fixed = runs_as_ci() or bool(STOP_LOOK)
+    still = False
+    while not (fixed or still) and (more := seconds_left(limit, spent, used, machine)):
+        if spent == limit:
+            print(
+                f"Hard Eng: this machine is busy (load {load:.0f} on {cores} cores). "
+                f"`{stopped.cmd[0]}` used {used:.0f} CPU seconds in its limit of "
+                f"{limit:g}s, so it may take up to "
+                f"{limit * min(WALL_GUARD, load / cores):.0f}s.",
+                flush=True,
+            )
+        try:
+            return process.communicate(timeout=more)
+        except subprocess.TimeoutExpired:
+            spent += more
+        before, used = used, session_seconds(process.pid) or used
+        still = 0 <= used - before < more * WORKING_SHARE
+    note = f"it used {used:.1f} CPU seconds in {spent:.0f}s"
+    if load > cores:
+        note += f" on a busy machine (load {load:.0f} on {cores} cores)"
+    if still:
+        note += ", and it did almost no work at the end"
+    elif load > cores and used >= limit * cores:
+        note += ", and that is slow on a free machine too"
+    elif spent > limit:
+        note += ", and the wall guard stopped it"
+    stopped.timeout = spent
+    stopped.add_note(note)
+    raise stopped
 
 
 def gate_limit(root: Path, key: str, budget: float) -> float:

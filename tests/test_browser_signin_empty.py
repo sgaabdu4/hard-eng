@@ -11,7 +11,7 @@ from test_browser import Site
 from test_browser_signin_transit import SETTLE_STARTS
 
 role = app.role
-NOTHING = "The app saved nothing that a later run can restore"
+NOTHING = "The app saved nothing in time that a later run can restore"
 TIMER_MS = 600_000
 UNCHECKED = "the saved state is encrypted and was not checked for content"
 THEN = app.move_to("/app.html")

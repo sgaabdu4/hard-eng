@@ -119,9 +119,12 @@ def _row_barriers(
             for path, name, node, _ in rows
         }
         barriers.update(branch.commits[i].sha for i in tests.values() if i is not None)
-        for path, _, _, files in rows:
-            if (index := row_first_change(branch, path, files, tests)) is not None:
-                barriers.add(branch.commits[index].sha)
+        for path, _, node, files in rows:
+            added = tests[(path, node)]
+            for start in {0, 0 if added is None else added + 1}:
+                index = row_first_change(branch, path, files, tests, start)
+                if index is not None:
+                    barriers.add(branch.commits[index].sha)
     return barriers
 
 

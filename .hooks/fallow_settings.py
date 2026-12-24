@@ -18,7 +18,7 @@ from fallow_report import (
     validate_fallow,
 )
 from gate_config import Gate, Group
-from project_files import GIT_LISTING, KEPT
+from project_files import GIT_LISTING, KEPT, left_out
 
 SETTINGS_FILES = (".fallowrc.json", ".fallowrc.jsonc", "fallow.toml", ".fallow.toml")
 LIMIT_KEYS = {
@@ -254,8 +254,9 @@ def package_parts(spec: str) -> tuple[str, str]:
 
 
 def workspace_package(root: Path, package: str) -> Path | None:
+    listing = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     listed = subprocess.run(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        [*GIT_LISTING, *listing, *left_out()],
         cwd=root,
         capture_output=True,
         text=True,

@@ -7,7 +7,7 @@ import sys
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
-from project_files import GIT_LISTING, git_folder, is_ci_env
+from project_files import GIT_LISTING, git_folder, is_ci_env, left_out
 
 GENERATED_KEYS = {"linguist-generated", "linguist-vendored"}
 ONE_COMMIT = "HARD_ENG_ONE_COMMIT"
@@ -146,6 +146,7 @@ def listed_with_blobs(root: Path) -> list[str]:
             "--others",
             *compare,
             "--exclude-standard",
+            *left_out(),
         ],
         cwd=root,
         text=True,
@@ -270,7 +271,7 @@ def tracked_index(top: Path) -> dict[str, str]:
         listed = LISTINGS.get(top)
         if listed is None:
             listed = subprocess.run(
-                [*GIT_LISTING, "ls-files", "-s", "-z"],
+                [*GIT_LISTING, "ls-files", "-s", "-z", *left_out()],
                 cwd=top,
                 capture_output=True,
                 check=False,

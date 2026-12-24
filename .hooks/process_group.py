@@ -88,6 +88,37 @@ def watched_output(
                 return process.communicate()
 
 
+def plain_output(
+    process: "subprocess.Popen[str]",
+    input: str | None,
+    timeout: float | None,
+    gate: bool,
+) -> tuple[str, str]:
+    """`communicate`; a `gate` that a busy machine holds back goes on past `timeout`."""
+    try:
+        return process.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired as stopped:
+        if not gate or timeout is None:
+            raise
+        from gate_times import past_limit
+
+        # Python 3.12 gives the time that was left of the limit, not the limit.
+        stopped.timeout = timeout
+        return past_limit(process, stopped)
+
+
+GATE_RUN = "HARD_ENG_GATE_RUN"
+
+
+def marked(env: dict[str, str] | None, mark: str | None) -> dict[str, str] | None:
+    """The environment with the folder of one gate run in it; a check that runs inside a gate keeps the outer gate's mark beside its own."""
+    if mark is None:
+        return env
+    known = dict(os.environ) if env is None else env
+    outer = [known[GATE_RUN]] if GATE_RUN in known else []
+    return {**known, GATE_RUN: os.pathsep.join([*outer, mark])}
+
+
 def run_in_group(
     command: list[str],
     *,
@@ -101,8 +132,10 @@ def run_in_group(
     watch: Callable[[str, str], bool] | None = None,
     every: float = 1.0,
     errors: str | None = None,
+    gate: bool = False,
+    mark: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True."""
+    """Like subprocess.run, but a timeout or interrupt kills the whole group first. `input` is written to the command on a pipe, in place of `stdin`. `watch` gets the output so far every `every` seconds and kills the group when it answers True. `gate` is for `plain_output`. `mark` is the folder that proves which processes a gate started."""
     process: subprocess.Popen[str] | None = None
     try:
         with STARTING:
@@ -116,7 +149,7 @@ def run_in_group(
                 process = subprocess.Popen(
                     command,
                     cwd=cwd,
-                    env=env,
+                    env=marked(env, mark),
                     stdin=subprocess.PIPE if input is not None else stdin,
                     stdout=stdout,
                     stderr=stderr,
@@ -133,10 +166,10 @@ def run_in_group(
                 MAIN_STARTING.clear()
                 if DEFERRED_STOP.is_set():
                     raise SystemExit(128 + STOP_SIGNAL[0])
-        if watch is None:
-            out, err = process.communicate(input, timeout=timeout)
-        else:
+        if watch is not None:
             out, err = watched_output(process, input, timeout, watch, every)
+        else:
+            out, err = plain_output(process, input, timeout, gate)
     except BaseException:
         if process is not None:
             with suppress(ProcessLookupError):
@@ -193,11 +226,9 @@ def stopped_note(code: int, cap: int | None = None) -> str:
         label = f"{signal.Signals(sig).name} (signal {sig})"
     except ValueError:
         label = f"signal {sig}"
-    note = f"\nThis gate was ended by {label} (exit {code})."
-    if cap is None:
-        return note
-    workers = "worker" if cap == 1 else "workers"
-    return f"{note} The gate ran with at most {cap} pytest {workers}, as the available memory allowed."
+    from gate_memory import memory_note
+
+    return f"\nThis gate was ended by {label} (exit {code}).{memory_note(cap)}"
 
 
 def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:
@@ -266,6 +297,10 @@ def remembered_output(
     """The text of a gate log, ended on a line boundary so the next status starts its own line, with the step to take first when a Dart analysis lacks generated files."""
     log.seek(0)
     text = log.read()
+    if result and result.returncode == 127:
+        from tool_copies import missing_tool_note
+
+        text += missing_tool_note(text)
     from generated_marks import generated_files_note
 
     note = generated_files_note(command, result.returncode, text) if result else ""

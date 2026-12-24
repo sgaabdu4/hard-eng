@@ -441,6 +441,58 @@ def py_case_unresolvable(source: str, raw_node: str) -> bool:
     return "[" in raw_node and _eval_py_parametrize(source, raw_node)[1]
 
 
+def _bindings(body: list[ast.stmt], name: str) -> int:
+    """How often the statements bind a name in their own scope, also below an `if` or a `try`."""
+    found, queue = 0, list[ast.AST](body)
+    while queue:
+        node = queue.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found += node.name == name
+            continue
+        if isinstance(node, ast.alias):
+            found += (node.asname or node.name) == name
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            found += node.id == name
+        queue.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def binds_py_test(source: str, raw_node: str) -> bool:
+    """Whether a Python file binds the name of a test in the scope of its node; True too for a file that cannot be parsed."""
+    cls_name, _, func_name = raw_node.partition("[")[0].rpartition("::")
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return True
+    classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+    held = [c.body for c in classes if c.name == cls_name.rpartition("::")[2]]
+    bodies = held if cls_name else [tree.body]
+    return any(_bindings(body, func_name) for body in bodies)
+
+
+def same_py_test(before: str, after: str, raw_node: str) -> bool:
+    """True when both sources hold the test one time and with one syntax tree, its decorators and those of its class included."""
+    if not has_py_test(before, raw_node) or not has_py_test(after, raw_node):
+        return False
+    cls_name, _, func_name = raw_node.partition("[")[0].rpartition("::")
+    dumps: list[list[str]] = []
+    for source in (before, after):
+        tree = ast.parse(source)
+        found, _ = _find_py_func(tree, cls_name or None, func_name)
+        if found is None:
+            return False
+        held = [
+            c for c in tree.body if isinstance(c, ast.ClassDef) and found[3] in c.body
+        ]
+        scopes = [(tree.body, c.name) for c in held] + [
+            (c.body, func_name) for c in held
+        ]
+        if any(_bindings(*s) != 1 for s in scopes or [(tree.body, func_name)]):
+            return False
+        dumps.append([ast.dump(node) for node in (*found[0], found[3])])
+    return dumps[0] == dumps[1]
+
+
 def _assign_target_names(stmt: ast.stmt) -> set[str]:
     if isinstance(stmt, ast.Assign):
         return {t.id for t in stmt.targets if isinstance(t, ast.Name)}

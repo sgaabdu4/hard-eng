@@ -85,10 +85,12 @@ def abandoned(path: Path, owner: re.Match[str] | None) -> bool:
 
 def sweep_temporary() -> None:
     """Directories a killed Hard Eng process left behind; none of its runs lasts a day."""
-    from project_files import temporary_root
+    from project_files import DISK_TEMPORARY, temporary_root
 
     roots = {Path(tempfile.gettempdir()), temporary_root()}
-    for folder in (*roots, *map(push_copies, roots)):
+    # A tests gate keeps its folder on disk when the temporary folder is memory-backed; no other folder of a hook goes there.
+    disk = {DISK_TEMPORARY} - roots
+    for folder in (*roots, *map(push_copies, roots), *disk):
         with suppress(OSError):
             for path in list(folder.iterdir()):
                 with suppress(OSError):
@@ -97,6 +99,8 @@ def sweep_temporary() -> None:
                         continue
                     word = f" {kind[1].rstrip('0123456789')} "
                     first, _, later = TEMPORARY_KINDS.partition("|")
+                    if folder in disk:
+                        first, later = "", " gate "
                     # A person can also name a folder with one of the later words, or date it.
                     known = word in first or (
                         word in later

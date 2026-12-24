@@ -144,8 +144,8 @@ def _pinned(backend: str, script: str, texts: dict[str, str]) -> bool:
     )
 
 
-def _external_networks(code: str) -> set[str]:
-    """The Docker names of the networks that the top-level `networks:` declares `external: true`."""
+def _named_networks(code: str) -> set[str]:
+    """The Docker names of the networks that keep one name for each checkout: `external: true`, or a `name:` of their own."""
     networks: list[dict[str, str]] = []
     inside, depth = False, 0
     for line in code.splitlines():
@@ -170,12 +170,12 @@ def _external_networks(code: str) -> set[str]:
     return {
         network.get("name", network["key"])
         for network in networks
-        if network.get("external") == "true"
+        if "name" in network or network.get("external", "").lower() == "true"
     }
 
 
 def _fixed_label_networks(code: str) -> list[str]:
-    """The fixed values of the `traefik.docker.network` labels, in list or map form, but not of an external network."""
+    """The fixed values of the `traefik.docker.network` labels, in list or map form, but not of a network that is external or has a `name:`."""
     if TRAEFIK_NETWORK not in code:
         return []
     values: list[str] = []
@@ -184,11 +184,11 @@ def _fixed_label_networks(code: str) -> list[str]:
         if not label.startswith(TRAEFIK_NETWORK):
             continue
         rest = label.removeprefix(TRAEFIK_NETWORK).lstrip("\"' ")
-        words = rest[1:].split()
-        if rest[:1] in {"=", ":"} and words and "$" not in words[0]:
-            values.append(words[0].strip("\"'"))
-    external = _external_networks(code)
-    return [value for value in dict.fromkeys(values) if value not in external]
+        value = (rest[1:].split() or [""])[0].strip("\"',")
+        if rest[:1] in {"=", ":"} and value[:1] not in {"", "#"} and "$" not in value:
+            values.append(value)
+    named = _named_networks(code)
+    return [value for value in dict.fromkeys(values) if value not in named]
 
 
 def _compose_findings(script: str, texts: dict[str, str]) -> list[str]:

@@ -201,6 +201,7 @@ MAKING: dict[str, dict[tuple[str, ...], threading.Lock]] = {}
 MAKING_LOCK = threading.Lock()
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
+LEFT_OUT: set[str] = set()
 SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
 SANDBOX_UV_TOOLS = "HARD_ENG_SANDBOX_UV_TOOLS"
 SANDBOX_UV_FOLDER = "sandbox-uv-cache"
@@ -491,6 +492,14 @@ def git_folder(root: Path) -> Path:
     return folder
 
 
+def log_size(root: Path) -> int:
+    """The size of the log of each move of this work tree's HEAD; 0 with no log."""
+    try:
+        return (git_folder(root) / "logs/HEAD").stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
 @contextmanager
 def keeping(*scopes: str) -> Generator[None]:
     """Keep what keep() answers in each named scope until the block ends, also on an error."""
@@ -773,6 +782,11 @@ def replace_file(
     atomic_replace(target, content, mode, follow_symlink=follow_symlink)
 
 
+def left_out() -> list[str]:
+    """What each Git listing adds at its end, so that the second look of a Stop sees no path of `LEFT_OUT`; nothing while no path is hidden."""
+    return [f":(exclude,top,literal){name}" for name in sorted(LEFT_OUT)]
+
+
 def git_stdout(root: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     """Run git in root and return stdout when exit code is 0, else None."""
     done = subprocess.run(
@@ -832,6 +846,9 @@ def workspace_matches(relative: str, members: list[str]) -> bool:
 
 SIZED_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
 SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
+
+
+DISK_TEMPORARY = Path("/var/tmp")
 
 
 def temporary_root() -> Path:

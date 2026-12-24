@@ -15,6 +15,7 @@ from gate_config import (
     config_groups,
     parse_config,
 )
+from project_files import keeping
 
 if TYPE_CHECKING:
     from gate_config import GateConfig
@@ -917,6 +918,7 @@ def changed(gate: Gate, moved: set[str], files: set[str], package: str = ".") ->
     )
 
 
+@keeping("manifests")
 def changed_gate_keys(
     root: Path,
     base: str,
@@ -925,7 +927,8 @@ def changed_gate_keys(
     current_table: dict[str, tuple[str, Gate]] | None = None,
 ) -> set[str]:
     """The gates whose entry, tool pin or named configuration this release changed: only these may add recorded lines at an update. Given `written`, the names the release wrote in a change that also holds the project's own work, only those names count."""
-    from project_files import git_file
+    from command_words import scripted_tool
+    from project_files import git_file, left_out
 
     entries = written is None or "hard-eng.gates.json" in written
     tools = written is None or PIN_FILE in written
@@ -944,15 +947,13 @@ def changed_gate_keys(
     }
     files = written
     if files is None:
-        files = set(
-            subprocess.check_output(
-                ["git", "diff", "--name-only", base, "--"], cwd=root, text=True
-            ).splitlines()
-        )
+        listing = ["git", "diff", "--name-only", base, "--", *left_out()]
+        files = set(subprocess.check_output(listing, cwd=root, text=True).splitlines())
     return {
         key
         for key, (package, gate) in new.items()
         if (entries and (old.get(key) or (None, None))[1] != gate)
         or changed(gate, moved, files, package)
+        or (moved and scripted_tool(gate["command"], root / package) in moved)
         or ("biome" in moved and biome_command(gate["command"], root / package)[0])
     }

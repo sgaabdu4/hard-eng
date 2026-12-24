@@ -351,8 +351,15 @@ def _edited_complete_plan(
     from plan_texts import _is_unedited_plan
     from plans import plan_status
 
-    if after is None or plan_status(after) != "Complete":
+    if after is None:
         return False
+    if plan_status(after) != "Complete":
+        if ", due " not in after:
+            return False
+        from plan_runs import open_run
+
+        if not open_run(after):
+            return False
     return kind is None or not _is_unedited_plan(
         root, point, kind, name, after, deleted_blobs
     )
@@ -520,6 +527,7 @@ def push_text_checks(root: Path, base: str | None) -> int:
 
 
 PUSH_REF = "HARD_ENG_PUSH_REF"
+PUSH_REMOTE_REF = "HARD_ENG_PUSH_REMOTE_REF"
 NARROW_OPTIONS = ("--without-dependents", "--related-tests")
 PUSH_TARGET = "HARD_ENG_PUSH_TARGET"
 

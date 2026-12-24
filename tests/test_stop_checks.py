@@ -874,4 +874,5 @@ def test_a_check_run_after_a_kept_failure_makes_the_next_stop_check_again(
         pass
     agent_hooks.completion(repository, payload)
     assert runs.read_text().count("run") == 2
-    assert f"`python3 .hooks/hard-eng.py {used.read_text()}`" in str(kept["reason"])
+    words = used.read_text().removesuffix(" --stop-look first")
+    assert f"`python3 .hooks/hard-eng.py {words}`" in str(kept["reason"])

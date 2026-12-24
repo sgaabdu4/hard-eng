@@ -9,6 +9,7 @@ import pytest
 import ui_proof
 from conftest import commit, git
 from test_local_ui_proof import clear_ci, flutter_app_root
+from test_shipping import _fixture
 from test_ui_quality import GUIDELINE_TEST, NO_UX
 
 BEFORE = "app/test/goldens/card.png"
@@ -57,7 +58,7 @@ def shipped(root: Path, pair: str = PAIR) -> str | None:
         head,
         pair,
         [{"filename": name, "status": "modified"} for name in names],
-        ["app/**"],
+        ["app/**", "server/**"],
         f"## ux_reference\n{pair}\n",
         [],
         "main",
@@ -512,3 +513,119 @@ def test_a_git_log_that_shows_signatures_keeps_a_good_pair(
     assert git(root, "log", "-2").count("Good signature") == 2
     assert local(root) is None
     assert shipped(root) is None
+
+
+ACCENT = "app/src/main/java/shop/ui/theme/Color.kt"
+MANIFEST = "app/src/main/AndroidManifest.xml"
+LIBRARY = "app/design/build.gradle.kts"
+SHOT = "app/src/test/snapshots/card.png"
+ANDROID_PAIR = (
+    f"N/A — unchanged: ![Before]({SHOT}) ![After]({AFTER}) — the card at rest"
+)
+
+
+def android_repo(
+    tmp_path: Path, files: dict[str, str] | None = None, screens: tuple[str, ...] = ()
+) -> Path:
+    """A Gradle repository on a task branch whose base holds a golden picture, with the pair in its plan, a renamed colour and the rendered After."""
+    root = _fixture(tmp_path, ui_paths=["app/**", "server/**"]).root
+    screens = screens or (ACCENT,)
+    write(root, SHOT, PIXELS)
+    for name, text in (files or {MANIFEST: "<manifest />\n"}).items():
+        write(root, name, text)
+    for name in screens:
+        write(root, name, "val Accent = 0xFF102030\n")
+    commit(root, "base")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    plan = (root / "PLAN.md").read_text().replace(NO_UX, ANDROID_PAIR)
+    write(root, "PLAN.md", plan)
+    for name in screens:
+        write(root, name, "val Brand = 0xFF102030\n")
+    commit(root, "rename the colour")
+    rendered(root)
+    return root
+
+
+@pytest.mark.parametrize(
+    ("files", "screen"),
+    [
+        ({MANIFEST: "<manifest />\n"}, ACCENT),
+        (
+            {"app/src/androidMain/AndroidManifest.xml": "<manifest />\n"},
+            "app/src/commonMain/kotlin/shop/theme/Color.kt",
+        ),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                LIBRARY: 'android {\n  namespace = "shop"\n}\n',
+            },
+            "app/design/src/main/kotlin/shop/theme/Color.kt",
+        ),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                LIBRARY: 'kotlin {\n  androidLibrary {\n    namespace = "shop"\n  }\n}\n',
+            },
+            "app/design/src/commonMain/kotlin/shop/theme/Color.kt",
+        ),
+    ],
+    ids=[
+        "an app module",
+        "a multiplatform module",
+        "a library with no manifest",
+        "a multiplatform library with no manifest",
+    ],
+)
+def test_a_native_android_project_uses_the_tracked_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], screen: str
+) -> None:
+    clear_ci(monkeypatch)
+    root = android_repo(tmp_path, files, (screen,))
+    assert local(root) is None
+    assert shipped(root, ANDROID_PAIR) is None
+
+
+@pytest.mark.parametrize(
+    ("files", "screens"),
+    [
+        ({"app/build.gradle.kts": "plugins {}\n"}, ()),
+        ({MANIFEST: "<manifest />\n"}, (ACCENT, "server/theme/Color.kt")),
+        ({MANIFEST: "<manifest />\n", "web/index.html": "<p>Shop</p>\n"}, ()),
+        ({MANIFEST: "<manifest />\n", "site/package.json": "{}\n"}, ()),
+        ({"docs/AndroidManifest.xml": "<manifest />\n"}, ()),
+        ({MANIFEST: "<manifest />\n"}, ("app/src/jsMain/kotlin/theme/Color.kt",)),
+        ({MANIFEST: "<manifest />\n"}, ("app/src/wasmJsMain/kotlin/theme/Color.kt",)),
+        ({MANIFEST: "<manifest />\n", "site/src/webMain/kotlin/Main.kt": "\n"}, ()),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                "server/build.gradle.kts": "// android {\nplugins {}\n",
+            },
+            ("server/src/main/kotlin/theme/Color.kt",),
+        ),
+    ],
+    ids=[
+        "no Android module",
+        "a screen file outside the module",
+        "a web page",
+        "a web package",
+        "a manifest that is in no source set",
+        "a JavaScript source set of the module",
+        "a WebAssembly source set of the module",
+        "a web source set of another module",
+        "a server module beside the app",
+    ],
+)
+def test_other_kotlin_and_java_projects_keep_the_browser_route(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    screens: tuple[str, ...],
+) -> None:
+    clear_ci(monkeypatch)
+    root = android_repo(tmp_path, files, screens)
+    assert "must name captures in .hard-eng/browser" in (local(root) or "")
+    assert "must name captures in .hard-eng/browser" in (
+        shipped(root, ANDROID_PAIR) or ""
+    )

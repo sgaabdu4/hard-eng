@@ -527,3 +527,458 @@ def test_a_dirty_symlink_keeps_the_capture_from_a_carry(tmp_path: Path) -> None:
     take(root)
     commit(root, "commit the link")
     assert after_problem(root) is not None
+
+
+HOOKS = Path(capture_fresh.__file__).parent
+MEASURE = ".hooks/ui_measure.py"
+
+
+def tool_repo(tmp_path: Path, patterns: list[str] | None = None) -> Path:
+    """A repository that holds the capture tool that runs, with a capture of that commit."""
+    root = ui_repo(tmp_path, patterns)
+    change(
+        root,
+        {
+            name: (HOOKS / Path(name).name).read_text()
+            for name in capture_fresh.TAKING_FILES
+        },
+    )
+    write_capture(root)
+    return root
+
+
+def edited(root: Path, name: str, old: str, new: str) -> str:
+    text = (root / name).read_text()
+    assert old in text
+    return refusal(root, {name: text.replace(old, new, 1)})
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        (MEASURE, "LIMITS = {", "# the limits\nLIMITS = {"),
+        (MEASURE, '"""Measured screen limits', '"""Screen limits'),
+        (MEASURE, "def measure_script(", "\n\ndef measure_script("),
+        (".hooks/browser.py", "WIDTHS = (390, 768, 1280)", "WIDTHS = (390,768,1280,)"),
+    ],
+    ids=["comment", "docstring", "blank lines", "layout"],
+)
+def test_a_comment_edit_of_a_capture_tool_file_keeps_the_capture(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    assert edited(tool_repo(tmp_path), name, old, new) == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        (MEASURE, "const alive = (el) => {", "const alive = (el) => { return true;"),
+        (MEASURE, 'if item["rule"] != "contrast"', 'if item["rule"] != "tap-size"'),
+        (MEASURE, '"text_px": 11,', '"text_px": 9,'),
+        (".hooks/browser.py", "WIDTHS = (390, 768, 1280)", "WIDTHS = (390, 800, 1280)"),
+        (".hooks/ui_shape.py", "def geometry_script(", "def geometry_scripts("),
+    ],
+    ids=["page script", "python filter", "limit", "width", "name"],
+)
+def test_a_code_edit_of_a_capture_tool_file_refuses_the_carried_capture(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    refused = edited(tool_repo(tmp_path), name, old, new)
+    assert name in refused and "comments of Hard Eng files" in refused
+
+
+@pytest.mark.parametrize(
+    "case", ["under ui_paths", "no hash", "empty hash", "another tool ran"]
+)
+def test_a_comment_edit_still_refuses_where_the_rule_cannot_hold(
+    tmp_path: Path, case: str
+) -> None:
+    patterns = ["src/**", MEASURE] if case == "under ui_paths" else None
+    root = tool_repo(tmp_path, patterns)
+    if case == "another tool ran":
+        change(root, {MEASURE: (root / MEASURE).read_text() + "OTHER = 1\n"})
+        write_capture(root)
+    if case in {"no hash", "empty hash"}:
+        for path in (root / ".hard-eng/browser").glob("*.json"):
+            data = json.loads(path.read_text())
+            data.pop("capture_code", None)
+            if case == "empty hash":
+                data["capture_code"] = ""
+            path.write_text(json.dumps(data))
+    assert MEASURE in edited(root, MEASURE, "LIMITS = {", "# the limits\nLIMITS = {")
+
+
+def test_the_capture_tool_files_of_a_commit_are_read_with_one_git_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tool_repo(tmp_path)
+    change(root, {MEASURE: "# the limits\n" + (root / MEASURE).read_text()})
+    trace = tmp_path / "git-trace.log"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    assert after_problem(root) is None
+    calls = trace.read_text()
+    assert "git cat-file --batch" in calls
+    assert not [
+        line for line in calls.splitlines() if " show " in line and ":.hooks/" in line
+    ]
+
+
+def test_a_test_file_that_a_package_script_names_keeps_the_capture(
+    tmp_path: Path,
+) -> None:
+    script = '{"scripts": {"test": "vitest run src/theme.test.ts"}}\n'
+    root = captured(tmp_path, {"package.json": script, "src/theme.test.ts": "one\n"})
+    assert refusal(root, {"src/theme.test.ts": "two\n"}) == ""
+
+
+def test_no_capture_tool_file_reads_a_docstring() -> None:
+    assert not [
+        name
+        for name in capture_fresh.TAKING_FILES
+        if "__doc__" in (HOOKS / Path(name).name).read_text()
+    ]
+
+
+DESIGN = (
+    "---\nspacing:\n  sm: 4px\ncolors:\n  ink: '#112233'\n---\n# Overview\nOld words\n"
+)
+DESIGNED = {"DESIGN.md": DESIGN, "UI-LIBRARY.md": "# Library\n"}
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"DESIGN.md": DESIGN.replace("Old words", "New words")},
+        {"UI-LIBRARY.md": "# Library\n- Button\n"},
+    ],
+    ids=["DESIGN.md prose", "UI-LIBRARY.md"],
+)
+def test_a_design_text_edit_keeps_the_capture(
+    tmp_path: Path, files: dict[str, str | None]
+) -> None:
+    root = captured(tmp_path, {**DESIGNED})
+    assert refusal(root, files) == ""
+
+
+PROSE = DESIGN.replace("Old words", "New words")
+BLOCK = "```yaml\nspacing:\n  lg: 8px\n```\n"
+BLOCKED = [BLOCK, BLOCK.replace("```", "~~~"), BLOCK.replace("yaml", "YML"), BLOCK[:-4]]
+BLOCK_IDS = ["fenced yaml", "tilde fence", "yml", "open fence"]
+
+
+@pytest.mark.parametrize("block", BLOCKED, ids=BLOCK_IDS)
+def test_a_value_in_a_yaml_block_of_the_design_file_refuses_the_carried_capture(
+    tmp_path: Path, block: str
+) -> None:
+    root = captured(tmp_path, {"DESIGN.md": DESIGN + block})
+    assert "DESIGN.md" in refusal(root, {"DESIGN.md": DESIGN + block.replace("8", "9")})
+
+
+def test_prose_beside_a_yaml_block_of_the_design_file_keeps_the_capture(
+    tmp_path: Path,
+) -> None:
+    css = "```css\na { gap: 8px }\n```\n"
+    root = captured(tmp_path, {"DESIGN.md": DESIGN + BLOCK + css})
+    assert refusal(root, {"DESIGN.md": PROSE + BLOCK + css.replace("8", "9")}) == ""
+
+
+@pytest.mark.parametrize(
+    ("others", "files"),
+    [
+        ({}, {"DESIGN.md": DESIGN.replace("sm: 4px", "sm: 6px")}),
+        ({}, {"DESIGN.md": DESIGN.replace("#112233", "#445566")}),
+        ({}, {"DESIGN.md": "# Overview\nNo values\n"}),
+        ({}, {"DESIGN.md": None}),
+        (
+            {"src/App.tsx": 'import doc from "../DESIGN.md?raw";\n'},
+            {"DESIGN.md": PROSE},
+        ),
+        (
+            {"src/App.tsx": 'import doc from "../UI-LIBRARY.md?raw";\n'},
+            {"UI-LIBRARY.md": "# New\n"},
+        ),
+        ({"src/App.tsx": 'import.meta.glob("../*.md");\n'}, {"DESIGN.md": PROSE}),
+    ],
+    ids=[
+        *("handed value", "token", "no values", "deleted"),
+        *("app loads it", "app loads the library", "app loads a pattern"),
+    ],
+)
+def test_a_design_edit_that_can_change_the_capture_refuses_it(
+    tmp_path: Path, others: dict[str, str], files: dict[str, str | None]
+) -> None:
+    root = captured(tmp_path, {**DESIGNED, **others})
+    assert next(iter(files)) in refusal(root, files)
+
+
+@pytest.mark.parametrize("name", ["DESIGN.md", "UI-LIBRARY.md"])
+@pytest.mark.parametrize("case", ["under ui_paths", "no design hash"])
+def test_a_design_file_is_judged_as_before_where_the_rule_cannot_hold(
+    tmp_path: Path, name: str, case: str
+) -> None:
+    root = ui_repo(tmp_path, ["src/**", name] if case == "under ui_paths" else None)
+    change(root, {**DESIGNED})
+    write_capture(root)
+    if case == "no design hash":
+        for path in (root / ".hard-eng/browser").glob("*.json"):
+            data = json.loads(path.read_text())
+            data.pop("design", None)
+            path.write_text(json.dumps(data))
+    assert name in refusal(root, {name: DESIGNED[name] + "More words\n"})
+
+
+def test_a_design_file_that_became_a_link_refuses_the_carried_capture(
+    tmp_path: Path,
+) -> None:
+    root = captured(tmp_path, {**DESIGNED})
+    (root / "DESIGN.md").unlink()
+    (root / "DESIGN.md").symlink_to("UI-LIBRARY.md")
+    assert "DESIGN.md" in refusal(root, {})
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CODEOWNERS",
+        "docs/CODEOWNERS",
+        ".github/CODEOWNERS",
+        ".github/renovate.json",
+        ".editorconfig",
+        ".prettierrc",
+        "renovate.json",
+        ".github/dependabot.yml",
+        ".vscode/settings.json",
+        ".idea/misc.xml",
+    ],
+)
+def test_a_repository_file_change_keeps_the_capture(tmp_path: Path, name: str) -> None:
+    root = ui_repo(tmp_path)
+    old_base = git(root, "rev-parse", "HEAD")
+    write_capture(root)
+    base = change(root, {name: "moved\n"})
+    head = change(root, {"tests/test_app.py": "def test_b() -> None: ...\n"})
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    assert record["commit"] == old_base
+    assert capture_fresh.capture_current(root, record, base)
+    assert capture_fresh.base_capture_counts(
+        root, record, base, head, require_ancestor=False
+    )
+    assert after_problem(root) is None
+
+
+@pytest.mark.parametrize(
+    ("others", "name"),
+    [
+        ({}, "server/api.py"),
+        ({}, "package.json"),
+        ({}, "public/hero.png"),
+        ({}, "Dockerfile"),
+        ({}, "eslint.config.js"),
+        ({}, ".github/banner.txt"),
+        ({}, "LICENSE"),
+        ({}, "LICENSE.txt"),
+        ({}, "NOTICE"),
+        ({}, "src/data/CODEOWNERS"),
+        ({}, "public/renovate.json"),
+        ({}, "public/.editorconfig"),
+        ({}, "public/.vscode/settings.json"),
+        ({}, "dependabot.yml"),
+        (
+            {"package.json": '{"scripts": {"build": "cp CODEOWNERS dist/"}}\n'},
+            "CODEOWNERS",
+        ),
+        (
+            {"app/pubspec.yaml": "flutter:\n  assets:\n    - ../.editorconfig\n"},
+            ".editorconfig",
+        ),
+        ({"scripts/build.sh": "cp .mailmap public/authors\n"}, ".mailmap"),
+        ({"Makefile": "dist:\n\tcp renovate.json dist/\n"}, "renovate.json"),
+        ({"src/App.tsx": 'import text from "../CODEOWNERS?raw";\n'}, "CODEOWNERS"),
+        ({"vite.config.ts": 'read(".idea/banner.txt");\n'}, ".idea/banner.txt"),
+        (
+            {"src/App.tsx": 'import.meta.glob("../.vscode/releases/*.json");\n'},
+            ".vscode/releases/v1.json",
+        ),
+        (
+            {"src/App.tsx": 'import x from "../.vscode/theme.json";\n'},
+            ".vscode/theme.json",
+        ),
+    ],
+)
+def test_a_file_that_the_app_can_load_refuses_the_carried_capture(
+    tmp_path: Path, others: dict[str, str], name: str
+) -> None:
+    root = captured(tmp_path, {**others, name: "one\n"})
+    assert name in refusal(root, {name: "two\n"})
+
+
+@pytest.mark.parametrize("name", ["LICENSE", ".vscode/theme.json"])
+def test_a_repository_file_under_ui_paths_refuses_the_carried_capture(
+    tmp_path: Path, name: str
+) -> None:
+    root = ui_repo(tmp_path, ["src/**", name])
+    write_capture(root)
+    assert name in refusal(root, {name: "two\n"})
+
+
+def test_a_dirty_capture_carries_though_an_editor_setting_stays_uncommitted(
+    tmp_path: Path,
+) -> None:
+    root = ui_repo(tmp_path)
+    edit(root, {**SHOWN, ".vscode/settings.json": "{}\n"})
+    take(root)
+    git(root, "add", "src/App.tsx")
+    git(root, "commit", "-qm", "the app file only")
+    assert after_problem(root) is None
+
+
+def linked(root: Path, name: str, target: str) -> None:
+    (root / name).parent.mkdir(parents=True, exist_ok=True)
+    (root / name).symlink_to(target)
+
+
+@pytest.mark.parametrize(
+    ("links", "name"),
+    [
+        ({"src/content/library.md": "../../UI-LIBRARY.md"}, "UI-LIBRARY.md"),
+        ({"src/content/library.md": "../../DESIGN.md"}, "DESIGN.md"),
+        ({"public/terms.md": "../content/terms.md"}, "content/terms.md"),
+        ({"src/content": "../content"}, "content/terms.md"),
+        (
+            {"src/a.md": "../docs/b.md", "docs/b.md": "../content/terms.md"},
+            "content/terms.md",
+        ),
+        (
+            {"src/pages": "../docs/pages", "docs/pages": "../content"},
+            "content/terms.md",
+        ),
+        ({"src/fmt.json": "../.prettierrc.json"}, ".prettierrc.json"),
+    ],
+    ids=[
+        *("library", "design", "markdown", "folder", "chain", "folder chain"),
+        "settings",
+    ],
+)
+def test_a_file_that_a_link_reaches_refuses_the_carried_capture(
+    tmp_path: Path, links: dict[str, str], name: str
+) -> None:
+    root = ui_repo(tmp_path)
+    for link, target in links.items():
+        linked(root, link, target)
+    change(root, {name: DESIGNED.get(name, "one\n")})
+    write_capture(root)
+    assert name in refusal(root, {name: DESIGNED.get(name, "") + "two\n"})
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("public/notes.md", "../content/notes.md"),
+        (".claude/skills/terms", "../../content"),
+    ],
+    ids=["other file", "Hard Eng link"],
+)
+def test_a_link_that_reaches_another_file_keeps_the_capture(
+    tmp_path: Path, link: str, target: str
+) -> None:
+    root = ui_repo(tmp_path)
+    linked(root, link, target)
+    change(root, {"content/terms.md": "one\n", "content/notes.md": "one\n"})
+    write_capture(root)
+    assert refusal(root, {"content/terms.md": "two\n"}) == ""
+
+
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
+def test_a_changed_file_that_a_link_reaches_marks_the_capture_dirty(
+    tmp_path: Path, tracked: bool
+) -> None:
+    root = ui_repo(tmp_path)
+    change(root, {"content/terms.md": "one\n"})
+    linked(root, "src/terms.md", "../content/terms.md")
+    if tracked:
+        commit(root, "link")
+    (root / "content/terms.md").write_text("two\n")
+    assert ui_measure.checkout_state(root)["dirty"] is True
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        "- ```yaml\n  gap: 8px\n  ```\n",
+        "> ```yaml\n> gap: 8px\n> ```\n",
+        "```{.yaml}\ngap: 8px\n```\n",
+        "1. ~~~ {.yml}\n   gap: 8px\n   ~~~\n",
+        "Set it as ```yaml\ngap: 8px\n```\n",
+    ],
+    ids=["list item", "quote", "braces", "numbered item", "after text"],
+)
+def test_a_value_in_a_yaml_fence_of_another_form_refuses_the_carried_capture(
+    tmp_path: Path, fence: str
+) -> None:
+    root = captured(tmp_path, {"DESIGN.md": DESIGN + fence})
+    assert "DESIGN.md" in refusal(root, {"DESIGN.md": DESIGN + fence.replace("8", "9")})
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        {"angular.json": '{"assets": ["UI-LIBRARY.md"]}\n'},
+        {"mkdocs.yml": "nav:\n  - UI-LIBRARY.md\n"},
+        {"Dockerfile": "COPY UI-LIBRARY.md /srv/public/\n"},
+        {"lib/docs.rs": 'include_str!("../UI-LIBRARY.md");\n'},
+        {"src/App.tsx": 'readdirSync(at).filter((f) => f.endsWith(".md"));\n'},
+        {"src/App.tsx": "readdirSync(at).filter((f) => /\\.md$/.test(f));\n"},
+        {"lib/docs.ts": 'import.meta.glob("../*.md");\n'},
+        {"lib/docs.ts": 'import.meta.glob("../UI-*", { query: "?raw" });\n'},
+        {"lib/docs.ts": 'import.meta.glob("../*.{txt,md}");\n'},
+        {"package.json": '{"scripts": {"build": "cp *.md dist/"}}\n'},
+        {"tools/copy.cmake": "file(GLOB docs **.md)\n"},
+        {"tests/test_docs.py": 'open("UI-LIBRARY.md")\n'},
+    ],
+)
+def test_a_design_file_that_a_tracked_file_can_read_refuses_the_carried_capture(
+    tmp_path: Path, others: dict[str, str]
+) -> None:
+    root = captured(tmp_path, {**DESIGNED, **others})
+    assert "UI-LIBRARY.md" in refusal(root, {"UI-LIBRARY.md": "# New\n"})
+
+
+def test_documents_and_hard_eng_files_that_name_a_design_file_keep_the_capture(
+    tmp_path: Path,
+) -> None:
+    others = {
+        "docs/guide.md": "See UI-LIBRARY.md and *.md\n",
+        ".hooks/note.py": 'DOC = "UI-LIBRARY.md"\n',
+        "node_modules/a/package.json": '{"files": ["*.md"]}\n',
+    }
+    root = captured(tmp_path, {**DESIGNED, **others})
+    assert refusal(root, {"UI-LIBRARY.md": "# New\n"}) == ""
+
+
+@pytest.mark.parametrize(
+    "build", ["angular.json", "deploy.yml", "a/b.yaml", "x.toml", "Dockerfile.web"]
+)
+def test_a_markdown_or_repository_file_that_another_build_file_names_refuses_it(
+    tmp_path: Path, build: str
+) -> None:
+    others = {build: 'copy = "CODEOWNERS content/terms.md"\n'}
+    files = {"CODEOWNERS": "one\n", "content/terms.md": "one\n"}
+    root = captured(tmp_path, {**others, **files})
+    refused = refusal(root, {name: "two\n" for name in files})
+    assert "CODEOWNERS" in refused and "content/terms.md" in refused
+
+
+@pytest.mark.parametrize(
+    ("others", "name"),
+    [
+        ({"package.json": '{"prettier": "@acme/prettier-config"}\n'}, ".prettierrc"),
+        ({".vscode/settings.json": '{"a": ".vscode/x"}\n'}, ".vscode/settings.json"),
+        ({"renovate.json": '{"ignorePaths": [".editorconfig"]}\n'}, ".editorconfig"),
+        ({"biome.json": '{"ignore": [".vscode"]}\n'}, ".vscode/settings.json"),
+    ],
+)
+def test_a_setting_that_a_tool_file_names_keeps_the_capture(
+    tmp_path: Path, others: dict[str, str], name: str
+) -> None:
+    root = captured(tmp_path, {name: "one\n", **others})
+    assert refusal(root, {name: "two\n"}) == ""

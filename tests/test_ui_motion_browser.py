@@ -504,6 +504,19 @@ def test_an_undeclared_animation_that_keeps_moving_under_reduced_motion_is_found
     ]
 
 
+def test_an_animation_that_a_media_listener_stops_is_no_reduced_motion_finding(
+    tmp_path: Path, site: str, browser: ModuleType
+) -> None:
+    body = (
+        "<div id=m class='box turn'>Turns</div><script>"
+        "const q=matchMedia('(prefers-reduced-motion: reduce)');"
+        "q.addEventListener('change',()=>{m.style.animation=q.matches?'none':''})"
+        "</script>"
+    )
+    items = motion(tmp_path, site, browser, body, KEPT_MOVING_CSS)
+    assert [(item["at"], item["why"]) for item in items] == [("Turns", "endless")]
+
+
 LOOP = (
     "<div id=m class=box>Looped</div><script>let x=0;const step=()=>{x=(x+1)%40;"
     "m.style.transform=`translateX(${x}px)`;requestAnimationFrame(step)};step()</script>"

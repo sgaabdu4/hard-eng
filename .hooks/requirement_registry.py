@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, regular_file
 from plans import _git_output, _is_test
-from project_files import GIT_LISTING, scan_exclusions
+from project_files import GIT_LISTING, left_out, scan_exclusions
 from source_scan import (
     NOT_LINE_BREAK,
     blank_spans,
@@ -210,6 +210,7 @@ def requirement_references(root: Path) -> list[tuple[str, int, str]]:
             r"(HE|REQ)-[A-Z0-9]",
             "--",
             *project_pathspec(root),
+            *left_out(),
         )
     except subprocess.CalledProcessError as error:
         if error.returncode == 1:
@@ -475,6 +476,7 @@ def copied_requirements(root: Path, entries: dict[str, tuple[str, str]]) -> list
         "--",
         ":(icase)*.md",
         *project_pathspec(root),
+        *left_out(),
     ).split("\0")
     errors: list[str] = []
     for name in sorted(set(listed) - {""}):

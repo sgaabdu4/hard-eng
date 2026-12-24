@@ -3,6 +3,7 @@
 import re
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from plan_parent import judged_changed, judged_plans
 from plans import (
@@ -13,6 +14,10 @@ from plans import (
     plan_folders,
     plan_status,
 )
+from project_files import keep
+
+if TYPE_CHECKING:
+    from plan_order import Branch
 
 HOTFIX_FILES = 6
 HOTFIX_LINES = 200
@@ -137,7 +142,8 @@ def own_problems(
     text: str,
     changed: set[str],
     head: str = "HEAD",
-) -> list[str]:
+) -> tuple[list[str], bool]:
+    """The problems of a hotfix plan, and whether other work is stacked on the hotfix."""
     problems = []
     quoted = fields(text, "Hotfix")
     if len(quoted) != 1 or not QUOTED.search(quoted[0]):
@@ -170,7 +176,7 @@ def own_problems(
             f"more than {HOTFIX_LINES} lines or {HOTFIX_FILES} files; move the rest "
             "to the follow-up plan"
         )
-    return problems
+    return problems, head == "HEAD" and len(span) > 1
 
 
 def held_problem(
@@ -252,6 +258,30 @@ def carried(root: Path, merged: str, plan: str, text: str) -> bool:
     return held_text(root, merged, plan) == text
 
 
+def landed_work(
+    branch: "Branch",
+    texts: dict[str, str],
+) -> tuple[set[str], set[str] | None, str]:
+    """The plans that the branch brings unchanged from the default branch, the commits that the default branch lacks, and the default-branch commit that the branch holds; None for the commits when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
+    if not any(map(is_hotfix_text, texts.values())) and all(
+        c.files for c in branch.commits
+    ):
+        return set(), None, ""
+    found_base = unlanded_commits(branch.root, branch.point, branch.head)
+    if found_base is None:
+        return set(), None, ""
+    merged, unlanded = found_base
+    if all(c.sha in unlanded for c in branch.commits):
+        return set(), None, ""
+    found = {
+        name
+        for name, text in texts.items()
+        if carried(branch.root, merged, name, text)
+        and not any(c.sha in unlanded and name in c.files for c in branch.commits)
+    }
+    return found, unlanded, merged
+
+
 def _is_hotfix(path: Path) -> bool:
     """Every hook run asks this of every plan, so it reads only the bytes before the first section."""
     with path.open("rb") as handle:
@@ -278,6 +308,56 @@ def _hotfix_plans(root: Path, head: str) -> list[tuple[str, str]]:
     ]
 
 
+def _own_verdict(
+    root: Path, point: str, plan: str, text: str, changed: set[str], head: str
+) -> tuple[list[str], bool]:
+    """The verdict on a plan the branch adds; read one time while a check keeps `references` open."""
+    return keep(
+        "references",
+        ("own_hotfix", str(root), point, head, plan),
+        lambda: own_problems(root, point, plan, text, changed, head),
+    )
+
+
+def _landed(root: Path) -> bool:
+    """The default branch holds HEAD and is the shipping base or the branch of this push run, so its plans are the change itself."""
+    from debt_change import ancestor, committed_base
+    from forge import release_branch
+    from ship_record import ci_target_branch
+
+    default = release_branch(root)
+    tip = f"refs/remotes/origin/{default}"
+    return ancestor(root, "HEAD", tip) and (
+        committed_base(root, tip) in {"", default} or ci_target_branch() == default
+    )
+
+
+def adds_hotfix(root: Path, point: str) -> bool:
+    """The branch adds a Hotfix plan whose `Hotfix:` line no plan of its branch point has, each one it adds is valid, and it holds no work stacked on them and removes no landed Hotfix plan."""
+    changed = judged_changed(root, point) or set()
+    added = [
+        (plan, text)
+        for plan, text in _hotfix_plans(root, "HEAD")
+        if plan in changed
+        and not _holds(root, point, plan)
+        and (not _carried(root, plan) or _landed(root))
+    ]
+    if not added:
+        return False
+    old = _hotfix_plans(root, point)
+    if any(not (root / plan).is_file() for plan, _ in old):
+        return False
+    lines = {line for _, text in old for line in fields(text, "Hotfix")}
+    verdicts = [
+        _own_verdict(root, point, plan, text, changed, "HEAD")
+        for plan, text in added
+        if lines.isdisjoint(fields(text, "Hotfix"))
+    ]
+    return bool(verdicts) and not any(
+        problems or stacked for problems, stacked in verdicts
+    )
+
+
 def hotfix_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
     """Raise for a changed Hotfix plan that breaks its form, files or cap, and for a change that touches the files of an open follow-up."""
     if point is None:
@@ -289,7 +369,7 @@ def hotfix_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
     for plan, text in _hotfix_plans(root, head):
         if plan in changed and not _holds(root, point, plan):
             if not _carried(root, plan):
-                problems += own_problems(root, point, plan, text, changed, head)
+                problems += _own_verdict(root, point, plan, text, changed, head)[0]
         elif problem := held_problem(root, plan, text, changed, head):
             problems.append(problem)
     if problems:

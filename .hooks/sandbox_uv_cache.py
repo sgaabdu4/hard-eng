@@ -211,6 +211,24 @@ def cache_environment(
     return resolved
 
 
+def uvx_cache_options(environment: Mapping[str, str]) -> list[str]:
+    """uvx skips a package's cache-dir, so Poetry's launch names the writable cache unless uvx's own settings name a cache."""
+    cache = environment.get(SANDBOX_UV_CACHE)
+    if not cache or "UV_CACHE_DIR" in environment:
+        return []
+    default = Path(environment[SANDBOX_UV_TOOLS]).parent / ".default"
+    # A gate drops XDG_CONFIG_HOME, and `/` holds no project settings.
+    read = uv_cache_directory(
+        configured=True,
+        directory=Path("/"),
+        environment={
+            **{k: v for k, v in environment.items() if k != "XDG_CONFIG_HOME"},
+            "XDG_CACHE_HOME": str(default),
+        },
+    )
+    return ["--cache-dir", cache] if read == default / "uv" else []
+
+
 def scanner_cache_for(command: list[str]) -> str | None:
     from tool_setup import UVX_TOOLS, scanner_uv_cache
 
@@ -261,6 +279,8 @@ def warm_gate_tools(targets: dict[Path, set[str]], timeout: float) -> None:
         for name in sorted(names):
             tool = f"{name}@{TOOL_VERSIONS[name]}"
             env = cache_environment(["uvx", tool], directory, os.environ)
+            if name == "poetry" and uvx_cache_options(env):
+                env["UV_CACHE_DIR"] = env[SANDBOX_UV_CACHE]
             key = (tool, env.get("UV_CACHE_DIR"), env["UV_TOOL_DIR"])
             warmups.setdefault(key, (tool, directory, env))
 

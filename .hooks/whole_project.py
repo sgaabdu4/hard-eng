@@ -42,6 +42,7 @@ from project_files import (
     is_link,
     is_plugin_mcp_path,
     keeping,
+    left_out,
     name_path,
     official_copy,
     project_names,
@@ -138,10 +139,9 @@ NEEDS_NO_LINK_FOLDERS = (
 
 
 def listed_names(root: Path) -> list[str]:
+    listing = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     listed = subprocess.check_output(
-        [*GIT_LISTING, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        text=True,
+        [*GIT_LISTING, *listing, *left_out()], cwd=root, text=True
     )
     return sorted({name for name in listed.split("\0") if name})
 
@@ -932,7 +932,7 @@ def whole_kinds(
     if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
         from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(texts):
+        if drift_hits := mcp_drift_hits(texts, root):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):

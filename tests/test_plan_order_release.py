@@ -6,10 +6,27 @@ from pathlib import Path
 import pytest
 from conftest import commit, default_policy, git
 from plan_order import order_problem
-from test_plan_order import FIX, PLAN, TEST, fix_plan, plan, write
+from test_plan_order import (
+    ASKED,
+    FIX,
+    PLAN,
+    PROPOSED,
+    ROW,
+    TEST,
+    fix_plan,
+    plan,
+    write,
+)
 
 SHIPPING = json.dumps({"shipping": {**default_policy(), "base": "develop"}})
 TAX = "def test_tax():\n    assert True\n"
+SCREEN = "web/page.tsx"
+SCREENS = json.dumps(
+    {"shipping": {**default_policy(), "base": "develop", "ui_paths": ["web/**"]}}
+)
+MORE = f"{ROW}\n- [ ] More → `{TEST}::test_more`"
+WORKS = "def test_works():\n    assert True\n"
+RULES = ("plan first", "mock first")
 BASE_REPOSITORY = "https://github.com/base/example.git"
 
 
@@ -53,6 +70,45 @@ def interleaved(root: Path, *first: tuple[str, str]) -> tuple[str, list[str]]:
         write(root, name, text)
         made.append(commit(root, f"interleaved PRs: {name}"))
     return main, made
+
+
+def landed(
+    root: Path, origin: str, rule: str, *, mock: bool = True
+) -> tuple[str, list[str]]:
+    """The last release, then request A with no plan, then request B whose plan names the test of A, or whose range holds the screen change of A."""
+    main = last_release(root, origin, ("hard-eng.gates.json", SCREENS))
+    code = (TEST, WORKS) if rule == "plan first" else (SCREEN, "<p>One</p>\n")
+    ux = (PROPOSED, ASKED) if mock else ()
+    made = []
+    for name, text in (code, (PLAN, plan(*ux).replace(ROW, MORE))):
+        write(root, name, text)
+        made.append(commit(root, f"request into develop: {name}"))
+    git(root, "update-ref", "refs/remotes/origin/develop", made[-1])
+    return main, made
+
+
+def covered(root: Path, rule: str) -> None:
+    """A commit that the shipping base lacks, whose rows and mock landed before it."""
+    if rule == "plan first":
+        write(root, TEST, WORKS + "\n\ndef test_more():\n    assert True\n")
+    else:
+        write(root, SCREEN, "<p>Two</p>\n")
+    commit(root, "a covered commit of the release request")
+
+
+def uncovered(root: Path, rule: str) -> str:
+    """A commit that the shipping base lacks, with a new test before its row or a screen change before its mock."""
+    own = "features/own/PLAN.md"
+    if rule == "plan first":
+        write(root, "tests/test_own.py", WORKS)
+        made = commit(root, "a test before its row")
+        write(root, own, plan().replace(TEST, "tests/test_own.py"))
+    else:
+        write(root, SCREEN, "<p>Two</p>\n")
+        made = commit(root, "a screen change with no mock")
+        write(root, own, plan())
+    commit(root, "the plan after it")
+    return made
 
 
 def late(root: Path, base: str, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
@@ -374,3 +430,44 @@ def test_the_policy_comes_from_the_event_not_the_range_base(
     ci_target(monkeypatch)
     found.append(late(repository, point, monkeypatch))
     assert found == [[True, True], [False, False]]
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_release_request_does_not_judge_again_a_landed_test_or_screen(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    main, made = landed(repository, BASE_REPOSITORY, rule)
+    said = [
+        rule in text and made[0][:12] in text
+        for text in verdicts(repository, main, monkeypatch)
+    ]
+    ci_target(monkeypatch)
+    found = [verdicts(repository, main, monkeypatch)]
+    covered(repository, rule)
+    found.append(verdicts(repository, main, monkeypatch))
+    assert (said, found) == ([True, True], [["", ""], ["", ""]])
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    main, made = landed(repository, BASE_REPOSITORY, rule)
+    ci_target(monkeypatch)
+    git(repository, "update-ref", "refs/remotes/origin/develop", main)
+    whole = verdicts(repository, main, monkeypatch)
+    git(repository, "update-ref", "refs/remotes/origin/develop", made[-1])
+    ci_target(monkeypatch, branch="develop")
+    task = verdicts(repository, main, monkeypatch)
+    assert [made[0][:12] in text for text in whole + task] == [True] * 4
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_a_landed_fault_does_not_hide_a_late_commit_of_the_release_request(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    main, _ = landed(repository, BASE_REPOSITORY, rule, mock=False)
+    ci_target(monkeypatch)
+    made = uncovered(repository, rule)
+    found = verdicts(repository, main, monkeypatch)
+    assert [rule in text and made[:12] in text for text in found] == [True, True]

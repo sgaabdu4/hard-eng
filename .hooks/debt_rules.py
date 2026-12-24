@@ -25,7 +25,7 @@ def rule_key(header: str) -> str:
 
 
 def never_recorded(key: str, hit: str) -> bool:
-    """A hit about a secret or a deploy with no Sentry DSN is never old debt: a whole rule about secrets, an env-config hit that stores one or deploys with no DSN, or a plugin MCP secret finding."""
+    """A hit about a secret or a deploy with no Sentry DSN is never old debt: a whole rule about secrets, an env-config hit that stores one or deploys with no DSN, a plugin MCP secret finding, or a clash with the user's own Codex config, which is no part of the project."""
     if key in NEVER_RULES:
         return True
     if key == "HE-ENV-CONFIG":
@@ -37,6 +37,10 @@ def never_recorded(key: str, hit: str) -> bool:
         from agy_plugins import PLUGIN_SECRET_FINDINGS
 
         return any(found in hit for found in PLUGIN_SECRET_FINDINGS)
+    if key == "Cross-provider MCP drift":
+        from agy_plugins import JOIN_FINDING
+
+        return JOIN_FINDING in hit
     return False
 
 

@@ -108,11 +108,11 @@ def test_a_head_that_crashes_where_the_base_ends_the_same_way_gets_no_verdict(
 def test_a_stop_that_finds_nothing_to_check_gets_no_verdict(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source, base, _ = hooks_repository(tmp_path)
+    source, base, head = hooks_repository(tmp_path)
     case = case_repository(tmp_path)
     git(case, "rm", "-q", "marker.txt")
     git(case, "commit", "-qm", "no change")
-    lines = run_command(capsys, source, case, base, base, "--entry", "stop")
+    lines = run_command(capsys, source, case, base, head, "--entry", "stop")
     assert any(
         line.startswith("stop: no verdict, the runs did not reach the gates")
         for line in lines
@@ -527,13 +527,20 @@ def test_a_real_refused_push_shows_the_refusal_as_each_side_last_line(
     git(case, "switch", "-q", "-c", "work")
     (case / "readme.txt").write_text("two\n")
     commit(case, "two")
+    source = tmp_path / "source"
+    git(tmp_path, "clone", "-q", "--shared", str(SOURCE), str(source))
+    git(source, "config", "user.name", "Fixture")
+    git(source, "config", "user.email", "fixture@example.invalid")
+    hook_work_case.link_submodules(SOURCE, source)
+    (source / ".hooks/added.py").write_text("")
+    commit(source, "one more hook file")
     words = [
         "--source",
-        str(SOURCE),
+        str(source),
         "--case",
         str(case),
         "--base",
-        "HEAD",
+        "HEAD~1",
         "--head",
         "HEAD",
     ]

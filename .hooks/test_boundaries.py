@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import has_py_test, same_py_non_test
+from py_test_boundaries import has_py_test, same_py_non_test, same_py_test
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
@@ -751,6 +751,104 @@ def match_test_title(
         ):
             return " ".join([*groups, name])
     return None
+
+
+def _string_step(text: str, pos: int, waits: list[str], is_dart: bool) -> int | None:
+    mark = waits[-1]
+    if text.startswith(mark, pos):
+        waits.pop()
+        return pos + len(mark)
+    if text.startswith("${", pos) and (is_dart or mark == "`"):
+        waits.append("}")
+        return pos + 2
+    if text[pos] == "\n" and mark in ("'", '"'):
+        return None
+    return pos + (2 if text[pos] == "\\" else 1)
+
+
+def _string_start(text: str, pos: int, waits: list[str], is_dart: bool) -> int | None:
+    char = text[pos]
+    mark = char * 3 if is_dart and text.startswith(char * 3, pos) else char
+    start = pos + len(mark)
+    if not (is_dart and re.search(r"(?<!\w)r$", text[max(0, pos - 2) : pos])):
+        waits.append(mark)
+        return start
+    end = text.find(mark, start)
+    if end < 0 or (len(mark) == 1 and "\n" in text[start:end]):
+        return None
+    return end + len(mark)
+
+
+def _code_step(text: str, pos: int, waits: list[str], is_dart: bool) -> int | None:
+    char = text[pos]
+    if text.startswith(("//", "/*"), pos):
+        return _skip_ws(text, pos)
+    if char in "\"'`":
+        return _string_start(text, pos, waits, is_dart)
+    if closer := {"(": ")", "[": "]", "{": "}"}.get(char):
+        waits.append(closer)
+    elif char in ")]}" and char != waits.pop():
+        return None
+    return pos + 1
+
+
+def _call_end(text: str, pos: int | None, *, is_dart: bool) -> int | None:
+    """The end of the JS/TS or Dart call whose arguments go on at `pos`; None when a bracket, string or comment in it does not close."""
+    waits = [")"]
+    while waits and pos is not None and pos < len(text):
+        step = _string_step if waits[-1][0] in "\"'`" else _code_step
+        pos = step(text, pos, waits, is_dart)
+    return None if waits else pos
+
+
+def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
+    """The lines of the call that is the one JS/TS or Dart test titled `name`, from its first word to its closing parenthesis, as they are when a string can span lines; empty when not exactly one has that title, its end is not found or code follows it."""
+    calls = DART_GROUPS if is_dart else JS_GROUPS
+    groups, leaf = grouped_name(name) or ((), name)
+    spans = [
+        span
+        for held, title, _, span, _ in _extract_declarations(text, calls)
+        if title == name
+        or (groups and title == leaf and ends_with_groups(held, groups))
+    ]
+    if len(spans) != 1:
+        return []
+    title_at, title_end = spans[0]
+    scanned = text if is_dart else _mask_js_regex(text)
+    end = _call_end(scanned, title_end, is_dart=is_dart)
+    for token in TITLE_TOKENS[calls].finditer(scanned, 0, title_at):
+        if end is None or not token.group(2):
+            continue
+        parsed = _parse_decl_title(text, scanned, token.end(), token.group(3) or "")
+        if parsed is not None and parsed[2] == title_at:
+            call = text[token.start() : end]
+            if scanned[end:].lstrip(" \t")[:1] not in tuple("\r\n;,)}/") + ("",):
+                return []
+            if any(mark in call for mark in ("`", "'''", '"""')):
+                return call.splitlines()
+            return [line.strip() for line in call.splitlines() if line.strip()]
+    return []
+
+
+def holds_test(path: str, text: str | None, node: str) -> bool:
+    """Whether a text holds the test of this full title or node, in a language whose test bodies are read."""
+    if path.endswith(".py"):
+        from py_test_boundaries import binds_py_test
+
+        return binds_py_test(text or "", node)
+    is_dart = path.lower().endswith(".dart")
+    return match_test_title(text or "", node, is_dart=is_dart) is not None
+
+
+def same_test(path: str, before: str, after: str, node: str) -> bool:
+    """Whether both texts hold the test `node` with the same body; False in a language whose test bodies are not read."""
+    if path.endswith(".py"):
+        return same_py_test(before, after, node)
+    if (suffix := PurePosixPath(path).suffix.lower()) not in TEMPLATE_SUFFIXES:
+        return False
+    is_dart = suffix == ".dart"
+    lines = _title_test_lines(before, node, is_dart=is_dart)
+    return bool(lines) and lines == _title_test_lines(after, node, is_dart=is_dart)
 
 
 def _strip_rust_tests(source: str) -> str:

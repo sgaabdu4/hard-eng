@@ -741,7 +741,7 @@ def test_a_sole_update_that_changes_a_gate_entry_keeps_its_new_lines_for_ci(
     ruff: Gate = {**RUFF, "command": [*RUFF["command"], "--select", "ALL"]}
     groups: list[Group] = [{"path": ".", "checks": [ruff, PYREFLY]}]
     gates_file(project, [ruff, PYREFLY])
-    commit(project, "Update Hard Eng")
+    commit(project, "Update Hard Eng to c")
     found = (FOUND[0], {**FOUND[1], "./ruff": FINDING + "b.py:1:1: F2 new\n"})
     assert debt.record(project, groups, *found) == 0
     record = debt.load_record(project)

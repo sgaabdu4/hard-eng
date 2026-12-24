@@ -329,9 +329,9 @@ def count_table(lines: list[str], entry: str) -> dict[str, list[int]]:
 def test_a_tree_against_its_own_copy_does_no_more_work(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source, base, _ = hooks_repository(tmp_path)
+    source, base, head = hooks_repository(tmp_path)
     lines = run_command(
-        capsys, source, case_repository(tmp_path), base, base, "--entry", "session"
+        capsys, source, case_repository(tmp_path), base, head, "--entry", "session"
     )
     assert verdicts(lines)["session"][0] == "yes", lines
     assert "  file opens by path:" not in lines
@@ -637,13 +637,13 @@ def test_the_clone_path_holds_no_link(
 def test_uncommitted_hook_edits_are_not_measured(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    source, _, head = hooks_repository(tmp_path)
+    source, base, _ = hooks_repository(tmp_path)
     edited = source / ".hooks/fakework.py"
     edited.write_text(
         edited.read_text().replace("    pass", "    open(__file__).close()")
     )
     lines = run_command(
-        capsys, source, case_repository(tmp_path), head, "HEAD", "--entry", "session"
+        capsys, source, case_repository(tmp_path), base, "HEAD", "--entry", "session"
     )
     assert verdicts(lines)["session"][0] == "yes", lines
 

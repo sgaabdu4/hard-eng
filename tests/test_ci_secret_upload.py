@@ -6,7 +6,7 @@ from pathlib import Path
 import gitlab_ci
 import pytest
 from ci_cache import mise_token_hits
-from ci_secret_upload import secret_upload_hits
+from ci_secret_upload import github_secret_names, secret_upload_hits
 from conftest import SOURCE
 from test_ci_cache import workflow
 from test_gate_hygiene import _wf, _workflow_repo
@@ -536,3 +536,52 @@ def test_a_failure_upload_that_reads_a_secret_is_blocked_by_the_full_check(
     (tmp_path / "repo/.github/workflows/e2e.yml").unlink()
     with pytest.raises(ValueError, match=r"(?s)CI secret upload:.*job e2e"):
         validate_whole_project(root)
+
+
+SECRET_FORMS = {
+    "dotted": "secrets.API_TOKEN",
+    "indexed": "secrets['API_TOKEN']",
+    "whole": "toJSON(secrets)",
+    "lowercase": "secrets.api_token",
+}
+WRAPPERS = {
+    "plain": "{read}",
+    "braces in a format string": 'format(\'{{{{"key":"{{0}}"}}}}\', {read})',
+    "a string that closes": "contains('a }}}} b', {read})",
+    "a string that opens": "format('${{{{ {{0}}', {read})",
+    "both in one string": "format('${{{{ x }}}} {{0}}', {read})",
+    "a doubled quote": "format('it''s }}}} {{0}}', {read})",
+    "the string after the read": "format('{{0}} {{1}}', {read}, '}}}}')",
+    "two strings": "format('}}}}{{0}}{{1}}', '}}}}', {read})",
+    "lines": 'format(\n  \'{{{{"a": "{{0}}"}}}}\',\n  {read})',
+}
+
+
+@pytest.mark.parametrize("wrapper", WRAPPERS)
+@pytest.mark.parametrize("form", SECRET_FORMS)
+def test_a_quoted_string_does_not_end_an_expression(form: str, wrapper: str) -> None:
+    expected = github_secret_names(f"${{{{ {SECRET_FORMS[form]} }}}}")
+    read = WRAPPERS[wrapper].format(read=SECRET_FORMS[form])
+    text = f"${{{{ {read} }}}}"
+    assert expected
+    assert github_secret_names(text) == expected, text
+    assert github_secret_names(f"a {text} b ${{{{ secrets.OTHER }}}}") == sorted(
+        [*expected, "OTHER"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("${{ 'unclosed }} secrets.A", []),
+        ("${{ secrets.A }} it's ${{ secrets.B }}", ["A", "B"]),
+        ("${{ 'unclosed secrets.A }}", ["A"]),
+        ("${{ x }} secrets.A ${{ y }}", []),
+        ("secrets.A }}", []),
+        ("${{ secrets.A", []),
+    ],
+)
+def test_an_expression_with_no_quoted_braces_reads_as_before(
+    text: str, names: list[str]
+) -> None:
+    assert github_secret_names(text) == names
