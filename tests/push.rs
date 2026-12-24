@@ -743,7 +743,7 @@ fn marked_line(text: &str) -> Result<&str, Box<dyn Error>> {
     let mut marked = text.lines().filter(|line| line.contains(MARK));
     let line = marked.next().ok_or("no marked line")?;
     assert_eq!(marked.next(), None, "{text}");
-    assert!(line.contains("hard-eng push"), "{line}");
+    assert!(line.contains("\"$hard_eng\" push"), "{line}");
     Ok(line)
 }
 

@@ -15,8 +15,8 @@ use support::write;
 type Tested = Result<(), Box<dyn Error>>;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_hard-eng");
-const LOCK: &str = ".hard-eng/hard-eng.lock";
-const LAUNCHER: &str = ".hard-eng/hard-eng";
+const LOCK: &str = ".he/hard-eng.lock";
+const LAUNCHER: &str = ".he/hard-eng";
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 const PATH: &str = "/usr/bin:/bin";
 
@@ -190,13 +190,11 @@ fn a_project_with_a_lock_file_gets_the_files_that_start_its_program() -> Tested 
     let project = Project::new("pin-files")?;
     let said = project.installed()?;
     assert!(
-        said.contains(
-            ".hard-eng/fetch.sh, .hard-eng/hard-eng, hard-eng.json, .github/workflows/ci.yml"
-        ),
+        said.contains(".he/fetch.sh, .he/hard-eng, hard-eng.json, .github/workflows/ci.yml"),
         "{said}"
     );
     assert_eq!(
-        project.read(".hard-eng/fetch.sh")?,
+        project.read(".he/fetch.sh")?,
         fs::read_to_string("release/fetch.sh")?
     );
     let mode = fs::metadata(project.root.join(LAUNCHER))?.permissions();
@@ -220,9 +218,9 @@ fn a_project_with_a_lock_file_gets_the_files_that_start_its_program() -> Tested 
 #[test]
 fn a_project_without_a_lock_file_gets_none_of_them() -> Tested {
     let project = Project::new("pin-none")?;
-    fs::remove_dir_all(project.root.join(".hard-eng"))?;
+    fs::remove_dir_all(project.root.join(".he"))?;
     project.installed()?;
-    for name in [".hard-eng", ".github", "hard-eng.json"] {
+    for name in [".he", ".github", "hard-eng.json"] {
         assert!(!project.root.join(name).exists(), "{name}");
     }
     let hooks = project.read(".claude/settings.json")?;
@@ -378,6 +376,14 @@ fn install_refuses_a_lock_file_that_names_another_program() -> Tested {
 }
 
 #[test]
+fn install_refuses_a_lock_file_that_git_ignores() -> Tested {
+    let project = Project::new("pin-ignored")?;
+    project.git(&["rm", "-q", "--cached", LOCK])?;
+    write(&project.root, ".gitignore", ".he/\n")?;
+    project.refused("Git ignores .he/hard-eng.lock")
+}
+
+#[test]
 fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
     let project = Project::new("pin-workflow-own")?;
     write(&project.root, WORKFLOW, "name: mine\n")?;
@@ -455,7 +461,7 @@ fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Test
     );
     let codex = fs::read_to_string(app.join(".codex/hooks.json"))?;
     assert!(
-        codex.contains("--show-toplevel)/apps/one/.hard-eng/hard-eng"),
+        codex.contains("--show-toplevel)/apps/one/.he/hard-eng"),
         "{codex}"
     );
     assert!(!project.root.join(WORKFLOW).exists());
