@@ -742,6 +742,86 @@ fn a_test_file_is_no_fix() -> Tested {
 }
 
 #[test]
+fn a_stored_snapshot_or_a_mock_alone_is_no_fix() -> Tested {
+    let project = Project::new("plan-snapshot-as-fix")?;
+    let stored = "packages/app/__snapshots__/total.test.ts.snap";
+    let mock = "packages/app/__mocks__/rate.ts";
+    let row = |fixes: &[&str]| {
+        let row = regression_row("total-is-kept", TEST, NAME, "FIXES");
+        criteria(&[row.replace("FIXES", &fixes.join("\",\""))])
+    };
+    project.commit(&[(CRITERIA, &row(&[stored, mock])), (TEST, &plain_test())])?;
+    project.commit(&[(stored, "// one\n"), (mock, "export {};\n")])?;
+    let wanted = "proof.fixes names only stored snapshots, mocks and fixtures";
+    for moment in ["plan", "verify"] {
+        project.plan(moment)?.says(1, &[wanted]);
+    }
+    project.commit(&[(CRITERIA, &row(&[stored, FIX])), (FIX, FIXED)])?;
+    project.plan("verify")?.says(0, &["proved;"]);
+    Ok(())
+}
+
+#[test]
+fn a_regression_row_that_no_work_can_prove_is_told_before_the_work() -> Tested {
+    let project = Project::new("plan-hopeless-row")?;
+    let old = "packages/app/old.test.ts";
+    let landed = project.commit(&[(
+        old,
+        "import { test } from \"bun:test\";\ntest(\"is old\", () => {});\n// more\n",
+    )])?;
+    let told = |row: String| -> Result<Told, Box<dyn Error>> {
+        project.write(&[(CRITERIA, &criteria(&[row]))])?;
+        project.plan_from(&landed, "plan")
+    };
+    told(regression_row("new", TEST, NAME, FIX))?.says(0, &["waiting"]);
+    told(regression_row("new", old, "is old", FIX))?
+        .says(1, &["row 1 (new): the base already holds this test"]);
+    told(regression_row("new", TEST, NAME, old))?.says(
+        1,
+        &[&format!(
+            "row 1 (new): proof.fixes names the test file {old}"
+        )],
+    );
+    let manifest = "{\"name\":\"t\",\"private\":true,\"workspaces\":[\"packages/*\"],\"devDependencies\":{\"@playwright/test\":\"1.0.0\"}}\n";
+    let page = "packages/app/pay.spec.ts";
+    let test = "import { test } from \"@playwright/test\";\ntest(\"can pay\", async () => {});\n";
+    project.write(&[("package.json", manifest), (page, test)])?;
+    told(regression_row("new", page, "can pay", FIX))?
+        .says(1, &["row 1 (new): Playwright runs", "regression"]);
+    told(test_row("new", "journey", page, "can pay"))?.says(0, &["in form"]);
+    Ok(())
+}
+
+#[test]
+fn a_test_that_answers_in_another_way_each_time_proves_nothing() -> Tested {
+    let project = Project::new("plan-random-test")?;
+    let runs = project.top.with_file_name("runs.txt");
+    let runs = hard_eng::git::path_text(&runs)?.to_owned();
+    let with = |folder: &str, name: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ existsSync, writeFileSync }} from \"node:fs\";\nimport {{ tmpdir }} from \"node:os\";\ntest(\"{name}\", () => {{\n  const file = {folder};\n  const isWarm = existsSync(file);\n  writeFileSync(file, \"\");\n  expect(isWarm).toBe(true);\n}});\n"
+        )
+    };
+    // The first run fails, and each later one passes, with the same code.
+    project.commit(&[
+        (CRITERIA, &criteria(&[total_row()])),
+        (TEST, &with(&format!("{runs:?}"), NAME)),
+    ])?;
+    project.commit(&[(FIX, &format!("{BROKEN}// more\n"))])?;
+    let told = project.plan("verify")?;
+    told.says(1, &["passed when it ran there again"]);
+    told.lacks(&["proved;"]);
+
+    // Each run has a temporary folder of its own, so none finds what another one left there.
+    project.commit(&[(TEST, &with("`${tmpdir()}/warm`", NAME))])?;
+    project.commit(&[(FIX, &format!("{BROKEN}// again\n"))])?;
+    project
+        .plan("verify")?
+        .says(1, &["on the head the test fails"]);
+    Ok(())
+}
+
+#[test]
 fn a_fault_that_came_and_went_in_the_branch_is_no_regression() -> Tested {
     let project = Project::new("plan-own-fault")?;
     let landed = project.commit(&[(FIX, FIXED)])?;
