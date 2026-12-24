@@ -716,6 +716,7 @@ fn a_file_that_comes_after_the_checks_keeps_the_worktree() -> Tested {
     )?;
     let out = world.tidy()?;
     out.kept(&done, "late.txt")?;
+    out.kept(&done, "its containers are already removed")?;
     assert!(late.exists() && world.has_branch("done")?);
     Ok(())
 }
@@ -830,5 +831,19 @@ fn a_branch_that_another_worktree_rebases_stays() -> Tested {
     assert!(world.has_branch("done")?, "{}", out.all);
     assert!(!out.all.contains("with its branch done"), "{}", out.all);
     assert_eq!(out.code, Some(0), "{}", out.all);
+    Ok(())
+}
+
+#[test]
+fn a_docker_that_does_not_answer_is_asked_one_time_in_a_run() -> Tested {
+    let world = World::new("tidy-docker-once")?;
+    let first = world.merged("first")?;
+    let second = world.merged("second")?;
+    world.fetch()?;
+    fs::write(world.docker.join("fail"), "")?;
+    let out = world.tidy()?;
+    out.kept(&first, "Cannot connect")?;
+    out.kept(&second, "Cannot connect")?;
+    assert_eq!(world.calls().len(), 1, "{:?}", world.calls());
     Ok(())
 }
