@@ -474,10 +474,11 @@ def record_path(
 
 
 class Record(NamedTuple):
-    """The counted runs and the named opens of the base and the control."""
+    """The counted runs and the named opens of the base and the control, and the counts of the unmeasured base run before them."""
 
     counted: dict[str, list[dict[str, int | str | bool]]]
     opened: dict[str, OpenCounts]
+    unmeasured: dict[str, int]
 
 
 def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None:
@@ -495,9 +496,12 @@ def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None
             )
             for side in counted
         }
+        unmeasured = {name: int(count) for name, count in held["unmeasured"].items()}
+        if needed - {"ending"} - unmeasured.keys():
+            return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return Record(counted, opened)
+    return Record(counted, opened, unmeasured)
 
 
 def save_record(path: Path, record: Record) -> None:
@@ -509,7 +513,7 @@ def save_record(path: Path, record: Record) -> None:
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         partial = path.with_suffix(f".{os.getpid()}")
-        partial.write_text(json.dumps({"counted": record.counted, "opened": opened}))
+        partial.write_text(json.dumps({**record._asdict(), "opened": opened}))
         partial.replace(path)
         held = sorted(path.parent.glob("*.json"), key=os.path.getmtime, reverse=True)
         for old in held[KEPT_RECORDS:]:
