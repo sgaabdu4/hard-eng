@@ -10,7 +10,8 @@ use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
 use hard_eng::stage_host::job_spec;
-use hard_eng::stage_run::{Event, Fault, Place, Push, event, known_jobs, report, run};
+use hard_eng::stage_run::{Event, Fault, Owners, Place, Push, event, known_jobs, report, run};
+use hard_eng::verify::Reports;
 use hard_eng::work::Tool;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -726,6 +727,7 @@ struct World {
     jobs: Option<Value>,
     artifacts: Option<Value>,
     blob: Option<Vec<u8>>,
+    verify: Option<Vec<u8>>,
     pause: Duration,
     limits: Limits,
     next: Vec<(&'static str, &'static str)>,
@@ -768,6 +770,7 @@ fn whole_world(repo: &Repo) -> Result<World, Box<dyn Error>> {
         ]})),
         jobs: Some(json!({"total_count": 0, "jobs": []})),
         blob: Some(archive(repo)?),
+        verify: None,
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
         next: Vec::new(),
@@ -803,7 +806,9 @@ fn serve_world(world: World) -> std::io::Result<fake_host::Fake> {
         } else if let Some(id) = zip {
             Reply::redirect(format!("http://127.0.0.1:{port}/blob/{id}"))
         } else if path.starts_with("/blob/") {
-            world.blob.clone().map_or_else(Reply::missing, Reply::bytes)
+            let own = world.verify.clone().filter(|_| path == "/blob/12");
+            own.or_else(|| world.blob.clone())
+                .map_or_else(Reply::missing, Reply::bytes)
         } else {
             Reply::missing()
         };
@@ -823,8 +828,12 @@ fn reported(
     reported_in(repo, world, push, listed, &repo.root.join("proj"))
 }
 
-fn no_owner(_: &Path, _: &str) -> Result<Keys, String> {
-    Err("the owner is not given in this test".to_owned())
+fn no_owner() -> Owners<'static> {
+    const ABSENT: &str = "the owner is not given in this test";
+    Owners {
+        check: &|_, _| Err(ABSENT.to_owned()),
+        verify: &|_, _, _| Err(ABSENT.to_owned()),
+    }
 }
 
 fn reported_in(
@@ -834,7 +843,7 @@ fn reported_in(
     listed: Option<Vec<&'static str>>,
     project: &Path,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
-    reported_with(repo, world, push, listed, project, &no_owner)
+    reported_with(repo, world, push, listed, project, no_owner())
 }
 
 fn reported_with(
@@ -843,7 +852,7 @@ fn reported_with(
     push: &Push,
     listed: Option<Vec<&'static str>>,
     project: &Path,
-    owner: &dyn Fn(&Path, &str) -> Result<Keys, String>,
+    owners: Owners,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
     let limits = world.limits;
     let fake = serve_world(world)?;
@@ -852,7 +861,7 @@ fn reported_with(
         top: &repo.root,
         project,
     };
-    let lines = report(push, &place, &host, listed, owner);
+    let lines = report(push, &place, &host, listed, owners);
     assert!(
         lines.iter().all(|line| !line.contains(TOKEN)),
         "a printed line holds the token"
@@ -903,6 +912,7 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "job js-lint: run no-prior".to_owned(),
             "job js-test: run no-prior".to_owned(),
             "key js-lint: no record, the job of a request run is not read".to_owned(),
+            "key js-test: no record, the job of a request run is not read".to_owned(),
             format!("gap {head} js-lint jobs.jobs[].name"),
             format!("gap {head} js-test jobs.jobs[].name"),
         ]
@@ -1416,7 +1426,7 @@ fn the_kept_line_counts_each_reply_that_could_not_be_kept() -> Result<(), Box<dy
         "--keep",
         keep_text,
     ];
-    let (lines, code) = run(&words, &get, &read, &connect, &no_owner);
+    let (lines, code) = run(&words, &get, &read, &connect, no_owner());
     assert_eq!(code, 0);
     assert_eq!(
         lines.iter().rev().take(2).collect::<Vec<_>>(),
@@ -1583,6 +1593,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
             {"id": 12, "name": "records-verify-1", "expired": false, "workflow_run": owner}
         ]})),
         blob: Some(writer.finish()?.into_inner()),
+        verify: None,
         pause: Duration::ZERO,
         limits: hard_eng::stage_run::limits(),
         next: Vec::new(),
@@ -1878,66 +1889,60 @@ fn keys_in_place(lines: &[String]) -> bool {
     })
 }
 
-fn lint_archive(repo: &Repo, names: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
+const BOTH: [(&str, Class); 2] = [("js-lint", Class::Tree), ("js-test", Class::Diff)];
+
+fn records_archive(repo: &Repo, folders: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
-    for name in names {
-        writer.start_file(*name, options)?;
-        writer.write_all(
-            earlier_record(repo, "js-lint", Class::Tree, &RECORDS_PATHS)?
-                .to_json()?
-                .as_bytes(),
-        )?;
+    for folder in folders {
+        for (job, class) in BOTH {
+            writer.start_file(format!("{folder}/{job}.json"), options)?;
+            writer.write_all(
+                earlier_record(repo, job, class, &RECORDS_PATHS)?
+                    .to_json()?
+                    .as_bytes(),
+            )?;
+        }
     }
     Ok(writer.finish()?.into_inner())
 }
 
 #[test]
-fn each_check_job_of_the_list_prints_one_key_line_for_its_record_side() -> Result<(), Box<dyn Error>>
-{
+fn each_job_of_the_list_prints_one_key_line_for_its_record_side() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-records")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
     let covering = || covering_world(&repo, &repo.head, &RECORDS_PATHS);
     let mut rows = vec![(
-        "the jobs of the run name no check job",
+        "the jobs of the run name no host job of ours",
         whole_world(&repo)?,
-        "key js-lint: no record, the job of a request run is not read",
+        "no record, the job of a request run is not read",
     )];
     let mut world = covering()?;
-    world.blob = Some(lint_archive(&repo, &[])?);
-    rows.push((
-        "the archive holds no record of the job",
-        world,
-        "key js-lint: no record",
-    ));
+    world.blob = Some(records_archive(&repo, &[])?);
+    rows.push(("the archive holds no record of the job", world, "no record"));
     let mut world = covering()?;
     if let Some(artifacts) = world.artifacts.as_mut() {
-        artifacts["artifacts"][0]["expired"] = json!(true);
+        for at in [0, 1] {
+            artifacts["artifacts"][at]["expired"] = json!(true);
+        }
     }
     rows.push((
-        "the archive of the check job expired",
+        "the archive expired",
         world,
-        "key js-lint: no record, the archive expired",
+        "no record, the archive expired",
     ));
     let mut world = covering()?;
     world.blob = Some(b"not a zip".to_vec());
-    rows.push((
-        "the archive is not read",
-        world,
-        "key js-lint: record not read",
-    ));
+    rows.push(("the archive is not read", world, "record not read"));
     let mut world = covering()?;
-    world.blob = Some(lint_archive(
-        &repo,
-        &["one/js-lint.json", "two/js-lint.json"],
-    )?);
+    world.blob = Some(records_archive(&repo, &["one", "two"])?);
     rows.push((
         "the archive holds two records of the job",
         world,
-        "key js-lint: record not read, named twice",
+        "record not read, named twice",
     ));
     let mut wrong = Vec::new();
-    for (case, world, want) in rows {
+    for (case, world, said) in rows {
         let (lines, _) = reported_in(
             &repo,
             world,
@@ -1945,7 +1950,8 @@ fn each_check_job_of_the_list_prints_one_key_line_for_its_record_side() -> Resul
             Some(vec!["js-lint", "js-test"]),
             &repo.root,
         )?;
-        if key_lines(&lines) != [want] || !keys_in_place(&lines) {
+        let want = BOTH.map(|(job, _)| format!("key {job}: {said}"));
+        if key_lines(&lines) != want || !keys_in_place(&lines) {
             wrong.push(format!("{case}: got {lines:#?}, want {want:?}"));
         }
     }
@@ -1953,11 +1959,11 @@ fn each_check_job_of_the_list_prints_one_key_line_for_its_record_side() -> Resul
     Ok(())
 }
 
-fn lint_world(repo: &Repo, record: &Record) -> Result<World, Box<dyn Error>> {
+fn one_record_world(repo: &Repo, job: &str, record: &Record) -> Result<World, Box<dyn Error>> {
     let mut world = covering_world(repo, &repo.head, &RECORDS_PATHS)?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file(
-        "records/js-lint.json",
+        format!("records/{job}.json"),
         zip::write::SimpleFileOptions::default(),
     )?;
     writer.write_all(record.to_json()?.as_bytes())?;
@@ -1982,11 +1988,20 @@ fn keys_of(tree: &str, jobs: &[(&str, Result<&str, &str>)], refused: Option<&str
 }
 
 #[test]
-fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
+fn the_key_line_of_a_job_with_a_record_compares_it_with_the_key_of_its_owner()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-owner")?;
-    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
-    let record = earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?;
+    let mut wrong = Vec::new();
+    for (job, class) in BOTH {
+        wrong.extend(owner_rows(&repo, job, class)?);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+fn owner_rows(repo: &Repo, job: &str, class: Class) -> Result<Vec<String>, Box<dyn Error>> {
+    let push = push_of(repo, &repo.pushed, Some(&repo.before))?;
+    let record = earlier_record(repo, job, class, &RECORDS_PATHS)?;
     let key = record.inputs.clone();
     let other = "2".repeat(64);
     let tree = repo.tree.clone();
@@ -2002,73 +2017,73 @@ fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
         (
             "the owner key is the key of the record",
             record.clone(),
-            Ok(keys_of(&tree, &[("js-lint", Ok(&key))], None)),
-            "key js-lint: key equal: yes",
+            Ok(keys_of(&tree, &[(job, Ok(&key))], None)),
+            "key equal: yes",
         ),
         (
             "the record names another tree",
             moved(Some(&"c".repeat(40)), None),
-            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
-            "key js-lint: key equal: no, other tree",
+            Ok(keys_of(&tree, &[(job, Ok(&other))], None)),
+            "key equal: no, other tree",
         ),
         (
             "the record names another base",
             moved(None, Some(A40)),
-            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
-            "key js-lint: key equal: no, other base",
+            Ok(keys_of(&tree, &[(job, Ok(&other))], None)),
+            "key equal: no, other base",
         ),
         (
             "the record names the same tree and base and another key",
             record.clone(),
-            Ok(keys_of(&tree, &[("js-lint", Ok(&other))], None)),
-            "key js-lint: key equal: no, other inputs",
+            Ok(keys_of(&tree, &[(job, Ok(&other))], None)),
+            "key equal: no, other inputs",
         ),
         (
             "the owner cannot read the project",
             record.clone(),
             Err("the project cannot be read".to_owned()),
-            "key js-lint: not computed, the project cannot be read",
+            "not computed, the project cannot be read",
         ),
         (
             "the cause holds line ends",
             record.clone(),
             Err("git failed: hint\nerror: bad tree\r\n".to_owned()),
-            "key js-lint: not computed, git failed: hint error: bad tree",
+            "not computed, git failed: hint error: bad tree",
         ),
         (
             "the owner refuses the key of the job",
             record.clone(),
             Ok(keys_of(
                 &tree,
-                &[("js-lint", Err("the settings cannot be read"))],
+                &[(job, Err("the settings cannot be read"))],
                 None,
             )),
-            "key js-lint: not computed, the settings cannot be read",
+            "not computed, the settings cannot be read",
         ),
         (
             "the owner makes no key for the job",
             record.clone(),
             Ok(keys_of(&tree, &[], None)),
-            "key js-lint: not computed, the owner makes no key for this job on this tree",
+            "not computed, the owner makes no key for this job on this tree",
         ),
         (
             "the owner refuses every job of the project",
             record.clone(),
             Ok(keys_of(&"d".repeat(40), &[], Some("nothing is installed"))),
-            "key js-lint: not computed, nothing is installed",
+            "not computed, nothing is installed",
         ),
         (
             "the owner read a work tree that is not the pushed tree",
             record.clone(),
-            Ok(keys_of(&"d".repeat(40), &[("js-lint", Ok(&key))], None)),
-            "key js-lint: not computed, the work tree is not the pushed tree",
+            Ok(keys_of(&"d".repeat(40), &[(job, Ok(&key))], None)),
+            "not computed, the work tree is not the pushed tree",
         ),
     ];
     let mut wrong = Vec::new();
     for (case, written, answer, want) in rows {
-        let asked = Cell::new(0);
-        let owner = |project: &Path, before: &str| {
-            asked.set(asked.get() + 1);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let owner = |name: &'static str, project: &Path, before: &str| {
+            asked.borrow_mut().push(name);
             if project == repo.root && before == repo.before {
                 answer.clone()
             } else {
@@ -2076,40 +2091,127 @@ fn the_key_line_of_a_check_job_with_a_record_compares_it_with_the_owner_key()
             }
         };
         let (lines, _) = reported_with(
-            &repo,
-            lint_world(&repo, &written)?,
+            repo,
+            one_record_world(repo, job, &written)?,
             &push,
             Some(vec!["js-lint", "js-test"]),
             &repo.root,
-            &owner,
+            Owners {
+                check: &|project, before| owner("js-lint", project, before),
+                verify: &|project, before, _| owner("js-test", project, before),
+            },
         )?;
-        if key_lines(&lines) != [want] || !keys_in_place(&lines) || asked.get() != 1 {
+        let want = BOTH.map(|(name, _)| {
+            let said = if name == job { want } else { "no record" };
+            format!("key {name}: {said}")
+        });
+        if key_lines(&lines) != want || !keys_in_place(&lines) || *asked.borrow() != [job] {
             wrong.push(format!(
-                "{case}: asked {} times, got {lines:#?}, want {want:?}",
-                asked.get()
+                "{job}, {case}: asked {:?}, got {lines:#?}, want {want:?}",
+                asked.borrow()
             ));
         }
     }
-    let asked = Cell::new(0);
-    let owner = |_: &Path, _: &str| {
-        asked.set(asked.get() + 1);
-        Err("asked".to_owned())
+    Ok(wrong)
+}
+
+#[test]
+fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its_jobs()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-key-asked")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let checks = [("js-format", Class::Tree), ("js-lint", Class::Tree)];
+    let tests = [
+        ("js-test", Class::Diff),
+        ("changed-lines-covered", Class::Diff),
+    ];
+    let mut full = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (job, class) in checks.into_iter().chain(tests) {
+        let record = earlier_record(&repo, job, class, &RECORDS_PATHS)?;
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.write_all(record.to_json()?.as_bytes())?;
+    }
+    full.blob = Some(writer.finish()?.into_inner());
+    for (world, times) in [(whole_world(&repo)?, 0), (full, 1)] {
+        let (check, verify) = (Cell::new(0), Cell::new(0));
+        let ask = |count: &Cell<u32>| {
+            count.set(count.get() + 1);
+            Err("asked".to_owned())
+        };
+        let (lines, _) = reported_with(
+            &repo,
+            world,
+            &push,
+            Some(vec![
+                "js-format",
+                "js-lint",
+                "js-test",
+                "changed-lines-covered",
+            ]),
+            &repo.root,
+            Owners {
+                check: &|_, _| ask(&check),
+                verify: &|_, _, _| ask(&verify),
+            },
+        )?;
+        assert_eq!((check.get(), verify.get()), (times, times), "{lines:#?}");
+        assert_eq!(key_lines(&lines).len(), 4, "{lines:#?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_owner_of_the_verify_keys_gets_the_reports_of_the_run_tree_from_the_verify_archive()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-key-reports")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let archive = |entries: &[(String, &[u8])]| -> Result<Vec<u8>, Box<dyn Error>> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, bytes) in entries {
+            writer.start_file(name.as_str(), options)?;
+            writer.write_all(bytes)?;
+        }
+        Ok(writer.finish()?.into_inner())
     };
-    let (lines, _) = reported_with(
+    let record = earlier_record(&repo, "js-test", Class::Diff, &RECORDS_PATHS)?.to_json()?;
+    let named = |tree: &str, folder: &str| format!("{tree}/{folder}/lcov.info");
+    let mut world = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
+    world.blob = Some(archive(&[(
+        named(&repo.tree, "js-test.2.coverage"),
+        b"of the check archive",
+    )])?);
+    world.verify = Some(archive(&[
+        (format!("{}/js-test.json", repo.tree), record.as_bytes()),
+        (named(&repo.tree, "js-test.coverage"), b"first"),
+        (named(&repo.tree, "js-test.1.coverage"), b"\xffsecond"),
+        (named(&"c".repeat(40), "js-test.3.coverage"), b"other tree"),
+        (named(&repo.tree, "other.coverage"), b"other name"),
+    ])?);
+    let given = std::cell::RefCell::new(Vec::new());
+    let (lines, targets) = reported_with(
         &repo,
-        whole_world(&repo)?,
+        world,
         &push,
         Some(vec!["js-lint", "js-test"]),
         &repo.root,
-        &owner,
+        Owners {
+            check: &|_, _| Err("asked".to_owned()),
+            verify: &|_, _, reports| {
+                given.borrow_mut().push(reports.clone());
+                Err("asked".to_owned())
+            },
+        },
     )?;
-    if asked.get() != 0 || key_lines(&lines).len() != 1 {
-        wrong.push(format!(
-            "no record: asked {} times, got {lines:#?}",
-            asked.get()
-        ));
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let want = Reports::from([(0, b"first".to_vec()), (1, b"\xffsecond".to_vec())]);
+    assert_eq!(*given.borrow(), [want], "{lines:#?}");
+    assert_eq!(
+        targets.iter().filter(|path| path.ends_with("/zip")).count(),
+        2,
+        "{targets:#?}"
+    );
     Ok(())
 }
 
@@ -2228,7 +2330,10 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         &push_of(&repo, &pushed, Some(&before))?,
         Some(jobs.to_vec()),
         &project,
-        &owner,
+        Owners {
+            check: &owner,
+            ..no_owner()
+        },
     )?;
     let want: Vec<String> = jobs
         .iter()
@@ -2301,7 +2406,7 @@ fn the_owner_refuses_an_unchanged_tree_a_project_with_nothing_installed_and_an_a
 }
 
 #[test]
-fn a_check_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<(), Box<dyn Error>> {
+fn a_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-unread")?;
     git(&repo.root, &["rm", "-q", "--", "tools.lock.json"])?;
     git(&repo.root, &["commit", "-q", "-m", "drop"])?;
@@ -2320,7 +2425,9 @@ fn a_check_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<()
     assert!(
         lines.contains(&"job js-lint: run inputs-not-read".to_owned())
             && key_lines(&lines)
-                == ["key js-lint: no record, the job of a request run is not read"]
+                == BOTH.map(|(job, _)| {
+                    format!("key {job}: no record, the job of a request run is not read")
+                })
             && keys_in_place(&lines),
         "{lines:#?}"
     );
@@ -2393,16 +2500,16 @@ fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
         ],
         0,
     );
-    assert_eq!(run(&words, &get, &read, &connect, &no_owner), refused);
+    assert_eq!(run(&words, &get, &read, &connect, no_owner()), refused);
     let not_a_folder = repo.root.join("proj/a.txt");
     let not_a_folder = not_a_folder.to_str().ok_or("scratch path")?;
     let mut file_words = words;
     file_words[7] = not_a_folder;
-    assert_eq!(run(&file_words, &get, &read, &connect, &no_owner), refused);
+    assert_eq!(run(&file_words, &get, &read, &connect, no_owner()), refused);
     assert_eq!(calls.get(), 0);
     std::fs::remove_file(keep.join("old"))?;
     assert_eq!(
-        run(&words, &get, &read, &connect, &no_owner),
+        run(&words, &get, &read, &connect, no_owner()),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -2451,7 +2558,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let get = |name: &str| vars.get(name).cloned();
     let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
     assert_eq!(
-        run(&words, &get, &read, &connect, &no_owner),
+        run(&words, &get, &read, &connect, no_owner()),
         (
             vec![
                 "stage: none, pull-request".to_owned(),
@@ -2464,7 +2571,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let push = push_vars(A40);
     let get = |name: &str| push.get(name).cloned();
     assert_eq!(
-        run(&faulty, &get, &read, &connect, &no_owner),
+        run(&faulty, &get, &read, &connect, no_owner()),
         (
             vec![
                 "stage: refused, --base is not valid".to_owned(),
@@ -2477,7 +2584,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let root = repo.root.to_str().ok_or("scratch path")?;
     let in_repo = ["--root", root, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&in_repo, &get, &read, &connect, &no_owner),
+        run(&in_repo, &get, &read, &connect, no_owner()),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -2491,7 +2598,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let missing = missing.to_str().ok_or("scratch path")?;
     let nowhere = ["--root", missing, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&nowhere, &get, &read, &connect, &no_owner),
+        run(&nowhere, &get, &read, &connect, no_owner()),
         (
             vec![
                 "stage: refused, the project is not in a repository".to_owned(),
@@ -2525,7 +2632,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         ],
         vec!["--root", ".", "--base", B40, "--base-branch"],
     ] {
-        let (lines, code) = run(&bad, &get, &read, &connect, &no_owner);
+        let (lines, code) = run(&bad, &get, &read, &connect, no_owner());
         assert_eq!((lines.len(), code), (1, 2), "{bad:?}");
     }
     assert_eq!(calls.get(), 1);
@@ -4097,7 +4204,7 @@ fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn 
     let flags: Vec<&str> = words.into_iter().skip(start + 1).collect();
     let connect = || Err::<Host, String>("no host".into());
     assert_eq!(
-        run(&flags, &|_| None, &|_| None, &connect, &no_owner),
+        run(&flags, &|_| None, &|_| None, &connect, no_owner()),
         (
             vec![
                 "stage: none, not-actions".to_owned(),
