@@ -2391,6 +2391,23 @@ fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
     let line = answer.line("proof-failed: ")?;
     assert!(line.contains(CRITERIA), "{line}");
 
+    for (name, from, to) in [
+        ("path", "packages/shared/", "packages\\/shared\\/"),
+        ("letter", "landed.test.ts", "land\\u0065d.test.ts"),
+        ("key", "\"criteria\"", "\"crit\\u0065ria\""),
+    ] {
+        let spelled = landed_plans(&format!("decide-stale-plan-{name}"), |repo| {
+            rename(repo)?;
+            fs::remove_file(repo.root.join("features/older/criteria.json"))?;
+            let text = fs::read_to_string(repo.root.join(CRITERIA))?;
+            assert!(text.contains(from), "{text}");
+            write_all(repo, &[(CRITERIA, &text.replace(from, to))])
+        })?;
+        let answer = judged(&spelled)?;
+        let line = answer.line("proof-failed: ")?;
+        assert!(line.contains(CRITERIA), "{line}");
+    }
+
     let gone = landed_plans("decide-stale-plan-gone", |repo| {
         fs::remove_file(repo.root.join("features/older/criteria.json"))?;
         Ok(fs::remove_file(repo.root.join(LANDED_TEST))?)

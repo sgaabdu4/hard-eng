@@ -1313,10 +1313,21 @@ fn a_test_that_cannot_load_gets_the_ignored_source_files_on_both_sides() -> Test
     project.plan_from(&base, "verify")?.says(0, &[again]);
     project.write(&[(table, "export const zero = 1;\n")])?;
     let told = project.plan_from(&base, "verify")?;
-    told.says(1, &["row 1 (total-is-kept): on the head the test fails"]);
-    told.lacks(&[again]);
+    told.says(
+        1,
+        &[&format!("row 1 (total-is-kept): on the head the test fails, in a clean checkout with a copy of 1 file that Git ignores ({table}), no submodule")],
+    );
+    told.lacks(&[again, "no ignored file"]);
     project.write(&[(table, "export const zero = 0;\n")])?;
     project.plan_from(&base, "verify")?.says(0, &["proved;"]);
+    let beside = "packages/sum/generated/table.tsx";
+    project.write(&[(beside, "export const zero = 1;\n")])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["row 1 (total-is-kept): on the head the test fails"]);
+    told.lacks(&[again]);
+    fs::remove_file(project.root.join(beside))?;
+    project.plan_from(&base, "verify")?.says(0, &["proved;"]);
+    project.plan_from(&base, "verify")?.says(0, &[again]);
     fs::remove_file(project.root.join(table))?;
     let told = project.plan_from(&base, "verify")?;
     told.says(1, &["not verified"]);
@@ -1476,7 +1487,7 @@ fn a_landed_row_that_points_to_a_copy_of_its_test_beside_it_is_not_settled() -> 
     project.proved_in(&plain_test(), FIXED)?;
     let landed = git(&project.top, &["rev-parse", "HEAD"])?;
     let copy = "packages/app/copy.test.ts";
-    let refused = "row 1 (total-is-kept): the base holds this row with another test, and that test still stands, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
+    let refused = "row 1 (total-is-kept): the base holds this row with another test name or file, and a test of that name still stands there, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
     let (_, call) = plain_test()
         .split_once("\ntest(")
         .map(|(head, call)| (head.to_owned(), format!("test({call}")))
@@ -1491,6 +1502,74 @@ fn a_landed_row_that_points_to_a_copy_of_its_test_beside_it_is_not_settled() -> 
         told.says(1, &[refused]);
         told.lacks(&["settled"]);
     }
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_that_names_the_group_of_its_own_test_stays_settled() -> Tested {
+    let (head, call) = plain_test()
+        .split_once("test(\"")
+        .map(|(head, call)| (head.to_owned(), format!("test(\"{call}")))
+        .ok_or("no test")?;
+    let group = |name: &str, call: &str| format!("describe(\"{name}\", () => {{\n{call}}});\n");
+    let grouped =
+        |groups: &str| format!("import {{ describe }} from \"bun:test\";\n{head}{groups}");
+    let landed_in = |name: &str, test: &str| -> Result<(Project, String), Box<dyn Error>> {
+        let project = Project::new(name)?;
+        project.proved_in(test, FIXED)?;
+        let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+        Ok((project, landed))
+    };
+    let row = |name: &str| criteria(&[regression_row("total-is-kept", TEST, name, FIX)]);
+    let calc = group("calc", &call);
+    let both = grouped(&format!("{calc}{}", group("diff", &call)));
+
+    let (project, landed) = landed_in("plan-second-group", &grouped(&calc))?;
+    project.commit(&[(TEST, &both)])?;
+    project.plan_from(&landed, "verify")?.says(
+        1,
+        &["holds this test name more than one time", "group > test"],
+    );
+    project.commit(&[(CRITERIA, &row("calc > keeps the total"))])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): settled"]);
+    project.commit(&[(CRITERIA, &row("diff > keeps the total"))])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(1, &["a test of that name still stands there"]);
+    told.lacks(&["settled"]);
+
+    let (project, landed) = landed_in("plan-exact-row", &grouped(&calc))?;
+    project.commit(&[(CRITERIA, &row("calc > keeps the total"))])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): settled"]);
+
+    let (project, landed) = landed_in("plan-new-group", &plain_test())?;
+    project.commit(&[
+        (TEST, &grouped(&calc)),
+        (CRITERIA, &row("calc > keeps the total")),
+    ])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["row 1 (total-is-kept): settled"]);
+    Ok(())
+}
+
+#[test]
+fn a_name_that_the_report_gives_two_times_proves_nothing() -> Tested {
+    let project = Project::new("plan-two-in-report")?;
+    let test = format!(
+        "import {{ describe }} from \"bun:test\";\n{}describe(\"calls\", () => {{\n  test(\"{NAME}\", () => {{}});\n}});\n",
+        test_text("calls > keeps the total", "expect(sum(2, 3)).toBe(5);")
+    );
+    let name = "calls > keeps the total";
+    let row = criteria(&[regression_row("total-is-kept", TEST, name, FIX)]);
+    project.commit(&[(CRITERIA, &row), (TEST, &test)])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project
+        .plan("verify")?
+        .says(1, &["the test report names this test 2 times"]);
     Ok(())
 }
 
