@@ -2,6 +2,15 @@
 set -eu
 cd "$(dirname "$0")"
 unset RULE_VARIANTS
+# A caller can name a repository in these; no test may write to it.
+unset $(git rev-parse --local-env-vars)
+# The joins of a batch need this Git, so with an older one many tests fail and none says why.
+least=2.45
+found=$(git --version | sed 's/^git version //')
+if [ "$(printf '%s\n' "$least" "$found" | sort -t . -k1,1n -k2,2n | head -n 1)" != "$least" ]; then
+    echo "gate: this is Git $found. The tests need Git $least or later." >&2
+    exit 1
+fi
 # This file mostly waits for a browser, so it runs beside the others.
 waits=screen_browser
 
@@ -16,9 +25,9 @@ lint() {
     fi
 }
 
-# Every test file goes to one part, the longest first, each to the part with the least work. "library" is the tests inside src/.
+# Every test file goes to one part, the longest first, each to the part with the least work.
 files_of_part() {
-    printf '%s\n' library $files | awk 'NR == FNR { seconds[$2] = $1; next } { print ($1 in seconds ? seconds[$1] : 3), $1 }' tests/seconds.txt - |
+    printf '%s\n' $files | awk 'NR == FNR { seconds[$2] = $1; next } { print ($1 in seconds ? seconds[$1] : 3), $1 }' tests/seconds.txt - |
         LC_ALL=C sort -k1,1nr -k2 |
         awk -v part="$1" -v parts="$2" '
             {
@@ -29,9 +38,85 @@ files_of_part() {
             }'
 }
 
+# Prints the program that cargo builds from the test code. That code itself is not optimized: it builds in a third of the
+# time and starts the real, optimized program.
+program_of() {
+    said=$(cargo rustc --locked --profile test --message-format json-render-diagnostics "$@" -- -C opt-level=0) || return
+    printf '%s\n' "$said" | jq -ers '
+        [.[] | select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable]
+        | select(length == 1) | .[0]' || { echo "gate: cargo did not name the program of $*." >&2; return 1; }
+}
+
+# Runs a command with an empty data folder that must stay empty, and with a scratch folder of its own that goes after a pass.
+guarded() {
+    scratch=${CARGO_TARGET_DIR:-$PWD/target}/tmp
+    mkdir -p "$scratch"
+    tests/sweep.sh "$scratch"
+    scratch=$scratch/run.$$
+    export HARD_ENG_TEST_SCRATCH="$scratch"
+    guard=$(mktemp -d)
+    trap 'rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
+    export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+    export HARD_ENG_TEST_GUARD="$guard"
+    export XDG_DATA_HOME="$guard"
+    status=0
+    "$@" || status=$?
+    entries=
+    for entry in "$guard"/* "$guard"/.[!.]* "$guard"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        entries="$entries ${entry##*/}"
+    done
+    if [ -n "$entries" ]; then
+        names=$(printf '%s' "${entries# }" | tr '\r\n' '??')
+        printf 'gate: a test used the shared data folder (%s). Give it a private XDG_DATA_HOME.\n' "$names" >&2
+        if [ -f "$guard/accessed" ] && [ ! -L "$guard/accessed" ]; then
+            cat "$guard/accessed" >&2
+        fi
+        exit 1
+    fi
+    if [ "$status" = 0 ] && [ -d "$scratch" ]; then
+        find "$scratch" -type d ! -perm -700 -exec chmod u+rwx {} \;
+        rm -rf -- "$scratch"
+    fi
+    exit "$status"
+}
+
+# The tests inside src/.
+library() {
+    made=$(program_of --lib) || exit 1
+    (guarded "$made")
+}
+
 # All files of tests/ are one program, so they are built and linked one time. Its tests are named "<file>::<test>".
+# The tests of the examples and of src/main.rs need the optimized library, which is built here.
+build() {
+    cargo test --locked --doc
+    (guarded cargo test --locked --bin hard-eng)
+    made=$(program_of --test all) || exit 1
+    mkdir -p "$1"
+    cp "$made" "$1/all"
+}
+
+run_named() {
+    beside=$(printf '%s\n' "$names" | grep "^$waits::" || true)
+    names=$(printf '%s\n' "$names" | grep -v "^$waits::" || true)
+    ended=0
+    if [ -n "$beside" ]; then
+        "$1" --exact --test-threads=9 $beside >"$guard.beside" 2>&1 &
+        other=$!
+    fi
+    if [ -n "$names" ]; then
+        "$1" --exact $names || ended=$?
+    fi
+    if [ -n "$beside" ]; then
+        wait "$other" || ended=$?
+        cat "$guard.beside"
+    fi
+    return "$ended"
+}
+
 tests() {
-    listed=$(cargo test --locked --test all -- --list --format terse) || exit 1
+    listed=$("$3/all" --list --format terse) || exit 1
     names=$(printf '%s\n' "$listed" | sed -n 's/: test$//p')
     if [ -z "$names" ]; then
         echo "gate: no test is listed. At least one real test must run." >&2
@@ -46,62 +131,32 @@ tests() {
     names=$(printf '%s\n' "$names" | MINE="$mine" awk -F '::' '
         BEGIN { split(ENVIRON["MINE"], list, "\n"); for (i in list) mine[list[i]] = 1 }
         $1 in mine')
-    guard=$(mktemp -d)
-    trap 'rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
-    export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-    export HARD_ENG_TEST_GUARD="$guard"
-    export XDG_DATA_HOME="$guard"
-    status=0
-    if printf '%s\n' "$mine" | grep -qx library; then
-        cargo test --locked --lib --bins || status=$?
-        cargo test --locked --doc || status=$?
-    fi
-    beside=$(printf '%s\n' "$names" | grep "^$waits::" || true)
-    names=$(printf '%s\n' "$names" | grep -v "^$waits::" || true)
-    if [ -n "$beside" ]; then
-        cargo test --locked --test all -- --exact $beside >"$guard.beside" 2>&1 &
-        other=$!
-    fi
-    if [ -n "$names" ]; then
-        cargo test --locked --test all -- --exact $names || status=$?
-    fi
-    if [ -n "$beside" ]; then
-        wait "$other" || status=$?
-        cat "$guard.beside"
-    fi
-    entries=
-    for entry in "$guard"/* "$guard"/.[!.]* "$guard"/..?*; do
-        [ -e "$entry" ] || [ -L "$entry" ] || continue
-        entries="$entries ${entry##*/}"
-    done
-    if [ -n "$entries" ]; then
-        names=$(printf '%s' "${entries# }" | tr '\r\n' '??')
-        printf 'gate: a test used the shared data folder (%s). Give it a private XDG_DATA_HOME.\n' "$names" >&2
-        if [ -f "$guard/accessed" ] && [ ! -L "$guard/accessed" ]; then
-            cat "$guard/accessed" >&2
-        fi
-        exit 1
-    fi
-    exit "$status"
+    guarded run_named "$3/all"
 }
 
 case "$#:${1:-}:${2:-}" in
     0::)
-        lint
-        tests 1 1
+        (lint)
+        (library)
+        programs=$(mktemp -d)
+        trap 'rm -rf -- "$programs"' EXIT
+        (build "$programs")
+        (tests 1 1 "$programs")
         ;;
     1:lint:) lint ;;
-    2:tests:[1-9]/[1-9])
+    1:library:) library ;;
+    2:build:?*) build "$2" ;;
+    3:tests:[1-9]/[1-9])
         part=${2%/*}
         parts=${2#*/}
         if [ "$part" -gt "$parts" ]; then
             echo "gate: there is no part $2." >&2
             exit 2
         fi
-        tests "$part" "$parts"
+        tests "$part" "$parts" "$3"
         ;;
     *)
-        echo "usage: gate.sh [lint | tests <part>/<parts>]" >&2
+        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder>]" >&2
         exit 2
         ;;
 esac

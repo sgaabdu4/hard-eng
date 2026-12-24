@@ -4266,7 +4266,7 @@ fn base_workflow() -> Value {
                     },
                     {
                         "name": "Install the tools that the tests start",
-                        "run": "for tool in bun agent-browser fallow; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
+                        "run": "for tool in bun agent-browser fallow ruff pyrefly actionlint zizmor shellcheck; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
                     },
                     {
                         "name": "Install the fixture's locked packages",
