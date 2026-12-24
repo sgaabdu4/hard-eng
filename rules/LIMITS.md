@@ -17,9 +17,9 @@ The class "finding needs an import inside an unread range" covers
 cases belong to "finding needs a name inside an unread range". The
 options object is intact but the declaration linking it to a call
 is unread. The reader cannot recover that name. The job `own-rules`
-of `check` prints each partial path and range with the warning about
-missing findings below, and blocks an added line in an unread range
-outside JavaScript and TypeScript.
+of `check` prints one line for each partial file and keeps every range
+in its evidence. It blocks an added line in an unread range of a Dart
+or YAML file. The table in `limits.md` gives the reason.
 
 A whole subtree can still match under
 an error node. For example, an unfinished declaration can leave
