@@ -194,10 +194,8 @@ fn a_part_behind_a_pattern_in_the_exports_of_a_package_is_a_part() -> Fine {
         text.replace("\"exports\": {", pattern)
     })?;
     let shop = format!("{APP}/shop/view.tsx");
-    let text = format!(
-        "import {{ Button }} from \"@fixture/shared/button\";\nexport const view = <Button style={{{{ color: \"red\" }}}}>buy</Button>;\n"
-    );
-    put(&repo, &shop, &text)?;
+    let text = "import { Button } from \"@fixture/shared/button\";\nexport const view = <Button style={{ color: \"red\" }}>buy</Button>;\n";
+    put(&repo, &shop, text)?;
     let ran = check(&repo)?;
     assert_eq!(
         ran.found(),

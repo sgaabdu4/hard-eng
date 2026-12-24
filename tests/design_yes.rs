@@ -106,6 +106,18 @@ fn one_component_gets_one_question_and_a_second_name_for_a_part_gets_none() -> F
     }
     passes(&check(&repo)?);
 
+    // A later piece of a folder is named by its own file.
+    let footer = format!("{card}/card-footer.svelte");
+    put(&repo, &footer, "<div><slot /></div>\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{footer} design-part")],
+        "{}",
+        ran.said
+    );
+    fs::remove_file(repo.root.join(&footer))?;
+
     // A later piece has its own question, and a piece that goes is a change too.
     let more = dialog.clone() + &part("DialogFooter");
     put(&repo, &format!("{UI}/dialog.tsx"), &more)?;
@@ -336,6 +348,12 @@ fn each_list_of_variants_is_compared_with_its_own_also_after_a_move() -> Fine {
     };
     let file = format!("{UI}/kit.tsx");
     let repo = tasks("yes-lists", &[(&file, &kit(""))])?;
+    // The first list of a part is what it does already, also beside a like list of another part.
+    let first = "import { cva } from \"./cva\";\nconst buttonVariants = cva(\"\", { variants: { size: { sm: \"a\", xl: \"b\" } } });\n";
+    let button = format!("{UI}/button.tsx");
+    put(&repo, &button, &(first.to_owned() + BUTTON))?;
+    passes(&check(&repo)?);
+    put(&repo, &button, BUTTON)?;
     put(&repo, &file, &kit(", lg: \"z\""))?;
     let ran = check(&repo)?;
     assert_eq!(acts(&ran), ["design-part:Pill size=lg"], "{}", ran.said);
@@ -376,14 +394,22 @@ fn a_page_folder_that_leaves_the_settings_needs_a_yes() -> Fine {
     assert_eq!(acts(&ran), [format!("design-pages:{app}")], "{}", ran.said);
     answer(&repo, &question(&ran)?, 1)?;
     passes(&check(&repo)?);
-    // A folder that got another name is still judged.
-    let moved = json!({ "pages": ["packages/app-one/src/screens"], "library": [UI] });
+    // A second folder ends no check of the first one, and a renamed folder is still judged.
+    let screens = "packages/app-one/src/screens";
+    let moved = json!({ "pages": [screens], "library": [UI] });
     put(&repo, "hard-eng.json", &project(&moved))?;
     git(&repo.root, &["checkout", "-q", "-b", "task/moved"])?;
-    let app_folder = repo.root.join(app);
-    if app_folder.exists() {
-        fs::rename(app_folder, repo.root.join("packages/app-one/src/screens"))?;
-    }
+    let page = format!("{app}/page.tsx");
+    put(&repo, &page, "export const page = 1;\n")?;
+    let ran = check(&repo)?;
+    let asked = [format!("design-pages:{app}")];
+    assert_eq!(acts(&ran), asked, "{}", ran.said);
+    fs::remove_file(repo.root.join(&page))?;
+    put(
+        &repo,
+        &format!("{screens}/page.tsx"),
+        "export const page = 1;\n",
+    )?;
     assert_eq!(acts(&check(&repo)?), Vec::<String>::new());
     Ok(())
 }
