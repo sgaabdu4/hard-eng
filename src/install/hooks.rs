@@ -143,21 +143,36 @@ fn value(node: &impl Display) -> Value {
     serde_json::from_str(&node.to_string()).unwrap_or_default()
 }
 
-fn is_own(handler: &CstNode) -> bool {
-    let programs = programs(&value(handler));
-    let words = programs.first().map(Vec::as_slice).unwrap_or_default();
+fn is_hook(words: &[String]) -> bool {
     matches!(words, [program, first, ..]
         if program.rsplit('/').next() == Some("hard-eng") && first == "hook")
 }
 
-/// Leaves one group of Hard Eng in the event, in the place of the first one, and the handlers of the person as they are.
+fn is_own(handler: &CstNode) -> bool {
+    matches!(&*programs(&value(handler)), [only] if is_hook(only))
+}
+
+/// A command of the person that starts the hook among other programs, for shell commands too.
+fn is_wrapped(group: &CstObject, handler: &CstNode) -> bool {
+    let group = value(group);
+    let matcher = group.get("matcher").and_then(Value::as_str);
+    let mut tools = matcher.unwrap_or_default().split('|');
+    tools.any(|tool| ["", "*", "Bash"].contains(&tool))
+        && !is_own(handler)
+        && programs(&value(handler)).iter().any(|words| is_hook(words))
+}
+
+/// Leaves one group of Hard Eng in the event, in the place of the first one, or none beside a wrapper of the person.
 fn place_group(groups: &CstArray, wanted: CstInputValue) {
     let mut own = Vec::new();
+    let mut is_there = false;
     for group in groups.elements().iter().filter_map(CstNode::as_object) {
         let Some(handlers) = group.array_value("hooks") else {
             continue;
         };
-        let (ours, theirs): (Vec<_>, Vec<_>) = handlers.elements().into_iter().partition(is_own);
+        let all = handlers.elements();
+        is_there |= all.iter().any(|handler| is_wrapped(&group, handler));
+        let (ours, theirs): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
         if ours.is_empty() {
             continue;
         }
@@ -166,6 +181,9 @@ fn place_group(groups: &CstArray, wanted: CstInputValue) {
         } else {
             ours.into_iter().for_each(CstNode::remove);
         }
+    }
+    if is_there {
+        return own.into_iter().for_each(CstObject::remove);
     }
     let kept = own.iter().position(|group| is_present(group, &wanted));
     match (kept, own.first()) {
