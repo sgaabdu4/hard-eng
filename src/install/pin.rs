@@ -1,5 +1,5 @@
 use super::{Existing, InstallError, Target, failed, read, refuse_no_folder};
-use crate::git::{self, shell_word, shown};
+use crate::git::{self, GitError, shell_word, shown};
 use crate::jobs::WORKFLOW;
 use crate::pin::{Builds, builds};
 use crate::project::{self, Project};
@@ -15,7 +15,7 @@ pub(crate) const LOCK: &str = ".he/hard-eng.lock";
 pub(crate) const PROGRAM: &str = ".he/hard-eng";
 const FETCH: &str = ".he/fetch.sh";
 /// The lock file and what install writes beside it. The settings are left out, because people change them.
-pub(super) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
+pub(crate) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
@@ -112,7 +112,72 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
         }
         Err(why) => Some(format!("{WORKFLOW} is not written: {why}")),
     };
+    let mode = without_execute_bit(root).map_err(failed)?;
+    let open = match (open, mode) {
+        (Some(open), Some(mode)) => Some(format!("{open}.\n{mode}")),
+        (open, mode) => open.or(mode),
+    };
     Ok(Some(Pin { files, open }))
+}
+
+/// Why other clones cannot start the launcher. Where Git does not read the mode from the disk, it
+/// writes the file without its execute bit.
+pub(crate) fn without_execute_bit(root: &Path) -> Result<Option<String>, GitError> {
+    if git::repository(root).is_err() {
+        return Ok(None);
+    }
+    let has_bit = match git::index_mode(root, PROGRAM)? {
+        Some(mode) => mode == "100755",
+        None => git::reads_modes(root)?,
+    };
+    Ok((!has_bit).then(|| {
+        format!("Git holds {PROGRAM} without its execute bit, so no other clone can start it. Next step: git add --chmod=+x {PROGRAM}, then commit it")
+    }))
+}
+
+/// Each file of the pin that is not as install writes it, with the reason.
+pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
+    let text = |name: &str| fs::read_to_string(root.join(name)).ok();
+    let is_edited = || {
+        text(WORKFLOW).is_some_and(|text| {
+            let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+            first.starts_with(STAMP) && first.trim_end() != stamp(rest)
+        })
+    };
+    let one = |name: &str, why: &str| (name.to_owned(), why.to_owned());
+    match plan(root) {
+        Ok(Some(pin)) => {
+            let is_other = |file: &&Target| {
+                let new = file.new.as_ref().map(|(new, _)| new);
+                new.is_some_and(|new| Some(new) != file.old.as_ref().map(|old| &old.text))
+            };
+            let files = pin.files.iter().filter(is_other);
+            let files = files.filter(|file| FILES.contains(&file.name.as_str()));
+            let mut found: Vec<_> = files
+                .map(|file| match file.old {
+                    Some(_) => one(&file.name, "its text is another one"),
+                    None => one(&file.name, "it is not there"),
+                })
+                .collect();
+            if pin.open.is_some() && is_edited() {
+                found.push(one(WORKFLOW, "it was changed after install wrote it"));
+            }
+            found
+        }
+        Ok(None) => {
+            let is_left = [PROGRAM, FETCH]
+                .into_iter()
+                .any(|name| text(name).is_some())
+                || text(WORKFLOW).is_some_and(|text| text.starts_with(STAMP));
+            let gone = one(LOCK, "it is not there, and the files that need it are");
+            is_left.then_some(gone).into_iter().collect()
+        }
+        Err(error) => {
+            let named = FILES.into_iter().filter(|name| error.reason.contains(name));
+            let first = named.min_by_key(|name| error.reason.find(name));
+            vec![one(first.unwrap_or(LOCK), &error.to_string())]
+        }
+    }
 }
 
 /// The first of these files that Git ignores: it would stay in this clone alone.
@@ -305,13 +370,15 @@ fn owned_workflow(root: &Path, base: &str, steps: &str) -> Result<Target, Instal
     })
 }
 
+const STAMP: &str = "# Written by `hard-eng install`, sha256:";
+
 /// The first line, with a digest of what the YAML says, so a formatter may change blank lines, quotes, indents and comments.
 fn stamp(body: &str) -> String {
     let value = yaml_serde::from_str::<serde_json::Value>(body);
     let said = value.map_or_else(|_| body.to_owned(), |value| value.to_string());
     let digest = sha256_hex(said.as_bytes());
     let digest = digest.get(..16).unwrap_or(&digest);
-    format!("# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file.")
+    format!("{STAMP}{digest}. Keep your own jobs in another file.")
 }
 
 /// The word that starts the pinned program from any folder of the project, with links and worktrees followed.

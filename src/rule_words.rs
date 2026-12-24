@@ -74,6 +74,10 @@ const RULES: &[(&str, &str)] = &[
         "this setting switches a generated test or a proof off. Remove it and repair what the run finds",
     ),
     (
+        "pinned-program-files",
+        "this file is not what `install` of the pinned program writes, or it is gone. Run `.he/hard-eng install` and commit what it writes",
+    ),
+    (
         "positional-selectors",
         "the test finds an element by its position. Find it by role, label or test id",
     ),

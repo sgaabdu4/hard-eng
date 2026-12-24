@@ -1105,6 +1105,27 @@ pub(crate) fn is_tracked(root: &Path, path: &Path) -> Result<bool, GitError> {
     Ok(!told.is_empty())
 }
 
+/// The mode of a file in the index, such as `100644`.
+pub(crate) fn index_mode(root: &Path, path: &str) -> Result<Option<String>, GitError> {
+    let spec = format!(":(literal){path}");
+    let told = git(root, &["ls-files", "--stage", "-z", "--", &spec], None)?;
+    Ok(utf8(&told)?
+        .split_once(' ')
+        .map(|(mode, _)| mode.to_owned()))
+}
+
+/// If Git takes the execute bit of a new file from the disk.
+pub(crate) fn reads_modes(root: &Path) -> Result<bool, GitError> {
+    let args = [
+        "config",
+        "--type=bool",
+        "--default=true",
+        "--get",
+        "core.fileMode",
+    ];
+    Ok(git(root, &args, None)?.trim_ascii() != b"false")
+}
+
 pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
     let args = ["check-ignore", "--quiet", "--", path_text(path)?];
     let output = git_output(root, &args, None)?;
