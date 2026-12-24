@@ -2683,7 +2683,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
             .count(),
         2
     );
-    assert_eq!(calls.lines().count() + 6, commands.lines().count());
+    assert_eq!(calls.lines().count() + 7, commands.lines().count());
     Ok(())
 }
 
