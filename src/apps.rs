@@ -8,7 +8,7 @@ use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder, Tool, io};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -632,7 +632,9 @@ impl Port {
         let start = usize::try_from(work::unique() % 1_000_003).unwrap_or_default();
         for number in Self::RANGE.cycle().skip(start % count).take(count) {
             let at = (Ipv4Addr::LOCALHOST, number);
+            // On macOS a program that listens on all addresses does not stop the bind, but it answers.
             if let Ok(claim) = UdpSocket::bind(at)
+                && TcpStream::connect(at).is_err()
                 && TcpListener::bind(at).is_ok()
             {
                 return Ok(Port {
