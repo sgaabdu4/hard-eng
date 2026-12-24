@@ -502,6 +502,16 @@ fn a_row_that_the_default_branch_or_the_base_branch_of_the_project_holds_is_sett
     let settled = "row 1 (total-is-kept): settled";
     let refused = "changes a file of proof.fixes";
     project.plan_from(&develop, "verify")?.says(1, &[refused]);
+    git(
+        &project.top,
+        &["update-ref", "refs/remotes/origin/mine", &hotfix],
+    )?;
+    project.commit(&[(
+        "hard-eng.json",
+        "{\"schema_version\":1,\"base_branch\":\"mine\",\"deploy_units\":[]}\n",
+    )])?;
+    project.plan_from(&develop, "verify")?.says(1, &[refused]);
+    git(&project.top, &["reset", "-q", "--hard", "HEAD~1"])?;
     let main = "refs/remotes/origin/main";
     git(&project.top, &["update-ref", main, &hotfix])?;
     git(
@@ -1352,5 +1362,47 @@ fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() ->
     let row = test_row("later-rule", "test", TEST, NAME);
     project.commit(&[(CRITERIA, &criteria(&[row]))])?;
     project.plan("verify")?.says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_that_points_to_a_copy_of_its_test_beside_it_is_not_settled() -> Tested {
+    let project = Project::new("plan-copied")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    let copy = "packages/app/copy.test.ts";
+    let refused = "row 1 (total-is-kept): the base holds this row with another test, and that test still stands, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
+    let (_, call) = plain_test()
+        .split_once("\ntest(")
+        .map(|(head, call)| (head.to_owned(), format!("test({call}")))
+        .ok_or("no test")?;
+    let fake = "import { expect, test } from \"bun:test\";\nconst sum = () => 5;\n";
+    for new_name in ["keeps the whole total", NAME] {
+        git(&project.top, &["reset", "-q", "--hard", &landed])?;
+        let body = format!("{fake}{}", call.replace(NAME, new_name));
+        let row = criteria(&[regression_row("total-is-kept", copy, new_name, FIX)]);
+        project.commit(&[(copy, &body), (CRITERIA, &row)])?;
+        let told = project.plan_from(&landed, "verify")?;
+        told.says(1, &[refused]);
+        told.lacks(&["settled"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_renamed_test_is_found_when_a_later_test_repeats_its_old_title() -> Tested {
+    let project = Project::new("plan-renamed-repeated")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let new_name = "adds";
+    let renamed = plain_test().replace(NAME, new_name);
+    project.commit(&[(TEST, &renamed)])?;
+    let more = format!("{renamed}test(\"{NAME} of three\", () => {{}});\n");
+    let base = project.commit(&[(TEST, &more)])?;
+    let row = criteria(&[regression_row("total-is-kept", TEST, new_name, FIX)]);
+    project.commit(&[(CRITERIA, &row)])?;
+    project.plan_from(&base, "verify")?.says(
+        0,
+        &["row 1 (total-is-kept): settled; the base holds the same row, and its test has a new title and the same text"],
+    );
     Ok(())
 }
