@@ -765,7 +765,7 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
 }
 
 // Kingfisher drops the first ones, because its database code cannot read their parameters.
-const DATABASE: [&str; 14] = [
+const DATABASE: [&str; 22] = [
     "postgresql://app:correcthorsebattery@db.example.test/app?schema=public",
     "postgresql://app:Password1@db.example.test/app",
     "postgresql://app:secretgarden@db.example.test/app",
@@ -780,8 +780,16 @@ const DATABASE: [&str; 14] = [
     "postgres://localhost/a postgres://app:{p}@db.example.test/app",
     "postgres://app:%40{p}@db.example.test",
     "postgres://app:{p}@localhost/app?host=db.example.test",
+    "postgres://app:{p}@db.example.test:${PORT}/app",
+    "postgres://app:{p}@localhost:27017,db.example.test:27017/app",
+    "postgres://app:{p}@localhost:${PORT},db.example.test/app",
+    "mysql2://app:{p}@db.example.test/app",
+    "mariadb://app:{p}@db.example.test/app",
+    "postgres://app:my-dog-likes-tests@db.example.test/app",
+    "postgres://app:{p}@db.myexample.com/app",
+    "postgres://app:{p}@example.com.db.test/app",
 ];
-const NO_DATABASE_PASSWORD: [&str; 20] = [
+const NO_DATABASE_PASSWORD: [&str; 39] = [
     "postgresql://postgres:postgres@db1.example.test/app",
     "postgresql://app1:app1@db1.example.test/app",
     "postgresql://USER:PASSWORD@db1.example.test/app",
@@ -802,6 +810,25 @@ const NO_DATABASE_PASSWORD: [&str; 20] = [
     "postgresql://app:<password1>@db.example.test/app",
     "postgresql://app:%(password1)s@db.example.test/app",
     "notpostgres://app:{p}@db.example.test/app",
+    "postgres://app:{p}@localhost:${PORT}/app",
+    "postgres://app:{p}@localhost:${PORT:-5432}/app?a=1",
+    "postgres://app:{p}@localhost:$PORT/app",
+    "postgres://app:{p}@localhost:port/app",
+    "postgres://app:{p}@localhost:<port>/app",
+    "postgres://app:{p}@localhost:%s/app",
+    "postgres://app:{p}@127.0.0.1:#{port}/app",
+    "postgres://app:{p}@[::1]:${PORT}/app",
+    "postgres://app:{p}@db.example.com/app?schema=public",
+    "postgres://app:{p}@example.org/app?schema=public",
+    "postgres://app:DB_PASS@db.example.test/app",
+    "postgres://app:dbpass@db.example.test/app",
+    "postgres://app:POSTGRES_PASSWORD@db.example.test/app",
+    "postgres://app:YOUR_DB_PASSWORD@db.example.test/app",
+    "postgres://app:your-password-here@db.example.test/app",
+    "postgres://app:xxx-xxx@db.example.test/app",
+    "postgres://app:test@db.example.test/app",
+    "postgres://app:env(DB_PASSWORD)@db.example.test/app",
+    "postgres://app:%d@db.example.test/app",
 ];
 
 #[test]
@@ -834,6 +861,44 @@ fn a_password_in_a_database_address_that_the_scanner_drops_is_found() -> Result<
         project.scan(&added(&[], &["app.env"])),
         found(vec![at_line(None)])
     );
+    Ok(())
+}
+
+#[test]
+fn a_long_line_with_many_addresses_is_read_in_seconds() -> Result<(), Box<dyn Error>> {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+    for (name, one, wanted) in [
+        ("links", "{\"url\":\"https://example.test/page\"},", None),
+        (
+            "databases",
+            "postgres://app:p4sswQz@localhost,",
+            Some("hard-eng.database-address"),
+        ),
+    ] {
+        let project = Project::new(&format!("secrets-long-{name}"))?;
+        let text = one.repeat(2_000_000 / one.len()) + "\n";
+        project.write("app.json", text.as_bytes())?;
+        project.answer(
+            "report.json",
+            &answer(&[], &[copy_size(text.as_bytes())], 1),
+        )?;
+        project.answer("report.exit", "0")?;
+        let (told, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || told.send(project.scan(&added(&[("app.json", 1)], &[]))));
+        let outcome = heard.recv_timeout(LIMIT).map_err(|_| name)?;
+        let wanted: Vec<_> = wanted
+            .map(|rule| at("app.json", Some(1), rule))
+            .into_iter()
+            .collect();
+        assert_eq!(
+            outcome,
+            if wanted.is_empty() {
+                Outcome::Pass
+            } else {
+                found(wanted)
+            }
+        );
+    }
     Ok(())
 }
 
