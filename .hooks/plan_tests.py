@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from plan_parent import read_plan, without_code
+from plan_parent import outside_code, read_plan, without_code
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
@@ -42,6 +42,17 @@ def acceptance_rows(content: str) -> list[tuple[int, list[tuple[str, str]]]]:
         (first + offset, line_references(found[1]))
         for offset, line in enumerate(content[span[0] : span[1]].splitlines())
         if (found := CHECKBOX_REST.match(line))
+    ]
+
+
+def joined_row_errors(content: str) -> list[str]:
+    """A checkbox row whose own text holds a second row mark: the readers see one row there, so the second is never judged."""
+    return [
+        f"line {number} holds a second row mark inside a row, so that row is not "
+        f"judged; put each row on its own line: {line.strip()[:80]}"
+        for number, line in outside_code(content)
+        if (row := CHECKBOX_REST.match(line))
+        and re.search(r"[-*+] \[[ xX]?\]", re.sub(r"(`+).*?\1", "", row[1]))
     ]
 
 

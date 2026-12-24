@@ -100,9 +100,9 @@ JOINED = [
 NOT_JOINED = [
     "- [x] Logic: a `- [ ]` mark → N/A — none.",
     "- [x] Logic: a ``- [x] ` two`` mark → N/A — none.",
-    "- [x] Logic: a [x] in text, a - dash and [link](u) → N/A — none.",
+    "- [x] Logic: a [x] in text, a - dash and [y] → N/A — none.",
     "- [x] Logic: a → N/A — none.\n- [x] Logic: b → N/A — none.",
-    f"- [x] Logic: a → N/A — none.\n{F3}\n- [x] a - [ ] b\n{F3}",
+    f"- [x] Logic: a → N/A — none.\n{F3}\n- [x] a - [ ] b → N/A — an example.\n{F3}",
 ]
 
 
