@@ -98,6 +98,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 }
                 staging.see(&reading, call, &made, starter);
                 made.piped.clone_from(&piped);
+                made.files.extend(reading.poured(call.at));
                 let (mut inner, mut inner_carried) = (Vec::new(), Vec::new());
                 let carried = match carried::tails(&reading, &made) {
                     Ok(carried) => carried,
