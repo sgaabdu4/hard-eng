@@ -2461,7 +2461,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
 }
 
 /// Checks a project with three changed files, then checks it again. In the second check a stand-in for Git
-/// writes each start to a file and runs `also` after it.
+/// writes each start to a file and runs `also` before it.
 fn check_again(name: &str, also: &str) -> Result<(Output, Vec<String>), Box<dyn Error>> {
     let repo = ready(name)?;
     for file in [MONEY, LIST, "packages/shared/src/clock.ts"] {
@@ -2474,10 +2474,10 @@ fn check_again(name: &str, also: &str) -> Result<(Output, Vec<String>), Box<dyn 
     fs::write(
         &stub,
         format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\n'{}' \"$@\"\nend=$?\nif [ -e '{}' ]; then {also}; fi\nexit $end\n",
+            "#!/bin/sh\necho \"$*\" >> '{}'\nif [ -e '{}' ]; then {also}; fi\nexec '{}' \"$@\"\n",
             hard_eng::git::shown(&log),
-            text(&git.stdout).trim(),
-            hard_eng::git::shown(&again)
+            hard_eng::git::shown(&again),
+            text(&git.stdout).trim()
         ),
     )?;
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
@@ -2532,6 +2532,21 @@ fn a_file_that_changes_while_stored_results_are_read_voids_the_check() -> Fine {
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("a file changed during the run"), "{said}");
     assert!(count(&calls, " write-tree") >= 2, "{calls:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_changes_after_the_last_stored_result_voids_the_check() -> Fine {
+    let late = "case \"$*\" in *write-tree*) : > .git/first ;; *'add -A'*) if [ -e .git/first ]; then printf '\\nexport const late = 1;\\n' >> packages/app-one/src/index.ts; fi ;; esac";
+    let (out, calls) = check_again("again-last", late)?;
+    let said = say(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("a file changed during the run"), "{said}");
+    assert_eq!(
+        calls.len(),
+        16,
+        "a tool ran, so the results were not stored ones: {calls:#?}"
+    );
     Ok(())
 }
 
