@@ -48,14 +48,13 @@ TAKING_FILES = frozenset(
         ".hooks/ui_faults.py",
         *(".hooks/ui_flush.py", ".hooks/ui_reach.py"),
         ".hooks/ui_late.py",
+        ".hooks/ui_one_state.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"
 UNBUILT_FILES = frozenset(
     (
-        "CODEOWNERS",
-        ".github/CODEOWNERS",
-        "docs/CODEOWNERS",
+        *("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"),
         ".editorconfig",
         ".mailmap",
         ".prettierrc",

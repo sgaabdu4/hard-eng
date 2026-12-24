@@ -610,27 +610,16 @@ def shoot_page(
     held_pointer = pointer_held(folder, session)
     if not held_pointer:
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))
+    from ui_one_state import mark_changed, take
     from ui_scale import design_scale
 
-    findings, measured, _ = measure_page(tool, folder, session, design_scale(root))
-    script = PAGE_SCRIPT.replace("RINGS", json.dumps(rings))
-    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
     image = folder / f"{name}-{width}.png"
     try:
-        page_result = json.loads(json.loads(reply))
-        if missing := page_result["missing"]:
-            raise ValueError(
-                f"--ring {', '.join(missing)} matched no visible element at width {width}"
-            )
-        ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
-        unread_frames(tool, folder, session, width)
-        require_readable_document(tool, folder, session, masked=True)
-        require(run_tool(tool, folder, session, "screenshot", "--full", str(image)))
-        unread_frames(tool, folder, session, width)
-        require_readable_document(tool, folder, session, masked=True)
-        route, viewport_height, loaded_at, loaded = json.loads(
-            json.loads(require(run_tool(tool, folder, session, "eval", AFTER_CAPTURE)))
+        findings, measured, page_result, after = take(
+            tool, folder, session, rings, image, width, design_scale(root)
         )
+        ring_boxes = cast(list[dict[str, int]], page_result["boxes"])
+        route, viewport_height, loaded_at, loaded = after
         if after_shot is not None:
             after_shot()
         if not manual and page_result.get("folds"):
@@ -649,16 +638,16 @@ def shoot_page(
             folder, session, loaded_at, manual, loaded
         )
         before = [verb for stamp, verb in actions if opened_at <= stamp <= loaded_at]
-        write_record(
+        record = write_record(
             root,
             image,
             width,
             findings,
-            str(route),
+            route,
             ring_boxes=ring_boxes,
             measured=measured,
             image_height=int.from_bytes(image.read_bytes()[20:24], "big"),
-            viewport_height=int(viewport_height),
+            viewport_height=viewport_height,
             **noted_steps(folder, session, loaded_at),
             settle_limit=settle_limit,
             pointer_held=held_pointer,
@@ -667,8 +656,9 @@ def shoot_page(
             loaded_url=loaded,
             start_scripts=scripts,
             opening=opening,
-            unmoved=page_result.get("unmoved") is True,
+            unmoved=page_result.get("unmoved") is True and "changed" not in page_result,
         )
+        mark_changed(record, page_result, width)
     except ValueError:
         forget([image])
         run_tool(tool, folder, session, "eval", RESTORE_MOVED)
@@ -722,6 +712,8 @@ def capture_page(
         if busy:
             wait_for_app(tool, folder, args.session, width, wait=False)
         limited = limited or busy
+    landed = load.past_loading_view(step, held, landed, width)
+    check_login(landed)
     if limited:
         from browser_states import note_settle_limit
 
