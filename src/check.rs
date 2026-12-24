@@ -1339,6 +1339,7 @@ fn types_job(
             .into_iter()
             .filter(|file| {
                 tsc::is_source(file)
+                    && !covered::is_tool_config(package, file)
                     && !has_modules_folder(file)
                     && owns(&context.head_packages, package, file)
             })

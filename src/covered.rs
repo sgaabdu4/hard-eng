@@ -74,7 +74,56 @@ fn separator(bytes: &[u8]) -> Option<String> {
         })
 }
 
-pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool {
+/// A file such as next.config.ts, directly in the folder of its package. A tool reads it, so it owes
+/// no test and no place in the compiled files.
+pub fn is_tool_config(package: &str, path: &str) -> bool {
+    path.strip_prefix(package)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .filter(|name| !name.contains('/') && tsc::is_source(name))
+        .and_then(|name| name.split_once(".config."))
+        .is_some_and(|(tool, extension)| !tool.is_empty() && !extension.contains('.'))
+}
+
+/// The changed tool settings that no source file of their package names. Code that the project itself
+/// uses owes its tests under any name.
+pub(crate) fn unnamed_configs<'a>(
+    root: &Path,
+    packages: &BTreeSet<&str>,
+    changed: impl Iterator<Item = &'a str>,
+    listed: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    for path in changed {
+        let Some(package) = packages.iter().find(|one| is_tool_config(one, path)) else {
+            continue;
+        };
+        let word = path
+            .strip_prefix(package)
+            .and_then(|rest| rest.trim_start_matches('/').rsplit_once('.'))
+            .map_or(path, |(stem, _)| stem);
+        let own = BTreeSet::from([*package]);
+        let is_named = listed
+            .iter()
+            .filter(|file| counted(&own, file) && !is_tool_config(package, file))
+            .any(|file| {
+                fs::read(root.join(file)).map_or(true, |bytes| {
+                    bytes
+                        .windows(word.len())
+                        .any(|part| part == word.as_bytes())
+                })
+            });
+        if !is_named {
+            found.insert(path.to_owned());
+        }
+    }
+    found
+}
+
+fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bool {
+    counted(packages, path) && !loaded.tool_configs.contains(path)
+}
+
+pub fn counted(packages: &BTreeSet<&str>, path: &str) -> bool {
     tsc::is_source(path)
         && !is_test_file(path)
         && !has_modules_folder(path)
@@ -89,7 +138,7 @@ pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool 
 fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
     let packages = loaded.pick.packages();
     let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
-        counted(&packages, path)
+        owes(loaded, &packages, path)
     })?;
     from_added(loaded, &added)
 }
@@ -100,7 +149,7 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
     for line in added
         .lines
         .iter()
-        .filter(|line| counted(&packages, &line.path))
+        .filter(|line| owes(loaded, &packages, &line.path))
     {
         found
             .entry(line.path.clone())
@@ -113,7 +162,11 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
             .lines
             .push(line.line);
     }
-    for path in added.unknown.iter().filter(|path| counted(&packages, path)) {
+    for path in added
+        .unknown
+        .iter()
+        .filter(|path| owes(loaded, &packages, path))
+    {
         found
             .entry(path.clone())
             .or_insert_with(|| Changed {
@@ -126,7 +179,9 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
     }
     for change in &loaded.changes {
         let path = &change.path;
-        if change.deleted || !counted(&packages, path) || !git::is_project_file(&loaded.root, path)
+        if change.deleted
+            || !owes(loaded, &packages, path)
+            || !git::is_project_file(&loaded.root, path)
         {
             continue;
         }
@@ -157,8 +212,11 @@ pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bo
     if added
         .lines
         .iter()
-        .any(|line| counted(&packages, &line.path))
-        || added.unknown.iter().any(|path| counted(&packages, path))
+        .any(|line| owes(loaded, &packages, &line.path))
+        || added
+            .unknown
+            .iter()
+            .any(|path| owes(loaded, &packages, path))
     {
         return Ok(true);
     }

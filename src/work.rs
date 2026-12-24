@@ -160,6 +160,8 @@ pub struct Loaded {
     /// False for a project in other languages: no package is picked, and no type job and no test runs.
     pub(crate) has_package: bool,
     pub(crate) untyped: Vec<Untyped>,
+    /// The changed tool settings that owe no test.
+    pub tool_configs: BTreeSet<String>,
 }
 
 impl Loaded {
@@ -227,8 +229,10 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
     if !holds_package(&root, &head_packages, &listed, &base_files)? {
         return Ok(Loaded {
+            tool_configs: BTreeSet::new(),
             diff_identity,
             root,
+            asked_base,
             base,
             changes,
             pick: Pick::All {
@@ -257,7 +261,14 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         changes: &changes,
         base: &base,
     })?;
+    let tool_configs = crate::covered::unnamed_configs(
+        &root,
+        &pick.packages(),
+        paths.iter().map(String::as_str),
+        &listed,
+    );
     Ok(Loaded {
+        tool_configs,
         diff_identity,
         root,
         asked_base,
