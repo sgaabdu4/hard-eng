@@ -105,6 +105,7 @@ struct Record {
     dead_look: Option<String>,
     ways: BTreeMap<String, String>,
     shapes: BTreeMap<String, String>,
+    may_ask_again: bool,
     facts: CaptureFacts,
 }
 
@@ -191,6 +192,7 @@ impl KeptApp<'_> {
             dead_look: record.dead_look,
             ways: record.ways,
             shapes: record.shapes,
+            may_ask_again: record.may_ask_again,
         })
     }
 
@@ -202,6 +204,7 @@ impl KeptApp<'_> {
             dead_look: capture.dead_look.clone(),
             ways: capture.ways.clone(),
             shapes: capture.shapes.clone(),
+            may_ask_again: capture.may_ask_again,
             facts: capture.facts.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {

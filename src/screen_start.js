@@ -37,9 +37,33 @@
   const [view, at] = VIEW;
   if (view !== "" && location.pathname === at) {
     const fails = view !== "data-waits";
+    const later = window.setTimeout.bind(window);
+    // A timer that the page sets after a failure can ask for the data again.
+    const SHORT = 100;
+    const timers = new Set();
+    let hasFailed = false;
+    for (const [set, clear, isOnce] of [["setTimeout", "clearTimeout", true], ["setInterval", "clearInterval", false]]) {
+      const [begin, end] = [window[set], window[clear]];
+      window[set] = (work, time, ...values) => {
+        if (!hasFailed || !(time >= SHORT) || typeof work !== "function") return begin(work, time, ...values);
+        kept.mayAskAgain = true;
+        const id = begin((...all) => {
+          if (isOnce) timers.delete(id);
+          work(...all);
+        }, time, ...values);
+        timers.add(id);
+        return id;
+      };
+      window[clear] = (id) => {
+        timers.delete(id);
+        end(id);
+      };
+    }
     window.fetch = () => {
       kept.tried = performance.now();
-      return fails ? Promise.reject(new TypeError("Failed to fetch")) : new Promise(() => {});
+      if (!fails) return new Promise(() => {});
+      hasFailed = true;
+      return Promise.reject(new TypeError("Failed to fetch"));
     };
     const open = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (...values) {
@@ -49,18 +73,20 @@
     XMLHttpRequest.prototype.send = function () {
       kept.tried = performance.now();
       if (!fails) return;
-      setTimeout(() => {
+      later(() => {
+        hasFailed = true;
         Object.defineProperty(this, "readyState", { value: XMLHttpRequest.DONE, configurable: true });
         this.dispatchEvent(new Event("readystatechange"));
         for (const name of ["error", "loadend"]) this.dispatchEvent(new ProgressEvent(name));
       });
     };
     // Data libraries ask again after 1, 2 and 4 seconds before they give up.
-    const [GAP, MOST_WAIT] = [4500, 15000];
+    const [GAP, SOON, MOST_WAIT] = [4500, 300, 15000];
     kept.quiet = async () => {
       const last = performance.now() + MOST_WAIT;
-      while (performance.now() < Math.min(last, (kept.tried ?? -GAP) + GAP)) {
-        await new Promise((done) => setTimeout(done, 100));
+      const tried = () => kept.tried ?? -GAP;
+      while (performance.now() < Math.min(last, tried() + (timers.size > 0 ? GAP : SOON))) {
+        await new Promise((done) => later(done, SHORT));
       }
       return "quiet";
     };

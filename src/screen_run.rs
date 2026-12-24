@@ -1116,10 +1116,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
             (&old.route, &old.state, old.width, &old.why)
                 == (&one.route, &one.state, one.width, &one.why)
         };
-        one.state
-            .as_deref()
-            .is_some_and(|name| VIEWS.contains(&name))
-            && base.alone.iter().any(same)
+        one.state.as_deref().is_some_and(screen_page::is_view) && base.alone.iter().any(same)
     };
     head.missed.retain(|one| !is_old(one));
     let mut missed = [base.missed.clone(), head.missed.clone()].concat();
@@ -1452,10 +1449,11 @@ fn take_views(
         let shown: Vec<Shown<'_>> = views.iter().map(|(shown, _)| *shown).collect();
         let takers = takers.get_mut(..count).unwrap_or_default();
         let mut takes = in_turns(takers, &shown);
+        // A page that can ask again is also taken after its last try, and one that changes in the time of its tries only then.
+        let may_ask_again = |take: &Take| take.as_ref().map_or(true, |view| view.may_ask_again);
         let late: Vec<usize> = (1..takes.len())
             .step_by(VIEWS.len())
-            .filter(|at| is_same_view(&takes[at - 1], &takes[*at]))
-            .filter(|at| !matches!(&takes[*at], Ok(view) if view.look == views[*at].1.look))
+            .filter(|at| may_ask_again(&takes[*at]))
             .collect();
         let again: Vec<Shown<'_>> = late
             .iter()
@@ -1464,12 +1462,29 @@ fn take_views(
                 ..shown[*at]
             })
             .collect();
+        let mut views = views;
         for (at, take) in late.into_iter().zip(in_turns(takers, &again)) {
-            takes[at] = take.map(|mut view| {
-                view.facts.state = shown[at].state.map(|(name, _)| name.to_owned());
-                view
-            });
-            if is_same_view(&takes[at - 1], &takes[at]) {
+            let (shown, plain) = views[at];
+            if is_same_view(&takes[at], &take) {
+                continue;
+            }
+            if takes[at].is_err() || is_same_view(&takes[at - 1], &takes[at]) {
+                takes[at] = take.map(|mut view| {
+                    view.facts.state = shown.state.map(|(name, _)| name.to_owned());
+                    view
+                });
+                continue;
+            }
+            let late = Shown {
+                state: Some((LATE_VIEW, &[])),
+                ..shown
+            };
+            views.push((late, plain));
+            takes.push(take);
+        }
+        for at in (1..shown.len()).step_by(VIEWS.len()) {
+            let is_full = matches!(&takes[at], Ok(view) if view.look == views[at].1.look);
+            if !is_full && is_same_view(&takes[at - 1], &takes[at]) {
                 let Shown { route, width, .. } = shown[at];
                 let state = shown[at].state.map(|(name, _)| name.to_owned());
                 taken.no_error_view.push((route.to_owned(), state, width));
