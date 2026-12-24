@@ -853,7 +853,7 @@ Only a finding that the base does not have stops a change:
 - One line gives the number of old findings. They are in `dead-code.evidence.json` under `old_findings`.
 - When Fallow cannot read the base, each finding in a changed file counts as new, and the others as old. So a repair of such a base can pass.
 
-It judges the whole project and needs no test result. The program gives it settings of its own, so no Fallow settings of the project count. It makes Fallow read hidden folders that hold source files, such as `.github`. A script there is not named as unused, because a text that Fallow does not read starts it. The program also switches off the reports that Fallow sends and its search for updates. The report counts only when all of this is true:
+It judges the whole project and needs no test result. The program gives it settings of its own, so no Fallow settings of the project count. It makes Fallow read hidden folders that hold source files, such as `.github`. The skill folders of agents and the folder of an older Hard Eng stay out, as in the other jobs. A script there is not named as unused, because a text that Fallow does not read starts it. The program also switches off the reports that Fallow sends and its search for updates. The report counts only when all of this is true:
 
 - Each JavaScript and TypeScript file was read. A file that Fallow leaves out is the finding `fallow/not-read`.
 - The two reports of the same run hold the same findings.
@@ -874,7 +874,7 @@ The first line of a function also runs when its file is loaded. So a function co
 `hard-eng verify` has a third job, `test-rules`. It is expected when `js-test` is. It starts after `js-test` passed, and else it is owed with `needs-job js-test`.
 
 - `cover-floor`: a package that has tests and owns a changed, added or deleted file needs a test run for at least 70% of the lines of its production files. The finding stands on its `package.json`, with the percent, the number of lines that are missing and up to three files that no test loads. A package that is only picked, because it depends on a changed one, is not judged. The production files are the JavaScript and TypeScript files of the package, without test files, without tool settings files that no code imports and without files that a tool wrote. For a file that a test loaded, the lines are those of the LCOV report of all test starts. For a file that no test loaded, they are the lines on which a statement starts, and a file of types only has none.
-- `hard-eng.risk` and `hard-eng.risk-not-measured`: the risk score above, for each function of a changed production file that holds an added or changed line. An old function that the change does not touch passes.
+- `hard-eng.risk` and `hard-eng.risk-not-measured`: the risk score above, for each function of a changed production file that holds an added or changed line. An old function that the change does not touch passes, also when its file only got the format of the program.
 - `slow-test`: a test file whose cases together, or whose whole run with its hooks, took more than 60 s by the JUnit report.
 
 The evidence is `test-rules.evidence.json`. The name of a finding holds no figure.
