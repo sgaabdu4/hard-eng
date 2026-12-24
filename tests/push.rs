@@ -231,6 +231,47 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
 }
 
 #[test]
+fn a_secret_that_a_later_commit_removes_is_refused_beside_stored_passes() -> Fine {
+    let (project, _) = workspace("push-removed-secret")?;
+    change_with_a_marking_test(&project)?;
+    let key = "packages/shared/src/key.txt";
+    project.commit(key, PLANTED)?;
+    fs::remove_file(project.root.join(key))?;
+    project.commit_all("remove the key")?;
+    project.passed("check")?;
+    project.passed("verify")?;
+
+    has(
+        &project.push("feature")?,
+        false,
+        &["hard-eng tools install kingfisher"],
+    );
+    project.compiled_rules()?;
+    let refused = ["hard-eng push: feature: refused", &format!("{key}:1")];
+    has(&project.push("feature")?, false, &refused);
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_only_the_resolution_of_a_merge_holds_is_refused() -> Fine {
+    let mut project = plain("push-merge-secret")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    git(&project.root, &["switch", "-q", "-c", "other", "main"])?;
+    project.commit("src/list.py", "ITEMS = []\n")?;
+    git(&project.root, &["switch", "-q", "feature"])?;
+    git(
+        &project.root,
+        &["merge", "-q", "--no-commit", "--no-ff", "other"],
+    )?;
+    project.commit("src/list.py", &format!("ITEMS = []\n{PLANTED}"))?;
+    project.commit("src/list.py", "ITEMS = []\n")?;
+    has(&project.push("proto/x")?, false, &["src/list.py:2"]);
+    Ok(())
+}
+
+#[test]
 fn without_a_stored_verify_the_push_is_refused_with_the_command() -> Fine {
     let (project, base) = workspace("push-no-verify")?;
     change_with_a_marking_test(&project)?;
