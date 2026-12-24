@@ -393,10 +393,10 @@ def _unmet(
     head_sha: str,
 ) -> str | None:
     """The first requirement besides a review only the author could give that a blocked PR lacks; a review is named only while one is outstanding."""
-    if pull.get("viewerDidAuthor") is not True:
-        return "the viewer did not author the PR"
     decision = pull.get("reviewDecision")
     outstanding = decision not in (None, "APPROVED")
+    if outstanding and pull.get("viewerDidAuthor") is not True:
+        return "the viewer did not author the PR"
     if outstanding and pull.get("viewerCanMergeAsAdmin") is not True:
         return "the author cannot bypass the review requirement"
     if outstanding and decision != "REVIEW_REQUIRED":

@@ -126,18 +126,31 @@ def read_in_full(
         words = [*shlex.split(added), *arguments]
         if worker_count(words) not in (None, *AUTOMATIC) or limited(words):
             return False
+        if not counted and count_in_short_options(words):
+            return False
         settings = settings_options(words, directory)
-    except ValueError:
-        return False
-    if settings is None or limited(settings):
-        return False
-    if counted:
-        return True
-    from zone_rerun import pytest_word_indexes
+        if settings is None or limited(settings):
+            return False
+        if counted:
+            return True
+        from zone_rerun import pytest_word_indexes
 
-    return (
-        worker_count([*settings, *words]) in AUTOMATIC
-        and not pytest_word_indexes(settings, directory)[1]
+        return (
+            worker_count([*settings, *words]) in AUTOMATIC
+            and not count_in_short_options(settings)
+            and not pytest_word_indexes(settings, directory)[1]
+        )
+    except (OSError, ValueError):
+        # A word that is too long for a file name cannot be looked up as a path.
+        return False
+
+
+def count_in_short_options(words: list[str]) -> bool:
+    """Whether a word can join the count to other short options, as `-vn4` does; `worker_count` does not read those. An `n` behind an option that takes a value, as in `-rn`, is part of that value."""
+    joined = [word[1:].partition("n") for word in words if word[:1] == "-" != word[1:2]]
+    return any(
+        before and found and not set(before) & set("ckmoprW")
+        for before, found, _ in joined
     )
 
 
