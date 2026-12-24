@@ -1,16 +1,20 @@
 """A gate behind a package script records from Fallow's report, and the debt record is no source (#1826)."""
 
 import json
+import os
+import sys
+import threading
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
+import debt
 import gate_config
 import pytest
 from comments import validate_suppressions
-from conftest import commit
+from conftest import commit, git
 from debt import Record
-from gate_config import DEBT_FILE, Gate, GateConfig
+from gate_config import DEBT_FILE, Gate, GateConfig, Group
 from gate_schedule import STATIC_RUN
 from reports import quick_groups
 from test_comments import switch_root
@@ -78,6 +82,61 @@ def test_an_update_moves_a_script_gate_text_record_to_the_report_lines(
     before = Record({KEY: Counter(TEXT_RECORD)}, {})
     record = record_after_update(runner, tmp_path, monkeypatch, GATE, [updated], before)
     assert record.gates == {KEY: Counter({FOUND: 1})}
+
+
+# Prints the slow line only while the file `slow` exists; the scan text is what Fallow prints with no report file.
+SLOW_TOOL = """#!{python}
+import pathlib, sys
+fixture = pathlib.Path({fixture!r})
+if sys.argv[1:2] in (["config"], ["list"]):
+    print("{{}}" if sys.argv[1] == "config" else '{{"files": []}}')
+    sys.exit(0)
+if pathlib.Path("slow").exists():
+    print("note: git churn analysis took 6.1s (cached for next run at same HEAD)", file=sys.stderr)
+if "--output-file" in sys.argv:
+    report = pathlib.Path(sys.argv[sys.argv.index("--output-file") + 1])
+    report.parent.mkdir(exist_ok=True)
+    report.write_text(fixture.with_suffix(".json").read_text())
+print(fixture.with_suffix(".txt").read_text())
+sys.exit(1)
+"""
+
+
+def test_a_line_that_only_a_slow_machine_prints_fails_no_later_check(
+    installer: ModuleType,
+    runner: ModuleType,
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Fallow names the time of its Git history step only on a slow machine; a record made there passes on a fast one."""
+    gate = installed_gate(installer, tmp_path_factory.mktemp("installed"))
+    group: Group = {"path": ".", "checks": [gate]}
+    tool = tmp_path_factory.mktemp("tools") / "fallow"
+    fixture = str(FIXTURES / "fallow/combined-unused-type")
+    tool.write_text(SLOW_TOOL.format(python=sys.executable, fixture=fixture))
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tool.parent}{os.pathsep}{os.environ['PATH']}")
+    git(tmp_path, "init", "-q")
+    (tmp_path / "package.json").write_text(
+        json.dumps({"scripts": {"lint:boundaries": SCRIPT}})
+    )
+    (tmp_path / "slow").touch()
+    runner.RECORDING.set()
+    try:
+        assert runner.run_gate(group, gate, 30, threading.Lock()) is True
+    finally:
+        runner.RECORDING.clear()
+    failed = set(runner.FAILED_GATES)
+    assert debt.record(tmp_path, [group], failed, debt.OUTPUTS) == 0
+    (tmp_path / "slow").unlink()
+    capsys.readouterr()
+    later = runner.run_gate(group, gate, 30, threading.Lock())
+    assert (later, "recorded lines are fixed" in capsys.readouterr().out) == (
+        False,
+        False,
+    )
 
 
 RUN = ["bun", "run", "scan"]
