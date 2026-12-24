@@ -668,8 +668,8 @@ The others have limits:
 
 ## Push hook limits
 
-- On a branch that needs stored results, the push reads no history. `check` compares the base with the files, so a secret that one pushed commit adds and a later one removes is pushed and not found. The scan of each commit runs only for `proto/` branches and for documents.
-- Tags and other refs that are no branch are not judged, also when they bring new commits. Commit messages are not scanned.
+- The scan of the history reads every commit since the base at each push, so a secret that was pushed once is refused until no commit of the branch holds it. A secret in the name of a file or in a commit message is not found.
+- Tags and other refs that are no branch are not judged, also when they bring new commits.
 - A `proto/` branch gets no rule at the push but the secret scan, and `decide` and `merge` do not refuse its head yet.
 - `git push --no-verify` skips the hook, and a clone with no hook runs none. The push hook is no guard on the server.
 - The push reads the records of the default records folder. A `check` or `verify` with `--records` does not count for it.
