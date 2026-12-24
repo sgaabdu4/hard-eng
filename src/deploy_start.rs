@@ -4,12 +4,15 @@ mod expr;
 mod github;
 mod gitlab;
 mod names;
+mod together;
 
 use expr::{Can, UNKNOWN, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use together::Mixed;
 
 pub const BY_REQUEST: &str = "production-deploy-by-request";
 pub const BY_BRANCH: &str = "production-deploy-by-branch";
+pub const MIXED: &str = "deploy-runs-mix";
 pub(crate) const GITLAB_FILE: &str = ".gitlab-ci.yml";
 const WORKFLOWS: &str = ".github/workflows/";
 const LARGEST: usize = 1 << 20;
@@ -212,6 +215,8 @@ struct Deploys {
     found: Vec<Deploy>,
     /// How many names the default branch can have.
     defaults: usize,
+    /// Runs of a file that are in the way of each other.
+    mixed: Vec<(String, Mixed)>,
     apart: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -327,6 +332,21 @@ pub fn judge(project: &Project<'_>) -> Judged {
 impl Judged {
     fn weigh(&mut self, project: &Project<'_>, deploys: Deploys) {
         self.apart.extend(deploys.apart);
+        for (file, one) in deploys.mixed {
+            let text = project.texts.get(&file).map_or("", String::as_str);
+            let found = Found {
+                line: line_of(text, &one.job, true),
+                by: one.by,
+                job: one.job,
+                rule: MIXED,
+                file,
+            };
+            if one.is_sure {
+                self.refused.insert(found);
+            } else {
+                self.unknown.insert(found);
+            }
+        }
         let is_open = |can: &Can| can.yes || can.hidden;
         let mut answers: BTreeMap<(String, String, Start), BTreeMap<String, Can>> = BTreeMap::new();
         // A default branch with which the job never deploys at all is not the one that the project has.

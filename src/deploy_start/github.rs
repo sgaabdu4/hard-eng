@@ -1,11 +1,12 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
+use super::together::Together;
 use super::{Branch, Deploy, Deploys, OTHER, Project, Start, WORKFLOWS, is_production};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
 type Files = BTreeMap<String, Yaml>;
-type Inputs = BTreeMap<String, Values>;
+pub(super) type Inputs = BTreeMap<String, Values>;
 
 /// A person, a clock or a finished release starts these, on purpose.
 const ON_PURPOSE: [&str; 3] = ["workflow_dispatch", "schedule", "release"];
@@ -14,17 +15,17 @@ const STATUS: [&str; 4] = ["success", "always", "failure", "cancelled"];
 /// The host allows ten levels of called workflows.
 const DEEPEST_CALL: usize = 10;
 
-struct Run<'a> {
-    event: &'a str,
-    start: &'a Start,
+pub(super) struct Run<'a> {
+    pub(super) event: &'a str,
+    pub(super) start: &'a Start,
     /// The base branch of a request and the branch of a push.
     branch: &'a str,
     actions: Vec<String>,
-    default: &'a str,
+    pub(super) default: &'a str,
 }
 
-struct Scene<'a> {
-    run: &'a Run<'a>,
+pub(super) struct Scene<'a> {
+    pub(super) run: &'a Run<'a>,
     inputs: &'a Inputs,
     /// The results that each needed job can have.
     needs: BTreeMap<String, Values>,
@@ -37,7 +38,24 @@ fn known(value: &str) -> Values {
     expr::text(value)
 }
 
+impl<'a> Scene<'a> {
+    /// A job that runs, outside of its condition.
+    pub(super) fn of(run: &'a Run<'a>, inputs: &'a Inputs, job: &'a Yaml) -> Scene<'a> {
+        Scene {
+            run,
+            inputs,
+            needs: BTreeMap::new(),
+            before: Can::YES,
+            matrix: job.get("strategy").and_then(|it| it.get("matrix")),
+        }
+    }
+}
+
 impl Run<'_> {
+    pub(super) fn is_request(&self) -> bool {
+        REQUESTS.contains(&self.event)
+    }
+
     /// A field that holds the branch, when the files do not tell its name.
     fn is_hidden(&self, field: &str) -> bool {
         match self.start {
@@ -54,7 +72,7 @@ impl Run<'_> {
     }
 
     fn github(&self, field: &str) -> Values {
-        let is_request = REQUESTS.contains(&self.event);
+        let is_request = self.is_request();
         let is_target = self.event == "pull_request_target";
         let is_after = self.event == "workflow_run";
         if self.is_hidden(field) {
@@ -213,7 +231,7 @@ fn matrix_values(matrix: &Yaml, field: &str, scene: &Scene<'_>) -> Values {
 }
 
 /// The value of a field that can hold expressions between other words.
-fn written(value: &Yaml, scene: &dyn World) -> Values {
+pub(super) fn written(value: &Yaml, scene: &dyn World) -> Values {
     let text = match value {
         Yaml::Null => return vec![Value::Null],
         Yaml::Bool(is_true) => return vec![Value::Bool(*is_true)],
@@ -279,7 +297,7 @@ fn gate(job: &Yaml) -> Gate {
     expr::parse(inner, Dialect::GitHub).map_or(Gate::Fixed(Can::HIDDEN), Gate::Read)
 }
 
-fn words(value: Option<&Yaml>) -> Vec<String> {
+pub(super) fn words(value: Option<&Yaml>) -> Vec<String> {
     match value {
         Some(Yaml::String(one)) => vec![one.clone()],
         Some(Yaml::Sequence(all)) => all
@@ -309,14 +327,28 @@ fn results(can: Can, is_after_others: bool) -> Values {
 type Reached = (String, String, Can);
 
 /// The called workflows of one run with what they are given.
-struct Calls<'a> {
+pub(super) struct Calls<'a> {
     files: &'a Files,
     seen: BTreeMap<(String, String), Vec<Reached>>,
 }
 
-struct Workflow<'a> {
-    file: &'a str,
-    jobs: BTreeMap<String, &'a Yaml>,
+impl<'a> Calls<'a> {
+    /// The workflow of the project that a job calls, with its inputs.
+    pub(super) fn called(
+        &self,
+        job: &Yaml,
+        scene: &Scene<'_>,
+    ) -> Option<(Workflow<'a>, &'a Yaml, Inputs)> {
+        let path = local(job.get("uses")?.as_str()?)?;
+        let (path, text) = self.files.get_key_value(&path)?;
+        let inputs = filled(text, &given(job, scene));
+        Some((Workflow::of(path, text), text, inputs))
+    }
+}
+
+pub(super) struct Workflow<'a> {
+    pub(super) file: &'a str,
+    pub(super) jobs: BTreeMap<String, &'a Yaml>,
 }
 
 impl<'a> Workflow<'a> {
@@ -330,7 +362,7 @@ impl<'a> Workflow<'a> {
     }
 
     /// If each job runs. The host skips a job when one before it was skipped, unless its condition asks for the state itself.
-    fn runs(&self, run: &Run<'_>, inputs: &Inputs) -> BTreeMap<String, Can> {
+    pub(super) fn runs(&self, run: &Run<'_>, inputs: &Inputs) -> BTreeMap<String, Can> {
         let mut done: BTreeMap<String, Can> = BTreeMap::new();
         let mut before: BTreeMap<String, Can> = BTreeMap::new();
         let mut ends: BTreeMap<String, Values> = BTreeMap::new();
@@ -405,13 +437,7 @@ impl<'a> Workflow<'a> {
             if can == Can::NO {
                 continue;
             }
-            let scene = Scene {
-                run,
-                inputs,
-                needs: BTreeMap::new(),
-                before: Can::YES,
-                matrix: job.get("strategy").and_then(|it| it.get("matrix")),
-            };
+            let scene = Scene::of(run, inputs, job);
             if let Some(target) = environment(job) {
                 let goes = is_production(&written(target, &scene));
                 found.push((self.file.to_owned(), name.clone(), can.and(goes)));
@@ -448,7 +474,7 @@ impl<'a> Workflow<'a> {
 }
 
 /// The name of the environment that a job works in. With `deployment: false` the job has its secrets all the same.
-fn environment(job: &Yaml) -> Option<&Yaml> {
+pub(super) fn environment(job: &Yaml) -> Option<&Yaml> {
     match job.get("environment")? {
         Yaml::Null => None,
         Yaml::Mapping(fields) => fields.get("name"),
@@ -719,6 +745,7 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
         let defaults = project.defaults(&names);
         deploys.defaults = deploys.defaults.max(defaults.len());
         let workflow = Workflow::of(path, text);
+        let mut together = Together::default();
         for (event, filter) in events(text) {
             if event == "workflow_call" && called.contains(path) {
                 continue;
@@ -742,6 +769,9 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                         files: &workflows,
                         seen: BTreeMap::new(),
                     };
+                    if let_in.yes && !is_called {
+                        together.add(&workflow, text, &run, &inputs, &calls);
+                    }
                     for (file, job, can) in workflow.deploys(&run, &inputs, &mut calls, 0) {
                         deploys.found.push(Deploy {
                             file,
@@ -754,6 +784,8 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                 }
             }
         }
+        let mixed = together.found().into_iter();
+        deploys.mixed.extend(mixed.map(|one| (path.clone(), one)));
     }
     deploys
 }

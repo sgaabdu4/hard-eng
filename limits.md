@@ -756,6 +756,7 @@ The others have limits:
 - GitLab: a request that comes from a release branch counts as released work. The pipelines for requests of another host (`external_pull_requests`) are not judged.
 - The names that are made for a filter or a pattern are examples. A deploy that starts only for a branch that two or more conditions narrow in different ways can be missed. A filter or a pattern for which no name fits gives the line `not known`.
 - An environment with a word such as `preview`, `staging` or `pr` beside a part that is not known counts as no production.
+- `deploy-runs-mix` reads one GitHub workflow at a time. Two workflows that deploy to one place with different groups, two jobs of one run, and pipelines of GitLab are not compared. It does not see what a test asks the live service, so it cannot prove that the test reads the revision of its own run, and it does not repair the state that a run stopped by a person leaves.
 - YAML reads a branch `1.10` as the number 1.1, so such a branch gives the line `not known`.
 - An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.
 
