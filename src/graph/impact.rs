@@ -1,3 +1,4 @@
+use super::loaders::hands_on_a_loader;
 use super::{Cause, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
@@ -260,6 +261,7 @@ pub(super) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<
             }
             node.child_by_field_name("arguments")?.named_child(0)?
         }
+        _ if hands_on_a_loader(source, node) => return None,
         _ => return Some(None),
     };
     literal(text(named)?).map(Some)

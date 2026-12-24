@@ -1,4 +1,4 @@
-use super::impact::{relative, script_grammar, script_spec, visit};
+use super::impact::{local, relative, script_grammar, script_spec, visit};
 use super::{DEPENDENCY_SECTIONS, join, packages, read_json};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -64,9 +64,15 @@ pub(crate) struct Closure {
     pub(crate) unread: Option<String>,
 }
 
-/// A package of the project that a script imports by its name brings all its files of `files`. A relative
-/// import can also name a file of `ignored`.
-pub(crate) fn closure(root: &Path, files: &Paths, ignored: &Paths, start: &str) -> Closure {
+/// A package of the project that a script imports by its name brings all its files of `files`, which are read
+/// in `root`. A relative import can also name a file of `ignored`, which is read in `disk`.
+pub(crate) fn closure(
+    root: &Path,
+    disk: &Path,
+    files: &Paths,
+    ignored: &Paths,
+    start: &str,
+) -> Closure {
     let own: BTreeMap<String, String> = packages(root)
         .into_iter()
         .filter_map(|dir| {
@@ -76,6 +82,7 @@ pub(crate) fn closure(root: &Path, files: &Paths, ignored: &Paths, start: &str) 
         .collect();
     let project = Project {
         root,
+        disk,
         files,
         ignored,
         own,
@@ -105,6 +112,7 @@ pub(crate) fn closure(root: &Path, files: &Paths, ignored: &Paths, start: &str) 
 
 struct Project<'a> {
     root: &'a Path,
+    disk: &'a Path,
     files: &'a Paths,
     ignored: &'a Paths,
     /// Each package of the project by its name, with its folder.
@@ -112,9 +120,18 @@ struct Project<'a> {
 }
 
 impl Project<'_> {
+    fn folder_of(&self, file: &str) -> &Path {
+        if self.files.contains(file) {
+            self.root
+        } else {
+            self.disk
+        }
+    }
+
     /// Adds what `file` imports to `found`. None when one of its imports cannot be followed.
     fn imports(&self, file: &str, found: &mut Paths) -> Option<()> {
-        let source = String::from_utf8(crate::git::read_project_file(self.root, file)?).ok()?;
+        let bytes = crate::git::read_project_file(self.folder_of(file), file)?;
+        let source = String::from_utf8(bytes).ok()?;
         let mut is_whole = true;
         visit(&source, script_grammar(file), |node| {
             match script_spec(&source, node) {
@@ -137,7 +154,10 @@ impl Project<'_> {
                 .collect();
             let is_found = !matches.is_empty();
             found.extend(matches);
-            return is_found;
+            return match self.named_by_folder(file, spec, found) {
+                Some(is_named) => is_named,
+                None => is_found,
+            };
         }
         let name = package_of(spec);
         if spec.starts_with("node:") || spec.starts_with("bun:") || name == "bun" {
@@ -149,6 +169,33 @@ impl Project<'_> {
             return true;
         }
         BUILT_IN.contains(&name) || is_from_registry(self.root, file, name)
+    }
+
+    /// The files that the manifest of an imported folder names, which count before its index. None when no
+    /// manifest names one.
+    fn named_by_folder(&self, file: &str, spec: &str, found: &mut Paths) -> Option<bool> {
+        let folder = local(Path::new(file).parent()?, spec)?;
+        let manifest = join(&folder, "package.json");
+        if !self.files.contains(&manifest) && !self.ignored.contains(&manifest) {
+            return None;
+        }
+        found.insert(manifest.clone());
+        let fields = read_json(self.folder_of(&manifest), &manifest)?;
+        let mut is_named = None;
+        for entry in ["module", "main"]
+            .iter()
+            .filter_map(|key| fields[key].as_str())
+        {
+            let spec = format!("./{entry}");
+            let matches: Paths = [self.files, self.ignored]
+                .into_iter()
+                .filter_map(|files| relative(files, &manifest, &spec))
+                .flatten()
+                .collect();
+            is_named = Some(is_named.unwrap_or(true) && !matches.is_empty());
+            found.extend(matches);
+        }
+        is_named
     }
 }
 

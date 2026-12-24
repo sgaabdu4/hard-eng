@@ -1,0 +1,63 @@
+use super::impact::literal;
+use tree_sitter::Node;
+
+/// Whether this place of `require` or `createRequire` can load a file that no literal name shows.
+pub(super) fn hands_on_a_loader(source: &str, node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    let text = source.get(node.byte_range());
+    let name = match node.kind() {
+        "identifier"
+        | "property_identifier"
+        | "shorthand_property_identifier"
+        | "shorthand_property_identifier_pattern" => text,
+        "string" if matches!(parent.kind(), "subscript_expression" | "pair_pattern") => {
+            text.and_then(literal)
+        }
+        _ => None,
+    };
+    match name {
+        Some("createRequire") => !only_declares(node, parent),
+        Some("require") => !only_declares(node, parent) && !loads_nothing(source, node, parent),
+        _ => false,
+    }
+}
+
+/// A call, which `script_spec` reads, and the uses that hand nothing on.
+fn loads_nothing(source: &str, node: Node<'_>, parent: Node<'_>) -> bool {
+    let field = |of: Node<'_>, name| {
+        let part = of.child_by_field_name(name)?;
+        source.get(part.byte_range())
+    };
+    let is_called = |part: Node<'_>, of: Node<'_>| {
+        of.kind() == "call_expression" && of.child_by_field_name("function") == Some(part)
+    };
+    node.kind() == "identifier"
+        && match parent.kind() {
+            "call_expression" => is_called(node, parent),
+            "member_expression" => match field(parent, "property") {
+                Some("main" | "cache") => true,
+                Some("resolve") => parent.parent().is_some_and(|call| is_called(parent, call)),
+                _ => false,
+            },
+            "unary_expression" => field(parent, "operator") == Some("typeof"),
+            _ => false,
+        }
+}
+
+/// A key of an object, a member of a type or class, or a name that `declare` gives.
+fn only_declares(node: Node<'_>, parent: Node<'_>) -> bool {
+    let is_field = |name| parent.child_by_field_name(name) == Some(node);
+    let is_member = match parent.kind() {
+        "pair" => is_field("key"),
+        "property_signature"
+        | "method_signature"
+        | "method_definition"
+        | "public_field_definition" => is_field("name"),
+        _ => false,
+    };
+    is_member
+        || std::iter::successors(Some(parent), Node::parent)
+            .any(|above| above.kind() == "ambient_declaration")
+}

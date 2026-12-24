@@ -405,6 +405,11 @@ The others have limits:
 - A row that the base holds unchanged needs no run, also when its script or the code that it calls changed since.
 - A row counts as unchanged only in the same criteria file, so a landed file that moves to another path asks for its runs again.
 - A record of an MCP call holds while the row is the same, so a later change of the code does not ask for a new call.
+- A call is heard only in the project of the folder where the agent works. An agent in the main checkout with a row in a linked worktree gets no line and no record, and `verify` asks for the call again.
+- A file that a script starts as a worker or a process, or loads by a name that the text does not show (`module[name]`), is not followed, and the record stays good when it changes.
+- A `require` or `createRequire` that the project gives its own meaning, such as `permissions.require()`, is read as a loader. Then the record holds only for the files of its run, and each change of a script picks every test.
+- A new ignored file that an import can mean makes the record stale, also when Bun would still load the old one.
+- A folder with a `package.json` brings both the file that the manifest names and its index to the record. The pick of tests for a change follows only the index.
 - An MCP tool that tells an error as a normal answer counts as a success. Claude Code starts `PostToolUse` only after a tool that succeeded, except for a hook in managed settings, which also gets some failed calls with the error as text. So do not install this hook as a managed setting.
 - A failed call takes a pass away only when the client tells the hook of it. Claude Code tells none for a call that the person refuses or cancels, or that fails the check of its input. Codex documents no event for a call that gives no result.
 - A run of `hard-eng service` that the person ends, or that cannot start, records nothing, so an earlier pass stays.

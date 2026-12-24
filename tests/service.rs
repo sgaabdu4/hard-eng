@@ -874,6 +874,7 @@ fn a_later_failed_call_takes_back_the_record_of_an_earlier_one() -> Tested {
             "the last run against shop (staging)",
             "failed",
             "agent client",
+            "the folder that holds this row",
         ],
     );
     project.hook(&done)?.says(0, &["recorded for row orders"]);
@@ -1032,7 +1033,7 @@ fn a_file_that_a_script_loads_through_another_form_of_require_makes_the_record_s
         ),
         (
             "taken",
-            "const { require: load } = module;\nconst { value } = load(\"./other.cjs\");",
+            "import * as tools from \"node:module\";\nconst { createRequire: make } = tools;\nconst { value } = make(import.meta.url)(\"./other.cjs\");",
         ),
     ];
     for (name, load) in forms {
