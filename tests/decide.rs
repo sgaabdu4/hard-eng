@@ -1,10 +1,12 @@
 mod archives;
+mod bump;
 mod fake_host;
 mod isolated;
 mod reviewed;
 mod scratch;
 mod ws;
 
+use bump::bump;
 use fake_host::{Fake, Reply, serve};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use reviewed::reviewed;
@@ -2700,6 +2702,91 @@ fn only_a_yes_of_the_person_for_this_tree_and_act_stands_in_for_an_eval()
     judged(&case)?.line("eval-stale: ")?;
     answered(&case, &act(&case.tree), "yes")?;
     judged(&case)?.allows("Eval: eval-stale; the person said \"yes\" to merge-without-eval");
+    Ok(())
+}
+
+const VERSIONS: &str = "Review: not needed for a change of versions only (2 packages; faults and age are judged by the job packages).";
+
+/// A pull request on a base that holds one more package file, outside the lock of the project.
+fn moved_versions(
+    name: &str,
+    folder: &str,
+    change: impl FnOnce(&Repo) -> Result<(), Box<dyn Error>>,
+) -> Result<Case, Box<dyn Error>> {
+    let repo = if folder.is_empty() {
+        repo(name, false)?
+    } else {
+        moved_repo(name)?
+    };
+    let other = r#"{ "dependencies": { "alpha": "1.0.0" } }"#;
+    write_all(&repo, &[("tools/other/package.json", other)])?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "other"])?;
+    let case = case_from(repo, folder, change)?;
+    let base = &case.repo.base;
+    git(&case.repo.root, &["checkout", "-q", "--detach", base])?;
+    Ok(case)
+}
+
+#[test]
+fn a_move_of_bun_versions_needs_no_review_and_its_jobs_stay_due() -> Result<(), Box<dyn Error>> {
+    for (name, folder) in [("decide-versions", ""), ("decide-versions-in", "project/")] {
+        let case = moved_versions(name, folder, |repo| bump(repo, folder, "1.4.6"))?;
+        for job in ["packages", "js-types"] {
+            assert!(case.jobs.iter().any(|one| one == job), "{:?}", case.jobs);
+        }
+        judged(&case)?.allows(VERSIONS);
+        let mut world = standard(&case)?;
+        let failed = archive_with(
+            &case,
+            "packages",
+            ci_writer(RUN, 1),
+            &case.tree,
+            &case.repo.base,
+            Outcome::Failure,
+        )?;
+        world.blobs.insert(1000, failed);
+        let answer = ask(&case, &start(world)?, &[])?;
+        refused(&answer, "record-not-success", Some("packages"));
+        case.review(MUST_FIX)?;
+        judged(&case)?.line("review-open: ")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_move_of_versions_with_one_thing_more_needs_its_review() -> Result<(), Box<dyn Error>> {
+    type Edit = fn(&Repo) -> Result<(), Box<dyn Error>>;
+    let edits: [(&str, Edit); 4] = [
+        ("script", |repo| {
+            let script = r#"{ "scripts": { "a": "b" },"#;
+            repo.edit("package.json", |text| text.replacen('{', script, 1))
+        }),
+        ("source", |repo| {
+            repo.append("packages/shared/src/money.ts", "// more\n")
+        }),
+        ("reached", |repo| {
+            let entry =
+                "\"packages\": {\n    \"evil\": [\"evil@1.0.0\", \"\", {}, \"sha512-evil\"],\n";
+            repo.edit("bun.lock", |text| {
+                text.replacen("\"packages\": {\n", entry, 1)
+            })
+        }),
+        // No lock names the packages of this file, so no job judges them.
+        ("no-lock", |repo| {
+            repo.edit("tools/other/package.json", |text| {
+                text.replace("1.0.0", "1.1.0")
+            })
+        }),
+    ];
+    for (name, change) in edits {
+        let folder = if name == "no-lock" { "project/" } else { "" };
+        let case = moved_versions(&format!("decide-versions-{name}"), folder, |repo| {
+            bump(repo, folder, "1.4.6")?;
+            change(repo)
+        })?;
+        judged(&case)?.line("review-missing: ")?;
+    }
     Ok(())
 }
 

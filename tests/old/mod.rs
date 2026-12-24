@@ -518,7 +518,7 @@ fn a_hotfix_owes_nothing_and_the_next_request_owes_the_same() -> Fine {
     let repo = plain("old-hotfix")?;
     put(&repo, "tests/pages.py", &waits(1..=20))?;
     let base = started(&repo)?;
-    for kind in ["hotfix", "small", "version-only"] {
+    for kind in ["hotfix", "small"] {
         let said = old(&repo, &["--base", &base, "--kind", kind])?;
         assert_eq!(said.code, Some(0), "{}", said.text);
         let line = format!(
@@ -688,6 +688,57 @@ fn a_request_that_brings_the_first_counts_owes_nothing() -> Fine {
         "{}",
         said.text
     );
+    Ok(())
+}
+
+#[test]
+fn a_move_of_versions_owes_nothing_and_no_word_makes_another_change_one() -> Fine {
+    let repo = plain("old-versions")?;
+    let manifest = "tools/other/package.json";
+    put(
+        &repo,
+        manifest,
+        r#"{ "dependencies": { "alpha": "1.9.0" } }"#,
+    )?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    let typed = ["--base", base.as_str(), "--kind", "version-only"];
+    let refused =
+        |why: &str| format!("hard-eng: this change is not of the kind version-only: {why}\n");
+    let said = old(&repo, &typed)?;
+    assert_eq!(said.code, Some(2), "{}", said.text);
+    assert_eq!(said.text, refused(". no file changes"));
+
+    put(
+        &repo,
+        manifest,
+        r#"{ "dependencies": { "alpha": "1.10.0" } }"#,
+    )?;
+    let line = "A request of the kind version-only owes nothing. The next request that owes must clear 2 findings";
+    let named = old(&repo, &typed)?;
+    let found = old(&repo, &["--base", &base])?;
+    for said in [&named, &found] {
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        assert!(said.has(line), "{}", said.text);
+    }
+    let why = "the kind is version-only, because this change only moves versions (1 move)";
+    assert!(found.has(why), "{}", found.text);
+    let ordinary = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+    assert_eq!(ordinary.code, Some(1), "{}", ordinary.text);
+
+    put(
+        &repo,
+        manifest,
+        r#"{ "dependencies": { "alpha": "1.10.0", "beta": "1.0.0" } }"#,
+    )?;
+    let said = old(&repo, &typed)?;
+    assert_eq!(said.code, Some(2), "{}", said.text);
+    let why = format!("{manifest} beta is added to dependencies");
+    assert_eq!(said.text, refused(&why));
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = "This request must clear 2 findings";
+    assert!(said.has(line), "{}", said.text);
     Ok(())
 }
 
