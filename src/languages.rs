@@ -1,5 +1,6 @@
 //! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
 
+mod actions;
 mod python;
 mod python_names;
 mod python_tests;
@@ -346,7 +347,15 @@ fn report<T: DeserializeOwned>(
     if !ended.is_some_and(|code| codes.contains(&code)) {
         let said = crate::check::escaped_output(&output.stderr);
         let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
-        let said: Vec<&str> = lines.take(4).collect();
+        // A cause stands on the line behind these words, so it costs none of the four.
+        let mut left = 4;
+        let said: Vec<&str> = lines
+            .take_while(|line| {
+                let is_kept = left > 0;
+                left -= usize::from(is_kept && !line.ends_with("Caused by:"));
+                is_kept
+            })
+            .collect();
         let code = ended.map_or_else(|| "no code".to_owned(), |code| format!("code {code}"));
         return Err(format!("{name} ended with {code}: {}", said.join(" ")));
     }

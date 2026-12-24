@@ -5,7 +5,7 @@ mod language_repo;
 mod scratch;
 mod support;
 
-use language_repo::{Repo, has, project, run, said};
+use language_repo::{Repo, has, project, run, said, workflow};
 use std::error::Error;
 use std::fs;
 use support::write;
@@ -274,5 +274,111 @@ fn each_file_that_names_the_python_of_a_project_counts() -> Tested {
     write(&repo.root, ".tool-versions", "nodejs 22.1.0\n")?;
     fs::remove_dir_all(repo.data.join("hard-eng/tools/pyrefly"))?;
     said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
+    let old = "name: Old\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
+    let repo = project("faults-workflow", &[(".github/workflows/old.yml", old)])?;
+    let file = ".github/workflows/new.yml";
+    let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n";
+    for rest in [
+        "    strategy:\n      matrix:\n        python: [\"3.12\", \"3.13\"]\n    steps:\n      - run: echo \"Python ${{ matrix.python }}\"\n",
+        "    permissions:\n      contents: write\n    steps:\n      - run: echo hi\n",
+        "    steps:\n      - run: ./upload.sh\n        env:\n          TOKEN: ${{ secrets.TOKEN }}\n",
+    ] {
+        passes(&repo, file, &format!("{head}{rest}"))?;
+    }
+    let step = "    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n";
+    stops(
+        &repo,
+        file,
+        &format!("{head}{step}"),
+        "new.yml:8 template-injection",
+    )?;
+    write(
+        &repo.root,
+        ".github/workflows/old.yml",
+        &format!("{old}      - run: echo hi\n"),
+    )?;
+    has(&said(&repo, "check", 1)?, &["old.yml:7 unpinned-uses"]);
+    Ok(())
+}
+
+#[test]
+fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
+    let repo = project("faults-action", &[("tools/run.js", "")])?;
+    let file = ".github/actions/a/action.yml";
+    let action = |rest: &str| {
+        format!(
+            "name: A\ndescription: A\ninputs:\n  who:\n    description: Who\noutputs:\n  told:\n    description: Told\n    value: ${{{{ steps.one.outputs.told }}}}\nruns:\n  using: {rest}"
+        )
+    };
+    let first = "composite\n  steps:\n    - id: one\n      run: echo \"told=1\" >> \"$GITHUB_OUTPUT\"\n      shell: bash\n";
+    let steps = |step: &str| action(&format!("{first}    - {step}\n"));
+    for step in [
+        "run: echo \"$WHO\"\n      shell: bash\n      env:\n        WHO: ${{ inputs.who }}",
+        "run: echo \"$WHO\"\n      shell: bash\n      env:\n        WHO: ${{ matrix.os }}${{ github.action_path }}",
+    ] {
+        passes(&repo, file, &steps(step))?;
+    }
+    for (step, wanted) in [
+        (
+            "run: echo hi\n      shell: bash\n      env:\n        WHO: ${{ inputs.whom }}",
+            "action.yml:16 expression: property \"whom\"",
+        ),
+        (
+            "run: echo hi\n      shell: bash\n      if: ${{ nothing.x == }}",
+            "action.yml:16 expression",
+        ),
+        (
+            "run: rm $HOME/$1\n      shell: bash",
+            "action.yml:16 shellcheck",
+        ),
+        (
+            "run: echo hi",
+            "action.yml:16 syntax-check: a step of an action with run needs its own shell",
+        ),
+    ] {
+        stops(&repo, file, &steps(step), wanted)?;
+    }
+    let script = |using: &str, main: &str| {
+        format!("name: A\ndescription: A\nruns:\n  using: {using}\n  main: {main}\n")
+    };
+    passes(&repo, file, &script("node24", "../../../tools/run.js"))?;
+    stops(
+        &repo,
+        file,
+        &script("node24", "run.js"),
+        "action.yml:3 action: file \"run.js\" does not exist",
+    )?;
+    stops(
+        &repo,
+        file,
+        &script("node12", "../../../tools/run.js"),
+        "action.yml:3 action: invalid runner name",
+    )
+}
+
+#[test]
+fn a_pattern_in_the_settings_makes_no_runner_label_known() -> Tested {
+    let repo = project("faults-label", &[])?;
+    let file = ".github/workflows/tests.yml";
+    let text = workflow("run: echo hello", "ubuntu-lates");
+    for (label, is_known) in [
+        ("*", false),
+        ("ubuntu-*", false),
+        ("ubuntu-late?", false),
+        ("ubuntu-lates", true),
+    ] {
+        let settings = format!("self-hosted-runner:\n  labels: [\"{label}\"]\n");
+        write(&repo.root, ".github/actionlint.yaml", &settings)?;
+        if is_known {
+            passes(&repo, file, &text)?;
+        } else {
+            stops(&repo, file, &text, "tests.yml:10 runner-label")?;
+        }
+    }
     Ok(())
 }
