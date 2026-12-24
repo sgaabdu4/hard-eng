@@ -626,7 +626,7 @@ fn a_job_that_only_the_base_commit_of_the_record_lacks_is_not_over() -> Tested {
     git(&lab.root, &["branch", "-f", "main", &first])?;
     lab.blocked(&[])?
         .holds(2, &["old: js-lint: its runner stopped\n"]);
-    git(&lab.root, &["branch", "-f", "main", "work~1"])?;
+    git(&lab.root, &["branch", "-f", "main", "work~2"])?;
     lab.blocked(&[])?.holds(0, &[NONE]);
     Ok(())
 }
