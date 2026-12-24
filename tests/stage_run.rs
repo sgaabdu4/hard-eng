@@ -2580,6 +2580,37 @@ fn a_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<(), Box<
 }
 
 #[test]
+fn the_lock_file_of_a_project_stands_for_its_tools() -> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-pin")?;
+    git(&repo.root, &["rm", "-q", "--", "tools.lock.json"])?;
+    commit(
+        &repo.root,
+        &[(".hard-eng/hard-eng.lock", "hard-eng-lock 1\n")],
+        "pin",
+    )?;
+    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
+    let pushed = git(
+        &repo.root,
+        &["commit-tree", &tree, "-p", &repo.before, "-m", "pushed"],
+    )?;
+    let (lines, _) = reported_in(
+        &repo,
+        whole_world(&repo)?,
+        &push_of(&repo, &pushed, Some(&repo.before))?,
+        Some(vec!["js-lint", "js-test"]),
+        &repo.root,
+    )?;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("job js-lint: run "))
+            && !lines.iter().any(|line| line.contains("inputs-not-read")),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-limits")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;

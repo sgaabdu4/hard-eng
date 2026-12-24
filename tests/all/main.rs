@@ -98,6 +98,8 @@ mod owed;
 mod own_rules;
 #[path = "../packages.rs"]
 mod packages;
+#[path = "../pin.rs"]
+mod pin;
 #[path = "../plan.rs"]
 mod plan;
 #[path = "../plan_run.rs"]

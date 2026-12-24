@@ -1,0 +1,515 @@
+mod scratch;
+mod support;
+
+use hard_eng::git::path_text;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use support::write;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const PROGRAM: &str = env!("CARGO_BIN_EXE_hard-eng");
+const LOCK: &str = ".hard-eng/hard-eng.lock";
+const LAUNCHER: &str = ".hard-eng/hard-eng";
+const WORKFLOW: &str = ".github/workflows/ci.yml";
+const PATH: &str = "/usr/bin:/bin";
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn said(out: &Output) -> String {
+    let text =
+        |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| "no UTF-8".into());
+    format!("{}{}", text(&out.stdout), text(&out.stderr))
+}
+
+/// A lock file whose two builds have the same program, so a test holds on each machine.
+fn lock_of(archive: &str, program: &str) -> String {
+    let line = |platform: &str| {
+        format!("{platform} {archive} {program} https://example.invalid/{platform}.gz\n")
+    };
+    format!(
+        "hard-eng-lock 1\n{}{}",
+        line("darwin-arm64"),
+        line("linux-x64")
+    )
+}
+
+struct Project {
+    dir: PathBuf,
+    root: PathBuf,
+}
+
+impl Project {
+    /// A repository whose remote names `develop` as its base, with the lock file of the program under test.
+    fn new(name: &str) -> Result<Project, Box<dyn Error>> {
+        let dir = scratch::scratch(name)?;
+        let root = dir.join("project");
+        fs::create_dir(&root)?;
+        let project = Project { dir, root };
+        project.git(&["init", "-q", "-b", "develop"])?;
+        let program = sha256(&fs::read(PROGRAM)?);
+        write(&project.root, LOCK, &lock_of(&"0".repeat(64), &program))?;
+        write(&project.root, "package.json", "{\"name\": \"app\"}\n")?;
+        project.git(&["add", "-A"])?;
+        project.git(&["commit", "-q", "-m", "base"])?;
+        project.git(&["update-ref", "refs/remotes/origin/develop", "HEAD"])?;
+        project.git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/develop",
+        ])?;
+        project.git(&["remote", "add", "origin", "https://example.invalid/app.git"])?;
+        Ok(project)
+    }
+
+    fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
+            .current_dir(&self.root)
+            .env("PATH", PATH)
+            .env("XDG_DATA_HOME", self.dir.join("data"))
+            .env_remove("GIT_DIR")
+            .env_remove("CLAUDE_PROJECT_DIR");
+        command
+    }
+
+    fn git(&self, words: &[&str]) -> Tested {
+        let out = self
+            .command("git")
+            .args(["-c", "user.name=fixture"])
+            .args(["-c", "user.email=fixture@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(words)
+            .output()?;
+        assert!(out.status.success(), "{words:?}: {}", said(&out));
+        Ok(())
+    }
+
+    fn install(&self) -> Result<Output, Box<dyn Error>> {
+        Ok(self.command(PROGRAM).arg("install").output()?)
+    }
+
+    fn installed(&self) -> Result<String, Box<dyn Error>> {
+        let out = self.install()?;
+        assert!(out.status.success(), "{}", said(&out));
+        Ok(said(&out))
+    }
+
+    fn refused(&self, needle: &str) -> Tested {
+        let before = self.files()?;
+        let out = self.install()?;
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(said(&out).contains(needle), "{}", said(&out));
+        assert!(said(&out).contains("Next step: "), "{}", said(&out));
+        assert_eq!(self.files()?, before);
+        Ok(())
+    }
+
+    /// Each path with its size, without the folder of Git.
+    fn files(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let out = self
+            .command("find")
+            .args([
+                ".",
+                "-name",
+                ".git",
+                "-prune",
+                "-o",
+                "-printf",
+                "%p %s %m\n",
+            ])
+            .output()?;
+        let mut lines: Vec<String> = said(&out).lines().map(str::to_owned).collect();
+        lines.sort();
+        Ok(lines)
+    }
+
+    fn read(&self, name: &str) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.root.join(name))?)
+    }
+
+    /// The place where the launcher looks for the program with this digest.
+    fn place(&self, program: &str) -> PathBuf {
+        let programs = self.dir.join("data/hard-eng/programs");
+        programs.join(program).join("hard-eng")
+    }
+
+    fn start(&self, words: &[&str], cwd: &Path) -> Result<Output, Box<dyn Error>> {
+        let mut command = self.command(self.root.join(LAUNCHER));
+        let path = format!("{}:{PATH}", path_text(&self.dir.join("bin"))?);
+        command.current_dir(cwd).env("PATH", path).args(words);
+        Ok(command.output()?)
+    }
+
+    /// A stand-in for curl that hands out `archive` and counts its calls.
+    fn serve(&self, archive: &[u8]) -> Tested {
+        fs::write(self.dir.join("archive"), archive)?;
+        let dir = path_text(&self.dir)?;
+        let curl = format!(
+            "#!/bin/sh\necho call >>'{dir}/calls'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp '{dir}/archive' \"$2\"; fi; shift; done\n"
+        );
+        executable(&self.dir.join("bin/curl"), curl.as_bytes())
+    }
+
+    fn calls(&self) -> usize {
+        let calls = fs::read_to_string(self.dir.join("calls"));
+        calls.unwrap_or_default().lines().count()
+    }
+}
+
+fn executable(path: &Path, bytes: &[u8]) -> Tested {
+    fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+    fs::write(path, bytes)?;
+    Ok(fs::set_permissions(
+        path,
+        fs::Permissions::from_mode(0o755),
+    )?)
+}
+
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut child = Command::new("gzip")
+        .args(["-n", "-c"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().ok_or("no stdin")?.write_all(bytes)?;
+    Ok(child.wait_with_output()?.stdout)
+}
+
+#[test]
+fn a_project_with_a_lock_file_gets_the_files_that_start_its_program() -> Tested {
+    let project = Project::new("pin-files")?;
+    let said = project.installed()?;
+    assert!(
+        said.contains(
+            ".hard-eng/fetch.sh, .hard-eng/hard-eng, hard-eng.json, .github/workflows/ci.yml"
+        ),
+        "{said}"
+    );
+    assert_eq!(
+        project.read(".hard-eng/fetch.sh")?,
+        fs::read_to_string("release/fetch.sh")?
+    );
+    let mode = fs::metadata(project.root.join(LAUNCHER))?.permissions();
+    assert_eq!(mode.mode() & 0o111, 0o111);
+    let settings: Value = serde_json::from_str(&project.read("hard-eng.json")?)?;
+    assert_eq!(
+        settings,
+        serde_json::json!({"schema_version": 1, "base_branch": "develop"})
+    );
+    assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
+    fs::set_permissions(
+        project.root.join(LAUNCHER),
+        fs::Permissions::from_mode(0o644),
+    )?;
+    project.installed()?;
+    let mode = fs::metadata(project.root.join(LAUNCHER))?.permissions();
+    assert_eq!(mode.mode() & 0o111, 0o111);
+    Ok(())
+}
+
+#[test]
+fn a_project_without_a_lock_file_gets_none_of_them() -> Tested {
+    let project = Project::new("pin-none")?;
+    fs::remove_dir_all(project.root.join(".hard-eng"))?;
+    project.installed()?;
+    for name in [".hard-eng", ".github", "hard-eng.json"] {
+        assert!(!project.root.join(name).exists(), "{name}");
+    }
+    let hooks = project.read(".claude/settings.json")?;
+    assert!(hooks.contains("\"hard-eng hook\""), "{hooks}");
+    Ok(())
+}
+
+#[test]
+fn the_launcher_fetches_the_pinned_program_once_and_a_new_pin_starts_another() -> Tested {
+    let project = Project::new("pin-launcher")?;
+    project.installed()?;
+    let below = project.root.join("src/deep");
+    fs::create_dir_all(&below)?;
+    let pin = |text: &str| -> Result<String, Box<dyn Error>> {
+        let archive = gzip(text.as_bytes())?;
+        let program = sha256(text.as_bytes());
+        write(&project.root, LOCK, &lock_of(&sha256(&archive), &program))?;
+        project.serve(&archive)?;
+        Ok(program)
+    };
+    let first = pin("#!/bin/sh\necho \"first $1 $2\"\n")?;
+    for _ in 0..2 {
+        let out = project.start(&["check", "a b"], &below)?;
+        assert!(out.status.success(), "{}", said(&out));
+        assert_eq!(said(&out), "first check a b\n");
+    }
+    assert_eq!(project.calls(), 1);
+    pin("#!/bin/sh\necho second\nexit 7\n")?;
+    let out = project.start(&[], &below)?;
+    assert_eq!(
+        (said(&out).as_str(), out.status.code()),
+        ("second\n", Some(7))
+    );
+    assert!(project.place(&first).exists());
+    Ok(())
+}
+
+#[test]
+fn the_launcher_starts_nothing_for_a_wrong_archive_or_a_broken_lock_file() -> Tested {
+    let project = Project::new("pin-launcher-wrong")?;
+    project.installed()?;
+    let archive = gzip(b"#!/bin/sh\necho started\n")?;
+    project.serve(&archive)?;
+    let good = sha256(&archive);
+    for (lock, reason) in [
+        (
+            lock_of(&"1".repeat(64), &"2".repeat(64)),
+            "the archive has SHA-256",
+        ),
+        (
+            lock_of(&good, &"2".repeat(64)),
+            "the program in the archive has",
+        ),
+        (lock_of(&good, "../../../escape"), "a line of"),
+        ("hard-eng-lock 1\n".to_owned(), "has no line for"),
+        (String::new(), "the first line of"),
+    ] {
+        write(&project.root, LOCK, &lock)?;
+        let out = project.start(&["check"], &project.root)?;
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(said(&out).contains(reason), "{reason}: {}", said(&out));
+        assert!(!said(&out).contains("started"), "{}", said(&out));
+    }
+    fs::remove_file(project.root.join(LOCK))?;
+    let out = project.start(&["check"], &project.root)?;
+    assert!(
+        said(&out).contains("there is no lock file"),
+        "{}",
+        said(&out)
+    );
+    Ok(())
+}
+
+#[test]
+fn each_client_starts_the_program_of_the_project_with_none_on_the_path() -> Tested {
+    let project = Project::new("pin-hooks")?;
+    project.installed()?;
+    let own = sha256(&fs::read(PROGRAM)?);
+    executable(&project.place(&own), b"#!/bin/sh\necho \"pinned $*\"\n")?;
+    let below = project.root.join("src");
+    fs::create_dir_all(&below)?;
+    let command = |file: &str, place: &str| -> Result<String, Box<dyn Error>> {
+        let value: Value = serde_json::from_str(&project.read(file)?)?;
+        let command = value.pointer(place).and_then(Value::as_str);
+        Ok(command.ok_or(format!("{file} has no {place}"))?.to_owned())
+    };
+    for (file, place) in [
+        (".claude/settings.json", "/hooks/Stop/0/hooks/0/command"),
+        (".codex/hooks.json", "/hooks/Stop/0/hooks/0/command"),
+        (".agents/hooks.json", "/hard-eng/Stop/0/command"),
+    ] {
+        let out = project
+            .command("sh")
+            .args(["-c", &command(file, place)?])
+            .env("CLAUDE_PROJECT_DIR", &project.root)
+            .current_dir(&below)
+            .output()?;
+        assert_eq!(said(&out), "pinned hook\n", "{file}");
+    }
+    let push = project.root.join(".git/hooks/pre-push");
+    let out = project
+        .command(push)
+        .args(["origin", "address"])
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(said(&out), "pinned push origin address\n");
+    Ok(())
+}
+
+#[test]
+fn the_hooks_move_from_the_path_to_the_project_and_stay_one_group() -> Tested {
+    let project = Project::new("pin-hooks-move")?;
+    let lock = project.read(LOCK)?;
+    fs::remove_file(project.root.join(LOCK))?;
+    project.installed()?;
+    write(&project.root, LOCK, &lock)?;
+    project.installed()?;
+    for file in [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".agents/hooks.json",
+    ] {
+        let text = project.read(file)?;
+        assert!(!text.contains("\"hard-eng hook\""), "{file}: {text}");
+        assert_eq!(text.matches("\"Stop\"").count(), 1, "{file}: {text}");
+        let events = text.matches("timeout").count();
+        assert_eq!(text.matches(LAUNCHER).count(), events, "{file}: {text}");
+    }
+    let push = project.read(".git/hooks/pre-push")?;
+    assert_eq!(push.lines().count(), 2, "{push}");
+    Ok(())
+}
+
+#[test]
+fn install_refuses_a_lock_file_that_names_another_program() -> Tested {
+    let project = Project::new("pin-other")?;
+    let own = sha256(&fs::read(PROGRAM)?);
+    let good = project.read(LOCK)?;
+    let another = lock_of(&"0".repeat(64), &"a".repeat(64));
+    write(&project.root, LOCK, &another)?;
+    project.refused("names another program")?;
+    for bad in [
+        good.replace("lock 1", "lock 2"),
+        good.replace("https:", "http:"),
+        good.replace(&own, "abc"),
+        good.replace("darwin-arm64", "linux-x64"),
+        format!("{good}{good}"),
+    ] {
+        write(&project.root, LOCK, &bad)?;
+        project.refused("is not a lock file of Hard Eng")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
+    let project = Project::new("pin-workflow-own")?;
+    write(&project.root, WORKFLOW, "name: mine\n")?;
+    project.refused("is not the file that install wrote")?;
+    fs::remove_file(project.root.join(WORKFLOW))?;
+    project.installed()?;
+    let written = project.read(WORKFLOW)?;
+    let step = written.replace("  verify:\n", "  mine:\n    runs-on: x\n  verify:\n");
+    write(&project.root, WORKFLOW, &step)?;
+    project.refused("it was changed after that")?;
+    write(&project.root, WORKFLOW, &written.replace("\n\n", "\n"))?;
+    assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
+    let (_, body) = written.split_once('\n').ok_or("one line")?;
+    let older = body.replace("timeout-minutes: 30", "timeout-minutes: 20");
+    let words = older.split_whitespace().collect::<Vec<_>>().join(" ");
+    let digest = sha256(words.as_bytes());
+    let digest = digest.get(..16).ok_or("short")?;
+    let first = format!(
+        "# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file."
+    );
+    write(&project.root, WORKFLOW, &format!("{first}\n{older}"))?;
+    project.installed()?;
+    assert_eq!(project.read(WORKFLOW)?, written);
+    Ok(())
+}
+
+#[test]
+fn a_project_that_gets_no_workflow_is_told_why() -> Tested {
+    let case = |name: &str, change: &dyn Fn(&Project) -> Tested, reason: &str| -> Tested {
+        let project = Project::new(name)?;
+        change(&project)?;
+        for _ in 0..2 {
+            let said = project.installed()?;
+            assert!(said.contains(reason), "{reason}: {said}");
+        }
+        assert!(!project.root.join(WORKFLOW).exists(), "{name}");
+        assert!(project.root.join(LAUNCHER).exists(), "{name}");
+        Ok(())
+    };
+    case(
+        "pin-no-base",
+        &|project| project.git(&["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]),
+        "the base branch is not known. Next step: ",
+    )?;
+    case(
+        "pin-gitlab",
+        &|project| write(&project.root, ".gitlab-ci.yml", "a:\n"),
+        "GitLab",
+    )?;
+    case(
+        "pin-dart",
+        &|project| {
+            fs::remove_file(project.root.join("package.json"))?;
+            write(&project.root, "pubspec.yaml", "name: app\n")
+        },
+        "no Dart or Flutter",
+    )
+}
+
+#[test]
+fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Tested {
+    let project = Project::new("pin-below")?;
+    let app = project.root.join("apps/one");
+    write(&app, LOCK, &project.read(LOCK)?)?;
+    let out = project
+        .command(PROGRAM)
+        .arg("install")
+        .current_dir(&app)
+        .output()?;
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("not the top of its Git repository"),
+        "{}",
+        said(&out)
+    );
+    let codex = fs::read_to_string(app.join(".codex/hooks.json"))?;
+    assert!(
+        codex.contains("--show-toplevel)/apps/one/.hard-eng/hard-eng"),
+        "{codex}"
+    );
+    assert!(!project.root.join(WORKFLOW).exists());
+    Ok(())
+}
+
+#[test]
+fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
+    let project = Project::new("pin-workflow")?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"it's\"}\n",
+    )?;
+    project.installed()?;
+    let text = project.read(WORKFLOW)?;
+    assert!(!text.contains("@BASE@") && !text.contains("@PACKAGES@"));
+    let written: Value = yaml_serde::from_str(&text)?;
+    let ours: Value = yaml_serde::from_str(&fs::read_to_string(WORKFLOW)?)?;
+    let branch = written.pointer("/on/push/branches/0");
+    assert_eq!(branch, Some(&Value::from("it's")));
+    for job in ["stage", "check", "verify"] {
+        for key in ["if", "outputs", "permissions", "runs-on"] {
+            let place = format!("/jobs/{job}/{key}");
+            if job == "stage" && key == "if" {
+                continue;
+            }
+            assert_eq!(written.pointer(&place), ours.pointer(&place), "{place}");
+        }
+        let step = |file: &Value, action: &str| {
+            let steps = file.pointer(&format!("/jobs/{job}/steps")).cloned();
+            let steps = steps.and_then(|steps| steps.as_array().cloned());
+            steps.unwrap_or_default().into_iter().find(|step| {
+                let uses = step.get("uses").and_then(Value::as_str);
+                uses.is_some_and(|uses| uses.starts_with(action))
+            })
+        };
+        for action in ["actions/checkout@", "actions/upload-artifact@"] {
+            let (mut own, mut there) = (step(&written, action), step(&ours, action));
+            assert!(own.is_some(), "{job}: {action}");
+            for side in [&mut own, &mut there].into_iter().flatten() {
+                let side = side.as_object_mut().ok_or("no step")?;
+                side.remove("timeout-minutes");
+            }
+            assert_eq!(own, there, "{job}: {action}");
+        }
+    }
+    let steps = written
+        .pointer("/jobs/check/steps")
+        .and_then(Value::as_array);
+    let skipped = steps.into_iter().flatten().filter(|step| {
+        let condition = step.get("if").and_then(Value::as_str);
+        condition.is_some_and(|condition| condition != "success()")
+    });
+    assert_eq!(skipped.count(), 0);
+    Ok(())
+}

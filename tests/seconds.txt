@@ -22,6 +22,7 @@
 10 setup
 10 design_styles
 8 batch
+8 pin
 6 rule_variants
 6 one_package
 6 plan
