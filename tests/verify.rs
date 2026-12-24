@@ -987,6 +987,59 @@ fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn E
 }
 
 #[test]
+fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-writes")?;
+    repo.append(".gitignore", "\nout/\n*.pyc\n.env.local\nlocal.ts\n")?;
+    let body = "import { expect, test } from \"bun:test\";\nimport { mkdirSync, writeFileSync } from \"node:fs\";\n\ntest(\"writes\", () => {\n  mkdirSync(\"PLACE\", { recursive: true });\n  writeFileSync(\"PLACE/NAME\", `TEXT`);\n  expect(1).toBe(1);\n});\n";
+    let file = "packages/shared/src/writes.test.ts";
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "ignore"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let run = |repo: &Repo, place: &str, name: &str, content: &str| -> Result<_, Box<dyn Error>> {
+        let text_of = body.replace("PLACE", place).replace("NAME", name);
+        put(&repo.root, file, &text_of.replace("TEXT", content))?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        Ok((out.status.code(), said))
+    };
+    let (code, said) = run(&repo, "tools/__pycache__", "a.pyc", "one")?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains("not stored (the run wrote 3 ignored files, first tools)"),
+        "{said}"
+    );
+    let (code, said) = run(&repo, "tools/__pycache__", "a.pyc", "one")?;
+    assert!(code == Some(0) && said.contains("miss, stored"), "{said}");
+    for _ in 0..2 {
+        let (code, said) = run(&repo, "out", "report.json", "${Date.now()}")?;
+        assert_eq!(code, Some(0), "{said}");
+        assert!(said.contains(", first out"), "{said}");
+    }
+    for (place, name, first) in [
+        (
+            "packages/shared",
+            ".env.local",
+            "packages/shared/.env.local",
+        ),
+        (
+            "packages/shared/src",
+            "local.ts",
+            "packages/shared/src/local.ts",
+        ),
+        ("out", "package.json", "out/package.json"),
+        ("node_modules/a", "b.json", "node_modules/a"),
+        ("empty", "../out/x", "empty"),
+    ] {
+        let (code, said) = run(&repo, place, name, "${Date.now()}")?;
+        assert_eq!(code, Some(1), "{place}: {said}");
+        let line = format!("{first} changed during the run, and verify reads it");
+        assert!(said.contains(&line), "{place}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_test_file_with_a_module_ending_runs_and_needs_no_covered_line() -> Result<(), Box<dyn Error>> {
     for ending in ["mjs", "cjs", "mts", "cts"] {
         let repo = ready(&format!("verify-ending-{ending}"))?;

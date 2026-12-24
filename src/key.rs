@@ -129,9 +129,17 @@ pub struct Named {
     packages: BTreeSet<String>,
     changed: Option<String>,
     fault: Option<Unnamed>,
+    beside_disk: String,
 }
 
 impl Named {
+    /// Whether the files on the disk are the only part that can differ.
+    pub(crate) fn differs_on_disk_only(&self, other: &Self) -> bool {
+        self.beside_disk == other.beside_disk
+            && self.packages == other.packages
+            && self.fault == other.fault
+    }
+
     pub(crate) fn fault(&self) -> Option<&Unnamed> {
         self.fault.as_ref()
     }
@@ -167,10 +175,12 @@ struct Text {
     body: String,
     files: usize,
     changed: Option<String>,
+    beside_disk: String,
 }
 
 impl Text {
     fn disk(&mut self, disk: &Disk) {
+        self.beside_disk.clone_from(&self.body);
         self.line(&["repository", &disk.digest]);
         self.files += disk.files;
         self.changed.clone_from(&disk.changed);
@@ -183,6 +193,7 @@ impl Text {
             packages,
             changed: self.changed,
             fault: None,
+            beside_disk: self.beside_disk,
         }
     }
 

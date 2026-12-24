@@ -318,6 +318,35 @@ fn nested_project(name: &str) -> Result<Repo, Box<dyn Error>> {
 }
 
 #[test]
+fn a_project_below_the_top_folder_names_the_written_files_from_the_top() -> Fine {
+    let repo = nested_project("store-nested-writes")?;
+    let top = repo.root.parent().ok_or("no top")?.to_path_buf();
+    let run = |place: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let body = format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ writeFileSync }} from \"node:fs\";\n\ntest(\"writes\", () => {{\n  writeFileSync(\"{}\", `${{Date.now()}}`);\n  expect(1).toBe(1);\n}});\n",
+            top.join(place).to_str().ok_or("path")?
+        );
+        write(&repo.root, "packages/shared/src/writes.test.ts", &body)?;
+        let out = repo.run("verify")?;
+        Ok((out.status.code(), text(&out.stdout) + &text(&out.stderr)))
+    };
+    write(&top, ".git/info/exclude", "*.log\n.env.local\n")?;
+    for place in ["top.log", "app/below.log"] {
+        let (code, text) = run(place)?;
+        assert_eq!(code, Some(0), "{text}");
+        let line = format!("(the run wrote 1 ignored file, first {place})");
+        assert!(text.contains(&line), "{text}");
+    }
+    let (code, text) = run("app/.env.local")?;
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("app/.env.local changed during the run"),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() -> Fine {
     for command in ["verify", "check"] {
         let repo = ready(&format!("store-why-{command}"))?;
@@ -1163,11 +1192,11 @@ fn a_changed_env_file_of_the_start_folder_is_a_miss() -> Fine {
 #[test]
 fn an_edit_during_the_run_stores_nothing_and_gives_no_pass() -> Fine {
     let repo = ready("store-edit-during")?;
-    repo.append(".gitignore", &format!("{IGNORED}\n"))?;
+    repo.append(".gitignore", ".env.local\n")?;
     write(
         &repo.root,
         "packages/shared/src/touch.test.ts",
-        "import { expect, test } from \"bun:test\";\nimport { writeFileSync } from \"node:fs\";\n\ntest(\"writes an ignored file\", () => {\n  writeFileSync(new URL(\"../ignored.txt\", import.meta.url), String(Math.random()));\n  expect(1).toBe(1);\n});\n",
+        "import { expect, test } from \"bun:test\";\nimport { writeFileSync } from \"node:fs\";\n\ntest(\"writes an ignored settings file\", () => {\n  writeFileSync(new URL(\"../.env.local\", import.meta.url), String(Math.random()));\n  expect(1).toBe(1);\n});\n",
     )?;
     let repo = commit(
         repo,
