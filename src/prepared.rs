@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const NPM: &str = ".npmrc";
-const SOURCE_KEYS: [&str; 14] = [
+const SOURCE_KEYS: [&str; 15] = [
     "always-auth",
     "ca",
     "cafile",
     "cert",
     "certfile",
     "email",
+    "http-proxy",
     "https-proxy",
     "key",
     "keyfile",
@@ -116,6 +117,8 @@ fn link_sign_in(own: &Path, home: &Path) -> Result<(), CheckError> {
 fn without_choices(text: &str) -> Option<String> {
     let is_kept = |line: &&str| {
         let key = line.split('=').next().unwrap_or_default().trim();
+        let key = key.trim_matches(['"', '\'']);
+        let key = key.strip_suffix("[]").unwrap_or(key);
         let is_comment = key.is_empty() || key.starts_with(['#', ';']);
         is_comment || key.starts_with(['@', '/', '_']) || SOURCE_KEYS.contains(&key)
     };
