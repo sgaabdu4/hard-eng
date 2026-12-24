@@ -164,6 +164,15 @@ impl Eval {
         })
     }
 
+    /// The floors, for a person.
+    pub(crate) fn floors_told(&self) -> String {
+        let floors = self.floors.iter().map(|(name, floor)| match floor {
+            Floor::Least(least) => format!("{name} at least {least}"),
+            Floor::Most(most) => format!("{name} at most {most}"),
+        });
+        floors.collect::<Vec<_>>().join(", ")
+    }
+
     /// The floors of `base` that this eval removes or loosens.
     fn loosened(&self, base: &Eval) -> Vec<String> {
         let is_kept = |name: &str, old: Floor| match (old, self.floors.get(name)) {
