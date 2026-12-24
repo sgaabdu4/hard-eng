@@ -1687,6 +1687,114 @@ fn a_session_whose_checkout_has_no_change_is_told_once_that_nothing_was_checked(
 
 const MONEY: &str = "packages/shared/src/money.ts";
 
+/// A project with a real remote, whose base branch is `main`, and a clone of another person.
+fn with_remote(name: &str) -> Result<(Repo, PathBuf), Box<dyn Error>> {
+    let repo = workspace(name)?;
+    let remote = repo.xdg.join("remote.git");
+    let theirs = repo.xdg.join("theirs");
+    let at = |path: &Path| hard_eng::git::path_text(path).map(str::to_owned);
+    let (remote, theirs_at) = (at(&remote)?, at(&theirs)?);
+    git(&repo.root, &["init", "-q", "--bare", "-b", "main", &remote])?;
+    git(&repo.root, &["branch", "-M", "main"])?;
+    git(&repo.root, &["remote", "add", "origin", &remote])?;
+    git(&repo.root, &["push", "-q", "origin", "main"])?;
+    git(&repo.root, &["remote", "set-head", "origin", "main"])?;
+    git(&repo.root, &["clone", "-q", &remote, &theirs_at])?;
+    Ok((repo, theirs))
+}
+
+/// The other person pushes a file that fails the check.
+fn push_theirs(theirs: &Path, name: &str) -> Tested {
+    let file = format!("packages/shared/src/{name}.ts");
+    write(theirs, &file, "export const   theirs = 1;\n")?;
+    git(theirs, &["add", &file])?;
+    git(theirs, &["commit", "-q", "-m", "theirs"])?;
+    git(theirs, &["push", "-q", "origin", "main"])?;
+    Ok(())
+}
+
+#[test]
+fn a_fault_that_the_session_pushed_to_the_base_branch_still_blocks() -> Tested {
+    let (repo, theirs) = with_remote("hook-pushed")?;
+    let root = &repo.root;
+    push_theirs(&theirs, "theirs")?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    git(root, &["pull", "-q", "--ff-only", "origin", "main"])?;
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    git(root, &["push", "-q", "origin", "HEAD:main"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(MONEY), "{reason}");
+    assert!(!reason.contains("theirs.ts"), "{reason}");
+
+    repo.edit(MONEY, |text| text.replace("const   mine", "const mine"))?;
+    git(root, &["commit", "-q", "-a", "-m", "repaired"])?;
+    git(root, &["push", "-q", "origin", "main"])?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "{reply}");
+
+    let mut later = Session::new(Client::Claude, root, &repo.xdg);
+    later.id = "later".into();
+    std::thread::sleep(Duration::from_millis(1_100));
+    later.start("startup")?;
+    git(&theirs, &["pull", "-q", "--ff-only", "origin", "main"])?;
+    push_theirs(&theirs, "more")?;
+    git(root, &["pull", "-q", "--ff-only", "origin", "main"])?;
+    assert_eq!(later.turn_end()?, Value::Null, "work of others only");
+    Ok(())
+}
+
+#[test]
+fn a_fault_in_the_first_push_of_a_new_base_branch_blocks() -> Tested {
+    let (repo, _) = with_remote("hook-first-push")?;
+    let root = &repo.root;
+    git(root, &["push", "-q", "origin", "main:other"])?;
+    git(root, &["switch", "-q", "-c", "fresh"])?;
+    write(
+        root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"fresh\"}\n",
+    )?;
+    git(root, &["add", "hard-eng.json"])?;
+    git(root, &["commit", "-q", "-m", "settings"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    git(root, &["push", "-q", "origin", "fresh"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(MONEY), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn a_command_of_each_shell_tool_of_claude_code_is_judged() -> Tested {
+    let (root, data) = plain("hook-shell-tools")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let call = |tool: &str, input: Value| {
+        session.reply(&json!({
+            "session_id": session.id,
+            "cwd": session.cwd,
+            "hook_event_name": "PreToolUse",
+            "tool_name": tool,
+            "tool_input": input,
+        }))
+    };
+    for tool in ["Bash", "Monitor", "PowerShell"] {
+        let refused = call(tool, json!({ "command": "git push --no-verify" }))?;
+        let decision = &refused["hookSpecificOutput"]["permissionDecision"];
+        assert_eq!(decision, "deny", "{tool}: {refused}");
+        let plain = call(tool, json!({ "command": "git status" }))?;
+        assert_eq!(plain, Value::Null, "{tool}");
+    }
+    let wait = json!({ "command": "tail -f x.log | grep -m1 ready; sleep 45" });
+    assert_eq!(call("Monitor", wait)?, Value::Null, "it holds no turn");
+    let socket = json!({ "ws": { "url": "wss://example.com" } });
+    assert_eq!(call("Monitor", socket)?, Value::Null);
+    Ok(())
+}
+
 #[test]
 fn a_session_is_not_blocked_for_commits_that_stood_before_it() -> Tested {
     let repo = workspace("hook-helper")?;
