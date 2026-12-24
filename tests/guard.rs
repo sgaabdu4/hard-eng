@@ -803,6 +803,35 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
     );
     rows.extend(all(
         &[
+            "gh api -X POST repos/a/b/statuses/abc123 -f state=success -f context=ci",
+            "gh api \"repos/a/b/statuses/$SHA\" -f state=success",
+            "gh api -X POST repos/a/b/check-runs -f name=ci -f conclusion=success",
+            "gh api -X PATCH repos/a/b/check-runs/7 -f conclusion=success",
+            "glab api -X POST projects/1/statuses/abc123 -f state=success",
+        ],
+        Some("the result of a check on the host by hand"),
+    ));
+    rows.extend(all(
+        &[
+            "gh workflow disable ci.yml",
+            "gh workflow -R a/b disable ci.yml",
+            "gh api -X PUT repos/a/b/actions/workflows/1/disable",
+        ],
+        Some("turns a workflow of the host off"),
+    ));
+    rows.extend(all(
+        &[
+            "gh api repos/a/b/commits/abc123/statuses",
+            "gh api repos/a/b/commits/abc123/check-runs",
+            "gh api -X POST repos/a/b/check-runs/7/rerequest",
+            "gh api -X POST repos/a/b/check-suites/7/rerequest",
+            "gh api -X POST repos/a/b/deployments/7/statuses -f state=success",
+            "gh api -X PUT repos/a/b/actions/workflows/1/enable",
+            "gh api -X POST repos/a/b/actions/workflows/1/dispatches -f ref=main",
+            "gh workflow enable ci.yml",
+            "gh workflow list",
+            "gh workflow view disable",
+            "gh workflow run ci.yml",
             "gh ruleset list",
             "gh ruleset view 7",
             "gh ruleset check main",
@@ -1476,8 +1505,34 @@ fn the_base_branch_of_the_project_is_guarded_too() -> Tested {
         "{\"schema_version\": 1, \"base_branch\": \"release\"}",
     )?;
     assert!(refused("release", &root)?);
-    assert!(!refused("develop", &root)?);
+    assert!(
+        refused("develop", &root)?,
+        "the default branch stays guarded"
+    );
     assert!(refused("main", &root)?);
+    assert!(!refused("other", &root)?);
+    Ok(())
+}
+
+#[test]
+fn a_path_that_holds_the_whole_project_is_refused_and_one_inside_it_passes() -> Tested {
+    let root = project("guard-whole-path")?.canonicalize()?;
+    let below = root.join("a");
+    std::fs::create_dir_all(&below)?;
+    let ask = |path: &Path| {
+        let command = format!("git add {}", hard_eng::git::shell_word(path));
+        answer(&claude(&command, &below), Some(&root))
+    };
+    let above = root.parent().ok_or("a folder above")?;
+    for path in [root.as_path(), &root.join("a/.."), above] {
+        let reason = ask(path)?.ok_or_else(|| format!("{path:?} passes"))?;
+        assert!(
+            reason.contains("takes every change in the folder"),
+            "{reason}"
+        );
+    }
+    assert_eq!(ask(&below)?, None);
+    assert_eq!(ask(&root.join("a/b.rs"))?, None);
     Ok(())
 }
 
@@ -1579,7 +1634,8 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
 #[test]
 fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
     let place = hard_eng::guard::Place {
-        base: &|| Some("develop".to_owned()),
+        base: &|| vec!["develop".to_owned()],
+        is_whole: &|_| false,
         is_project: &|| true,
         in_background: false,
         packaged: &|_, _| None,
@@ -1640,6 +1696,18 @@ fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
 fn a_kill_by_name_is_refused_and_one_by_number_passes() -> Tested {
     let mut rows = all(
         &[
+            "kill -9 -1",
+            "kill -TERM -1",
+            "kill -- -1",
+            "kill -9 -- -1",
+            "kill -s KILL -- -1",
+            "kill -s KILL -1",
+            "kill -1 -1",
+        ],
+        Some("picks every process of this user"),
+    );
+    rows.extend(all(
+        &[
             "pkill node",
             "pkill -f 'bun run dev'",
             "pkill -9 -f vite || true",
@@ -1671,9 +1739,14 @@ fn a_kill_by_name_is_refused_and_one_by_number_passes() -> Tested {
             "pgrep node | while read -r p; do kill \"$p\"; done",
         ],
         Some(KILL),
-    );
+    ));
     rows.extend(all(
         &[
+            "kill -1 12345",
+            "kill -9 -12345",
+            "kill -- -12345",
+            "kill -s 1 12345",
+            "kill -0 -1",
             "pkill -P $$",
             "pkill -P 12345",
             "pkill -P \"$server_pid\"",
@@ -1742,6 +1815,12 @@ fn staging_everything_is_refused_and_a_named_path_passes() -> Tested {
             "git stage -A",
             "git stage .",
             "git add \"$PWD\"",
+            "git add $PWD",
+            "git add \"$PWD/\"",
+            "git add \"$PWD/.\"",
+            "git add $(pwd)/",
+            "git add `pwd`",
+            "git add \"$PWD\"/",
             "git add \"${PWD}\"",
             "bash -c 'git add -A'; bash -c 'cd /tmp/x'",
             "git add \"$(pwd)\"",
@@ -2321,7 +2400,8 @@ fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
         "cat > wait.py <<'E'\nimport time\nwhile True:\n    time.sleep(5)\nE",
     ];
     let place = hard_eng::guard::Place {
-        base: &|| None,
+        base: &Vec::new,
+        is_whole: &|_| false,
         is_project: &|| true,
         in_background: false,
         packaged: &|_, _| None,
@@ -2390,6 +2470,13 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "server & sleep 45; curl localhost:3000",
         "/bin/sleep 60",
         "timeout 60 sleep 100",
+        "timeout 45 sleep 100",
+        "timeout 0 sleep 100",
+        "timeout 0 bash -c 'until ok; do sleep 1; done'",
+        "timeout 61 bash -c 'until ok; do sleep 1; done'",
+        "timeout 2m bash -c 'until ok; do sleep 1; done'",
+        "for i in 1 2; do timeout 45 bash -c 'until ok; do sleep 1; done'; done",
+        "timeout 300 bash -c 'for i in 1 2; do timeout 45 bash -c \"until ok; do sleep 1; done\"; done'",
         "S=60; sleep $S",
         "while true; do sleep 10; done",
         "until curl -sf localhost:3000; do sleep 1; done",
@@ -2500,6 +2587,10 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "stop() { sleep 60; }",
         "for i in 1 2 3 4 5 6 7 8; do (sleep 10; echo $i) & done; wait",
         "timeout 20 bash -c 'until ok; do sleep 1; done'",
+        "timeout 45 bash -c 'until ok; do sleep 1; done'",
+        "timeout 60 bash -c 'until ok; do sleep 1; done'",
+        "timeout 45 node -e 'while (!ok()) await sleep(1000)'",
+        "timeout 50 bash -c 'timeout 300 bash -c \"until ok; do sleep 1; done\"'",
         "timeout -k 5 20 sleep 100",
         "python3 - <<'E'\ns='''\nfor i in 1 2 3; do\n  sleep 20\ndone\n'''\nE",
         "node - <<'E'\nconst s = `\nuntil ok; do\n  sleep 2\ndone\n`\nE",
@@ -2510,7 +2601,8 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "while true; do sleep 0; break; done",
     ];
     let place = |in_background| hard_eng::guard::Place {
-        base: &|| None,
+        base: &Vec::new,
+        is_whole: &|_| false,
         is_project: &|| true,
         in_background,
         packaged: &|_, _| None,
@@ -2539,7 +2631,8 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
 fn outside_a_project_only_a_merge_is_not_refused() {
     let judged = |command: &str, is_project: bool| {
         let place = hard_eng::guard::Place {
-            base: &|| None,
+            base: &Vec::new,
+            is_whole: &|_| false,
             is_project: &|| is_project,
             in_background: false,
             packaged: &|_, _| None,

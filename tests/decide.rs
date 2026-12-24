@@ -643,13 +643,15 @@ fn a_change_to_a_workflow_file_is_left_to_a_person_and_names_the_file() -> Resul
     for (name, file) in [
         ("decide-ci-edit", WORKFLOW),
         ("decide-new-workflow", ".github/workflows/decide.yml"),
+        ("decide-local-action", ".github/actions/check/action.yml"),
+        ("decide-lock-file", "hard-eng.lock"),
+        ("decide-pinned-program", ".he/fetch.sh"),
     ] {
         let case = case_from(repo(name, false)?, "", |repo| {
             repo.append("packages/shared/src/money.ts", ADDITION)?;
-            fs::write(
-                repo.root.join(file),
-                "name: changed\non:\n  pull_request:\n",
-            )?;
+            let file = repo.root.join(file);
+            fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+            fs::write(file, "name: changed\non:\n  pull_request:\n")?;
             Ok(())
         })?;
         let base = case.repo.base.clone();
@@ -660,6 +662,21 @@ fn a_change_to_a_workflow_file_is_left_to_a_person_and_names_the_file() -> Resul
         assert!(answer.err.contains("a person decides"), "{}", answer.err);
         assert!(answer.err.contains(file), "{}", answer.err);
     }
+    Ok(())
+}
+
+#[test]
+fn a_workflow_that_only_the_base_changed_is_no_change_of_the_pull_request()
+-> Result<(), Box<dyn Error>> {
+    let mut case = case("decide-base-workflow")?;
+    let root = case.repo.root.clone();
+    git(&root, &["checkout", "-q", "--detach", &case.repo.base])?;
+    fs::write(root.join(WORKFLOW), "name: newer\non:\n  pull_request:\n")?;
+    git(&root, &["commit", "-q", "-a", "-m", "the base moves"])?;
+    case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
+    let fake = start(standard(&case)?)?;
+    let answer = ask(&case, &fake, &[])?;
+    assert!(!answer.err.contains("workflow-changed"), "{}", answer.err);
     Ok(())
 }
 

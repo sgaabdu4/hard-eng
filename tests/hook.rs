@@ -1769,6 +1769,38 @@ fn a_fault_in_the_first_push_of_a_new_base_branch_blocks() -> Tested {
 }
 
 #[test]
+fn a_base_branch_that_the_default_branch_does_not_name_is_told_once() -> Tested {
+    let (repo, _) = with_remote("hook-other-base")?;
+    let root = &repo.root;
+    let named = |branch: &str| {
+        let text = format!("{{\"schema_version\": 1, \"base_branch\": \"{branch}\"}}\n");
+        write(root, "hard-eng.json", &text)
+    };
+    git(root, &["switch", "-q", "-c", "mine"])?;
+    named("mine")?;
+    git(root, &["add", "hard-eng.json"])?;
+    git(root, &["commit", "-q", "-m", "another base"])?;
+    git(root, &["push", "-q", "origin", "mine"])?;
+    std::thread::sleep(Duration::from_millis(1_100));
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    let line = "`base_branch` in hard-eng.json is `mine`, and at `origin/main` it is `main`. This turn end judged only what differs from `mine`. Next step: `hard-eng check --base origin/main` judges the rest too.";
+    let told = session.told()?;
+    assert!(told.lines().any(|one| one == line), "{told}");
+    repo.append(MONEY, "\nexport const more = 1;\n")?;
+    let reply = session.turn_end()?.to_string();
+    assert!(!reply.contains("is `mine`"), "told once: {reply}");
+
+    named("main")?;
+    let mut other = Session::new(Client::Claude, root, &repo.xdg);
+    other.id = "the same base".into();
+    let reply = other.turn_end()?.to_string();
+    assert!(!reply.contains("`base_branch` in"), "{reply}");
+    Ok(())
+}
+
+#[test]
 fn a_command_of_each_shell_tool_of_claude_code_is_judged() -> Tested {
     let (root, data) = plain("hook-shell-tools")?;
     let session = Session::new(Client::Claude, &root, &data);
