@@ -450,6 +450,19 @@ fn a_change_that_touches_no_lock_file_needs_no_list() -> Fine {
 }
 
 #[test]
+fn a_lock_that_only_loses_packages_needs_no_list() -> Fine {
+    let two = [("left-pad", "1.3.0"), ("lodash", "4.17.21")];
+    let repo = based_on("supply-lost-package", &two)?;
+    repo.edit("bun.lock", |text| text.replace(&entry("lodash", "4.17.21"), ""))?;
+    let out = check(&repo)?;
+    has(&out, true, &[]);
+    assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
+    lock(&repo, &[("left-pad", "1.3.1")])?;
+    has(&check(&repo)?, false, &["packages (no-list) run"]);
+    Ok(())
+}
+
+#[test]
 fn an_old_fault_is_counted_and_a_new_one_blocks() -> Fine {
     let repo = based_on("supply-faults", &[("lodash", "4.17.20")])?;
     let faults = format!("{LODASH} GHSA-old CWE-79\nleft-pad@1.3.0 GHSA-new CWE-79\n");
