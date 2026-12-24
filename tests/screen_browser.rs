@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -268,6 +268,41 @@ fn planted() -> Vec<(&'static str, String, Vec<&'static str>)> {
             "<script>console.error('status:500')</script><script>throw new Error('late')</script>".into(),
             vec!["a console error with the digest"],
         ),
+        (
+            "/script",
+            "<script src=/none.js></script>".into(),
+            vec!["a script gets status 404"],
+        ),
+        (
+            "/style",
+            "<link rel=stylesheet href=/none.css>".into(),
+            vec!["a stylesheet gets status 404"],
+        ),
+        (
+            "/picture",
+            "<img alt=x src=/none.png>".into(),
+            vec!["an image gets status 404"],
+        ),
+        (
+            "/data",
+            "<script>fetch('/none').catch(()=>{})</script>".into(),
+            vec!["a request for data gets status 404"],
+        ),
+        (
+            "/start-page",
+            "<script type=module src=/still></script>".into(),
+            vec!["a script gets a page in place of the file"],
+        ),
+        (
+            "/policy",
+            "<script>const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"script-src 'none'\";document.head.append(m)</script><script src=/none.js></script>".into(),
+            vec!["a script is blocked or gets no answer"],
+        ),
+        (
+            "/blocked",
+            "<script src=http://127.0.0.1:9/none.js></script>".into(),
+            vec!["a script is blocked or gets no answer"],
+        ),
     ]
 }
 
@@ -294,7 +329,7 @@ fn a_planted_fault_of_each_kind_is_a_new_finding() -> Fine {
         if parts[0] == WIDE {
             assert_eq!(own.len(), 1, "{own:?}");
         }
-        let is_element = *route != "/error";
+        let is_element = !own.iter().any(|line| line.contains("with the digest"));
         let has_way = |line: &&String| line.contains("; find it with body > ");
         assert!(
             own.iter().all(|line| has_way(line) == is_element),
@@ -306,6 +341,27 @@ fn a_planted_fault_of_each_kind_is_a_new_finding() -> Fine {
         .filter(|line| line.starts_with("/error"))
         .count();
     assert_eq!(errors, 2);
+    Ok(())
+}
+
+#[test]
+fn an_error_with_another_object_is_a_new_one() -> Fine {
+    let page = |object: &str| {
+        format!(
+            "<script>console.error({{e:{object}}});Promise.reject({object})</script><script>throw {object}</script>"
+        )
+    };
+    let rows = [
+        ("/same", page("{m:'a'}"), page("{m:'a'}")),
+        ("/other", page("{m:'a'}"), page("{m:'b'}")),
+    ];
+    let lines = compared(&rows)?.new_lines();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("/other at 390 px"))
+    );
     Ok(())
 }
 
@@ -382,6 +438,18 @@ fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
         ("/live", html(&live)),
         ("/details", html(&details)),
         ("/dead", html(BUTTON)),
+        (
+            "/field",
+            html(
+                "<input id=b aria-label=x style='height:44px'><p id=p hidden>shown</p><script>b.onkeydown=()=>{p.hidden=false}</script>",
+            ),
+        ),
+        (
+            "/dead-counter",
+            html(&format!(
+                "<p id=p>x</p><script>p.textContent=Math.random()</script>{BUTTON}"
+            )),
+        ),
     ]);
     let (base, head) = (serve(pages.clone())?, serve(pages)?);
     let state = |route, element| {
@@ -393,12 +461,34 @@ fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
         let told = run(&plan, &tool, None).map_err(|why| format!("{route}: {why:?}"))?;
         assert_eq!((told.measured, told.alone.len()), (4, 0));
     }
-    let (plan, _) = state("/dead", "#b")?;
-    let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool, None) else {
-        return Err("a dead button is a state".into());
+    for (route, why) in [
+        ("/dead", Why::SameAsPlain),
+        ("/dead-counter", Why::Unstable),
+    ] {
+        let (plan, _) = state(route, "#b")?;
+        let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool, None) else {
+            return Err(format!("{route}: a dead button is a state").into());
+        };
+        let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
+        assert_eq!(causes, vec![why], "{route}");
+    }
+    let keys = |route| {
+        let words = [
+            "--route", route, "--state", "open", "--click", "#b", "--press", "a",
+        ];
+        plan(&base, &head, &words)
     };
-    let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
-    assert_eq!(causes, vec![Why::SameAsPlain]);
+    let filled = [
+        "--route", "/field", "--state", "open", "--click", "#b", "--fill", "#b", "x",
+    ];
+    for fine in [keys("/field")?, plan(&base, &head, &filled)?] {
+        let told = run(&fine, &tool, None).map_err(|why| format!("{why:?}"))?;
+        assert_eq!((told.measured, told.alone.len()), (4, 0));
+    }
+    let Err(Stopped::NotMeasured(missed)) = run(&keys("/dead")?, &tool, None) else {
+        return Err("a dead button with a key is a state".into());
+    };
+    assert_eq!(missed.len(), 1);
     Ok(())
 }
 
@@ -410,7 +500,9 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
         &data_home()?.join(name),
         &data.path().join("hard-eng").join(name),
     )?;
-    let wide = html("<div class=wide>a</div>");
+    let wide = html(
+        "<style>@media (prefers-color-scheme: dark){.wide{display:none}}</style><div class=wide>a</div>",
+    );
     let base = serve(BTreeMap::from([
         ("/a", html("a")),
         ("/b", html("b")),
@@ -433,14 +525,24 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
         "--head-digest",
         &digest,
     ];
-    let browser = browser()?;
+    let near = data.path().join("near");
+    let browser = browser_in(&near)?;
+    // These settings of a user would hide the fault of the page /b.
+    let home = data.path().join("home");
+    fs::create_dir_all(home.join(".agent-browser"))?;
+    fs::write(
+        home.join(".agent-browser/config.json"),
+        "{\"colorScheme\":\"dark\"}",
+    )?;
     let told = |more: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
-        let own: &[String] = if more.contains(&"--browser") {
-            &[]
+        let own = if more.contains(&"--browser") {
+            vec![]
         } else {
-            &browser
+            vec!["--browser".into(), browser.clone().into_os_string()]
         };
         let out = program()?
+            .current_dir(&near)
+            .env("HOME", &home)
             .env("XDG_DATA_HOME", data.path())
             .args(["screen", "--base", &base, "--head", &head, "--width", "390"])
             .args(own)
@@ -491,6 +593,11 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
             1,
             "the browser did not start",
         ),
+        (
+            &["--route", "/a", "--browser", "browser"],
+            0,
+            "no new fault",
+        ),
     ] {
         let (found, text) = told(words)?;
         assert_eq!(found, Some(code), "{text}");
@@ -515,15 +622,10 @@ fn browser_file() -> Result<PathBuf, String> {
     .ok_or_else(|| "no browser is known; give one in HARD_ENG_TEST_BROWSER".into())
 }
 
-#[test]
-fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
-    let folder = TempFolder::create("screen-browser")?;
-    let name = "tools/agent-browser";
-    let data = folder.path().join("data");
-    link_tree(&data_home()?.join(name), &data.join("hard-eng").join(name))?;
-    let near = folder.path().join("near");
-    fs::create_dir(&near)?;
-    let start = near.join("browser");
+/// A browser in a folder of its own with no link in it, so that its folder has a digest on each machine.
+fn browser_in(folder: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    fs::create_dir(folder)?;
+    let start = folder.join("browser");
     let script = format!(
         "#!/bin/sh\nexec '{}' \"$@\"\n",
         hard_eng::git::path_text(&browser_file()?)?
@@ -534,6 +636,17 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
         .arg(script)
         .status()?;
     assert!(made.success(), "{made}");
+    Ok(start)
+}
+
+#[test]
+fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
+    let folder = TempFolder::create("screen-browser")?;
+    let name = "tools/agent-browser";
+    let data = folder.path().join("data");
+    link_tree(&data_home()?.join(name), &data.join("hard-eng").join(name))?;
+    let near = folder.path().join("near");
+    let start = browser_in(&near)?;
     let part = near.join("part");
     fs::write(&part, "one part")?;
     let time = fs::metadata(&part)?.modified()?;

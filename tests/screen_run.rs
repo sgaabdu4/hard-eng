@@ -72,7 +72,10 @@ case "$1 $2" in
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
     esac
     sed "s/:390}/:$(cat "$here/width")}/" "$file"
-    if [ -e "$file.next" ]; then mv "$file.next" "$file"; fi ;;
+    if [ -e "$file.next" ]; then
+      mv "$file.next" "$file"
+      [ -e "$file.next.next" ] && mv "$file.next.next" "$file.next"
+    fi ;;
 esac
 "#;
 
@@ -135,7 +138,7 @@ impl Tool {
         let host = if name.starts_with("4100") { BASE } else { HEAD };
         let page = serde_json::json!({
             "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64),
-            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow,
+            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "objects": [],
         });
         for (call, data) in [
             (
@@ -145,6 +148,7 @@ impl Tool {
             ("eval", serde_json::json!({"result": page.to_string()})),
             ("console", serde_json::json!({"messages": []})),
             ("errors", serde_json::json!({"errors": []})),
+            ("network", serde_json::json!({"requests": []})),
         ] {
             let answer = serde_json::json!({"success": true, "data": data});
             let file = self.folder.path().join(format!("{name}.{call}"));
@@ -651,6 +655,33 @@ fn a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state() ->
 }
 
 #[test]
+fn a_page_that_is_not_the_same_each_time_proves_no_state() -> Fine {
+    let fill = ["--state", "open", "--fill", "menu", "x"];
+    for (steps, page) in [(&OPEN[..], "4200-a+"), (&fill, "4200-a")] {
+        let tool = Tool::new()?;
+        for name in ["4100-a", "4200-a"] {
+            tool.page(name, 200, &[])?;
+            tool.state(&format!("{name}~menu"), "b", &[])?;
+        }
+        let plan = plan_of(&[&words(&["/a"], &["390"])[..], steps].concat())?;
+        assert!(run(&plan, &tool.path(), None).is_ok(), "{page}");
+        let file = |end: &str| tool.folder.path().join(format!("{page}.eval{end}"));
+        for (look, end) in [("e", ".next.next"), ("d", ".next"), ("c", "")] {
+            tool.state(page, look, &[])?;
+            if !end.is_empty() {
+                fs::rename(file(""), file(end))?;
+            }
+        }
+        let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool.path(), None) else {
+            return Err("a pass".into());
+        };
+        let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
+        assert_eq!(causes, [Why::Unstable], "{page}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_state_of_the_base_with_another_failure_than_a_step_is_never_dropped() -> Fine {
     let tool = Tool::new()?;
     for name in ["4100-a", "4200-a"] {
@@ -704,12 +735,17 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "eval --stdin page",
         "console",
         "errors",
+        "network requests",
     ];
     let steps = ["click menu", "wait --load networkidle"];
     let dead = ["eval --stdin settle", "eval --stdin page"];
     let expected = [
         &show[..],
         &end,
+        &show,
+        &["eval --stdin block"],
+        &steps,
+        &dead,
         &show,
         &["eval --stdin block"],
         &steps,
