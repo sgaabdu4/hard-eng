@@ -17,7 +17,8 @@ type Tested = Result<(), Box<dyn Error>>;
 const END: &str = "<!-- hard-eng:end -->";
 
 fn owned(body: &str) -> String {
-    let digest: String = Sha256::digest(body.as_bytes())
+    let words: Vec<&str> = body.split_whitespace().collect();
+    let digest: String = Sha256::digest(words.join(" ").as_bytes())
         .iter()
         .take(8)
         .map(|byte| format!("{byte:02x}"))
@@ -293,6 +294,9 @@ fn read(root: &Path, name: &str) -> Result<String, Box<dyn Error>> {
 
 fn override_block() -> String {
     owned("Read and follow [shared instructions](AGENTS.md) before repository work.\n")
+        .replace('\n', "\n\n")
+        .replace("-->\n\n", "-->\n")
+        .replacen(START, &format!("{START}\n"), 1)
 }
 
 #[test]
@@ -679,6 +683,47 @@ fn a_replaced_block_gets_one_blank_line_before_the_project_text() -> Tested {
         installed(&root)?;
         assert_eq!(read(&root, name)?, format!("{block}\n# Own\n"), "{name}");
         assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
+    }
+    Ok(())
+}
+
+/// Formatters set one blank line between a comment, a paragraph and a list.
+#[test]
+fn the_block_has_the_blank_lines_of_a_formatter_and_other_line_ends_do_not_stop_install() -> Tested
+{
+    for block in [marked_block(), override_block()] {
+        let parts: Vec<&str> = block.trim_end().split("\n\n").collect();
+        assert_eq!(parts.first(), Some(&START), "{block}");
+        assert!(
+            parts
+                .last()
+                .is_some_and(|last| last.starts_with("<!-- hard-eng:end sha256:")),
+            "{block}"
+        );
+        for part in parts {
+            let items = part.lines().filter(|line| line.starts_with("- ")).count();
+            assert!([0, part.lines().count()].contains(&items), "{part}");
+        }
+    }
+    let own = "\n# Own\n\n- mine\n";
+    for (name, block) in [
+        ("AGENTS.md", marked_block()),
+        ("AGENTS.override.md", override_block()),
+    ] {
+        for other in [
+            block.replace("\n\n", "\n"),
+            block.replace('\n', "\n\n"),
+            block
+                .replace(" before ", "\nbefore ")
+                .replace(" package.json ", "\n  package.json "),
+        ] {
+            let root = scratch::scratch("install-blank-lines")?;
+            support::write(&root, name, &format!("{other}{own}"))?;
+            installed(&root)?;
+            let after = read(&root, name)?;
+            assert!(after.starts_with(&block) && after.ends_with(own), "{after}");
+            assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
+        }
     }
     Ok(())
 }
