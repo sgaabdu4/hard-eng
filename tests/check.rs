@@ -313,7 +313,7 @@ fn a_use_that_is_not_of_react_is_no_hook_and_the_one_of_react_is() -> Result<(),
     let repo = ready("check-lint-use")?;
     repo.append(
         "packages/shared/src/list.ts",
-        "\nexport const ready = async (use: (one: number) => Promise<void>, end: () => void): Promise<void> => {\n  try {\n    await use(1);\n  } finally {\n    end();\n  }\n};\n",
+        "\nexport const run = async (use: (one: number) => Promise<void>, end: () => void): Promise<void> => {\n  try {\n    await use(1);\n  } finally {\n    end();\n  }\n};\n",
     )?;
     let out = repo.run("check")?;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -335,6 +335,45 @@ fn a_use_that_is_not_of_react_is_no_hook_and_the_one_of_react_is() -> Result<(),
             .all(|line| line.starts_with("packages/shared/src/money.ts:")),
         "{errors}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_react_rule_judges_only_a_package_or_a_file_with_react() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-lint-no-react")?;
+    let server =
+        "const useServer = (one: number): number => one;\nexport const port = useServer(1);\n";
+    let one = "packages/app-one/src/server.ts";
+    let two = "packages/app-two/src/server.ts";
+    let bare = "packages/shared/src/server.ts";
+    fs::write(repo.root.join(one), server)?;
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    fs::write(repo.root.join(two), server)?;
+    let peers = "\"version\": \"1.0.0\",\n      \"peerDependencies\": { \"react\": \"*\" },";
+    repo.edit("packages/app-two/package.json", |text| {
+        text.replacen("\"version\": \"1.0.0\",", peers, 1)
+    })?;
+    repo.edit("bun.lock", |text| {
+        let (start, end) = text.split_once("\"@fixture/app-two\",").unwrap_or_default();
+        format!(
+            "{start}\"@fixture/app-two\",{}",
+            end.replacen("\"version\": \"1.0.0\",", peers, 1)
+        )
+    })?;
+    fs::write(
+        repo.root.join(bare),
+        format!("import {{ version }} from \"react\";\nexport {{ version }};\n{server}"),
+    )?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr);
+    let places: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(rules-of-hooks)"))
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(places, [two, bare], "{errors}");
     Ok(())
 }
 

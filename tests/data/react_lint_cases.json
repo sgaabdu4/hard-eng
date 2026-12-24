@@ -25,7 +25,7 @@
   },
   "react/no-children-prop": {
     "bad": "export function View() {\n  return <p children=\"x\" />;\n}\n",
-    "clean": "export function View() {\n  return <p>x</p>;\n}\n"
+    "clean": "export function View() {\n  return <p>x</p>;\n}\n\nexport function Scene() {\n  return (\n    <mesh position={[0, 1, 0]} castShadow>\n      <style jsx>{\"p { color: red }\"}</style>\n      <button type=\"button\" command=\"show-modal\" commandfor=\"menu\">\n        x\n      </button>\n    </mesh>\n  );\n}\n"
   },
   "react/no-danger-with-children": {
     "bad": "export function View() {\n  return <p dangerouslySetInnerHTML={{ __html: \"x\" }}>y</p>;\n}\n",
@@ -70,10 +70,6 @@
   "react/no-this-in-sfc": {
     "bad": "export function View() {\n  return <p>{this.props.name}</p>;\n}\n",
     "clean": "export function View({ name }: { name: string }) {\n  return <p>{name}</p>;\n}\n"
-  },
-  "react/no-unknown-property": {
-    "bad": "export function View() {\n  return <p class=\"x\">y</p>;\n}\n",
-    "clean": "export function View() {\n  return <p className=\"x\" data-id=\"1\" aria-label=\"z\">y</p>;\n}\n"
   },
   "react/no-unsafe": {
     "bad": "import React from \"react\";\nexport class View extends React.Component {\n  UNSAFE_componentWillMount() { this.setState({}); }\n  render() { return null; }\n}\n",
