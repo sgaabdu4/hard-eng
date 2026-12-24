@@ -283,6 +283,20 @@ def own_test(whole: Branch, row: OrderedRow) -> bool:
     return found is None or sha in found[1]
 
 
+def replayed(root: Path, path: str) -> bool:
+    """Whether the replay before the fix can run the tests of this file, by the rules of `regression_red` (#1614)."""
+    from proof_packages import UNREADABLE, row_owners, tests_gates
+    from regression_red import _gate_block, _ranked_owners
+
+    try:
+        owners = row_owners(tests_gates(root), path)
+    except UNREADABLE:
+        return False
+    if any(_gate_block(root, *owner, set(), None, set()) for owner in owners):
+        return False
+    return bool(_ranked_owners(path, owners, root))
+
+
 def repair_change(
     whole: Branch,
     branch: Branch,
@@ -291,7 +305,7 @@ def repair_change(
     tests: dict[tuple[str, str], int | None],
     first_at: int | None = None,
 ) -> int | None:
-    """The first change of the row's files after its test, when an own commit adds the test, the plan was there at their first change and the row came into it only later (#1614). The path does not count, so a new path makes no old row new. `first_at` is that first change when the caller has it."""
+    """The first change of the row's files after its test, when an own commit adds the test, the plan was there at their first change, the row came into it only later and the replay can run the test (#1614). The path does not count, so a new path makes no old row new. `first_at` is that first change when the caller has it."""
     path, _, node, files = row
     added, changed_at = tests[(path, node)], first_at
     if changed_at is None:
@@ -310,7 +324,7 @@ def repair_change(
         held = _row_tests(text, "Regression:")
         if any(node == name for _, name in held):
             return None
-    return later
+    return later if replayed(whole.root, path) else None
 
 
 def push_row_passes(
