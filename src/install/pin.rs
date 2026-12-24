@@ -243,9 +243,10 @@ fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>,
     }
     let own = Project::prepare(root)
         .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
-    if !own.is_empty() {
-        let lines = std::iter::once(BUN_ON_PATH.to_owned()).chain(own);
-        steps.push_str(&step("Prepare the project", lines));
+    // One step for each command, so that each starts in the top folder and none hides the failure of another.
+    for command in own {
+        let lines = [BUN_ON_PATH.to_owned(), command];
+        steps.push_str(&step("Prepare the project", lines.into_iter()));
     }
     files.push(owned_workflow(root, &base, &steps)?);
     Ok(Ok(files))
@@ -260,7 +261,7 @@ fn settings(base: &str) -> String {
 fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
     let lines = lines.map(|line| format!("          {line}\n"));
     format!(
-        "      - name: {name}\n        run: |\n{}",
+        "      - name: {name}\n        shell: bash\n        run: |\n{}",
         lines.collect::<String>()
     )
 }

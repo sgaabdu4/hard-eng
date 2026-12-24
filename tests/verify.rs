@@ -3085,6 +3085,15 @@ fn a_test_in_no_package_is_named_when_its_folder_changes_and_a_script_there_is_t
     let said = text(&out.stdout) + &text(&out.stderr);
     assert_eq!(out.status.code(), Some(0), "{said}");
     assert!(said.contains(told), "{said}");
+    put(
+        &repo.root,
+        "functions/one/index.ts",
+        "export const one = 1;\n",
+    )?;
+    let deno = "Deno.test(\"one\", () => {});\n";
+    put(&repo.root, "functions/one/index.test.ts", deno)?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     for with_package in [true, false] {
         if !with_package {
             git(&repo.root, &["checkout", "-q", "--", "packages"])?;
