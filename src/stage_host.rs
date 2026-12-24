@@ -34,6 +34,8 @@ pub struct Gap {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Gathered {
+    /// The commit that a request run took as its base, when that is not the one it was given.
+    pub shared: Option<String>,
     pub priors: BTreeMap<String, Vec<Prior>>,
     /// By request head: the coverage reports that the verify archive of its run holds for the tree of that run.
     pub reports: BTreeMap<String, Reports>,
@@ -224,8 +226,9 @@ fn gather_one(
     let mut scope = None;
     if fault.is_none() && read.iter().any(|(_, facts)| facts.fault.is_none()) {
         match compare_holds(ask, host, head) {
-            Ok(()) => {
+            Ok(shared) => {
                 head_holds_base = true;
+                gathered.shared = shared;
                 scope = git::changed_between(ask.root, ask.before, &request.tree, "").ok();
             }
             Err(fact) => {
@@ -555,7 +558,8 @@ fn brings_nothing(root: &Path, before: &str, head: &str, shared: &str) -> bool {
             .is_ok_and(|files| git::tree_of(root, before).is_ok_and(|own| own == files))
 }
 
-fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<(), &'static str> {
+/// Says that the head holds all of `before`, and names the shared commit when `before` is the merge of an earlier release.
+fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<Option<String>, &'static str> {
     let compared = host
         .compare(ask.repo, ask.before, head)
         .map_err(|_| COMPARE_UNREAD)?;
@@ -567,16 +571,18 @@ fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<(), &'static str>
             brings_nothing(ask.root, ask.before, head, shared),
             "compare.merge_base_commit.sha",
         )?;
-        return holds(
+        holds(
             compared.status.as_deref() == Some("diverged"),
             "compare.status",
-        );
+        )?;
+        return Ok(Some(shared.clone()));
     }
     holds(compared.behind_by == 0, "compare.behind_by")?;
     holds(
         compared.status.as_deref() == Some("ahead"),
         "compare.status",
-    )
+    )?;
+    Ok(None)
 }
 
 fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
