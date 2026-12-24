@@ -1,7 +1,7 @@
 use crate::booking::Hashing;
 use crate::forms;
-use crate::project::Project;
 use crate::private::PrivateFolder;
+use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
