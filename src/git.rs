@@ -118,19 +118,25 @@ fn without_fetch(command: &mut Command) {
 
 /// Git with the settings of the person and the machine, but with no hook and no file monitor.
 fn person_git(program: &Path, root: &Path) -> Command {
+    let mut command = as_the_person(program, root);
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
+    command
+}
+
+/// Git with the settings of the person and the machine, each one as they wrote it.
+fn as_the_person(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(root)
         .env_clear()
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .env("GIT_GRAFT_FILE", "/dev/null")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-        ]);
+        .env("GIT_TERMINAL_PROMPT", "0");
     for name in PROBE_KEPT {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -939,6 +945,29 @@ pub struct Selected {
 pub struct Selection {
     pub files: Vec<Selected>,
     pub unknown: Vec<String>,
+}
+
+/// The value of `core.hooksPath` that Git follows in the repository of `root`, when it is set.
+pub(crate) fn hooks_path(root: &Path) -> Result<Option<String>, GitError> {
+    let program = trusted_git(root)?;
+    accepted(&program, root)?;
+    let args = ["config", "--null", "--type=path", "--get", "core.hooksPath"];
+    let output = as_the_person(&program, root)
+        .args(args)
+        .output()
+        .map_err(cannot_start)?;
+    if output.status.code() == Some(1) {
+        return Ok(None);
+    }
+    let told = succeeded(&args, output)?;
+    let value = told.strip_suffix(&[0]).unwrap_or(&told);
+    Ok(Some(utf8(value)?.to_owned()))
+}
+
+pub(crate) fn is_tracked(root: &Path, path: &Path) -> Result<bool, GitError> {
+    let spec = format!(":(literal){}", path_text(path)?);
+    let told = git(root, &["ls-files", "-z", "--", &spec], None)?;
+    Ok(!told.is_empty())
 }
 
 pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
