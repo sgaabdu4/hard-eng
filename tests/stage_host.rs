@@ -946,7 +946,7 @@ fn a_record_written_for_a_closed_request_with_another_base_covers_only_a_tree_jo
     let head_tree = tree(&commits, &commits.head)?;
     for (class, want) in [
         (Class::Tree, format!("{LINT}: covered by {RUN} attempt 1")),
-        (Class::Diff, format!("{LINT}: run other-inputs")),
+        (Class::Diff, format!("{LINT}: run other-base")),
     ] {
         let spec = wanted(
             &commits,

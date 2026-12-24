@@ -502,12 +502,16 @@ fn compared(
     if keys.tree != tree {
         return "not computed, the work tree is not the pushed tree".to_owned();
     }
+    let other_base = record.subject.base != before;
     match keys.jobs.get(job) {
         None => "not computed, the owner makes no key for this job on this tree".to_owned(),
         Some(Err(cause)) => format!("not computed, {cause}"),
-        Some(Ok(key)) if *key == record.inputs => "key equal: yes".to_owned(),
         Some(Ok(_)) if record.subject.tree != keys.tree => "key equal: no, other tree".to_owned(),
-        Some(Ok(_)) if record.subject.base != before => "key equal: no, other base".to_owned(),
+        Some(Ok(_)) if other_base && class_of(job) == Some(Class::Diff) => {
+            "key equal: no, other base".to_owned()
+        }
+        Some(Ok(key)) if *key == record.inputs => "key equal: yes".to_owned(),
+        Some(Ok(_)) if other_base => "key equal: no, other base".to_owned(),
         Some(Ok(_)) => "key equal: no, other inputs".to_owned(),
     }
 }
