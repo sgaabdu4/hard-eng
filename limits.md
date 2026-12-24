@@ -558,6 +558,7 @@ The others have limits:
 - A test file that imports a package which left the manifest of its package and that of the root can go when it does not load, also when its other imports are still there.
 - A data file of the base is not put back when the new code has a folder, or a file or link on the way, at its place. A removed case that needs it then fails, and can go when the tests that stay run the same lines.
 - Two equal cases in one file in groups with the same titles are not told apart, so the wrong one of the two can be judged.
+- A test that goes while its code moves to another folder is only named by `verify`, and not judged, when its old file does not load from the old place any more.
 - The last tests of a package can go with their code. Code that they reached in a way that no import and no file name in a text shows, such as a name that is put together at run time, is not seen.
 
 ## Dart tests, coverage and format
