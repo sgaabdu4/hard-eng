@@ -483,20 +483,41 @@ def sampler_excess(counted: Counted) -> bool:
     return head > base + max(abs(base - control), spread)
 
 
-def counts_fit(counted: Counted) -> bool:
+def calls_fit(counted: Counted) -> bool:
     low = lows(counted, "calls")
     allowed = noise(counted, "calls") + low["base"] // CALL_SHARE
-    return low["head"] <= low["base"] + allowed and all(
+    return low["head"] <= low["base"] + allowed
+
+
+def strict_fit(counted: Counted) -> bool:
+    return all(
         lows(counted, strict)["head"] <= lows(counted, strict)["base"]
         for strict in STRICT
     )
+
+
+def counts_fit(counted: Counted) -> bool:
+    return calls_fit(counted) and strict_fit(counted)
+
+
+def passes(counted: Counted) -> bool:
+    """The counts and the sampler reads of one form of checkout allow a `yes`."""
+    return counts_fit(counted) and not sampler_excess(counted)
 
 
 def differs(counted: Counted, linked: Measured, gates: bool) -> bool:
     """The linked worktree says something that the plain clone does not, so its counts are shown."""
     if linked.timed or blocker(linked.counted, gates):
         return True
-    return counts_fit(counted) and not counts_fit(linked.counted)
+    return passes(counted) and not passes(linked.counted)
+
+
+def calls_in_doubt(counted: Counted, linked: Measured, gates: bool) -> bool:
+    """Only the linked calls do not fit. Two runs often show no noise, so one normal step can look like more work."""
+    if linked.timed or blocker(linked.counted, gates) or not passes(counted):
+        return False
+    other = strict_fit(linked.counted) and not sampler_excess(linked.counted)
+    return other and not calls_fit(linked.counted)
 
 
 def verdict(
@@ -517,7 +538,7 @@ def verdict(
     assert timing is not None
     fewer = all(map(counts_fit, forms))
     excess = any(map(sampler_excess, forms))
-    only_linked = counts_fit(counted) and not fewer
+    only_linked = passes(counted) and not all(map(passes, forms))
     reason = "; more work in a linked worktree" if only_linked else ""
     reason += "; sampler reads per scan above the allowed spread" if excess else ""
     inside = inside_band(timing)
@@ -734,6 +755,8 @@ def changed_files(clone: Path, branch: str) -> list[str]:
 LINKED = ("session", "stop", "pre-push")
 # Enough to drop one odd run; the plain clone holds the full count of runs.
 LINKED_RUNS = 2
+# Before linked calls alone say `no`: at least this many runs.
+LINKED_DOUBT_RUNS = 5
 
 
 def prepare(
@@ -816,9 +839,14 @@ def measure_entry(
     done = measure(clones, samples, args.runs, args.count_runs, kept, source)
     if name in LINKED and done.timing:
         beside = {side: in_worktree(case, clone) for side, clone in clones.items()}
-        runs = min(args.count_runs, LINKED_RUNS)
-        kept = record(beside["base"].path, [name, "linked", str(runs)])
-        linked = count_form(beside, runs, kept, source)
+
+        def linked_form(runs: int) -> Measured:
+            kept = record(beside["base"].path, [name, "linked", str(runs)])
+            return count_form(beside, runs, kept, source)
+
+        linked = linked_form(min(args.count_runs, LINKED_RUNS))
+        if calls_in_doubt(done.counted, linked, ENTRIES[name].gates):
+            linked = linked_form(max(args.count_runs, LINKED_DOUBT_RUNS))
         done = done._replace(linked=linked)
     return done
 
