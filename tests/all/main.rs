@@ -122,6 +122,10 @@ mod pin;
 mod plan;
 #[path = "../plan_run.rs"]
 mod plan_run;
+#[path = "../planted.rs"]
+mod planted;
+#[path = "../planted_run.rs"]
+mod planted_run;
 #[path = "../private_names.rs"]
 mod private_names;
 #[path = "../proved.rs"]
@@ -142,6 +146,8 @@ mod reformatted;
 mod regression;
 #[path = "../release.rs"]
 mod release;
+#[path = "../removed_tests.rs"]
+mod removed_tests;
 #[path = "../report.rs"]
 mod report;
 #[path = "../review.rs"]
