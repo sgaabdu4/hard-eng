@@ -284,6 +284,18 @@ impl Shop {
         self.install(folder)
     }
 
+    /// A package file with a lock of its own, made where no package file stands above it.
+    pub fn own_lock(&self, folder: &str, manifest: &str) -> Fine {
+        let apart = self.ground.tools.join("apart").join(folder);
+        self.settle(&apart, &[("package.json", manifest)])?;
+        for file in ["package.json", "bun.lock"] {
+            let text = fs::read_to_string(apart.join(file))?;
+            self.ground.write(&format!("{folder}/{file}"), &text)?;
+        }
+        self.ground.commit("a lock of its own")?;
+        Ok(())
+    }
+
     /// Puts this script before Bun. It finds Bun in `$here/real/bun`.
     pub fn before_bun(&self, script: &str) -> Fine {
         let tools = &self.ground.tools;
