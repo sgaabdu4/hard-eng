@@ -25,6 +25,8 @@ pub const PACKAGES: &str = "packages";
 pub const PY_FORMAT: &str = "py-format";
 pub const PY_LINT: &str = "py-lint";
 pub const PY_TYPES: &str = "py-types";
+pub const PY_TEST: &str = "py-test";
+pub const PY_COVERED: &str = "py-covered";
 pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
 pub const TEST: &str = "js-test";
@@ -41,7 +43,7 @@ pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE | DESIGN
         | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
-        TEST | COVERED | DART_TEST | DART_COVERED => Some(VERIFY_HOST),
+        TEST | COVERED | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => Some(VERIFY_HOST),
         _ => None,
     }
 }
@@ -84,6 +86,7 @@ pub(crate) fn planned(
 ) -> Vec<Expected> {
     let (changes, dart) = (&loaded.changes, &loaded.dart);
     let others = languages::wanted(&loaded.root, changes);
+    let tested = languages::wanted_tests(loaded);
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
@@ -103,6 +106,8 @@ pub(crate) fn planned(
         (DART_FORMAT, !dart.format.is_empty()),
         (DART_TEST, dart.has_tests()),
         (DART_COVERED, has_dart_source),
+        (PY_TEST, tested.contains(&PY_TEST)),
+        (PY_COVERED, tested.contains(&PY_COVERED)),
     ];
     wanted
         .into_iter()
@@ -122,6 +127,7 @@ pub fn needs(job: &str) -> Option<&'static str> {
     match job {
         COVERED => Some(TEST),
         DART_COVERED => Some(DART_TEST),
+        PY_COVERED => Some(PY_TEST),
         _ => None,
     }
 }

@@ -124,6 +124,8 @@ mod private_names;
 mod proved;
 #[path = "../push.rs"]
 mod push;
+#[path = "../python_tests.rs"]
+mod python_tests;
 #[path = "../question_card.rs"]
 mod question_card;
 #[path = "../reached.rs"]

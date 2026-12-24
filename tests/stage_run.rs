@@ -4345,6 +4345,11 @@ fn base_workflow() -> Value {
                         "run": "\"$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts"
                     },
                     {
+                        "name": "Install the packages of the Python fixture",
+                        "working-directory": "tests/fixtures/python",
+                        "run": "python3 -m venv --without-pip .venv\npython3 -m pip --python .venv install --quiet --require-hashes --only-binary :all: --no-compile -r requirements.txt\n"
+                    },
+                    {
                         "name": "Tests of this part",
                         "env": {
                             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",

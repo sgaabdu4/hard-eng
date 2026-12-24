@@ -604,8 +604,15 @@ The others have limits:
 
 ## Limits for Python, shell scripts and workflow files
 
-- Python has no test job yet, and no job looks for known faults in Python packages.
+- No job looks for known faults in Python packages.
+- `py-test` has no stored result yet, so each `verify` runs the tests of a reached Python project again. It runs all tests of that project, not only those that read the change.
+- A test in a file with another name, for example `tests/checks.py`, is not run, also when a setting of the project names such files. In a file that has other tests, a function that `python_functions` leaves out is not seen. The tests of a doctest or a notebook are not run.
+- A test file is started in a process with some of the other files, not with all. A test that needs another file to run before it fails.
+- A Python file in no project, where a project is a folder with a test or a `pyproject.toml`, is named by `check` as not judged by tests.
+- A project that leaves slow tests out by a mark in its settings gets a finding for each of them. They belong in a file that is not named as a test, which another run starts.
+- `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod`, a class of `Protocol` and a line of `...` need no test.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
+- In a folder of a package with no `__init__.py`, `py-types` also accepts a short import of a neighbour file, such as `import help` for `pkg/help.py`. Python finds it only when the folder itself is where the program starts, so such an import can pass here and fail at run time.
 - A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.
 - A project of a repository with more than one is judged alone, except in a workspace of uv. A fault in another project that reads it through a path is not found until that project changes.
 - A script with its own list of packages in its first lines is judged with the packages of the project.
