@@ -1,4 +1,6 @@
+mod carried;
 mod deploy;
+mod fed;
 mod git;
 mod host;
 mod kill;
@@ -62,17 +64,28 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
         }
         texts.extend(reading.quoted.iter().map(|text| (text.clone(), false)));
         for call in &reading.calls {
-            if let Some(refusal) = kill::judge(&reading, call) {
+            let carried = carried::tails(&reading, call);
+            let mut started = std::iter::once(call).chain(&carried);
+            if let Some(refusal) = started.find_map(|call| kill::judge(&reading, call)) {
                 return Some(refusal.text());
             }
             for mut made in values::calls(&reading, call, &mut left) {
                 if let Some(refusal) = record::judge(&made) {
                     return Some(refusal.text());
                 }
-                staging.see(&reading, call, &made);
+                staging.see(&reading, call, &made, false);
                 made.piped = reading.piped(call.at);
                 let mut inner = Vec::new();
-                match judge(made, base, &mut inner) {
+                let carried = carried::tails(&reading, &made);
+                for carried in &carried {
+                    staging.see(&reading, call, carried, true);
+                }
+                let mut found = judge(made, base, &mut inner);
+                let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
+                for carried in carried {
+                    found = found.or_else(|| judge(carried, base, &mut inner).filter(is_read));
+                }
+                match found {
                     Some(Refusal::Merge(_)) if !(place.is_project)() => {}
                     Some(refusal) => return Some(refusal.text()),
                     None => {}
@@ -155,7 +168,16 @@ fn judge(
         "gh" => host::judge("gh", words, input, base),
         "glab" => host::judge("glab", words, input, base),
         _ if SHELLS.contains(&name) => {
-            texts.extend(shell_text(words, &call.input));
+            let piped = if is_fed {
+                piped_texts(input)
+            } else {
+                Vec::new()
+            };
+            let given = piped
+                .iter()
+                .map(std::slice::from_ref)
+                .chain([&call.input[..]]);
+            texts.extend(given.filter_map(|input| shell_text(words, input)));
             None
         }
         "eval" => {
@@ -205,6 +227,17 @@ fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
     None
 }
 
+/// What `echo` or `printf` can give a shell: its words as one line, and each word alone.
+fn piped_texts(words: &[Word]) -> Vec<Word> {
+    let texts: Vec<String> = words
+        .iter()
+        .map(|word| word.text.replace("\\n", "\n"))
+        .collect();
+    let line = (texts.len() > 1).then(|| texts.join(" "));
+    let texts = texts.into_iter().chain(line);
+    texts.map(|text| Word::plain(&text)).collect()
+}
+
 struct Wrapper {
     form: Form,
     operands: usize,
@@ -219,6 +252,10 @@ fn wrapper(name: &str) -> Option<Wrapper> {
         "time" => ("fo", &["format", "output"]),
         "timeout" => ("ks", &["kill-after", "signal"]),
         "nice" => ("n", &["adjustment"]),
+        "setsid" => ("", &[]),
+        "stdbuf" => ("ioe", &["input", "output", "error"]),
+        "ionice" => ("cn", &["class", "classdata"]),
+        "caffeinate" => ("tw", &[]),
         "sudo" => (
             "ughpCDRTUrt",
             &[
