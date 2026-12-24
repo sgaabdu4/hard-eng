@@ -294,6 +294,98 @@ fn a_secret_of_the_base_or_of_another_branch_is_no_finding_of_this_one() -> Fine
 }
 
 #[test]
+fn a_commit_of_a_shared_branch_is_not_asked_to_be_written_again() -> Fine {
+    let repo = project("supply-secret-shared")?;
+    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    commit(&repo, "notes.txt", Some("a\n"))?;
+    let point = |name: &str| {
+        let name = format!("refs/remotes/origin/{name}");
+        git(&repo.root, &["update-ref", &name, "HEAD"]).map(|_| ())
+    };
+    let found = "notes.txt:1 test.planted in commit";
+    point("task")?;
+    let own = check(&repo)?;
+    has(&own, false, &[found, "`base_branch` in hard-eng.json"]);
+    point("integration")?;
+    has(&check(&repo)?, false, &[found]);
+    let settings = "{\"schema_version\": 1, \"base_branch\": \"integration\"}\n";
+    fs::write(repo.root.join("hard-eng.json"), settings)?;
+    has(&check(&repo)?, true, &[]);
+    fs::remove_file(repo.root.join("hard-eng.json"))?;
+    has(&check(&repo)?, false, &[found]);
+    point("develop")?;
+    has(&check(&repo)?, true, &[]);
+    // A commit after the shared one is judged as before.
+    commit(&repo, "notes.txt", Some(&format!("b\n{PLANTED}\n")))?;
+    commit(&repo, "notes.txt", Some("b\n"))?;
+    let later = check(&repo)?;
+    has(&later, false, &["notes.txt:2 test.planted in commit"]);
+    assert!(!said(&later).contains(found), "{}", said(&later));
+    Ok(())
+}
+
+/// The last commit of the merged branch has no parent in this clone, as `git fetch --depth` leaves them.
+fn merged(name: &str, texts: &[&str]) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = project(name)?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    for text in texts {
+        commit(&repo, "notes.txt", Some(text))?;
+    }
+    let edge = git(&repo.root, &["rev-parse", "HEAD"])?;
+    git(&repo.root, &["reset", "-q", "--hard", &repo.base])?;
+    git(
+        &repo.root,
+        &["merge", "-q", "--no-ff", "-m", "merge", &edge],
+    )?;
+    fs::write(repo.root.join(".git/shallow"), format!("{edge}\n"))?;
+    Ok(repo)
+}
+
+#[test]
+fn a_clone_that_lacks_a_commit_of_the_branch_is_refused_and_one_that_lacks_older_ones_is_not()
+-> Fine {
+    let secret = format!("{PLANTED}\n");
+    let lacking = merged("supply-shallow", &[&secret, "a\n", "b\n"])?;
+    let step = "git fetch --unshallow";
+    has(&check(&lacking)?, false, &["this clone lacks", step]);
+    fs::remove_file(lacking.root.join(".git/shallow"))?;
+    has(&check(&lacking)?, false, &["notes.txt:1 test.planted in"]);
+    let whole = merged("supply-shallow-whole", &["a\n"])?;
+    has(&check(&whole)?, true, &[]);
+    Ok(())
+}
+
+#[test]
+fn an_earlier_commit_answers_only_for_the_secrets_that_it_brought() -> Fine {
+    let mut repo = project("supply-secret-brought")?;
+    git(&repo.root, &["config", "log.showSignature", "true"])?;
+    let old = format!("{PLANTED}\nold\n");
+    commit(&repo, "back.txt", Some(&old))?;
+    commit(&repo, "moved.txt", Some(&old))?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    // Taken out, put back beside another line, and taken out again.
+    commit(&repo, "back.txt", Some("old\n"))?;
+    commit(&repo, "back.txt", Some(&format!("{PLANTED}\nother\n")))?;
+    commit(&repo, "back.txt", Some("old\n"))?;
+    git(&repo.root, &["mv", "moved.txt", "new.txt"])?;
+    git(&repo.root, &["commit", "-qm", "moved"])?;
+    commit(&repo, "new.txt", Some("old\n"))?;
+    let path = ["cd /ho", "me/marla/projects/shop\n"].concat();
+    commit(&repo, "guide.md", Some(&path))?;
+    commit(&repo, "guide.md", Some("cd shop\n"))?;
+    has(&check(&repo)?, true, &[]);
+
+    let brought = commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    let kept = commit(&repo, "notes.txt", Some(&format!("{PLANTED}\nb\n")))?;
+    commit(&repo, "notes.txt", Some("b\n"))?;
+    let out = check(&repo)?;
+    let short = |id: &str| id.get(..12).unwrap_or_default().to_owned();
+    has(&out, false, &[&format!("in commit {}", short(&brought))]);
+    assert!(!said(&out).contains(&short(&kept)), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
 fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
     let repo = project("supply-no-tool")?;
     let none = scratch("supply-no-tool-scanners")?;
@@ -503,13 +595,15 @@ fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
     assert_eq!(fs::read(&index)?, whole);
 
     // A code that says that the scan broke is no answer, whatever the report says.
-    lock(&repo, &[("chalk", "4.0.0")])?;
+    lock(&repo, &[("ms", "2.1.3")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     fs::write(home.join("code"), "127")?;
     let broken = repo.run_with_env("check", &env)?;
     has(&broken, false, &["scan failed with exit code 127"]);
     fs::remove_file(home.join("code"))?;
 
+    lock(&repo, &[("chalk", "4.0.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     // The scanner reads the lock in another way than the program: only the whole list can judge.
     fs::write(home.join("unknown"), "")?;
     let all = "known.json one.json two.json three.json four.json five.json ";

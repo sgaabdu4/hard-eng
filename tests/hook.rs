@@ -1343,6 +1343,27 @@ fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once()
     Ok(())
 }
 
+#[test]
+fn a_secret_that_two_new_commits_add_and_remove_ends_a_stored_pass() -> Tested {
+    let repo = workspace("hook-secret-between")?;
+    write(&repo.root, "notes.txt", "a\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "notes"])?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    session.told()?;
+    let secret = ["postgres://app:", "k3Yw9Qz7Lm2x@db.shop.example/app\n"].concat();
+    for text in [&secret, "a\n"] {
+        write(&repo.root, "notes.txt", text)?;
+        git(&repo.root, &["commit", "-q", "-a", "-m", "edit"])?;
+    }
+    let told = session.blocked()?;
+    assert!(
+        told.contains("notes.txt:1 hard-eng.database-address in commit"),
+        "{told}"
+    );
+    Ok(())
+}
+
 /// A Dart app, and the PATH with an SDK whose analyzer runs `script`.
 fn dart(name: &str, script: &str) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
     let (root, data) = plain(name)?;
