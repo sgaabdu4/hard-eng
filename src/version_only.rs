@@ -6,6 +6,7 @@ mod dart;
 mod deno;
 mod graph_lock;
 mod hash;
+mod native_locks;
 pub mod number;
 mod overrides;
 mod package_json;
@@ -439,12 +440,12 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let root = PathBuf::from(root.unwrap_or("."));
-    let answer = root
+    let asked = PathBuf::from(root.unwrap_or("."));
+    let answer = asked
         .canonicalize()
         .map_err(crate::work::io)
         .and_then(|root| of_work(&root, base));
-    match answer {
+    let code = match answer {
         Ok(Answer::Yes(moves)) => {
             println!("hard-eng version-only: yes, this change only moves versions");
             for one in moves {
@@ -461,7 +462,23 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         }
         Err(error) => {
             eprintln!("hard-eng: not known: {error}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
         }
+    };
+    tell_native_locks(&asked, base, false);
+    code
+}
+
+/// Tells which lock files of iOS and macOS stayed behind `pubspec.lock`. No exit code follows it.
+pub(crate) fn tell_native_locks(asked: &Path, base: &str, is_project: bool) {
+    let lines = native_locks::told(asked, base, is_project).unwrap_or_else(|error| {
+        vec![format!(
+            "it is not known if a {PODS} or a {SWIFT} stayed behind: {error}",
+            PODS = native_locks::PODS,
+            SWIFT = native_locks::SWIFT
+        )]
+    });
+    for line in lines {
+        println!("{}", plain::one_line(&line));
     }
 }

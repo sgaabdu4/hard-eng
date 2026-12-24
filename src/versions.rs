@@ -22,6 +22,7 @@ mod words;
 
 use crate::git::shell_word;
 use crate::plain::one_line;
+use crate::version_only::tell_native_locks;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
@@ -71,7 +72,12 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     let done = match words {
         ["refresh", rest @ ..] => Asked::parse(rest, false).map(|asked| refresh::run(&asked.root)),
         ["move", rest @ ..] => moves::Order::parse(rest).map(|order| moves::run(&order)),
-        rest => Asked::parse(rest, true).map(|asked| tell::run(&asked)),
+        rest => Asked::parse(rest, true).map(|asked| {
+            if let Some(base) = &asked.base {
+                tell_native_locks(&asked.root, base, true);
+            }
+            tell::run(&asked)
+        }),
     };
     match done {
         None => {
