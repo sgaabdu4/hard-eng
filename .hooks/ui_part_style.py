@@ -199,6 +199,8 @@ def drawn_tags(name: str, text: str) -> frozenset[str] | None:
             if after_text(code, hit, depth):
                 return None
             continue
+        if {".", ":"} & set(tag):
+            return None
         if closing:
             depth -= tag[0].islower()
             continue
@@ -213,7 +215,7 @@ def drawn_tags(name: str, text: str) -> frozenset[str] | None:
 
 def plain_element(head: str, tag: str, depth: int, imported: set[str]) -> bool:
     """An element whose name says what is drawn, or an imported component inside one that gets no class."""
-    if "." in tag or ":" in tag or head[len(tag) + 1 :][:1] == "<":
+    if head[len(tag) + 1 :][:1] == "<":
         return False
     if tag[0].islower():
         return head.endswith(">")
