@@ -1455,7 +1455,8 @@ fn dart_checks(
         return Ok(done);
     }
     if !dart.format.is_empty() {
-        let job = dart_format_job(context, &dart.format)?;
+        let (job, line) = dart_format_job(context, &sdk, &dart.format)?;
+        notes.extend(line);
         let lines = describe(&job);
         done.push((job, false, Some(lines)));
     }
@@ -1479,8 +1480,11 @@ fn dart_checks(
     Ok(done)
 }
 
-fn dart_format_job(context: &Context<'_>, files: &[String]) -> Result<Job, CheckError> {
-    let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
+fn dart_format_job(
+    context: &Context<'_>,
+    sdk: &crate::analyzer::Sdk,
+    files: &[String],
+) -> Result<(Job, Option<String>), CheckError> {
     let is_unresolved = |file: &&String| {
         let place = context.root.join(file.as_str());
         !place.parent().is_some_and(crate::dart_format::resolved)
@@ -1498,8 +1502,11 @@ fn dart_format_job(context: &Context<'_>, files: &[String]) -> Result<Job, Check
             },
         )
     };
-    let outcome = match unresolved {
-        Some(file) => Outcome::Invalid(format!("{file} {}", crate::dart_test::UNRESOLVED)),
+    let (outcome, line) = match unresolved {
+        Some(file) => {
+            let why = format!("{file} {}", crate::dart_test::UNRESOLVED);
+            (Outcome::Invalid(why), None)
+        }
         None => format()?,
     };
     let evidence = context.dir.join("dart-format.txt");
@@ -1516,7 +1523,7 @@ fn dart_format_job(context: &Context<'_>, files: &[String]) -> Result<Job, Check
         describe(&job).join("\n")
     );
     fs::write(&job.evidence, text).map_err(io)?;
-    Ok(job)
+    Ok((job, line))
 }
 
 /// The version of the Dart SDK belongs to the key of a record of its jobs.

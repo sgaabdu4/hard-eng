@@ -137,17 +137,24 @@ fn project(case: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 fn run(root: &Path, files: &[&str]) -> Result<(Outcome, Vec<String>), Box<dyn Error>> {
+    let (outcome, started, _) = run_with(root, files, "")?;
+    Ok((outcome, started))
+}
+
+type Heard = (Outcome, Vec<String>, Option<String>);
+
+fn run_with(root: &Path, files: &[&str], stderr: &str) -> Result<Heard, Box<dyn Error>> {
     let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
     let mut started = Vec::new();
-    let outcome = dart_format::run(Path::new("/sdk/bin/dart"), root, &files, |command| {
+    let (outcome, line) = dart_format::run(Path::new("/sdk/bin/dart"), root, &files, |command| {
         started = words(&command);
         Ok(Output {
             status: ExitStatus::from_raw(0),
             stdout: BAD.into(),
-            stderr: Vec::new(),
+            stderr: stderr.into(),
         })
     })?;
-    Ok((outcome, started))
+    Ok((outcome, started, line))
 }
 
 fn words(command: &Command) -> Vec<String> {
@@ -208,5 +215,57 @@ fn a_file_that_is_not_there_or_has_no_resolved_packages_is_refused_by_name() -> 
     fs::remove_dir_all(root.join(".dart_tool"))?;
     let unresolved = run(&root, &["lib/bad.dart"]).err().ok_or("accepted")?;
     assert!(unresolved.to_string().contains("dart pub get"));
+    Ok(())
+}
+
+#[test]
+fn an_include_that_a_package_cannot_resolve_stops_only_a_project_with_its_own_format() -> Fine {
+    let root = scratch("dart-format-include")?;
+    let list = r#"{"configVersion":2,"packages":[{"name":"top","rootUri":"../","packageUri":"lib/"},{"name":"kit","rootUri":"../kit","packageUri":"lib/"}]}"#;
+    write(&root, "pubspec.yaml", "name: top\n")?;
+    write(&root, ".dart_tool/package_config.json", list)?;
+    write(&root, "lib/bad.dart", "int b() => 2;\n")?;
+    let warning = "Warning: Package resolution error when reading \"analysis_options.yaml\" file for \"lib/bad.dart\":\nFailed to resolve package URI \"package:kit/a.yaml\" in include at \"/x/analysis_options.yaml\".\n";
+    let run = |stderr: &str| run_with(&root, &["lib/bad.dart"], stderr);
+    let include = "include: package:kit/a.yaml\n";
+    write(&root, "analysis_options.yaml", include)?;
+    write(&root, "kit/lib/a.yaml", "include: b.yaml\n")?;
+    write(&root, "kit/lib/b.yaml", "linter:\n")?;
+    let (outcome, _, line) = run(warning)?;
+    assert_eq!(
+        (outcome, line),
+        (Outcome::Pass, None),
+        "the settings are known"
+    );
+    let own = "formatter:\n  page_width: 100\n";
+    write(&root, "kit/lib/b.yaml", own)?;
+    let why = invalid(run(warning)?.0);
+    assert!(
+        why.contains("kit/lib/b.yaml has settings for the formatter"),
+        "{why}"
+    );
+    write(&root, "kit/lib/b.yaml", "linter:\n")?;
+    write(&root, "analysis_options.yaml", &format!("{include}{own}"))?;
+    let why = invalid(run(warning)?.0);
+    assert!(
+        why.contains("analysis_options.yaml has settings for the formatter"),
+        "{why}"
+    );
+    let other = include.replace("kit", "gone");
+    write(&root, "analysis_options.yaml", &other)?;
+    let (outcome, _, line) = run(warning)?;
+    assert_eq!(outcome, Outcome::Pass);
+    assert_eq!(
+        line.ok_or("no line")?,
+        "not judged by dart-format: settings for the formatter in package:gone/a.yaml, which cannot be resolved, so the standard format counts"
+    );
+    for more in [
+        format!("{warning}Warning: other\n"),
+        warning.replace("lib/bad", "lib/other"),
+        warning.replace("Failed", "Then"),
+    ] {
+        let why = invalid(run(&more)?.0);
+        assert!(why.starts_with("dart format warned: "), "{why}");
+    }
     Ok(())
 }

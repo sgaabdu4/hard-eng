@@ -120,7 +120,7 @@ impl Patterns {
 }
 
 /// The package list for the settings in `dir`: the nearest one above, for the package that holds it.
-fn packages_of(dir: &Path) -> Option<List> {
+pub(super) fn packages_of(dir: &Path) -> Option<List> {
     let top = git::repository(dir).ok()?;
     let above = || dir.ancestors().take_while(|dir| dir.starts_with(&top));
     let app = above().find(|dir| there(&dir.join("pubspec.yaml")))?;

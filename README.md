@@ -1411,7 +1411,7 @@ Each start gives `--suppress-analytics`, because Dart otherwise writes a client 
 - A changed file that holds `coverage:ignore` is a finding.
 - A report that is cut off is invalid.
 
-`hard-eng format` writes the format of the changed Dart files too. `dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
+`hard-eng format` writes the format of the changed Dart files too. `dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid. One warning is no fault: that a package does not name the package which `analysis_options.yaml` includes. Dart then drops all settings of the formatter. The run counts when no file behind the settings has one, and a line names an include that cannot be resolved from the folder of the settings either.
 
 ## Supply chain checks
 

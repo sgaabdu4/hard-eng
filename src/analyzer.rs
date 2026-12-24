@@ -10,11 +10,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 mod excluded;
+mod formatter;
 mod generated;
 mod kept;
 mod locked;
 mod packages;
 pub(crate) use excluded::Excluded;
+pub(crate) use formatter::lost_settings;
 pub(crate) use locked::{outside_packages, unlike_lock};
 use packages::{Packages, Scope};
 
