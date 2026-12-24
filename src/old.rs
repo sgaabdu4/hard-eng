@@ -221,7 +221,7 @@ fn start(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         Stored::Set(set) => set,
         Stored::None => {
             return refuse(format!(
-                "because {NO_RUN} the present files. Next step: hard-eng whole{flag}"
+                "because {NO_RUN} the present files. Next step: hard-eng whole{flag}, and repair each line that starts with stopped"
             ));
         }
         Stored::Damaged(why) => {

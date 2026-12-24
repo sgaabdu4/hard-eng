@@ -111,6 +111,21 @@ fn cut(line: &str) -> Option<String> {
         })
 }
 
+/// The types job names a package that it did not judge as a finding with no line.
+fn refused(count: usize, locations: &[Location]) -> Option<String> {
+    let first = locations.iter().find(|place| place.line.is_none());
+    let named = first.map(|place| {
+        let rule = place.rule.as_deref().unwrap_or_default();
+        format!("{}: {rule}", place.file)
+    });
+    let unplaced = || (count > locations.len()).then(|| "a finding with no place".to_owned());
+    let first = named.or_else(unplaced)?;
+    Some(format!(
+        "{}: a part of the project is not judged, the first is {first}",
+        jobs::TYPES
+    ))
+}
+
 /// Such records are files of the project, so each run would judge its own and stop.
 fn refuse_records(root: &Path, options: &Options) -> Result<(), CheckError> {
     let folder = work::absolute(&options.records)?;
@@ -166,6 +181,9 @@ impl Seen {
                 .stopped
                 .push(format!("{job}: the result cannot be trusted: {why}")),
             Outcome::Findings { count, locations } => {
+                if job == jobs::TYPES {
+                    self.stopped.extend(refused(*count, locations));
+                }
                 for place in locations {
                     self.found(job, place);
                 }
