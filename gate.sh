@@ -13,6 +13,7 @@ if [ "$(printf '%s\n' "$least" "$found" | sort -t . -k1,1n -k2,2n | head -n 1)" 
 fi
 # This file mostly waits for a browser, so it runs beside the others.
 waits=screen_browser
+keep=
 
 lint() {
     cargo fmt --all --check
@@ -23,6 +24,24 @@ lint() {
         echo "gate: a switch-off attribute is refused. Fix the code." >&2
         exit 1
     fi
+    listed_files
+}
+
+# Each test file stands in the one program and in the table of times, and each name there has its file.
+listed_files() {
+    names=$(for file in tests/*.rs; do [ ! -e "$file" ] || basename "$file" .rs; done | LC_ALL=C sort)
+    [ -n "$names" ] || return 0
+    for list in tests/all/main.rs tests/seconds.txt; do
+        case $list in
+            *.rs) found=$(sed -n 's/^mod \(.*\);$/\1/p' "$list" | LC_ALL=C sort) ;;
+            *) found=$(sed 's/^[0-9]* //' "$list" | LC_ALL=C sort) ;;
+        esac
+        other=$(printf '%s\n' "$names" "$found" | LC_ALL=C sort | uniq -u)
+        if [ -n "$other" ]; then
+            echo "gate: $list and the files of tests/ differ in: $other" >&2
+            exit 1
+        fi
+    done
 }
 
 # Every test file goes to one part, the longest first, each to the part with the least work.
@@ -74,7 +93,7 @@ guarded() {
         fi
         exit 1
     fi
-    if [ "$status" = 0 ] && [ -d "$scratch" ]; then
+    if [ "$status" = 0 ] && [ -z "$keep" ] && [ -d "$scratch" ]; then
         find "$scratch" -type d ! -perm -700 -exec chmod u+rwx {} \;
         rm -rf -- "$scratch"
     fi
@@ -131,6 +150,8 @@ tests() {
     names=$(printf '%s\n' "$names" | MINE="$mine" awk -F '::' '
         BEGIN { split(ENVIRON["MINE"], list, "\n"); for (i in list) mine[list[i]] = 1 }
         $1 in mine')
+    # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
+    keep=${GITHUB_ACTIONS:-}
     guarded run_named "$3/all"
 }
 
