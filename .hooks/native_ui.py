@@ -717,6 +717,7 @@ def _repo_is_native_only(
     commit: str | None = None,
     *,
     exempt_swift_resources: bool = True,
+    native: bool = False,
 ) -> bool:
     if any(language in WEB_LANGUAGES for _, language in packages):
         return False
@@ -724,7 +725,7 @@ def _repo_is_native_only(
     has_swift = any(language == "swift" for _, language in packages) or any(
         path.suffix.lower() == ".swift" for path in repo_paths
     )
-    has_native = any(language in NATIVE_LANGUAGES for _, language in packages)
+    has_native = native or any(lang in NATIVE_LANGUAGES for _, lang in packages)
     for path in repo_paths:
         if (path.parts and path.parts[0] in SKIP_DIRS) or nonproduction_source(
             Path(path.as_posix())
@@ -745,6 +746,22 @@ def _repo_is_native_only(
         if not has_native and _is_native_marker(root, path, commit):
             has_native = True
     return has_native
+
+
+def android_only(visible: Sequence[str], root: Path, commit: str) -> bool:
+    """True when each changed screen file is Kotlin, Java, XML or an image under `src/` of an Android module, and the commit holds no web code; each HTML file counts as web code."""
+    modules = tuple(
+        "/".join((*path.parts[:-3], "src", ""))
+        for path in _repo_paths(root, commit)
+        if path.name == "AndroidManifest.xml" and path.parts[-3:-2] == ("src",)
+    )
+    sources = (".kt", ".java", ".xml", *ASSETS)
+    if not all(n.startswith(modules) and n.lower().endswith(sources) for n in visible):
+        return False
+    packages, ui_paths = _gate_ui_context(root, commit)
+    return _repo_is_native_only(
+        root, packages, ui_paths, commit, exempt_swift_resources=False, native=True
+    )
 
 
 def _resolve_heads(
