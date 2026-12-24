@@ -357,10 +357,12 @@ fn a_packed_file_of_a_commit_is_named_with_it_and_each_state_has_its_own_limit()
 #[test]
 fn a_setting_of_the_clone_for_paths_hides_no_commit_of_a_project_in_a_folder() -> Fine {
     let mut repo = project("supply-secret-relative")?;
-    let top = repo.root.parent().ok_or("no folder above")?.to_owned();
+    let top = repo.root.with_file_name("repository");
     fs::remove_dir_all(repo.root.join(".git"))?;
+    fs::create_dir(&top)?;
+    fs::rename(&repo.root, top.join("web"))?;
+    repo.root = top.join("web");
     git(&top, &["init", "-q"])?;
-    fs::write(top.join(".gitignore"), "/*\n!/ws\n!/.gitignore\n")?;
     git(&top, &["add", "-A"])?;
     git(&top, &["commit", "-qm", "base"])?;
     repo.base = git(&top, &["rev-parse", "HEAD"])?;

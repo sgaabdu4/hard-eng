@@ -51,6 +51,7 @@ fn changed(path: &str, size: u64, lines: &[u32]) -> File {
         added: Some(lines.iter().copied().collect()),
         commit: None,
         is_name: false,
+        sent: "".into(),
     }
 }
 
@@ -293,6 +294,37 @@ fn an_edit_near_the_first_part_of_a_secret_counts() -> Result<(), Box<dyn Error>
         }
     }
     assert_eq!(one(PAT, 41)?, Outcome::Pass, "a rule with no parts");
+    Ok(())
+}
+
+#[test]
+fn a_secret_of_the_base_counts_in_a_commit_only_for_a_rule_with_two_parts()
+-> Result<(), Box<dyn Error>> {
+    let copies = scratch("secrets-sent")?;
+    fs::create_dir(copies.join("n"))?;
+    let copy = format!("\nconst key = '{}';\n", planted());
+    fs::write(copies.join("n/0"), &copy)?;
+    let size = u64::try_from(copy.len())?;
+    let judged = |rule: &str, sent: String| -> Result<bool, Box<dyn Error>> {
+        let mut report: Value = serde_json::from_str(&answer(&[("./n/0", 2)], &[size], 0))?;
+        let result = &mut report["runs"][0]["results"][0];
+        result["ruleId"] = json!(rule);
+        let region = &mut result["locations"][0]["physicalLocation"]["region"];
+        region["startColumn"] = json!(14);
+        region["endColumn"] = json!(14 + planted().len());
+        let file = File {
+            named: false,
+            commit: Some("a".repeat(40)),
+            sent: sent.into(),
+            ..changed("src/app.ts", size, &[1])
+        };
+        let found = hard_eng::secrets::read(&report.to_string(), Some(200), &[file], &copies);
+        Ok(found != Outcome::Pass)
+    };
+    assert!(!judged(PAT, format!("old = \"{}\"", planted()))?);
+    assert!(judged(PAT, format!("old = \"{}0\"", planted()))?);
+    assert!(judged(PAT, "old = 1".into())?);
+    assert!(judged(AWS, format!("old = \"{}\"", planted()))?);
     Ok(())
 }
 
