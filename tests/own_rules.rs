@@ -200,6 +200,49 @@ fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_st
     assert_own(&repo, &wanted, false)
 }
 
+#[test]
+fn a_clock_in_a_test_of_the_whole_product_and_a_wait_in_a_poll_are_free_and_others_are_not() -> Fine
+{
+    let repo = ready("own-clock-wait")?;
+    let clock = "const until = Date.now() + 5;\n";
+    let page = "import { render } from \"@testing-library/react\";\n";
+    let sleep = "await new Promise((resolve) => setTimeout(resolve, 20));\n";
+    let polls = format!(
+        "{page}for (let at = 0; !ready() && at < 9; at += 1) {{\n  await act(async () => {{\n    {sleep}  }});\n}}\n"
+    );
+    let rounds = format!(
+        "{page}for (let at = 0; at < 3; at += 1) {{\n  {sleep}}}\nif (!ready()) {{\n  {sleep}}}\n"
+    );
+    let after = format!(
+        "{page}while (!ready()) {{\n  tick();\n}}\n{sleep}for (const row of rows) {{ if (!seen(row)) {sleep}}}\n"
+    );
+    for (path, body) in [
+        ("e2e/one.spec.ts", clock),
+        ("app/e2e-prod/two.spec.ts", clock),
+        ("app/tests/three.e2e.ts", clock),
+        ("app/tests/four.test.ts", clock),
+        ("app/tests/e2eish/five.test.ts", clock),
+        ("app/tests/polls.test.ts", &polls),
+        ("app/tests/rounds.test.ts", &rounds),
+        ("app/tests/after.test.ts", &after),
+    ] {
+        put(&repo, path, body)?;
+    }
+    let dart = "import 'dart:core';\nvoid main() {\n  final end = DateTime.now();\n}\n";
+    put(&repo, "app/integration_test/flow_test.dart", dart)?;
+    put(&repo, "app/test/flow_test.dart", dart)?;
+    let wanted = [
+        at("app/tests/after.test.ts", 5, "fixed-waits-tests"),
+        at("app/tests/after.test.ts", 6, "fixed-waits-tests"),
+        at("app/tests/four.test.ts", 1, "real-clock-tests"),
+        at("app/tests/e2eish/five.test.ts", 1, "real-clock-tests"),
+        at("app/tests/rounds.test.ts", 3, "fixed-waits-tests"),
+        at("app/tests/rounds.test.ts", 6, "fixed-waits-tests"),
+        at("app/test/flow_test.dart", 3, "real-clock-tests"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
 const VALID: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
 
 fn at(path: &str, line: usize, rule: &str) -> String {

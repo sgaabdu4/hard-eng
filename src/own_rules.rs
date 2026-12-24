@@ -38,6 +38,10 @@ const OFF: [(&str, &str, &str); 2] = [
     ),
 ];
 const REGEX: &str = "hot-path-regex-in-function";
+const CLOCK: &str = "real-clock-tests";
+const WAIT: &str = "fixed-waits-tests";
+/// How far above a wait the head of its loop can stand.
+const LOOP_HEAD: usize = 3;
 
 const GENERATED: &str = "not judged, written by a tool";
 const OVERGROWN: &str = "not judged, larger or deeper than the YAML grammar can read";
@@ -153,7 +157,7 @@ fn outgrows(path: &str, text: &str) -> bool {
 }
 
 /// Bun makes a regular expression literal once for each function, so only a constructor costs time on each call.
-fn is_wrong(place: &Location, line: &str) -> bool {
+fn is_wrong(place: &Location, line: &str, above: &[&str]) -> bool {
     let rule = place.rule.as_deref().unwrap_or_default();
     let end = match ending(&place.file) {
         "arb" => "json",
@@ -164,7 +168,67 @@ fn is_wrong(place: &Location, line: &str) -> bool {
         || rule == REGEX
             && crate::tsc::is_source(&place.file)
             && !line.contains("RegExp")
-            && !line.ends_with("new")
+            && !line.trim_end().ends_with("new")
+        || rule == CLOCK && runs_for_real(&place.file)
+        || rule == WAIT && is_in_poll(line, above)
+}
+
+/// Tests of a whole running product, where a deadline, a unique name and a measured time need the real clock.
+fn runs_for_real(path: &str) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    folders
+        .split('/')
+        .any(|part| part == "integration_test" || part == "e2e" || part.starts_with("e2e-"))
+        || name.contains(".e2e.")
+        || name.contains("_e2e_test.")
+}
+
+/// The text between the brackets of a loop head.
+fn loop_head(line: &str) -> Option<&str> {
+    let line = line.trim();
+    let rest = line
+        .strip_prefix("while (")
+        .or_else(|| line.strip_prefix("for ("))?;
+    let mut open = 1;
+    for (at, mark) in rest.char_indices() {
+        match mark {
+            '(' => open += 1,
+            ')' => open -= 1,
+            _ => {}
+        }
+        if open == 0 {
+            return rest.get(..at);
+        }
+    }
+    Some(rest)
+}
+
+/// A short wait in a loop that asks for a condition each time, such as `while (!ready())`.
+fn is_in_poll(line: &str, above: &[&str]) -> bool {
+    let asks = |head: &str| {
+        !head.contains(" of ")
+            && head.split('!').skip(1).any(|rest| {
+                let name =
+                    rest.find(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$' | '.'));
+                name.is_some_and(|end| {
+                    end > 0 && rest.get(end..).is_some_and(|it| it.starts_with('('))
+                })
+            })
+    };
+    let polls = |text: &str| loop_head(text).is_some_and(asks);
+    let depth = |text: &str| text.len() - text.trim_start().len();
+    let mut inner = depth(line);
+    polls(line)
+        || above
+            .iter()
+            .rev()
+            .take(LOOP_HEAD)
+            .filter(|text| !text.trim().is_empty())
+            .any(|text| {
+                let is_outer = depth(text) < inner;
+                inner = inner.min(depth(text));
+                is_outer && polls(text)
+            })
 }
 
 type Sources = BTreeMap<String, String>;
@@ -283,11 +347,13 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
     let mut groups: BTreeMap<Group, BTreeSet<u32>> = BTreeMap::new();
     for place in found {
         let line = place.line.unwrap_or(1);
-        let text = lines
+        let all = lines
             .get(place.file.as_str())
-            .and_then(|lines| lines.get(usize::try_from(line).ok()?.checked_sub(1)?))
-            .map_or("", |text| text.trim());
-        if is_wrong(&place, text) {
+            .map_or(&[][..], Vec::as_slice);
+        let at = usize::try_from(line).unwrap_or(1).saturating_sub(1);
+        let raw = all.get(at).copied().unwrap_or_default();
+        let text = raw.trim();
+        if is_wrong(&place, raw, all.get(..at).unwrap_or_default()) {
             continue;
         }
         let group = (place.file, place.rule.unwrap_or_default(), text.to_owned());
