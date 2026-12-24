@@ -4,7 +4,6 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Container
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
@@ -635,12 +634,7 @@ def generated_sources(
     names: list[str],
     generated_only: bool = False,
     temp_dir: str | None = None,
-    record_in: Container[str] = (),
 ) -> set[str]:
-    """The `names` that are generated, and the debt record that HE-NO-SWITCH-OFF leaves out when `record_in` holds it."""
-    if RECORD in record_in:
-        found = generated_sources(root, names, generated_only, temp_dir)
-        return found | record_skip(root)
     if not names:
         return set()
     listed, generated = LISTED.get(root, (frozenset(), set()))
