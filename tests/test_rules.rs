@@ -262,6 +262,18 @@ fn a_changed_complex_function_that_its_tests_run_whole_passes() -> Fine {
 }
 
 #[test]
+fn a_folder_that_another_branch_left_does_not_stop_the_risk_score() -> Fine {
+    let repo = complex("rules-left-folder", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])?;
+    write(
+        &repo.root,
+        "packages/old/node_modules/kit/index.js",
+        "module.exports = 1;\n",
+    )?;
+    edit_step(&repo)?;
+    passes(&repo)
+}
+
+#[test]
 fn a_new_complex_function_that_no_test_loads_is_named() -> Fine {
     let repo = app_two(
         "rules-risk-unloaded",

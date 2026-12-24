@@ -255,7 +255,7 @@ pub fn read(
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
 ) -> Outcome {
-    judged(answers, sources, generated, false).map_or_else(Outcome::Invalid, |(marked, ..)| {
+    judged(answers, sources, generated, None).map_or_else(Outcome::Invalid, |(marked, ..)| {
         outcome(marked.into_keys().collect())
     })
 }
@@ -282,7 +282,7 @@ fn judged(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-    installs_nothing: bool,
+    root: Option<&Path>,
 ) -> Result<(Marked, BTreeSet<String>, BTreeSet<String>), String> {
     let code = answers.code.ok_or("Fallow ended with no exit code")?;
     if code != 0 && code != 1 {
@@ -294,7 +294,7 @@ fn judged(
             "the facts are not of a whole run of Fallow {VERSION}"
         ));
     }
-    all_read(&facts.workspace_diagnostics, installs_nothing)?;
+    all_read(&facts.workspace_diagnostics, root)?;
     if code != 0 {
         return Err("Fallow failed and names no reason".into());
     }
@@ -307,7 +307,7 @@ fn judged(
 }
 
 /// Whether the root package has no dependency and no workspace, so that no install makes a folder.
-pub(crate) fn installs_nothing(root: &Path) -> bool {
+fn installs_nothing(root: &Path) -> bool {
     let manifest = git::read_project_file(root, "package.json");
     let manifest = manifest.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
     manifest.is_some_and(|manifest| {
@@ -320,9 +320,18 @@ fn is_empty(part: &Value) -> bool {
     part.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
-pub(crate) fn all_read(diagnostics: &[Diagnostic], installs_nothing: bool) -> Result<(), String> {
+/// Whether the folder holds only files that Git ignores. A change of branch leaves such a folder of a package that the new branch does not have.
+fn is_left_over(root: &Path, folder: &str) -> bool {
+    git::tree_paths(root, &format!(":(literal){folder}")).is_ok_and(|files| files.is_empty())
+}
+
+pub(crate) fn all_read(diagnostics: &[Diagnostic], root: Option<&Path>) -> Result<(), String> {
     let is_needless = |one: &Diagnostic| {
-        installs_nothing && one.kind == "node-modules-missing" && one.path == "node_modules"
+        root.is_some_and(|root| match one.kind.as_str() {
+            "node-modules-missing" => one.path == "node_modules" && installs_nothing(root),
+            "glob-matched-no-package-json" => is_left_over(root, &one.path),
+            _ => false,
+        })
     };
     let unsure: Vec<String> = diagnostics
         .iter()
@@ -759,18 +768,16 @@ pub(crate) fn marked(
         findings: str::from_utf8(&done.stdout).unwrap_or_default(),
         facts: &fs::read_to_string(&facts).unwrap_or_default(),
     };
-    Ok(
-        match judged(&answers, &sources, generated, installs_nothing(root)) {
-            Ok((mut places, unread, listed)) => {
-                let read = sources.union(&listed);
-                let read: BTreeSet<&String> = read
-                    .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
-                    .collect();
-                drop_read_members(root, &read, &mut places)?;
-                places.extend(hiding(root, &read, &unread)?);
-                Ok(places)
-            }
-            Err(why) => Err(why),
-        },
-    )
+    Ok(match judged(&answers, &sources, generated, Some(root)) {
+        Ok((mut places, unread, listed)) => {
+            let read = sources.union(&listed);
+            let read: BTreeSet<&String> = read
+                .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
+                .collect();
+            drop_read_members(root, &read, &mut places)?;
+            places.extend(hiding(root, &read, &unread)?);
+            Ok(places)
+        }
+        Err(why) => Err(why),
+    })
 }
