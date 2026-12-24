@@ -380,6 +380,14 @@ A function that runs on events of a table or bucket and writes to it starts itse
 - No text and no entry clears the finding, because a guard in the code covers only the paths that its author thought of. Write to a separate source that the events of the function do not watch.
 - A write that the base has too is old, until the change touches its line. An event that the change adds makes new findings in code that did not change.
 
+### The server lists of the clients
+
+Claude Code reads the MCP servers of a project from `.mcp.json`, Codex from `.codex/config.toml` and Antigravity from `.agents/mcp_config.json`. When a change touches one of them, the job `own-rules` compares all that the project has. A finding that the base has too is old.
+
+- `server-list-broken`: the file does not parse, or an entry for Codex has both `url` and `command`, so Codex does not start.
+- `server-lists-differ`: a server is missing in one of the lists, goes to another address, or starts another version of the same package. A line below the finding names the server and the file, and no value of the entry but the package. A server that one client must not get stays in its list, switched off: `enabled = false` for Codex, `"disabled": true` for Antigravity.
+- Install writes no server into these files. A server with a sign-in asks for it once in each client.
+
 ## A check of a whole project
 
 `hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.

@@ -102,6 +102,14 @@ const RULES: &[(&str, &str)] = &[
         "the function writes to a source of its own events, so each write starts it again. Write to a source that they do not watch",
     ),
     (
+        "server-list-broken",
+        "a client cannot start with this list. Repair the entry that the line below the findings names",
+    ),
+    (
+        "server-lists-differ",
+        "the clients of this project get other servers. Write the entry in each list, or keep it switched off there",
+    ),
+    (
         "shellcheckrc-guard",
         "this setting switches a shell check off. Remove it and repair what the check reports",
     ),

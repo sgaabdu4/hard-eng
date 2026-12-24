@@ -927,6 +927,12 @@ The others have limits:
 - An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.
 - `codemagic.yaml`: a release that a script makes, such as `fastlane deliver` or `google-play` in `scripts`, is not seen, and neither is a release that is set up in the web settings of Codemagic. The store of Huawei, Microsoft and Snapcraft is not read. A variable of a group in `environment.groups` stands in the web settings, so a `GOOGLE_PLAY_TRACK` there is not seen. A pull request that comes from a release branch counts as released work.
 
+## Limits of the comparison of server lists
+
+- A project with one list is not asked for another. A server of the type `sse` or `ws`, which not every client knows, and a server that is switched off are not compared.
+- Only the address and a package with a version, such as `name@1.2.3` or `name==1.2.3`, are compared. Another command, other arguments and other variables pass, because the clients name a folder in different ways. An address with a variable in it passes.
+- The own settings of a person, a plugin of Antigravity and an entry that only the join of two files of Codex breaks are not read.
+
 ## Limits of the rule for functions that start themselves
 
 - Only Appwrite functions of `appwrite.json` and `appwrite.config.json` are judged. Firebase functions are not read.
