@@ -18,8 +18,9 @@ use std::time::Duration;
 
 pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
-/// Commands that the block for agents leaves out: two are for a whole project, and `merge` names `delivered` itself.
-const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
+/// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
+/// hook, and `merge` names `delivered` itself.
+const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -51,6 +52,7 @@ fn command(args: &[String]) -> ExitCode {
                 apart(asked, "setup", crate::setup::run)
             })
         }
+        ["push", rest @ ..] => crate::push::command(rest),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
@@ -374,16 +376,21 @@ fn verify_keys(
     base: &str,
     reports: &verify::Reports,
 ) -> Result<check::Keys, String> {
-    let args = JobArgs {
-        root: project.to_owned(),
-        base: base.to_owned(),
-        records: None,
-    };
-    verify::keys(&prepare_job(args, bun_tools)?, reports).map_err(|error| error.to_string())
+    verify::keys(&job_options(project, base)?, reports).map_err(|error| error.to_string())
 }
 
 fn pinned_bun() -> Result<work::Tool, String> {
     Ok(bun_tools(&installed()?).bun)
+}
+
+/// The options that `check` and `verify` take for a project when the person names no folder.
+pub(crate) fn job_options(root: &Path, base: &str) -> Result<check::Options, String> {
+    let args = JobArgs {
+        root: root.to_owned(),
+        base: base.to_owned(),
+        records: None,
+    };
+    prepare_job(args, bun_tools)
 }
 
 fn prepare_job<T>(
