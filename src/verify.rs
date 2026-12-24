@@ -14,6 +14,7 @@ use crate::work::{
     write_record_with,
 };
 pub use crate::work::{CheckError, Summary};
+use crate::written::{self, Moved};
 
 pub struct Tools {
     pub bun: work::Tool,
@@ -58,8 +59,9 @@ struct Plan {
     expected: BTreeSet<String>,
 }
 
+/// Bun reads these names without regard to upper and lower case.
 pub fn is_test_file(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -303,34 +305,23 @@ fn verify_changed(
     );
     ledger.plan(&loaded.base, expected);
     ledger.note_failure(&covered);
-    if !coverage_hit && hasher.hash()? != tree {
+    let mut moved = Moved::Nothing;
+    if !coverage_hit {
+        let is_same_tree = hasher.hash()? == tree;
+        moved = reuse.moved(&naming, &tree)?;
+        if moved.refusal().is_none() {
+            if !is_same_tree {
+                moved = Moved::Input("a file".to_owned());
+            } else if before.is_some() && !coverage_key().is_ok_and(|after| after == before) {
+                moved = Moved::Input("a settings or coverage file".to_owned());
+            }
+        }
+    }
+    if let Some(lines) = moved.refusal() {
+        let stopped = ledger.stopped_line(options);
         return Ok(Summary {
             passed: false,
-            lines: vec![
-                "a file changed during the run, so no record was written".to_owned(),
-                "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.stopped_line(options),
-            ],
-        });
-    }
-    let mut moved = if coverage_hit {
-        Moved::Nothing
-    } else {
-        reuse.moved(&naming, &tree)?
-    };
-    if !coverage_hit && before.is_some() && !coverage_key().is_ok_and(|after| after == before) {
-        moved = Moved::Input("a settings or coverage file".to_owned());
-    }
-    if let Moved::Input(what) = moved {
-        return Ok(Summary {
-            passed: false,
-            lines: vec![
-                format!(
-                    "{what} changed during the run, and verify reads it, so nothing was stored, no record was written and no result is given"
-                ),
-                "Next step: finish the edit, then run hard-eng verify again.".to_owned(),
-                ledger.stopped_line(options),
-            ],
+            lines: [&lines[..], &[stopped]].concat(),
         });
     }
     if let Moved::Output(what) = moved {
@@ -577,38 +568,6 @@ struct Reuse {
     written: Option<String>,
 }
 
-/// What changed on the disk while the tests ran, although Git sees no change.
-enum Moved {
-    Nothing,
-    /// Only files that Git ignores and that no setting or import names.
-    Output(String),
-    Input(String),
-}
-
-const TOOL_CACHES: [&str; 3] = [".cache", ".vite", ".vite-temp"];
-
-fn is_setting(name: &str) -> bool {
-    [".env", "tsconfig", "jsconfig"]
-        .iter()
-        .any(|start| name.starts_with(start))
-        || ["package.json", "bunfig.toml", ".npmrc"].contains(&name)
-}
-
-fn is_output(path: &str, all: &[String], ignored: &BTreeSet<String>) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let mut parts = path.split('/').skip_while(|part| *part != "node_modules");
-    let is_installed =
-        parts.next().is_some() && !parts.next().is_some_and(|part| TOOL_CACHES.contains(&part));
-    if is_installed || is_setting(name) || crate::tsc::is_source(path) {
-        return false;
-    }
-    let below = format!("{path}/");
-    ignored.contains(path)
-        || all
-            .iter()
-            .any(|one| one.starts_with(&below) && ignored.contains(one))
-}
-
 enum Saved {
     Stored,
     Refused(String),
@@ -752,28 +711,14 @@ impl Reuse {
         };
         let after = match naming.snapshot(self.store.as_ref()) {
             Ok(after) => after.finish_with_disk(tree),
-            Err(cause) => return Ok(Moved::Input(cause.0)),
+            Err(cause) => return Ok(Moved::Refused(cause)),
         };
         if after.0.key == before.key {
             return Ok(Moved::Nothing);
         }
-        let paths = disk.differences(&after.1);
         let top = git::repository(&naming.loaded.root)?;
-        let ignored = git::ignored(&top, &paths).unwrap_or_default();
-        let input = paths
-            .iter()
-            .find(|path| !is_output(path, &paths, &ignored))
-            .cloned();
-        let is_disk_only = after.0.differs_on_disk_only(before);
-        Ok(match (input, paths.first()) {
-            (Some(path), _) => Moved::Input(path),
-            (None, Some(first)) if self.hit => Moved::Input(first.clone()),
-            (None, Some(first)) if is_disk_only => {
-                let s = if paths.len() == 1 { "" } else { "s" };
-                Moved::Output(format!("{} ignored file{s}, first {first}", paths.len()))
-            }
-            _ => Moved::Input("a tool or a setting".to_owned()),
-        })
+        let is_output = !self.hit && after.0.differs_on_disk_only(before);
+        Ok(written::judge(&top, disk, &after.1, is_output))
     }
 
     fn finish(
@@ -821,7 +766,7 @@ impl Reuse {
         );
         let refused = |why: &str| Some(format!("result store: {miss}, not stored ({why})"));
         if let Some(what) = &self.written {
-            return refused(&format!("the run wrote {what}"));
+            return refused(what);
         }
         let (Some(ran), Outcome::Pass) = (ran, outcome) else {
             return refused("the test job failed");

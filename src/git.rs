@@ -316,15 +316,44 @@ fn fed(root: &Path, args: &[&str], asked: String) -> Result<Output, GitError> {
     .map_err(cannot_start)
 }
 
-/// The paths that Git ignores and does not track.
-pub(crate) fn ignored(root: &Path, paths: &[String]) -> Result<BTreeSet<String>, GitError> {
-    let args = ["check-ignore", "-z", "--stdin"];
-    let asked = paths.iter().map(|path| format!("{path}\0")).collect();
-    let output = fed(root, &args, asked)?;
-    if output.status.code() == Some(1) {
-        return Ok(BTreeSet::new());
+/// How often a refused question is cut in two. A path that Git still refuses counts as not ignored.
+const IGNORE_CALLS: usize = 64;
+
+/// The paths that Git ignores and does not track. The second value says whether a path is a folder.
+pub(crate) fn ignored(root: &Path, paths: &[(String, bool)]) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut open = vec![paths];
+    for _ in 0..IGNORE_CALLS {
+        let Some(part) = open.pop().filter(|part| !part.is_empty()) else {
+            break;
+        };
+        match asked_ignored(root, part) {
+            Ok(some) => found.extend(some),
+            Err(_) if part.len() > 1 => {
+                let (first, second) = part.split_at(part.len() / 2);
+                open.extend([second, first]);
+            }
+            Err(_) => {}
+        }
     }
-    Ok(split_nul(&succeeded(&args, output)?)?.into_iter().collect())
+    found
+}
+
+fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Vec<String>, GitError> {
+    let args = ["check-ignore", "-z", "--stdin"];
+    let one =
+        |(path, folder): &(String, bool)| format!("./{path}{}\0", if *folder { "/" } else { "" });
+    let output = fed(root, &args, paths.iter().map(one).collect())?;
+    if output.status.code() == Some(1) {
+        return Ok(Vec::new());
+    }
+    let told = succeeded(&args, output)?;
+    let plain = |path: String| {
+        path.trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_owned()
+    };
+    Ok(split_nul(&told)?.into_iter().map(plain).collect())
 }
 
 /// The bytes of each blob, in the order of `ids`, from one start of Git.

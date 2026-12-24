@@ -22,6 +22,7 @@ pub(crate) struct Disk {
     prefix: String,
     verdicts: Verdicts,
     entries: Vec<Entry>,
+    settings: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -294,30 +295,41 @@ impl Disk {
     pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
         let (mut disk, entries) = Self::scan(place, store, |_| Ok(()))?;
         disk.prefix = text_of(place.prefix)?.to_owned();
-        disk.verdicts = settings::verdicts(place.root, &disk.prefix, &entries)?;
+        (disk.verdicts, disk.settings) = settings::verdicts(place.root, &disk.prefix, &entries)?;
         disk.entries = entries;
         Ok(disk)
     }
 
-    /// The paths that differ, sorted.
-    pub(crate) fn differences(&self, other: &Self) -> Vec<String> {
-        let of = |disk: &Self| -> BTreeMap<String, String> {
-            let one = |entry: &Entry| {
-                (
-                    entry.path.clone(),
-                    format!("{:?} {}", entry.mode(), entry.value),
-                )
-            };
-            disk.entries.iter().map(one).collect()
-        };
+    /// The paths that differ, sorted, each with whether it is a folder.
+    pub(crate) fn differences(&self, other: &Self) -> Vec<(String, bool)> {
+        fn of(disk: &Disk) -> BTreeMap<&str, (Option<u32>, &str)> {
+            let entries = disk.entries.iter();
+            entries
+                .map(|entry| (entry.path.as_str(), (entry.mode(), entry.value.as_str())))
+                .collect()
+        }
         let (before, after) = (of(self), of(other));
-        let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
-        let is_moved = |path: &&&String| before.get(**path) != after.get(**path);
+        let paths: BTreeSet<&str> = before.keys().chain(after.keys()).copied().collect();
         paths
-            .iter()
-            .filter(is_moved)
-            .map(|path| (*path).clone())
+            .into_iter()
+            .filter(|path| before.get(path) != after.get(path))
+            .map(|path| {
+                let now = after.get(path).or_else(|| before.get(path));
+                (
+                    path.to_owned(),
+                    now.is_some_and(|entry| entry.1 == "folder"),
+                )
+            })
             .collect()
+    }
+
+    /// Each file that a settings file reads, and each link.
+    pub(crate) fn named(&self) -> (&BTreeSet<String>, impl Iterator<Item = &str>) {
+        let links = self
+            .entries
+            .iter()
+            .filter(|entry| entry.value.starts_with("link "));
+        (&self.settings, links.map(|entry| entry.path.as_str()))
     }
 
     pub(super) fn fault(&self) -> Option<&Unnamed> {
@@ -409,6 +421,7 @@ impl Disk {
             prefix: String::new(),
             verdicts: Verdicts::new(),
             entries: Vec::new(),
+            settings: BTreeSet::new(),
         };
         Ok((disk, current.entries))
     }

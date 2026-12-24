@@ -121,7 +121,7 @@ pub(crate) fn settled(same_text: bool) -> &'static str {
 
 pub(crate) fn language_fault(file: &str) -> String {
     format!(
-        "{file} is not a test file that this command can read. Next step: name a file that ends in .test or .spec and then .js, .jsx, .ts or .tsx."
+        "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts."
     )
 }
 

@@ -990,7 +990,10 @@ fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn E
 fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
 -> Result<(), Box<dyn Error>> {
     let mut repo = ready("verify-writes")?;
-    repo.append(".gitignore", "\nout/\n*.pyc\n.env.local\nlocal.ts\n")?;
+    repo.append(
+        ".gitignore",
+        "\nout/\n*.pyc\n.env.local\nlocal.ts\nlocal/\n.env.test\n",
+    )?;
     let body = "import { expect, test } from \"bun:test\";\nimport { mkdirSync, writeFileSync } from \"node:fs\";\n\ntest(\"writes\", () => {\n  mkdirSync(\"PLACE\", { recursive: true });\n  writeFileSync(\"PLACE/NAME\", `TEXT`);\n  expect(1).toBe(1);\n});\n";
     let file = "packages/shared/src/writes.test.ts";
     git(&repo.root, &["add", "-A"])?;
@@ -1006,7 +1009,7 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     let (code, said) = run(&repo, "tools/__pycache__", "a.pyc", "one")?;
     assert_eq!(code, Some(0), "{said}");
     assert!(
-        said.contains("not stored (the run wrote 3 ignored files, first tools)"),
+        said.contains("not stored (the run wrote 1 ignored file, first tools/__pycache__/a.pyc)"),
         "{said}"
     );
     let (code, said) = run(&repo, "tools/__pycache__", "a.pyc", "one")?;
@@ -1016,6 +1019,17 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         assert_eq!(code, Some(0), "{said}");
         assert!(said.contains(", first out"), "{said}");
     }
+    put(&repo.root, "local/settings", "A=1\n")?;
+    put(&repo.root, "local/base.json", "{}")?;
+    std::os::unix::fs::symlink(
+        "../../local/settings",
+        repo.root.join("packages/shared/.env.test"),
+    )?;
+    put(
+        &repo.root,
+        "local/tsconfig.json",
+        r#"{"extends":"./base.json"}"#,
+    )?;
     for (place, name, first) in [
         (
             "packages/shared",
@@ -1030,6 +1044,9 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         ("out", "package.json", "out/package.json"),
         ("node_modules/a", "b.json", "node_modules/a"),
         ("empty", "../out/x", "empty"),
+        ("packages/shared", "plain.txt", "packages/shared/plain.txt"),
+        ("local", "settings", "local/settings"),
+        ("local", "base.json", "local/base.json"),
     ] {
         let (code, said) = run(&repo, place, name, "${Date.now()}")?;
         assert_eq!(code, Some(1), "{place}: {said}");
@@ -1041,9 +1058,9 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
 
 #[test]
 fn a_test_file_with_a_module_ending_runs_and_needs_no_covered_line() -> Result<(), Box<dyn Error>> {
-    for ending in ["mjs", "cjs", "mts", "cts"] {
+    for ending in ["test.mjs", "test.cjs", "test.mts", "test.cts", "Test.TS"] {
         let repo = ready(&format!("verify-ending-{ending}"))?;
-        let path = format!("packages/shared/src/ending.test.{ending}");
+        let path = format!("packages/shared/src/ending.{ending}");
         let body = "import { expect, test } from \"bun:test\";\n\ntest(\"runs\", () => {\n  expect(1).toBe(WANTED);\n});\n";
         put(&repo.root, &path, &body.replace("WANTED", "1"))?;
         let out = repo.run("verify")?;
