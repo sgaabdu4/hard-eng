@@ -154,7 +154,7 @@ def cover_rule_recovery(
 
 
 def view_of(record: Mapping[str, object] | None) -> View | None:
-    """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, None when the test cannot reach it)."""
+    """The view facts that the measure script recorded: per element key and index, its box, the box that cuts it (empty when whole) and what covers its centre (empty when nothing, or for a text when each layer over it paints nothing; None when the test cannot reach it)."""
     view = _view_data(record)
     if not isinstance(view.get("items"), list):
         return None
@@ -165,7 +165,7 @@ def view_of(record: Mapping[str, object] | None) -> View | None:
             (str(row[0]), cast(int, row[1])): (
                 cast(Box, row[2:6]),
                 str(row[6]),
-                cast(str | None, row[7]),
+                "" if row[9:] == [True] else cast(str | None, row[7]),
             )
             for row in rows
         },
