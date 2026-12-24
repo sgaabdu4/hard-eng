@@ -1008,6 +1008,7 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
         project.write("bun.lock", &head)?;
         project.write(".fake/report.json", &report)?;
         project.write(".fake/report.exit", &exit.to_string())?;
+        let base = base.replace("sha512-moved", "sha512-before");
         let checked = project.young(Some(&base), after(DAY));
         assert!(checked.unproved.is_empty(), "{checked:?}");
         let found = checked.found.into_iter();
@@ -1064,6 +1065,12 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
         young(&[faulty], &[new, ("fresh@1.0.0", false)])?,
         ["fresh@1.0.0"],
         "a package that replaces nothing stays young"
+    );
+    let moved = ("moved@1.0.0", false);
+    assert_eq!(
+        young(&[faulty, moved], &[new, moved])?,
+        ["moved@1.0.0"],
+        "a version with a new integrity replaces no version"
     );
     Ok(())
 }

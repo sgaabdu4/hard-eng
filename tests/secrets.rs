@@ -761,6 +761,24 @@ fn a_packed_file_counts_whole_also_when_its_changed_lines_are_known() -> Result<
 }
 
 #[test]
+fn a_text_with_the_marks_of_a_packed_file_keeps_its_changed_lines() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-marks")?;
+    let end = [b"one\nPK\x05\x06".as_slice(), &[0; 18], b"\ntwo\n"].concat();
+    let gzip = b"one\n\x1f\x8b\x08\x00\ntwo\n".to_vec();
+    for content in [end, gzip] {
+        project.write("a.txt", &content)?;
+        let size = [copy_size(&content)];
+        project.answer("report.json", &answer(&[("./n/0", 2)], &size, 1))?;
+        project.answer("report.exit", "200")?;
+        assert_eq!(
+            project.scan(&added(&[("a.txt", 1)], &[])),
+            found(vec![at("a.txt", Some(1), PAT)])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_file_that_unpacks_to_more_than_the_budget_is_named() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-budget")?;
     let half = vec![b'a'; 1 << 25];
@@ -799,6 +817,10 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
         .for_each(|byte| *byte = b'!');
     let mut cut_tar = tarred(&[("a", b"a = 1\n")])?;
     cut_tar.truncate(514);
+    let mut header = tar::Header::new_ustar();
+    header.set_size(0);
+    let mut broken_tar = header.as_bytes().to_vec();
+    broken_tar.resize(1536, 0);
     let mut cut_gzip = gzipped(b"a = 1\n")?;
     cut_gzip.truncate(12);
     let mut deep = b"a".to_vec();
@@ -813,6 +835,7 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
         ("a.rar", b"Rar!\x1a\x07\x01\x00rest".to_vec()),
         ("a.tar", tarred(&[("a.bz2", b"BZh91AY&SY rest")])?),
         ("cut.tar", cut_tar),
+        ("broken.tar", broken_tar),
         (
             "junk.tar",
             [tarred(&[("a", b"a")])?, vec![b'x'; 600]].concat(),

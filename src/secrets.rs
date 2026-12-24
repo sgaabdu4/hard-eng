@@ -598,12 +598,8 @@ fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
             Err(_) if place == 0 && bytes.get(257..262) != Some(b"ustar") => return Ok(None),
             Err(_) => return Err(BROKEN),
         };
-        let size = entry.size();
         let is_key_store = entry.path().is_ok_and(|path| is_key_store(&path));
         let content = unpacked(entry, budget)?;
-        if content.len() as u64 != size {
-            return Err(BROKEN);
-        }
         entries.push(Member {
             is_key_store,
             content,
