@@ -829,6 +829,96 @@ fn a_made_up_stripe_key_in_one_piece_is_found_as_the_host_finds_it() -> Result<(
     Ok(())
 }
 
+// In two parts, so that this file does not hold such a path itself.
+fn folder_of(start: &str, rest: &str) -> String {
+    [start, rest].concat()
+}
+
+/// The lines with a finding, when a clean scanner reads one new file with these lines.
+fn private_lines(name: &str, lines: &[String]) -> Result<Vec<(u32, String)>, Box<dyn Error>> {
+    let project = Project::new(name)?;
+    let source = lines.concat();
+    project.write("src/plan.md", source.as_bytes())?;
+    project.answer(
+        "report.json",
+        &answer(&[], &[copy_size(source.as_bytes())], 1),
+    )?;
+    let numbers = (1..).zip(lines).map(|(number, _)| ("src/plan.md", number));
+    let numbers: Vec<_> = numbers.collect();
+    match project.scan(&added(&numbers, &[])) {
+        Outcome::Pass => Ok(Vec::new()),
+        Outcome::Findings { locations, .. } => Ok(locations
+            .into_iter()
+            .filter_map(|one| Some((one.line?, one.rule?)))
+            .collect()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
+#[test]
+fn a_path_of_one_machine_is_named_with_the_way_to_write_it() -> Result<(), Box<dyn Error>> {
+    let paths = [
+        folder_of("/Us", "ers/marla/shop/src/a.ts"),
+        folder_of("file:///Us", "ers/marla/shop"),
+        folder_of("(/ho", "me/marla/projects/shop)"),
+        folder_of("`/ho", "me/marla/.config/shop`"),
+        folder_of("C:\\Us", "ers\\marla\\shop"),
+        folder_of("\"D:\\\\Us", "ers\\\\marla\\\\shop\""),
+        folder_of("c:/Us", "ers/marla/shop"),
+        folder_of("/private/var/fol", "ders/x1/0123456789abcdefghijklmnop/T/a"),
+    ];
+    let lines: Vec<String> = paths.iter().map(|path| format!("See {path}\n")).collect();
+    let found = private_lines("private-paths", &lines)?;
+    let rule =
+        "hard-eng.private-path, a folder of one machine: write the path from the project root";
+    let all: Vec<_> = (1..=8).map(|line| (line, rule.to_owned())).collect();
+    assert_eq!(found, all);
+    Ok(())
+}
+
+#[test]
+fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result<(), Box<dyn Error>>
+{
+    let paths = [
+        folder_of("/Us", "ers/<name>/shop"),
+        folder_of("/Us", "ers/${name}/shop"),
+        folder_of("/Us", "ers/alice/notes.md"),
+        folder_of("C:\\Us", "ers\\sample\\notes.md"),
+        folder_of("/Us", "ers/yourname/notes.md"),
+        folder_of("/Us", "ers/Shared/notes.md"),
+        folder_of("GET /Us", "ers/42/edit"),
+        folder_of("https://shop.example/Us", "ers/marla/edit"),
+        folder_of("app/Us", "ers/marla/edit"),
+        folder_of("/ho", "me/runner/work/shop"),
+        folder_of("/ho", "me/marla/offers"),
+        folder_of("https://shop.example/ho", "me/marla/projects/1"),
+        folder_of("/ho", "me/marla"),
+    ];
+    let lines: Vec<String> = paths.iter().map(|path| format!("See {path}\n")).collect();
+    assert_eq!(private_lines("private-paths-anyone", &lines)?, []);
+    Ok(())
+}
+
+#[test]
+fn the_id_of_an_agent_session_is_named_and_no_other_id_of_an_app() -> Result<(), Box<dyn Error>> {
+    let lines = [
+        folder_of(
+            "https://claude.ai/code/session",
+            "_01AbCdEfGhIjKlMnOpQrStUv\n",
+        ),
+        folder_of("id = cse", "_01AbCdEfGhIjKlMnOpQrStUv\n"),
+        folder_of("id = session", "_01Ab\n"),
+        folder_of("const session", "_length_of_a_long_visit_in_seconds = 1;\n"),
+        folder_of("id = my_session", "_id\n"),
+    ];
+    let rule = "hard-eng.session-id, the ID of an agent session: leave it out";
+    assert_eq!(
+        private_lines("private-session", &lines)?,
+        [(1, rule.to_owned()), (2, rule.to_owned())]
+    );
+    Ok(())
+}
+
 #[test]
 fn a_made_up_password_in_a_test_or_a_skill_text_is_no_finding() -> Result<(), Box<dyn Error>> {
     let source = b"one\nconst db = { password: \"Passw0rd\" };\n";
