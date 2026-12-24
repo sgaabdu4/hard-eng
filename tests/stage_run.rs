@@ -869,7 +869,7 @@ fn told_in(
     let keys = || {
         Ok(Keys {
             tree: repo.tree.clone(),
-            jobs: SIX
+            jobs: PROJECT_JOBS
                 .iter()
                 .map(|job| ((*job).to_owned(), Ok(record_key(repo, job))))
                 .collect(),
@@ -1640,10 +1640,11 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
-const SIX: [&str; 6] = [
+const PROJECT_JOBS: [&str; 7] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
+    "own-rules",
     "js-types",
     "js-test",
     "changed-lines-covered",
@@ -4974,8 +4975,8 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
             .collect())
     };
     let said = |verdict: &str, word: &str| {
-        let verdicts = SIX.map(|job| format!("job {job}: {verdict}"));
-        let keys = SIX.map(|job| format!("key {job}: key equal: {word}"));
+        let verdicts = PROJECT_JOBS.map(|job| format!("job {job}: {verdict}"));
+        let keys = PROJECT_JOBS.map(|job| format!("key {job}: key equal: {word}"));
         [verdicts, keys].concat()
     };
     assert_eq!(
@@ -4997,10 +4998,10 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
     Ok(())
 }
 
-fn six_jobs_world(repo: &Repo, left_out: &[&str]) -> Result<World, Box<dyn Error>> {
+fn all_jobs_world(repo: &Repo, left_out: &[&str]) -> Result<World, Box<dyn Error>> {
     let mut world = covering_world(repo, &repo.head, &RECORDS_PATHS)?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for job in SIX.iter().filter(|job| !left_out.contains(job)) {
+    for job in PROJECT_JOBS.iter().filter(|job| !left_out.contains(job)) {
         writer.start_file(
             format!("records/{job}.json"),
             zip::write::SimpleFileOptions::default(),
@@ -5023,13 +5024,13 @@ const PROOF: &str = "though the merged request was up to date, changed the proje
 fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothing()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-parts")?;
-    let (check, verify) = SIX.split_at(4);
-    let whole = || six_jobs_world(&repo, &[]);
+    let (check, verify) = PROJECT_JOBS.split_at(5);
+    let whole = || all_jobs_world(&repo, &[]);
     let mut rows: Vec<PartRow> = vec![
         (
             "every job is covered".into(),
             whole()?,
-            Some(SIX.to_vec()),
+            Some(PROJECT_JOBS.to_vec()),
             Some(&repo.before),
             "check covered, verify covered",
         ),
@@ -5071,7 +5072,7 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
         (
             "a new branch".into(),
             whole()?,
-            Some(SIX.to_vec()),
+            Some(PROJECT_JOBS.to_vec()),
             None,
             "check run, verify run",
         ),
@@ -5083,11 +5084,11 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
             "check run, verify run",
         ),
     ];
-    for job in SIX {
+    for job in PROJECT_JOBS {
         rows.push((
             format!("{job} has no record"),
-            six_jobs_world(&repo, &[job])?,
-            Some(SIX.to_vec()),
+            all_jobs_world(&repo, &[job])?,
+            Some(PROJECT_JOBS.to_vec()),
             Some(&repo.before),
             if check.contains(&job) {
                 "check run, verify covered"
@@ -5103,7 +5104,7 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
     rows.push((
         "the request head was behind".into(),
         late,
-        Some(SIX.to_vec()),
+        Some(PROJECT_JOBS.to_vec()),
         Some(&repo.before),
         "check run, verify run",
     ));
@@ -5112,7 +5113,7 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
     rows.push((
         "a limit of the host stopped the step".into(),
         slow,
-        Some(SIX.to_vec()),
+        Some(PROJECT_JOBS.to_vec()),
         Some(&repo.before),
         "check run, verify run",
     ));
@@ -5125,7 +5126,13 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
         }
     }
     let push = push_of(&repo, &repo.forced, Some(&repo.before))?;
-    let (_, _, parts) = told_in(&repo, whole()?, &push, Some(SIX.to_vec()), &repo.root)?;
+    let (_, _, parts) = told_in(
+        &repo,
+        whole()?,
+        &push,
+        Some(PROJECT_JOBS.to_vec()),
+        &repo.root,
+    )?;
     assert_eq!(parts, Parts::default(), "a forced push");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
@@ -5137,19 +5144,19 @@ fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_print
     let repo = repo("stage-run-proof")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
     let said = |part: &str| format!("proof: {part} is not covered, {PROOF}");
-    let lacking = || six_jobs_world(&repo, &["js-lint", "js-test"]);
+    let lacking = || all_jobs_world(&repo, &["js-lint", "js-test"]);
     let edited = |edit: fn(&mut World)| -> Result<World, Box<dyn Error>> {
         let mut world = lacking()?;
         edit(&mut world);
         Ok(world)
     };
-    let six = || Some(SIX.to_vec());
+    let all = || Some(PROJECT_JOBS.to_vec());
     let rows = [
-        ("covered", six_jobs_world(&repo, &[])?, six(), vec![]),
+        ("covered", all_jobs_world(&repo, &[])?, all(), vec![]),
         (
             "both parts run",
             lacking()?,
-            six(),
+            all(),
             vec![said("check"), said("verify")],
         ),
         (
@@ -5172,7 +5179,7 @@ fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_print
                     runs["workflow_runs"][0]["conclusion"] = json!("failure");
                 }
             })?,
-            six(),
+            all(),
             vec![],
         ),
         (
@@ -5182,7 +5189,7 @@ fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_print
                     compare["behind_by"] = json!(1);
                 }
             })?,
-            six(),
+            all(),
             vec![],
         ),
         (
@@ -5192,13 +5199,13 @@ fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_print
                     compare["merge_base_commit"]["sha"] = json!(A40);
                 }
             })?,
-            six(),
+            all(),
             vec![],
         ),
         (
             "no request is merged",
             edited(|world| world.pulls = Some(json!([])))?,
-            six(),
+            all(),
             vec![],
         ),
     ];
@@ -5210,7 +5217,7 @@ fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_print
         }
     }
     let forced = push_of(&repo, &repo.forced, Some(&repo.before))?;
-    let (lines, _) = reported_in(&repo, lacking()?, &forced, six(), &repo.root)?;
+    let (lines, _) = reported_in(&repo, lacking()?, &forced, all(), &repo.root)?;
     assert_eq!(lines_with(&lines, "proof: "), Vec::<String>::new());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
