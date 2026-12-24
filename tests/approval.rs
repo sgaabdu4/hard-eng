@@ -719,6 +719,23 @@ fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() ->
 }
 
 #[test]
+fn a_sign_that_changes_a_terminal_is_printed_as_its_code() -> Tested {
+    let desk = Desk::new("signs")?;
+    let first = desk.ask(&act())?;
+    desk.ask(&choice())?;
+    let words = "yes\u{1b}[2J\u{202e}\nyes";
+    let line = desk.say(&format!("{first} {words}"))?;
+    let (state, _) = desk.state(&first)?;
+    let (all, _) = desk.run(&["answers"], "")?;
+    let (unknown, _) = desk.state(words)?;
+    for printed in [line, state, all, unknown] {
+        assert!(!printed.contains(['\u{1b}', '\u{202e}']), "{printed:?}");
+        assert!(!printed.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn answers_are_found_by_their_words_the_newest_first() -> Tested {
     let desk = Desk::new("find")?;
     assert!(desk.run(&["answers"], "")?.0.starts_with("No question"));
