@@ -323,7 +323,8 @@ fn coverage_sources(
     let mut dirs = BTreeSet::new();
     for change in &loaded.changes {
         let path = &change.path;
-        if change.deleted || !crate::covered::counted(&packages, path) {
+        let is_foreign = crate::foreign::is_foreign(&loaded.root, path);
+        if change.deleted || is_foreign || !crate::covered::counted(&packages, path) {
             continue;
         }
         if !git::is_project_file(&loaded.root, path) {
