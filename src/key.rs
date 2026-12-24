@@ -39,6 +39,11 @@ impl Unnamed {
         Self(self.0, self.1, Part::Settings)
     }
 
+    /// True when a file moved during the reading, so that another reading can settle it.
+    pub(crate) fn is_moved(&self) -> bool {
+        matches!(self.1, Repair::Changed)
+    }
+
     /// The first line of a run whose jobs found nothing, but whose results count for no job.
     pub(crate) fn unsettled(&self, command: &str) -> String {
         format!(
