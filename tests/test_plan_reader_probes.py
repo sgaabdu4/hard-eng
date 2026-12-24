@@ -61,3 +61,48 @@ def test_a_mark_outside_a_row_is_not_a_second_row(tmp_path: Path, rows: str) -> 
     from plan_tests import joined_row_errors
 
     assert joined_row_errors(rows) == []
+
+
+HEAD = "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+PROOF = "Observe the configured command exit"
+GOOD = f"{HEAD}| Visitor | Read it | {PROOF} |\n"
+
+
+def job_errors(table: str) -> list[str]:
+    from plan_e2e import screen_job_errors
+
+    return screen_job_errors(table, f"{ROW} It costs a | b euro.")
+
+
+@pytest.mark.parametrize("proof", ["—", "→", "e", "exit", "serve the conf", "— →"])
+def test_a_proof_cell_needs_two_whole_words(proof: str) -> None:
+    assert job_errors(f"{HEAD}| Visitor | Read it | {proof} |\n")
+
+
+def test_each_role_table_is_read() -> None:
+    bad = f"{GOOD}\n{HEAD}| Admin | Delete all | nothing proves it |\n"
+    assert len(job_errors(bad)) == 1
+    assert job_errors(f"{GOOD}\n{GOOD}") == []
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        f"{HEAD}| Visitor | Read a \\| b | {PROOF} |\n",
+        f"{HEAD}| Visitor | Read it | It costs a \\| b euro. |\n",
+        f'{HEAD}| Visitor | Read it | "{PROOF}" |\n',
+        f"{HEAD}| Visitor | Read it | “{PROOF}” |\n",
+        GOOD.replace(
+            "| Role | Job on the screen | Proof row |",
+            "| **Role** | **Job on the screen** | **Proof row** |",
+        ),
+        f"Role | Job on the screen | Proof row\n--- | --- | ---\nVisitor | Read it | {PROOF}\n\nProse.",
+    ],
+)
+def test_a_correct_role_table_in_another_form_passes(table: str) -> None:
+    assert job_errors(table) == []
+
+
+def test_a_row_without_outer_pipes_is_still_judged() -> None:
+    table = "Role | Job on the screen | Proof row\n--- | --- | ---\nA | b | no such\n"
+    assert len(job_errors(table)) == 1
