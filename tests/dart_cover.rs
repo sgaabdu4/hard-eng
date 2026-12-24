@@ -199,6 +199,12 @@ fn an_unlisted_file_that_holds_no_code_is_not_a_finding() -> Fine {
 fn an_unlisted_file_with_code_that_dart_always_lists_stays_a_finding() -> Fine {
     for (number, code) in [
         "final size = load();",
+        "external int size();",
+        "external int get size;",
+        "int get size => 1;",
+        "set size(int value) {}",
+        "extension type Id(int value) {}",
+        "external set size(int value);",
         "class A { void m() {} }",
         "class A { A.of(); }",
         "class A { static final x = f(); }",
@@ -316,6 +322,10 @@ fn a_field_initializer_counts_as_reached_only_when_a_constructor_ran() -> Fine {
     let dead = all_of("dart-cover-field", source, &record(&[(2, 0)], &[(2, 0)]))?;
     let expected = named(&[(2, UNCOVERED), (4, UNCOVERED), (5, UNCOVERED)]);
     assert_eq!(places(&dead), expected);
+    let other = record(&[(9, 1)], &[(9, 1)]);
+    let unlisted = all_of("dart-cover-field-unlisted", source, &other)?;
+    let expected = named(&[(2, UNLISTED), (4, UNLISTED), (5, UNLISTED)]);
+    assert_eq!(places(&unlisted), expected);
     let made = all_of("dart-cover-made", source, &record(&[(2, 1)], &[(2, 1)]))?;
     assert_eq!(made.outcome, Outcome::Pass);
     Ok(())
@@ -418,15 +428,20 @@ fn code_outside_lib_cannot_be_shown_and_is_named() -> Fine {
     let files = [
         ("bin/main.dart", "void main() {}\n"),
         ("tool/api.dart", NO_CODE),
+        ("tool/size.dart", "class A {\n  int x = f();\n}\n"),
     ];
-    let changed = added(&[("bin/main.dart", &[1]), ("tool/api.dart", &[6])]);
+    let changed = added(&[
+        ("bin/main.dart", &[1]),
+        ("tool/api.dart", &[6]),
+        ("tool/size.dart", &[2]),
+    ]);
     let coverage = judged("dart-cover-bin", &files, &changed)?;
     let rule = "coverage lists only files under lib/, so no test can show this file";
-    assert_eq!(coverage.outcome, one("bin/main.dart", 1, rule));
-    assert_eq!(
-        coverage.absent,
-        BTreeSet::from(["bin/main.dart".to_owned()])
-    );
+    let expected = [("bin/main.dart", 1), ("tool/size.dart", 2)]
+        .map(|(file, line)| (file.to_owned(), line, rule.to_owned()));
+    assert_eq!(rules(&coverage), expected);
+    let absent = packages(&["bin/main.dart", "tool/size.dart"]);
+    assert_eq!(coverage.absent, absent);
     Ok(())
 }
 
