@@ -14,6 +14,7 @@ type Fine = Result<(), Box<dyn Error>>;
 
 const OLD: &str = "packages/shared/src/old.ts";
 const MONEY: &str = "packages/shared/src/money.ts";
+const SETTINGS: &str = "tsconfig.base.json";
 
 /// Code from before Hard Eng: badly formatted, with no test, and with a finding of each kind.
 const UNTIDY: &str = "export function pick( a: string,b: number ) {
@@ -128,7 +129,11 @@ const LEFT_OUT: &str = "js-lint: 1 file with no change but the format, 1 finding
 #[test]
 fn the_commit_of_setup_passes_and_a_later_new_line_is_the_only_one_named() -> Fine {
     let money = fs::read_to_string(format!("{}/{MONEY}", ws::FIXTURE))? + UNUSED;
-    let mut repo = project("reformatted-walk", &[(OLD, UNTIDY), (MONEY, &money)])?;
+    let base = fs::read_to_string(format!("{}/{SETTINGS}", ws::FIXTURE))?;
+    let loose = base.replace("    \"checkJs\": true,\n", "");
+    assert_ne!(loose, base);
+    let files = [(OLD, UNTIDY), (MONEY, &money), (SETTINGS, &loose)];
+    let mut repo = project("reformatted-walk", &files)?;
     setup(&repo)?;
     let held = fs::read_to_string(repo.root.join(OLD))?;
     assert!(held.contains("if (b == 1) {\n"), "{held}");
