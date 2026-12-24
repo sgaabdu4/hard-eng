@@ -22,7 +22,6 @@ from test_hook_work import (
 )
 
 import hook_work
-import hook_work_case
 
 
 def ended(run: subprocess.Popen[bytes], stack: Path, seconds: float) -> None:
@@ -232,7 +231,7 @@ def test_a_stop_that_python_drops_in_a_callback_still_ends_the_run(
     callback: str, number: signal.Signals
 ) -> None:
     raised = KeyboardInterrupt if number == signal.SIGINT else SystemExit
-    with pytest.raises(raised) as stop, hook_work_case.stops_exit():
+    with pytest.raises(raised) as stop, hook_work.stops_exit():
         stop_in(callback, number)
         time.sleep(5)
     if raised is SystemExit:
@@ -251,7 +250,7 @@ def test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line()
     runner = signal.setitimer(signal.ITIMER_REAL, 600)
     dropped = sys.unraisablehook
     try:
-        with pytest.raises(SystemExit), hook_work_case.stops_exit():
+        with pytest.raises(SystemExit), hook_work.stops_exit():
             stop_in("del", signal.SIGTERM)
         left, _ = signal.getitimer(signal.ITIMER_REAL)
         assert signal.getsignal(signal.SIGALRM) is deadline_passed
@@ -276,7 +275,7 @@ def test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed(
     raised = KeyboardInterrupt if number == signal.SIGINT else SystemExit
     with (
         pytest.raises(raised),
-        hook_work_case.stops_exit(),
+        hook_work.stops_exit(),
         hook_work.scratch_folder(),
     ):
         monkeypatch.setattr(shutil, "rmtree", stop_then_remove)
@@ -309,7 +308,7 @@ def test_a_second_stop_while_the_run_ends_does_not_keep_the_hook_alive(
     alarm = threading.Timer(1, signal.pthread_kill, (threading.get_ident(), first))
     raised = KeyboardInterrupt if first == signal.SIGINT else SystemExit
     began = time.monotonic()
-    with pytest.raises(raised) as stop, hook_work_case.stops_exit():
+    with pytest.raises(raised) as stop, hook_work.stops_exit():
         alarm.start()
         hook_work.run_hook(["sleep", "8"], Path.cwd(), "", dict(os.environ))
     assert time.monotonic() - began < 6
@@ -321,12 +320,12 @@ def test_a_second_stop_while_the_run_ends_does_not_keep_the_hook_alive(
 def test_a_stop_that_got_through_ends_a_cleanup_with_a_waiting_repeat() -> None:
     """The repeat that a dropped stop asked for does not cut the cleanup after a second stop."""
     cleaned = False
-    with pytest.raises(SystemExit), hook_work_case.stops_exit():
+    with pytest.raises(SystemExit), hook_work.stops_exit():
         try:
             stop_in("del", signal.SIGTERM)
             signal.raise_signal(signal.SIGHUP)
         finally:
-            time.sleep(4 * hook_work_case.ASK_AGAIN_SECONDS)
+            time.sleep(0.3)
             cleaned = True
     assert cleaned
 
@@ -337,8 +336,8 @@ def test_a_stop_in_the_cleanup_counts_after_an_ignored_interrupt() -> None:
     try:
         with (
             pytest.raises(SystemExit) as stop,
-            hook_work_case.stops_exit(),
-            hook_work_case.stops_wait(),
+            hook_work.stops_exit(),
+            hook_work.stops_wait(),
         ):
             signal.raise_signal(signal.SIGINT)
             signal.raise_signal(signal.SIGTERM)
