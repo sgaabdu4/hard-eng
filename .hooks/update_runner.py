@@ -981,10 +981,11 @@ def start_update(root: Path) -> str:
                 start_new_session=True,
             )
         status = "Hard Eng update started in the background"
-    last = last_result(root)
+    first, end, rest = last_result(root).partition("\n")
+    then = READY_THEN if f" ready on {UPDATE_BRANCH} " in first else ""
     return (
         f"{status} ({LOG_FILE}); installed gates apply; next start reports it; no setup meanwhile. "
-        f"Last: {last}{READY_THEN if f' ready on {UPDATE_BRANCH} ' in last else ''}"
+        f"Last: {first}{then}{end}{rest}"
     )
 
 

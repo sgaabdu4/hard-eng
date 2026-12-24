@@ -391,8 +391,6 @@ class Clone(NamedTuple):
 SIDES = ("base", "head", "control")
 BASES = ("base", "control")
 STRICT = ("imports", FILE_OPENS, "process starts", "regex compiles")
-# Equal trees differ by some tens of Python calls in two million.
-CALL_SHARE = 20_000
 SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
@@ -485,8 +483,7 @@ def sampler_excess(counted: Counted) -> bool:
 
 def calls_fit(counted: Counted) -> bool:
     low = lows(counted, "calls")
-    allowed = noise(counted, "calls") + low["base"] // CALL_SHARE
-    return low["head"] <= low["base"] + allowed
+    return low["head"] <= low["base"] + noise(counted, "calls")
 
 
 def strict_over(counted: Counted) -> set[str]:
@@ -613,9 +610,8 @@ SAMPLED = ("sampler reads", "sampler scans")
 
 
 def base_moved(held: Record, work: dict[str, int]) -> bool:
-    """This machine no longer counts in the unmeasured base run what it counted before the record was stored: calls may move by the noise and the share, the sampler counts, which follow the run time, by their noise, and no other count at all."""
+    """This machine no longer counts in the unmeasured base run what it counted before the record was stored: calls may move by the noise, the sampler counts, which follow the run time, by their noise, and no other count at all."""
     allowed = {name: noise(held.counted, name) for name in ("calls", *SAMPLED)}
-    allowed["calls"] += held.unmeasured["calls"] // CALL_SHARE
     return any(
         abs(work[name] - held.unmeasured[name]) > allowed.get(name, 0)
         for name in COUNTS
