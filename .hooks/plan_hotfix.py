@@ -261,25 +261,25 @@ def carried(root: Path, merged: str, plan: str, text: str) -> bool:
 def landed_work(
     branch: "Branch",
     texts: dict[str, str],
-) -> tuple[set[str], set[str] | None]:
-    """The plans that the branch brings unchanged from the default branch, and the commits that the default branch lacks; None when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
+) -> tuple[set[str], set[str] | None, str]:
+    """The plans that the branch brings unchanged from the default branch, the commits that the default branch lacks, and the default-branch commit that the branch holds; None for the commits when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
     if not any(map(is_hotfix_text, texts.values())) and all(
         c.files for c in branch.commits
     ):
-        return set(), None
+        return set(), None, ""
     found_base = unlanded_commits(branch.root, branch.point, branch.head)
     if found_base is None:
-        return set(), None
+        return set(), None, ""
     merged, unlanded = found_base
     if all(c.sha in unlanded for c in branch.commits):
-        return set(), None
+        return set(), None, ""
     found = {
         name
         for name, text in texts.items()
         if carried(branch.root, merged, name, text)
         and not any(c.sha in unlanded and name in c.files for c in branch.commits)
     }
-    return found, unlanded
+    return found, unlanded, merged
 
 
 def _is_hotfix(path: Path) -> bool:
