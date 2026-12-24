@@ -880,9 +880,10 @@ def gitlab_workflow_hits(
     if not covered:
         found.append(f"{name}:1 holds no blocking Hard Eng check job: {FIX}")
     if not found and "--shard" in text and (require_sharded or config):
-        from workflow_blocking import join_facts, pipeline_lines
+        from workflow_blocking import pipeline_job, pipeline_lines
 
-        facts = {key: join_facts(job) for key, job in _gitlab_jobs(data).items()}
+        jobs, stages = _gitlab_jobs(data), data.get("stages")
+        facts = {key: pipeline_job(job, stages) for key, job in jobs.items()}
         found = pipeline_lines(name, facts, None if require_sharded else config)
     return found
 

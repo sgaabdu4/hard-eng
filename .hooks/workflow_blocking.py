@@ -70,6 +70,14 @@ TRIGGERS = {"pull_request", "workflow_call"}
 JOIN_CONDITION = "if: ${{ !cancelled() }}"
 GREEN = "can end green without a successful `check --shard rest` of the same pipeline"
 UNPROVEN = "does not prove that it ends green only after a successful `check --shard rest` of the same run"
+NOT_GREEN = {
+    f"contains(needs.*.result,'{result}')"
+    for result in ("failure", "cancelled", "skipped")
+}
+RESULT_TEST = (
+    r'"(\$\{\{ needs\.[\w-]+\.result \}\}|\$\w+|\$\{\w+\})" (==?|!=) (["\']?)success\3'
+)
+SHELL_SIGNS = "&|<>()`#\\"
 STATUS_CHECKS = ("success(", "always(", "cancelled(", "failure(")
 GUARD_BLOCK = [
     'if [ "$CHECKS" != success ] || [ "$TESTS" != success ]; then',
@@ -324,13 +332,13 @@ def waited(job: dict[object, object]) -> list[object]:
 def join_edits(
     rest: list[object],
     named: Container[object],
-    needs: str,
+    needs: list[str],
     condition: list[str],
     guards: Iterable[str] = (),
 ) -> list[str]:
     """What a person must write so that a join cannot end green when a job of `rest`, the jobs that together run every rest gate, did not succeed. The forge file gives the jobs that the join names, and the edits for the `needs`, the condition and the guards that it lacks."""
     unnamed = any(job not in named for job in rest)
-    return [*([needs] if unnamed else []), *condition, *guards]
+    return [*(needs if unnamed else []), *condition, *guards]
 
 
 type Choice = tuple[str, list[str]]
@@ -368,18 +376,32 @@ def needs_edit(join: object, *jobs: list[object]) -> str:
     return f"set `needs: [{names}]` in job `{join}`"
 
 
+def circle_edits(join: object, waits: Mapping[object, list[object]]) -> list[str]:
+    """What must go when a job that the join waits for, itself or through others, waits for the join; `waits` holds the new list of the join."""
+    seen = [job for job in waits[join] if job != join]
+    for job in seen:
+        more = waits.get(str(job), [])
+        seen += [other for other in more if other not in seen and other != join]
+    return [
+        f"remove `{join}` from `needs` of job `{job}`, because jobs that wait for each other in a circle never start"
+        for job in seen
+        if join in waits.get(str(job), [])
+    ]
+
+
 def either(jobs: list[object]) -> str:
     return " or ".join(f"job `{job}`" for job in jobs)
 
 
 def has_shards(config: str | Path | None) -> bool:
-    """A gate of the project's config is sharded; a path is read only here, after an unsafe join is found."""
+    """A gate of the project's config is sharded; with the folder of the project, the file is read only here, after an unsafe join is found."""
     import json
 
     from ci_jobs import is_sharded
 
     if isinstance(config, Path):
-        config = config.read_text() if config.is_file() else None
+        path = config / "hard-eng.gates.json"
+        config = path.read_text() if path.is_file() else None
     try:
         data = json.loads(config or "{}")
     except ValueError:
@@ -404,24 +426,84 @@ def _failed(name: object, job: object) -> str:
     return f"{result} != 'success'"
 
 
+def _tested(text: str, chain: str, signs: tuple[str, ...]) -> list[str]:
+    """The values that the text compares with `success`, when it is nothing but such shell tests joined by `chain`; else none."""
+    values = []
+    for part in text.split(chain):
+        form = part.strip()
+        for start, end in (("test ", ""), ("[ ", " ]"), ("[[ ", " ]]")):
+            if form.startswith(start) and form.endswith(end):
+                form = form[len(start) : len(form) - len(end)]
+                break
+        else:
+            return []
+        found = re.fullmatch(RESULT_TEST, form)
+        if not found or found[2] not in signs:
+            return []
+        values.append(found[1])
+    return values
+
+
+def _only_fails(lines: list[str], result: str) -> bool:
+    """The lines print plain text and then end the step with `exit 1`."""
+    from ci_jobs import without_comment
+
+    return lines[-1:] == ["exit 1"] and all(
+        without_comment(line).startswith("echo ")
+        and not any(sign in line for sign in SHELL_SIGNS)
+        and "${{" not in line.replace(result, "")
+        for line in lines[:-1]
+    )
+
+
+def _shell_guards(run: str, result: str, env: Mapping[object, object]) -> bool:
+    """The step is one line of shell tests, or starts with an `if` block, that fails when `result` is not `success`."""
+    names = [key for key, value in env.items() if value == result]
+    own = {result, *(f"${key}" for key in names), *(f"${{{key}}}" for key in names)}
+    if own.intersection(_tested(run, "&&", ("=", "=="))):
+        return True
+    first, *rest = _shell_lines(run.replace("; then ", "; then\n")) or [""]
+    if rest[:1] != ["then"] or "fi" not in rest:
+        return False
+    tested = _tested(first.removeprefix("if "), "||", ("!=",))
+    return (
+        first.startswith("if ")
+        and not own.isdisjoint(tested)
+        and _only_fails(rest[1 : rest.index("fi")], result)
+    )
+
+
+def _shell_lines(run: str) -> list[str]:
+    lines = (line.strip() for line in run.replace(";", "\n").splitlines())
+    return [line for line in lines if line]
+
+
+def _stops(condition: str, name: object, job: object) -> bool:
+    """The condition of a step is true when job `name` did not succeed: the printed one, or one that joins it to others with `||`."""
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    terms = {term.strip() for term in condition.replace(", '", ",'").split("||")}
+    others = "".join(terms - NOT_GREEN)
+    return condition == _failed(name, job) or (
+        (_failed(name, None) in terms or terms >= NOT_GREEN)
+        and not set("([").intersection(others)
+    )
+
+
 def _guards(step: object, name: object, job: object) -> bool:
-    """One of the four closed forms of a step that fails when job `name` did not succeed."""
+    """One of the closed forms of a step that fails when job `name` did not succeed."""
     if not isinstance(step, dict):
         return False
     result, run = f"${{{{ needs.{name}.result }}}}", str(step.get("run")).strip()
-    keys = set(step) - {"name", "id", "timeout-minutes"}
+    keys = set(step) - {"name", "id", "timeout-minutes", "env"}
+    env = step.get("env", {})
+    if not isinstance(env, dict):
+        return False
     if keys == {"if", "run"}:
-        condition = str(step["if"]).strip()
-        if condition.startswith("${{") and condition.endswith("}}"):
-            condition = condition[3:-2].strip()
-        return run == "exit 1" and condition in (
-            _failed(name, job),
-            _failed(name, None),
+        return _stops(str(step["if"]).strip(), name, job) and _only_fails(
+            _shell_lines(run), result
         )
-    if keys == {"run"}:
-        return run == f'test "{result}" = success'
-    env = step.get("env")
-    if keys != {"env", "run"} or not isinstance(env, dict):
+    if keys != {"run"}:
         return False
     lines = [" ".join(line.split()) for line in run.splitlines()]
     if lines == APPLE_BLOCK and env.get("IMPACT") == "${{ needs.impact.result }}":
@@ -429,7 +511,9 @@ def _guards(step: object, name: object, job: object) -> bool:
         return env.get("LINUX") == result or (
             env.get("APPLE") == result and after_impact
         )
-    return lines[:4] == GUARD_BLOCK and result in (env.get("CHECKS"), env.get("TESTS"))
+    if lines[:4] == GUARD_BLOCK:
+        return result in (env.get("CHECKS"), env.get("TESTS"))
+    return _shell_guards(run, result, env)
 
 
 def read_run(step: Mapping[object, object]) -> tuple[str, str]:
@@ -468,6 +552,11 @@ def _all_languages(job: dict[object, object]) -> dict[object, object]:
     return {**job, "steps": steps}
 
 
+def _by_itself(name: object, job: dict[object, object]) -> dict[object, object]:
+    """The job as the only one, with no wait: a rest job that GitHub skips has no `success`, so the guard of the join fails."""
+    return {name: {key: value for key, value in job.items() if key != "needs"}}
+
+
 def _rest_sets(
     jobs: dict[object, object], scopes: dict[object, set[str]]
 ) -> list[list[object]]:
@@ -478,7 +567,7 @@ def _rest_sets(
         whole = scopes[name] & {"rest", ""}
         if _runs_for_swift(job):
             job = {key: value for key, value in job.items() if key != "if"}
-        judged = {**jobs, name: job}
+        judged = _by_itself(name, job)
         return any(job_covers(name, job, judged, scope) for scope in whole)
 
     alone: list[list[object]] = []
@@ -510,7 +599,9 @@ def _missing_rest(jobs: dict[object, object]) -> tuple[object, str]:
     from ci_jobs import job_always_runs, skips_a_run, step_runs_check
 
     for name, job in jobs.items():
-        if not job_always_runs(name, jobs) or not isinstance(job, dict):
+        if not isinstance(job, dict) or not job_always_runs(
+            name, _by_itself(name, job)
+        ):
             continue
         for step in _steps(job):
             if skips_a_run(step) and step_runs_check(job, step, "rest"):
@@ -528,12 +619,7 @@ def _missing_rest(jobs: dict[object, object]) -> tuple[object, str]:
 
 
 def _own_rest_edits(
-    name: object,
-    job: dict[object, object],
-    check: str,
-    jobs: dict[object, object],
-    *,
-    in_each_run: bool,
+    name: object, job: dict[object, object], check: str, *, in_each_run: bool
 ) -> list[str]:
     """What the join lacks when it runs the rest gates itself: they must run in a step before the merge, and no step from there to the merge may run after a failed one. `in_each_run` is False while another edit still removes the condition of the rest step."""
     from ci_jobs import job_covers, step_runs_check
@@ -548,7 +634,8 @@ def _own_rest_edits(
     ]
     first = rests[0] + 1 if rests else merges[0]
     covered = not in_each_run or any(
-        job_covers(name, before, jobs, scope) for scope in ("rest", "")
+        job_covers(name, before, _by_itself(name, before), scope)
+        for scope in ("rest", "")
     )
     order = (
         f"move {check} to a step before the `check --shard merge` step of job `{name}`"
@@ -580,9 +667,10 @@ def _join_choice(
     others = [other for other in rest if other != name]
     swift = any(_runs_for_swift(jobs.get(other)) for other in others)
     waits = [*(["impact"] if swift else []), *others]
+    known = {k: waited(j) for k, j in jobs.items() if isinstance(j, dict)}
     check = _own_check(scopes[name])
     own = (
-        _own_rest_edits(name, job, check, jobs, in_each_run=not missing)
+        _own_rest_edits(name, job, check, in_each_run=not missing)
         if name in rest
         else []
     )
@@ -594,7 +682,10 @@ def _join_choice(
         *join_edits(
             waits,
             waited(job),
-            needs_edit(name, waited(job), parts, waits),
+            [
+                needs_edit(name, waited(job), parts, waits),
+                *circle_edits(name, {**known, name: [*waited(job), *parts, *waits]}),
+            ],
             []
             if runs
             else [
@@ -644,40 +735,88 @@ def github_joins(jobs: dict[object, object]) -> dict[object, list[Choice]]:
     }
 
 
-def join_facts(job: dict[object, object]) -> tuple[list[set[str]], object, list[str]]:
-    """What each script line of the job checks, its `needs`, and each place that also runs it after a failed job."""
+type Needs = tuple[object, list[object]]
+type PipelineJob = tuple[list[set[str]], Needs, list[str], tuple[int, str]]
+
+
+def pipeline_job(job: dict[object, object], stages: object) -> PipelineJob:
+    """What each script line of a GitLab job checks, its `needs` and the one of each merge request rule, each place that also runs it after a failed job, and its stage with the number of that stage. GitLab takes the first rule that matches, so no rule after one for each merge request counts."""
     from gitlab_ci import (
         _disjoint_from_mr,
         _flatten_rules,
         _flatten_script,
+        _matches_every_mr,
         _script_check_scopes,
     )
 
     rules = job.get("rules")
-    late = any(
-        isinstance(rule, dict)
-        and rule.get("when") == "always"
-        and not _disjoint_from_mr(str(rule.get("if") or ""))
-        for rule in _flatten_rules(rules if isinstance(rules, list) else [])
-    )
-    scopes = [
-        _script_check_scopes([line])[0] for line in _flatten_script(job.get("script"))
-    ]
-    places = [""] if job.get("when") == "always" else []
+    reached: list[dict[object, object]] = []
+    for rule in _flatten_rules(rules if isinstance(rules, list) else []):
+        condition = str(rule.get("if") or "") if isinstance(rule, dict) else ""
+        if not isinstance(rule, dict) or _disjoint_from_mr(condition):
+            continue
+        reached.append(rule)
+        if _matches_every_mr(condition):
+            break
+    by_job = not reached or any("when" not in rule for rule in reached)
+    late = [""] if by_job and job.get("when") == "always" else []
+    if any(rule.get("when") == "always" for rule in reached):
+        late.append("each merge request rule of ")
+    listed = stages if isinstance(stages, list) else ["build", "test", "deploy"]
+    order = [".pre", *map(str, listed), ".post"]
+    stage = str(job.get("stage", "test"))
+    needs = job.get("needs")
     return (
-        scopes,
-        job.get("needs"),
-        places + (["each merge request rule of "] if late else []),
+        [
+            _script_check_scopes([line])[0]
+            for line in _flatten_script(job.get("script"))
+        ],
+        (needs, [rule.get("needs", needs) for rule in reached]),
+        late,
+        (order.index(stage) if stage in order else 0, stage),
     )
 
 
-def _pipeline_choice(
-    job: str,
-    rest: str,
-    facts: Mapping[str, tuple[list[set[str]], object, list[str]]],
-) -> Choice:
+def _named(needs: object) -> list[object]:
+    """The jobs of the same pipeline that a `needs` value names."""
+    return [
+        entry.get("job") if isinstance(entry, dict) else entry
+        for entry in (needs if isinstance(needs, list) else [])
+        if not isinstance(entry, dict)
+        or not ("pipeline" in entry or "project" in entry)
+    ]
+
+
+def _pipeline_needs(
+    job: str, rest: str, parts: list[object], facts: Mapping[str, PipelineJob]
+) -> list[str]:
+    """The edits that let the join wait for the rest job in each merge request pipeline."""
+    _, (needs, by_rule), _, stage = facts[job]
+    named = _named(needs)
+    edits = []
+    if rest not in named:
+        mapped = isinstance(needs, list) and any(isinstance(e, dict) for e in needs)
+        edits.append(
+            f"add `- {yaml_name(rest)}` to `needs` of job `{job}`"
+            if mapped
+            else needs_edit(job, named, parts, [rest])
+        )
+    if any(v is not needs and rest not in _named(v) for v in by_rule):
+        edits.append(
+            f"remove `needs` from each merge request rule of job `{job}`, because it replaces the `needs` of the job and does not name job `{rest}`"
+        )
+    last = max(facts[str(other)][3] for other in [rest, *parts])
+    if last > stage:
+        edits.append(
+            f"set `stage: {yaml_name(last[1])}` in job `{job}`, because a job cannot name a job of a later stage in `needs`"
+        )
+    waits: dict[object, list[object]] = {k: _named(f[1][0]) for k, f in facts.items()}
+    return edits + circle_edits(job, {**waits, job: [*named, *parts, rest]})
+
+
+def _pipeline_choice(job: str, rest: str, facts: Mapping[str, PipelineJob]) -> Choice:
     """The reason and the edits that make a GitLab join safe with one job that runs every rest gate."""
-    lines, needs, late = facts[job]
+    lines, (needs, by_rule), late, _ = facts[job]
     found = set().union(*facts[rest][0])
     if rest == job:
         check = _own_check(found)
@@ -692,22 +831,14 @@ def _pipeline_choice(
             for place in late
         ]
         return own_reason(check), own
-    entries = needs if isinstance(needs, list) else []
-    named = [
-        entry.get("job") if isinstance(entry, dict) else entry
-        for entry in entries
-        if not isinstance(entry, dict)
-        or not ("pipeline" in entry or "project" in entry)
-    ]
     parts: list[object] = [
         name for name, fact in facts.items() if "part" in set().union(*fact[0])
     ]
+    used = [_named(value) for value in by_rule or [needs]]
     edits = join_edits(
         [rest],
-        named,
-        f"add `- {yaml_name(rest)}` to `needs` of job `{job}`"
-        if any(isinstance(entry, dict) for entry in entries)
-        else needs_edit(job, named, parts, [rest]),
+        [rest] if all(rest in named for named in used) else [],
+        _pipeline_needs(job, rest, parts, facts),
         [
             f"set `when: on_success` in {place}job `{job}`, so that it does not run when job `{rest}` fails"
             for place in late
@@ -724,11 +855,9 @@ def _pipeline_choice(
 
 
 def pipeline_lines(
-    name: str,
-    facts: Mapping[str, tuple[list[set[str]], object, list[str]]],
-    config: str | Path | None,
+    name: str, facts: Mapping[str, PipelineJob], config: str | Path | None
 ) -> list[str]:
-    """The lines for the joins of a GitLab pipeline, from what each script line of a job checks, its `needs` and the places that run it after a failed job. A `config` of None means that the caller knows the project is sharded."""
+    """The lines for the joins of a GitLab pipeline, from the facts of its jobs. A `config` of None means that the caller knows the project is sharded."""
     scopes = {job: set().union(*fact[0]) for job, fact in facts.items()}
     rests = [job for job, found in scopes.items() if found & {"", "rest"}]
     joins: dict[object, list[Choice]] = {
@@ -811,7 +940,7 @@ def step_findings(
 
 
 def workflow_hits(name: str, text: str, config: str | Path | None = None) -> list[str]:
-    """Findings for a Hard Eng workflow, read as YAML: only the steps that call the hooks and their job are judged. `config` is the text or the path of the project's gates file; with a sharded gate the join is judged too."""
+    """Findings for a Hard Eng workflow, read as YAML: only the steps that call the hooks and their job are judged. `config` is the text of the project's gates file, or the folder of the project; with a sharded gate the join is judged too."""
     if name == ".gitlab-ci.yml":
         from gitlab_ci import gitlab_workflow_hits
 
