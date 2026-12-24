@@ -250,6 +250,36 @@ fn a_workflow_fault_is_a_finding_of_the_program_that_knows_it() -> Tested {
 }
 
 #[test]
+fn the_files_that_install_writes_for_a_pinned_program_have_no_finding() -> Tested {
+    let digest = hard_eng::tools::sha256_hex(&fs::read(env!("CARGO_BIN_EXE_hard-eng"))?);
+    let line = |name| format!("{name} {digest} {digest} https://example.invalid/{name}.gz\n");
+    let lock = [
+        "hard-eng-lock 1\n".into(),
+        line("darwin-arm64"),
+        line("linux-x64"),
+    ]
+    .concat();
+    let map = "{ \"schema_version\": 1, \"base_branch\": \"main\" }\n";
+    let files = [(".he/hard-eng.lock", lock.as_str()), ("hard-eng.json", map)];
+    let repo = project("lang-pinned", &files)?;
+    git(&repo.root, &["config", "core.hooksPath", ".githooks"])?;
+    let out = command::program()?
+        .arg("install")
+        .current_dir(&repo.root)
+        .output()?;
+    assert!(out.status.success(), "{out:?}");
+    for name in [
+        ".githooks/pre-push",
+        ".he/fetch.sh",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(repo.root.join(name).exists(), "{name}: {out:?}");
+    }
+    has(&said(&repo, "check", 0)?, &["5 passed here, 0 failed, 0 owed"]);
+    Ok(())
+}
+
+#[test]
 fn an_action_is_judged_and_a_workflow_that_breaks_with_it_too() -> Tested {
     let action = |input: &str| {
         format!(
