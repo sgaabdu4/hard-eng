@@ -75,6 +75,10 @@ pub(super) fn plain(words: &str) -> String {
     words.trim_end_matches(['.', '!']).trim_end().to_owned()
 }
 
+pub(super) fn agrees(plain: &str) -> bool {
+    AGREE.contains(&plain)
+}
+
 /// The number that stands alone, such as `2`, `2)` or `option 2`.
 pub(super) fn number(plain: &str) -> Option<usize> {
     let text = plain.strip_prefix("option ").unwrap_or(plain);
@@ -95,7 +99,7 @@ pub(super) fn read(question: &Question, words: &str) -> Verdict {
             None => Verdict::Unclear,
         };
     }
-    if AGREE.contains(&&*words) {
+    if agrees(&words) {
         return Verdict::Option(match question.kind {
             Kind::Act => 1,
             Kind::Choice => question.recommended,

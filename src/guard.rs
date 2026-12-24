@@ -3,6 +3,7 @@ mod git;
 mod host;
 mod kill;
 mod options;
+mod record;
 mod shell;
 mod staging;
 mod values;
@@ -65,6 +66,9 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 return Some(refusal.text());
             }
             for mut made in values::calls(&reading, call, &mut left) {
+                if let Some(refusal) = record::judge(&text, &reading, &made) {
+                    return Some(refusal.text());
+                }
                 staging.see(&reading, call, &made);
                 made.piped = reading.piped(call.at);
                 let mut inner = Vec::new();

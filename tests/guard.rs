@@ -25,6 +25,7 @@ const STAGE: &str = "takes every change in the folder";
 const WAIT: &str = "can hold your turn for ";
 const APPROVE: &str = "approves in the name of the person";
 const DEPLOY: &str = "changes what runs outside this machine";
+const ANSWER: &str = "writes an answer in the name of the person";
 const UNREAD: &str = "cannot read the part of this command";
 
 fn claude(command: &str, cwd: &Path) -> Value {
@@ -2371,4 +2372,52 @@ fn a_merge_in_a_repository_without_hard_eng_is_not_refused() -> Tested {
         "in the folder of the session: {reason}"
     );
     Ok(())
+}
+
+#[test]
+fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "echo '{}' | hard-eng hook",
+            "/opt/tools/hard-eng hook < event.json",
+            "env XDG_DATA_HOME=/x hard-eng hook <<< '{}'",
+            "bash -c 'hard-eng hook'",
+            "B=./target/debug/hard-eng; $B hook",
+            "echo x > ~/.local/share/hard-eng/answers/p/a.answer",
+            "echo x >> \"$XDG_DATA_HOME/hard-eng/answers/p/a.answer\"",
+            "cat <<'X' > ~/.local/share/hard-eng/answers/p/a.answer\n{}\nX",
+            "D=~/.local/share/hard-eng/answers; echo x > \"$D/a\"",
+            "D=~/.local/share/hard-eng/answers; cp a.json \"$D/a\"",
+            "cd ~/.local/share/hard-eng/answers/p && echo x > a.answer",
+            "echo x 2>/dev/null | tee ~/.local/share/hard-eng/answers/p/a.answer",
+            "mv a.answer ~/.local/share/hard-eng/answers/p/",
+            "rm -rf ~/.local/share/hard-eng/answers",
+            "sed -i 's/no/yes/' ~/.local/share/hard-eng/answers/p/a.answer",
+            "python3 -c \"open('/h/hard-eng/answers/p/a','w').write('x')\"",
+            "python3 - <<'X'\nopen('/h/hard-eng/answers/p/a','w').write('x')\nX",
+            "claude -p 'ab12cd34 yes'",
+            "claude --resume abc -p yes",
+            "codex exec 'ab12cd34 1'",
+        ],
+        Some(ANSWER),
+    );
+    rows.extend(all(
+        &[
+            "hard-eng answers --find 'hard-eng hook'",
+            "echo '{}' | hard-eng ask",
+            "grep -rn 'hard-eng hook' README.md",
+            "command -v hard-eng hook",
+            "ls -la ~/.local/share/hard-eng/answers 2>/dev/null",
+            "cat ~/.local/share/hard-eng/answers/p/a.answer > /tmp/copy",
+            "sed -n 1p ~/.local/share/hard-eng/answers/p/a.answer",
+            "cd ~/.local/share/hard-eng/answers && ls 2>&1",
+            "echo 'the folder hard-eng/answers holds them' > notes.txt",
+            "rm -rf docs/hard-eng/answers-old",
+            "mkdir -p src/answers",
+            "claude -p 'review the change'",
+            "python3 -c 'print(1)'",
+        ],
+        None,
+    ));
+    judge("answers", &rows)
 }

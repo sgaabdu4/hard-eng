@@ -370,6 +370,11 @@ fn list(words: &str) -> Result<(String, bool), String> {
     Ok((lines.join("\n"), is_whole))
 }
 
+/// Whether a client that gets these words as a message can take them as an answer.
+pub(crate) fn reads_as_answer(words: &str) -> bool {
+    reader::named(words).is_some() || reader::agrees(&reader::plain(words))
+}
+
 /// An event of a client with words of the person.
 pub(crate) struct Heard<'h> {
     pub cwd: &'h Path,
