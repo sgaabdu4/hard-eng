@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import weakref
+from collections.abc import Generator
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,14 @@ from test_hook_work import (
 )
 
 import hook_work
+
+
+@pytest.fixture(autouse=True)
+def interrupt_is_heard() -> Generator[None]:
+    """A shell starts a background job with the interrupt ignored, and each program that it starts inherits that."""
+    earlier = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, earlier)
 
 
 def ended(run: subprocess.Popen[bytes], stack: Path, seconds: float) -> None:
