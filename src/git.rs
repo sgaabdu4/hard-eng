@@ -3,9 +3,10 @@ use crate::forms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, OnceLock};
 
 const DIFF_OPTIONS: [&str; 4] = [
@@ -296,6 +297,50 @@ fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output
         command.output()
     }
     .map_err(cannot_start)
+}
+
+/// The bytes of each blob, in the order of `ids`, from one start of Git.
+fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = ["cat-file", "--batch"];
+    let mut child = git_command(root)?
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(cannot_start)?;
+    let asked = ids.join("\n") + "\n";
+    let stdin = child.stdin.take();
+    let output = std::thread::scope(|scope| {
+        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(asked.as_bytes())));
+        child.wait_with_output()
+    })
+    .map_err(cannot_start)?;
+    let told = succeeded(&args, output)?;
+    let mut rest = told.as_slice();
+    ids.iter()
+        .map(|id| {
+            next_blob(&mut rest, id)
+                .ok_or_else(|| GitError(format!("git cat-file gave no blob for {id}")))
+        })
+        .collect()
+}
+
+fn next_blob(rest: &mut &[u8], id: &str) -> Option<Vec<u8>> {
+    let end = rest.iter().position(|byte| *byte == b'\n')?;
+    let (head, body) = rest.split_at_checked(end)?;
+    let size = std::str::from_utf8(head)
+        .ok()?
+        .strip_prefix(id)?
+        .strip_prefix(" blob ")?
+        .parse()
+        .ok()?;
+    let (blob, after) = body.strip_prefix(b"\n")?.split_at_checked(size)?;
+    *rest = after.strip_prefix(b"\n")?;
+    Some(blob.to_owned())
 }
 
 fn escaped(bytes: &[u8]) -> String {
@@ -604,17 +649,26 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
 }
 
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
-    let listing = git(
-        root,
-        &["ls-tree", "-r", "-z", "--name-only", base, "--"],
-        None,
-    )?;
-    let paths = split_nul(&listing)?;
-    for path in &paths {
-        if path.rsplit('/').next() != Some("package.json") {
-            continue;
+    let listing = git(root, &["ls-tree", "-r", "-z", base, "--"], None)?;
+    let mut paths = Vec::new();
+    let mut manifests = Vec::new();
+    for record in split_nul(&listing)? {
+        let read = record.split_once('\t').and_then(|(meta, path)| {
+            let id = meta.rsplit(' ').next()?;
+            Some((id.to_owned(), path.to_owned()))
+        });
+        let Some((id, path)) = read else {
+            return Err(GitError(format!(
+                "git ls-tree printed a record that cannot be read: {record}"
+            )));
+        };
+        if path.rsplit('/').next() == Some("package.json") {
+            manifests.push((id, path.clone()));
         }
-        let blob = git(root, &["show", &format!("{base}:./{path}")], None)?;
+        paths.push(path);
+    }
+    let ids: Vec<&str> = manifests.iter().map(|(id, _)| id.as_str()).collect();
+    for (blob, (_, path)) in blobs(root, &ids)?.into_iter().zip(&manifests) {
         let target = into.join(path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| GitError(error.to_string()))?;
@@ -860,21 +914,24 @@ fn changed_sources(
     include: impl Fn(&str) -> bool,
     mut visit: impl FnMut(String, Source) -> Result<(), GitError>,
 ) -> Result<(), GitError> {
-    for entry in raw_entries(root, base)? {
-        if !include(&entry.path) {
-            continue;
-        }
-        if entry.status == 'D' {
-            continue;
-        }
+    let entries: Vec<Entry> = raw_entries(root, base)?
+        .into_iter()
+        .filter(|entry| entry.status != 'D' && include(&entry.path))
+        .collect();
+    let ids: Vec<&str> = entries
+        .iter()
+        .filter(|entry| entry.status == 'M' && !has_no_lines(entry))
+        .map(|entry| entry.src_sha.as_str())
+        .collect();
+    let mut olds = blobs(root, &ids)?.into_iter();
+    for entry in entries {
         if has_no_lines(&entry) {
             visit(entry.path, Source::Unknown)?;
             continue;
         }
         let head = read_text(root, &entry.path)?;
         let before = if matches!(entry.status, 'M') {
-            let blob = git(root, &["cat-file", "blob", &entry.src_sha], None)?;
-            String::from_utf8(blob).ok()
+            olds.next().and_then(|blob| String::from_utf8(blob).ok())
         } else {
             Some(String::new())
         };
