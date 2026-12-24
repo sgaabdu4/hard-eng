@@ -309,7 +309,7 @@ fn a_leftover_that_makes_git_hang_holds_the_next_start_only_for_seconds() -> Tes
     let top = repo.xdg.with_file_name("hostile");
     let temp = repo.xdg.with_file_name("tmp");
     let id = hard_eng::work::unique();
-    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ended()?));
+    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ENDED));
     let tree = folder.join("tree");
     fs::create_dir_all(&tree)?;
     fs::create_dir_all(&top)?;
@@ -396,7 +396,7 @@ fn interrupted(name: &str, test: &str) -> Result<(Repo, PathBuf, Duration), Box<
     repo.append("packages/shared/src/money.test.ts", test)?;
     let temp = repo.xdg.with_file_name("tmp");
     fs::create_dir(&temp)?;
-    ws::link_tree(
+    ws::command::link_tree(
         &ws::command::bun_dir()?,
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;
