@@ -5,6 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
+from typing import cast, override
 
 import debt
 import fallow_settings
@@ -49,7 +50,13 @@ MISSING = (
 )
 NAMED_CAUSE = (
     "HE-DEBT-SHRINK-ONLY: the update's hard-eng.debt.json differs from this scan only "
-    "in web/fallow, because web/tests failed. Fix web/tests first"
+    "in web/fallow, which could not be scanned in full because web/tests failed. Fix "
+    "web/tests first"
+)
+NO_RECORD = (
+    "HE-DEBT-SHRINK-ONLY: the update has no hard-eng.debt.json and lacks 2 lines this "
+    "scan finds. `python3 .hooks/hard-eng.py adopt --update` records nothing while "
+    "web/tests fails; fix web/tests, then run it on this branch"
 )
 
 
@@ -70,6 +77,10 @@ def fallow_report(dead: list[str], source: str | None) -> str:
             "health": {"findings": [measured] if source else []},
         }
     )
+
+
+def package(path: str, checks: list[Gate], *needs: str) -> dict[str, object]:
+    return {"path": path, "depends_on": list(needs), "checks": checks}
 
 
 class Project:
@@ -132,12 +143,10 @@ class Project:
     def gates(self, command: list[str]) -> None:
         report = {**FALLOW["report"], "stdout": True}
         fallow = {**FALLOW, "command": command, "report": report}
-        web: dict[str, object] = {
-            "path": "web",
-            "depends_on": list[str](),
-            "checks": [TESTS, fallow],
-        }
-        packages(self.root, self.monkeypatch, web)
+        packages(self.root, self.monkeypatch, *self.groups(fallow, report))
+
+    def groups(self, fallow: Gate, _report: object) -> list[dict[str, object]]:
+        return [package("web", [TESTS, fallow])]
 
     def update(self, revision: str) -> str:
         """An update branch whose release changed the Fallow gate, with the waiting mark."""
@@ -178,6 +187,23 @@ class Project:
         with pytest.raises(Failures) as refused:
             self.check(base)
         return str(refused.value)
+
+
+class OtherReader(Project):
+    """A second package, checked with the first one, whose own Fallow gate the release does not change."""
+
+    @override
+    def groups(self, fallow: Gate, report: object) -> list[dict[str, object]]:
+        same = cast("Gate", {**FALLOW, "report": report})
+        return [*super().groups(fallow, report), package("lib", [TESTS, same], "web")]
+
+
+class NeedsLib(Project):
+    """The failing tests gate belongs to a package that the update does not reach, so the check runs the Fallow gate without it."""
+
+    @override
+    def groups(self, fallow: Gate, report: object) -> list[dict[str, object]]:
+        return [package("lib", [TESTS]), package("web", [fallow], "lib")]
 
 
 def test_an_update_record_with_a_failing_tests_gate_is_the_one_its_check_derives(
@@ -310,3 +336,59 @@ def test_a_reader_with_no_preview_keeps_its_recorded_lines(
     assert project.adopt() == [DEAD[0]]
     project.amend()
     assert project.refusal(base) == TESTS_LINE
+
+
+def test_the_check_names_no_command_where_an_update_with_no_record_cannot_adopt(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project = Project(runner, tmp_path, monkeypatch)
+    base = project.update("b")
+    (tmp_path / DEBT_FILE).unlink()
+    project.amend()
+    assert project.refusal(base).splitlines() == [TESTS_LINE, NO_RECORD]
+    debt.OUTPUTS.clear()
+    assert runner.adopt(update=True) == 1
+    refused = "These checks must pass before adoption; fix them first: web/tests"
+    assert refused in capsys.readouterr().out.splitlines()
+    assert not (tmp_path / DEBT_FILE).exists()
+    project.broken.unlink()
+    assert project.adopt() == DEAD
+
+
+def test_a_blocked_gate_that_the_release_did_not_change_brings_no_command_back(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = OtherReader(runner, tmp_path, monkeypatch)
+    held = Record({"lib/fallow": Counter([DEAD[0]])}, {}, [(1, 0)])
+    (tmp_path / DEBT_FILE).write_text(held.text())
+    commit(tmp_path, "recorded")
+    project.complex.touch()
+    project.broken.unlink()
+    base = project.update("b")
+    assert project.adopt() == sorted([*DEAD, COMPLEX])
+    project.amend()
+    project.broken.touch()
+    recorded = (tmp_path / DEBT_FILE).read_text()
+    assert project.refusal(base).splitlines() == [TESTS_LINE, NAMED_CAUSE]
+    project.adopt()
+    assert (tmp_path / DEBT_FILE).read_text() == recorded
+
+
+@pytest.mark.parametrize("preview", [True, False], ids=["preview", "no-preview"])
+def test_a_check_that_does_not_run_the_failing_tests_gate_derives_the_same_lines(
+    runner: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preview: bool,
+) -> None:
+    project = NeedsLib(runner, tmp_path, monkeypatch, held=[DEAD[0]])
+    project.complex.touch()
+    if not preview:
+        monkeypatch.setattr(fallow_settings, "names_coverage", answers(True))
+    base = project.update("b")
+    assert project.adopt() == (DEAD if preview else [DEAD[0]])
+    project.amend()
+    assert project.refusal(base) == TESTS_LINE.replace("web/tests", "lib/tests")
