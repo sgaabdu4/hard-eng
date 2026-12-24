@@ -118,6 +118,8 @@ pub(super) struct Reading {
     pub compared: Vec<Compared>,
     /// The parts that the shell does not wait for.
     pub background: Vec<Range<usize>>,
+    /// Each later part of a pipeline, with what stands before it.
+    pub pipes: Vec<(Range<usize>, Range<usize>)>,
     /// Where a declaration keeps a variable inside its function.
     pub locals: Vec<(Range<usize>, String)>,
 }
@@ -254,6 +256,12 @@ impl Reader<'_> {
             "&" => {
                 let before = node.prev_named_sibling().map(|before| before.byte_range());
                 self.reading.background.extend(before);
+            }
+            "pipeline" => {
+                let parts = children(node).into_iter().filter(Node::is_named).skip(1);
+                let pipes =
+                    parts.map(|part| (node.start_byte()..part.start_byte(), part.byte_range()));
+                self.reading.pipes.extend(pipes);
             }
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
