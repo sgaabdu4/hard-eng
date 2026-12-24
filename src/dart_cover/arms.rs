@@ -28,8 +28,63 @@ pub fn counts_default(cases: &[Node<'_>]) -> bool {
         })
 }
 
+fn ends_with_a_name(holder: Node<'_>, text: &str) -> bool {
+    let parts = children(holder).into_iter();
+    let mut pending: Vec<_> = parts.skip_while(|part| part.kind() != "case").collect();
+    if pending.iter().any(|part| part.kind() == "when") {
+        return false;
+    }
+    let body = holder.child_by_field_name("consequence");
+    pending.retain(|part| body.is_none_or(|body| part.end_byte() <= body.start_byte()));
+    pending.reverse();
+    let is_blank = |node: Node<'_>| text.get(node.byte_range()) == Some("_");
+    let (mut ends, mut listed) = (false, false);
+    while let Some(part) = pending.pop() {
+        let name = part.child_by_field_name("name");
+        if part.kind() == "variable_pattern" && name.is_some_and(|name| !is_blank(name)) {
+            (ends, listed) = (true, false);
+        } else if SKIPPED.contains(&part.kind()) {
+            continue;
+        } else if part.child_count() > 0 {
+            pending.extend(children(part).into_iter().rev());
+        } else {
+            listed |= part.kind() == ",";
+            ends &= match part.kind() {
+                "||" => return false,
+                ")" | "]" | "}" | "," | "..." | "var" | "final" => true,
+                "&&" => false,
+                _ => !listed || is_blank(part),
+            };
+        }
+    }
+    ends
+}
+
+fn is_consequence(holder: Node<'_>, body: Node<'_>) -> bool {
+    holder.child_by_field_name("consequence") == Some(body)
+}
+
+fn starts_an_arm(node: Node<'_>, text: &str) -> bool {
+    node.parent().is_some_and(|holder| {
+        let is = |name| holder.child_by_field_name(name) == Some(node);
+        let counted = match holder.kind() {
+            "for_statement" => !holds(holder, "await"),
+            "for_element" => !holds(holder, "in"),
+            _ => !is_consequence(holder, node) || !ends_with_a_name(holder, text),
+        };
+        counted && (is("consequence") || is("alternative") || is("body"))
+    })
+}
+
 // Dart counts an arm where its compiled code starts, which is not always its first word.
-pub fn arm_row(holder: Node<'_>, body: Node<'_>) -> Option<u32> {
+pub fn arm_row(holder: Node<'_>, body: Node<'_>, text: &str) -> Option<u32> {
+    if is_consequence(holder, body) && ends_with_a_name(holder, text) {
+        let is_else_block = body.kind() == "block"
+            && holder
+                .parent()
+                .is_some_and(|outer| outer.child_by_field_name("alternative") == Some(holder));
+        return (is_else_block || !starts_an_arm(holder, text)).then(|| start(holder));
+    }
     let each = holds(holder, "in");
     if each && holds(holder, "await") {
         return Some(start(holder));
@@ -38,7 +93,7 @@ pub fn arm_row(holder: Node<'_>, body: Node<'_>) -> Option<u32> {
         "for_statement" if holds(body, "in") && !holds(body, "await") && !each => None,
         "try_statement" if !each => None,
         "empty_statement" => None,
-        "labeled_statement" => arm_row(holder, children(body).pop()?),
+        "labeled_statement" => arm_row(holder, children(body).pop()?, text),
         "expression_statement" if each => Some(line_of(body.end_position().row)),
         "expression_statement" => place(named(body)?),
         "assert_statement" if !each => place(named(named(body)?)?),
