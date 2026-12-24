@@ -382,20 +382,23 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
-LINK_OR_VARIABLE_RE: re.Pattern[str] | None = None
+LINK_STARTS = ("](", "](<", 'href="', "href='", 'src="', "src='")
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
 SHARED_ACCOUNTS = frozenset({"linuxbrew", "node", "runner", "Shared", "Public"})
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
 
 
 def after_link_or_variable(before: str) -> bool:
-    global LINK_OR_VARIABLE_RE
-    if LINK_OR_VARIABLE_RE is None:
-        LINK_OR_VARIABLE_RE = re.compile(
-            r"(?:\]\(<?|^\s{0,3}\[[^\]]+\]:\s*<?|\b(?:href|src)=[\"']"
-            r"|\{[^{}]*\}\}?|\$\([^()]*\)|%\w+%)$"
-        )
-    return bool(LINK_OR_VARIABLE_RE.search(before))
+    """The text before a path is the start of a link target, or ends with a variable."""
+    if before.endswith(LINK_STARTS) or (before.endswith("}") and "{" in before):
+        return True
+    if before.rstrip(" <").endswith("]:") and before.lstrip().startswith("["):
+        return True
+    if before.endswith(")"):
+        _, call, inside = before[:-1].rpartition("$(")
+        return bool(call) and ")" not in inside
+    _, mark, name = before[:-1].rpartition("%")
+    return before.endswith("%") and bool(mark) and name.isidentifier()
 
 
 def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
