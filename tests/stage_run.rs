@@ -2215,7 +2215,13 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         let bun = Tool::pinned(|| Err("not started".into()), move || Ok(pin.clone()));
         hard_eng::check::keys(project, before, &bun).map_err(|error| error.0)
     };
-    let jobs = ["js-format", "js-lint", "js-types", "switch-offs-added"];
+    let jobs = [
+        "js-format",
+        "js-lint",
+        "js-types",
+        "own-rules",
+        "switch-offs-added",
+    ];
     let (lines, _) = reported_with(
         &repo,
         world,
@@ -2244,6 +2250,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
                 ("js-format", false),
                 ("js-lint", false),
                 ("js-types", false),
+                ("own-rules", true),
                 ("switch-offs-added", true)
             ]
         )
@@ -2414,6 +2421,7 @@ fn only_the_known_jobs_are_named() {
         "js-format",
         "js-lint",
         "switch-offs-added",
+        "own-rules",
         "js-types",
         "dart-analyze",
         "js-test",
