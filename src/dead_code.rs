@@ -142,7 +142,22 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 BTreeMap::new()
             };
             let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
-            let fresh = fallow::fresh(&now, &before, from);
+            let mut texts: BTreeMap<String, [String; 2]> = BTreeMap::new();
+            let more = |file: &str, copy: &str| {
+                if !texts.contains_key(file) {
+                    let old = git::file_at(&run.root, &run.base, &from(file))?;
+                    let both = [old, git::read_project_file(&run.root, file)];
+                    texts.insert(file.to_owned(), both.map(plain));
+                }
+                let [old, new] = &texts[file];
+                let count = |text: &str| text.matches(copy).count();
+                Ok(match count(new) {
+                    // Fallow shows it in another form, so nothing proves that it is old.
+                    0 => usize::MAX,
+                    now => now.saturating_sub(count(old)),
+                })
+            };
+            let fresh = fallow::fresh(&now, &before, from, more)?;
             Ok(Ok((now, fresh, true)))
         },
     )?;
@@ -163,6 +178,11 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         hit: false,
         note: old_note(report.as_bytes()),
     })
+}
+
+fn plain(bytes: Option<Vec<u8>>) -> String {
+    let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+    text.map_or(String::new(), |text| fallow::plain(&text))
 }
 
 fn shown(all: &Marked, place: &Place) -> Value {
