@@ -90,6 +90,16 @@ def group(root: Path, script: str, coverage: bool = True) -> Group:
         ("fallow dead-code && eslint .", {"health": {"coverage": MAP}}, True, False),
         ("vite build", None, True, False),
         ("fallow dead-code", {"extends": "plain.json"}, True, False),
+        ("fallow dead-code", {"extends": "map.json"}, True, True),
+        ("fallow dead-code", {"extends": "npm:absent-settings"}, True, False),
+        ("fallow dead-code", {"extends": "absent.json"}, True, False),
+        ("fallow dead-code", {"health": {"coverage": "other/map.json"}}, True, False),
+        (
+            "fallow dead-code",
+            {"extends": "map.json", "health": {"coverage": "other/map.json"}},
+            True,
+            False,
+        ),
         (
             "fallow dead-code --config plain.json",
             {"health": {"coverage": MAP}},
@@ -109,6 +119,7 @@ def test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate(
     from reports import quick_groups
 
     (tmp_path / "plain.json").write_text("{}")
+    (tmp_path / "map.json").write_text(json.dumps({"health": {"coverage": MAP}}))
     if settings is not None:
         (tmp_path / ".fallowrc.json").write_text(json.dumps(settings))
     groups = [group(tmp_path, script, coverage)]
