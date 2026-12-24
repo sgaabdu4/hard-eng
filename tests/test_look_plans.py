@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import cast
 
 import look
+import look_dispute
 import pytest
 from conftest import commit
 from test_look import (
@@ -111,3 +112,23 @@ def test_a_first_decision_in_the_second_plan_ends_the_carry(
     (project / OTHER).write_text(bare)
     commit(project, "first decision")
     assert not look_records.records_for(project, look.head_and_tree(project)[0])
+
+
+def test_a_refusal_names_each_plan_of_the_record(tmp_path: Path, project: Path) -> None:
+    """The printed command run as written keeps the first plan, which gives the scope."""
+    import look_passes
+
+    decision_plan(project)
+    cite = other_plan(project)
+    images = make_images(project, 1)
+    install_agent(tmp_path, "claude", 1, answer(1, {"Alignment": ITEM}))
+    record = run_look(project, "claude", images, extra=["--plan", PLAN])
+    spec = [look_dispute.read_cite(project, cite)]
+    with pytest.raises(ValueError, match=f"`look --plan {PLAN} --plan {OTHER}` first"):
+        look_dispute.decision_cites(project, record, spec)
+    both = ["--plan", PLAN, "--plan", OTHER]
+    record = run_look(project, "claude", images, extra=both)
+    assert len(look_dispute.decision_cites(project, record, spec)) == 1
+    head = look.head_and_tree(project)[0]
+    said = look_passes.clean_read_problem(project, head, record, ["other"], head)
+    assert f"look --plan {PLAN} --plan {OTHER} <After images>`" in str(said)
