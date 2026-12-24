@@ -243,6 +243,11 @@ fn words_that_the_person_typed_allow_a_free_mockup() -> Tested {
         ),
         ("queued", QUOTE, vec![queued(ASKED, "prompt")]),
         (
+            "a request that the person names",
+            QUOTE,
+            long(&format!("Pull request #7 is open. {ASKED}")),
+        ),
+        (
             "marked as human",
             QUOTE,
             vec![marked(ASKED, "origin", json!({ "kind": "human" }))],
@@ -431,6 +436,13 @@ fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
             ))],
         ),
         ("relayed by a harness", QUOTE, vec![typed(&relay)]),
+        (
+            "news of a watched request",
+            QUOTE,
+            vec![typed(&format!(
+                "Update on pull request #7 (https://host.invalid/7), which T3 Code is watching for you:\n{ASKED}"
+            ))],
+        ),
         (
             "note of the client on a stop",
             "request interrupted by user",
