@@ -116,6 +116,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/hard-eng-tools/native/mise/data/installs
           key: hard-eng-native-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_PACKAGE }}-${{ matrix.target }}-${{ hashFiles('.agents/skills/he/templates/hard-eng.*.json', '.agents/starters/**', '.hooks/*_setup.py', '.hooks/basic_mode.py', 'setup.py', 'new_project.py', 'release_canary.py') }}
+      - name: Check common Bun test patterns with the pinned Bun
+        if: matrix.target == 'scaffold-vite'
+        run: python3 -I tests/canary_bun.py
       - name: Set up and check the new project
         env:
           GH_TOKEN: ${{ github.token }}
