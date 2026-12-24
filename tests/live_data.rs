@@ -352,6 +352,8 @@ fn a_script_of_another_package_is_found_by_the_folder_or_the_filter() -> Tested 
         "npx dotenv -e .env.production -- npm --prefix packages/api run repair",
         "npx dotenv -e .env.production -- yarn workspace @shop/api repair",
         "npx dotenv -e .env.production -- yarn --cwd packages/api repair",
+        "npx dotenv -e .env.production -- yarn workspaces run repair",
+        "npx dotenv -e .env.production -- yarn workspaces foreach -A --include '*' run repair",
         "npx dotenv -e .env.production -- bun run --cwd packages/api repair",
         "npx dotenv -e .env.production -- bun --filter api repair",
         "npx dotenv -e .env.production -- bun run --filter '*' repair",
