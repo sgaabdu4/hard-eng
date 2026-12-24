@@ -370,7 +370,17 @@ def rule_refusal(
 ) -> str | None:
     """Why a Fail line cannot stand (see `_line_refused`); the refusal of a line that quotes a design line of another picture names that picture."""
     refusal = _line_refused(rule_lines, names, keys, design, cited, shown or [])
-    if refusal and (other := _offered_elsewhere(rule_lines, cited)):
+    if not refusal:
+        return None
+    refused = [
+        line
+        for line in rule_lines
+        if any(
+            form.rstrip(".") in refusal
+            for form in (line, without_cites(line, design, cited))
+        )
+    ]
+    if other := _offered_elsewhere(refused, cited):
         return f"{refusal.rstrip('.')}. {other}"
     return refusal
 
