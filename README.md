@@ -18,7 +18,7 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 No release is published yet. The workflow `build` makes the program for `linux-x64` and `darwin-arm64` and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
 
-`release/fetch.sh <lock file> <program> [<archive>]` puts the program at `<program>`. It is a plain `sh` script and needs `curl`, `gzip` and `sha256sum` or `shasum`. The program itself needs `git`. A project keeps this script and the lock file in its repository; `.gitignore` names the place of the program.
+`release/fetch.sh <lock file> <program> [<archive>]` puts the program at `<program>`. It is a plain `sh` script and needs `curl`, `gzip` and `sha256sum` or `shasum`. The program itself needs `git`. A project keeps this script and the lock file in its repository; `.gitignore` names the folder of the program.
 
 ```sh
 sh fetch.sh hard-eng.lock .tools/hard-eng                        # from the address in the lock file
@@ -26,9 +26,9 @@ sh fetch.sh hard-eng.lock .tools/hard-eng hard-eng-0.0.0-linux-x64.gz   # from a
 .tools/hard-eng tools install
 ```
 
-- The first line of the lock file is `hard-eng-lock 1`. Each other line is `<platform> <SHA-256 of the archive> <SHA-256 of the program> <https address>`. A lock file for both platforms holds the line of each. A line in another form, a platform with no line or with two lines, and an address that is not https are refused before any download.
+- The first line of the lock file is `hard-eng-lock 1`. Each other line is `<platform> <SHA-256 of the archive> <SHA-256 of the program> <https address>`. A lock file for both platforms holds the line of each. A line in another form or with a tab, another platform name, two lines for one platform, no line for this machine, and an address that is not https are refused before any download.
 - The archive is checked before it is unpacked, and the program before it is put in place. A refusal leaves the program that stood there as it was.
-- A program with the right SHA-256 stays, and nothing is downloaded. So a workflow and an agent can run the script each time.
+- A program with the right SHA-256 that can be started stays, and nothing is downloaded. So a workflow and an agent can run the script each time.
 - `release/pack.sh <program> <platform> <address> <folder>` writes the archive and the lock file. The archive is the program alone, compressed with `gzip -n`, so the same program gives the same bytes with the same `gzip`.
 
 ## Commands
