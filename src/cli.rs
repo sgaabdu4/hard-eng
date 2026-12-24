@@ -138,34 +138,41 @@ fn tools_install(only: Option<&str>) -> ExitCode {
         Ok(done) => done,
         Err(error) => return finish(Err(error)),
     };
-    let mut code = ExitCode::SUCCESS;
+    let mut missing = Vec::new();
+    let mut is_ready = true;
     for (name, done) in done {
-        match done {
-            Ok(done) => {
-                println!(
-                    "{name} {} {}: {}",
-                    done.version,
-                    if done.fresh {
-                        "installed"
-                    } else {
-                        "already installed"
-                    },
-                    crate::git::shown(&done.path)
-                );
-                if only.is_some()
-                    && let Err(why) = crate::supply::prepare(&name, &done.path)
-                {
-                    eprintln!("hard-eng: {name}: {why}");
-                    code = ExitCode::FAILURE;
-                }
-            }
+        let done = match done {
+            Ok(done) => done,
             Err(error) => {
-                eprintln!("hard-eng: {name}: {error}");
-                code = ExitCode::FAILURE;
+                missing.push((name, error));
+                continue;
             }
+        };
+        println!(
+            "{name} {} {}: {}",
+            done.version,
+            if done.fresh {
+                "installed"
+            } else {
+                "already installed"
+            },
+            crate::git::shown(&done.path)
+        );
+        if only.is_some()
+            && let Err(why) = crate::supply::prepare(&name, &done.path)
+        {
+            eprintln!("hard-eng: {name}: {why}");
+            is_ready = false;
         }
     }
-    code
+    if !missing.is_empty() {
+        return finish(Err(tools::ToolsError::Missing(missing)));
+    }
+    if is_ready {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
