@@ -835,6 +835,11 @@ fn a_file_that_unpacks_to_more_than_the_budget_is_named() -> Result<(), Box<dyn 
     project.write("over.zip", &zip)?;
     let over = project.scan(&added(&[], &["over.zip"]));
     says(&over, "over.zip unpacks to more than");
+    let two_layers = gzipped(&tarred(&[("a", &half)])?)?;
+    project.write("layers.tgz", &two_layers)?;
+    let layers = project.scan(&added(&[], &["layers.tgz"]));
+    says(&layers, "64 MiB");
+    says(&layers, "each layer counts");
     // With a broken last member the same file gets that far, so the first two are in the budget.
     let last = zip.windows(4).rposition(|four| four == b"PK\x03\x04");
     *zip.get_mut(last.ok_or("no header")?)
