@@ -76,7 +76,7 @@ pub(super) fn part(
     let from = if moved.is_some() {
         // An attribute of the project could hide a conflict.
         let empty = git::empty_tree(top)?;
-        match objects.join_by(&empty, [&newest.start, start, read]) {
+        match objects.join_read(&empty, [&newest.start, start, read]) {
             Ok(TreeJoin::Tree(tree)) => tree,
             _ => {
                 return whole(format!(

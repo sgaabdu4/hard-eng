@@ -1,9 +1,9 @@
 /// A name with one of these parts holds rights, payments or data. Signs between the words do not count.
-const STEMS: &str = "auth billing checkout credential invoice login logout migration middleware \
-    password paypal payment permission policies policy pricing rbac refund schema secret security \
-    session signin signout signup stripe subscription workflow";
+const STEMS: &str = "auth billing checkout cookie coupon credential crypt invoice login logout migration middleware \
+    password paypal payment permission policies policy pricing privilege rbac refund schema secret security \
+    session signin signout signup stripe subscription tenant transaction workflow";
 /// These count as a whole word only, because other words hold them too.
-const WORDS: &str = "access account accounts acl admin charge charges csrf database databases db iam jwt \
+const WORDS: &str = "access account accounts acl admin balance balances charge charges csrf database databases db discount discounts guard guards iam jwt \
     jwts ledger money order orders pay payout payouts price prices prisma rls role roles rules seed \
     seeds sql sso tax taxes token tokens wallet";
 

@@ -48,7 +48,7 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
             let Some(round) = life.rounds.last() else {
                 continue;
             };
-            let joined = objects.join_by(&empty, [&round.start, start, &round.head]);
+            let joined = objects.join_read(&empty, [&round.start, start, &round.head]);
             if !matches!(joined, Ok(TreeJoin::Tree(joined)) if joined == tree) {
                 continue;
             }
