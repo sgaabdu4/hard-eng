@@ -71,7 +71,7 @@ The same run gives a second record, for the job `changed-lines-covered`.
 
 ## Memory booking
 
-Without a Linux process and memory reader, jobs start directly. With `HARD_ENG_STATS=1` the program says once that memory booking is off on this platform. Jobs share no booking lock or queue.
+On a Mac, and on a Linux without `/proc`, jobs start at once and share no booking lock or queue. With `HARD_ENG_STATS=1` the program says once that memory booking is off on this platform. On a Mac this is a rule and not a gap: no queue, no wait and no load limit there. It is one setting, `WAITS_FOR_MEMORY` in `src/booking.rs`.
 
 On Linux without `/proc`, Bun 1.5.0 cannot locate its executable to launch parallel test workers. Each test job uses one worker there. Separate jobs can still run at the same time.
 
