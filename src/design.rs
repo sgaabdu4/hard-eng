@@ -2,6 +2,7 @@
 
 use crate::approval::{self, Answer, Approved, Given};
 use crate::design_imports::Tree;
+use crate::design_own::{self as own, Owned};
 use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_parts::{self as parts, Lang};
 use crate::design_styles as styles;
@@ -515,13 +516,10 @@ fn is_own(delta: &Delta, scope: &str, given: &Given) -> Result<bool, CheckError>
 }
 
 /// The changes that the integration branch took in between the base and the head. A task that starts from this branch has none, and a release has them all.
-fn landed(
-    root: &Path,
-    base: &str,
-    head: &str,
-    integration: Option<String>,
-) -> Result<Vec<Delta>, CheckError> {
-    let integration = match integration {
+fn landed(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError> {
+    // The base names it, so that a request cannot name its own branch.
+    let project = project_at(root, base).ok().flatten();
+    let integration = match project.and_then(|project| project.base_branch) {
         Some(branch) => Some(branch),
         None => git::origin_default(root)?,
     };
@@ -737,10 +735,7 @@ pub(crate) fn unsettled(
     head: &str,
     branch: Option<&str>,
 ) -> Result<Vec<String>, CheckError> {
-    let landed = || {
-        let named = project_at(root, head)?.and_then(|project| project.base_branch);
-        landed(root, base, head, named)
-    };
+    let landed = || landed(root, base, head);
     let all = standings(root, between(root, base, head)?, branch, landed)?;
     let owed = all
         .iter()
@@ -804,11 +799,7 @@ impl Judged {
         }
         let branch = git::branch(run.root)?;
         let mut asks = Vec::new();
-        let landed = || {
-            let named =
-                Project::base_branch(run.root).map_err(|why| CheckError(why.to_string()))?;
-            landed(run.root, run.base, &git::resolve(run.root, "HEAD")?, named)
-        };
+        let landed = || landed(run.root, run.base, &git::resolve(run.root, "HEAD")?);
         for (delta, standing) in standings(run.root, deltas, branch.as_deref(), landed)? {
             if matches!(standing, Standing::Yes) {
                 continue;
@@ -983,6 +974,17 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let read = |path: &str| read_now(run.root, path);
     let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
     judged.styles(run, &tree)?;
+    let parts = head.parts.iter();
+    let owned = Owned::of(parts.map(|((lang, name), entry)| (*lang, &**name, &*entry.file)));
+    let library = union(&run.config.base.library, &run.config.head.library);
+    judged.findings.extend(own::judge(
+        run.root,
+        run.base,
+        run.changes,
+        &library,
+        &owned,
+        &read,
+    )?);
     judged.pages(run, tree)?;
     written(run, judged)
 }

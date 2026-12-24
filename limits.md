@@ -245,9 +245,14 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 **Pages**
 
-- Only pages of Next, SvelteKit and Astro are judged. Pages of React Router, TanStack Router, Nuxt, Flutter and SwiftUI are not.
+- Only pages of Next, SvelteKit and Astro are judged. Pages of React Router, TanStack Router, Nuxt, Flutter and SwiftUI are not; of Flutter only a frame of its own is found.
 - Slots, intercepting routes and SvelteKit pages that leave their layouts are named as not judged.
 - A page passes when a template stands anywhere in what it imports and draws, also in a branch that never runs. Two templates in one page, and a template that does not fit the page, are not found.
+
+**Dialogs and frames of a page**
+
+- A dialog is a `dialog` element, a plain element with the role `dialog` or `alertdialog` written out, or one of the five dialog widgets of Flutter. A pop-up with no such role, a dialog of a package that a page imports itself, a bottom sheet, and Swift and Kotlin code are not found.
+- The library has a dialog when the name of a part holds `Dialog` or `Modal`. A new dialog in a file with syntax that the grammar cannot read can be missed.
 
 **Only the library styles its parts**
 
@@ -255,7 +260,8 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - Not judged: utility classes such as those of Tailwind, `styled(Part)` and other styles in scripts, a `style` that is not written out (named), the `sx` and theme settings of a UI kit, `<style>` blocks of Vue, Svelte and Astro, SCSS and Less (named), rules for a tag such as `button`, a theme of Flutter or SwiftUI, and React Native packages.
 - Width, height, margin and position pass, because a page sets them to place a part. Parts made to place others, such as `Box`, `Stack` and `Grid`, take any style.
 - A class that the project also puts on an element of its own is named and not judged.
-- A release finds the yes of a task only when `base_branch` in `hard-eng.json`, or the default branch without it, is the branch that the tasks land on, and when `origin` holds that branch here. When two tasks change `DESIGN.md` side by side, the joined text is one that nobody saw, so the release asks for it.
+- A release finds the yes of a task only when `base_branch` in the `hard-eng.json` of the release's base, or the default branch without it, is the branch that the tasks land on, and when `origin` holds that branch here. When two tasks change `DESIGN.md` side by side, the joined text is one that nobody saw, so the release asks for it. It also asks again for a list of new variants of more than 200 characters.
+- A release does not see that a part landed past Hard Eng when some branch holds a yes to a part with the same name, or that `DESIGN.md` once landed with no yes when a later text of it has one.
 - `composes` in a module sheet is not followed, so the paint of a class that comes in this way is not seen.
 - Inside the library folders no style is judged.
 - Two rules of the issue are not built. "One part, one look" needs the project to say what its looks are, and no setting does. "No layer of paint as a method" cannot be told from a dark theme by the text of the rules: both are many rules under one switch at the root. A new paint rule outside the library for a class of a part is a finding under either one.

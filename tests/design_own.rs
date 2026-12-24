@@ -23,10 +23,13 @@ fn view(body: &str) -> String {
 #[test]
 fn a_page_uses_the_dialog_of_the_library_and_draws_none_itself() -> Fine {
     let old = view("    <dialog open>old</dialog>\n");
+    let panel = view("    <div\n      id=\"a\"\n    >a</div>\n");
+    let side = format!("{APP}/side.tsx");
     let shop = format!("{APP}/shop/view.tsx");
     let files = [
         ("packages/shared/src/ui/dialog.tsx", DIALOG),
         (shop.as_str(), old.as_str()),
+        (side.as_str(), panel.as_str()),
     ];
     let repo = based("design-own-dialog", &folders(), &files)?;
     // The old one, a word in a text, a role that a part gets and a test are no new dialog.
@@ -35,6 +38,8 @@ fn a_page_uses_the_dialog_of_the_library_and_draws_none_itself() -> Fine {
     put(&repo, &format!("{APP}/quiet.tsx"), &quiet)?;
     let fake = view("    <dialog open>a</dialog>\n");
     put(&repo, &format!("{APP}/view.test.tsx"), &fake)?;
+    let inside = DIALOG.replace("{children}", "<div role=\"dialog\">{children}</div>");
+    put(&repo, &format!("{UI}/dialog.tsx"), &inside)?;
     let ran = check(&repo)?;
     assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
     assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
@@ -44,12 +49,18 @@ fn a_page_uses_the_dialog_of_the_library_and_draws_none_itself() -> Fine {
     );
     let file = format!("{APP}/sale/view.tsx");
     put(&repo, &file, &drawn)?;
+    let role = panel.replace("id=\"a\"", "id=\"a\"\n      role=\"dialog\"");
+    put(&repo, &side, &role)?;
+    let markup = format!("{APP}/sale.svelte");
+    put(&repo, &markup, "<p>a</p>\n<div role=\"dialog\">a</div>\n")?;
     let ran = check(&repo)?;
     assert_eq!(
         ran.found(),
         [
+            format!("{markup}:2 own-dialog"),
             format!("{file}:4 own-dialog"),
-            format!("{file}:5 own-dialog")
+            format!("{file}:5 own-dialog"),
+            format!("{side}:3 own-dialog"),
         ],
         "{}",
         ran.said

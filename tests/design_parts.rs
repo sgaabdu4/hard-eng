@@ -594,6 +594,17 @@ fn a_yes_given_in_a_task_counts_in_the_release_that_holds_the_landed_change() ->
     let ran = check(&repo)?;
     assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
 
+    // A request cannot name its own branch as the one that the tasks land on.
+    let own = "refs/remotes/origin/release/next";
+    git(&repo.root, &["update-ref", own, "HEAD"])?;
+    let mut renamed = named.clone();
+    renamed["base_branch"] = json!("release/next");
+    put(&repo, "hard-eng.json", &renamed.to_string())?;
+    land(&repo, "release/next")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    put(&repo, "hard-eng.json", &named.to_string())?;
+
     // A change that landed with no yes is still asked for, and only that one.
     put(&repo, "DESIGN.md", "# Design\n\n- One action.\n")?;
     put(

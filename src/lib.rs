@@ -31,6 +31,7 @@ pub mod deploy_start;
 mod design;
 mod design_find;
 mod design_imports;
+mod design_own;
 mod design_pages;
 mod design_parts;
 mod design_styles;
