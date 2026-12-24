@@ -842,8 +842,13 @@ fn a_miss_after_a_rename() -> Fine {
 fn a_miss_after_a_delete() -> Fine {
     let repo = ready("store-delete")?;
     change(&repo)?;
+    let extra = "packages/shared/src/extra.test.ts";
+    fs::copy(
+        repo.root.join("packages/shared/src/clock.test.ts"),
+        repo.root.join(extra),
+    )?;
     passed(&repo)?;
-    fs::remove_file(repo.root.join("packages/shared/src/clock.test.ts"))?;
+    fs::remove_file(repo.root.join(extra))?;
     let said = passed(&repo)?;
     miss(&said);
     Ok(())
@@ -2640,7 +2645,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
             .lines()
             .filter(|call| call.contains("cat-file"))
             .count(),
-        2,
+        3,
         "{commands}"
     );
     fs::write(&log, "")?;

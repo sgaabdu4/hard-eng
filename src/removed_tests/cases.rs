@@ -35,17 +35,20 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<Vec<Case>, CheckError> {
     let played_before = verify::played_at_base(loaded);
     let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
     let base_files: BTreeSet<&str> = loaded.base_files.iter().map(String::as_str).collect();
-    let (mut before, mut now) = (Vec::new(), Vec::new());
-    for file in changed {
-        if base_files.contains(file)
-            && !played_before.contains(file)
+    let is_judged = |file: &&str| {
+        base_files.contains(file)
+            && !played_before.contains(*file)
             && !skipped(&loaded.base_packages, file)
-        {
-            let bytes = git::blob_at(&loaded.root, &loaded.base, file)?;
-            if let Ok(source) = String::from_utf8(bytes) {
-                before.extend(cases(file, &source));
-            }
+    };
+    let olds: Vec<&str> = changed.iter().copied().filter(is_judged).collect();
+    let texts = git::bytes_at(&loaded.root, &loaded.base, &olds)?;
+    let (mut before, mut now) = (Vec::new(), Vec::new());
+    for (file, bytes) in olds.into_iter().zip(texts) {
+        if let Ok(source) = String::from_utf8(bytes) {
+            before.extend(cases(file, &source));
         }
+    }
+    for file in changed {
         if loaded.listed.contains(file)
             && !played.contains(file)
             && !skipped(&loaded.head_packages, file)

@@ -5,6 +5,7 @@ No `hard-eng` on the PATH? Type `.he/hard-eng`.
 - `hard-eng install`: writes this block and hooks.
 - `hard-eng check --base <commit>`: in a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules, dead code. In a Dart app: dart analyze. Else: rules.
 - `hard-eng verify --base <commit>`: in a workspace with installed packages: tests the reached packages.
+- `hard-eng faults --base <commit>`: in a workspace: lists faults no test sees.
 - `hard-eng format --base <commit>`: in a workspace: formats changed JS/TS.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges a criteria file. Moments: plan, verify (with regression tests).
 - `hard-eng jobs --base <commit>`: in a workspace or a Dart app: needed CI jobs.
