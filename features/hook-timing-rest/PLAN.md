@@ -13,13 +13,13 @@ Sources: issue #1522, read in full; issue #1400 with its comments, read in full;
 Reviewer: None yet. A second reader did not read this plan.
 Deliverables: None
 
-- #1522, find where the main process is when the signal arrives: In scope — a stop that Python drops still ends the run
+- #1522, find where the main process is when the signal arrives: In scope — a run whose stop Python drops ends
 - #1522, the window in which a child runs and nobody stops it: In scope — a stop that breaks no wait ends a run that waits for a hook
 - A stop that a repeat or a second signal brings into the cleanup leaves no folder: In scope — a stop during the cleanup ends the run after it
 - #1400, a head with equal code needs no measure: In scope — a head with the installed tree of base is not measured
 - #1400, ruling 9, each entry prints its elapsed time and the expected time: In scope — each entry prints its time
 - #1400, the wall time of a full run and of a rerun: In scope — real wall times of guard, session and stop
-- #1400, the exact loaded-file set of an entry and `equal code` by that set (design step 1, rulings 7 and 8): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the full measure of the guard entries, which alone have an exact set, takes about 12 s now
+- #1400, the exact loaded-file set of an entry and `equal code` by that set (design step 1, rulings 7 and 8): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the guard entries alone have an exact set, and the full measure of one took 7 s here
 - #1400, one counted run when no function varies (design step 3, ruling 6): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the sampler counts follow the run time, so one run shows no noise and a normal step would read as more work
 - #1400, stat calls recorded (ruling 7): Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); only the exact loaded-file set reads them
 
@@ -38,25 +38,25 @@ Decisions:
 - #1522: the CI failure was not reproduced as it happened. What is shown: a stop that Python drops makes the run wait for the hook of head, and a test that waits 60 s then fails with the same words as CI. CI sent the signal while the clone of head was built, when the run starts many short Git processes.
 - A dropped stop is raised again 0.05 s later through the deadline signal, from `sys.unraisablehook`, and again until it gets through. A stop that gets through is not repeated, so no `except` or `finally` of a normal stop is cut short. A stop that is still not through at the end ends the run there.
 - `KeyboardInterrupt` that Python drops is raised again too, so one Ctrl-C is enough.
-- The wait for a hook ends by itself each second, and then waits again. A random signal run showed the real window: in 2 of 4,000 and 2 of 4,000 starts the handler ran only after the child ended.
+- The wait for a hook ends by itself each second, and then waits again. A run with signals at random times showed the real window: in 5 of 24,000 starts the handler ran only after the child ended. A handler that runs between the start of a child and its wait did not make the tool wait; it can leave the child running.
 - A stop during the cleanup of the scratch folder is held until the folder is removed. That takes at most 10 s. Before, a second signal left the folder for the next run to remove.
 - Equal code: the installed tree is each path under `.hooks` and `.agents` as the clones get it, with its mode and its bytes or link target. When base and head give one digest, every entry prints `equal code: no measure needed` with it, verdict `yes`, and no case is built and no hook is run. All entries install the same trees, so they are cleared or measured together. The case is the same for both sides by construction.
 - A change of `hook_work.py` in head does not matter for an entry: the tool that runs is the one of the checkout, on both sides.
 - Newly accepted: a head with an equal installed tree reads `yes` also where a measure gave `no verdict` (a case that the hook refuses, or two copies of the base that disagree) or a `no` from noise.
-- Three tests compared base with base, so they now take the head of the same repository, which differs in one text. Their expected values do not change.
+- Four tests compared one tree with itself. They now take a head that differs, and their expected values do not change. One of them, the real refused push, clones this repository and adds one empty hook file.
 - Times: the record of an entry holds the seconds of the last run that got a timing with it. A record without them prints no expected time. The time does not depend on `--samples` or `--runs` in the key, so it is a guide only.
 
 ## Acceptance + steps
 
-- [ ] Regression: a run whose stop Python drops ends, and leaves no temp folder (#1522) → `tests/test_hook_work_stop.py::test_a_run_whose_stop_python_dropped_ends_and_leaves_no_temp_folder`; fix in `hook_work_case.py`
-- [ ] Logic: a stop dropped in a `__del__`, a weakref callback or a gc callback, and a dropped `KeyboardInterrupt`, still ends the run (#1522) → `tests/test_hook_work_stop.py::test_a_stop_that_python_drops_in_a_callback_still_ends_the_run`
-- [ ] Logic: a dropped stop gives back the handlers and the deadline, and ends the run even at its last line (#1686) → `tests/test_hook_work_stop.py::test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line`
-- [ ] Regression: a stop that breaks no wait ends a run that waits for a hook (#1522) → `tests/test_hook_work_stop.py::test_a_stop_that_breaks_no_wait_ends_a_run_that_waits_for_a_hook`; fix in `hook_work.py`
-- [ ] Regression: a stop during the cleanup ends the run after it, and the folder is removed (#1522) → `tests/test_hook_work_stop.py::test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed`; fix in `hook_work.py` and `hook_work_case.py`
-- [ ] Regression: a head with the installed tree of base is not measured (#1400) → `tests/test_hook_work_store.py::test_a_head_with_the_installed_tree_of_base_is_not_measured`; fix in `hook_work.py` and `hook_work_case.py`
-- [ ] Logic: a head with one more file, one other byte, mode or link target, or a file in place of a link, is measured (#1400) → `tests/test_hook_work_store.py::test_a_head_whose_installed_tree_differs_is_measured`
-- [ ] Regression: each entry prints its time, and the stored time when its record holds one (#1400) → `tests/test_hook_work_store.py::test_each_entry_prints_its_time_and_the_time_of_the_stored_record`; fix in `hook_work.py` and `hook_work_case.py`
-- [ ] Logic: real wall times of guard, session and stop, for a first run and a rerun, with the load (#1400) → Verification
+- [x] Regression: a run whose stop Python drops ends, and leaves no temp folder (#1522) → `tests/test_hook_work_stop.py::test_a_run_whose_stop_python_dropped_ends_and_leaves_no_temp_folder`; fix in `hook_work_case.py`
+- [x] Logic: a stop dropped in a `__del__`, a weakref callback or a gc callback, and a dropped `KeyboardInterrupt`, still ends the run (#1522) → `tests/test_hook_work_stop.py::test_a_stop_that_python_drops_in_a_callback_still_ends_the_run`
+- [x] Logic: a dropped stop gives back the handlers and the deadline, and ends the run even at its last line (#1686) → `tests/test_hook_work_stop.py::test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line`
+- [x] Regression: a stop that breaks no wait ends a run that waits for a hook (#1522) → `tests/test_hook_work_stop.py::test_a_stop_that_breaks_no_wait_ends_a_run_that_waits_for_a_hook`; fix in `hook_work.py`
+- [x] Regression: a stop during the cleanup ends the run after it, and the folder is removed (#1522) → `tests/test_hook_work_stop.py::test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed`; fix in `hook_work.py` and `hook_work_case.py`
+- [x] Regression: a head with the installed tree of base is not measured (#1400) → `tests/test_hook_work_store.py::test_a_head_with_the_installed_tree_of_base_is_not_measured`; fix in `hook_work.py` and `hook_work_case.py`
+- [x] Logic: a head with one more file, one other byte, mode or link target, or a file in place of a link, is measured (#1400) → `tests/test_hook_work_store.py::test_a_head_whose_installed_tree_differs_is_measured`
+- [x] Regression: each entry prints its time, and the stored time when its record holds one (#1400) → `tests/test_hook_work_store.py::test_each_entry_prints_its_time_and_the_time_of_the_stored_record`; fix in `hook_work.py` and `hook_work_case.py`
+- [x] Logic: real wall times of guard, session and stop, for a first run and a rerun, with the load (#1400) → N/A — a measurement on one machine, recorded in Verification
 
 ## Baseline + execution
 
@@ -75,11 +75,12 @@ N/A — no screen changes; only printed lines of a command.
 ## Verification
 
 Result: Pending
-Evidence: Pending.
+Evidence: On 24 Dec 2026. Red proof on the head of batch 89 as the base: 5 regression tests failed before their fix, `bad: 0`, and the order check printed `order: None`. The 15 test files that name `hook_work`, `project_compare` or `release_canary`, and the hook input rule test: 403 passed and 2 failed. The 2 are a difference of 7 Python calls in small test cases of `tests/test_hook_work_skill_pad.py`; in 12 runs of that file on each side, the code before this change and this change each had such failures in 3 runs. The rest shard passed 21 gates and failed `source-freshness` with HTTP 403. Static and quick checks passed every gate. They still report that no second reader read this plan, which keeps this result Pending. With the base before batch 89, the order check also reports five `regression first` lines, because a commit of batch 89 changed the same two files.
+Wall times: a Linux machine with 4 cores that other work shared, load 1.1 to 3.3, the default count of runs, a head that differs from base in one hook file. guard: 6.7 s first, 6.8 s rerun. session: 66.0 s first, 66.7 s rerun, which counted its base again. stop: 133.5 s first, 96.9 s rerun with the stored base. The three entries in one command, with the standard case: 214 s and 177 s. The same command with an equal head: 2.7 s. pre-push did not end in 540 s and was stopped with SIGTERM; no folder and no process of it stayed.
 E2E: N/A — no user journey; the tests run the real tools against local repositories.
 Real service: N/A — no outside service; the tools run with no network.
 AI calls: N/A — no model call in the changed code.
-Retro: Pending.
+Retro: Faults on the base branch that the tests gate should have caught: a stop that Python drops → `tests/test_hook_work_stop.py::test_a_run_whose_stop_python_dropped_ends_and_leaves_no_temp_folder`; a stop that broke no wait → `tests/test_hook_work_stop.py::test_a_stop_that_breaks_no_wait_ends_a_run_that_waits_for_a_hook`. No new rule text or check.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch and lands it.
