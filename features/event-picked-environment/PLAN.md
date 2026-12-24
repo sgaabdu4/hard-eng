@@ -38,7 +38,7 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ### Facts that decide
 
-1. The environment value is exactly one `${{ … }}`. Its `||` arms hold only `==` and `!=` tests (a context name against a quoted text or a name), joined by `&&`, `||` and brackets. An arm can end in `&& '<name>'`, or be one `'<name>'`. Anything else: not read.
+1. The environment value is exactly one `${{ … }}`. Its `||` arms hold only `==` and `!=` tests (a context name against a quoted text or a name), joined by `&&`, `||` and brackets (no function call). An arm can end in `&& '<name>'`, or be one `'<name>'`. Anything else: not read.
 2. For each arm that names production: the job conditions, the arm's tests, and the opposite of each earlier arm's tests (where those are one `&&` or one `||` chain) rule out each pull request event of the workflow, as `push_only` judges. An event context other than `github.event_name` makes the value not read.
 3. Fact 2 holds for each production arm → no pull request finding. Not read, or fact 2 fails → the verdict of the base.
 4. A push verdict never changes.
@@ -69,13 +69,13 @@ Other forms: with a `pull_request_target` trigger, `!= 'pull_request'` rules out
 
 ## Acceptance + steps
 
-- [ ] Each row of the table has its stated result, with the exact finding line → `tests/test_production_environment.py::test_an_environment_expression_table`
-- [ ] A pull request finding goes away only where the expression provably gives no production on a pull request, also with `pull_request_target`, a job condition and other spellings → `tests/test_production_environment.py::test_a_pull_request_that_provably_gives_no_production_passes`
-- [ ] An expression where a pull request picks production is still refused → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
-- [ ] A push trigger that admits other branches is still refused → `tests/test_production_environment.py::test_an_environment_expression_table`
-- [ ] An expression the reader cannot split keeps the verdict of the base → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
-- [ ] `push_only` alone decides whether a pull request event is ruled out → `tests/test_production_environment.py::test_an_environment_expression_table`
-- [ ] Logic: a comparison of base and head over generated expressions finds no other change → N/A — the base code is not in the test tree; the run and its counts go in Verification
+- [x] Each row of the table has its stated result, with the exact finding line → `tests/test_production_environment.py::test_an_environment_expression_table`
+- [x] A pull request finding goes away only where the expression provably gives no production on a pull request, also with `pull_request_target`, a job condition and other spellings → `tests/test_production_environment.py::test_a_pull_request_that_provably_gives_no_production_passes`
+- [x] An expression where a pull request picks production is still refused → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
+- [x] A push trigger that admits other branches is still refused → `tests/test_production_environment.py::test_an_environment_expression_table`
+- [x] An expression the reader cannot split keeps the verdict of the base → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
+- [x] `push_only` alone decides whether a pull request event is ruled out → `tests/test_production_environment.py::test_an_environment_expression_table`
+- [x] Logic: a comparison of base and head over generated expressions finds no other change → N/A — the base code is not in the test tree; the run and its counts go in Verification
 
 ## Baseline + execution
 
@@ -95,7 +95,7 @@ N/A — nothing visible changes but the absence of one finding line.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: Red first: 15 failed and 20 passed on the unchanged code. After the fix: the five release test files give 640 passed and the 1 baseline failure. A comparison of base and head, with its own evaluator of the expression, over 90,000 generated workflows: 4,177 changed, each only by a dropped pull request finding with no production on any tried assignment; 0 new findings; 0 changed push findings. The same comparison with the call rule removed reports unsound cases, so it can fail. The smallest reproduction loses the production line and keeps the staging line. The rule reports 0 findings on this repository and on its two skill submodules, on base and head, and it adds no refusal.
 E2E: N/A — no person takes a journey; the tests call the rule that `check` runs on real workflow text.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model or paid call.
