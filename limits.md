@@ -414,7 +414,9 @@ The others have limits:
 - React Doctor is not used. Forty rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
 - Fallow judges with its own limits for complexity and copies, and a project cannot change them.
 - The texts `fallow-ignore` and `@expected-unused` are findings in a string too, not only in a comment.
-- A copy between two test files is never named.
+- A copy between two test files or two mock files is never named.
+- The branches of an Angular template count for its complexity, but not for the risk score.
+- A generated file with the text `fallow-ignore-file` has no finding, also when nothing uses it.
 - A file that only an `.ignore` file above the project hides is `fallow/not-read`, and the answer does not name that file. A Vue or Svelte file that is hidden so is not named at all.
 - A test file is `fallow/unused-file` when its package has no `test` script that starts `bun test` and no `@types/bun`.
 - A link to a file of the project is judged only for its use. Its text is judged at its target.
