@@ -75,6 +75,15 @@ def test_a_capture_says_whether_its_picture_holds_each_element_where_measured(
     assert record.get("unmoved", False) is unmoved
 
 
+def left_out(
+    tmp_path: Path, project: Path, image: Path, items: list[str]
+) -> list[tuple[object, object]]:
+    """Each item that `look` did not count when the reviewer says these, with its reason."""
+    install_agent(tmp_path, "claude", 1, answer(1, "; ".join(items)))
+    looked = run_look(project, "claude", [image])
+    return [(entry["item"], entry["reason"]) for entry in not_counted(looked)]
+
+
 def orders(late: str) -> str:
     return (
         "<main><h1>Orders</h1><p>Alpha order is ready</p>"
@@ -95,11 +104,7 @@ def test_look_skips_an_old_item_on_the_unchanged_part_of_a_real_page(
     monkeypatch.setenv("PATH", fakes)
     old = "image-1.png: Alpha order is ready [judgement] looks off"
     new = "image-1.png: Beta order is late [judgement] looks off"
-    install_agent(tmp_path, "claude", 1, answer(1, f"{old}; {new}"))
-    record = run_look(project, "claude", [image])
-    assert [(entry["item"], entry["reason"]) for entry in not_counted(record)] == [
-        (old, "same on the base")
-    ]
+    assert left_out(tmp_path, project, image, [old, new]) == [(old, "same on the base")]
 
 
 def panel(label: str) -> str:
@@ -166,7 +171,7 @@ def test_look_judges_an_element_of_a_real_page_by_its_recorded_box(
     skipped: list[str] | None,
     covered: str | None,
 ) -> None:
-    """The capture records no box for the page behind a modal panel, so its items count. A fixed bar that the base has too does not stop the compare, and neither does another page height."""
+    """A block behind a modal panel that reaches under it counts. A fixed bar that the base has too does not stop the compare, and neither does another page height."""
     project = look_project(tmp_path, monkeypatch)
     fakes = os.environ["PATH"]
     monkeypatch.setenv("PATH", PATH)
@@ -179,9 +184,244 @@ def test_look_judges_an_element_of_a_real_page_by_its_recorded_box(
     assert covers.get("Alpha order is ready") == covered
     monkeypatch.setenv("PATH", fakes)
     items = [f"image-1.png: {name} [judgement] looks off" for name in said]
-    install_agent(tmp_path, "claude", 1, answer(1, "; ".join(items)))
-    looked = run_look(project, "claude", [image])
-    assert [(entry["item"], entry["reason"]) for entry in not_counted(looked)] == [
+    assert left_out(tmp_path, project, image, items) == [
         (f"image-1.png: {name} [judgement] looks off", "same on the base")
         for name in skipped or said
     ]
+
+
+PANEL = "position:fixed;top:0;right:0;bottom:0;width:360px;background:#fff"
+HELD = "<h2>Filters</h2><input placeholder='Delta note'>"
+MODALS = {
+    "a modal panel": (
+        f"<div role=dialog aria-modal=true aria-label=Filters style='{PANEL}'>"
+        f"{HELD}</div>"
+    ),
+    "a dialog element": (
+        f"<dialog style='{PANEL};left:auto;height:100%;max-height:100%;margin:0;"
+        f"padding:0;border:0'>{HELD}</dialog>"
+        "<script>document.querySelector('dialog').showModal()</script>"
+    ),
+}
+
+
+def under(modal: str, late: str) -> str:
+    return (
+        "<main><p style='width:300px'>Alpha order is ready</p>"
+        "<p style='width:300px'>Mail bob@example.com</p>"
+        f"<p style='width:300px;margin-top:300px{late}'>Beta order is late</p>"
+        f"<p style='margin-top:100px'>Gamma order waits</p>"
+        f"<p style='width:300px'>Delta note</p></main>{modal}"
+    )
+
+
+@pytest.mark.parametrize("modal", MODALS.values(), ids=MODALS)
+def test_look_compares_the_page_behind_a_real_dialog(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    modal: str,
+) -> None:
+    """The boxes behind the dialog are in the record for the compare only: no measured value, finding or reviewer fact holds them."""
+    from look_facts import key_text, measured_text
+
+    project = look_project(tmp_path, monkeypatch)
+    fakes = os.environ["PATH"]
+    monkeypatch.setenv("PATH", PATH)
+    branch_off(project)
+    shot(project, tmp_path, site, browser, "before", under(modal, ""))
+    next_head(project)
+    after = under(modal, ";color:#a00000")
+    image = shot(project, tmp_path, site, browser, "after", after)
+    written = image.with_suffix(".json").read_text()
+    record = json.loads(written)
+    measured = record["measured"]
+    view = measured["view"]
+    assert [row[0] for row in view["items"]] == ["Filters", "INPUT"]
+    assert {"Filters", "Delta note"} <= set(view["dialogNames"])
+    assert {"Alpha order is ready", "Beta order is late"} <= {
+        row[0] for row in view["behind"]
+    }
+    assert view["dialog"] == [[920, 0, 360, 900]]
+    assert "bob@example.com" not in written
+    elsewhere = {key: value for key, value in measured.items() if key != "view"}
+    facts = measured_text(measured) + key_text(measured)
+    assert "order" not in facts + json.dumps([elsewhere, record["findings"]])
+    monkeypatch.setenv("PATH", fakes)
+    said = ["Alpha order is ready", "Beta order is late", "Gamma order waits"]
+    said.append("Delta note")
+    items = [f"image-1.png: {name} [judgement] looks off" for name in said]
+    assert left_out(tmp_path, project, image, items) == [(items[0], "same on the base")]
+
+
+def modal_of(body: str, style: str = PANEL) -> str:
+    return (
+        "<div role=dialog aria-modal=true aria-label=Filters "
+        f"style='{style}'><h2>Filters</h2>{body}</div>"
+    )
+
+
+def shadowed(tag: str, mode: str, colour: str) -> str:
+    return (
+        f"<{tag} id=held></{tag}><script>held.attachShadow({{mode:'{mode}'}})"
+        ".innerHTML=\"<button style='height:60px;width:200px;"
+        f"background:{colour}'>Delta note</button>\"</script>"
+    )
+
+
+def framed(colour: str) -> str:
+    page = f"<body style='background:{colour}'>Delta note"
+    return f'<iframe style="width:300px;height:100px" srcdoc="{page}"></iframe>'
+
+
+def beside(tag: str, colour: str) -> str:
+    """An element whose content is not read, next to the one that changes."""
+    changed = f"<div style='height:60px;background:{colour}'></div>"
+    return f"<{tag} style='width:10px;height:10px'></{tag}>{changed}"
+
+
+def drawing(colour: str) -> str:
+    return (
+        "<svg width=300 height=100 aria-hidden=true>"
+        f"<text x=10 y=60 font-size=20 fill='{colour}'>Delta note</text></svg>"
+    )
+
+
+def titled(colour: str) -> str:
+    return (
+        "<button style='width:60px;height:60px'><svg width=30 height=30>"
+        f"<title>Delta note</title><rect width=30 height=30 fill='{colour}'/>"
+        "</svg></button>"
+    )
+
+
+def filled(colour: str, value: str = "Delta note") -> str:
+    return (
+        f"<input id=field style='height:60px;background:{colour}'>"
+        f"<script>field.value='{value}'</script>"
+    )
+
+
+def two_modals(colour: str) -> str:
+    """The name is on the first open modal; the last one does not hold it."""
+    field = f"<input placeholder='Delta note' style='height:60px;background:{colour}'>"
+    centre = "position:fixed;left:400px;top:300px;width:400px;height:300px"
+    return modal_of(field) + modal_of("", centre)
+
+
+def drawn_by_style(colour: str, content: str) -> str:
+    return (
+        f"<style>#held::before{{content:{content}}}</style>"
+        f"<button id=held data-say='Delta note' style='height:60px;background:{colour}'></button>"
+    )
+
+
+def reused(colour: str) -> str:
+    return (
+        "<svg width=0 height=0><defs><text id=part y=20>Delta note</text></defs></svg>"
+        f"<svg width=200 height=60 style='background:{colour}'><use href='#part'/></svg>"
+    )
+
+
+BEFORE, AFTER = "#ffffff", "#ff8800"
+# `HUE` stands for the colour that the change gives the element on the dialog.
+UNSEEN = {
+    "SVG text": modal_of(drawing("HUE")),
+    "an SVG title": modal_of(titled("HUE")),
+    "a custom element with an open root": modal_of(shadowed("x-held", "open", "HUE")),
+    "a custom element with a closed root": modal_of(
+        shadowed("x-held", "closed", "HUE")
+    ),
+    "a plain element with an open root": modal_of(shadowed("div", "open", "HUE")),
+    "a text of a style sheet": modal_of(drawn_by_style("HUE", '"Delta note"')),
+    "an attribute that a style sheet draws": modal_of(
+        drawn_by_style("HUE", "attr(data-say)")
+    ),
+    "a reused SVG part": modal_of(reused("HUE")),
+    "a frame": modal_of(framed("HUE")),
+    "an object": modal_of(beside("object", "HUE")),
+    "an embed": modal_of(beside("embed", "HUE")),
+    "a first modal of two": two_modals("HUE"),
+    "a filled text field": modal_of(filled("HUE")),
+    "a filled textarea": modal_of(
+        "<textarea style='height:60px;background:HUE'>Delta note</textarea>"
+    ),
+}
+
+
+def changed_dialog(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    before: str,
+    after: str,
+) -> tuple[list[tuple[object, object]], str]:
+    """What `look` does not count of an item named `Delta note`, which the page behind also has, and the head record."""
+    project = look_project(tmp_path, monkeypatch)
+    fakes = os.environ["PATH"]
+    monkeypatch.setenv("PATH", PATH)
+    branch_off(project)
+    page = "<main><p style='width:300px'>Delta note</p></main>"
+    shot(project, tmp_path, site, browser, "before", page + before)
+    next_head(project)
+    image = shot(project, tmp_path, site, browser, "after", page + after)
+    monkeypatch.setenv("PATH", fakes)
+    items = ["image-1.png: Delta note [judgement] looks off"]
+    return left_out(tmp_path, project, image, items), image.with_suffix(
+        ".json"
+    ).read_text()
+
+
+# The names of each dialog with one of these could be read, so the record holds the page behind.
+READ = (
+    "SVG text",
+    "a text of a style sheet",
+    "an attribute that a style sheet draws",
+    "a reused SVG part",
+    "an SVG title",
+    "a first modal of two",
+)
+READ += ("a filled text field", "a filled textarea")
+
+
+@pytest.mark.parametrize("case", UNSEEN)
+def test_a_changed_dialog_element_is_not_judged_by_one_of_its_name_behind(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    dialog = UNSEEN[case]
+    skipped, written = changed_dialog(
+        tmp_path,
+        site,
+        browser,
+        monkeypatch,
+        dialog.replace("HUE", BEFORE),
+        dialog.replace("HUE", AFTER),
+    )
+    assert skipped == []
+    assert ("behind" in json.loads(written)["measured"]["view"]) is (case in READ)
+
+
+def test_the_record_does_not_hold_the_value_of_a_text_field_on_a_dialog(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A value that nothing behind has leaves the item behind not counted."""
+    dialog = modal_of(
+        filled("#ffffff", "Typed secret words")
+        + "<textarea id=memo></textarea><script>memo.value='Private memo words'</script>"
+    )
+    after = dialog + "<i style='position:absolute;left:0;top:700px'>z</i>"
+    skipped, written = changed_dialog(
+        tmp_path, site, browser, monkeypatch, dialog, after
+    )
+    assert [reason for _, reason in skipped] == ["same on the base"]
+    assert "Typed secret" not in written
+    assert "Private memo" not in written
