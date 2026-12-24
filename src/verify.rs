@@ -590,9 +590,14 @@ fn verify_changed(
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
     let rules = match &ran {
-        Some(ran) if tested.outcome == Outcome::Pass => {
-            Some(reuse.rules(loaded, &dir, &scope, ran, changed.as_deref())?)
-        }
+        Some(ran) if tested.outcome == Outcome::Pass => Some(reuse.rules(
+            loaded,
+            &dir,
+            &scope,
+            ran,
+            changed.as_deref(),
+            &options.tools.bun,
+        )?),
         _ => None,
     };
     let rules_ran = matches!(&rules, Some(test_rules::Answer::Done { hit: false, .. }));
@@ -1093,6 +1098,7 @@ impl Reuse {
         scope: &Scope,
         ran: &Ran,
         changed: Option<&[covered::Changed]>,
+        bun: &work::Tool,
     ) -> Result<test_rules::Answer, CheckError> {
         let starts: Vec<test_rules::Start> = ran
             .starts
@@ -1112,6 +1118,7 @@ impl Reuse {
             store: self.store.as_ref(),
             is_stored: self.hit,
             changed,
+            bun,
         })
     }
 
