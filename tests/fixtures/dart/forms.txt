@@ -1315,3 +1315,196 @@ class P {
   int get a => b; //!d-
   final b = [1].length; //!m-
 }
+=== steps_more | $afterThrow();;$loop(false);;$onlyStatic();;$Holder();;$lazy(1, false);;$tries(null);;$held(false);;try { $rethrows(); } catch (_) {}
+int one() => 1; //!d-
+int afterThrow() { //!d-
+  try { //!d-
+    throw StateError('x'); //!d-
+    return 1; //!dd
+  } on StateError { //!d-
+    return 2; //!d-
+  }
+}
+int loop(bool a) { //!d-
+  for (; a; //!d-
+      one()) { //!dd
+    one(); //!dd
+  }
+  const done = 1; //!d-
+  return done; //!d-
+}
+int onlyStatic() => Tools.run(); //!d-
+class Tools {
+  int z = one(); //!mm
+  static int run() => 1; //!d-
+}
+class Holder {
+  int z = one(); //!m-
+  final int Function() back = () => 1; //!-d
+  final waits = const [Duration(seconds: 1)];
+}
+class Waits {
+  final waits = const [Duration(seconds: 1)];
+}
+int lazy(int? a, bool b) { //!d-
+  a ?? //!d-
+      one(); //!dd
+  const c = 1; //!d-
+  b && //!d-
+      one() == 1; //!dd
+  const d = 1; //!d-
+  !b || //!d-
+      one() == 1; //!dd
+  const e = 1; //!d-
+  !b //!d-
+      ? 1 //!d-
+      : one(); //!dd
+  const f = 1; //!d-
+  assert(!b, //!d-
+      one()); //!dd
+  const g = 1; //!d-
+  a //!d-
+      ?.compareTo(one()); //!d-
+  const h = 1; //!d-
+  [ //!d-
+    if (b) //!d-
+      one(), //!dd
+  ];
+  const i = 1; //!d-
+  [ //!d-
+    for (final x in <int>[]) //!d-
+      one() + x, //!dd
+  ];
+  const j = 1; //!d-
+  return 1; //!d-
+}
+int tries(String? s) { //!d-
+  s //!d-
+      ?.compareTo( //!dd
+          'a'.trim()); //!dd
+  const z = 1; //!d-
+  try { //!d-
+  } catch (e) { //!d-
+    one(); //!dd
+  }
+  const a = 1; //!d-
+  do { //!d-
+    if (a == 1) break; //!d-
+    one(); //!dd
+  } while (one() == 2); //!dd
+  const b = 1; //!d-
+  if ((1, 2) case (3, 4)) { //!d-
+    one(); //!dd
+  }
+  const c = 1; //!d-
+  return a; //!d-
+}
+int take(int Function() f, Iterable<int> all) => 1; //!d-
+int held(bool b) { //!d-
+  take(() => 1, [ //!d-
+    if (b) //!d-
+      one(), //!dd
+  ]);
+  const a = 1; //!d-
+  take(() => 1, [ //!d-
+    for (final x in <int>[]) //!d-
+      one() + x, //!dd
+  ]);
+  const c = 1; //!d-
+  return a; //!d-
+}
+int rethrows() { //!d-
+  try { //!d-
+    throw StateError('x'); //!d-
+  } catch (_) { //!d-
+    one(); //!d-
+    rethrow; //!d-
+    return 1; //!dd
+  }
+}
+=== steps_last | $loop();;print($named(1));;$quiet(null, false);;$Shape()
+int one() => 1; //!dd
+void loop() { //!d-
+  for (final x in [1, 2]) { //!d-
+    if (x == 1) { //!d-
+      continue; //!d-
+      return; //!dd
+    }
+    break; //!d-
+    return; //!dd
+  }
+}
+String named(int a) => switch (a) { //!d-
+  1 => 'one', //!d-
+  2 => 'two', //!dd
+  _ => 'many', //!dd
+};
+int take(int Function() f, Iterable<int> all) => 1; //!d-
+int quiet(List<int>? all, bool b) { //!d-
+  all //!d-
+      ?[ //!dd
+          one()]; //!dd
+  const a = 1; //!d-
+  assert((() => true)(), //!d-
+      '${one()}'); //!dd
+  const c = 1; //!d-
+  take(() => 1, [ //!d-
+    for (; b; //!d-
+        one()) //!dd
+      1, //!dd
+  ]);
+  const d = 1; //!d-
+  take(() => 1, [ //!d-
+    if (a case 2 when //!d-
+        one() == 1) //!dd
+      1, //!dd
+  ]);
+  const e = 1; //!d-
+  return 1; //!d-
+}
+abstract class Shape {
+  factory Shape() => Square(); //!d-
+  int z = one(); //!mm
+}
+class Square implements Shape {
+  Square(); //!d-
+  @override
+  int z = 1; //!d-
+}
+=== steps_types | print([$kind('a'), $size(1), $Lazy().a, $Plain()]);;$quiet(1)
+int one() => 1; //!d-
+String kind(Object value) => switch (value) { //!d-
+  String _ => 'text', //!d-
+  int _ => 'number', //!dd
+  final other => 'other', //!dd
+};
+String size(int a) { //!d-
+  if (a == 1) { return 'small'; } //!d-
+  else { return 'large'; } //!dd
+}
+class Lazy {
+  late int a = one(); //!d-
+  int z = one(); //!m-
+}
+class Plain {
+  final name = #name;
+  final items = [
+    1, // first
+    2,
+  ];
+  final pair = (left: 1, right: 2);
+}
+class Host {
+  external int size;
+  external Host(); //!dd
+}
+int take(int Function() f, Iterable<int> all) => 1; //!d-
+int quiet(int all) { //!d-
+  take(() => 1, [ //!d-
+    if (all case String found //!d-
+        when found.isEmpty) //!dd
+      1, //!dd
+  ]);
+  const a = 1; //!d-
+  return a; //!d-
+}
