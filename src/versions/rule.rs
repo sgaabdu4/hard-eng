@@ -2,7 +2,7 @@ use crate::version_only::number::Version;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const DAY: u64 = 86_400;
+pub(super) const DAY: u64 = 86_400;
 /// In seconds. A release is offered when it is at least this old.
 pub const AGE: u64 = crate::packages::RELEASE_AGE_FLOOR;
 /// In seconds. A release that is this old and not taken is overdue.

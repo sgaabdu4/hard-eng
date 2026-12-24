@@ -152,7 +152,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
 }
 
 /// The words of a registry are data: one line, and not without an end.
-fn cut(why: &str) -> String {
+pub(super) fn cut(why: &str) -> String {
     const WIDTH: usize = 400;
     let line = plain::one_line(why);
     match line.char_indices().nth(WIDTH) {

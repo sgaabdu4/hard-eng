@@ -1,13 +1,14 @@
 //! The releases that the project does not take yet, each for some days and with its reason.
+use super::rule::{Known, Verdict, judge};
 use super::tell::date;
-use super::tree::Kind;
+use super::tree::{Held, Kind};
 use crate::git;
 use crate::packages::unix_seconds;
 use crate::plain;
 use crate::work::tool_command;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FILE: &str = "hard-eng.holds.json";
@@ -34,8 +35,16 @@ pub(super) struct Holds {
 }
 
 impl Holds {
-    pub(super) fn of(&self, key: &str) -> Option<&Hold> {
-        self.by_name.get(key)
+    /// The verdict without the held release, with the hold when it changes the verdict.
+    pub(super) fn judge(&self, held: &Held, known: &Known, read: u64) -> (Verdict, Option<&Hold>) {
+        let verdict = judge(&held.version, known, &BTreeSet::new(), read);
+        let Some(hold) = self.by_name.get(&held.key()) else {
+            return (verdict, None);
+        };
+        let barred = BTreeSet::from([hold.version.as_str()]);
+        let rest = judge(&held.version, known, &barred, read);
+        let is_used = rest != verdict;
+        (rest, is_used.then_some(hold))
     }
 }
 

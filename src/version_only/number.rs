@@ -102,7 +102,7 @@ pub(super) fn climbs(old: &str, new: &str) -> Result<(), String> {
 }
 
 /// The sign in front of a version, and the version.
-fn split<'a>(text: &'a str, signs: &[&'a str]) -> (&'a str, &'a str) {
+pub(crate) fn split<'a>(text: &'a str, signs: &[&'a str]) -> (&'a str, &'a str) {
     let found = signs.iter().find_map(|sign| {
         let rest = text.strip_prefix(sign)?;
         Some((*sign, rest))
@@ -132,7 +132,7 @@ pub(super) fn rises(old: &str, new: &str, signs: &[&str]) -> Result<(), String> 
     Ok(())
 }
 
-pub(super) const SIGNS: [&str; 3] = ["^", "~", ">="];
+pub(crate) const SIGNS: [&str; 3] = ["^", "~", ">="];
 
 #[derive(PartialEq)]
 enum Bound {

@@ -2,6 +2,10 @@
 
 mod actions;
 mod holds;
+mod manifest;
+mod move_actions;
+mod move_packages;
+mod moves;
 mod packages;
 mod refresh;
 pub mod rule;
@@ -17,8 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-const USAGE: &str =
-    "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>]";
+const USAGE: &str = "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>] | versions move [<name> ...] [--actions] [--root <dir>]";
 const NOT_KNOWN: u8 = 2;
 
 struct Asked {
@@ -61,6 +64,7 @@ impl Asked {
 pub(crate) fn command(words: &[&str]) -> ExitCode {
     let done = match words {
         ["refresh", rest @ ..] => Asked::parse(rest, false).map(|asked| refresh::run(&asked.root)),
+        ["move", rest @ ..] => moves::Order::parse(rest).map(|order| moves::run(&order)),
         rest => Asked::parse(rest, true).map(|asked| tell::run(&asked)),
     };
     match done {

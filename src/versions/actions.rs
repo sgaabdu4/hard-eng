@@ -6,7 +6,7 @@ use crate::packages::unix_seconds;
 use crate::version_only::split;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
 const FOLDER: &str = ".github/workflows";
@@ -14,6 +14,9 @@ const FOLDER: &str = ".github/workflows";
 /// The value of one `uses:`, as it stands in the text.
 struct Use<'a> {
     line: usize,
+    /// Where the value and the rest start in the text.
+    at: usize,
+    rest_at: usize,
     value: &'a str,
     /// The rest of the line behind the value.
     rest: &'a str,
@@ -64,10 +67,13 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
     }
 }
 
+pub(super) fn is_commit(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// The repository, the commit and the tag of `owner/name/path@<commit> # <tag>`.
 fn pin<'a>(one: &Use<'a>) -> Option<(&'a str, String, &'a str)> {
     let (path, commit) = one.value.split_once('@')?;
-    let is_commit = commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit());
     let end = path
         .match_indices('/')
         .nth(1)
@@ -75,7 +81,29 @@ fn pin<'a>(one: &Use<'a>) -> Option<(&'a str, String, &'a str)> {
     let name = path.get(..end).filter(|name| is_repo_name(name))?;
     let note = one.rest.trim_start().strip_prefix('#')?;
     let tag = note.split_whitespace().next()?;
-    (is_commit && order(tag).is_some()).then(|| (name, commit.to_ascii_lowercase(), tag))
+    (is_commit(commit) && order(tag).is_some()).then(|| (name, commit.to_ascii_lowercase(), tag))
+}
+
+/// The text with the pins of these repositories at another tag and commit. Nothing but the
+/// commit and the tag in the comment changes.
+pub(super) fn moved(text: &str, to: &BTreeMap<&str, (&str, &str)>) -> Option<String> {
+    let mut moved = text.to_owned();
+    for one in uses(text)?.iter().rev() {
+        let Some((name, old, tag)) = pin(one) else {
+            continue;
+        };
+        let Some((new_tag, commit)) = to.get(name) else {
+            continue;
+        };
+        if order(tag)? >= order(new_tag)? {
+            continue;
+        }
+        let tag_at = one.rest_at + one.rest.find(tag)?;
+        moved.replace_range(tag_at..tag_at + tag.len(), new_tag);
+        let commit_at = one.at + one.value.find('@')? + 1;
+        moved.replace_range(commit_at..commit_at + old.len(), commit);
+    }
+    Some(moved)
 }
 
 /// Each `uses:` of a step or a job. A comment and the text of a script have no place in the tree.
@@ -92,11 +120,15 @@ fn uses(text: &str) -> Option<Vec<Use<'_>>> {
             let value = node.child_by_field_name("value")?;
             let end = value.end_byte();
             let line = text.get(end..)?.lines().next().unwrap_or_default();
-            let line = line.trim_start_matches([' ', '}', ',']);
+            let rest = line.trim_start_matches([' ', '}', ',']);
+            let quoted = text.get(value.byte_range())?;
+            let open = quoted.trim_start_matches(['"', '\'']);
             found.push(Use {
                 line: value.start_position().row + 1,
-                value: text.get(value.byte_range())?.trim_matches(['"', '\'']),
-                rest: line,
+                at: end - open.len(),
+                rest_at: end + line.len() - rest.len(),
+                value: open.trim_end_matches(['"', '\'']),
+                rest,
             });
         }
         if cursor.goto_first_child() {

@@ -1,0 +1,344 @@
+//! Moves the due versions in the files of the working tree, and leaves the commit to its caller.
+use super::rule::{AGE, Known, Verdict};
+use super::tell::{Said, stays, stored};
+use super::tree::{Found, From, Held, Kind, Tree};
+use super::{Asked, holds, move_actions, move_packages, now};
+use crate::git::{self, GitError, shell_word};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+pub(super) struct Order {
+    asked: Asked,
+    names: BTreeSet<String>,
+    kind: Kind,
+}
+
+impl Order {
+    pub(super) fn parse(words: &[&str]) -> Option<Order> {
+        let (mut root, mut kind) = (None, Kind::Package);
+        let mut names = BTreeSet::new();
+        let mut words = words.iter();
+        while let Some(word) = words.next() {
+            match *word {
+                "--root" if root.is_none() => root = Some(*words.next()?),
+                "--actions" if kind == Kind::Package => kind = Kind::Action,
+                name if name.is_empty() || name.starts_with('-') => return None,
+                name => {
+                    names.insert(name.to_owned());
+                }
+            }
+        }
+        Some(Order {
+            asked: Asked {
+                root: PathBuf::from(root.unwrap_or(".")),
+                base: None,
+            },
+            names,
+            kind,
+        })
+    }
+}
+
+/// One name of one lock, or one action, with the release that all its places go to.
+pub(super) struct Step<'a> {
+    /// The folder of the lock.
+    pub(super) folder: &'a str,
+    pub(super) name: &'a str,
+    pub(super) to: String,
+    /// The commit of the new tag of an action.
+    pub(super) commit: Option<&'a str>,
+    /// The release is younger than the age that Bun is told, because it repairs a known fault.
+    pub(super) is_young: bool,
+    pub(super) held: Vec<&'a Held>,
+}
+
+impl Step<'_> {
+    fn line(&self) -> String {
+        let versions: BTreeSet<&str> = self.held.iter().map(|one| one.version.as_str()).collect();
+        let versions: Vec<&str> = versions.into_iter().collect();
+        let places: BTreeSet<(&str, Option<usize>)> = self
+            .held
+            .iter()
+            .map(|one| (one.file.as_str(), one.line))
+            .collect();
+        let places: Vec<String> = places
+            .into_iter()
+            .map(|(file, line)| line.map_or(file.to_owned(), |line| format!("{file}:{line}")))
+            .collect();
+        let kind = self.held.first().map_or("", |one| one.kind.word());
+        format!(
+            "{kind} {} {} -> {} in {}",
+            self.name,
+            versions.join(", "),
+            self.to,
+            places.join(", ")
+        )
+    }
+}
+
+/// Why a step cannot be made, line by line.
+pub(super) type Why = Vec<String>;
+
+/// The files as they were, so that a failure can give each byte back.
+pub(super) struct Before<'a> {
+    root: &'a Path,
+    texts: BTreeMap<String, String>,
+    dirty: Vec<String>,
+}
+
+impl<'a> Before<'a> {
+    pub(super) fn read(root: &'a Path, files: BTreeSet<String>) -> Result<Before<'a>, String> {
+        let text = |file: String| {
+            let bytes = git::read_project_file(root, &file);
+            let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+            text.map(|text| (file.clone(), text))
+                .ok_or_else(|| format!("{file} is no regular UTF-8 file"))
+        };
+        Ok(Before {
+            root,
+            texts: files.into_iter().map(text).collect::<Result<_, _>>()?,
+            dirty: git::uncommitted(root).map_err(|error| error.0)?,
+        })
+    }
+
+    pub(super) fn text(&self, file: &str) -> &str {
+        self.texts.get(file).map_or("", String::as_str)
+    }
+
+    pub(super) fn write(&self, file: &str, text: &str) -> Result<(), String> {
+        std::fs::write(self.root.join(file), text)
+            .map_err(|error| format!("{file} cannot be written: {}", error.kind()))
+    }
+
+    /// Gives each file its bytes back. An error means that the tree is not as before.
+    pub(super) fn restore(&self) -> Result<(), String> {
+        const REPAIR: &str = "Next step: look at git status, and take back what is not yours";
+        for (file, text) in &self.texts {
+            self.write(file, text)
+                .map_err(|why| format!("a move failed, and {why}. {REPAIR}"))?;
+        }
+        let now = git::uncommitted(self.root).map_err(|error| error.0)?;
+        match now.iter().find(|file| !self.dirty.contains(file)) {
+            Some(file) => Err(format!("a move failed and left {file} changed. {REPAIR}")),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The branch that the move is made on.
+fn branch(root: &Path) -> Result<String, String> {
+    const REPAIR: &str = "Next step: git switch -c <new branch>";
+    let failed = |error: GitError| error.0;
+    let dirty = git::uncommitted(root).map_err(failed)?;
+    if let Some(first) = dirty.first() {
+        return Err(format!(
+            "{first} is not committed, and a move starts from a clean tree. Next step: commit it or take it back"
+        ));
+    }
+    let Some(branch) = git::branch(root).map_err(failed)? else {
+        return Err(format!("HEAD names no branch. {REPAIR}"));
+    };
+    let is_default = match git::origin_default(root).map_err(failed)? {
+        Some(default) => default == branch,
+        None => ["main", "master"].contains(&branch.as_str()),
+    };
+    if is_default {
+        return Err(format!(
+            "{branch} is the default branch, and a move goes through a request. {REPAIR}"
+        ));
+    }
+    Ok(branch)
+}
+
+struct Plan<'a> {
+    steps: Vec<Step<'a>>,
+    lines: Vec<String>,
+    /// Actions that are due while packages move.
+    others: usize,
+}
+
+fn plan<'a>(
+    order: &Order,
+    here: &'a Found,
+    names: &'a BTreeMap<String, Result<Known, String>>,
+    (holds, read): (&holds::Holds, u64),
+) -> Result<Plan<'a>, String> {
+    let word = order.kind.word();
+    let is_there = |name: &String| {
+        here.held
+            .iter()
+            .any(|one| one.kind == order.kind && one.name == *name)
+    };
+    if let Some(name) = order.names.iter().find(|name| !is_there(name)) {
+        return Err(format!("no {word} {name} is in use here, so nothing moves"));
+    }
+    let now = now()?;
+    let mut steps: BTreeMap<(&str, &str, String), Step<'a>> = BTreeMap::new();
+    let mut lines = BTreeSet::new();
+    let mut others = BTreeSet::new();
+    for held in &here.held {
+        let is_named = order.names.contains(&held.name);
+        let known = match names.get(&held.key()) {
+            Some(Ok(known)) => known,
+            Some(Err(why)) if is_named && held.kind == order.kind => {
+                lines.insert(format!("not known {}: {why}", held.key()));
+                continue;
+            }
+            None if is_named && held.kind == order.kind => {
+                let repair = order.asked.repair();
+                lines.insert(format!(
+                    "not known {}: the last refresh did not ask for it. {repair}",
+                    held.key()
+                ));
+                continue;
+            }
+            _ => continue,
+        };
+        let (verdict, hold) = holds.judge(held, known, read);
+        let to = match &verdict {
+            Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
+            _ => {
+                if is_named && held.kind == order.kind {
+                    lines.insert(stays(held, (verdict, hold), known));
+                }
+                continue;
+            }
+        };
+        if held.kind != order.kind {
+            if held.kind == Kind::Action {
+                others.insert(&held.name);
+            }
+            continue;
+        }
+        if !order.names.is_empty() && !is_named {
+            continue;
+        }
+        let folder = match &held.from {
+            From::Bun { folder, .. } => folder,
+            From::Host { .. } | From::Tool(_) => "",
+        };
+        let released = known.releases.get(&to).copied().flatten();
+        let is_young = released.is_none_or(|released| released.saturating_add(AGE) > now);
+        let commit = known.commits.get(&to).map(String::as_str);
+        steps
+            .entry((folder, &held.name, to.clone()))
+            .or_insert_with(|| Step {
+                folder,
+                name: &held.name,
+                to,
+                commit,
+                is_young,
+                held: Vec::new(),
+            })
+            .held
+            .push(held);
+    }
+    Ok(Plan {
+        steps: steps.into_values().collect(),
+        lines: lines.into_iter().collect(),
+        others: others.len(),
+    })
+}
+
+pub(super) fn run(order: &Order) -> Result<Said, String> {
+    let root = order
+        .asked
+        .root
+        .canonicalize()
+        .map_err(|error| format!("the project folder cannot be read: {error}"))?;
+    let branch = branch(&root)?;
+    let copy = stored(&root, &order.asked)?;
+    let here = Tree::present(&root)?.read();
+    let holds = holds::read(&root, copy.read / super::rule::DAY);
+    let Plan {
+        steps,
+        mut lines,
+        others,
+    } = plan(order, &here, &copy.names, (&holds, copy.read))?;
+    let done = match order.kind {
+        Kind::Action => move_actions::run(&root, &steps)?,
+        Kind::Package | Kind::Tool => move_packages::run(&root, &steps)?,
+    };
+    let word = order.kind.word();
+    if steps.is_empty() {
+        lines.push(format!("hard-eng versions move: no {word} is due"));
+    }
+    let mut is_late = false;
+    let mut files = BTreeSet::new();
+    for (step, why) in steps.iter().zip(done) {
+        match why {
+            None => {
+                lines.push(format!("moved {}", step.line()));
+                files.extend(step.held.iter().map(|one| one.file.clone()));
+                if order.kind == Kind::Package {
+                    files.insert(move_packages::lock(step.folder));
+                }
+            }
+            Some(why) => {
+                is_late = true;
+                lines.push(format!("cannot move {}:", step.line()));
+                lines.extend(why.into_iter().map(|line| format!("  {line}")));
+            }
+        }
+    }
+    if !files.is_empty() {
+        lines.extend(steps_of_git(order, &branch, &files));
+    }
+    if others > 0 {
+        let (count, are) = if others == 1 {
+            ("1 action", "is")
+        } else {
+            (&*format!("{others} actions"), "are")
+        };
+        lines.push(format!(
+            "{count} {are} due too. Next step on a branch of its own: hard-eng versions move --actions"
+        ));
+    }
+    Ok(Said { lines, is_late })
+}
+
+fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<String> {
+    let at = |program: &str, flag: &str| {
+        if order.asked.root == Path::new(".") {
+            program.to_owned()
+        } else {
+            format!("{program} {flag} {}", shell_word(&order.asked.root))
+        }
+    };
+    let git = at("git", "-C");
+    let named: Vec<String> = files
+        .iter()
+        .map(|file| shell_word(Path::new(file)))
+        .collect();
+    let mut lines = vec!["Nothing is committed. Next steps:".to_owned()];
+    if order.kind == Kind::Package {
+        let folders = files
+            .iter()
+            .filter_map(|file| move_packages::folder_of_lock(file));
+        for folder in folders {
+            let folder = order.asked.root.join(folder);
+            let place = if folder.as_path() == Path::new(".") || folder.as_os_str().is_empty() {
+                String::new()
+            } else {
+                format!(" --cwd {}", shell_word(&folder))
+            };
+            lines.push(format!(
+                "  bun install --frozen-lockfile --ignore-scripts{place}"
+            ));
+        }
+    }
+    lines.extend([
+        format!("  {git} diff"),
+        format!("  {git} add -- {}", named.join(" ")),
+        format!("  {git} commit -m 'Move versions'"),
+        format!("  {git} push -u origin {}", shell_word(Path::new(branch))),
+        "  open the request with your own sign-in, so that its checks start".to_owned(),
+    ]);
+    if order.kind == Kind::Action {
+        lines.push(
+            "Keep packages out of this request: decide keeps a change of a workflow for a person"
+                .to_owned(),
+        );
+    }
+    lines
+}
