@@ -8,9 +8,9 @@ use crate::review_run::{Stored, is_documents_since, stored};
 use crate::service::{Owed, Step};
 use crate::small_change::{parts, small};
 use crate::stored_proof::{self, Fault};
+use crate::taken_proofs;
 use crate::version_only::{self, Answer as Moves};
 use crate::whole::some;
-use crate::taken_proofs;
 use crate::work::CheckError;
 use std::path::{Path, PathBuf};
 
