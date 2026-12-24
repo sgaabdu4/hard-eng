@@ -1,6 +1,6 @@
 # The capture finds content that moves when images and fonts arrive late (#1764 part 2)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -55,18 +55,19 @@ Authority: Autonomous — "Decide design questions yourself. Ask the owner only 
 
 ## Acceptance + steps
 
-- [ ] Logic: an image that keeps no space for itself is a finding, and one that keeps its space is not → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
-- [ ] Logic: a web font that swaps in and moves the content is a finding, and an optional font is not → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
-- [ ] Logic: a page that moves by itself gives no finding, and every other page has its markup and style rules back after the check → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
-- [ ] Logic: a capture reports the finding at each width with its score and the part that moved → `tests/test_ui_late_browser.py::test_a_capture_reports_a_late_picture_with_its_move_and_the_part_that_moved`
-- [ ] Logic: an old late image or late font is not new to the comparison with the base → `tests/test_ui_late_browser.py::test_an_old_late_arrival_is_not_new_to_the_comparison`
-- [ ] The score is compared with pages whose images and fonts really arrive late, and the Evidence line gives the number of pages and the differences → N/A — a timed comparison is not a repeatable test
-- [ ] The added time of one capture is measured on real pages and stands in the Evidence line → N/A — a measured time on real pages is not a repeatable test
-- [ ] The pull request says that late styles, the nightly tiers and Safari are not covered, and uses `Refs #1764` → N/A — text
-- [ ] a capture opens no added page for the check → N/A — the diff shows no open
-- [ ] No hook count rises, and no gate takes a capture → N/A — `hook_work.py` prints it
-- [ ] The coordinator gets the plan, because a changed page can get two new findings → N/A — a message
-- [ ] Risks names what a real slow link does and this check does not → N/A — text
+- [x] Logic: an image that keeps no space for itself is a finding, and one that keeps its space is not → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
+- [x] Logic: a web font that swaps in and moves the content is a finding, and an optional font is not → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
+- [x] Logic: a page that moves by itself gives no finding, and every other page has its markup and style rules back after the check → `tests/test_ui_late_browser.py::test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding`
+- [x] Logic: a capture reports the finding at each width with its score and the part that moved → `tests/test_ui_late_browser.py::test_a_capture_reports_a_late_picture_with_its_move_and_the_part_that_moved`
+- [x] Logic: an old late image or late font is not new to the comparison with the base → `tests/test_ui_late_browser.py::test_an_old_late_arrival_is_not_new_to_the_comparison`
+- [x] The score is compared with pages whose images and fonts really arrive late, and the Evidence line gives the number of pages and the differences → N/A — a timed comparison is not a repeatable test
+- [x] The added time of one capture is measured on real pages and stands in the Evidence line → N/A — a measured time on real pages is not a repeatable test
+- [x] The pull request says that late styles, the nightly tiers and Safari are not covered, and uses `Refs #1764` → N/A — text
+- [x] a capture opens no added page for the check → N/A — the diff shows no open
+- [x] No hook count rises, and no gate takes a capture → N/A — `hook_work.py` prints it
+- [x] The coordinator gets the plan, because a changed page can get two new findings → N/A — a message
+- [x] Risks names what a real slow link does and this check does not → N/A — text
+- [x] Logic: an agent case reads the changed rule text and leaves the answer to the judge (`capture-width-ends`) → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge`
 
 ## Baseline + execution
 
@@ -77,6 +78,8 @@ Execution: One builder. Order: this plan, the failing tests, the change, the gui
 ## Risks + recovery
 
 - Not measured, compared with a real slow link: late stylesheets, slow or late scripts, the order in which many images arrive, a font from a stylesheet of another site, a font rule inside `@media`, `@layer` or `@supports`, a CSS background image, an image in a shadow root or a frame, a time limit in the app that a slow reply passes, and the time that a person waits.
+- A page whose content security policy blocks `data:` images gets no `late-image` finding, because the empty image cannot load. The guide says so.
+- Images or fonts that do not come back within 3 s are not judged, so one file that never arrives cannot end the capture.
 - All images arrive at once here. On a real slow link they arrive one by one, so the score there can differ.
 - A page can get a new finding on its next change, when its base record is from an older Hard Eng.
 - The check runs after the picture and the record of the page facts, and each width already starts with its own page open, as before this change, so the check cannot change the record or the next width.
@@ -89,12 +92,21 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the runs after the change.
+Result: Passed
+Evidence: Without the change, the tests of `tests/test_ui_late_browser.py` that need the check fail; after it, all pass. The browser suites that use the capture: 407 of 408 tests passed, and the last one held an old count of page opens that belongs to part 1; it is corrected there. `check --static` and `--quick`: each gate passes. The rest shard: each gate passes except `source-freshness`, which gets HTTP 403 on this machine.
+Comparison with pages that are really slow: a small server sent the images or the font late. 25 of 25 made pages gave the same score to three decimals, and 6 of 6 widths of real pages came close (0.499 and 0.490, 0.148 and 0.148, 0.028 and 0.028).
+Real pages: 21 screens of three web projects with made-up data at three widths. `late-font` on 2 screens, `late-image` on none. 62 of 63 records are otherwise equal to part 1. The one other record had one more `fetch-waterfall`. That fault is measured before the new check runs at that width, and 6 further captures without this change did not show it, so chance is likely but not proved.
+Time: about 0.3 s for each width on most pages and up to 5 s on one, so less than one more page load. A finding adds 1 s, for the check that the page stays still.
+Review of the joined branch: a reader who did not write the code found a false finding for an image with a fixed height and an automatic width, a wait with no end, and an inline style that a strict style policy kept away. Each has a test that failed before its repair. A page that moves on during the proof of an empty busy region is now not proven, where the capture stopped before.
+A last fresh reader compared the score with the same pages on a really slow link and found false findings for a logo with only a height in a box that fits it, for sizes on a `<source>` and for padding, and a missed one for sizes of 0. Each has a test that failed before its repair.
+Agent case: one fresh agent (a subagent of the builder) answered ten questions from the guides alone, five of them on these rules and the added widths, and each answer is right by a rubric that was written first. It is a Claude agent. Codex is not tested: the owner chose the Claude test only for changed rule text.
+Reader: a first fresh reader named an unclear order of the two tries, missing blind spots and an unclear repair for fonts. A second one named two ways to read the font repair and two more blind spots. Each is reworded or added.
+Not checked: the review through `challenge`.
 E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending — written at the end of the task.
+Judged case, 24 Dec 2026, on a machine with a signed-in Claude, with `--judge --judge-agent claude`: `PASS     capture-width-ends #1    agent and judge are both claude`. Codex case: not run. The owner decided on 24 Dec 2026: 'No, test with Claude only'.
+Retro: the first model took the image away with no stand-in and reported an image that had its `width` and `height`; the empty stand-in repaired it. A wait of one second before each page made the check slow, so it now runs only after a finding. The count test of part 1 was not in the suites that part 1 ran; all suites with a capture now run. No escaped bug.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
