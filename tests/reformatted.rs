@@ -316,3 +316,29 @@ fn a_reformat_of_a_file_with_crlf_line_ends_is_no_change() -> Fine {
     assert_eq!(places(&said, "switch-offs-added"), [late], "{said}");
     Ok(())
 }
+
+#[test]
+fn a_formatted_file_whose_crlf_line_ends_setup_rewrites_has_no_change_of_its_own() -> Fine {
+    let loose = "export const same = (a: number) => a == 1;\r\n";
+    let repo = project("reformatted-ends", &[(OLD, loose)])?;
+    setup(&repo)?;
+    let said = passes(&repo, "check")?;
+    assert!(said.contains(LEFT_OUT), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_white_space_in_a_text_is_a_change_of_its_own() -> Fine {
+    let body = "export const same = (a: number) => a == 1;
+export const gap = `a  b`
+";
+    let repo = project("reformatted-text", &[(OLD, body)])?;
+    setup(&repo)?;
+    assert!(passes(&repo, "check")?.contains(LEFT_OUT));
+    repo.edit(OLD, |text| text.replace("`a  b`", "`a   b`"))?;
+    let (passed, said) = run(&repo, "check")?;
+    assert!(!passed, "{said}");
+    let loose = place(&repo, OLD, "a == 1")?;
+    assert_eq!(places(&said, "js-lint"), [loose], "{said}");
+    Ok(())
+}
