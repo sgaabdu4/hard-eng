@@ -96,7 +96,7 @@ Decision, the count is the number of different package lines. The same package w
 - [x] Logic: a registry that does not answer is asked one time in a run, and each later package is named as not asked (rule N) → `tests/test_osv_every_package.py::test_a_registry_that_does_not_answer_is_asked_one_time` and `tests/test_osv_every_package.py::test_another_registry_is_still_asked`
 - [x] Logic: a registry that answers is asked for each package, also when the answer is an error (rule N, the near miss) → `tests/test_osv_every_package.py::test_a_registry_that_answers_is_asked_for_each_package`
 - [x] The exit 0 case is a stated limit in Risks and in the pull request text (ruling 1) → N/A — a sentence, no behavior
-- [ ] Static, quick and the rest shard pass on the final head, and the changed test file passes with `CI=true` → N/A — the commands are the proof; the result is in Verification
+- [x] Static, quick and the rest shard pass on the final head, and the changed test file passes with `CI=true` → N/A — the commands are the proof; the result is in Verification
 - [x] Cost: the passing path has no added import, file open, process start, pattern compile or network call → N/A — the coordinator runs the hook cost comparison; the compile count of a fresh process is in Verification
 
 ## Baseline + execution
