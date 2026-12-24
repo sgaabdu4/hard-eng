@@ -221,7 +221,7 @@ fn base_commit(root: &Path) -> Result<String, NoBase> {
         .map_err(|error| format!("HEAD names no commit: {error}. Next step: make a commit."))?;
     let base = git::shell_word(Path::new(&format!("origin/{branch}")));
     Ok(git::merge_base(root, &head, &remote).map_err(|error| match error {
-        git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: run `git rebase {base}`."),
+        git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: commit your changes, then run `git rebase {base}`."),
         git::MergeBaseError::Git(error) => stepped(&error.0),
         _ if git::is_shallow(root) => format!("HEAD and `origin/{branch}` share no commit in this shallow clone. Next step: run `git fetch --unshallow origin`."),
         _ => format!("HEAD and `origin/{branch}` share no commit. Next step: start your branch from the base with `git switch -c <your branch> {base}`, and bring your changes to it."),
@@ -270,14 +270,16 @@ fn has_check(root: &Path) -> bool {
 
 /// The answer at the base, so that a change that breaks the project is not a project of another kind.
 fn had_check(root: &Path, base: &str) -> Result<bool, GitError> {
-    if !git::files_at(root, base, "pubspec.yaml")?.is_empty() {
-        return Ok(true);
+    match git::file_at(root, base, "package.json")? {
+        Some(manifest) => Ok(is_workspace(&manifest)),
+        None => Ok(!git::files_at(root, base, "pubspec.yaml")?.is_empty()),
     }
-    let manifest = git::file_at(root, base, "package.json")?;
-    Ok(manifest.is_some_and(|manifest| is_workspace(&manifest)))
 }
 
 const NO_CHECK: &str = "Hard Eng has no check for a project of this kind yet, so nothing was checked. Nothing has to be changed.";
+
+const GONE: &str = "With this change the project is no longer of a kind that Hard Eng checks, so nothing was checked.";
+const GONE_STEP: &str = "Next step: if you did not mean that, restore the root package.json or pubspec.yaml. Else tell the person that this project has no check any more.";
 
 /// A turn end that does not pass, and the state that a repeated one is compared by.
 struct Failure {
@@ -307,15 +309,22 @@ fn failure(
         .hash()
         .unwrap_or_else(|_| "no tree".into());
     let base = base_commit(&root);
-    let before = base
-        .as_ref()
-        .is_ok_and(|base| had_check(&root, base).unwrap_or(true));
-    if !before && !has_check(&root) {
+    let before = base.as_ref().map(|base| had_check(&root, base));
+    if !matches!(before, Ok(Err(_))) && !has_check(&root) {
+        let is_gone = matches!(before, Ok(Ok(true)));
         return Some(Failure {
-            state: format!("no check {tree}"),
-            lines: vec![NO_CHECK.into()],
-            same_files: true,
-            blocks: false,
+            state: if is_gone {
+                "gone".into()
+            } else {
+                format!("no check {tree}")
+            },
+            lines: if is_gone {
+                vec![GONE.into(), GONE_STEP.into()]
+            } else {
+                vec![NO_CHECK.into()]
+            },
+            same_files: !is_gone,
+            blocks: is_gone,
         });
     }
     let base = match base {
@@ -371,6 +380,9 @@ fn turn_end(
     }
     if repeated || !kept && input.stop_hook_active {
         let first = failure.lines.first().map_or("", String::as_str);
+        if first == GONE {
+            return Some(json!({ "systemMessage": GONE }));
+        }
         let same = if repeated && failure.same_files {
             ", and no file changed since the last report"
         } else {
