@@ -723,7 +723,7 @@ Time for the other events, on a machine of the same kind that also ran other wor
 
 ## Rows before and after a change of live data
 
-`hard-eng rows --ids <file> --before <file> --after <file>` compares two exports of a table. Each export is a JSON array of rows, or one row on each line, and each row has an `id`. The list has one id on each line. The command fails when a row outside the list changed, is new or is gone. It names the row and its fields and prints the undo, for at most 20 rows. A listed row that did not change is named too. Without `--after` it is the dry run: it counts the listed rows and fails when the export does not hold one of them. The command reads files only and never connects to a database.
+`hard-eng rows --ids <file> --before <file> --after <file>` compares two exports of a table. Each export is a JSON array of rows, or one row on each line, and each row has an `id`. The list has one id on each line. The command fails when a row outside the list changed, is new or is gone. It names the row, its fields and the undo, for at most 20 rows. It never prints a value, because a value can be private: the export from before the change holds them. A listed row that did not change is named too. Without `--after` it is the dry run: it counts the listed rows and fails when the export does not hold one of them. The command reads files only and never connects to a database.
 
 ## Questions and answers
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 type Tested = Result<(), Box<dyn Error>>;
 
-const BEFORE: &str = r#"[{"id": 1, "name": "a", "price": 1.10}, {"id": 2, "name": "b", "price": 2}, {"id": "x-3", "name": "c", "price": 3}]"#;
+const BEFORE: &str = r#"[{"id": 1, "name": "a", "price": 1.10}, {"id": 2, "name": "b", "price": 2}, {"id": "x-3", "name": "private", "price": 3}]"#;
 
 fn folder(name: &str, before: &str, after: &str, ids: &str) -> Result<PathBuf, Box<dyn Error>> {
     let root = scratch::scratch(name)?;
@@ -46,18 +46,19 @@ fn a_change_of_the_listed_rows_alone_passes() -> Tested {
 
 #[test]
 fn a_changed_added_or_deleted_row_outside_the_list_fails_with_its_undo() -> Tested {
-    let after = r#"[{"id": 1, "name": "A", "price": 1.10}, {"id": 2, "name": "B", "price": 2, "note": null}, {"id": 4, "name": "d", "price": 4}]"#;
+    let after = r#"[{"id": 1, "name": "A", "price": 1.10}, {"id": 2, "name": "B", "price": 2, "note": "private"}, {"id": 4, "name": "d", "price": 4}]"#;
     let root = folder("rows-outside", BEFORE, after, "1\n")?;
     let (code, text) = rows(&root, &AFTER)?;
     assert_eq!(code, Some(1), "{text}");
     for line in [
-        "row 2 is not in the list and changed in name, note. Undo: set name to \"b\", take note away",
+        "row 2 is not in the list and changed. Undo: put back name, note",
         "row 4 is not in the list and is new. Undo: delete it",
-        "row x-3 is not in the list and is gone. Undo: add {\"id\":\"x-3\",\"name\":\"c\",\"price\":3}",
+        "row x-3 is not in the list and is gone. Undo: add it again",
         "3 rows outside the list changed",
     ] {
         assert!(text.contains(line), "{line}\n{text}");
     }
+    assert!(!text.contains("private"), "{text}");
     Ok(())
 }
 
@@ -95,7 +96,7 @@ fn a_number_is_compared_digit_by_digit() -> Tested {
     let root = folder("rows-digits", before, after, "7\n")?;
     let (_, text) = rows(&root, &AFTER)?;
     assert!(
-        text.contains("row 1 is not in the list and changed in sum"),
+        text.contains("row 1 is not in the list and changed. Undo: put back sum"),
         "{text}"
     );
     Ok(())
@@ -117,7 +118,8 @@ fn a_file_that_cannot_be_read_as_rows_is_never_a_pass() -> Tested {
             "a stands two times",
         ),
         ("{\"rows\": [{\"id\": 1}]}", "1\n", "a row has no id"),
-        ("[1]", "1\n", "before.json"),
+        ("[1]", "1\n", "a row is no object"),
+        ("[\"private\"]", "1\n", "a row is no object"),
         ("", "1\n", "before.json is empty"),
         ("[]", "1\n", "before.json holds no row"),
         ("[{\"id\": 1}] x", "1\n", "before.json"),
@@ -130,6 +132,7 @@ fn a_file_that_cannot_be_read_as_rows_is_never_a_pass() -> Tested {
         let (code, text) = rows(&root, &AFTER)?;
         assert_eq!(code, Some(1), "{before}: {text}");
         assert!(text.contains(part), "{before}: {text}");
+        assert!(!text.contains("private"), "{text}");
     }
     let root = folder("rows-empty-after", BEFORE, "\n", "1\n2\nx-3\n")?;
     let (code, text) = rows(&root, &AFTER)?;

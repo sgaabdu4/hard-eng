@@ -51,14 +51,6 @@ impl Row {
         id.starts_with(|c: char| c == '-' || c.is_ascii_digit())
             .then(|| id.clone())
     }
-
-    fn text(&self) -> String {
-        let fields = self.0.iter();
-        let fields: Vec<String> = fields
-            .map(|(name, value)| format!("{}:{value}", serde_json::Value::from(&**name)))
-            .collect();
-        format!("{{{}}}", fields.join(","))
-    }
 }
 
 type Rows = BTreeMap<String, Row>;
@@ -69,7 +61,7 @@ fn read(file: &str) -> Result<Rows, String> {
     if text.trim().is_empty() {
         return Err(format!("{file} is empty. An export with no row is []"));
     }
-    let list: Vec<Row> = if text.trim_start().starts_with('[') {
+    let list: Vec<Box<RawValue>> = if text.trim_start().starts_with('[') {
         serde_json::from_str(&text).map_err(|error| told(&error))?
     } else {
         let lines = serde_json::Deserializer::from_str(&text).into_iter();
@@ -77,7 +69,11 @@ fn read(file: &str) -> Result<Rows, String> {
         list.map_err(|error: serde_json::Error| told(&error))?
     };
     let mut rows = Rows::new();
-    for row in list {
+    for raw in list {
+        if !raw.get().starts_with('{') {
+            return Err(told(&"a row is no object"));
+        }
+        let row: Row = serde_json::from_str(raw.get()).map_err(|error| told(&error))?;
         let id = row
             .id()
             .ok_or_else(|| told(&"a row has no id that is a text or a number"))?;
@@ -89,27 +85,22 @@ fn read(file: &str) -> Result<Rows, String> {
     Ok(rows)
 }
 
-/// What changed in one row, with the step that takes it back.
+/// What changed in one row, with the step that takes it back. It names fields and never a value, which can be private.
 fn change(before: Option<&Row>, after: Option<&Row>) -> Option<String> {
     let (before, after) = match (before, after) {
         (Some(before), Some(after)) if before == after => return None,
         (Some(before), Some(after)) => (&before.0, &after.0),
-        (Some(before), None) => return Some(format!("is gone. Undo: add {}", before.text())),
+        (Some(_), None) => return Some("is gone. Undo: add it again".into()),
         (None, Some(_)) => return Some("is new. Undo: delete it".into()),
         (None, None) => return None,
     };
     let names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
-    let changed = names
+    let changed: Vec<&str> = names
         .into_iter()
-        .filter(|name| before.get(*name) != after.get(*name));
-    let (names, undo): (Vec<&str>, Vec<String>) = changed
-        .map(|name| match before.get(name) {
-            Some(value) => (&**name, format!("set {name} to {value}")),
-            None => (&**name, format!("take {name} away")),
-        })
-        .unzip();
-    let (names, undo) = (names.join(", "), undo.join(", "));
-    Some(format!("changed in {names}. Undo: {undo}"))
+        .filter(|name| before.get(*name) != after.get(*name))
+        .map(|name| &**name)
+        .collect();
+    Some(format!("changed. Undo: put back {}", changed.join(", ")))
 }
 
 fn counted(count: usize) -> String {
@@ -180,7 +171,7 @@ fn compare(asked: &Asked) -> Result<String, String> {
         }
         let _ = write!(
             text,
-            "{} outside the list changed. The file {} holds each row as it was.",
+            "{} outside the list changed. Take the values from {}, which holds each row as it was.",
             counted(outside.len()),
             asked.before
         );
