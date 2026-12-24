@@ -282,7 +282,7 @@ fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine 
     for (file, body, _) in forms {
         put(&repo, &format!("{UI}/{file}.tsx"), body)?;
     }
-    let quiet = "export const SIZES = [1, 2];\nexport const Theme = { dark: true };\nexport type Shape = string;\nexport interface Row { id: string }\nexport function useRow() {\n  return 1;\n}\nexport class Store {\n  a = 1;\n}\nexport function Width(): number {\n  return 1;\n}\nexport const Height = (): number => 1;\nexport class Lost extends Error {}\nexport { Button } from \"./button\";\n";
+    let quiet = "export const SIZES = [1, 2];\nexport const Theme = { dark: true };\nexport type Shape = string;\nexport interface Row { id: string }\nexport function useRow() {\n  return 1;\n}\nexport class Store {\n  a = 1;\n}\nexport function Width(): number {\n  return 1;\n}\nexport const Height = (): number => 1;\nexport class Lost extends Error {}\nexport const Held = class {\n  a = 1;\n};\nexport { Button } from \"./button\";\n";
     put(&repo, &format!("{UI}/quiet.tsx"), quiet)?;
     put(
         &repo,

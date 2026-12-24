@@ -204,7 +204,7 @@ fn only_the_file_that_next_takes_as_a_page_is_judged_as_one() -> Fine {
         "packages/shared/web/next.config.ts",
         "const pageExtensions = [\"page.tsx\"];\nexport default { pageExtensions };\n",
     ));
-    files.push(("packages/shared/docs/next.config.ts", "import { all } from \"./all\";\n// pageExtensions: [\"jsx\"]\nexport default { pageExtensions: all };\n"));
+    files.push(("packages/shared/docs/next.config.ts", "import { all } from \"./all\";\n// pageExtensions: [\"jsx\"]\nexport default { pageExtensions: [...all, \"mdx\"] };\n"));
     let places = json!({
         "pages": [APP, "packages/shared/web/app", "packages/shared/docs/app"],
         "library": [UI],
