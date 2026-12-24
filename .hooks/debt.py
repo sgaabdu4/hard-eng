@@ -394,7 +394,7 @@ def holds_record_only(path: Path) -> bool:
     try:
         data = json.loads(path.read_text(), object_pairs_hook=once)
         kept: dict[str, object] = json.loads(parse(data).text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return cast("dict[str, object]", data).items() <= kept.items()
 
