@@ -242,7 +242,12 @@ fn run_checks(
                     jobs::LINT => lint_job(&context, lease),
                     _ => types_job(&context, &mut compiled, lease),
                 },
-            )?,
+            )
+            .inspect_err(|_| {
+                if refusal.is_none() {
+                    context.save_finished(&finished);
+                }
+            })?,
         };
         ledger.note_failure(&job);
         is_tree_checked = !hit && name != jobs::SWITCH_OFFS;
@@ -301,15 +306,8 @@ fn run_checks(
             };
             work::write_record_with(&context.stamp(), &job, evidence)?
         } else {
-            if let (Some(store), Some(_), None) = (&store, &entry, refusal)
-                && !job.skipped
-                && job.outcome == Outcome::Pass
-                && let Some(bytes) = context.saved_report(&job, &compiled)
-                && !bytes
-                    .windows(context.root.as_os_str().len())
-                    .any(|part| part == context.root.as_os_str().as_encoded_bytes())
-            {
-                let _ = store.save_report(&job.inputs, &bytes);
+            if entry.is_some() && refusal.is_none() {
+                context.save(&job, &compiled);
             }
             write_record(&context.stamp(), &job)?
         };
@@ -415,6 +413,32 @@ struct Recipe {
 }
 
 impl Context<'_> {
+    fn save(&self, job: &Job, compiled: &BTreeSet<String>) {
+        let root = self.root.as_os_str().as_encoded_bytes();
+        if let Some(store) = self.store
+            && !job.skipped
+            && job.outcome == Outcome::Pass
+            && let Some(bytes) = self.saved_report(job, compiled)
+            && !bytes.windows(root.len()).any(|part| part == root)
+        {
+            let _ = store.save_report(&job.inputs, &bytes);
+        }
+    }
+
+    /// Keeps the passed jobs of a run that is stopped. Starts no program, because the stop ends each one.
+    fn save_finished(&mut self, finished: &[(Job, bool, Option<Reusable>)]) {
+        self.disk.take();
+        self.judged.take();
+        for (job, hit, entry) in finished {
+            if !hit
+                && entry.is_some()
+                && matches!(self.reusable(job.name), Some(Ok(new)) if new.named.key == job.inputs)
+            {
+                self.save(job, &BTreeSet::new());
+            }
+        }
+    }
+
     fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
         if job.name != jobs::TYPES {
             return fs::read(&job.evidence).ok();
