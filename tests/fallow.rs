@@ -169,11 +169,15 @@ fn dead_code_copies_and_complexity_are_named_with_file_line_and_rule() -> Fine {
 }
 
 #[test]
-fn a_copy_in_a_generated_file_is_no_finding() -> Fine {
+fn a_generated_file_has_no_finding_but_that_it_is_not_used() -> Fine {
     let mut project = Project::new(&[
         ("packages/shared/src/one.ts", &long("one")),
         ("packages/shared/src/two.ts", &long("two")),
     ])?;
+    let of = |found: &Named, file: &str| -> Vec<String> {
+        let own = found.iter().filter(|one| one.0 == file);
+        own.map(|one| one.2.clone()).collect()
+    };
     let copies = |found: Named| {
         let rules = found
             .into_iter()
@@ -182,8 +186,15 @@ fn a_copy_in_a_generated_file_is_no_finding() -> Fine {
     };
     let both = ["packages/shared/src/one.ts", "packages/shared/src/two.ts"];
     assert_eq!(copies(project.named()?), both);
+    let own = ["unused-file", "code-duplication", "high-complexity"];
+    assert_eq!(
+        of(&project.named()?, both[0]),
+        own.map(|rule| format!("fallow/{rule}"))
+    );
     project.generated.insert(both[0].to_owned());
-    assert_eq!(copies(project.named()?), both[1..]);
+    let found = project.named()?;
+    assert_eq!(of(&found, both[0]), ["fallow/unused-file"]);
+    assert_eq!(copies(found), both[1..]);
     Ok(())
 }
 
@@ -193,6 +204,14 @@ fn no_file_of_the_project_hides_a_finding_in_silence() -> Fine {
     let plugin = r#"{"name":"x","detection":{"type":"fileExists","pattern":"package.json"},"entryPoints":["**/*.ts"]}"#;
     let lonely = "export const lonely = 1;\n";
     let kept = place(LONELY, None, "fallow/unused-file");
+    let money = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/money.ts"))?;
+    let expected_line = u32::try_from(money.lines().count())? + 1;
+    let tagged = |tag: &str| format!("{money}/** {tag} */\nexport const gone = 1;\n");
+    let (expected, public) = (tagged("@expected-unused"), tagged("@public"));
+    let raised = format!(
+        "// fallow-override-threshold-next-line maxCyclomatic=99 maxCognitive=99 -- reason\n{}",
+        long("lonely")
+    );
     for (path, text, wanted) in [
         (".fallowrc.json", off, kept.clone()),
         ("packages/shared/.fallowrc.json", off, kept),
@@ -226,6 +245,34 @@ fn no_file_of_the_project_hides_a_finding_in_silence() -> Fine {
             "// fallow-ignore-file\nexport const lonely = 1;\n",
             place(LONELY, Some(1), "fallow-ignore"),
         ),
+        (
+            "packages/shared/src/Dead.vue",
+            "<!-- fallow-ignore-file -->\n<template><p>a</p></template>\n",
+            place("packages/shared/src/Dead.vue", Some(1), "fallow-ignore"),
+        ),
+        (
+            "packages/shared/src/money.ts",
+            &expected,
+            place(
+                "packages/shared/src/money.ts",
+                Some(expected_line),
+                "@expected-unused",
+            ),
+        ),
+        (
+            "packages/shared/src/money.ts",
+            &public,
+            place(
+                "packages/shared/src/money.ts",
+                Some(expected_line + 1),
+                "fallow/unused-export",
+            ),
+        ),
+        (
+            LONELY,
+            &raised,
+            place(LONELY, Some(2), "fallow/high-complexity"),
+        ),
     ] {
         let found = Project::new(&[(LONELY, lonely), (path, text)])?.named()?;
         assert!(
@@ -235,6 +282,60 @@ fn no_file_of_the_project_hides_a_finding_in_silence() -> Fine {
     }
     let harmless = Project::new(&[(".ignore", "*.log\n")])?;
     assert_eq!(harmless.outcome()?, Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn a_folder_with_the_name_of_a_build_a_link_and_a_short_history_are_no_fault() -> Fine {
+    let index = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/index.ts"))?;
+    let used = ["build", "dist", "coverage"]
+        .map(|name| (name, format!("packages/shared/src/{name}/a.ts")));
+    let exports: String = used
+        .iter()
+        .map(|(name, _)| format!("export {{ {name} }} from \"./{name}/a\";\n"))
+        .collect();
+    let texts = used
+        .clone()
+        .map(|(name, _)| format!("export const {name} = 1;\n"));
+    let mut files: Vec<(&str, &str)> = used
+        .iter()
+        .zip(&texts)
+        .map(|((_, path), text)| (path.as_str(), text.as_str()))
+        .collect();
+    let index = format!("{index}{exports}");
+    files.push(("packages/shared/src/index.ts", &index));
+    let project = Project::new(&files)?;
+    let found = project.named()?;
+    assert!(
+        !found.iter().any(|one| one.2 == "fallow/not-read"),
+        "{found:?}"
+    );
+
+    let project = Project::new(&[])?;
+    let root = project.folder.path();
+    std::os::unix::fs::symlink("index.ts", root.join("packages/shared/src/link.ts"))?;
+    let git = |folder: &Path, words: &[&str]| -> Fine {
+        let mut command = Command::new("git");
+        command
+            .current_dir(folder)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+        assert!(command.args(words).status()?.success(), "{words:?}");
+        Ok(())
+    };
+    fs::write(root.join(".gitignore"), "node_modules\n")?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "one"])?;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "two"])?;
+    let first = root.join(".git/HEAD");
+    let head = Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "HEAD"])
+        .output()?;
+    assert!(first.is_file());
+    fs::write(root.join(".git/shallow"), &head.stdout)?;
+    let link = place("packages/shared/src/link.ts", None, "fallow/unused-file");
+    assert_eq!(project.named()?, [link]);
     Ok(())
 }
 
@@ -265,9 +366,11 @@ fn reports() -> (Value, Value, Value) {
         json!({ "files": ["a.ts"] }),
         json!({ "version": "2.1.0", "runs": [part(json!([finding]))] }),
         json!({
+            "kind": "combined",
+            "version": VERSION,
             "check": { "total_issues": 1 },
             "dupes": { "stats": { "clone_instances": 0 } },
-            "health": { "summary": { "files_analyzed": 1 } },
+            "health": { "summary": { "files_analyzed": 1 }, "findings": [] },
             "workspace_diagnostics": [],
         }),
     )
@@ -301,7 +404,11 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
             "{code:?}"
         );
     }
-    let changes: [Change; 12] = [
+    let changes: [Change; 16] = [
+        |_, _, facts| facts["kind"] = json!("health"),
+        |_, _, facts| facts["version"] = json!("3.0.0"),
+        |_, _, facts| facts["workspace_diagnostics"] = Value::Null,
+        |_, _, facts| facts["health"]["findings"] = Value::Null,
         |listed, _, _| listed["files"] = json!(["a.ts", "b.ts"]),
         |listed, _, _| *listed = json!({}),
         |_, findings, _| *findings = json!("cut"),
