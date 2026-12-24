@@ -61,13 +61,26 @@ const tapBox = (el) => {
 const spotsSeen = new Map();
 const FRAME = "header,nav,footer,[role=banner],[role=navigation],[role=contentinfo]";
 const PAGE_OWN = "main,article,aside,section,dialog,[role=main],[role=article],[role=complementary],[role=region],[role=dialog],[aria-modal=true]";
-const frameRegion = (el) => {
+const partOf = memo((el) => {
   let part = null;
   for (let n = el.closest(FRAME); n; n = n.parentElement && n.parentElement.closest(FRAME)) part = n;
-  if (!part || part.closest(PAGE_OWN)) return "";
-  return part.matches("footer,[role=contentinfo]") ? "footer" : part.matches("nav,[role=navigation]") ? "nav" : "header";
+  return part && !part.closest(PAGE_OWN) ? part : null;
+});
+const kindOf = (part) => part.matches("footer,[role=contentinfo]") ? "footer" : part.matches("nav,[role=navigation]") ? "nav" : "header";
+const frameRegion = (el) => { const part = partOf(el); return part ? kindOf(part) : ""; };
+const partBoxes = () => {
+  const held = new Map();
+  for (const el of els) {
+    const part = partOf(el);
+    if (!part) continue;
+    const b = info.get(el).b, u = held.get(part) || b;
+    held.set(part, { left: Math.min(u.left, b.left), top: Math.min(u.top, b.top), right: Math.max(u.right, b.right), bottom: Math.max(u.bottom, b.bottom) });
+  }
+  return [...held].map(([part, u]) => [kindOf(part), Math.floor(u.left), Math.floor(u.top), Math.ceil(u.right) - Math.floor(u.left), Math.ceil(u.bottom) - Math.floor(u.top)]);
 };
-const markSpot = (el, item) => { spotsSeen.set(item.at, (spotsSeen.get(item.at) || new Set()).add(frameRegion(el))); return item; };
+const spotEls = new Map();
+const markSpot = (el, item) => { const key = JSON.stringify(item); spotEls.set(key, (spotEls.get(key) || new Set()).add(el)); spotsSeen.set(item.at, (spotsSeen.get(item.at) || new Set()).add(frameRegion(el))); return item; };
+const spotCounts = () => Object.fromEntries([...spotEls].filter(([, seen]) => seen.size > 1).map(([key, seen]) => [key, seen.size]));
 const sharedParts = () => Object.fromEntries([...spotsSeen].filter(([, kinds]) => kinds.size === 1 && !kinds.has("")).map(([at, kinds]) => [at, [...kinds][0]]));"""
 BASE_JS = r"""const SCALE = SCALE_JSON;
 const firstText = (el, pick) => {
@@ -155,6 +168,7 @@ const cornerPx = (s, b) => {
 };
 const box = new Map(), anc = new Map(), shapes = [], seenShapes = new Set(), screenParts = [], lineRows = [];
 let emptyShare = null;
+const motions = new Set();
 for (const el of els) {
   const { s, b } = info.get(el);
   const parent = el.parentElement;

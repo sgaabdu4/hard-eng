@@ -1,4 +1,4 @@
-"""Whether the element of a judgement item looks the same as on the base: its measured boxes lie in pixels that the head picture and the base capture of the same screen share (see references/look.md)."""
+"""Whether the element of a judgement item looks the same as on the base: its measured boxes lie in pixels that the head picture and the base capture of the same screen share (see references/look.md). The new-page rule of `ui_new_page` compares a shared part of two routes with the same reader."""
 
 import hashlib
 import re
@@ -18,6 +18,7 @@ SAMPLES = {0: 1, 2: 3, 4: 2, 6: 4}
 NOT_CUT = ("", "the window")
 NUMBER_KEY = re.compile(r" #\d+$")
 Box = tuple[int, int, int, int, str, str]
+Area = tuple[int, int, int, int]
 Rows = dict[int, tuple[bytes, bytes]]
 
 
@@ -146,6 +147,41 @@ def differing_rows(base: Scan, head: Scan, last: int = 0) -> Rows:
     return rows
 
 
+def same_area(base: Scan, head: Scan, before: Area, after: Area) -> bool:
+    """Whether two areas (x, y, width, height) have one size, lie in their pictures and hold equal pixels."""
+    x, y, width, height = before
+    u, v = after[:2]
+    if after[2:] != (width, height) or min(x, y, u, v) < 0 or min(width, height) <= 0:
+        return False
+    inside = x + width <= base.width and u + width <= head.width
+    inside = inside and y + height <= base.height and v + height <= head.height
+    if not inside or base.bpp != head.bpp:
+        return False
+    old, new, bpp = _Pixels(base), _Pixels(head), base.bpp
+    return all(
+        old.get(y + n)[x * bpp : (x + width) * bpp]
+        == new.get(v + n)[u * bpp : (u + width) * bpp]
+        for n in range(height)
+    )
+
+
+def picture_of(evidence: Path, record: Mapping[str, object]) -> Scan | None:
+    """The scan of the picture of a capture record, or None when the file is gone, has other bytes or cannot be compared."""
+    from ui_proof import KEPT_CAPTURES
+
+    folder = KEPT_CAPTURES.get() or evidence / ".hard-eng/browser"
+    name = str(record.get("image"))
+    if Path(name).name != name:
+        return None
+    try:
+        png = (folder / name).read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(png).hexdigest() != record.get("sha256"):
+        return None
+    return scan_of(png)
+
+
 class Compared(NamedTuple):
     head: dict[str, list[Box]]
     base: dict[str, list[Box]]
@@ -241,21 +277,6 @@ class SameAsBase:
             for name in names
         )
 
-    def _picture(self, record: Mapping[str, object]) -> Scan | None:
-        from ui_proof import KEPT_CAPTURES
-
-        folder = KEPT_CAPTURES.get() or self.root / ".hard-eng/browser"
-        name = str(record.get("image"))
-        if Path(name).name != name:
-            return None
-        try:
-            png = (folder / name).read_bytes()
-        except OSError:
-            return None
-        if hashlib.sha256(png).hexdigest() != record.get("sha256"):
-            return None
-        return scan_of(png)
-
     def _compare(self, frame: str) -> list[Compared]:
         """The compare with each nearest base capture of the screen; empty when the head capture does not say that its picture holds each element where it was measured, or when one base picture cannot be compared."""
         from ui_regress import _same_screen
@@ -268,7 +289,7 @@ class SameAsBase:
         if not own or own.get("unmoved") is not True:
             return []
         shown = view_of(own)
-        after = self._picture(own)
+        after = picture_of(self.root, own)
         if not shown or not after or shown[0][0] != after.width:
             return []
         same = [
@@ -280,7 +301,7 @@ class SameAsBase:
         found: list[Compared] = []
         for record in nearest_captures(self.root, self.start, eligible):
             view = view_of(record)
-            before = self._picture(record)
+            before = picture_of(self.root, record)
             if not view or not before or view[0] != shown[0]:
                 return []
             if (before.width, before.bpp) != (after.width, after.bpp):
