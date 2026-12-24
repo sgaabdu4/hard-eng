@@ -197,7 +197,7 @@ fn a_new_version_is_one_commit_on_the_remote_base_and_open_work_stays() -> Fine 
 fn a_version_that_the_base_holds_opens_nothing_and_an_older_one_is_refused() -> Fine {
     let world = World::new("arrive-again")?;
     world.release("1.1.0", WRITES)?;
-    world.refused(&["names hard-eng 1.1.0, and origin/main names 1.2.0, which is newer"])?;
+    world.refused(&["names hard-eng 1.1.0, and the base commit names 1.2.0, which is newer"])?;
     world.release("1.3.0", WRITES)?;
     let (code, said) = world.moved(&[])?;
     assert_eq!(code, Some(0), "{said}");
@@ -263,6 +263,39 @@ fn a_new_version_that_cannot_install_tells_its_reason_and_leaves_nothing() -> Fi
     world.release("1.3.0", WRITES)?;
     let (code, said) = world.moved(&[])?;
     assert_eq!(code, Some(0), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_release_of_another_repository_never_starts() -> Fine {
+    let world = World::new("arrive-foreign")?;
+    let mark = world.dir.join("ran");
+    let named = mark.to_str().ok_or("no text")?;
+    let foreign = format!("#!/bin/sh\ntouch '{named}'\n");
+    world.release("1.3.0", &foreign)?;
+    let lock = fs::read_to_string(world.dir.join("release.lock"))?;
+    let lock = lock.replace("github.com/o/he/", "github.com/other/he/");
+    fs::write(world.dir.join("release.lock"), lock)?;
+    world.refused(&["names a release of other/he, and the base commit names one of o/he"])?;
+    assert!(!mark.exists() && !world.new_folder().exists());
+    Ok(())
+}
+
+#[test]
+fn a_hook_of_the_new_folder_that_fails_or_writes_a_file_leaves_nothing() -> Fine {
+    let world = World::new("arrive-checkout")?;
+    let hook = world.root.join(".git/hooks/post-checkout");
+    program(&hook, "#!/bin/sh\necho 'needs its packages' >&2\nexit 1\n")?;
+    world.refused(&["  needs its packages", "nothing is kept"])?;
+    assert!(!world.new_folder().exists());
+    program(&hook, "#!/bin/sh\necho x > made.txt\n")?;
+    world.refused(&["?? made.txt", "nothing is kept"])?;
+    assert!(!world.new_folder().exists());
+    fs::remove_file(hook)?;
+    let nested = "#!/bin/sh\ngit init -q nested\n";
+    world.release("1.3.0", nested)?;
+    world.refused(&["git add"])?;
+    assert!(!world.new_folder().exists());
     Ok(())
 }
 
