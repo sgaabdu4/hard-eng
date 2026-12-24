@@ -987,6 +987,42 @@ pub(crate) fn added_lines_matching(
     })
 }
 
+/// The file at `base` of each file that Git calls renamed in `tree`, by the path in `tree`.
+pub(crate) fn renames(
+    root: &Path,
+    base: &str,
+    tree: &str,
+) -> Result<BTreeMap<String, String>, GitError> {
+    let options = [
+        "diff",
+        "--raw",
+        "-z",
+        "--find-renames=50%",
+        "-l1000",
+        "--diff-filter=R",
+    ];
+    let out = git(
+        root,
+        &[&options, &DIFF_OPTIONS[1..], &[base, tree, "--"]].concat(),
+        None,
+    )?;
+    split_nul(&out)?
+        .chunks(3)
+        .map(|record| match record {
+            [meta, from, to] if meta.contains(" R") => Ok((to.clone(), from.clone())),
+            _ => Err(GitError(format!(
+                "git diff printed a rename that cannot be read: {record:?}"
+            ))),
+        })
+        .collect()
+}
+
+pub(crate) fn inserted_lines(base: &str, head: &str) -> BTreeSet<u32> {
+    let lines = source_lines(Source::Changed(base.to_owned(), head.to_owned()));
+    let numbers = lines.into_iter().flatten().map(|(number, _)| number);
+    numbers.collect()
+}
+
 fn has_no_lines(entry: &Entry) -> bool {
     let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
     match entry.status {
