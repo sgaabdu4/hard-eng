@@ -609,6 +609,10 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .collect();
     let mut origins = BTreeMap::new();
     for (path, (from, before)) in moved(&run, &named)? {
+        // A foreign file was never judged, so nothing in it is old.
+        if foreign::is_foreign(run.root, &from) {
+            continue;
+        }
         if let (Some(before), Some(now)) = (before, texts.get(&path)) {
             let lines = git::inserted_lines(&before, now);
             fresh.0.insert(path.clone(), Some(lines));
