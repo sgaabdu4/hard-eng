@@ -636,6 +636,65 @@ fn a_package_can_lose_its_last_tests_only_with_the_code_that_they_test()
     Ok(())
 }
 
+#[test]
+fn a_test_sees_the_same_clock_zone_whatever_the_machine_has() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-zone")?;
+    put(
+        &repo.root,
+        "packages/app-two/src/zone.test.ts",
+        "import { expect, test } from \"bun:test\";\n\ntest(\"zone\", () => {\n  expect(new Date(0).getHours()).toBe(0);\n  expect(new Date(2e10).getTimezoneOffset()).toBe(0);\n});\n",
+    )?;
+    let out = repo.run_with_env("verify", &[("TZ", "Asia/Tokyo")])?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cover_threshold_of_a_package_does_not_judge_code_that_no_line_of_the_change_touches()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-threshold")?;
+    let folder = repo.root.join("packages/app-two");
+    put(&folder, "bunfig.toml", "[test]\ncoverageThreshold = 1.0\n")?;
+    repo.append(
+        "packages/app-two/src/words.ts",
+        "\nexport function unreached(): number {\n  return 1;\n}\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a threshold"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append("packages/app-two/src/counter.test.ts", "\n// touched\n")?;
+    let out = repo.run("verify")?;
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_test_that_runs_out_of_time_is_named_as_one() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-timed-out")?;
+    let slow = "packages/app-two/src/slow.test.ts";
+    put(
+        &repo.root,
+        slow,
+        "import { test } from \"bun:test\";\n\ntest(\"slow\", async () => {\n  await Bun.sleep(300);\n}, 50);\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
+    let wanted = format!("{slow}:3 failed test: slow: test timed out");
+    assert!(errors.contains(&wanted), "{errors}");
+    Ok(())
+}
+
 fn put(root: &Path, relative: &str, body: &str) -> Result<(), Box<dyn Error>> {
     let path = root.join(relative);
     if let Some(parent) = path.parent() {
