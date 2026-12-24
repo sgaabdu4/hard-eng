@@ -365,7 +365,49 @@ fn a_feature_goes_only_together_with_its_files() -> Tested {
     fs::remove_dir_all(lab.root.join("evals"))?;
     lab.judged()?.refuses("eval-missing", "src/reply/send.ts");
     fs::remove_dir_all(lab.root.join("src/reply"))?;
-    lab.judged()?.passes("no feature");
+    let said = lab.judged()?;
+    said.passes("p95_ms at most 4000, test_per_1000 at least 500");
+    Ok(())
+}
+
+#[test]
+fn a_feature_whose_files_moved_does_not_lose_its_floors() -> Tested {
+    let lab = Lab::new("evals-moved")?;
+    fs::rename(lab.root.join("src/reply"), lab.root.join("src/answer"))?;
+    fs::remove_dir_all(lab.root.join("evals"))?;
+    lab.judged()?.refuses("eval-missing", "src/answer/send.ts");
+    let mut renamed = eval(json!({"test_per_1000": {"least": 0}}));
+    renamed["feature"] = json!("answer");
+    renamed["files"] = json!(["src/answer/send.ts", "src/answer/prompt.ts"]);
+    lab.put("evals/answer/hard-eng-eval.json", &renamed.to_string())?;
+    lab.judged()?
+        .refuses("eval-missing", "src/answer/prompt.ts");
+    Ok(())
+}
+
+/// The same text stood at both places before, so nothing moved.
+#[test]
+fn a_file_that_equals_one_of_a_feature_that_is_gone_is_not_that_feature() -> Tested {
+    let mut lab = Lab::unmeasured("evals-equal", "")?;
+    lab.put("src/copy.ts", "export const send = 1;\n")?;
+    lab.base = lab.commit("a copy")?;
+    fs::remove_dir_all(lab.root.join("src/reply"))?;
+    fs::remove_dir_all(lab.root.join("evals"))?;
+    lab.judged()?.passes("is gone, with the floors");
+    Ok(())
+}
+
+#[test]
+fn an_eval_that_goes_because_another_one_took_its_files_is_named() -> Tested {
+    let mut lab = Lab::new("evals-taken")?;
+    let mut second = eval(json!({"test_per_1000": {"least": 0}}));
+    second["feature"] = json!("second");
+    lab.put("evals/second/hard-eng-eval.json", &second.to_string())?;
+    lab.base = lab.commit("second")?;
+    fs::remove_file(lab.root.join(EVAL))?;
+    fs::remove_file(lab.root.join(RECORD))?;
+    lab.judged()?
+        .passes("reply: its eval evals/reply/hard-eng-eval.json is gone");
     Ok(())
 }
 
@@ -419,6 +461,16 @@ fn an_eval_that_the_program_cannot_read_is_refused_by_name() -> Tested {
         ("{".to_owned(), EVAL),
         (with("schema_version", json!(2)), "schema_version"),
         (with("feature", json!("")), "feature"),
+        (with("model", json!(" ")), "model"),
+        (with("effort", json!("low\u{1}")), "effort"),
+        (with("score", json!("")), "score"),
+        (with("files", json!([PROMPT, RECORD])), "its own record"),
+        (
+            eval(floors())
+                .to_string()
+                .replace("\"p95_ms\":", "\"test_per_1000\":{\"least\":1},\"p95_ms\":"),
+            "stands two times",
+        ),
         (with("other", json!(1)), "other"),
         (with("files", json!([])), "files"),
         (with("files", json!([PROMPT, PROMPT])), PROMPT),
@@ -453,8 +505,10 @@ fn a_damaged_record_is_refused() -> Tested {
     above["cases"]["case-1"]["runs"] = json!([11, 9, 9]);
     let twice = good.replacen("\"case-1\":", "\"case-2\":", 1);
     assert_ne!(twice, good);
+    let version = good.replacen("\"schema_version\": 1", "\"schema_version\": 2", 1);
     for (text, part) in [
         ("{}".to_owned(), "missing field"),
+        (version, "schema_version"),
         (above.to_string(), "case-1"),
         (twice, "case-2"),
     ] {
@@ -502,11 +556,32 @@ fn marks_are_taken_only_for_the_files_that_they_measured() -> Tested {
         all.insert("case-1".into(), json!({"of": of, "runs": runs}));
         json!(all)
     };
+    let all = |runs: usize| {
+        let case = json!({"of": CHECKS, "runs": vec![9; runs]});
+        names()
+            .map(|name| (name, case.clone()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut odd_name = all(3);
+    odd_name.insert("a case".into(), json!({"of": 1, "runs": [1, 1, 1]}));
+    let many_cases: BTreeMap<_, _> = (0..=100_000)
+        .map(|number| (format!("c{number}"), json!({"of": 1, "runs": [1, 1, 1]})))
+        .collect();
+    let (two_runs, odd_name) = (json!(all(2)), json!(odd_name));
+    let (many_runs, many_cases) = (json!(all(1001)), json!(many_cases));
     for (text, part) in [
         (marks(&digest, one(10, json!([9, 9])), p95()), "case-1"),
         (marks(&digest, one(10, json!([9, 9, 11])), p95()), "case-1"),
         (marks(&digest, one(0, json!([0, 0, 0])), p95()), "case-1"),
+        (
+            marks(&digest, one(1_000_001, json!([9, 9, 9])), p95()),
+            "case-1",
+        ),
         (marks(&digest, json!({}), p95()), "held-out"),
+        (marks(&digest, two_runs, p95()), "at least 3"),
+        (marks(&digest, odd_name, p95()), "no name"),
+        (marks(&digest, many_runs, p95()), "1000 runs"),
+        (marks(&digest, many_cases, p95()), "100000 cases"),
         (marks(&digest, good(), json!({})), "p95_ms"),
         ("[]".to_owned(), "marks"),
     ] {
@@ -565,6 +640,38 @@ fn a_listed_file_with_a_strange_name_or_other_line_ends_on_disk_is_measured() ->
     lab.put(EVAL, &more.to_string())?;
     lab.measure(cases(9, &[]))?;
     lab.judged()?.passes("reply");
+    Ok(())
+}
+
+/// `git add` of the person follows these settings, so the marks must be of the same bytes.
+#[test]
+fn the_own_git_settings_of_the_person_count_for_the_measured_bytes() -> Tested {
+    let lab = Lab::new("evals-person-git")?;
+    let settings = lab.top.with_file_name("gitconfig");
+    fs::write(&settings, "[core]\n\tautocrlf = true\n")?;
+    lab.put(PROMPT, "export const prompt = \"One line.\";\r\n")?;
+    let ask = || -> Result<String, Box<dyn Error>> {
+        let out = program()?
+            .args(["eval", "--feature", "reply"])
+            .env("GIT_CONFIG_GLOBAL", &settings)
+            .current_dir(&lab.root)
+            .output()?;
+        assert!(out.status.success(), "{out:?}");
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let before = ask()?;
+    lab.put(PROMPT, "export const prompt = \"One line.\";\n")?;
+    assert_eq!(before, ask()?);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listed_file_that_is_a_link_is_refused() -> Tested {
+    let lab = Lab::new("evals-link")?;
+    fs::remove_file(lab.root.join(PROMPT))?;
+    std::os::unix::fs::symlink("send.ts", lab.root.join(PROMPT))?;
+    lab.judged()?.refuses("eval-unreadable", PROMPT);
     Ok(())
 }
 
