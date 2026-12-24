@@ -58,6 +58,11 @@ pub fn reading(path: &str) -> Option<Reading> {
     matches!(name, Some("shellcheckrc" | ".shellcheckrc")).then_some(Reading::Settings)
 }
 
+/// Some rules count a line at more characters than Git does.
+pub(crate) fn has_own_line_ends(text: &str) -> bool {
+    tokens::normalize_lines(text) != text.replace("\r\n", "\n")
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bad {
