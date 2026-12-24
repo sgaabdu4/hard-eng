@@ -3,8 +3,9 @@
 mod expr;
 mod github;
 mod gitlab;
+mod names;
 
-use expr::{Can, Value};
+use expr::{Can, UNKNOWN, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const BY_REQUEST: &str = "production-deploy-by-request";
@@ -14,6 +15,30 @@ const WORKFLOWS: &str = ".github/workflows/";
 const LARGEST: usize = 1 << 20;
 
 const PRODUCTION: [&str; 4] = ["production", "prod", "prd", "live"];
+/// With one of these words the name is not the one of production, also when it holds a word for it.
+const BESIDE: [&str; 8] = [
+    "like", "plan", "preview", "previews", "review", "reviews", "stage", "staging",
+];
+/// With one of these words an unknown rest of the name does not matter.
+const NO_PRODUCTION: [&str; 17] = [
+    "branch",
+    "demo",
+    "dev",
+    "develop",
+    "development",
+    "ephemeral",
+    "feature",
+    "mr",
+    "non",
+    "not",
+    "pr",
+    "pre",
+    "qa",
+    "sandbox",
+    "test",
+    "testing",
+    "uat",
+];
 const RELEASES: [&str; 5] = ["main", "master", "production", "prod", "release"];
 const WORK: [&str; 9] = [
     "dev",
@@ -56,6 +81,8 @@ pub struct Judged {
     pub unknown: BTreeSet<Found>,
     /// Files that hold no pipeline that can be read, with the cause.
     pub unread: BTreeMap<String, String>,
+    /// What a pipeline takes in from a place that is not read.
+    pub apart: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// The texts of the repository by path, and the branch that work goes to when the project names one.
@@ -109,6 +136,8 @@ enum Start {
     OnPurpose,
     /// Another event, by its name.
     Event(String),
+    /// A push or a request on a branch whose name the files do not tell.
+    Unclear(Box<Start>),
 }
 
 impl Start {
@@ -127,6 +156,27 @@ impl Start {
             Start::Queue(_) => "a merge queue".to_owned(),
             Start::OnPurpose => "a start on purpose".to_owned(),
             Start::Event(name) => format!("the event `{name}`"),
+            Start::Unclear(start) => start.shown(),
+        }
+    }
+
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Start::Push(branch)
+            | Start::Request(branch)
+            | Start::Closed(branch)
+            | Start::Merged(branch)
+            | Start::Queue(branch) => Some(branch),
+            Start::Unclear(start) => start.branch(),
+            Start::Event(_) | Start::OnPurpose => None,
+        }
+    }
+
+    fn kind(&self) -> &'static str {
+        match self {
+            Start::Push(_) | Start::Merged(_) => BY_BRANCH,
+            Start::Unclear(start) => start.kind(),
+            _ => BY_REQUEST,
         }
     }
 
@@ -141,6 +191,7 @@ impl Start {
             Start::Request(_) | Start::Closed(_) | Start::Queue(_) => Some((BY_REQUEST, true)),
             Start::OnPurpose => None,
             Start::Event(_) => Some((BY_REQUEST, false)),
+            Start::Unclear(start) => Some((start.kind(), false)),
         }
     }
 }
@@ -156,19 +207,21 @@ struct Deploy {
     can: Can,
 }
 
+#[derive(Default)]
 struct Deploys {
     found: Vec<Deploy>,
     /// How many names the default branch can have.
     defaults: usize,
+    apart: BTreeMap<String, BTreeSet<String>>,
 }
 
-/// If the name of an environment stands for production. Words around an unknown part count, an unknown name does not.
+/// If the name of an environment stands for production.
 fn is_production(names: &[Value]) -> Can {
     let mut all = Can::default();
     for name in names {
         let can = match name {
             Value::Free | Value::Hidden | Value::Truthy | Value::List(_) => Can::HIDDEN,
-            Value::Text(text) if has_production_word(text) => Can::YES,
+            Value::Text(text) | Value::Shaped(text) => names_production(text),
             _ => Can::NO,
         };
         all.yes |= can.yes;
@@ -178,20 +231,40 @@ fn is_production(names: &[Value]) -> Can {
     all
 }
 
-fn has_production_word(text: &str) -> bool {
+fn names_production(text: &str) -> Can {
     let words: Vec<String> = text
-        .split(|c: char| !c.is_alphabetic())
+        .split(|c: char| !c.is_alphabetic() && c != UNKNOWN)
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
         .collect();
-    let is_before = words
-        .iter()
-        .any(|word| matches!(word.as_str(), "pre" | "non" | "not"));
-    !is_before && words.iter().any(|word| PRODUCTION.contains(&word.as_str()))
+    let has = |all: &[&str]| words.iter().any(|word| all.contains(&word.as_str()));
+    let is_before = words.windows(2).any(|two| {
+        matches!(two, [one, two] if ["pre", "non", "not"].contains(&one.as_str()) && PRODUCTION.contains(&two.as_str()))
+    });
+    if is_before || has(&BESIDE) {
+        Can::NO
+    } else if has(&PRODUCTION) {
+        Can::YES
+    } else if text.contains(UNKNOWN) && !has(&NO_PRODUCTION) {
+        Can::HIDDEN
+    } else {
+        Can::NO
+    }
 }
 
 /// The line that holds the key of a job. Only the place of a finding depends on it.
-fn line_of(text: &str, job: &str) -> u32 {
+fn line_of(text: &str, job: &str, is_below_jobs: bool) -> u32 {
+    let is_start = |line: &str| {
+        ["jobs", "'jobs'", "\"jobs\""].iter().any(|key| {
+            line.strip_prefix(key)
+                .is_some_and(|it| it.trim_start().starts_with(':'))
+        })
+    };
+    let skipped = text
+        .lines()
+        .position(is_start)
+        .filter(|_| is_below_jobs)
+        .unwrap_or(0);
     let is_key = |line: &str| {
         let line = line.trim_start_matches(|c: char| c.is_whitespace() || "{,".contains(c));
         ["", "'", "\""].iter().any(|mark| {
@@ -202,7 +275,7 @@ fn line_of(text: &str, job: &str) -> u32 {
         })
     };
     let named = format!("{job}:");
-    let lines = || text.lines().zip(1_u32..);
+    let lines = || text.lines().zip(1_u32..).skip(skipped);
     lines()
         .find(|(line, _)| is_key(line))
         .or_else(|| lines().find(|(line, _)| line.contains(&named)))
@@ -253,6 +326,7 @@ pub fn judge(project: &Project<'_>) -> Judged {
 
 impl Judged {
     fn weigh(&mut self, project: &Project<'_>, deploys: Deploys) {
+        self.apart.extend(deploys.apart);
         let is_open = |can: &Can| can.yes || can.hidden;
         let mut answers: BTreeMap<(String, String, Start), BTreeMap<String, Can>> = BTreeMap::new();
         // A default branch with which the job never deploys at all is not the one that the project has.
@@ -278,7 +352,7 @@ impl Judged {
             let is_each = cans.len() >= worlds && cans.values().all(|can| can.yes);
             let text = project.texts.get(&file).map_or("", String::as_str);
             let found = Found {
-                line: line_of(text, &job),
+                line: line_of(text, &job, file != GITLAB_FILE),
                 by: start.shown(),
                 file,
                 job,
@@ -297,15 +371,39 @@ impl Judged {
     }
 }
 
-/// A job that any branch starts needs no line for each named branch.
+/// A job that any branch starts needs no line for each named branch, and a branch none for a longer name.
 fn narrow(found: &mut BTreeSet<Found>) {
-    let any: BTreeSet<(String, String)> = found
+    let ways: BTreeSet<(String, String, String)> = found
         .iter()
-        .filter(|one| one.by == Start::Push(OTHER.to_owned()).shown())
-        .map(|one| (one.file.clone(), one.job.clone()))
+        .map(|one| (one.file.clone(), one.job.clone(), one.by.clone()))
         .collect();
-    let push = "a push to `";
+    let any = Start::Push(OTHER.to_owned()).shown();
+    let quoted = |by: &str| {
+        let (verb, rest) = by.split_once('`')?;
+        Some((verb.to_owned(), rest.strip_suffix('`')?.to_owned()))
+    };
     found.retain(|one| {
-        !one.by.starts_with(push) || !any.contains(&(one.file.clone(), one.job.clone()))
+        let Some((verb, name)) = quoted(&one.by).filter(|_| one.rule == BY_BRANCH) else {
+            return true;
+        };
+        let job = (one.file.clone(), one.job.clone());
+        let has_any = one.is_push() && ways.contains(&(job.0.clone(), job.1.clone(), any.clone()));
+        let is_longer = ways
+            .iter()
+            .filter(|(file, name, _)| (file, name) == (&job.0, &job.1))
+            .filter_map(|(_, _, by)| quoted(by))
+            .any(|(other, shorter)| other == verb && names::is_longer(&name, &shorter));
+        !has_any && !is_longer
     });
+}
+
+impl Found {
+    fn is_push(&self) -> bool {
+        self.by.starts_with("a push to ")
+    }
+
+    /// If a job that this way starts is started by the other way too.
+    pub(crate) fn is_within(&self, other: &Found) -> bool {
+        self.by == other.by || (self.is_push() && other.by == Start::Push(OTHER.to_owned()).shown())
+    }
 }

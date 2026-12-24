@@ -1,6 +1,6 @@
-use super::expr::{self, Can, Dialect, Expr, Value, Values, World};
+use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
+use super::names::Names;
 use super::{Branch, Deploy, Deploys, OTHER, Project, Start, WORKFLOWS, is_production};
-use fancy_regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
@@ -8,14 +8,7 @@ type Files = BTreeMap<String, Yaml>;
 type Inputs = BTreeMap<String, Values>;
 
 /// A person, a clock or a finished release starts these, on purpose.
-const ON_PURPOSE: [&str; 6] = [
-    "workflow_dispatch",
-    "schedule",
-    "release",
-    "repository_dispatch",
-    "deployment",
-    "deployment_status",
-];
+const ON_PURPOSE: [&str; 3] = ["workflow_dispatch", "schedule", "release"];
 const REQUESTS: [&str; 2] = ["pull_request", "pull_request_target"];
 const STATUS: [&str; 4] = ["success", "always", "failure", "cancelled"];
 /// The host allows ten levels of called workflows.
@@ -33,8 +26,8 @@ struct Run<'a> {
 struct Scene<'a> {
     run: &'a Run<'a>,
     inputs: &'a Inputs,
-    /// If each needed job can run. `None` stands outside the condition of a job.
-    needs: BTreeMap<String, Can>,
+    /// The results that each needed job can have.
+    needs: BTreeMap<String, Values>,
     /// If every job before this one runs.
     before: Can,
     matrix: Option<&'a Yaml>,
@@ -45,13 +38,35 @@ fn known(value: &str) -> Values {
 }
 
 impl Run<'_> {
+    /// A field that holds the branch, when the files do not tell its name.
+    fn is_hidden(&self, field: &str) -> bool {
+        match self.start {
+            Start::Unclear(start) if matches!(**start, Start::Push(_) | Start::Queue(_)) => {
+                matches!(field, "ref" | "ref_name" | "event.ref")
+            }
+            Start::Unclear(_) => {
+                let is_target = self.event == "pull_request_target";
+                matches!(field, "base_ref" | "event.pull_request.base.ref")
+                    || (is_target && matches!(field, "ref" | "ref_name"))
+            }
+            _ => false,
+        }
+    }
+
     fn github(&self, field: &str) -> Values {
         let is_request = REQUESTS.contains(&self.event);
         let is_target = self.event == "pull_request_target";
         let is_after = self.event == "workflow_run";
+        if self.is_hidden(field) {
+            return vec![Value::Hidden];
+        }
+        let start = match self.start {
+            Start::Unclear(start) => start,
+            start => start,
+        };
         match field {
             "event_name" => known(self.event),
-            "ref" => match self.start {
+            "ref" => match start {
                 Start::Push(branch) => known(&format!("refs/heads/{branch}")),
                 Start::Merged(branch) | Start::Closed(branch) | Start::Request(branch)
                     if is_target =>
@@ -64,11 +79,11 @@ impl Run<'_> {
                 Start::Queue(branch) => {
                     known(&format!("refs/heads/gh-readonly-queue/{branch}/pr-1"))
                 }
-                Start::Event(_) | Start::OnPurpose => {
+                Start::Event(_) | Start::OnPurpose | Start::Unclear(_) => {
                     known(&format!("refs/heads/{}", self.default))
                 }
             },
-            "ref_name" => match self.start {
+            "ref_name" => match start {
                 Start::Push(branch) => known(branch),
                 Start::Merged(branch) | Start::Closed(branch) | Start::Request(branch)
                     if is_target =>
@@ -77,7 +92,7 @@ impl Run<'_> {
                 }
                 Start::Merged(_) | Start::Closed(_) | Start::Request(_) => known("1/merge"),
                 Start::Queue(branch) => known(&format!("gh-readonly-queue/{branch}/pr-1")),
-                Start::Event(_) | Start::OnPurpose => known(self.default),
+                Start::Event(_) | Start::OnPurpose | Start::Unclear(_) => known(self.default),
             },
             "ref_type" => known("branch"),
             "base_ref" if is_request => known(self.branch),
@@ -90,11 +105,11 @@ impl Run<'_> {
                 .map(|action| Value::Text(action.clone()))
                 .collect(),
             "event.pull_request.merged" if is_request => {
-                vec![Value::Bool(matches!(self.start, Start::Merged(_)))]
+                vec![Value::Bool(matches!(start, Start::Merged(_)))]
             }
             "event.pull_request.base.ref" if is_request => known(self.branch),
             "event.pull_request.state" if is_request => {
-                known(if matches!(self.start, Start::Request(_)) {
+                known(if matches!(start, Start::Request(_)) {
                     "open"
                 } else {
                     "closed"
@@ -138,13 +153,10 @@ impl World for Scene<'_> {
         if let Some(rest) = name.strip_prefix("needs.")
             && let Some((job, field)) = rest.split_once('.')
         {
+            let skipped = known("skipped");
             return match self.needs.get(job) {
-                Some(can) if *can == Can::NO => {
-                    known(if field == "result" { "skipped" } else { "" })
-                }
-                Some(can) if field == "result" && !can.hidden => ["success", "failure"]
-                    .map(|end| Value::Text(end.into()))
-                    .to_vec(),
+                Some(ends) if field == "result" => ends.clone(),
+                Some(ends) if *ends == skipped => known(""),
                 _ => vec![Value::Hidden],
             };
         }
@@ -211,18 +223,7 @@ fn written(value: &Yaml, scene: &dyn World) -> Values {
         Yaml::String(text) => text.trim(),
         _ => return vec![Value::Hidden],
     };
-    let Some((before, rest)) = text.split_once("${{") else {
-        return known(text);
-    };
-    let Some((source, after)) = closed(rest) else {
-        return vec![Value::Hidden];
-    };
-    if before.is_empty() && after.is_empty() {
-        return expr::parse(source, Dialect::GitHub)
-            .map_or_else(|| vec![Value::Hidden], |read| expr::worked(&read, scene));
-    }
-    let mut made = vec![String::new()];
-    let mut has_unknown = false;
+    let mut pieces = Vec::new();
     let mut left = text;
     while let Some((before, rest)) = left.split_once("${{") {
         let Some((source, after)) = closed(rest) else {
@@ -230,32 +231,15 @@ fn written(value: &Yaml, scene: &dyn World) -> Values {
         };
         let values = expr::parse(source, Dialect::GitHub)
             .map_or_else(|| vec![Value::Hidden], |read| expr::worked(&read, scene));
-        let words: Vec<String> = values
-            .iter()
-            .map(|value| {
-                expr::plain(value).unwrap_or_else(|| {
-                    has_unknown = true;
-                    String::new()
-                })
-            })
-            .collect();
-        made = made
-            .iter()
-            .flat_map(|text| {
-                words
-                    .iter()
-                    .map(move |word| format!("{text}{before}{word}"))
-            })
-            .take(64)
-            .collect();
+        if before.is_empty() && after.is_empty() && pieces.is_empty() {
+            return values;
+        }
+        pieces.push(known(before));
+        pieces.push(values);
         left = after;
     }
-    made.iter_mut().for_each(|text| text.push_str(left));
-    let is_named = |text: &String| text.contains(|c: char| c.is_alphabetic());
-    if has_unknown && !made.iter().all(is_named) {
-        return vec![Value::Hidden];
-    }
-    made.into_iter().map(Value::Text).collect()
+    pieces.push(known(left));
+    expr::pieced(&pieces)
 }
 
 /// The text up to the `}}` that stands in no quotes.
@@ -306,6 +290,30 @@ fn words(value: Option<&Yaml>) -> Vec<String> {
     }
 }
 
+/// The host also skips a job when one before it fails.
+fn results(can: Can, is_after_others: bool) -> Values {
+    if can.hidden {
+        return vec![Value::Hidden];
+    }
+    let mut all = Vec::new();
+    if can.yes {
+        all.extend(["success", "failure", "cancelled"]);
+    }
+    if can.no || is_after_others {
+        all.push("skipped");
+    }
+    all.into_iter().map(|end| Value::Text(end.into())).collect()
+}
+
+/// A job of a file that a run reaches, and if the run gets to its deploy.
+type Reached = (String, String, Can);
+
+/// The called workflows of one run with what they are given.
+struct Calls<'a> {
+    files: &'a Files,
+    seen: BTreeMap<(String, String), Vec<Reached>>,
+}
+
 struct Workflow<'a> {
     file: &'a str,
     jobs: BTreeMap<String, &'a Yaml>,
@@ -325,6 +333,7 @@ impl<'a> Workflow<'a> {
     fn runs(&self, run: &Run<'_>, inputs: &Inputs) -> BTreeMap<String, Can> {
         let mut done: BTreeMap<String, Can> = BTreeMap::new();
         let mut before: BTreeMap<String, Can> = BTreeMap::new();
+        let mut ends: BTreeMap<String, Values> = BTreeMap::new();
         while done.len() < self.jobs.len() {
             let mut is_moved = false;
             for (name, job) in &self.jobs {
@@ -345,8 +354,9 @@ impl<'a> Workflow<'a> {
                 let needs = needed
                     .iter()
                     .map(|need| {
-                        let can = done.get(need).copied().unwrap_or(Can::HIDDEN);
-                        (need.to_lowercase(), can)
+                        let end = ends.get(need).cloned();
+                        let end = end.unwrap_or_else(|| vec![Value::Hidden]);
+                        (need.to_lowercase(), end)
                     })
                     .collect();
                 let scene = Scene {
@@ -368,6 +378,7 @@ impl<'a> Workflow<'a> {
                         }
                     }
                 };
+                ends.insert(name.clone(), results(can, !needed.is_empty()));
                 before.insert(name.clone(), all);
                 done.insert(name.clone(), can);
             }
@@ -384,9 +395,9 @@ impl<'a> Workflow<'a> {
         &self,
         run: &Run<'_>,
         inputs: &Inputs,
-        files: &Files,
+        calls: &mut Calls<'_>,
         depth: usize,
-    ) -> Vec<(String, String, Can)> {
+    ) -> Vec<Reached> {
         let mut found = Vec::new();
         let runs = self.runs(run, inputs);
         for (name, job) in &self.jobs {
@@ -407,14 +418,22 @@ impl<'a> Workflow<'a> {
             }
             if let Some(uses) = job.get("uses").and_then(Yaml::as_str) {
                 let given = given(job, &scene);
-                let called = local(uses).and_then(|path| Some((files.get_key_value(&path)?, path)));
+                let called = local(uses).and_then(|path| calls.files.get_key_value(&path));
                 match called {
-                    Some(((path, text), _)) if depth < DEEPEST_CALL => {
+                    Some((path, text)) if depth < DEEPEST_CALL => {
                         let inputs = filled(text, &given);
-                        let inner =
-                            Workflow::of(path, text).deploys(run, &inputs, files, depth + 1);
-                        let reached =
-                            |(file, job, goes): (String, String, Can)| (file, job, can.and(goes));
+                        let key = (path.clone(), format!("{inputs:?}"));
+                        // The host refuses a workflow that calls itself.
+                        let inner = if let Some(inner) = calls.seen.get(&key) {
+                            inner.clone()
+                        } else {
+                            calls.seen.insert(key.clone(), Vec::new());
+                            let inner =
+                                Workflow::of(path, text).deploys(run, &inputs, calls, depth + 1);
+                            calls.seen.insert(key, inner.clone());
+                            inner
+                        };
+                        let reached = |(file, job, goes): Reached| (file, job, can.and(goes));
                         found.extend(inner.into_iter().map(reached));
                     }
                     _ if given.values().any(|values| is_production(values).yes) => {
@@ -428,14 +447,11 @@ impl<'a> Workflow<'a> {
     }
 }
 
-/// The name of the environment that a job deploys to.
+/// The name of the environment that a job works in. With `deployment: false` the job has its secrets all the same.
 fn environment(job: &Yaml) -> Option<&Yaml> {
     match job.get("environment")? {
         Yaml::Null => None,
-        Yaml::Mapping(fields) => {
-            let is_plain = fields.get("deployment").and_then(Yaml::as_bool) == Some(false);
-            fields.get("name").filter(|_| !is_plain)
-        }
+        Yaml::Mapping(fields) => fields.get("name"),
         name => Some(name),
     }
 }
@@ -492,7 +508,7 @@ fn events(text: &Yaml) -> Vec<(String, Option<&Yaml>)> {
 }
 
 /// A branch filter of the host as a pattern.
-fn glob(filter: &str) -> Option<Regex> {
+fn glob(filter: &str) -> Pattern {
     let mut body = String::from("^");
     let mut rest = filter.chars().peekable();
     while let Some(c) = rest.next() {
@@ -509,118 +525,181 @@ fn glob(filter: &str) -> Option<Regex> {
         }
     }
     body.push('$');
-    Regex::new(&body).ok()
+    Pattern::of(body)
 }
 
-/// The last filter that matches decides.
-fn is_let_through(filters: &[String], branch: &str) -> bool {
-    filters.iter().fold(false, |is_in, filter| {
-        let (is_out, body) = match filter.strip_prefix('!') {
-            Some(body) => (true, body),
-            None => (false, filter.as_str()),
+struct Filter {
+    is_out: bool,
+    text: String,
+    pattern: Pattern,
+}
+
+/// The branch filters of one event.
+struct Filters {
+    all: Vec<Filter>,
+    is_given: bool,
+    is_ignored: bool,
+    /// YAML reads a branch such as `1.10` as the number 1.1, so its name is not known.
+    unclear: Vec<String>,
+}
+
+impl Filters {
+    fn of(filter: Option<&Yaml>) -> Filters {
+        let list = |name: &str| filter?.get(name).filter(|it| !it.is_null());
+        let only = list("branches");
+        let is_ignored = only.is_none();
+        let given = only.or_else(|| list("branches-ignore"));
+        let items = match given {
+            Some(Yaml::Sequence(all)) => all.as_slice(),
+            Some(one) => std::slice::from_ref(one),
+            None => &[],
         };
-        let is_hit = glob(body)
-            .and_then(|it| it.is_match(branch).ok())
-            .unwrap_or(false);
-        if is_hit { !is_out } else { is_in }
-    })
-}
+        let mut filters = Filters {
+            all: Vec::new(),
+            is_given: given.is_some(),
+            is_ignored,
+            unclear: Vec::new(),
+        };
+        for item in items {
+            if let Some(text) = item.as_str() {
+                let body = text.strip_prefix('!');
+                filters.all.push(Filter {
+                    is_out: body.is_some(),
+                    text: text.to_owned(),
+                    pattern: glob(body.unwrap_or(text)),
+                });
+            } else if !is_ignored {
+                let number = item.as_f64().map(|it| it.to_string());
+                let shown = number.unwrap_or_else(|| "a name that is no text".to_owned());
+                filters.unclear.push(shown);
+            }
+        }
+        filters
+    }
 
-/// If the filters of an event let a branch in.
-fn admits(filter: Option<&Yaml>, branch: &str) -> Can {
-    let list = |name: &str| {
-        filter
-            .and_then(|it| it.get(name))
-            .filter(|it| !it.is_null())
-    };
-    let (names, is_ignored) = match (list("branches"), list("branches-ignore")) {
-        (Some(only), _) => (words(Some(only)), false),
-        (None, Some(ignored)) => (words(Some(ignored)), true),
-        (None, None) => return Can::YES,
-    };
-    if is_let_through(&names, branch) == is_ignored {
-        Can::NO
-    } else {
-        Can::YES
+    /// If the filters let a branch in. The last one that matches decides.
+    fn admits(&self, branch: &str) -> Can {
+        if !self.is_given {
+            return Can::YES;
+        }
+        let is_in = self.all.iter().fold(Can::NO, |is_in, filter| {
+            match filter.pattern.matches(branch) {
+                Can::YES if filter.is_out => Can::NO,
+                Can::YES => Can::YES,
+                Can::NO => is_in,
+                _ => Can::HIDDEN,
+            }
+        });
+        if self.is_ignored { is_in.not() } else { is_in }
+    }
+
+    /// The names that come in, and each filter for which no name was found.
+    fn starts(&self, names: &BTreeSet<String>) -> Vec<(String, Option<Can>)> {
+        let mut found: Vec<(String, Option<Can>)> = names
+            .iter()
+            .map(|name| (name.clone(), Some(self.admits(name))))
+            .filter(|(_, can)| *can != Some(Can::NO))
+            .collect();
+        let mut unclear = self.unclear.clone();
+        if self.is_ignored {
+            if found.is_empty() {
+                unclear.push(OTHER.to_owned());
+            }
+        } else {
+            let lets_none = |filter: &&Filter| {
+                let is_hit = |name: &String| filter.pattern.matches(name) == Can::YES;
+                !filter.is_out && !found.iter().any(|(name, _)| is_hit(name))
+            };
+            unclear.extend(self.all.iter().filter(lets_none).map(|it| it.text.clone()));
+        }
+        found.extend(unclear.into_iter().map(|name| (name, None)));
+        found
     }
 }
 
-/// YAML reads a branch such as `1.10` as the number 1.1, so its name is not known.
-fn numbers(filter: Option<&Yaml>) -> Vec<String> {
-    let only = filter.and_then(|it| it.get("branches"));
-    let all = match only {
-        Some(Yaml::Sequence(all)) => all.as_slice(),
-        Some(one) => std::slice::from_ref(one),
-        None => &[],
-    };
-    all.iter()
-        .filter_map(|one| one.as_f64().map(|number| number.to_string()))
-        .collect()
+/// Each text below a field.
+fn texts<'a>(value: &'a Yaml, found: &mut Vec<&'a str>) {
+    match value {
+        Yaml::String(text) => found.push(text),
+        Yaml::Sequence(all) => all.iter().for_each(|one| texts(one, found)),
+        Yaml::Mapping(all) => all.values().for_each(|one| texts(one, found)),
+        _ => {}
+    }
 }
 
 /// Each branch that the files name, one for each pattern, and one for all others.
-fn branches(files: &Files) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = [OTHER, "main"].map(str::to_owned).into();
-    let mut add = |name: &str| {
-        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
-        let name = name
-            .trim_start_matches('!')
-            .replace("**", "x")
-            .replace('*', "x");
-        let name = match name.as_bytes().last() {
-            Some(b'/' | b'-') => format!("{name}x"),
-            _ => name,
-        };
-        let is_name = |c: char| c.is_alphanumeric() || "._/-".contains(c);
-        if !name.is_empty()
-            && name.len() < 100
-            && name.starts_with(char::is_alphabetic)
-            && name.chars().all(is_name)
-        {
-            names.insert(name);
-        }
-    };
-    for text in files.values() {
+fn branches(files: &[&Yaml]) -> BTreeSet<String> {
+    let mut names = Names::default();
+    for text in files {
         for (_, filter) in events(text) {
-            for key in ["branches", "branches-ignore"] {
-                for name in words(filter.and_then(|it| it.get(key))) {
-                    add(&name);
+            for filter in Filters::of(filter).all {
+                names.pattern(filter.pattern);
+            }
+        }
+        let mut found = Vec::new();
+        for job in Workflow::of("", text).jobs.values() {
+            if let Gate::Read(read) = gate(job) {
+                names.condition(&read);
+            }
+            for key in ["environment", "with", "strategy"] {
+                job.get(key)
+                    .into_iter()
+                    .for_each(|it| texts(it, &mut found));
+            }
+        }
+        for (event, filter) in events(text) {
+            if event == "workflow_call"
+                && let Some(filter) = filter
+            {
+                texts(filter, &mut found);
+            }
+        }
+        for text in found {
+            if !text.contains("${{") {
+                names.text(text);
+            }
+            for (source, _) in text.split("${{").skip(1).filter_map(closed) {
+                if let Some(read) = expr::parse(source, Dialect::GitHub) {
+                    names.condition(&read);
                 }
             }
         }
-        for job in Workflow::of("", text).jobs.values() {
-            let mut sources = Vec::new();
-            if let Gate::Read(read) = gate(job) {
-                sources.push(read);
-            }
-            if let Some(name) = environment(job).and_then(Yaml::as_str) {
-                let inner = name.split("${{").skip(1).filter_map(closed);
-                sources.extend(inner.filter_map(|(it, _)| expr::parse(it, Dialect::GitHub)));
-            }
-            for read in &sources {
-                let mut texts = Vec::new();
-                read.texts(&mut texts);
-                texts.into_iter().for_each(&mut add);
-            }
-        }
     }
+    let (mut names, _) = names.made();
+    names.extend([OTHER, "main"].map(str::to_owned));
     names
 }
 
-const NOT_BRANCHES: [&str; 12] = [
-    "push",
-    "pull_request",
-    "pull_request_target",
-    "workflow_dispatch",
-    "schedule",
-    "closed",
-    "true",
-    "false",
-    "success",
-    "failure",
-    "skipped",
-    "workflow_run",
-];
+/// A file with each workflow of the project that it calls, also through another one.
+fn reached<'a>(files: &'a Files, path: &str) -> Vec<&'a Yaml> {
+    let mut seen = BTreeSet::new();
+    let mut waiting = vec![path.to_owned()];
+    let mut found = Vec::new();
+    while let Some(path) = waiting.pop() {
+        if let Some(text) = files.get(&path)
+            && seen.insert(path)
+        {
+            found.push(text);
+            waiting.extend(calls(text));
+        }
+    }
+    found
+}
+
+fn calls(text: &Yaml) -> Vec<String> {
+    let jobs = Workflow::of("", text).jobs;
+    let uses = jobs.values().filter_map(|job| job.get("uses")?.as_str());
+    uses.filter_map(local).collect()
+}
+
+/// A workflow in which no job names an environment or gives its work away deploys nothing.
+fn can_deploy(text: &Yaml) -> bool {
+    let jobs = Workflow::of("", text).jobs;
+    jobs.values().any(|job| {
+        let away = job.get("uses").and_then(Yaml::as_str);
+        environment(job).is_some() || away.is_some_and(|uses| local(uses).is_none())
+    })
+}
 
 pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
     let workflows: Files = files
@@ -628,17 +707,17 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
         .filter(|(path, _)| path.starts_with(WORKFLOWS))
         .map(|(path, text)| (path.clone(), text.clone()))
         .collect();
-    let mut names = branches(&workflows);
-    names.retain(|name| !NOT_BRANCHES.contains(&name.as_str()));
-    names.extend(project.base_branch.map(str::to_owned));
-    let defaults = project.defaults(&names);
-    let called: BTreeSet<String> = workflows
-        .values()
-        .flat_map(|text| Workflow::of("", text).jobs.into_values())
-        .filter_map(|job| local(job.get("uses")?.as_str()?))
-        .collect();
-    let mut found = Vec::new();
+    let called: BTreeSet<String> = workflows.values().flat_map(calls).collect();
+    let mut deploys = Deploys::default();
     for (path, text) in &workflows {
+        let reached = reached(&workflows, path);
+        if !reached.iter().any(|text| can_deploy(text)) {
+            continue;
+        }
+        let mut names = branches(&reached);
+        names.extend(project.base_branch.map(str::to_owned));
+        let defaults = project.defaults(&names);
+        deploys.defaults = deploys.defaults.max(defaults.len());
         let workflow = Workflow::of(path, text);
         for (event, filter) in events(text) {
             if event == "workflow_call" && called.contains(path) {
@@ -646,18 +725,10 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
             }
             for (start, let_in, actions) in starts(project, &event, filter, &names) {
                 for default in &defaults {
-                    let branch = match &start {
-                        Start::Push(branch)
-                        | Start::Request(branch)
-                        | Start::Closed(branch)
-                        | Start::Merged(branch)
-                        | Start::Queue(branch) => branch,
-                        Start::Event(_) | Start::OnPurpose => default,
-                    };
                     let run = Run {
                         event: &event,
                         start: &start,
-                        branch,
+                        branch: start.branch().unwrap_or(default),
                         actions: actions.clone(),
                         default,
                     };
@@ -667,8 +738,12 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                     } else {
                         Inputs::new()
                     };
-                    for (file, job, can) in workflow.deploys(&run, &inputs, &workflows, 0) {
-                        found.push(Deploy {
+                    let mut calls = Calls {
+                        files: &workflows,
+                        seen: BTreeMap::new(),
+                    };
+                    for (file, job, can) in workflow.deploys(&run, &inputs, &mut calls, 0) {
+                        deploys.found.push(Deploy {
                             file,
                             job,
                             start: start.clone(),
@@ -680,10 +755,7 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
             }
         }
     }
-    Deploys {
-        found,
-        defaults: defaults.len(),
-    }
+    deploys
 }
 
 fn open_inputs(text: &Yaml) -> Inputs {
@@ -704,21 +776,27 @@ fn starts(
             .and_then(|it| it.get(name))
             .is_some_and(|it| !it.is_null())
     };
+    let filters = Filters::of(filter);
     let mut found = Vec::new();
+    // A filter for which no name was found starts a run on a branch that is not known.
+    let mut add = |kind: fn(String) -> Start, actions: &[String]| {
+        for (name, can) in filters.starts(names) {
+            let start = kind(name);
+            found.push(match can {
+                Some(can) => (start, can, actions.to_vec()),
+                None => (Start::Unclear(Box::new(start)), Can::YES, actions.to_vec()),
+            });
+        }
+    };
     match event {
         "push" => {
             let is_tags_only =
                 (has("tags") || has("tags-ignore")) && !has("branches") && !has("branches-ignore");
+            if !is_tags_only {
+                add(Start::Push, &[]);
+            }
             if has("tags") || has("tags-ignore") {
                 found.push((Start::OnPurpose, Can::YES, Vec::new()));
-            }
-            if !is_tags_only {
-                for name in names {
-                    found.push((Start::Push(name.clone()), admits(filter, name), Vec::new()));
-                }
-                for name in numbers(filter) {
-                    found.push((Start::Push(name), Can::HIDDEN, Vec::new()));
-                }
             }
         }
         "pull_request" | "pull_request_target" => {
@@ -730,29 +808,24 @@ fn starts(
             }
             let is_closed = types.iter().any(|kind| kind == "closed");
             types.retain(|kind| kind != "closed");
-            for name in names {
-                let can = admits(filter, name);
-                if !types.is_empty() {
-                    found.push((Start::Request(name.clone()), can, types.clone()));
-                }
-                if is_closed {
-                    let closed = vec!["closed".to_owned()];
-                    found.push((Start::Closed(name.clone()), can, closed.clone()));
-                    found.push((Start::Merged(name.clone()), can, closed));
-                }
+            if !types.is_empty() {
+                add(Start::Request, &types);
+            }
+            if is_closed {
+                let closed = ["closed".to_owned()];
+                add(Start::Closed, &closed);
+                add(Start::Merged, &closed);
             }
         }
-        "merge_group" => {
-            for name in names {
-                found.push((Start::Queue(name.clone()), admits(filter, name), Vec::new()));
-            }
-        }
+        "merge_group" => add(Start::Queue, &[]),
         "workflow_run" => {
             // A filter with only release branches is a chain after a run on such a branch.
             let is_narrow = has("branches")
-                && words(filter.and_then(|it| it.get("branches")))
+                && filters.unclear.is_empty()
+                && filters
+                    .all
                     .iter()
-                    .all(|name| project.branch(name) == Branch::Release);
+                    .all(|one| project.branch(&one.text) == Branch::Release);
             if !is_narrow {
                 found.push((Start::Event(event.to_owned()), Can::HIDDEN, Vec::new()));
             }
