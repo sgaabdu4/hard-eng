@@ -460,6 +460,24 @@ def name_the_shipping_base(root: Path, base: str) -> None:
     settings.write_text(json.dumps(named))
 
 
+@pytest.mark.parametrize("main", ["old", "next"])
+@pytest.mark.parametrize("default", ["gone", "damaged"])
+def test_the_note_is_neutral_when_the_default_branch_gives_no_release(
+    repository: Path, default: str, main: str
+) -> None:
+    """Origin's default branch is here with no release to read, so a left over `main` cannot speak for it; with no default branch in this clone, `main` still does."""
+    hold_an_update(repository, Held(default, "neutral"), "trunk")
+    left = f"{BRANCH}~2" if main == "old" else BRANCH
+    git(repository, "update-ref", "refs/remotes/origin/main", left)
+    assert update_runner.freshness_note(repository) == NEUTRAL.format(held=NEXT)
+    git(repository, "symbolic-ref", "-d", DEFAULT)
+    words = {
+        "old": update_runner.ready_message(NEXT),
+        "next": f"Hard Eng update {NEXT} {ALREADY}",
+    }
+    assert update_runner.freshness_note(repository).startswith(words[main])
+
+
 @pytest.mark.parametrize("develop", ["no branch", "no marker", "a damaged marker"])
 def test_the_note_says_ready_only_from_the_named_shipping_base(
     repository: Path, develop: str
