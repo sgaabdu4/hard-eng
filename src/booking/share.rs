@@ -36,7 +36,8 @@ fn others(dir: &Path, own: &Run) -> io::Result<u64> {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         };
-        match file.try_lock() {
+        // Two runs that look at the same time do not count each other's look.
+        match file.try_lock_shared() {
             Err(TryLockError::WouldBlock) => count += 1,
             Err(TryLockError::Error(e)) => return Err(e),
             Ok(()) => match fs::remove_file(path) {
@@ -81,9 +82,22 @@ mod tests {
         let dir = temp();
         let (one, two) = (join(&dir)?, join(&dir)?);
         assert_eq!((others(&dir, &one)?, others(&dir, &two)?), (1, 1));
+        // As at the end of a program. A program that another test starts can hold a copy of the open file for a moment.
+        two._held.unlock()?;
         drop(two);
         assert_eq!(others(&dir, &one)?, 0);
         assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn an_ended_run_that_another_one_looks_at_is_not_counted() -> Test {
+        let dir = temp();
+        let own = join(&dir)?;
+        let ended = File::create_new(dir.join(format!("ended.{RUNNING}")))?;
+        ended.try_lock_shared()?;
+        assert_eq!(others(&dir, &own)?, 0);
         fs::remove_dir_all(dir)?;
         Ok(())
     }
