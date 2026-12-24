@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import override
 
@@ -10,6 +10,56 @@ from project_files import LEFT_OUT, keep
 
 GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
+
+
+def outside_code(text: str) -> Iterator[tuple[int, str]]:
+    """Each line of `text` that is not part of a fenced code block, with its number. As Markdown viewers read it: a mark of three or more backticks or tildes, at most three spaces after the margin or the list item that holds it, closed by the same mark at least as long with nothing after it; a block with no end runs to the end of the text or of its list item."""
+    lines = enumerate(text.split("\n"), 1)
+    if "```" not in text and "~~~" not in text:
+        yield from lines
+        return
+    fence = ""
+    column = item = 0
+    for number, line in lines:
+        wide = line.rstrip("\r").expandtabs(4)
+        indent = len(wide) - len(wide.lstrip(" "))
+        if fence and wide.strip() and indent < column:
+            fence = ""
+        if fence:
+            end = wide.strip()
+            if end.startswith(fence) and not end.strip(fence[0]):
+                fence = "" if indent <= column + 3 else fence
+            continue
+        marker = re.match(r" *(?:[-*+]|\d{1,9}[.)]) +", wide)
+        if marker:
+            item = len(marker[0])
+        elif wide.strip() and indent < item:
+            item = 0
+        body = wide[len(marker[0]) if marker else indent :]
+        opened = re.match(r"(`{3,}(?=[^`]*$)|~{3,})", body)
+        if opened and (marker or indent - item <= 3):
+            fence, column = opened[1], item
+            continue
+        yield number, line
+
+
+def without_code(text: str) -> str:
+    """`text` with each code block line written over with dots, so a search finds nothing there and each offset stays."""
+    kept = {number for number, _ in outside_code(text)}
+    return "\n".join(
+        line if number in kept else "." * len(line)
+        for number, line in enumerate(text.split("\n"), 1)
+    )
+
+
+def split_outside_code(pattern: re.Pattern[str], text: str) -> list[str]:
+    """`pattern.split(text)` for a pattern with one group, with no match inside a code block."""
+    parts: list[str] = []
+    end = 0
+    for found in pattern.finditer(without_code(text)):
+        parts += [text[end : found.start()], text[found.start(1) : found.end(1)]]
+        end = found.end()
+    return [*parts, text[end:]]
 
 
 class UnreadablePlan(ValueError):

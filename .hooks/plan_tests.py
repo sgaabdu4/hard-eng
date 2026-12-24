@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from plan_parent import read_plan
+from plan_parent import read_plan, without_code
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
@@ -24,6 +24,7 @@ NEXT_HEADING = re.compile(r"(?m)^## ")
 
 def acceptance_span(content: str) -> tuple[int, int] | None:
     """Where `## Acceptance + steps` holds its lines; None when the plan has no such heading."""
+    content = without_code(content)
     heading = ACCEPTANCE_HEADING.search(content)
     if heading is None:
         return None

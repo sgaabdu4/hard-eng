@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import plans
-from plan_parent import read_plan
+from plan_parent import outside_code, read_plan
 from project_files import git_stdout, keep
 
 RUN_LINE = re.compile(r"(Required|Passed|Delivery|N/A) — (\S.*)")
@@ -479,7 +479,7 @@ def judged_plan_controls(
     content: str, plan: Path | None, age: Callable[[], bool] | None
 ) -> None:
     """A plain `Controls: None — reason` line needs no part checks, so the Stop path loads no new module for it."""
-    lines = [x for x in content.splitlines() if x.startswith("Controls:")]
+    lines = [x for _, x in outside_code(content) if x.startswith("Controls:")]
     if (
         len(lines) == 1
         and lines[0].startswith("Controls: None — ")

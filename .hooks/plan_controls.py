@@ -4,6 +4,8 @@ import os
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from plan_parent import outside_code, without_code
+
 MOCKUP_OPEN = " — mockup !["
 _SKIP = object()
 _CHECK_GIT = object()
@@ -413,7 +415,9 @@ def entry_problem(
 
 def control_entries(content: str) -> list[str] | None:
     """The entries of the one `Controls:` line, none for `None — reason`; None when the section has no such single line."""
-    found = [line[9:] for line in content.splitlines() if line.startswith("Controls:")]
+    found = [
+        line[9:] for _, line in outside_code(content) if line.startswith("Controls:")
+    ]
     if len(found) != 1 or not (line := found[0].strip()):
         return None
     if line.startswith("None — ") and line[7:8].strip():
@@ -445,12 +449,14 @@ def judged_controls(
 ) -> None:
     """A Complete plan untouched since the last Hard Eng update may predate the Controls line."""
     problem = controls_problem(content, root)
-    if problem and ("\nControls:" in f"\n{content}" or age is None or age()):
+    if problem and (
+        "\nControls:" in f"\n{without_code(content)}" or age is None or age()
+    ):
         raise ValueError(problem)
 
 
 def tracked_problem(content: str, root: Path | None) -> str | None:
     """The full gate's extra check for a plan that has a `Controls:` line: each reused part is tracked by Git."""
-    if "\nControls:" not in f"\n{content}":
+    if "\nControls:" not in f"\n{without_code(content)}":
         return None
     return controls_problem(content, root, tracked=True)
