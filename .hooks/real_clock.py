@@ -112,6 +112,8 @@ SELECTOR_CALL_HINTS = (
     "document.evaluate",
     ".$",
     ".waitForXPath",
+    "webdriverio",
+    "@wdio/globals",
 )
 PLAYWRIGHT_TAIL = (
     "wait for the element, the network call or the state instead; for a set length, "
