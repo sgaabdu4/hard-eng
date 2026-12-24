@@ -85,7 +85,7 @@ impl Project {
     }
 
     fn digest(&self) -> Result<String, String> {
-        Disk::directory(&self.top, None, &|_| false, |_| Ok(())).map_err(|error| error.0)
+        Disk::directory(&self.top, None, &|_| false, |_, _| Ok(())).map_err(|error| error.0)
     }
 }
 

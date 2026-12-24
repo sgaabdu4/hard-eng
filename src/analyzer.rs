@@ -185,8 +185,8 @@ impl Inputs<'_> {
             if dir != top {
                 inputs.push(git::shown(dir));
             }
-            let unread = |link: &Path| dir != self.sdk && packages.unread_link(link);
-            let digest = Disk::directory(dir, self.store, &unread, |path| {
+            let unread = |link: &Path| dir != self.sdk && packages.tool_link(link, self.root);
+            let digest = Disk::directory(dir, self.store, &unread, |path, _| {
                 if dir == top {
                     let path = dir.join(path);
                     scope.judge(&path, &packages)?;
