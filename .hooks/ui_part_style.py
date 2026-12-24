@@ -168,44 +168,61 @@ def classes_of(compound: str) -> set[str]:
     return {hit.replace("\\", "") for hit in CLASS_NAME.findall(plain)}
 
 
+def hands_on(code: str, imported: set[str]) -> bool:
+    """The file may give its class to another component or to an element of the caller."""
+    return bool(PASSED_ON.search(code)) or any(
+        imported & set(NAME.findall(f"{hit[1]} {hit[2]}"))
+        for hit in HANDED_ON.finditer(code)
+    )
+
+
+def after_text(code: str, hit: re.Match[str], depth: int) -> bool:
+    """A `<name` right after a word or a bracket that is an element and no type argument."""
+    in_text = depth and hit[2][0].isupper() and f"</{hit[2]}" in code
+    return bool(in_text) or _toggle_span(code, hit.end())[0].endswith("/>")
+
+
 def drawn_tags(name: str, text: str) -> frozenset[str] | None:
     """The element names that a JSX file draws; none when it may pass a tag on or this reader cannot tell."""
-    if not name.endswith((".tsx", ".jsx")):
-        return None
     code = LINE_COMMENT.sub("", without_block_comments(text))
-    if PASSED_ON.search(code):
-        return None
     imported = {
         word for hit in IMPORT_CLAUSE.finditer(code) for word in NAME.findall(hit[1])
     }
-    if any(
-        imported & set(NAME.findall(f"{hit[1]} {hit[2]}"))
-        for hit in HANDED_ON.finditer(code)
-    ):
+    if not name.endswith((".tsx", ".jsx")) or hands_on(code, imported):
         return None
     tags: set[str] = set()
     depth = 0
     for hit in ELEMENT.finditer(code):
         closing, tag = hit[1], hit[2]
-        head = "" if closing else _toggle_span(code, hit.end())[0]
         before = code[hit.start() - 1 : hit.start()]
         if not closing and (before.isalnum() or before in {"_", "$", ".", ")", "]"}):
-            in_text = depth and tag[0].isupper() and f"</{tag}" in code
-            if in_text or head.endswith("/>"):
+            if after_text(code, hit, depth):
                 return None
             continue
-        if "." in tag or ":" in tag or code[hit.end() : hit.end() + 1] == "<":
-            return None
         if closing:
             depth -= tag[0].islower()
-        elif not head.endswith(">"):
+            continue
+        head = _toggle_span(code, hit.end())[0]
+        if not plain_element(head, tag, depth, imported):
             return None
-        elif tag[0].islower():
+        if tag[0].islower():
             tags.add(tag.lower())
             depth += not head.endswith("/>")
-        elif not depth or tag not in imported or CARRIES.search(head):
-            return None
     return frozenset(tags) if tags and not depth else None
+
+
+def plain_element(head: str, tag: str, depth: int, imported: set[str]) -> bool:
+    """An element whose name says what is drawn, or an imported component inside one that gets no class."""
+    if "." in tag or ":" in tag or head[len(tag) + 1 :][:1] == "<":
+        return False
+    if tag[0].islower():
+        return head.endswith(">")
+    return (
+        head.endswith(">")
+        and depth > 0
+        and tag in imported
+        and not CARRIES.search(head)
+    )
 
 
 def may_draw(parts: Parts, file: str, tag: str) -> bool:
