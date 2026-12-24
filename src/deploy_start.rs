@@ -23,6 +23,12 @@ pub(crate) const STORE_FILE: &str = "codemagic.yaml";
 const WORKFLOWS: &str = ".github/workflows/";
 const LARGEST: usize = 1 << 20;
 
+/// A file of the project that can start a deploy.
+pub(crate) fn is_deploy_file(path: &str) -> bool {
+    path == STORE_FILE
+        || path.starts_with(WORKFLOWS) && (path.ends_with(".yml") || path.ends_with(".yaml"))
+}
+
 const PRODUCTION: [&str; 4] = ["production", "prod", "prd", "live"];
 /// With one of these words the name is not the one of production, also when it holds a word for it.
 const BESIDE: [&str; 8] = [

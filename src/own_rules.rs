@@ -1,4 +1,5 @@
 use crate::deploy_change::{Before, Weighed};
+use crate::deploy_start;
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
@@ -30,10 +31,47 @@ const NOT_READ: [(&str, &[&str]); 6] = [
 ];
 const NOT_READ_WHY: &str = "the project names no screen folders";
 
-/// Why no check reads this rule.
+const NO_FILE: &str = "the project holds no file for it";
+/// The rules about deploys. The program reads them with code of its own and not with a pattern.
+const DEPLOYS: [&str; 4] = [
+    deploy_start::BY_BRANCH,
+    deploy_start::BY_REQUEST,
+    deploy_start::MIXED,
+    deploy_start::REPEATED,
+];
+
+/// Why no check reads this rule. `None`: the program holds no such rule.
 pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     let is_named = |(name, _): &(&str, _)| *name == rule;
-    NOT_READ.iter().any(is_named).then_some(NOT_READ_WHY)
+    if NOT_READ.iter().any(is_named) {
+        return Some(NOT_READ_WHY);
+    }
+    let is_known =
+        DEPLOYS.contains(&rule) || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
+    is_known.then_some(NO_FILE)
+}
+
+/// The rules of `named` that a check reads. With `files`, only the ones that read one of them.
+pub(crate) fn read_of(
+    named: BTreeSet<String>,
+    files: Option<&BTreeSet<String>>,
+) -> Result<BTreeSet<String>, CheckError> {
+    let engine = Engine::embedded().map_err(CheckError)?;
+    let ids = engine.ids();
+    let has = |is_read: &dyn Fn(&str) -> bool| {
+        files.is_none_or(|files| files.iter().any(|file| is_read(file)))
+    };
+    Ok(named
+        .into_iter()
+        .filter(|rule| {
+            if DEPLOYS.contains(&rule.as_str()) {
+                return has(&deploy_start::is_deploy_file);
+            }
+            ids.contains(rule)
+                && !NOT_READ.iter().any(|(name, _)| name == rule)
+                && has(&|file| engine.can_read(rule, file))
+        })
+        .collect())
 }
 
 /// Rules whose findings on real code were mostly wrong in one language. The engine still reads them.

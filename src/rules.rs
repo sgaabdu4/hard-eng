@@ -214,6 +214,27 @@ impl Engine {
             .any(|rule| rule.config.id == id && reads(rule, file, context))
     }
 
+    /// Whether the rule can read this file in one of the places that a project can name for it.
+    pub(crate) fn can_read(&self, id: &str, path: &str) -> bool {
+        let library = Context {
+            library: true,
+            ..Context::default()
+        };
+        let ui = Context {
+            ui: true,
+            ..Context::default()
+        };
+        self.rules
+            .iter()
+            .filter(|rule| rule.config.id == id)
+            .any(|rule| match rule.input {
+                Some(_) => reading(path) == Some(Reading::Settings),
+                None => [Context::default(), library, ui]
+                    .into_iter()
+                    .any(|context| reads(rule, path, context)),
+            })
+    }
+
     pub fn scan_with_context<'a>(
         &self,
         files: impl IntoIterator<Item = (&'a str, &'a str, Context)>,
