@@ -231,6 +231,8 @@ impl Module {
             self.unread = Some("syntax that the grammar cannot read".into());
         }
         let mut listed = Vec::new();
+        // The parts that the file makes from an element of the host, such as styled.main`...`.
+        let mut made = Vec::new();
         let mut open = vec![root];
         while let Some(node) = open.pop() {
             match node.kind() {
@@ -245,6 +247,13 @@ impl Module {
                         self.element(name);
                     }
                 }
+                "variable_declarator" => {
+                    let value = field(source, node, "value").unwrap_or_default();
+                    let starts = ["styled.", "styled(\"", "styled('"];
+                    if starts.iter().any(|start| value.starts_with(start)) {
+                        made.extend(field(source, node, "name"));
+                    }
+                }
                 "identifier" | "shorthand_property_identifier" => {
                     self.used.insert(text(source, node).to_owned());
                 }
@@ -253,6 +262,7 @@ impl Module {
             let mut cursor = node.walk();
             open.extend(node.children(&mut cursor));
         }
+        self.draws |= made.iter().any(|name| self.rendered.contains(*name));
         for (shown, local) in listed {
             match self.imports.iter().find(|import| import.local == local) {
                 Some(import) => {
@@ -398,6 +408,19 @@ pub(crate) fn join(folder: &str, rest: &str) -> Option<String> {
         }
     }
     Some(parts.join("/"))
+}
+
+/// The file that an entry of `exports` gives under its conditions.
+fn chosen(mut entry: &Value) -> &Value {
+    while entry.is_object() {
+        let next = ["types", "svelte", "import", "default", "require"]
+            .iter()
+            .map(|one| &entry[*one])
+            .find(|one| !one.is_null());
+        let Some(next) = next else { break };
+        entry = next;
+    }
+    entry
 }
 
 fn jsonc(text: &str) -> Option<Value> {
@@ -580,20 +603,25 @@ impl<'a> Tree<'a> {
             format!("./{rest}")
         };
         let exports = &package.manifest["exports"];
-        let mut entry = if exports.is_string() && rest.is_empty() {
+        let entry = if exports.is_string() && rest.is_empty() {
             exports
         } else {
-            &exports[&key]
+            chosen(&exports[&key])
         };
-        while entry.is_object() {
-            let next = ["types", "svelte", "import", "default", "require"]
-                .iter()
-                .map(|one| &entry[*one])
-                .find(|one| !one.is_null());
-            let Some(next) = next else { break };
-            entry = next;
-        }
         let mut tried: Vec<String> = entry.as_str().map(str::to_owned).into_iter().collect();
+        // A pattern such as "./*": "./src/components/*.tsx". The one with the longest start counts.
+        let patterns = exports.as_object().into_iter().flatten();
+        let matched = patterns.filter_map(|(pattern, target)| {
+            let (start, end) = pattern.split_once('*')?;
+            let middle = key.strip_prefix(start)?.strip_suffix(end)?;
+            Some((start.len(), middle, target))
+        });
+        if tried.is_empty()
+            && let Some((_, middle, target)) = matched.max_by_key(|found| found.0)
+        {
+            let target = chosen(target).as_str();
+            tried.extend(target.map(|target| target.replace('*', middle)));
+        }
         if rest.is_empty() {
             let fields = ["svelte", "types", "module", "main"];
             let named = fields

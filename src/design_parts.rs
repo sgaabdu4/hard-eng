@@ -18,7 +18,12 @@ pub(crate) struct Part {
     pub use_line: String,
     /// Whether this file declares the part, and does not only hand it on.
     pub is_declared: bool,
+    /// The file or package that a part with no declaration here comes from.
+    pub from: Option<String>,
 }
+
+/// The variants of each list of one file, by the name of the constant that holds the list, with the line of the call.
+pub(crate) type Lists = BTreeMap<String, (BTreeSet<String>, u32)>;
 
 #[derive(Default)]
 pub(crate) struct Read {
@@ -27,9 +32,8 @@ pub(crate) struct Read {
     pub unread: Option<&'static str>,
     /// The sources of the `export * from` lines.
     pub stars: Vec<String>,
-    /// Each `group=key` of the variants that `cva` and `tv` get in this file, with the line of the first call.
-    pub variants: BTreeSet<String>,
-    pub variants_at: Option<u32>,
+    /// Each `group=key` of the variants that `cva` and `tv` get in this file.
+    pub variants: Lists,
 }
 
 const BROKEN: &str = "not read in full, with syntax that the grammar cannot read";
@@ -87,10 +91,13 @@ pub(crate) fn is_aside(path: &str) -> bool {
         || name.ends_with("_test.dart")
         || name.contains(".stories.")
         || name.contains(".story.")
+        || name.contains(".cy.")
+        || name.contains(".figma.")
+        || matches!(name.split('.').next(), Some("test-utils" | "test_utils"))
         || name.ends_with(".d.ts")
         || path
             .split('/')
-            .any(|part| matches!(part, "__tests__" | "__mocks__"))
+            .any(|part| matches!(part, "__tests__" | "__mocks__" | "__fixtures__"))
 }
 
 /// The name of a part that is a whole file, such as `lone-card.tsx` for `LoneCard`.
@@ -136,6 +143,7 @@ pub(crate) fn read(path: &str, source: &str) -> Option<Read> {
             line: 1,
             use_line: markup_use(source),
             is_declared: true,
+            from: None,
         });
         Read {
             parts: parts.into_iter().collect(),
@@ -201,7 +209,7 @@ fn comment_above(source: &str, node: Node<'_>) -> String {
 enum Value {
     /// A function, a class or a call that makes a component.
     Makes,
-    /// A name or a member of another value, such as `Primitive.Root`.
+    /// A name or a member of another value, such as `Primitive.Root`, a call that is no known wrapper, or an object of parts.
     Names,
     Other,
 }
@@ -211,6 +219,7 @@ struct Local {
     use_line: String,
     value: Value,
     is_imported: bool,
+    from: Option<String>,
 }
 
 /// A wrapper that makes a component, also in a file that holds no markup.
@@ -235,6 +244,32 @@ pub(crate) fn unwrapped(mut node: Node<'_>) -> Node<'_> {
     node
 }
 
+/// What gives a plain value or a schema, and never a component.
+const NO_PARTS: [&str; 9] = [
+    "Array", "JSON", "Math", "Number", "Object", "String", "Symbol", "yup", "z",
+];
+
+/// Whether an object holds a component under the name of a part, such as `{ Root, Header }`.
+fn holds_a_part(source: &str, object: Node<'_>) -> bool {
+    let mut cursor = object.walk();
+    object
+        .named_children(&mut cursor)
+        .any(|member| match member.kind() {
+            "shorthand_property_identifier" => is_mixed(text(source, member)),
+            "pair" => {
+                let part = |field: &str| member.child_by_field_name(field).map(unwrapped);
+                let named = part("key").is_some_and(|key| is_mixed(unquoted(text(source, key))));
+                named
+                    && part("value").is_some_and(|value| match value.kind() {
+                        "identifier" => is_mixed(text(source, value)),
+                        "member_expression" => true,
+                        _ => value_of(source, value, false) == Value::Makes,
+                    })
+            }
+            _ => false,
+        })
+}
+
 fn value_of(source: &str, node: Node<'_>, is_plain: bool) -> Value {
     let node = unwrapped(node);
     match node.kind() {
@@ -247,12 +282,17 @@ fn value_of(source: &str, node: Node<'_>, is_plain: bool) -> Value {
             let callee = node.child_by_field_name("function");
             let callee = callee.map_or("", |callee| text(source, callee));
             let is_context = callee.ends_with("createContext");
-            if is_wrapper(callee) || !is_plain && !is_context {
+            let owner = callee.split('.').next().unwrap_or(callee);
+            let is_value = callee != owner && NO_PARTS.contains(&owner);
+            if is_wrapper(callee) {
                 Value::Makes
-            } else {
+            } else if is_plain || is_context || is_value {
                 Value::Other
+            } else {
+                Value::Names
             }
         }
+        "object" if !is_plain && holds_a_part(source, node) => Value::Names,
         "identifier" | "member_expression" | "ternary_expression" if !is_plain => Value::Names,
         _ => Value::Other,
     }
@@ -380,6 +420,17 @@ struct Script<'a> {
 
 impl<'a> Script<'a> {
     fn add(&mut self, name: &str, line: u32, use_line: String, is_declared: bool) {
+        self.add_from(name, line, use_line, is_declared, None);
+    }
+
+    fn add_from(
+        &mut self,
+        name: &str,
+        line: u32,
+        use_line: String,
+        is_declared: bool,
+        from: Option<String>,
+    ) {
         if self.read.parts.iter().any(|part| part.name == name) {
             return;
         }
@@ -389,11 +440,13 @@ impl<'a> Script<'a> {
             line,
             use_line,
             is_declared,
+            from,
         });
     }
 
     /// Adds a name of this file that an export hands out as `shown`.
     fn add_local(&mut self, name: &str, shown: &str, at: u32) {
+        let from = self.locals.get(name).and_then(|local| local.from.clone());
         let (line, use_line, is_declared, holds) = match self.locals.get(name) {
             Some(local) if local.is_imported => (at, String::new(), false, is_mixed(shown)),
             Some(local) => {
@@ -403,13 +456,16 @@ impl<'a> Script<'a> {
             None => (at, String::new(), false, is_mixed(shown)),
         };
         if holds {
-            self.add(shown, line, use_line, is_declared);
+            self.add_from(shown, line, use_line, is_declared, from);
         }
     }
 
     fn learn(&mut self, statement: Node<'_>) {
         let source = self.source;
         if statement.kind() == "import_statement" {
+            let from = statement
+                .child_by_field_name("source")
+                .map(|it| unquoted(text(source, it)).to_owned());
             let named = nodes(statement)
                 .into_iter()
                 .filter(|one| one.kind() == "identifier");
@@ -419,6 +475,7 @@ impl<'a> Script<'a> {
                     use_line: String::new(),
                     value: Value::Names,
                     is_imported: true,
+                    from: from.clone(),
                 };
                 self.locals.insert(text(source, name), local);
             }
@@ -432,6 +489,7 @@ impl<'a> Script<'a> {
                 use_line: comment_above(source, statement),
                 value,
                 is_imported: false,
+                from: None,
             };
             self.locals.insert(name, local);
         }
@@ -439,7 +497,9 @@ impl<'a> Script<'a> {
 
     fn listed(&mut self, statement: Node<'_>, clause: Node<'_>) {
         let source = self.source;
-        let is_handed = statement.child_by_field_name("source").is_some();
+        let handed = statement
+            .child_by_field_name("source")
+            .map(|it| unquoted(text(source, it)).to_owned());
         let mut cursor = clause.walk();
         for one in clause.named_children(&mut cursor) {
             if one.kind() != "export_specifier" || has_word(one, "type") {
@@ -453,9 +513,9 @@ impl<'a> Script<'a> {
                 .map(|it| unquoted(text(source, it)));
             let Some(name) = name else { continue };
             let shown = alias.unwrap_or(name);
-            if is_handed {
+            if handed.is_some() {
                 if is_mixed(shown) && !shown.ends_with("Props") {
-                    self.add(shown, line(one), String::new(), false);
+                    self.add_from(shown, line(one), String::new(), false, handed.clone());
                 }
             } else if shown == "default" {
                 let holds = self.locals.get(name);
@@ -605,8 +665,13 @@ fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
     for node in nodes(root) {
         let found = variants_of(source, node);
         if !found.is_empty() {
-            script.read.variants_at.get_or_insert(line(node));
-            script.read.variants.extend(found);
+            let holder = std::iter::successors(node.parent(), Node::parent)
+                .find(|outer| outer.kind() == "variable_declarator")
+                .and_then(|outer| outer.child_by_field_name("name"));
+            let name = holder.map_or("", |it| text(source, it)).to_owned();
+            let lists = &mut script.read.variants;
+            let list = lists.entry(name).or_insert((BTreeSet::new(), line(node)));
+            list.0.extend(found);
         }
     }
     let is_common = |node: &Node<'_>| {
@@ -639,6 +704,7 @@ fn tree_parts(
         line,
         use_line,
         is_declared: true,
+        from: None,
     });
     Read {
         parts: parts.collect(),

@@ -2,6 +2,7 @@ mod question;
 mod reader;
 mod shelf;
 
+pub(crate) use question::is_hidden;
 use question::{Kind, Question};
 use reader::Verdict;
 pub(crate) use reader::{agrees, is_notice, plain, prompts};
@@ -47,30 +48,41 @@ pub fn find(root: &Path, act: &str, scope: &str) -> Result<Answer, String> {
     })
 }
 
-/// A yes that stands, with the act and the scope of its question.
-pub(crate) struct Approved {
+/// An answer that stands, with the act and the scope of its question.
+pub(crate) struct Answered {
     pub act: String,
     pub scope: String,
+    pub is_yes: bool,
     pub given: Given,
 }
 
-/// Each yes of the project on an act that is wanted, in each scope.
-pub(crate) fn approved(
+/// Each answer of the project on an act that is wanted, in each scope, the oldest first.
+pub(crate) fn answered(
     root: &Path,
     wanted: &dyn Fn(&str) -> bool,
-) -> Result<Vec<Approved>, String> {
+) -> Result<Vec<Answered>, String> {
     let shelf = Shelf::of(root)?;
     let mut found = Vec::new();
     for asked in shelf.all() {
         let asked = asked?;
         if wanted(&asked.question.act)
             && let State::Answered(reply) = shelf.state(&asked)?
-            && let Answer::Yes(given) = answer(&asked.question, reply)
         {
+            let (is_yes, given) = match answer(&asked.question, reply) {
+                Answer::Yes(given) => (true, given),
+                Answer::No(given) | Answer::Chosen(given) => (false, given),
+                Answer::NotAsked | Answer::Open(_) => continue,
+            };
             let Question { act, scope, .. } = asked.question;
-            found.push(Approved { act, scope, given });
+            found.push(Answered {
+                act,
+                scope,
+                is_yes,
+                given,
+            });
         }
     }
+    found.sort_by_key(|one| one.given.at);
     Ok(found)
 }
 

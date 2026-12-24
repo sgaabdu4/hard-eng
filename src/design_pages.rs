@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const PAGE_ENDINGS: [&str; 4] = ["tsx", "jsx", "ts", "js"];
+const MARKDOWN: [&str; 2] = ["md", "mdx"];
 const FILE_PARTS: [&str; 3] = ["svelte", "vue", "astro"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,8 +98,17 @@ pub(crate) enum Page {
 
 /// Whether a file of a page folder is a page, and of which kind of app.
 pub(crate) fn page_of(tree: &Tree<'_>, path: &str) -> Page {
+    match route_of(tree, path) {
+        Page::Yes(_) if MARKDOWN.contains(&ending(path)) => {
+            Page::Unjudged("a page in Markdown, which is not read")
+        }
+        page => page,
+    }
+}
+
+fn route_of(tree: &Tree<'_>, path: &str) -> Page {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let is_script = PAGE_ENDINGS.contains(&ending(name));
+    let is_script = PAGE_ENDINGS.contains(&ending(name)) || MARKDOWN.contains(&ending(name));
     let looks = is_script || matches!(ending(name), "svelte" | "astro");
     if !looks || is_test_file(path) || name.ends_with(".d.ts") {
         return Page::No;
@@ -125,7 +135,7 @@ pub(crate) fn page_of(tree: &Tree<'_>, path: &str) -> Page {
         App::Svelte if name.starts_with("+page@") => {
             Page::Unjudged("a page that leaves its layouts")
         }
-        App::Astro if ending(name) == "astro" => {
+        App::Astro if ending(name) == "astro" || MARKDOWN.contains(&ending(name)) => {
             let is_route = parts.contains(&"pages") && !parts.iter().any(|it| it.starts_with('_'));
             if is_route { Page::Yes(app) } else { Page::No }
         }
