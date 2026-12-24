@@ -131,6 +131,26 @@ def build_and_stop(case, tree, clone, *words):
 hook_work.build_clone = build_and_stop
 raise SystemExit(hook_work.main(sys.argv[1:]))
 """
+# A signal that another thread takes breaks no wait of the main thread, as one that comes just before the wait.
+QUIET_STOP = """
+import signal, sys, threading, time
+from pathlib import Path
+
+import hook_work
+
+marker = Path(sys.argv[1])
+
+
+def stop_quietly():
+    while not marker.exists():
+        time.sleep(0.1)
+    time.sleep(1)
+    signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+
+
+threading.Thread(target=stop_quietly, daemon=True).start()
+raise SystemExit(hook_work.main(sys.argv[2:]))
+"""
 
 
 def stopped_run(tmp_path: Path, script: str, body: str, *words: str) -> int:
@@ -159,6 +179,15 @@ def test_a_run_whose_stop_python_dropped_ends_and_leaves_no_temp_folder(
     tmp_path: Path,
 ) -> None:
     assert stopped_run(tmp_path, DROPPED_STOP, SLEEPS) == 128 + signal.SIGALRM
+
+
+def test_a_stop_that_breaks_no_wait_ends_a_run_that_waits_for_a_hook(
+    tmp_path: Path,
+) -> None:
+    marker = tmp_path / "hook-started"
+    body = f"import time; Path({str(marker)!r}).touch(); time.sleep(600)"
+    code = stopped_run(tmp_path, QUIET_STOP, body, str(marker))
+    assert code == 128 + signal.SIGTERM
 
 
 def stop_in(callback: str, number: signal.Signals) -> None:
