@@ -580,6 +580,8 @@ fn a_capture_is_taken_again_when_anything_that_it_comes_from_is_different() -> F
     assert_eq!(taken(&state("wide", "list")?, same)?, 4);
     assert_eq!(taken(&state("open", "list")?, same)?, 0);
     assert_eq!(taken(&state("wide", "list")?, same)?, 0);
+    let turned = ["2", "1", "3", "4", "7"];
+    assert_eq!(taken(&state("open", "menu")?, turned)?, 2);
     let unsafe_state = state_plan("open", "menu", false)?;
     assert_eq!(taken(&unsafe_state, same)?, 2);
     assert_eq!(taken(&unsafe_state, same)?, 2);
@@ -642,6 +644,8 @@ fn a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state() ->
     let safe = state_plan("open", "menu", true)?;
     assert_eq!(run(&safe, &tool.path(), Some(&kept)), dead);
     assert_eq!(run(&safe, &tool.path(), Some(&kept)), dead);
+    let turned = Kept::new(&store, sources(["2", "1", "3", "4", "7"])).ok_or("a bad source")?;
+    assert_eq!(run(&safe, &tool.path(), Some(&turned)), dead);
     tool.state("4200-a~menu~name", "b", &[])?;
     tool.state("4100-a~menu~name", "b", &[])?;
     let fill = [
