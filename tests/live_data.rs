@@ -360,6 +360,124 @@ fn a_script_of_another_package_is_found_by_the_folder_or_the_filter() -> Tested 
     judge(&root, &build, None)
 }
 
+/// The project with these scripts in its package, all merged.
+fn with_scripts(name: &str, scripts: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = workspace(name)?;
+    let text = format!("{{\"name\": \"top\", \"scripts\": {{{scripts}}}}}");
+    support::write(&root, "package.json", &text)?;
+    support::write(&root, "scripts/sitemap.mjs", "export {};\n")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "scripts"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    Ok(root)
+}
+
+#[test]
+fn production_values_count_only_for_the_command_that_gets_them() -> Tested {
+    let root = with_scripts(
+        "live-one-command",
+        r#""site": "env-cmd -f .env.production vite build", "map": "node scripts/sitemap.mjs",
+        "build": "env-cmd -f .env.production vite build && node scripts/sitemap.mjs",
+        "both": "npm run site && npm run map",
+        "mode": "NODE_ENV=production bun run vite build; bun scripts/sitemap.mjs",
+        "later": "vite build && env-cmd -f .env.production tsx scripts/fix.ts",
+        "kept": "vite build && . .env.production && node scripts/fix.js",
+        "inner": "NODE_ENV=production npm run bare", "bare": "bun scripts/fix.ts""#,
+    )?;
+    let free = [
+        "npm run build",
+        "npm run both",
+        "npm run mode",
+        "env-cmd -f .env.production vite build && node scripts/sitemap.mjs",
+        "node --env-file=.env.production node_modules/x/cli.js; node scripts/fix.js",
+        "npx dotenv -e .env.production -- vite build && npm run map",
+        "node scripts/fix.js && npx dotenv -e .env.production -- vite build",
+    ];
+    let runs = [
+        "npm run later",
+        "npm run kept",
+        "npm run inner",
+        "npm run site && . .env.production && npm run map",
+        "npx dotenv -e .env.production -- bash -c 'node scripts/fix.js'",
+        "npx dotenv -e .env.production -- npm run map",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    judge(&root, &free, None)
+}
+
+#[test]
+fn the_words_after_a_package_script_belong_to_its_text() -> Tested {
+    let root = with_scripts(
+        "live-words-after",
+        r#""with-prod": "dotenv -e .env.production --", "fix": "pnpm with-prod tsx scripts/fix.ts",
+        "again": "npm run again -- a", "build": "pnpm with-prod vite build""#,
+    )?;
+    let runs = [
+        "pnpm with-prod tsx scripts/fix.ts",
+        "pnpm run with-prod tsx scripts/fix.ts",
+        "yarn with-prod tsx scripts/fix.ts",
+        "bun run with-prod tsx scripts/fix.ts",
+        "bun with-prod tsx scripts/fix.ts",
+        "npm run with-prod -- tsx scripts/fix.ts",
+        "npm run with-prod --silent -- tsx 'scripts/fix.ts'",
+        "npm run with-prod tsx scripts/fix.ts",
+        "npm run fix",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    let free = [
+        "pnpm with-prod vite build",
+        "npm run build",
+        "npm run again",
+        "npm run with-prod",
+    ];
+    judge(&root, &free, None)
+}
+
+#[test]
+fn a_program_that_sets_variables_and_the_scripts_around_a_script_are_read() -> Tested {
+    let root = with_scripts(
+        "live-around",
+        r#""fix": "tsx --env-file=.env.production scripts/fix.ts",
+        "pretidy": "npm run fix", "tidy": "echo done", "postclean": "npm run fix", "clean": "echo done",
+        "cross": "cross-env NODE_ENV=production bun scripts/fix.ts", "plain": "echo done""#,
+    )?;
+    let runs = [
+        "cross-env NODE_ENV=production bun scripts/fix.ts",
+        "npm run cross",
+        "npx cross-env NODE_ENV=production bun scripts/fix.ts",
+        "npx cross-env DOTENV_CONFIG_PATH=.env.production node -r dotenv/config scripts/fix.ts",
+        "cross-env-shell NODE_ENV=production \"echo a && bun scripts/fix.ts\"",
+        "npx dotenv -e .env.production -- cross-env A=1 tsx scripts/fix.ts",
+        "npm run tidy",
+        "bun run clean",
+        "node --run fix",
+        "node --run=fix",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    let free = [
+        "cross-env NODE_ENV=test bun scripts/fix.ts",
+        "cross-env NODE_ENV=production vite build",
+        "npm run plain",
+        "node --run plain",
+        "npm --prefix packages/api run tidy",
+    ];
+    judge(&root, &free, None)
+}
+
+#[test]
+fn a_package_script_that_goes_into_a_folder_is_looked_up_there() -> Tested {
+    let root = with_scripts(
+        "live-into-folder",
+        r#""api": "cd packages/api && dotenv -e ../../config/.env.production -- npm run repair",
+        "pack": "tsx --env-file=.env.production scripts/fix.ts", "pack:api": "cd packages/api && npm run pack""#,
+    )?;
+    judged_by_the_change(&root, &["npm run api", "npm run pack"])?;
+    judge(&root, &["npm run pack:api"], None)
+}
+
 #[test]
 fn a_file_of_statements_is_found_in_each_spelling() -> Tested {
     let root = workspace("live-statements")?;
