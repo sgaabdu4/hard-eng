@@ -1,0 +1,494 @@
+//! Runs the screen command in a real browser on small pages: a clean page and one with a planted fault for each row.
+mod command;
+
+use command::{link_tree, program};
+use hard_eng::screen_page::Unread;
+use hard_eng::screen_run::{Outcome, Plan, Stopped, Why, run};
+use hard_eng::tools;
+use hard_eng::work::TempFolder;
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+type Fine = Result<(), Box<dyn std::error::Error>>;
+type Pages = BTreeMap<&'static str, Page>;
+
+#[derive(Clone)]
+enum Page {
+    Shown(String),
+    Moved(String),
+}
+
+/// An app of this test. It lives until the test ends.
+fn serve(pages: Pages) -> Result<String, std::io::Error> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let origin = format!("http://{}", listener.local_addr()?);
+    let pages = Arc::new(pages);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let pages = Arc::clone(&pages);
+            std::thread::spawn(move || answer(stream, &pages));
+        }
+    });
+    Ok(origin)
+}
+
+fn answer(mut stream: TcpStream, pages: &Pages) -> Result<(), std::io::Error> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut first = String::new();
+    reader.read_line(&mut first)?;
+    let mut line = String::new();
+    while reader.read_line(&mut line)? > 2 {
+        line.clear();
+    }
+    let path = first.split(' ').nth(1).unwrap_or_default();
+    let (status, more, body) = match pages.get(path) {
+        Some(Page::Shown(body)) => ("200 OK", String::new(), body.as_str()),
+        Some(Page::Moved(to)) => ("302 Found", format!("Location: {to}\r\n"), ""),
+        None => ("404 Not Found", String::new(), "none"),
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{more}\r\n{body}",
+        body.len()
+    )
+}
+
+fn html(body: &str) -> Page {
+    Page::Shown(format!(
+        "<!doctype html><html lang=en><head><meta name=viewport content='width=device-width'><link rel=icon href='data:,'><title>t</title><style>
+body {{ margin: 0; font: 16px sans-serif }} .wide {{ width: 600px; height: 40px }} .cut {{ overflow: hidden; width: 300px; position: relative; height: 60px }}
+@keyframes blink {{ 0% {{ opacity: 0 }} 50% {{ opacity: 1 }} 100% {{ opacity: 0 }} }}
+@keyframes in {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}
+@keyframes out {{ from {{ opacity: 1 }} to {{ opacity: 0 }} }}
+@keyframes flash {{ 0%, 9%, 11%, 100% {{ opacity: 0 }} 10% {{ opacity: 1 }} }}
+@keyframes slide {{ from {{ transform: translateX(0) }} to {{ transform: translateX(300px) }} }}
+</style></head><body><p>text</p>{body}</body></html>"
+    ))
+}
+
+fn data_home() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    Ok(match std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
+        Some(home) => PathBuf::from(home).join("hard-eng"),
+        None => tools::data_dir_from_env()?,
+    })
+}
+
+fn tool() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let platform = tools::platform().ok_or("no platform")?;
+    let lock = tools::embedded_lock()?;
+    Ok(tools::binary_path(
+        &lock,
+        "agent-browser",
+        platform,
+        &data_home()?,
+    )?)
+}
+
+/// A browser for a machine where the tool finds none that starts.
+fn browser() -> Result<Vec<String>, String> {
+    match std::env::var("HARD_ENG_TEST_BROWSER") {
+        Ok(file) => Ok(vec!["--browser".into(), file]),
+        Err(std::env::VarError::NotPresent) => Ok(vec![]),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn plan(base: &str, head: &str, more: &[&str]) -> Result<Plan, String> {
+    let browser = browser()?;
+    let own: Vec<&str> = browser.iter().map(String::as_str).collect();
+    let words = [
+        &["--base", base, "--head", head, "--width", "390"],
+        &own[..],
+        more,
+    ]
+    .concat();
+    Plan::read(&words).map_err(|bad| format!("{bad:?}"))
+}
+
+fn compared(
+    rows: &[(&'static str, String, String)],
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let base = serve(rows.iter().map(|row| (row.0, html(&row.1))).collect())?;
+    let head = serve(rows.iter().map(|row| (row.0, html(&row.2))).collect())?;
+    let routes: Vec<&str> = rows.iter().flat_map(|row| ["--route", row.0]).collect();
+    let plan = plan(&base, &head, &routes)?;
+    Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
+}
+
+const CLEAN: [(&str, &str); 14] = [
+    (
+        "/scroll",
+        "<div style='overflow:auto;width:300px'><div class=wide>a</div></div>",
+    ),
+    (
+        "/skip",
+        "<a href=#m style='position:absolute;left:-9999px'>skip</a>",
+    ),
+    (
+        "/slides",
+        "<div class=cut><p aria-hidden=true style='position:absolute;left:310px;margin:0'>next</p><p inert style='position:absolute;left:310px;margin:0'>last</p></div>",
+    ),
+    (
+        "/reader",
+        "<span style='position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap'><b>for a screen reader</b></span>",
+    ),
+    (
+        "/menu",
+        "<div style='overflow:hidden;width:60px;height:30px'><p style='position:absolute;left:0;width:200px;margin:0'>over the edge</p></div>",
+    ),
+    (
+        "/points",
+        "<div style='overflow:hidden;width:60px;text-overflow:ellipsis;white-space:nowrap'><b>a long line of text</b></div>",
+    ),
+    (
+        "/crop",
+        "<div class=cut><img alt=x style='width:900px;height:60px' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"></div>",
+    ),
+    (
+        "/enter",
+        "<div style='width:300px;animation:in .2s both'>a</div>",
+    ),
+    (
+        "/leave",
+        "<div style='width:300px;animation:out 20s both'>a</div><div style='width:300px;animation:out .01s both'>a</div>",
+    ),
+    (
+        "/spin",
+        "<div style='width:80px;animation:slide 9s linear infinite'>a</div>",
+    ),
+    (
+        "/view",
+        "<div style='width:300px;height:40px;animation:in linear both;animation-timeline:view()'>a</div>",
+    ),
+    (
+        "/loop",
+        "<div id=l style='width:300px;animation:in .05s both'>a</div><script>l.onanimationend=()=>{l.style.animation='none';l.offsetWidth;l.style.animation='in .05s both'}</script>",
+    ),
+    (
+        "/target",
+        "<button style='width:44px;height:44px'>a</button><button style='width:44px;height:44px'>b</button>",
+    ),
+    (
+        "/quiet",
+        "<script>console.warn('w');console.log('l')</script>",
+    ),
+];
+
+#[test]
+fn a_clean_page_of_each_kind_has_no_finding() -> Fine {
+    let rows: Vec<_> = CLEAN
+        .iter()
+        .map(|&(route, body)| (route, "<p>old</p>".to_owned(), body.to_owned()))
+        .collect();
+    let told = compared(&rows)?;
+    assert_eq!(told.new_lines(), Vec::<String>::new());
+    assert_eq!(told.judged.old_findings().len(), 0);
+    assert_eq!(told.measured, 2 * CLEAN.len());
+    Ok(())
+}
+
+const WIDE: &str = "210 px too wide";
+
+/// The route, the body of the head and what each new line holds, in the order of the lines.
+fn planted() -> Vec<(&'static str, String, Vec<&'static str>)> {
+    let wide = |style: &str| format!("<div class=wide style='{style}'>a</div>");
+    let one = |route, body: String| (route, body, vec![WIDE]);
+    vec![
+        one("/still", wide("")),
+        one("/blink", wide("animation:blink 9s infinite")),
+        one("/begins", wide("animation:in 9s infinite")),
+        one(
+            "/scrolled",
+            wide("animation:in linear both;animation-timeline:view()"),
+        ),
+        one(
+            "/below",
+            format!(
+                "<div style='height:3000px'></div>{}",
+                wide("animation:in linear both;animation-timeline:view()")
+            ),
+        ),
+        one("/paused", wide("animation:out 9s paused both")),
+        one("/toast", wide("animation:out 20s both")),
+        one("/short-toast", wide("animation:out .01s both")),
+        one("/flash", wide("opacity:0;animation:flash 20s")),
+        one("/entered", wide("animation:in .2s both")),
+        one(
+            "/shadow",
+            "<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<style>@keyframes b{0%{opacity:0}50%{opacity:1}100%{opacity:0}}</style><div style=\"width:600px;height:40px;animation:b 9s infinite\">a</div>'</script>".into(),
+        ),
+        one(
+            "/then",
+            format!(
+                "<p id=p style='animation:in 20s'>p</p>{}<script>p.onanimationend=()=>{{document.querySelector('.wide').style.display='block'}}</script>",
+                wide("display:none;animation:blink 9s infinite")
+            ),
+        ),
+        (
+            "/button",
+            "<div class=cut><button style='position:absolute;left:600px;width:80px;height:44px'>go</button></div>".into(),
+            vec!["button-", "380 px too wide"],
+        ),
+        (
+            "/left",
+            "<p style='margin:0 0 0 -30px;width:200px'>cut at the start</p>".into(),
+            vec!["30 px too wide"],
+        ),
+        (
+            "/inner",
+            "<div class=cut><p style='margin:0 0 0 -30px;width:200px'>cut at the start</p></div>".into(),
+            vec!["30 px too wide"],
+        ),
+        (
+            "/word",
+            "<p style='width:60px;margin:0'>Donaudampfschifffahrtsgesellschaft</p>".into(),
+            vec!["px too wide"],
+        ),
+        (
+            "/pale",
+            "<nav aria-label=top><a href=/ style='color:#bbb;background:#fff'>pale</a></nav>".into(),
+            vec!["nav-", "has a contrast of 1.91"],
+        ),
+        (
+            "/small",
+            "<footer><button style='width:12px;height:12px;padding:0;border:0'>a</button><button style='width:12px;height:12px;padding:0;border:0'>b</button></footer>".into(),
+            vec!["footer: button-", "a touch target of 12 px"],
+        ),
+        (
+            "/error",
+            "<script>console.error('status:500')</script><script>throw new Error('late')</script>".into(),
+            vec!["a console error with the digest"],
+        ),
+    ]
+}
+
+#[test]
+fn a_planted_fault_of_each_kind_is_a_new_finding() -> Fine {
+    let planted = planted();
+    let rows: Vec<_> = planted
+        .iter()
+        .map(|(route, body, _)| (*route, "<p>old</p>".to_owned(), body.clone()))
+        .collect();
+    let lines = compared(&rows)?.new_lines();
+    for (route, _, parts) in &planted {
+        let own: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.starts_with(&format!("{route} at 390 px")))
+            .collect();
+        assert!(!own.is_empty(), "{route}: no finding");
+        for part in parts {
+            assert!(
+                own.iter().any(|line| line.contains(part)),
+                "{route}: {own:?}"
+            );
+        }
+        if parts[0] == WIDE {
+            assert_eq!(own.len(), 1, "{own:?}");
+        }
+        let is_element = *route != "/error";
+        let has_way = |line: &&String| line.contains("; find it with body > ");
+        assert!(
+            own.iter().all(|line| has_way(line) == is_element),
+            "{own:?}"
+        );
+    }
+    let errors = lines
+        .iter()
+        .filter(|line| line.starts_with("/error"))
+        .count();
+    assert_eq!(errors, 2);
+    Ok(())
+}
+
+#[test]
+fn an_old_fault_keeps_its_name_when_the_change_is_somewhere_else() -> Fine {
+    let own = |route, base: &str, head: &str| (route, base.to_owned(), head.to_owned());
+    let icon = |class: &str| {
+        format!(
+            "<main><button class={class} style='width:600px'><svg width=9 height=9><path d='M0 0h9v9z'/></svg></button></main>"
+        )
+    };
+    let link = "<main><a id=a style='display:block;width:600px;height:44px'></a><script>a.href=location.origin+'/x';a.removeAttribute('id')</script></main>";
+    let nav = "<nav aria-label=old><div style='width:600px'>a</div></nav>";
+    let rows = [
+        own("/icon", &icon("a1"), &icon("b2")),
+        own("/link", link, link),
+        own("/nav", nav, &format!("<nav aria-label=new>n</nav>{nav}")),
+        own(
+            "/list",
+            "<main><div style='width:600px'><b>first</b><i>x</i></div></main>",
+            "<main><div style='width:600px'><b>first</b><i>y</i></div></main>",
+        ),
+    ];
+    let told = compared(&rows)?;
+    assert_eq!(told.new_lines(), Vec::<String>::new());
+    assert_eq!(told.judged.old_findings().len(), rows.len());
+    Ok(())
+}
+
+#[test]
+fn a_page_that_ends_somewhere_else_or_shows_nothing_is_never_a_pass() -> Fine {
+    let base = serve(BTreeMap::from([
+        ("/a", html("a")),
+        ("/b", html("b")),
+        ("/c", html("c")),
+    ]))?;
+    let bare = Page::Shown("<!doctype html><html lang=en><title>t</title><body>text</body>".into());
+    let blank =
+        Page::Shown("<!doctype html><html lang=en><title>t</title><body><div></div></body>".into());
+    let head = serve(BTreeMap::from([
+        ("/a", Page::Moved(format!("{base}/a"))),
+        ("/b", blank),
+        ("/c", bare),
+    ]))?;
+    let plan = plan(
+        &base,
+        &head,
+        &["--route", "/a", "--route", "/b", "--route", "/c"],
+    )?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool()?, None) else {
+        return Err("a pass".into());
+    };
+    let causes: Vec<_> = missed
+        .iter()
+        .map(|one| (one.route.as_str(), one.why))
+        .collect();
+    let expected = [
+        ("/a", Why::Unread(Unread::PageMoved)),
+        ("/b", Why::Unread(Unread::PageBlank)),
+    ];
+    assert_eq!(causes, expected);
+    Ok(())
+}
+
+const BUTTON: &str = "<style>button{height:44px} button:hover{background:#ddd} button:focus{border-color:#00f}</style><button id=b>open</button>";
+
+#[test]
+fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
+    let live = format!(
+        "{BUTTON}<p id=p hidden>shown</p><script>b.onclick=()=>{{p.hidden=false}}</script>"
+    );
+    let details = format!("{BUTTON}<details><summary id=s>more</summary>inside</details>");
+    let pages = BTreeMap::from([
+        ("/live", html(&live)),
+        ("/details", html(&details)),
+        ("/dead", html(BUTTON)),
+    ]);
+    let (base, head) = (serve(pages.clone())?, serve(pages)?);
+    let state = |route, element| {
+        let words = ["--route", route, "--state", "open", "--click", element];
+        plan(&base, &head, &words).map(|plan| (plan, route))
+    };
+    let tool = tool()?;
+    for (plan, route) in [state("/live", "#b")?, state("/details", "#s")?] {
+        let told = run(&plan, &tool, None).map_err(|why| format!("{route}: {why:?}"))?;
+        assert_eq!((told.measured, told.alone.len()), (4, 0));
+    }
+    let (plan, _) = state("/dead", "#b")?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool, None) else {
+        return Err("a dead button is a state".into());
+    };
+    let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
+    assert_eq!(causes, vec![Why::SameAsPlain]);
+    Ok(())
+}
+
+#[test]
+fn the_command_tells_the_result_in_its_exit_code() -> Fine {
+    let data = TempFolder::create("screen-command")?;
+    let name = "tools/agent-browser";
+    link_tree(
+        &data_home()?.join(name),
+        &data.path().join("hard-eng").join(name),
+    )?;
+    let wide = html("<div class=wide>a</div>");
+    let base = serve(BTreeMap::from([
+        ("/a", html("a")),
+        ("/b", html("b")),
+        ("/m", html("m")),
+    ]))?;
+    let menu = html(
+        "<button id=m style='height:44px' onclick='p.hidden=false'>m</button><p id=p hidden>p</p>",
+    );
+    let head = serve(BTreeMap::from([
+        ("/a", html("a")),
+        ("/b", wide),
+        ("/m", menu),
+    ]))?;
+    let digest = "a".repeat(64);
+    let same = [
+        "--route",
+        "/a",
+        "--base-digest",
+        &digest,
+        "--head-digest",
+        &digest,
+    ];
+    let browser = browser()?;
+    let told = |more: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
+        let own: &[String] = if more.contains(&"--browser") {
+            &[]
+        } else {
+            &browser
+        };
+        let out = program()?
+            .env("XDG_DATA_HOME", data.path())
+            .args(["screen", "--base", &base, "--head", &head, "--width", "390"])
+            .args(own)
+            .args(more)
+            .output()?;
+        let text = [out.stdout, out.stderr].concat();
+        Ok((out.status.code(), String::from_utf8(text)?))
+    };
+    for (words, code, part) in [
+        (
+            &["--route", "/a"][..],
+            0,
+            "2 screens measured now, 0 taken from the store, no new fault, 0 old",
+        ),
+        (
+            &same[..],
+            0,
+            "both digests are the same, so the app was compared with itself",
+        ),
+        (
+            &same[..],
+            0,
+            "0 screens measured now, 2 taken from the store, no new fault, 0 old",
+        ),
+        (
+            &["--route", "/m", "--state", "open", "--click", "#m"],
+            0,
+            "not compared with its own screen: base /m in state open at 390 px: step 1 of the state does not work on this page",
+        ),
+        (&["--route"], 2, "never give a real secret"),
+        (
+            &["--route", "/b"],
+            1,
+            "1 new faults, 0 old. Fix each new fault.",
+        ),
+        (
+            &["--route", "/none"],
+            1,
+            "Nothing was judged, so no screen passed.",
+        ),
+        (
+            &["--route", "none"],
+            2,
+            "Nothing was judged, so no screen passed.",
+        ),
+        (
+            &["--route", "/a", "--browser", "/none"],
+            1,
+            "the browser did not start",
+        ),
+    ] {
+        let (found, text) = told(words)?;
+        assert_eq!(found, Some(code), "{text}");
+        assert!(text.contains(part), "{text}");
+    }
+    Ok(())
+}

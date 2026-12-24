@@ -1,8 +1,9 @@
 use hard_eng::screen::{CaptureFacts, Check, Fault, Finding, Print};
-use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done};
+use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done, is_still, look};
 use serde_json::{Value, json};
 
 const ORIGIN: &str = "http://127.0.0.1:4100";
+const WAY: &str = "body > footer:nth-child(1) > a:nth-child(2)";
 
 fn told(data: &Value) -> String {
     json!({"success": true, "data": data, "error": null}).to_string()
@@ -17,12 +18,17 @@ fn rule(id: &str, nodes: &[(&str, &str)]) -> Value {
 }
 
 fn report(violations: &[Value], incomplete: &[Value]) -> String {
-    told(&json!({"violations": violations, "incomplete": incomplete, "axeVersion": "4.12"}))
+    counted_report(violations, incomplete, 2)
+}
+
+fn counted_report(violations: &[Value], incomplete: &[Value], passes: usize) -> String {
+    let counts = json!({"passes": passes, "inapplicable": 0, "violations": violations.len(), "incomplete": 0});
+    told(&json!({"violations": violations, "incomplete": incomplete, "counts": counts}))
 }
 
 fn page(change: impl Fn(&mut Value)) -> String {
     let mut page = json!({
-        "status": 200, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64),
+        "status": 200, "origin": ORIGIN, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64),
         "parts": {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
@@ -53,6 +59,7 @@ fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureF
     let asked = Asked {
         origin: ORIGIN,
         route: "/a",
+        path: "/a",
         state: None,
         width: 390,
     };
@@ -73,7 +80,10 @@ fn faults(violations: &[Value], incomplete: &[Value]) -> Result<Vec<Fault>, Vec<
         .map(Vec::len)
         .sum();
     let page = page(|page| {
-        page["places"] = json!(vec![json!({"part": "footer", "element": "a-1"}); count]);
+        page["places"] = json!(vec![
+            json!({"part": "footer", "element": "a-1", "way": WAY});
+            count
+        ]);
     });
     let audit = report(violations, incomplete);
     let facts = read(&audit, &page, &console(&[]), &errors(&[]))?;
@@ -183,6 +193,39 @@ fn an_audit_that_leaves_an_element_out_is_refused() {
 }
 
 #[test]
+fn an_audit_that_ran_fewer_rules_than_it_was_asked_for_is_refused() {
+    for (passes, found) in [
+        (0, Err(Unread::AuditIsEmpty)),
+        (1, Err(Unread::AuditIsEmpty)),
+        (2, Ok(())),
+    ] {
+        let audit = Audit::read(&counted_report(&[], &[], passes));
+        assert_eq!(audit.map(|_| ()), found);
+    }
+}
+
+#[test]
+fn only_a_page_that_stands_still_is_measured() {
+    for (result, found) in [
+        ("still", Ok(())),
+        ("moving", Err(Unread::PageIsMoving)),
+        ("", Err(Unread::AnswerForm)),
+    ] {
+        assert_eq!(is_still(&told(&json!({ "result": result }))), found);
+    }
+    assert_eq!(is_still(&told(&json!({}))), Err(Unread::AnswerForm));
+}
+
+#[test]
+fn the_look_of_a_page_is_a_digest() {
+    assert_eq!(look(&page(|_| {})), Ok("d".repeat(64)));
+    assert_eq!(
+        look(&page(|page| page["look"] = json!("d"))),
+        Err(Unread::AnswerForm)
+    );
+}
+
+#[test]
 fn an_answer_of_another_form_is_refused() {
     let failed = json!({"success": false, "data": null, "error": "x"}).to_string();
     let empty = json!({"success": true, "data": null}).to_string();
@@ -228,6 +271,15 @@ fn a_page_that_is_not_the_asked_page_is_refused() {
         });
         assert_eq!(found, Err(vec![why]));
     }
+    for origin in [
+        "http://127.0.0.1:4200",
+        "http://localhost:4100",
+        "https://127.0.0.1:4100",
+        "",
+    ] {
+        let found = read_page(&|page| page["origin"] = json!(origin));
+        assert_eq!(found, Err(vec![Unread::PageMoved]), "{origin}");
+    }
     let moved = read_page(&|page| {
         page["path"] = json!("/sign-in");
         page["width"] = json!(980);
@@ -260,10 +312,13 @@ fn a_page_that_is_not_the_asked_page_is_refused() {
 fn an_element_that_the_page_script_cannot_name_is_refused() {
     let small = "Target has insufficient size (4px by 4px";
     let audit = report(&[rule("target-size", &[("a", small), ("b", small)])], &[]);
-    let place = json!({"part": "footer", "element": "a-1"});
+    let place = json!({"part": "footer", "element": "a-1", "way": WAY});
+    let odd = |way: &str| json!({"part": "footer", "element": "a-1", "way": way});
     for (places, why) in [
         (json!([place, null]), Unread::ElementIsGone),
         (json!([place]), Unread::AnswerForm),
+        (json!([place, odd("body > A b")]), Unread::ElementName),
+        (json!([place, odd("")]), Unread::ElementName),
     ] {
         let page = page(|page| page["places"] = places.clone());
         assert_eq!(
@@ -278,8 +333,8 @@ fn a_capture_holds_each_finding_and_each_measured_element() {
     let small = "Target has insufficient size (4px by 4px";
     let audit = report(&[rule("target-size", &[("iframe", small)])], &[]);
     let page = page(|page| {
-        page["places"] = json!([{"part": "footer", "element": "iframe-1-in-2"}]);
-        page["overflow"] = json!([{"part": "footer", "element": "a-2", "pixels": 7}]);
+        page["places"] = json!([{"part": "footer", "element": "iframe-1-in-2", "way": WAY}]);
+        page["overflow"] = json!([{"part": "footer", "element": "a-2", "way": WAY, "pixels": 7}]);
     });
     let facts = read(&audit, &page, &console(&[]), &errors(&[]));
     let facts = facts.map(|one| (one.measured["footer"].elements.len(), one.findings));
@@ -323,6 +378,23 @@ fn an_error_has_one_digest_in_two_builds() {
     assert_eq!(first, same);
     let other = digests(&console(&[("error", "bad things")]), &errors(&[]));
     assert_ne!(first, other);
+    let one = |text: &str| digests(&console(&[("error", text)]), &errors(&[]));
+    for (left, right) in [
+        ("status:500", "status:404"),
+        ("Failed:\nno user", "Failed:\nno order"),
+        ("late at 10:15", "late at 10:20"),
+        ("bad port 127.0.0.1:80", "bad port 127.0.0.1:81"),
+        ("no file a.js:4", "no file b.js:4"),
+    ] {
+        assert_ne!(one(left), one(right), "{left}");
+    }
+    for (left, right) in [
+        ("x (/a/b.js:4:115)", "x (/a/b.js:5:7)"),
+        ("x /a.js:4", "x /a.js:5"),
+        ("x\n    at f (/a.js:1:2)\ny", "x\n    at g (/c.js:3:4)\ny"),
+    ] {
+        assert_eq!(one(left), one(right), "{left}");
+    }
 }
 
 #[test]
@@ -367,7 +439,8 @@ fn a_part_keeps_what_the_page_script_tells_of_it() {
     assert_eq!(prints(&odd, &[]), Err(vec![Unread::AnswerForm]));
     let small = "Target has insufficient size (4px by 4px";
     let audit = report(&[rule("target-size", &[("a", small)])], &[]);
-    let strange = page(|page| page["places"] = json!([{"part": "nav", "element": "a-1"}]));
+    let strange =
+        page(|page| page["places"] = json!([{"part": "nav", "element": "a-1", "way": WAY}]));
     assert_eq!(
         read(&audit, &strange, &console(&[]), &errors(&[])),
         Err(vec![Unread::AnswerForm])
