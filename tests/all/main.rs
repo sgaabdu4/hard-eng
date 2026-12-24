@@ -50,6 +50,8 @@ mod format_left;
 mod forms;
 #[path = "../gate.rs"]
 mod gate;
+#[path = "../gate_push.rs"]
+mod gate_push;
 #[path = "../git.rs"]
 mod git;
 #[path = "../git_between.rs"]
@@ -92,8 +94,6 @@ mod plan_run;
 mod private_names;
 #[path = "../proved.rs"]
 mod proved;
-#[path = "../push.rs"]
-mod push;
 #[path = "../question_card.rs"]
 mod question_card;
 #[path = "../reached.rs"]
