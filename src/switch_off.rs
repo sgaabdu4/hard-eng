@@ -91,19 +91,22 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     found
 }
 
-/// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
+/// The rules that the settings of the Dart analyzer switch off, its own under `errors` and those of a plugin. None when the text is no YAML.
 fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
     let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
     let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
-    let entries = errors.and_then(yaml_serde::Value::as_mapping);
+    let plugins = settings.get("plugins").and_then(|one| one.as_mapping());
+    let plugins = plugins.into_iter().flatten();
+    let plugins = plugins.filter_map(|(_, plugin)| plugin.get("diagnostics"));
     let is_off = |value: &yaml_serde::Value| {
         let is_word =
             |text: &str| text.eq_ignore_ascii_case("ignore") || text.eq_ignore_ascii_case("false");
         value.as_str().is_some_and(is_word) || value.as_bool() == Some(false)
     };
+    let sections = errors.into_iter().chain(plugins);
     Some(
-        entries
-            .into_iter()
+        sections
+            .filter_map(yaml_serde::Value::as_mapping)
             .flatten()
             .filter(|(_, value)| is_off(value))
             .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))

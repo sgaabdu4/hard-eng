@@ -52,6 +52,8 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
         "pluggy",
         "pygments",
         "pytest",
+        "dart-decimate",
+        "flutter_skill_lints",
     ] {
         let from = bun.with_file_name(name);
         if from.try_exists()? {

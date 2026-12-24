@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stands in for the pinned Dart Decimate: it reads each Dart file that Git lists and no setting leaves out, and finds nothing.
+for settings; do :; done
+out=$(sed 's/.*"ignorePatterns":\[\([^]]*\)\].*/\1/' "$settings" | tr ',' '\n' | sed 's/^"//; s/\*\*"$//')
+count=$(git -c core.quotePath=false ls-files -co --exclude-standard | grep '\.dart$' |
+    while IFS= read -r file; do
+        for folder in $out; do case "$file" in "$folder"*) continue 2 ;; esac; done
+        [ -f "$file" ] && printf 'x\n'
+    done | grep -c .)
+printf '{"schema_version":"dart-decimate.report.v1","tool":"dart-decimate 0.0.83","summary":{"files":%s},"findings":[],"clone_groups":[],"complexity":[]}' "$count"

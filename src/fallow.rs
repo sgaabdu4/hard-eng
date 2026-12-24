@@ -91,7 +91,7 @@ pub(crate) struct Told {
 
 pub(crate) type Marked = BTreeMap<Place, Told>;
 
-fn add(marked: &mut Marked, place: Place, mark: Mark, words: String) {
+pub(crate) fn add(marked: &mut Marked, place: Place, mark: Mark, words: String) {
     let told = marked.entry(place).or_default();
     told.marks.insert(mark);
     told.words.insert(words);
@@ -606,6 +606,29 @@ fn reads_member(text: &[u8], name: &str) -> bool {
     })
 }
 
+/// Each line of these files that holds one of the texts.
+pub(crate) fn hiding_marks(
+    root: &Path,
+    files: &BTreeSet<&String>,
+    marks: &[&str],
+) -> Result<Marked, CheckError> {
+    let mut places = Marked::new();
+    for file in files {
+        let bytes = text_of(root, file)?;
+        for (number, line) in (1..).zip(bytes.split(|byte| *byte == b'\n')) {
+            for mark in marks {
+                let mut parts = line.windows(mark.len());
+                if parts.any(|part| part == mark.as_bytes()) {
+                    let place = ((*file).clone(), Some(number), (*mark).to_owned());
+                    let own = Mark::Said(sha256_hex(line.trim_ascii()));
+                    add(&mut places, place, own, HIDES.to_owned());
+                }
+            }
+        }
+    }
+    Ok(places)
+}
+
 /// What a project can still use to hide a finding from Fallow: a comment in a file that it reads, a
 /// plugin that names each file as a start of the program, and an ignore file.
 fn hiding(
@@ -613,20 +636,7 @@ fn hiding(
     read: &BTreeSet<&String>,
     unread: &BTreeSet<String>,
 ) -> Result<Marked, CheckError> {
-    let mut places = Marked::new();
-    for file in read {
-        let bytes = text_of(root, file)?;
-        for (number, line) in (1..).zip(bytes.split(|byte| *byte == b'\n')) {
-            for mark in MARKS {
-                let mut parts = line.windows(mark.len());
-                if parts.any(|part| part == mark.as_bytes()) {
-                    let place = ((*file).clone(), Some(number), mark.to_owned());
-                    let own = Mark::Said(sha256_hex(line.trim_ascii()));
-                    add(&mut places, place, own, HIDES.to_owned());
-                }
-            }
-        }
-    }
+    let mut places = hiding_marks(root, read, &MARKS)?;
     for (folder, start) in [("", PLUGIN_START), (PLUGIN_FOLDER, "")] {
         for name in names(&root.join(folder))? {
             if name.starts_with(start) {

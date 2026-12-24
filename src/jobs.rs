@@ -33,6 +33,8 @@ pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
 pub const RISKY_CODE: &str = "risky-code";
 pub const DEAD_CODE: &str = "dead-code";
+pub const DART_DEAD_CODE: &str = "dart-dead-code";
+pub const DART_LINT: &str = "dart-lint";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 pub const TEST_RULES: &str = "test-rules";
@@ -49,7 +51,7 @@ pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
         | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE
-        | DART_FORMAT => Some(CHECK_HOST),
+        | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS => {
             Some(VERIFY_HOST)
         }
@@ -61,6 +63,10 @@ pub(crate) const DART: [&str; 4] = [ANALYZE, DART_FORMAT, DART_TEST, DART_COVERE
 
 /// The record of such a job says nothing about another run in CI: its key needs the SDK and the packages of the machine.
 pub(crate) fn is_dart(job: &str) -> bool {
+    needs_sdk(job) || matches!(job, DART_DEAD_CODE | DART_LINT)
+}
+
+pub(crate) fn needs_sdk(job: &str) -> bool {
     DART.contains(&job)
 }
 
@@ -127,6 +133,11 @@ pub(crate) fn planned(
         (TEST_RULES, has_tests),
         (ANALYZE, !dart.roots.is_empty()),
         (DART_FORMAT, !dart.format.is_empty()),
+        (
+            DART_DEAD_CODE,
+            dead_code::reads_dart(changes, &dart.packages),
+        ),
+        (DART_LINT, crate::dart_lints::reads(changes, &dart.lints)),
         (DART_TEST, dart.has_tests()),
         (DART_COVERED, has_dart_source),
         (PY_TEST, tested.contains(&PY_TEST)),

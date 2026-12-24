@@ -378,7 +378,9 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "bun",
             "chrome-headless-shell",
             "coverage",
+            "dart-decimate",
             "fallow",
+            "flutter_skill_lints",
             "iniconfig",
             "kingfisher",
             "opengrep",
@@ -456,10 +458,38 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
 
 /// The publishers' own records are `multiple.intoto.jsonl` and `osv-scanner_SHA256SUMS` of the releases.
 #[test]
-fn the_two_scanners_are_pinned_to_the_files_of_the_publishers_records() -> Result<(), Box<dyn Error>>
-{
+fn the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_records()
+-> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
     for (name, version, platform, address, sha256) in [
+        (
+            "dart-decimate",
+            "0.0.83",
+            "linux-x64",
+            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-linux-x64.tar.gz",
+            "97e215a9d2c6f2c0ed0514bc0b6ce090b3178439e69a9521a216a8ae52383030",
+        ),
+        (
+            "dart-decimate",
+            "0.0.83",
+            "darwin-arm64",
+            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-darwin-arm64.tar.gz",
+            "ac3a2238a56c5ee748aa253a0c89a4bba5c09bb154fb7d5097215683eb78f9b2",
+        ),
+        (
+            "flutter_skill_lints",
+            "0.17.1",
+            "linux-x64",
+            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-linux-x64.tar.gz",
+            "38769392fa9560b077cc73ddafd80cce2dfb31c04705db65dc9a49df245aeca5",
+        ),
+        (
+            "flutter_skill_lints",
+            "0.17.1",
+            "darwin-arm64",
+            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-macos-arm64.tar.gz",
+            "e909ab895daa5dc3c56e31a4cb99d57d02c6960843f50bbc8b8f7a3b51ff8fd7",
+        ),
         (
             "kingfisher",
             "2.23.0",

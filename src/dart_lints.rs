@@ -1,0 +1,231 @@
+//! The findings of the pinned rules for Flutter code. They judge a package only when its analyzer settings name them.
+
+use crate::fallow::{Mark, Marked, add};
+use crate::git::{self, Change};
+use crate::graph;
+use crate::work::{CheckError, TempFolder, has_dot_folder, io};
+use serde::Deserialize;
+use serde_json::json;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+pub const VERSION: &str = "0.17.1";
+pub(crate) const TOOL: &str = "flutter_skill_lints";
+const OPTIONS: &str = "analysis_options.yaml";
+/// An unknown name stops the program, so each new version needs this list again.
+const RULES: &str = include_str!("dart_lints_rules.txt");
+/// The program reads its request only from the standard input.
+const READ_REQUEST: &str = r#"exec "$0" < "$1""#;
+
+/// The judged packages, each with the rules that its settings switch off.
+pub(crate) type Judged = BTreeMap<String, BTreeSet<String>>;
+
+#[derive(Deserialize)]
+struct Report {
+    format: u32,
+    version: String,
+    files: BTreeSet<PathBuf>,
+    findings: Vec<Finding>,
+    ignored: Vec<Finding>,
+}
+
+#[derive(Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+struct Finding {
+    file: PathBuf,
+    line: u32,
+    column: u32,
+    rule: String,
+    message: String,
+}
+
+/// The rules that these settings switch off, or none when they do not name the plugin.
+fn off(text: &[u8]) -> Option<BTreeSet<String>> {
+    let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
+    let plugin = settings.get("plugins")?.get(TOOL)?;
+    let rules = plugin.get("diagnostics").and_then(|one| one.as_mapping());
+    let is_off = |value: &yaml_serde::Value| value.as_bool() == Some(false);
+    Some(
+        rules
+            .into_iter()
+            .flatten()
+            .filter(|(_, value)| is_off(value))
+            .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The settings file that the analyzer takes for a folder: the nearest one above its files.
+fn nearest(folder: &str, is_there: impl Fn(&str) -> bool) -> Option<String> {
+    let mut folder = folder;
+    loop {
+        let file = graph::join(folder, OPTIONS);
+        if is_there(&file) {
+            return Some(file);
+        }
+        if folder.is_empty() {
+            return None;
+        }
+        folder = folder.rsplit_once('/').map_or("", |(above, _)| above);
+    }
+}
+
+/// A change that takes the plugin out of the settings is still judged by it.
+pub(crate) fn judged(
+    root: &Path,
+    base: &str,
+    packages: &BTreeSet<String>,
+    changes: &[Change],
+) -> Result<Judged, CheckError> {
+    let is_changed = |file: &str| changes.iter().any(|change| change.path == file);
+    let mut found = Judged::new();
+    for package in packages {
+        let now = nearest(package, |file| git::is_project_file(root, file));
+        let now = now.and_then(|file| off(&git::read_project_file(root, &file)?));
+        if let Some(rules) = now {
+            found.insert(package.clone(), rules);
+            continue;
+        }
+        let Some(before) = nearest(package, is_changed) else {
+            continue;
+        };
+        if let Some(rules) = git::file_at(root, base, &before)?.and_then(|text| off(&text)) {
+            found.insert(package.clone(), rules);
+        }
+    }
+    Ok(found)
+}
+
+/// Each file that a code generator wrote and Git does not hold, for a checkout of the base, where the program needs it too.
+pub(crate) fn copy_unlisted(from: &Path, to: &Path, judged: &Judged) -> Result<(), CheckError> {
+    for file in git::ignored_paths(from, "*.dart")? {
+        let owner = graph::owner(judged.keys(), &file);
+        let target = to.join(&file);
+        if owner.is_none_or(|dir| has_dot_folder(dir, &file))
+            || !from.join(&file).is_file()
+            || target.exists()
+            || !target.parent().is_some_and(Path::is_dir)
+        {
+            continue;
+        }
+        fs::copy(from.join(&file), &target).map_err(io)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn reads(changes: &[Change], judged: &Judged) -> bool {
+    !judged.is_empty()
+        && changes.iter().any(|change| {
+            let name = change.path.rsplit('/').next();
+            change.path.ends_with(".dart") || matches!(name, Some("pubspec.yaml" | OPTIONS))
+        })
+}
+
+/// The findings in the judged packages. A finding that a comment hides is left out, because `switch-offs-added` names each new comment.
+pub(crate) fn marked(
+    program: &Path,
+    root: &Path,
+    sdk: &Path,
+    judged: &Judged,
+    files: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+) -> Result<Result<Marked, String>, CheckError> {
+    let root = fs::canonicalize(root).map_err(io)?;
+    let mut owned: BTreeMap<&String, BTreeSet<&String>> = BTreeMap::new();
+    let all = crate::dart_jobs::packages(&root)?;
+    for file in files.iter().filter(|file| file.ends_with(".dart")) {
+        let owner = graph::owner(all.iter(), file);
+        let owner = owner.filter(|dir| !has_dot_folder(dir, file));
+        if let Some((package, _)) = owner.and_then(|dir| judged.get_key_value(dir)) {
+            owned.entry(package).or_default().insert(file);
+        }
+    }
+    let mut groups: BTreeMap<&BTreeSet<String>, Vec<&String>> = BTreeMap::new();
+    for package in owned.keys() {
+        groups.entry(&judged[*package]).or_default().push(package);
+    }
+    let mut marked = Marked::new();
+    for (off, packages) in groups {
+        let own = TempFolder::create("hard-eng-dart-lints")?;
+        let request = own.path().join("request.json");
+        let roots: Vec<PathBuf> = packages.iter().map(|dir| root.join(dir)).collect();
+        let rules: Vec<&str> = RULES.lines().filter(|rule| !off.contains(*rule)).collect();
+        if rules.is_empty() {
+            continue;
+        }
+        let body = json!({ "roots": roots, "sdk": sdk, "rules": rules });
+        fs::write(&request, body.to_string()).map_err(io)?;
+        let mut command = crate::work::tool_command(Path::new("/bin/sh"), &root);
+        command
+            .args(["-c", READ_REQUEST])
+            .arg(program)
+            .arg(&request);
+        let done = output(command).map_err(io)?;
+        let wanted = packages.iter().flat_map(|dir| &owned[*dir]).copied();
+        let wanted: BTreeSet<&String> = wanted.collect();
+        match read(&root, &done, &wanted) {
+            Ok(findings) => {
+                let is_own = |(file, _): &(String, Finding)| {
+                    let is_judged = if file.ends_with(".dart") {
+                        wanted.contains(file)
+                    } else {
+                        graph::owner(all.iter(), file).is_some_and(|dir| packages.contains(&dir))
+                    };
+                    is_judged && !generated.contains(file)
+                };
+                let own = findings.into_iter().filter(is_own);
+                for (file, one) in own {
+                    let place = (file, Some(one.line), format!("{TOOL}/{}", one.rule));
+                    add(
+                        &mut marked,
+                        place,
+                        Mark::Said(one.message.clone()),
+                        one.message,
+                    );
+                }
+            }
+            Err(why) => return Ok(Err(why)),
+        }
+    }
+    Ok(Ok(marked))
+}
+
+fn read(
+    root: &Path,
+    done: &Output,
+    wanted: &BTreeSet<&String>,
+) -> Result<Vec<(String, Finding)>, String> {
+    if done.status.code() != Some(0) {
+        let said = str::from_utf8(&done.stderr).unwrap_or_default();
+        let why = said.lines().find(|line| !line.trim().is_empty());
+        return Err(format!(
+            "{TOOL} judged nothing: {}",
+            why.unwrap_or("it names no reason")
+        ));
+    }
+    let mut report: Report = serde_json::from_slice(&done.stdout)
+        .map_err(|error| format!("the report of {TOOL} has not the expected form: {error}"))?;
+    if report.format != 1 || report.version != VERSION {
+        return Err(format!("the report is not of {TOOL} {VERSION}"));
+    }
+    if let Some(file) = wanted
+        .iter()
+        .find(|file| !report.files.contains(&root.join(file)))
+    {
+        return Err(format!("{TOOL} did not judge {file}"));
+    }
+    for hidden in &report.ignored {
+        if let Some(at) = report.findings.iter().position(|one| one == hidden) {
+            report.findings.swap_remove(at);
+        }
+    }
+    let inside = |mut one: Finding| {
+        let file = one.file.strip_prefix(root).ok()?.to_str()?.to_owned();
+        // The checkout of the base stands in another folder.
+        one.message = one.message.replace(&format!("{}/", git::shown(root)), "");
+        Some((file, one))
+    };
+    Ok(report.findings.into_iter().filter_map(inside).collect())
+}

@@ -312,6 +312,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         listed: &listed,
         base: &base_files,
         changes: &changes,
+        commit: &base,
     })?;
     if !has_package {
         return Ok(Loaded {

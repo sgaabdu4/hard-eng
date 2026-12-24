@@ -214,9 +214,10 @@ impl Project {
     }
 }
 
-const ALL_JOBS: [&str; 4] = [
+const ALL_JOBS: [&str; 5] = [
     "dart-analyze",
     "dart-format",
+    "dart-dead-code",
     "dart-test",
     "dart-lines-covered",
 ];
@@ -478,6 +479,11 @@ fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
         let step = "has no resolved packages. Next step: run dart pub get or flutter pub get.";
         assert!(said.contains(&format!("{place} {step}")), "{said}");
     }
+    let starts = project.starts()?;
+    assert!(
+        starts.is_empty(),
+        "no tool gives a finding for each name: {starts:?}"
+    );
     Ok(())
 }
 

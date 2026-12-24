@@ -78,6 +78,25 @@
         }
       }
     },
+    "dart-decimate": {
+      "version": "0.0.83",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-linux-x64.tar.gz",
+          "sha256": "97e215a9d2c6f2c0ed0514bc0b6ce090b3178439e69a9521a216a8ae52383030",
+          "root": "",
+          "binary": "dart-decimate",
+          "content_sha256": "8bf1e140286c5cfb29d75a1255365eee896aff91fa9d6035c687291212e19199"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-darwin-arm64.tar.gz",
+          "sha256": "ac3a2238a56c5ee748aa253a0c89a4bba5c09bb154fb7d5097215683eb78f9b2",
+          "root": "",
+          "binary": "dart-decimate",
+          "content_sha256": "50580691f5d79ffd8f68b576c58a814817581c74a090a1c0527dc63f22f8e2e8"
+        }
+      }
+    },
     "fallow": {
       "version": "3.59.1",
       "platforms": {
@@ -94,6 +113,25 @@
           "root": "package/",
           "binary": "fallow",
           "content_sha256": "82d4792f0f39b61a5ba12ce8fc1fd911cf4596299fbdd84d839390d0323d2863"
+        }
+      }
+    },
+    "flutter_skill_lints": {
+      "version": "0.17.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-linux-x64.tar.gz",
+          "sha256": "38769392fa9560b077cc73ddafd80cce2dfb31c04705db65dc9a49df245aeca5",
+          "root": "",
+          "binary": "flutter_skill_lints",
+          "content_sha256": "3d4c5c7a500518157ed40017d4391d234cb890f0bd14c94877e091a053f88416"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-macos-arm64.tar.gz",
+          "sha256": "e909ab895daa5dc3c56e31a4cb99d57d02c6960843f50bbc8b8f7a3b51ff8fd7",
+          "root": "",
+          "binary": "flutter_skill_lints",
+          "content_sha256": "09dcf6fa98538a83ebbfd2fecee35ff7f2609483ca90aec958deda135bfb8d58"
         }
       }
     },

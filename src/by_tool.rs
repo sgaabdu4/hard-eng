@@ -1,5 +1,5 @@
 use crate::git::{self, GitError};
-use crate::rules;
+use crate::tool_output;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ pub(crate) struct ByTool {
 }
 
 impl ByTool {
-    /// `marked` holds the files that `rules::is_generated` knows.
+    /// `marked` holds the files that `tool_output::is_generated` knows.
     pub(crate) fn of(
         root: &Path,
         base: &str,
@@ -22,7 +22,7 @@ impl ByTool {
         let before = git::before(root, base, &names)?;
         let is_own = |file: &String| {
             before.get(file).is_some_and(|(path, text)| {
-                !rules::is_generated(path, text.as_deref().unwrap_or_default())
+                !tool_output::is_generated(path, text.as_deref().unwrap_or_default())
             })
         };
         let (claimed, written) = marked.into_iter().partition(is_own);

@@ -2,7 +2,7 @@
 
 use super::Sdk;
 use crate::tools::{self, sha256_hex};
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -34,6 +34,32 @@ impl Folder {
         let is_filled = inside.any(|entry| entry.file_name() != USED);
         fs::write(path.join(USED), "").ok()?;
         Some(Self { path, is_filled })
+    }
+
+    /// Whether a whole run with the packages of this root ended here.
+    pub(super) fn knows(&self, root: &Path) -> bool {
+        self.mark(root).is_none_or(|mark| mark.is_file())
+    }
+
+    pub(super) fn learnt(&self, root: &Path) {
+        if let Some(mark) = self.mark(root) {
+            let _ = fs::write(mark, "");
+        }
+    }
+
+    fn mark(&self, root: &Path) -> Option<PathBuf> {
+        let names = ["pubspec.lock", super::CONFIG];
+        let packages = names
+            .iter()
+            .find_map(|name| fs::read(root.join(name)).ok())?;
+        Some(self.path.join(format!("knows-{}", sha256_hex(&packages))))
+    }
+
+    /// None while another run fills it.
+    pub(super) fn lock(&self) -> Option<File> {
+        let file = File::create(self.path.join("filling")).ok()?;
+        file.try_lock().ok()?;
+        Some(file)
     }
 
     pub(super) fn remove(self) {

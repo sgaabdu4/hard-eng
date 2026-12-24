@@ -1,4 +1,5 @@
 use crate::git;
+use crate::graph;
 use crate::key::Disk;
 use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
@@ -8,6 +9,7 @@ use crate::{booking, jobs, tools, unjudged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 mod excluded;
 mod formatter;
@@ -48,6 +50,10 @@ const FLUTTER_FOLDERS: [&str; 3] = [
 const FLUTTER_FILES: [&str; 2] = ["flutter_tools.snapshot", "engine.stamp"];
 
 impl Sdk {
+    pub(crate) fn folder(&self) -> &Path {
+        &self.0
+    }
+
     pub(crate) fn dart(&self) -> PathBuf {
         self.0.join("bin/dart")
     }
@@ -498,6 +504,40 @@ struct Part {
     unused: Option<String>,
 }
 
+fn analyze(project: &Path, root: &Path, sdk: &Sdk, cache: &Path) -> Result<Output, CheckError> {
+    let unit = git::shown(root.strip_prefix(project).unwrap_or(root));
+    booking::run(project, jobs::ANALYZE, [unit], |lease| {
+        let mut cmd = work::tool_command(&sdk.dart(), root);
+        cmd.args(flags(&sdk.0)?.0)
+            .arg(format!("--cache={}", git::shown(cache)));
+        lease.output(cmd).map_err(io)
+    })
+}
+
+/// Lets the analyzer work out each package that the kept folder does not know yet, and judges nothing. The first turn end of a session then has time enough.
+pub(crate) fn fill(project: &Path) -> Result<(), CheckError> {
+    let project = &fs::canonicalize(project).map_err(io)?;
+    let packages = crate::dart_jobs::packages(project)?;
+    let sdk = dart_sdk(project, None)?;
+    let Some(kept) = kept::Folder::of(&sdk) else {
+        return Ok(());
+    };
+    let Some(_lock) = kept.lock() else {
+        return Ok(());
+    };
+    for dir in crate::dart_jobs::outermost(&packages) {
+        let root = project.join(dir);
+        if kept.knows(&root) || !crate::dart_format::resolved(&root) {
+            continue;
+        }
+        let output = analyze(project, &root, &sdk, &kept.path)?;
+        if matches!(output.status.code(), Some(0..=3)) {
+            kept.learnt(&root);
+        }
+    }
+    Ok(())
+}
+
 impl Run<'_> {
     fn part(&self, sdk: &Sdk, root: &Path, evidence: PathBuf) -> Result<Part, CheckError> {
         let store = self.store;
@@ -535,14 +575,15 @@ impl Run<'_> {
             work::stat("result store: hit");
             return Ok(part(outcome, true, false, None));
         }
-        let unit = git::shown(root.strip_prefix(self.project).unwrap_or(root));
+        if !crate::dart_format::resolved(root) {
+            let place = git::shown(root.strip_prefix(self.project).unwrap_or(root));
+            let place = graph::shown(&place);
+            let why = format!("{place} {}", crate::dart_test::UNRESOLVED);
+            fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+            return Ok(part(Outcome::Invalid(why), false, false, None));
+        }
         let start = |cache: &Path| {
-            let output = booking::run(self.project, jobs::ANALYZE, [&unit], |lease| {
-                let mut cmd = work::tool_command(&sdk.dart(), root);
-                cmd.args(flags(&sdk.0)?.0)
-                    .arg(format!("--cache={}", git::shown(cache)));
-                lease.output(cmd).map_err(io)
-            })?;
+            let output = analyze(self.project, root, sdk, cache)?;
             fs::write(&evidence, &output.stdout).map_err(io)?;
             let outcome = read(output.status.code());
             Ok::<_, CheckError>((output, outcome))
@@ -552,13 +593,14 @@ impl Run<'_> {
             Some(kept) => start(&kept.path)?,
             None => start(work::TempFolder::create("analyzer-cache")?.path())?,
         };
-        if let Some(kept) = kept.filter(|kept| kept.is_filled)
-            && matches!(outcome, Outcome::Invalid(_))
-            && output.status.code().is_some()
-        {
-            (output, outcome) = start(work::TempFolder::create("analyzer-cache")?.path())?;
+        if let Some(kept) = kept {
             if !matches!(outcome, Outcome::Invalid(_)) {
-                kept.remove();
+                kept.learnt(root);
+            } else if kept.is_filled && output.status.code().is_some() {
+                (output, outcome) = start(work::TempFolder::create("analyzer-cache")?.path())?;
+                if !matches!(outcome, Outcome::Invalid(_)) {
+                    kept.remove();
+                }
             }
         }
         let said = str::from_utf8(&output.stderr).unwrap_or_default();
