@@ -214,7 +214,7 @@ fn plan<'a>(
             }
             _ => continue,
         };
-        let (verdict, hold) = holds.judge(held, known, read);
+        let holds::Judged { verdict, hold, .. } = holds.judge(held, known, read);
         let to = match &verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
             _ => {

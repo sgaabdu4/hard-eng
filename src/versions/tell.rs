@@ -1,4 +1,4 @@
-use super::holds::{self, Hold, Holds};
+use super::holds::{self, Hold, Holds, Judged};
 use super::rule::{Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
 use super::tree::{Found, From, Held, Kind, Tree};
@@ -133,22 +133,32 @@ fn verdict(
             }
             Some(Ok(known)) => known,
         };
-        let (verdict, hold) = holds.judge(held, known, copy.read);
+        let Judged {
+            verdict,
+            hold,
+            fault,
+        } = holds.judge(held, known, copy.read);
         if let Some(hold) = hold {
             add(Word::Held, waits(held, hold));
         }
-        let (word, mut detail) = told(held, verdict, known);
-        if matches!(word, Word::Fault | Word::Overdue | Word::Due | Word::Soon) {
-            detail.push_str(base.map_or("", |base| advice(held, base)));
-        }
-        if word != Word::Newest || hold.is_none() {
-            add(word, detail);
+        // Beside the fault only another release counts, that the hold does not touch.
+        let is_offer = matches!(verdict, Verdict::Due { .. } | Verdict::Soon(_));
+        let rest = (fault.is_none() || is_offer).then_some(verdict);
+        let mut is_open = false;
+        for verdict in fault.into_iter().chain(rest) {
+            let (word, mut detail) = told(held, verdict, known);
+            if matches!(word, Word::Fault | Word::Overdue | Word::Due | Word::Soon) {
+                detail.push_str(base.map_or("", |base| advice(held, base)));
+            }
+            is_open |= word == Word::NotKnown && known.faults.contains_key(&held.version);
+            if word != Word::Newest || hold.is_none() {
+                add(word, detail);
+            }
         }
         if let Some(detail) = differs(held, known) {
             add(Word::Differs, detail);
         }
-        is_late |= known.malware.contains(&held.version)
-            || word == Word::NotKnown && known.faults.contains_key(&held.version);
+        is_late |= is_open || known.malware.contains(&held.version);
         if held.kind == Kind::Package && !known.judged.contains(&held.version) {
             unjudged.insert(format!("{key} {}", held.version));
         }

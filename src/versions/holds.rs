@@ -34,17 +34,38 @@ pub(super) struct Holds {
     pub(super) notes: Vec<String>,
 }
 
+/// What the releases mean for one version in use.
+pub(super) struct Judged<'a> {
+    /// Without the held release. A move follows this one.
+    pub(super) verdict: Verdict,
+    /// The hold, when it changes the verdict.
+    pub(super) hold: Option<&'a Hold>,
+    /// A known fault whose repair is held. It stays a fault for whoever reads the lines.
+    pub(super) fault: Option<Verdict>,
+}
+
 impl Holds {
-    /// The verdict without the held release, with the hold when it changes the verdict.
-    pub(super) fn judge(&self, held: &Held, known: &Known, read: u64) -> (Verdict, Option<&Hold>) {
+    pub(super) fn judge(&self, held: &Held, known: &Known, read: u64) -> Judged<'_> {
         let verdict = judge(&held.version, known, &BTreeSet::new(), read);
         let Some(hold) = self.by_name.get(&held.key()) else {
-            return (verdict, None);
+            return Judged {
+                verdict,
+                hold: None,
+                fault: None,
+            };
         };
         let barred = BTreeSet::from([hold.version.as_str()]);
         let rest = judge(&held.version, known, &barred, read);
-        let is_used = rest != verdict;
-        (rest, is_used.then_some(hold))
+        let is_hidden = match (&verdict, &rest) {
+            (Verdict::Fault { .. }, Verdict::Fault { .. }) => false,
+            (Verdict::Fault { .. }, _) | (Verdict::Soon(_), Verdict::NoRepair(_)) => true,
+            _ => false,
+        };
+        Judged {
+            hold: (rest != verdict).then_some(hold),
+            fault: is_hidden.then_some(verdict),
+            verdict: rest,
+        }
     }
 }
 
