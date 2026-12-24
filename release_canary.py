@@ -31,6 +31,9 @@ class Unit(Protocol):
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
+from gate_config import SOURCE_FILE
+from update_runner import update_base
+
 from hook_work_case import time_limit
 
 UPSTREAM = "sgaabdu4/hard-eng"
@@ -188,8 +191,6 @@ def output(command: list[str], cwd: Path = SOURCE) -> str:
 
 def installed(name: str) -> bool:
     """Whether the default branch holds Hard Eng's marker; other errors stop the run."""
-    from gate_config import SOURCE_FILE
-
     marker = f"repos/{name}/contents/{SOURCE_FILE}"
     found = subprocess.run(
         ["gh", "api", marker, "--silent"],
@@ -262,16 +263,15 @@ def update_installed(name: str, revision: str, work: Path, log: IO[str]) -> str:
     )
     must(work, log, "update failed", [sys.executable, "-c", UPDATE, revision])
     on_update_branch(work, revision, log)
-    return output(["git", "rev-parse", "origin/HEAD"], work)
+    updated = output(["git", "branch", "--show-current"], work) == "hard-eng/update"
+    built_on = f"origin/{update_base(work)}" if updated else "origin/HEAD"
+    return output(["git", "rev-parse", built_on], work)
 
 
 def on_update_branch(work: Path, revision: str, log: IO[str]) -> None:
-    """Switch to the update branch and check that the marker holds the revision."""
-    # A project already on this release gets no update branch.
+    """Switch to the update branch, which a project already on this release does not get, and check that the marker holds the revision."""
     if output(["git", "branch", "--list", "hard-eng/update"], work):
         must(work, log, "checkout failed", ["git", "checkout", "-q", "hard-eng/update"])
-    from gate_config import SOURCE_FILE
-
     marker = json.loads((work / SOURCE_FILE).read_text())
     if marker.get("revision") != revision:
         raise Failed("update did not apply")
