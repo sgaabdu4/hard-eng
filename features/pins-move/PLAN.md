@@ -116,7 +116,7 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the branch point `01da4b6af`, the eleven test files that call the owners gave 277 passed, exit 0.
+Evidence: On the branch point, a trial join of `main`, the eleven test files that call the owners gave 277 passed, exit 0.
 Execution: One builder. The plan, then for each part a test commit that is red and a fix commit. The coordinator runs the hook timing, the review, push and delivery.
 
 ## Risks + recovery
