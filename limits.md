@@ -534,6 +534,14 @@ The others have limits:
 - An app of Dart gets `dart-analyze` and the rules of this program only.
 - A project with no JavaScript package gets no type job. The answer names each of its files that no job reads, and it can end with exit 0.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. No rule does that yet.
+- A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
+- The job `missing` names two things that a project lacks. No change is refused for them, because `check` does not run this job.
+  - `starter-readme`: one of the first five lines with text in a `README.md` is the text of a starter. The list has the starters of Flutter, Next.js, Create React App, Angular and Vite. Only the readme of the project and of a folder with a package file is read.
+  - `test-not-run`: a Python or shell test that no command file names. A workflow, a package script, a Makefile and a script are such files; a text for people is not. When one of them holds a program that finds tests itself, such as `pytest`, or a pattern such as `test_*`, no test is named, also when that command reads another folder. For a test in shell such a pattern can also be `*.sh`. In a script of Python, JavaScript or Ruby such a name counts in quotes, and so do `pytest.main` and `TestLoader`. An import does not count. A word that only looks like such a command, for example in `shellcheck scripts/*.sh`, also keeps the tests from being named. A file in `.hooks/` or a folder of an agent does not count. So a test that only such a file starts, or a runner that the program does not know, is named by mistake. A test that people run by hand is named. `verify` runs the tests of JavaScript and Dart for a change, so this rule does not read them.
+- Counted on 29 real projects in December 2026, two more rules were not written:
+  - A deploy to production at each merge. Eight of the projects have no second branch and deploy from `main` on purpose, and the rule would refuse all of them. It needs a choice for each project first.
+  - A missing value in the settings of an environment. Nine projects have such files, and no value is missing in one. The other 20 have none, and nothing here asks for them.
+- `verify` runs no Playwright test. It finds one by its import of `test`, directly or by relative paths. A test that gets `test` through a path alias or another workspace package still goes to Bun, which fails on it. A helper of browser tests, such as a page object, still needs covered lines.
 
 ## Limits of the setup
 
@@ -556,10 +564,3 @@ The others have limits:
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two builds of one commit were not compared byte for byte.
 - The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
-- A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
-- The job `missing` names two things that a project lacks. No change is refused for them, because `check` does not run this job.
-  - `starter-readme`: one of the first five lines with text in a `README.md` is the text of a starter. The list has the starters of Flutter, Next.js, Create React App, Angular and Vite. Only the readme of the project and of a folder with a package file is read.
-  - `test-not-run`: a Python or shell test that no command file names. A workflow, a package script, a Makefile and a script are such files; a text for people is not. When one of them holds a program that finds tests itself, such as `pytest`, or a pattern such as `test_*`, no test is named, also when that command reads another folder. For a test in shell such a pattern can also be `*.sh`. In a script of Python, JavaScript or Ruby such a name counts in quotes, and so do `pytest.main` and `TestLoader`. An import does not count. A word that only looks like such a command, for example in `shellcheck scripts/*.sh`, also keeps the tests from being named. A file in `.hooks/` or a folder of an agent does not count. So a test that only such a file starts, or a runner that the program does not know, is named by mistake. A test that people run by hand is named. `verify` runs the tests of JavaScript and Dart for a change, so this rule does not read them.
-- Counted on 29 real projects in December 2026, two more rules were not written:
-  - A deploy to production at each merge. Eight of the projects have no second branch and deploy from `main` on purpose, and the rule would refuse all of them. It needs a choice for each project first.
-  - A missing value in the settings of an environment. Nine projects have such files, and no value is missing in one. The other 20 have none, and nothing here asks for them.

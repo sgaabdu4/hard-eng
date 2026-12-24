@@ -147,6 +147,7 @@ fn place(file: &str, line: Option<u32>, rule: &str) -> Location {
         file: file.to_owned(),
         line,
         rule: Some(rule.to_owned()),
+        message: None,
     }
 }
 

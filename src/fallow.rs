@@ -180,6 +180,7 @@ pub(crate) fn outcome(places: Places) -> Outcome {
                 file,
                 line,
                 rule: Some(rule),
+                message: None,
             })
             .collect(),
     }
