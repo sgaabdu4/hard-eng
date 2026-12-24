@@ -199,6 +199,19 @@ fn a_move_of_versions_of_bun_packages_is_a_yes() {
             ],
         ),
         yes(
+            "a transitive package under another name",
+            &[
+                &beta!(r#"{ "dependencies": { "epsilon": "*", "old-theta": "npm:theta@^1.0.0" } }"#)[..],
+                &[(
+                    LOCKED,
+                    r#""own": ["#,
+                    r#""old-theta": ["theta@1.2.0", "", {}, "sha512-theta120"], "own": ["#,
+                )],
+            ]
+            .concat(),
+            &["bun.lock: beta 2.0.0 -> 2.1.0", "bun.lock: theta 1.2.0 is new"],
+        ),
+        yes(
             "another order and other space",
             &[
                 &gamma[..],
@@ -437,7 +450,25 @@ fn a_lock_with_another_change_is_a_no() {
                 r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
                 r#"["evil@3.0.0", "", {}, "sha512-evil"]"#,
             )),
-            "bun.lock changes the entry epsilon, which is evil under another name",
+            "bun.lock has evil@3.0.0 for * of epsilon in beta, and the program does not understand that",
+        ),
+        no(
+            "a package under another name than the dependency says",
+            &beta!(r#"{ "dependencies": { "epsilon": "npm:theta@^3.0.0" } }"#),
+            "bun.lock has epsilon@3.0.0 for npm:theta@^3.0.0 of epsilon in beta, and the program does not understand that",
+        ),
+        no(
+            "a version outside the range of the other name",
+            &[
+                &beta!(r#"{ "dependencies": { "epsilon": "npm:theta@^3.0.0" } }"#)[..],
+                &[(
+                    LOCKED,
+                    r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
+                    r#"["theta@4.0.0", "", {}, "sha512-theta400"]"#,
+                )],
+            ]
+            .concat(),
+            "bun.lock has theta@4.0.0, which is not in the range npm:theta@^3.0.0 of beta",
         ),
         no(
             "an entry that is needed and gone",

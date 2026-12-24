@@ -1,0 +1,108 @@
+use super::tables::{Moved, fields};
+use crate::plain::Object;
+use serde_json::{Map, Value};
+
+pub(super) const SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+];
+const TABLES: [&str; 8] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+    "catalog",
+    "catalogs",
+    "overrides",
+    "resolutions",
+];
+
+pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
+    let mut moved = Vec::new();
+    let is_split = |file: &Object| file.get("workspaces").is_some_and(Value::is_object);
+    if !(is_split(old) && is_split(new)) {
+        fields("", old, new, &TABLES, &mut moved)?;
+        return Ok(moved);
+    }
+    let split = |file: &Object| {
+        let mut rest = file.clone();
+        let spaces = rest.remove("workspaces");
+        let spaces = spaces.and_then(|spaces| spaces.as_object().cloned());
+        (rest, spaces.unwrap_or_default())
+    };
+    let ((old, old_spaces), (new, new_spaces)) = (split(old), split(new));
+    fields("", &old, &new, &TABLES, &mut moved)?;
+    let tables = ["catalog", "catalogs"];
+    fields("workspaces ", &old_spaces, &new_spaces, &tables, &mut moved)?;
+    Ok(moved)
+}
+
+fn table(file: &Object, name: &str) -> Object {
+    let found = file.get(name).and_then(Value::as_object);
+    found.cloned().unwrap_or_default()
+}
+
+/// The peers with those that only `peerDependenciesMeta` or the lock names as optional.
+fn peers(file: &Object) -> Object {
+    let mut found = table(file, "peerDependencies");
+    let named = table(file, "peerDependenciesMeta");
+    let of_meta = named
+        .iter()
+        .filter(|(_, meta)| meta.get("optional") == Some(&Value::Bool(true)))
+        .map(|(name, _)| name.clone());
+    let of_lock = file.get("optionalPeers").and_then(Value::as_array);
+    let of_lock = of_lock.into_iter().flatten().filter_map(Value::as_str);
+    let optional: Vec<String> = of_meta.chain(of_lock.map(str::to_owned)).collect();
+    for name in optional {
+        found.entry(name).or_insert_with(|| "*".into());
+    }
+    found
+}
+
+/// The first section where the lock does not hold what the package file says.
+pub(super) fn differs(manifest: &Object, held: &Object) -> Option<&'static str> {
+    SECTIONS.into_iter().find(|section| {
+        if *section == "peerDependencies" {
+            peers(manifest) != peers(held)
+        } else {
+            table(manifest, section) != table(held, section)
+        }
+    })
+}
+
+/// The same for the tables that Bun takes from the package file at the root. It reads
+/// `resolutions` only when there are no `overrides`, and `$name` is the range of that dependency.
+pub(super) fn root_differs(manifest: &Object, lock: &Object) -> Option<&'static str> {
+    let given = |name: &str| {
+        let above = table(manifest, name);
+        if above.is_empty() {
+            table(&table(manifest, "workspaces"), name)
+        } else {
+            above
+        }
+    };
+    let mut forced = table(manifest, "overrides");
+    if forced.is_empty() {
+        forced = table(manifest, "resolutions");
+    }
+    for value in forced.values_mut() {
+        let named = value.as_str().and_then(|text| text.strip_prefix('$'));
+        let range = named.and_then(|name| {
+            let mut sections = SECTIONS.iter();
+            sections.find_map(|section| manifest.get(*section)?.get(name).cloned())
+        });
+        if let Some(range) = range {
+            *value = range;
+        }
+    }
+    let rows: [(&'static str, Map<String, Value>); 3] = [
+        ("overrides", forced),
+        ("catalog", given("catalog")),
+        ("catalogs", given("catalogs")),
+    ];
+    rows.into_iter()
+        .find(|(name, wanted)| *wanted != table(lock, name))
+        .map(|(name, _)| name)
+}
