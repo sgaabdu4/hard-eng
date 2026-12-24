@@ -3,6 +3,7 @@
 # Puts the program that the lock file names at <program>. With <archive> it takes that file and uses no network.
 set -eu
 umask 022
+export LC_ALL=C
 
 refuse() {
     echo "fetch: $1" >&2
@@ -27,8 +28,7 @@ if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
     exit 2
 fi
 lock=$1
-program=$2
-given=${3-}
+case $2 in /*) program=$2 ;; *) program=./$2 ;; esac
 [ -f "$lock" ] || refuse "there is no lock file at $lock."
 
 case "$(uname -s) $(uname -m)" in
@@ -37,27 +37,35 @@ case "$(uname -s) $(uname -m)" in
     *) refuse "there is no build for $(uname -s) $(uname -m). The builds are linux-x64 and darwin-arm64." ;;
 esac
 
-found=0
+names=
 archive_sha256=
 program_sha256=
 address=
 {
     IFS= read -r first || :
     [ "$first" = "hard-eng-lock 1" ] || refuse "the first line of $lock is not 'hard-eng-lock 1'."
-    while read -r name one two url rest || [ -n "$name" ]; do
+    while IFS=' ' read -r name one two url rest || [ -n "$name" ]; do
+        case "$name $one $two $url $rest" in
+            *[!0-9A-Za-z\ ./:_-]*) refuse "a line of $lock holds a tab or another character that no line may hold." ;;
+        esac
+        case $name in
+            linux-x64 | darwin-arm64) ;;
+            *) refuse "$lock names '$name'. The builds are linux-x64 and darwin-arm64." ;;
+        esac
+        case $names in *" $name "*) refuse "$lock has two lines for $name." ;; esac
+        names="$names $name "
         if [ -z "$url" ] || [ -n "$rest" ] || ! is_sha256 "$one" || ! is_sha256 "$two"; then
             refuse "a line of $lock is not '<platform> <SHA-256 of the archive> <SHA-256 of the program> <address>'."
         fi
         case $url in https://?*) ;; *) refuse "the address $url in $lock is not https." ;; esac
         if [ "$name" = "$platform" ]; then
-            found=$((found + 1))
             archive_sha256=$one
             program_sha256=$two
             address=$url
         fi
     done
 } <"$lock"
-[ "$found" -eq 1 ] || refuse "$lock has $found lines for $platform, not one."
+[ -n "$address" ] || refuse "$lock has no line for $platform."
 
 if [ -L "$program" ] || { [ -e "$program" ] && [ ! -f "$program" ]; }; then
     refuse "$program is a link or no file. Remove it, or name another place."
@@ -72,10 +80,10 @@ work=$(mktemp -d "$folder/.hard-eng-fetch.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-if [ -n "$given" ]; then
-    cp -- "$given" "$work/archive"
+if [ "$#" -eq 3 ]; then
+    cp -- "$3" "$work/archive"
 else
-    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
         --max-redirs 5 --connect-timeout 20 --max-time 300 --retry 3 \
         --output "$work/archive" -- "$address" || refuse "the download of $address failed. Nothing was installed."
 fi
