@@ -143,6 +143,15 @@ def paused_turn(payload: JsonObject) -> JsonObject | None:
     return None
 
 
+def compared_with(root: Path, base: str, point: str, untracked: list[str]) -> str:
+    """The base for the check of a Stop; `point` is empty while the branch holds the session's base."""
+    if not point:
+        return base
+    from session_branch import check_base
+
+    return check_base(root, base, point, untracked)
+
+
 def planning_hold(
     state: Path | None, notice: str, seen: tuple[str, dict[str, str]], plans_only: bool
 ) -> JsonObject:

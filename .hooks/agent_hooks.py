@@ -772,8 +772,8 @@ def saved_session(state: Path | None) -> tuple[str, JsonObject]:
     return base, before
 
 
-def session_scope(root: Path, base: str, recorded: bool = True) -> tuple[str, str]:
-    """Commits already on a remote passed pre-push and are not this session's change; the commit of HEAD comes with the base."""
+def session_scope(root: Path, base: str, recorded: bool = True) -> tuple[str, str, str]:
+    """Commits already on a remote passed pre-push and are not this session's change; the commit of HEAD comes with the base, and the newest pushed commit when the branch no longer holds the base."""
     listing = ["rev-list", "--first-parent", "--parents", "HEAD", "--not", "--remotes"]
     unpushed = subprocess.check_output(
         ["git", *listing], cwd=root, text=True
@@ -789,9 +789,9 @@ def session_scope(root: Path, base: str, recorded: bool = True) -> tuple[str, st
             text=True,
         ).stdout.strip()
     if not point or point == base:
-        return base, head
+        return base, head, ""
     if not recorded:
-        return point, head
+        return point, head, ""
     older = subprocess.run(
         ["git", "merge-base", "--is-ancestor", point, base],
         cwd=root,
@@ -800,7 +800,10 @@ def session_scope(root: Path, base: str, recorded: bool = True) -> tuple[str, st
     )
     if older.returncode > 1:
         raise subprocess.SubprocessError(f"Git cannot read the session base {base}")
-    return (base if older.returncode == 0 else point), head
+    if older.returncode:
+        return point, head, ""
+    held = any(line.split()[0] == base for line in unpushed)
+    return base, head, "" if held else point
 
 
 def with_freshness(root: Path, output: JsonObject) -> JsonObject:
@@ -845,7 +848,7 @@ def checked_session(
 ) -> JsonObject:
     from plans import planning_feedback, planning_only
     from project_files import background
-    from settings_merge import planning_clear, planning_hold
+    from settings_merge import compared_with, planning_clear, planning_hold
     from turn_text import pushed_files
 
     state = session_state(root, payload)
@@ -860,7 +863,7 @@ def checked_session(
             base = subprocess.check_output(
                 ["git", *verify], cwd=root, text=True
             ).strip()
-        (base, head), start = session_scope(root, base, recorded), base
+        (base, head, point), start = session_scope(root, base, recorded), base
         current = dirty_files(root, base, others)
         names = [name for name, digest in current.items() if before.get(name) != digest]
         if recorded and state and (siblings := live_siblings(state)):
@@ -880,14 +883,12 @@ def checked_session(
         if not names and (recorded or notice):
             return unchanged_notice(root, notice)
         if notice and planning_only(root, set(names)):
-            return with_freshness(
-                root,
-                {"systemMessage": notice + ". Planning-only; no code checks run."},
-            )
+            said = f"{notice}. Planning-only; no code checks run."
+            return with_freshness(root, {"systemMessage": said})
         tip = None if any(others()) else head
-        return checked_changes(
-            root, payload, state, agent, (base, current, names, notice, tip)
-        )
+        base = compared_with(root, base, point, others())
+        scope = (base, current, names, notice, tip)
+        return checked_changes(root, payload, state, agent, scope)
     except failures as error:
         return {
             "decision": "block",
@@ -903,9 +904,9 @@ def checked_changes(
     scope: tuple[str, dict[str, str], list[str], str, str | None],
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plans import QUICK_PASS, SMALL_SIZE, build_in_progress
+    from plans import SMALL_SIZE, build_in_progress
     from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
-    from turn_text import last_message
+    from turn_text import last_message, small_pass
 
     base, current, changed, notice, tip = scope
     # HE Build keeps a plan Ready until its final gate; only its handoff needs Complete.
@@ -932,7 +933,7 @@ def checked_changes(
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
-        building, notice = False, QUICK_PASS
+        building, notice = False, small_pass(output)
     decisions = show_decisions(root, changed, state)
     if returncode == 0:
         if state is not None and not state.exists():
