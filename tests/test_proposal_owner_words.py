@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import agent_hooks
+import plan_coverage
 import pytest
 from conftest import SOURCE, commit
 from gate_config import JsonObject
@@ -52,7 +53,13 @@ def stop_reason(
             MADE_UP,
         ),
         ([], f'user, chat, "two fonts please" (session {OTHER})', MADE_UP),
+        ([], "user, chat of 4 March, as AGENTS.md allows", UNQUOTED),
+        ([], "user, chat of 4 March (docs/adr/0003-fonts.md)", UNQUOTED),
+        ([], "user, my AGENTS.md", UNQUOTED),
+        ([], "user, chat of 4 March, 'yes, one font'", UNQUOTED),
+        ([said("Yes.")], 'user, chat, "yes" and "one font"', MADE_UP),
         ([said("Yes, one font.")], 'user, chat of 4 March, "yes, one font"', ""),
+        ([said("Yes, one font.")], "user, chat of 4 March, “yes, one font”", ""),
         ([said("ok")], 'user, chat of 4 March, "ok"', ""),
         (
             [asked(ASKED), answered((ASKED, "Yes"))],
@@ -62,6 +69,7 @@ def stop_reason(
         ([], f'user, chat, "one font is fine" (session {OTHER})', ""),
         ([], "client (the owner), email of 12 December", ""),
         ([], "user, AGENTS.md", ""),
+        ([], 'user, `AGENTS.md`, "Reuse settled approvals"', ""),
         ([], "user, docs/adr/0003-fonts.md", ""),
     ],
 )
@@ -85,6 +93,13 @@ def test_a_new_yes_of_the_user_is_compared(
 def test_a_line_that_records_no_yes_is_not_judged(repository: Path, row: str) -> None:
     reason = stop_reason(repository, [], row)
     assert UNQUOTED not in reason and MADE_UP not in reason
+
+
+def test_the_messages_that_ask_for_a_yes_name_the_words() -> None:
+    form = '<place of the answer>, "<their words>"`'
+    assert form in plan_coverage.FORMS
+    row = "- Header font: Proposal — use one font"
+    assert form in str(plan_coverage.row_error(row, [], ""))
 
 
 def test_a_row_from_before_the_session_is_not_judged(repository: Path) -> None:
