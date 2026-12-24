@@ -11,8 +11,10 @@ const MANIFESTS: &str = "package.json pubspec.yaml pyproject.toml setup.cfg setu
 const PROTECTED_FOLDERS: &str = "ci drizzle environments migrations scripts";
 const PROTECTED_NAMES: &str = "build.rs gruntfile.js gulpfile.js schema.rb setup.py";
 /// Markdown that agents or the program itself read as instructions.
-const INSTRUCTIONS: &str =
-    "agents.md agents.override.md claude.local.md claude.md design.md gemini.md skill.md";
+const INSTRUCTIONS: &str = "agent.md agents.local.md agents.md agents.override.md claude.local.md claude.md conventions.md \
+    crush.md design.md gemini.md qwen.md skill.md warp.md";
+/// Claude and Gemini take in the file after `@`, and Cursor also the one after `mdc:`.
+const NAMED_AFTER: [&str; 2] = ["@", "mdc:"];
 const INSTRUCTION_FOLDERS: &str = "agents commands instructions prompts rules skills steering text";
 /// A path with one of these words between its signs or capitals is a test.
 const TEST_WORDS: &str = "acceptance conftest cy cypress e2e fixtures integration mocks playwright snap \
@@ -55,8 +57,15 @@ fn is_test(path: &str) -> bool {
 pub struct Parts {
     /// The folders that hold a package. The top of the repository is the empty name.
     pub packages: BTreeSet<String>,
-    /// The Markdown that an instruction file takes in with `@path`.
+    /// The files and folders that an instruction file takes in, in small letters.
     pub taken_in: BTreeSet<String>,
+}
+
+impl Parts {
+    fn takes_in(&self, path: &str) -> bool {
+        let path = path.to_lowercase();
+        self.taken_in.iter().any(|one| is_at_or_below(&path, one))
+    }
 }
 
 fn is_markdown(path: &str) -> bool {
@@ -77,13 +86,12 @@ fn is_document(edit: &Edit, parts: &Parts) -> bool {
         && is_markdown(&edit.path)
         && !is_protected(&edit.path)
         && !parts.packages.iter().any(is_inside)
-        && !parts.taken_in.contains(&edit.path)
+        && !parts.takes_in(&edit.path)
 }
 
 /// The parts of the project at `head` that tell whether these edits are documents.
 pub(crate) fn parts(root: &Path, head: &str, edits: &[Edit]) -> Result<Parts, GitError> {
-    // One file of another kind already makes it no change of documents.
-    if !edits.iter().all(|edit| is_markdown(&edit.path)) {
+    if !edits.iter().any(|edit| is_markdown(&edit.path)) {
         return Ok(Parts::default());
     }
     let top = git::repository(root)?;
@@ -95,24 +103,113 @@ pub(crate) fn parts(root: &Path, head: &str, edits: &[Edit]) -> Result<Parts, Gi
             packages.insert(git::plain_path(folder.as_bytes()));
         }
     }
-    let mut links: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (path, line) in git::markdown_lines_with(&top, head, "@")? {
-        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let named = line.split(|c: char| c.is_whitespace() || "`'\"()[]<>,;".contains(c));
-        let named = named.filter_map(|word| word.strip_prefix('@'));
-        let named = named.filter_map(|name| joined(folder, name.trim_end_matches(['.', ':'])));
-        links.entry(path.clone()).or_default().extend(named);
+    let taken_in = taken_in(&top, head)?;
+    Ok(Parts { packages, taken_in })
+}
+
+/// What the files with instructions at `head` take in: by a name in their text, or as the target of a link.
+/// Names are in small letters, because a Mac finds a file in either case.
+fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
+    let mut texts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (path, line) in git::text_lines_with(top, head, &NAMED_AFTER)? {
+        let names = texts.entry(path.to_lowercase()).or_default();
+        names.extend(named(&line));
     }
-    let mut taken_in = BTreeSet::new();
-    let is_instruction = |path: &&String| is_protected(path);
-    let mut open: Vec<String> = links.keys().filter(is_instruction).cloned().collect();
-    while let Some(path) = open.pop() {
-        for name in links.remove(&path).unwrap_or_default() {
-            open.push(name.clone());
-            taken_in.insert(name);
+    let links = git::links_at(top, head)?.into_iter();
+    let links: BTreeMap<String, String> = links
+        .map(|link| (git::plain_path(link.as_bytes()).to_lowercase(), link))
+        .collect();
+    // Each file with instructions, and the folder that its names start from.
+    let is_read = |path: &&String| is_protected(path);
+    let mut open: Vec<(String, String)> = texts
+        .keys()
+        .filter(is_read)
+        .map(|path| (path.clone(), folder_of(path)))
+        .collect();
+    let instructed = links.keys().filter(|link| is_instruction(link));
+    let mut found: Vec<(String, String)> = instructed
+        .map(|link| (link.clone(), folder_of(link)))
+        .collect();
+    let (mut taken, mut seen) = (BTreeSet::new(), BTreeSet::new());
+    loop {
+        while let Some((name, folder)) = found.pop() {
+            if !seen.insert((name.clone(), folder.clone())) {
+                continue;
+            }
+            // Each folder of the name can be a link too.
+            let place = links.iter().find(|(link, _)| is_at_or_below(&name, link));
+            if let Some((link, path)) = place {
+                let target = git::file_at(top, head, path)?.unwrap_or_default();
+                let target = git::plain_path(&target).to_lowercase();
+                let rest = name.get(link.len()..).unwrap_or_default();
+                if let Some(real) = joined(&folder_of(link), &format!("{target}{rest}")) {
+                    found.push((real, folder.clone()));
+                }
+            }
+            for path in texts.keys().filter(|path| is_at_or_below(path, &name)) {
+                open.extend([
+                    (path.clone(), folder_of(path)),
+                    (path.clone(), folder.clone()),
+                ]);
+            }
+            taken.insert(name);
+        }
+        let Some((path, folder)) = open.pop() else {
+            break;
+        };
+        // Claude reads a name from the folder of the file, and Cursor and Gemini read it from the top.
+        for name in texts.get(&path).into_iter().flatten() {
+            let places = [folder.as_str(), ""].into_iter();
+            let names = places.filter_map(|from| joined(from, name));
+            found.extend(names.map(|name| (name, folder.clone())));
         }
     }
-    Ok(Parts { packages, taken_in })
+    // A name without a path is the top itself.
+    taken.remove("");
+    Ok(taken)
+}
+
+fn folder_of(path: &str) -> String {
+    path.rsplit_once('/')
+        .map_or("", |(folder, _)| folder)
+        .to_owned()
+}
+
+fn is_at_or_below(path: &str, place: &str) -> bool {
+    path.strip_prefix(place)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// A link with such a name, or in such a folder, gives an agent its target as instructions.
+fn is_instruction(path: &str) -> bool {
+    path.split('/').any(|part| {
+        part.starts_with('.') || holds(INSTRUCTIONS, part) || holds(INSTRUCTION_FOLDERS, part)
+    })
+}
+
+/// The file names that a line takes in, in the form of plain paths.
+fn named(line: &str) -> Vec<String> {
+    const SPACE: char = '\u{0}';
+    let line = line.replace("\\ ", &SPACE.to_string());
+    let is_end = |c: char| c.is_whitespace() || "`'\"()[]<>{},;|".contains(c);
+    let starts = NAMED_AFTER
+        .iter()
+        .flat_map(|mark| line.match_indices(mark).map(|(at, mark)| at + mark.len()));
+    let mut names = Vec::new();
+    for start in starts {
+        let rest = line.get(start..).unwrap_or_default();
+        let name = match rest.strip_prefix(['"', '{']) {
+            Some(quoted) => quoted.split(['"', '}']).next(),
+            None => rest.split(is_end).next(),
+        };
+        let name = name.unwrap_or_default().replace(SPACE, " ");
+        let name = name.split('#').next().unwrap_or_default();
+        let name = name.trim().trim_end_matches(['.', ':', '*', '_', '!', '?']);
+        if !name.is_empty() {
+            names.push(git::plain_path(name.as_bytes()).to_lowercase());
+        }
+    }
+    names
 }
 
 /// Whether a manifest at the top is that of a package, not that of a workspace or of settings for tools.
@@ -122,12 +219,20 @@ fn is_package(top: &Path, head: &str, name: &str) -> Result<bool, GitError> {
         return Ok(true);
     };
     let has_line = |start: &str| text.lines().any(|line| line.starts_with(start));
+    let has_table = |path: &[&str]| {
+        let mut at = text.parse::<toml::Table>().ok().map(toml::Value::Table);
+        for name in path {
+            at = at.and_then(|table| table.get(name).cloned());
+        }
+        at.is_some()
+    };
+    let is_toml = text.parse::<toml::Table>().is_ok();
     Ok(match name {
         // A text that is no JSON object can be of a package.
         "package.json" => serde_json::from_str::<serde_json::Value>(&text)
             .map_or(true, |manifest| manifest.get("workspaces").is_none()),
         "pubspec.yaml" => !has_line("workspace:"),
-        "pyproject.toml" => has_line("[project]") || has_line("[tool.poetry]"),
+        "pyproject.toml" => !is_toml || has_table(&["project"]) || has_table(&["tool", "poetry"]),
         "setup.cfg" => has_line("[metadata]"),
         _ => true,
     })
@@ -136,7 +241,6 @@ fn is_package(top: &Path, head: &str, name: &str) -> Result<bool, GitError> {
 /// The path from the top of the repository, or none for a path that leaves it.
 fn joined(folder: &str, name: &str) -> Option<String> {
     let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    let name = name.split('#').next()?;
     for part in name.split('/') {
         match part {
             "" | "." => {}
@@ -166,7 +270,8 @@ pub fn small(edits: &[Edit], parts: &Parts) -> Option<String> {
     for edit in edits {
         let (added, removed) = edit.lines?;
         let is_smaller_test = removed > 0 && is_test(&edit.path);
-        if !edit.is_edit || !edit.is_plain || is_protected(&edit.path) || is_smaller_test {
+        let is_guarded = is_protected(&edit.path) || parts.takes_in(&edit.path);
+        if !edit.is_edit || !edit.is_plain || is_guarded || is_smaller_test {
             return None;
         }
         lines += added + removed;

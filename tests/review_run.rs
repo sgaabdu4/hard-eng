@@ -2356,6 +2356,7 @@ fn markdown_that_a_package_or_an_instruction_file_takes_in_is_no_document() -> T
         ("package.json", "{\"workspaces\": [\"packages/*\"]}\n", true),
         ("package.json", "{ no object\n", false),
         ("pyproject.toml", "[project]\nname = \"shop\"\n", false),
+        ("pyproject.toml", " [ project ]\nname = \"shop\"\n", false),
         ("pyproject.toml", "[tool.ruff]\nline-length = 100\n", true),
         ("pubspec.yaml", "name: shop\n", false),
         ("pubspec.yaml", "name: all\nworkspace:\n  - a\n", true),
@@ -2392,6 +2393,90 @@ fn markdown_that_a_package_or_an_instruction_file_takes_in_is_no_document() -> T
         let is_clean = said.out.starts_with("hard-eng review: clean\n");
         assert_eq!(is_clean, is_document, "{path}: {said:?}");
         lab.git(&["reset", "-q", "--hard", "HEAD~1"])?;
+    }
+
+    // Each case: the file that takes the text in, its content, and the text. A target makes it a link.
+    let cases = [
+        (
+            "umlaut",
+            "CLAUDE.md",
+            "@docs/Prüfung.md\n",
+            "docs/Prüfung.md",
+        ),
+        (
+            "space",
+            "CLAUDE.md",
+            "@docs/my\\ text.md\n",
+            "docs/my text.md",
+        ),
+        ("case", "CLAUDE.md", "@docs/Text.md\n", "docs/text.md"),
+        ("bold", "AGENTS.md", "**@docs/text.md**\n", "docs/text.md"),
+        (
+            "cursor",
+            ".cursor/rules/a.mdc",
+            "@docs/text.md\n",
+            "docs/text.md",
+        ),
+        (
+            "cursor-link",
+            ".cursor/rules/a.mdc",
+            "[t](mdc:docs/text.md)\n",
+            "docs/text.md",
+        ),
+        (
+            "old-cursor",
+            ".cursorrules",
+            "@docs/text.md\n",
+            "docs/text.md",
+        ),
+        (
+            "gemini",
+            ".gemini/commands/a.toml",
+            "prompt = \"@{docs/text.md}\"\n",
+            "docs/text.md",
+        ),
+    ];
+    for (name, file, content, path) in cases {
+        let lab = Lab::new(&format!("review-documents-in-{name}"))?;
+        lab.commit(file, content)?;
+        lab.commit("docs/free.md", "Free.\n")?;
+        lab.reply(NONE)?.is(0, "clean");
+        lab.commit("docs/free.md", "Changed.\n")?;
+        lab.review(&[])?.is(0, "clean");
+        lab.commit(path, "Changed.\n")?;
+        lab.review(&[])?.is_brief(2);
+    }
+    for (name, link, target, path, is_document) in [
+        ("file", "AGENTS.md", "docs/text.md", "docs/text.md", false),
+        (
+            "nested",
+            ".github/copilot-instructions.md",
+            "../docs/text.md",
+            "docs/text.md",
+            false,
+        ),
+        (
+            "folder",
+            ".claude/skills",
+            "../docs/skill",
+            "docs/skill/a/text.md",
+            false,
+        ),
+        ("next", "AGENTS.md", "docs/text.md", "docs/next.md", false),
+        ("people", "docs/latest", "v2", "docs/v2/a.md", true),
+    ] {
+        let lab = Lab::new(&format!("review-documents-link-{name}"))?;
+        lab.commit("docs/text.md", "See @docs/next.md.\n")?;
+        let link = lab.root.join(link);
+        fs::create_dir_all(link.parent().ok_or("no folder")?)?;
+        std::os::unix::fs::symlink(target, link)?;
+        lab.git(&["add", "-A"])?;
+        lab.git(&["commit", "-q", "-m", "link"])?;
+        lab.reply(NONE)?.is(0, "clean");
+        lab.commit(path, "Changed.\n")?;
+        let said = lab.review(&[])?;
+        let is_clean = said.out.starts_with("hard-eng review: clean\n");
+        assert_eq!(is_clean, is_document, "{name}: {said:?}");
     }
     Ok(())
 }

@@ -230,8 +230,11 @@ fn is_everything(path: &Word, is_whole: &dyn Fn(&str) -> bool) -> bool {
         return true;
     }
     let path = &*path.text;
-    let path = path
-        .strip_prefix(":(top)")
+    let after_words = path
+        .strip_prefix(":(")
+        .and_then(|rest| rest.split_once(')'));
+    let path = after_words
+        .map(|(_, rest)| rest)
         .or_else(|| path.strip_prefix(':'))
         .map_or(path, |rest| rest.trim_start_matches('/'));
     if path.starts_with('/') {
