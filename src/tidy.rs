@@ -45,10 +45,11 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     match run(&asked) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
-        Err(problem) => {
+        Err(stop) => {
             eprintln!(
-                "hard-eng tidy: {}. Nothing was removed. Next step: repair that, then run the command again.",
-                one_line(&problem)
+                "hard-eng tidy: {}. Nothing was removed. Next step: {}.",
+                one_line(&stop.what),
+                stop.next
             );
             ExitCode::FAILURE
         }
@@ -63,7 +64,7 @@ struct Base {
 }
 
 struct Repository {
-    /// The main checkout, or the bare repository.
+    /// The main checkout.
     anchor: PathBuf,
     common: PathBuf,
     main: Option<PathBuf>,
@@ -116,17 +117,34 @@ fn base_of(anchor: &Path, project: &Path) -> (Vec<String>, Result<Base, Why>) {
     (long_lived, base)
 }
 
-fn open(root: &Path) -> Result<Repository, String> {
-    let top = git::repository(root).map_err(|error| error.0)?;
-    let trees = tidy_git::trees(&top)?;
-    let first = trees.first().ok_or("git worktree list is empty")?;
+/// Why the whole command stops.
+fn stopped(problem: impl Into<String>) -> Why {
+    why(problem, "repair that, then run the command again")
+}
+
+fn bare() -> Why {
+    why(
+        "this repository is bare, and tidy needs its main checkout",
+        "remove a finished worktree with `git worktree remove <folder>`",
+    )
+}
+
+fn open(root: &Path) -> Result<Repository, Why> {
+    let top = git::repository(root).map_err(|error| {
+        let is_bare =
+            tidy_git::trees(root).is_ok_and(|trees| trees.first().is_some_and(|one| one.is_bare));
+        if is_bare { bare() } else { stopped(error.0) }
+    })?;
+    let trees = tidy_git::trees(&top).map_err(stopped)?;
+    let first = trees
+        .first()
+        .ok_or_else(|| stopped("git worktree list is empty"))?;
+    if first.is_bare {
+        return Err(bare());
+    }
     let anchor = first.path.clone();
-    let main = if first.is_bare {
-        None
-    } else {
-        anchor.canonicalize().ok()
-    };
-    let below = git::prefix(root).map_err(|error| error.0)?;
+    let main = anchor.canonicalize().ok();
+    let below = git::prefix(root).map_err(|error| stopped(error.0))?;
     let project = main
         .as_ref()
         .map(|main| main.join(&below))
@@ -135,8 +153,8 @@ fn open(root: &Path) -> Result<Repository, String> {
     let (long_lived, base) = base_of(&anchor, &project);
     let start = std::env::current_dir()
         .and_then(|folder| folder.canonicalize())
-        .map_err(|error| format!("the folder of the command is not known: {error}"))?;
-    let common = git::common_dir(&anchor).map_err(|error| error.0)?;
+        .map_err(|error| stopped(format!("the folder of the command is not known: {error}")))?;
+    let common = git::common_dir(&anchor).map_err(|error| stopped(error.0))?;
     Ok(Repository {
         anchor,
         common,
@@ -477,7 +495,7 @@ fn days_since_heard(anchor: &Path, branch: &str) -> Option<u64> {
     (age > DAY).then(|| age.as_secs() / DAY.as_secs())
 }
 
-fn run(asked: &Asked) -> Result<bool, String> {
+fn run(asked: &Asked) -> Result<bool, Why> {
     let repository = open(&asked.root)?;
     if asked.is_dry {
         println!("hard-eng tidy: this is a dry run, so nothing is changed.");
@@ -541,6 +559,10 @@ pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<Strin
     let top = git::repository(folder).ok()?.canonicalize().ok()?;
     let trees = tidy_git::trees(&top).ok()?;
     let (main, linked) = trees.split_first()?;
+    // `tidy` needs a main checkout, so a bare repository gets no line.
+    if main.is_bare {
+        return None;
+    }
     let own = linked
         .iter()
         .find(|tree| tree.path.canonicalize().is_ok_and(|path| path == top))?;
@@ -558,7 +580,7 @@ pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<Strin
         .iter()
         .filter_map(|tree| tree.path.canonicalize().ok())
         .collect();
-    let checkout = main.path.canonicalize().ok().filter(|_| !main.is_bare);
+    let checkout = main.path.canonicalize().ok();
     let places = Places {
         tree: &top,
         main: checkout.as_deref(),
