@@ -255,7 +255,7 @@ fn the_scanner_also_gets_each_file_without_its_changed_lines() -> Result<(), Box
         &[],
     );
     let sizes = [copy_size(b"one\ntwo\nthree"), copy_size(b"new\n")];
-    project.answer("report.json", &answer(&[], &sizes))?;
+    project.answer("report.json", &answer(&[], &sizes, 2))?;
     assert_eq!(project.scan(&change), Outcome::Pass);
     assert_eq!(project.given("m/0")?, b"\n\ntwo\n\n");
     assert_eq!(project.given("q/src/app.ts")?, b"\ntwo\n");
@@ -378,8 +378,9 @@ struct Project {
     root: PathBuf,
 }
 
-/// A report that the stand-in gives back for the copies that it was handed.
-fn answer(findings: &[(&str, u32)], copies: &[u64]) -> String {
+/// A report that the stand-in gives back for the copies that it was handed. `named` is the number
+/// of copies that keep their path.
+fn answer(findings: &[(&str, u32)], copies: &[u64], named: usize) -> String {
     let results: Vec<Value> = findings
         .iter()
         .map(|(uri, line)| {
@@ -396,14 +397,23 @@ fn answer(findings: &[(&str, u32)], copies: &[u64]) -> String {
             "stats": { "findings": findings, "blobs_scanned": blobs, "bytes_scanned": bytes },
         })
     };
+    let mut repositories = vec![repository(
+        "n",
+        copies.len(),
+        copies.iter().sum(),
+        findings.len(),
+    )];
+    if named > 0 {
+        repositories.push(repository("p", named, 0, 0));
+    }
     json!({ "version": "2.1.0", "runs": [{
         "tool": { "driver": { "semanticVersion": "2.23.0" } },
         "results": results,
         "properties": { "repository_audit": {
             "schema": "kingfisher.repository-audit.v1",
-            "summary": { "discovered": 1, "scan_succeeded": 1, "scan_partial": 0,
+            "summary": { "discovered": repositories.len(), "scan_succeeded": repositories.len(), "scan_partial": 0,
                 "scan_failed": 0, "pending": 0 },
-            "repositories": [repository("n", copies.len(), copies.iter().sum(), findings.len())],
+            "repositories": repositories,
         } },
     }] })
     .to_string()
@@ -472,7 +482,7 @@ fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags
     project.write("kingfisher.yaml", b"filters:\n  exclude: ['**']\n")?;
     let change = added(&[("src/app.ts", 2), ("bun.lock", 1)], &[]);
     let sizes = [copy_size(b"{}\n"), copy_size(source)];
-    project.answer("report.json", &answer(&[], &sizes))?;
+    project.answer("report.json", &answer(&[], &sizes, 2))?;
     assert_eq!(project.scan(&change), Outcome::Pass);
     assert_eq!(project.given("n/0")?, b"\n{}\n\n");
     assert_eq!(project.given("n/1")?, b"\none\ntwo\n");
@@ -502,12 +512,45 @@ fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags
         ]
     );
 
-    project.answer("report.json", &answer(&[("./n/1", 3)], &sizes))?;
+    project.answer("report.json", &answer(&[("./n/1", 3)], &sizes, 2))?;
     project.answer("report.exit", "200")?;
     assert_eq!(
         project.scan(&change),
         found(vec![at("src/app.ts", Some(2), PAT)])
     );
+    Ok(())
+}
+
+#[test]
+fn the_copies_with_their_own_names_must_be_read_too() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-named")?;
+    project.write("src/app.ts", b"one\n")?;
+    project.write("src/notes.zip", b"no zip\n")?;
+    let change = added(&[("src/app.ts", 1), ("src/notes.zip", 1)], &[]);
+    let sizes = [copy_size(b"one\n"), copy_size(b"no zip\n")];
+    project.answer("report.json", &answer(&[], &sizes, 1))?;
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    assert!(project.given("p/src/notes.zip").is_err());
+    for (named, needle) in [(0, "own names"), (2, "2 of 1")] {
+        project.answer("report.json", &answer(&[], &sizes, named))?;
+        says(&project.scan(&change), needle);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_finding_that_names_no_place_is_no_pass() -> Result<(), Box<dyn Error>> {
+    let lost = report(|report| {
+        keep(report, |uri| uri == "./n/0");
+        for result in report["runs"][0]["results"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            result["locations"] = json!([]);
+        }
+    })?;
+    not_proved(&lost, Some(200), &files(&[3], &[]), "no place");
     Ok(())
 }
 
@@ -535,7 +578,7 @@ fn a_zip_and_a_gzip_file_are_opened_at_each_depth() -> Result<(), Box<dyn Error>
     project.write("bundle.bin", &outer)?;
     let change = added(&[], &["bundle.bin"]);
     let sizes = [copy_size(&outer), copy_size(&inner), copy_size(text)];
-    project.answer("report.json", &answer(&[("./n/2", 2)], &sizes))?;
+    project.answer("report.json", &answer(&[("./n/2", 2)], &sizes, 0))?;
     project.answer("report.exit", "200")?;
     assert_eq!(
         project.scan(&change),
@@ -588,7 +631,10 @@ fn a_marked_utf16_file_is_read_as_its_text() -> Result<(), Box<dyn Error>> {
         ("big.env", units(u16::to_be_bytes)),
     ] {
         project.write(name, &content)?;
-        project.answer("report.json", &answer(&[], &[copy_size(text.as_bytes())]))?;
+        project.answer(
+            "report.json",
+            &answer(&[], &[copy_size(text.as_bytes())], 1),
+        )?;
         assert_eq!(project.scan(&added(&[], &[name])), Outcome::Pass, "{name}");
         assert_eq!(project.given("n/0")?, b"\na = 1\n", "{name}");
     }
