@@ -1681,6 +1681,63 @@ fn a_session_whose_checkout_has_no_change_is_told_once_that_nothing_was_checked(
     Ok(())
 }
 
+const MONEY: &str = "packages/shared/src/money.ts";
+
+#[test]
+fn a_session_is_not_blocked_for_commits_that_stood_before_it() -> Tested {
+    let repo = workspace("hook-helper")?;
+    let root = &repo.root;
+    let base = git(root, &["rev-parse", "HEAD"])?;
+    git(root, &["switch", "-q", "-c", "parent"])?;
+    repo.append(LIST, "\nexport const   theirs = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "of the parent"])?;
+    git(root, &["switch", "-q", "-c", "helper"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+
+    let note = format!(
+        "Hard Eng judged only what changed since the start of this session, not the commits that the branch held then. Next step: `hard-eng check --base {base}` judges the whole branch."
+    );
+    let told = session.told()?;
+    assert!(told.contains(&note), "{told}");
+    repo.append(MONEY, "\nexport const more = 1;\n")?;
+    let reply = session.turn_end()?;
+    assert!(
+        !reply.to_string().contains("judged only"),
+        "told once: {reply}"
+    );
+    assert_eq!(reply["decision"], Value::Null, "{reply}");
+
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    let blocks_own = |case: &str| -> Tested {
+        let reason = session.blocked()?;
+        assert!(reason.contains("money.ts format"), "{case}: {reason}");
+        assert!(!reason.contains("list.ts"), "{case}: {reason}");
+        Ok(())
+    };
+    blocks_own("in the working files")?;
+    git(root, &["commit", "-q", "-a", "-m", "own"])?;
+    repo.append(MONEY, "\nexport const after = 1;\n")?;
+    blocks_own("committed by the session")?;
+
+    let other = Session::new(Client::Codex, root, &repo.xdg);
+    let reason = other.blocked()?;
+    assert!(reason.contains("list.ts format"), "with no start: {reason}");
+
+    let mut next = Session::new(Client::Claude, root, &repo.xdg);
+    next.id = "before a rewrite".into();
+    next.start("startup")?;
+    repo.append(MONEY, "\nexport const last = 1;\n")?;
+    git(root, &["commit", "-q", "--amend", "-a", "-m", "rewritten"])?;
+    let reason = next.blocked()?;
+    assert!(
+        reason.contains("list.ts format"),
+        "after a rewrite: {reason}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_start_older_than_a_week_is_removed_by_the_next_start() -> Tested {
     let (root, data) = plain("hook-old-start")?;
