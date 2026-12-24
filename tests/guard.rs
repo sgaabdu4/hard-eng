@@ -816,6 +816,8 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
             "gh workflow disable ci.yml",
             "gh workflow -R a/b disable ci.yml",
             "gh api -X PUT repos/a/b/actions/workflows/1/disable",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=false",
+            "gh api -X PUT repos/a/b/actions/permissions/selected-actions -F github_owned_allowed=false",
         ],
         Some("turns a workflow of the host off"),
     ));
@@ -829,6 +831,8 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
             "gh api -X PUT repos/a/b/actions/workflows/1/enable",
             "gh api -X POST repos/a/b/actions/workflows/1/dispatches -f ref=main",
             "gh workflow enable ci.yml",
+            "gh api repos/a/b/actions/permissions",
+            "gh api -X PUT repos/a/b/contents/actions/permissions -f message=x",
             "gh workflow list",
             "gh workflow view disable",
             "gh workflow run ci.yml",
