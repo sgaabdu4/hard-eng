@@ -20,8 +20,9 @@ const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const ADDRESSES: &str = include_str!("fixtures/supply-chain/secrets-addresses.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
-/// The rules that the scanner had for this report.
-const PASSWORD_RULES: &str = "82135425bae2616e4722a6d00ea864835b40c6ff7b0d6a43bb4a21e9f1d033f0";
+const STRIPE: &str = include_str!("fixtures/supply-chain/secrets-stripe.sarif");
+/// The rules that the scanner had for these two reports.
+const PASSWORD_RULES: &str = "77cca7cf73ba24d0d1d1cd298b81e7367cc30a70b5fb2817eb15407d86ae57cf";
 // Read with a YAML parser from the rule files of that release of the scanner.
 const DISTANCES: &str = include_str!("fixtures/supply-chain/kingfisher-2.23.0-distances.txt");
 const STAND_IN: &str = concat!(
@@ -792,6 +793,38 @@ fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
         PASSWORD_RULES,
         "the recorded report is of other rules: record it again"
     );
+    Ok(())
+}
+
+/// GitHub refuses a push with a key of this form, also a made-up one that a scanner leaves out.
+#[test]
+fn a_made_up_stripe_key_in_one_piece_is_found_as_the_host_finds_it() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-stripe")?;
+    let in_order = "51Habcdefghijklmnopqrstuvwxyz0123";
+    let source = ["sk_live_", "rk_live_", "sk_test_", "rk_test_"]
+        .map(|start| format!("found({{ apiSecret: \"{start}{in_order}\" }});\n"))
+        .concat()
+        + &format!("found({{ apiSecret: \"sk_\" + \"live_\" + \"{in_order}\" }});\n")
+        + "// A key starts with sk_live_ and is long.\n"
+        + &format!("found({{ apiSecret: \"sk_live_{}\" }});\n", "x".repeat(24))
+        + &format!(
+            "found({{ apiSecret: \"sk_test_{}\" }});\n",
+            "replaceThisWithYourOwnKey"
+        )
+        + &format!(
+            "found({{ apiSecret: \"sk_live_{}\" }});\n",
+            "4eC39HqLyjWDarjtT1zdp7dc"
+        );
+    let test = "src/pay.test.ts";
+    project.write(test, source.as_bytes())?;
+    project.answer("report.json", STRIPE)?;
+    project.answer("report.exit", "200")?;
+    let changed: Vec<_> = (1..=9).map(|line| (test, line)).collect();
+    let own = "hard-eng.stripe-key";
+    let mut all: Vec<_> = (1..=4).map(|line| at(test, Some(line), own)).collect();
+    // The scanner has a rule of its own for this form: one line gives one finding.
+    all.push(at(test, Some(9), "betterleaks.stripe-access-token"));
+    assert_eq!(project.scan(&added(&changed, &[])), found(all));
     Ok(())
 }
 
