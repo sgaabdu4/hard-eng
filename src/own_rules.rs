@@ -24,10 +24,12 @@ const NOT_READ: [(&str, &[&str]); 6] = [
 ];
 const NOT_READ_WHY: &str = "the project names no screen folders";
 
-const GENERATED: &str = "written by a tool";
-const OVERGROWN: &str = "larger or deeper than the YAML grammar can read";
-const TEMPLATE: &str = "templates and not plain YAML";
-const DIALECT: &str = "with SCSS or Less forms that the CSS grammar cannot read";
+const GENERATED: &str = "not judged, written by a tool";
+const OVERGROWN: &str = "not judged, larger or deeper than the YAML grammar can read";
+const FAILED: &str = "not judged, the engine gave an error";
+const TEMPLATE: &str = "not judged in full, a template and not plain YAML";
+const DIALECT: &str =
+    "not judged in full, with SCSS or Less forms that the CSS grammar cannot read";
 
 pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
@@ -70,19 +72,18 @@ enum Unread {
 fn unread_in(path: &str, text: &str) -> Unread {
     match ending(path) {
         "dart" => Unread::Blocks,
-        "yml" | "yaml" if is_template(text) => Unread::NotJudged(TEMPLATE),
+        "yml" | "yaml" if is_template(path, text) => Unread::NotJudged(TEMPLATE),
         "yml" | "yaml" => Unread::Blocks,
         "scss" | "less" => Unread::NotJudged(DIALECT),
         _ => Unread::Named,
     }
 }
 
-/// A workflow writes its own expressions as `${{ }}`, which are plain YAML.
-fn is_template(text: &str) -> bool {
-    text.contains("{%")
-        || text
-            .match_indices("{{")
-            .any(|(at, _)| !text.get(..at).is_some_and(|before| before.ends_with('$')))
+/// A host reads its workflows and actions as plain YAML, with `${{ }}` for its own values.
+fn is_template(path: &str, text: &str) -> bool {
+    let is_marked = |(at, _): (usize, &str)| !text.get(..at).is_some_and(|it| it.ends_with('$'));
+    !path.starts_with(".github/")
+        && (text.contains("{%") || text.match_indices("{{").any(is_marked))
 }
 
 /// The YAML grammar counts lines in 16 bits, stops the program at 254 open blocks and needs a call for each open list.
@@ -205,11 +206,14 @@ fn scan(engine: &Engine, texts: &Sources) -> Result<Scanned, CheckError> {
         .filter(|(path, _)| rules::reading(path) == Some(Reading::Settings))
         .map(|(path, text)| (path.clone(), text.clone()))
         .collect();
-    let (more, _) = engine
-        .scan_project(&settings)
-        .map_err(CheckError)?
-        .into_parts();
-    all.found.extend(more);
+    for (path, text) in settings {
+        match engine.scan_project(&Sources::from([(path.clone(), text.clone())])) {
+            Ok(scan) => all.found.extend(scan.into_parts().0),
+            Err(why) => {
+                all.partial.insert(path, Part::whole(&text, Some(why)));
+            }
+        }
+    }
     Ok(all)
 }
 
@@ -328,7 +332,11 @@ impl Judged {
                 self.unread.push(place);
             }
             let text = texts.get(file).map_or("", String::as_str);
-            let line = match unread_in(file, text) {
+            let meaning = match part.why {
+                Some(_) => Unread::NotJudged(FAILED),
+                None => unread_in(file, text),
+            };
+            let line = match meaning {
                 Unread::NotJudged(why) => {
                     self.skip(file, why);
                     continue;
@@ -358,7 +366,7 @@ impl Judged {
             let word = if files.len() == 1 { "file" } else { "files" };
             let first = files.first().map_or("", String::as_str);
             notes.push(format!(
-                "{} {word} not judged, {why}: {first}{}",
+                "{} {word} {why}: {first}{}",
                 files.len(),
                 if files.len() == 1 { "" } else { " and others" }
             ));
@@ -442,10 +450,10 @@ fn read(
             continue;
         };
         let known = text.as_deref().unwrap_or_default();
-        if rules::is_generated(path, known) {
-            judged.skip(path, GENERATED);
-        } else if outgrows(path, known) {
+        if outgrows(path, known) {
             judged.skip(path, OVERGROWN);
+        } else if rules::is_generated(path, known) {
+            judged.skip(path, GENERATED);
         } else if let Some(text) = text {
             texts.insert(path.to_owned(), text);
         } else {
@@ -489,9 +497,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .map(|((file, ..), _)| from(file))
         .collect();
     asked.extend(partial.keys().map(|file| from(file)));
-    bases.retain(|path, text| {
-        asked.contains(path) && !rules::is_generated(path, text) && !outgrows(path, text)
-    });
+    bases.retain(|path, text| asked.contains(path) && !outgrows(path, text));
     let before = scan(&engine, &bases)?;
     let held = grouped(before.found, &bases);
     judged.weigh(groups, &fresh, |file, rule, text| {
