@@ -8,9 +8,10 @@ use fake_host::{Reply, serve};
 use hard_eng::check::Keys;
 use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
-use hard_eng::stage::Class;
+use hard_eng::stage::{Class, Reason, Verdict};
+use hard_eng::stage_host::Gap;
 use hard_eng::stage_run::{
-    Event, Fault, Owners, Place, Push, class_of, event, known_jobs, report, run,
+    Event, Fault, Owners, Parts, Place, Push, class_of, event, known_jobs, report, run,
 };
 use hard_eng::verify::Reports;
 use hard_eng::work::Tool;
@@ -41,6 +42,9 @@ enum Want {
 }
 
 type Vars = BTreeMap<&'static str, String>;
+type Told = (Vec<String>, Vec<String>, Parts);
+type Listed = Option<Vec<&'static str>>;
+type PartRow<'a> = (String, World, Listed, Option<&'a str>, &'a str);
 type Edit = fn(&mut Vars, &mut Option<Vec<u8>>);
 
 fn push_vars(after: &str) -> Vars {
@@ -52,6 +56,7 @@ fn push_vars(after: &str) -> Vars {
         ("GITHUB_RUN_ID", "300".to_owned()),
         ("GITHUB_SHA", after.to_owned()),
         ("GITHUB_EVENT_PATH", EVENT_FILE.to_owned()),
+        ("GITHUB_OUTPUT", "/output".to_owned()),
     ])
 }
 
@@ -829,6 +834,10 @@ fn reported(
     reported_in(repo, world, push, listed, &repo.root.join("proj"))
 }
 
+fn any_output(_: &Path, _: &str) -> bool {
+    true
+}
+
 fn no_owner() -> Owners<'static> {
     const ABSENT: &str = "the owner is not given in this test";
     Owners {
@@ -844,10 +853,21 @@ fn reported_in(
     listed: Option<Vec<&'static str>>,
     project: &Path,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    let (lines, seen, _) = told_in(repo, world, push, listed, project)?;
+    Ok((lines, seen))
+}
+
+fn told_in(
+    repo: &Repo,
+    world: World,
+    push: &Push,
+    listed: Option<Vec<&'static str>>,
+    project: &Path,
+) -> Result<Told, Box<dyn Error>> {
     let keys = || {
         Ok(Keys {
             tree: repo.tree.clone(),
-            jobs: BOTH
+            jobs: SIX
                 .iter()
                 .map(|job| ((*job).to_owned(), Ok(record_key(repo, job))))
                 .collect(),
@@ -858,7 +878,7 @@ fn reported_in(
         check: &|_, _| keys(),
         verify: &|_, _, _| keys(),
     };
-    reported_with(repo, world, push, listed, project, owners)
+    told(repo, world, push, listed, project, owners)
 }
 
 fn reported_with(
@@ -869,6 +889,18 @@ fn reported_with(
     project: &Path,
     owners: Owners,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
+    let (lines, seen, _) = told(repo, world, push, listed, project, owners)?;
+    Ok((lines, seen))
+}
+
+fn told(
+    repo: &Repo,
+    world: World,
+    push: &Push,
+    listed: Option<Vec<&'static str>>,
+    project: &Path,
+    owners: Owners,
+) -> Result<Told, Box<dyn Error>> {
     let limits = world.limits;
     let fake = serve_world(world)?;
     let host = Host::new(fake.address(), true, TOKEN.into()).limited(limits);
@@ -876,7 +908,7 @@ fn reported_with(
         top: &repo.root,
         project,
     };
-    let lines = report(push, &place, &host, listed, owners);
+    let (lines, parts) = report(push, &place, &host, listed, owners);
     assert!(
         lines.iter().all(|line| !line.contains(TOKEN)),
         "a printed line holds the token"
@@ -892,7 +924,7 @@ fn reported_with(
         .into_iter()
         .map(|seen| seen.target.split('?').next().unwrap_or("").to_owned())
         .collect();
-    Ok((lines, targets))
+    Ok((lines, targets, parts))
 }
 
 #[test]
@@ -1441,7 +1473,7 @@ fn the_kept_line_counts_each_reply_that_could_not_be_kept() -> Result<(), Box<dy
         "--keep",
         keep_text,
     ];
-    let (lines, code) = run(&words, &get, &read, &connect, no_owner());
+    let (lines, code) = run(&words, &get, &read, &any_output, &connect, no_owner());
     assert_eq!(code, 0);
     assert_eq!(
         lines.iter().rev().take(2).collect::<Vec<_>>(),
@@ -1603,6 +1635,14 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
+const SIX: [&str; 6] = [
+    "js-format",
+    "js-lint",
+    "switch-offs-added",
+    "js-types",
+    "js-test",
+    "changed-lines-covered",
+];
 const RECORDS_PATHS: [&str; 1] = ["proj/a.txt"];
 
 fn padded_archive(repo: &Repo, pads: usize, filler: u64) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -2551,16 +2591,22 @@ fn a_keep_folder_that_is_not_empty_is_refused_before_the_host_connection()
         ],
         0,
     );
-    assert_eq!(run(&words, &get, &read, &connect, no_owner()), refused);
+    assert_eq!(
+        run(&words, &get, &read, &any_output, &connect, no_owner()),
+        refused
+    );
     let not_a_folder = repo.root.join("proj/a.txt");
     let not_a_folder = not_a_folder.to_str().ok_or("scratch path")?;
     let mut file_words = words;
     file_words[7] = not_a_folder;
-    assert_eq!(run(&file_words, &get, &read, &connect, no_owner()), refused);
+    assert_eq!(
+        run(&file_words, &get, &read, &any_output, &connect, no_owner()),
+        refused
+    );
     assert_eq!(calls.get(), 0);
     std::fs::remove_file(keep.join("old"))?;
     assert_eq!(
-        run(&words, &get, &read, &connect, no_owner()),
+        run(&words, &get, &read, &any_output, &connect, no_owner()),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -2628,7 +2674,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let get = |name: &str| vars.get(name).cloned();
     let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
     assert_eq!(
-        run(&words, &get, &read, &connect, no_owner()),
+        run(&words, &get, &read, &any_output, &connect, no_owner()),
         (
             vec![
                 "stage: none, pull-request".to_owned(),
@@ -2641,7 +2687,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let push = push_vars(A40);
     let get = |name: &str| push.get(name).cloned();
     assert_eq!(
-        run(&faulty, &get, &read, &connect, no_owner()),
+        run(&faulty, &get, &read, &any_output, &connect, no_owner()),
         (
             vec![
                 "stage: refused, --base is not valid".to_owned(),
@@ -2654,7 +2700,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let root = repo.root.to_str().ok_or("scratch path")?;
     let in_repo = ["--root", root, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&in_repo, &get, &read, &connect, no_owner()),
+        run(&in_repo, &get, &read, &any_output, &connect, no_owner()),
         (
             vec![
                 "stage: refused, no host connection".to_owned(),
@@ -2668,7 +2714,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
     let missing = missing.to_str().ok_or("scratch path")?;
     let nowhere = ["--root", missing, "--base", B40, "--base-branch", BRANCH];
     assert_eq!(
-        run(&nowhere, &get, &read, &connect, no_owner()),
+        run(&nowhere, &get, &read, &any_output, &connect, no_owner()),
         (
             vec![
                 "stage: refused, the project is not in a repository".to_owned(),
@@ -2702,7 +2748,7 @@ fn a_step_that_is_not_a_push_to_the_base_branch_makes_no_host_call_and_says_run_
         ],
         vec!["--root", ".", "--base", B40, "--base-branch"],
     ] {
-        let (lines, code) = run(&bad, &get, &read, &connect, no_owner());
+        let (lines, code) = run(&bad, &get, &read, &any_output, &connect, no_owner());
         assert_eq!((lines.len(), code), (1, 2), "{bad:?}");
     }
     assert_eq!(calls.get(), 1);
@@ -4440,7 +4486,14 @@ fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn 
     let flags: Vec<&str> = words.into_iter().skip(start + 1).collect();
     let connect = || Err::<Host, String>("no host".into());
     assert_eq!(
-        run(&flags, &|_| None, &|_| None, &connect, no_owner()),
+        run(
+            &flags,
+            &|_| None,
+            &|_| None,
+            &any_output,
+            &connect,
+            no_owner()
+        ),
         (
             vec![
                 "stage: none, not-actions".to_owned(),
@@ -4542,6 +4595,10 @@ fn stage_binary(
     stage_program(program, repo, &repo.root.join("proj"), world, dir, keep)
 }
 
+fn output_of(dir: &Path, keep: &str) -> PathBuf {
+    dir.join(format!("{keep}.output"))
+}
+
 fn stage_program(
     mut command: std::process::Command,
     repo: &Repo,
@@ -4568,7 +4625,8 @@ fn stage_program(
             "--keep",
             keep,
         ])
-        .env("GITHUB_EVENT_PATH", &event);
+        .env("GITHUB_EVENT_PATH", &event)
+        .env("GITHUB_OUTPUT", output_of(dir, keep));
     for (name, value) in [
         ("GITHUB_ACTIONS", "true".to_owned()),
         ("GITHUB_EVENT_NAME", "push".to_owned()),
@@ -4682,17 +4740,8 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
             .collect())
     };
     let said = |verdict: &str, word: &str| {
-        let jobs = [
-            "js-format",
-            "js-lint",
-            "switch-offs-added",
-            "own-rules",
-            "js-types",
-            "js-test",
-            "changed-lines-covered",
-        ];
-        let verdicts = jobs.map(|job| format!("job {job}: {verdict}"));
-        let keys = jobs.map(|job| format!("key {job}: key equal: {word}"));
+        let verdicts = SIX.map(|job| format!("job {job}: {verdict}"));
+        let keys = SIX.map(|job| format!("key {job}: key equal: {word}"));
         [verdicts, keys].concat()
     };
     assert_eq!(
@@ -4705,5 +4754,344 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
         printed("second")?,
         said("run other-inputs", "no, other inputs")
     );
+    let written = |keep: &str| std::fs::read_to_string(output_of(&dir, keep));
+    assert_eq!(
+        written("first")?,
+        "check=run\nverify=run\ncheck=covered\nverify=covered\n"
+    );
+    assert_eq!(written("second")?, "check=run\nverify=run\n");
     Ok(())
+}
+
+fn six_jobs_world(repo: &Repo, left_out: &[&str]) -> Result<World, Box<dyn Error>> {
+    let mut world = covering_world(repo, &repo.head, &RECORDS_PATHS)?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for job in SIX.iter().filter(|job| !left_out.contains(job)) {
+        writer.start_file(
+            format!("records/{job}.json"),
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        let record = earlier_record(repo, job, &RECORDS_PATHS)?;
+        writer.write_all(record.to_json()?.as_bytes())?;
+    }
+    world.blob = Some(writer.finish()?.into_inner());
+    Ok(world)
+}
+
+#[test]
+fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_covered()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-parts")?;
+    let (check, verify) = SIX.split_at(4);
+    let whole = || six_jobs_world(&repo, &[]);
+    let mut rows: Vec<PartRow> = vec![
+        (
+            "every job is covered".into(),
+            whole()?,
+            Some(SIX.to_vec()),
+            Some(&repo.before),
+            "check covered, verify covered",
+        ),
+        (
+            "the list of verify is empty".into(),
+            whole()?,
+            Some(check.to_vec()),
+            Some(&repo.before),
+            "check covered, verify run",
+        ),
+        (
+            "the list of check is empty".into(),
+            whole()?,
+            Some(verify.to_vec()),
+            Some(&repo.before),
+            "check run, verify covered",
+        ),
+        (
+            "both lists are empty".into(),
+            whole()?,
+            Some(Vec::new()),
+            Some(&repo.before),
+            "check run, verify run",
+        ),
+        (
+            "the list is not read".into(),
+            whole()?,
+            None,
+            Some(&repo.before),
+            "check run, verify run",
+        ),
+        (
+            "a new branch".into(),
+            whole()?,
+            Some(SIX.to_vec()),
+            None,
+            "check run, verify run",
+        ),
+    ];
+    for job in SIX {
+        rows.push((
+            format!("{job} has no record"),
+            six_jobs_world(&repo, &[job])?,
+            Some(SIX.to_vec()),
+            Some(&repo.before),
+            if check.contains(&job) {
+                "check run, verify covered"
+            } else {
+                "check covered, verify run"
+            },
+        ));
+    }
+    let mut late = whole()?;
+    if let Some(compare) = late.compare.as_mut() {
+        compare["behind_by"] = json!(1);
+    }
+    rows.push((
+        "the request head was behind".into(),
+        late,
+        Some(SIX.to_vec()),
+        Some(&repo.before),
+        "check run, verify run",
+    ));
+    let mut slow = whole()?;
+    slow.limits = Limits::new(Duration::from_secs(60), 8, 64 * 1024 * 1024);
+    rows.push((
+        "a limit of the host stopped the step".into(),
+        slow,
+        Some(SIX.to_vec()),
+        Some(&repo.before),
+        "check run, verify run",
+    ));
+    let mut wrong = Vec::new();
+    for (case, world, listed, before, want) in rows {
+        let push = push_of(&repo, &repo.pushed, before)?;
+        let (lines, _, parts) = told_in(&repo, world, &push, listed, &repo.root)?;
+        if parts.to_string() != want {
+            wrong.push(format!("{case}: got {parts}, want {want}: {lines:#?}"));
+        }
+    }
+    let push = push_of(&repo, &repo.forced, Some(&repo.before))?;
+    let (_, _, parts) = told_in(&repo, whole()?, &push, Some(SIX.to_vec()), &repo.root)?;
+    assert_eq!(parts, Parts::default(), "a forced push");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn the_step_output_says_run_for_both_parts_before_the_host_is_asked() -> Result<(), Box<dyn Error>>
+{
+    let repo = repo("stage-run-output")?;
+    let root = repo.root.to_str().ok_or("scratch path")?;
+    let set = |vars: &mut Vars, name: &'static str, value: &str| {
+        vars.insert(name, value.to_owned());
+    };
+    let plain = push_vars(&repo.pushed);
+    let mut outside = plain.clone();
+    outside.remove("GITHUB_ACTIONS");
+    let mut request = plain.clone();
+    set(&mut request, "GITHUB_EVENT_NAME", "pull_request");
+    let mut other = plain.clone();
+    set(&mut other, "GITHUB_REF", "refs/heads/other");
+    let mut nameless = plain.clone();
+    nameless.remove("GITHUB_OUTPUT");
+    let file = ends(&repo.before, &repo.pushed);
+    let words = [
+        "--root",
+        root,
+        "--base",
+        &repo.before,
+        "--base-branch",
+        BRANCH,
+    ];
+    let first = "write /output check=run\nverify=run\n";
+    let unwritten = "stage: the step output is not written";
+    for (case, vars, writes, steps, printed) in [
+        ("a push", &plain, true, vec![first, "connect"], false),
+        (
+            "a push, not written",
+            &plain,
+            false,
+            vec![first, "connect"],
+            true,
+        ),
+        ("a request", &request, true, vec![first], false),
+        ("another branch", &other, true, vec![first], false),
+        ("not in Actions", &outside, true, vec![], false),
+        ("no output file", &nameless, true, vec!["connect"], true),
+    ] {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let append = |path: &Path, text: &str| {
+            seen.borrow_mut()
+                .push(format!("write {} {text}", hard_eng::git::shown(path)));
+            writes
+        };
+        let connect = || {
+            seen.borrow_mut().push("connect".to_owned());
+            Err::<Host, String>("no host".into())
+        };
+        let get = |name: &str| vars.get(name).cloned();
+        let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
+        let (lines, code) = run(&words, &get, &read, &append, &connect, no_owner());
+        assert_eq!(code, 0, "{case}");
+        assert_eq!(*seen.borrow(), steps, "{case}");
+        assert_eq!(
+            lines.iter().any(|line| line == unwritten),
+            printed,
+            "{case}: {lines:?}"
+        );
+        assert_eq!(
+            lines.last().map(String::as_str),
+            Some("parts: check run, verify run"),
+            "{case}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_part_whose_covered_output_is_not_written_is_printed_as_run() -> Result<(), Box<dyn Error>> {
+    let Request {
+        repo,
+        project,
+        world,
+    } = request_run("stage-run-output-lost")?;
+    let fake = serve_world(world)?;
+    let mut vars = push_vars(&repo.pushed);
+    vars.insert("GITHUB_REPOSITORY", REPO.to_owned());
+    let file = ends(&repo.before, &repo.pushed);
+    let get = |name: &str| vars.get(name).cloned();
+    let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
+    let connect = || Ok(Host::new(fake.address(), true, TOKEN.into()));
+    let root = project.to_str().ok_or("scratch path")?;
+    let words = [
+        "--root",
+        root,
+        "--base",
+        &repo.before,
+        "--base-branch",
+        BRANCH,
+    ];
+    let records = |part: &str| {
+        let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("stage-run-output-lost-{part}"));
+        let keys = files_below(&folder)?
+            .into_iter()
+            .filter_map(|path| {
+                let job = path
+                    .file_name()?
+                    .to_str()?
+                    .strip_suffix(".json")?
+                    .to_owned();
+                let record = Record::from_json(&std::fs::read_to_string(&path).ok()?).ok()?;
+                Some((job, Ok(record.inputs)))
+            })
+            .collect();
+        Ok::<_, Box<dyn Error>>(Keys {
+            tree: repo.tree.clone(),
+            jobs: keys,
+            refused: None,
+        })
+    };
+    let (check, verify) = (records("check")?, records("verify")?);
+    let owners = Owners {
+        check: &|_, _| Ok(check.clone()),
+        verify: &|_, _, _| Ok(verify.clone()),
+    };
+    for (lost, want) in [
+        (
+            "none",
+            Parts {
+                check: true,
+                verify: true,
+            },
+        ),
+        ("check=run\nverify=run\n", Parts::default()),
+        (
+            "check=covered\n",
+            Parts {
+                check: false,
+                verify: true,
+            },
+        ),
+        (
+            "verify=covered\n",
+            Parts {
+                check: true,
+                verify: false,
+            },
+        ),
+    ] {
+        let append = |_: &Path, text: &str| text != lost;
+        let (lines, _) = run(&words, &get, &read, &append, &connect, owners);
+        assert_eq!(
+            lines.last(),
+            Some(&format!("parts: {want}")),
+            "{lost}: {lines:#?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn one_gap_one_run_or_one_refusal_takes_its_part_and_a_gap_without_a_job_takes_both() {
+    let covered = |job: &str| Verdict::Covered {
+        job: job.to_owned(),
+        run_id: "200".to_owned(),
+        attempt: 1,
+    };
+    let gap = |job: Option<&str>| Gap {
+        head: A40.to_owned(),
+        job: job.map(str::to_owned),
+        fact: "fact",
+    };
+    let names = ["js-lint", "js-test"];
+    let both = || names.map(covered).to_vec();
+    let run = |job: &str| Verdict::Run {
+        job: job.to_owned(),
+        why: Reason::NoRecord,
+    };
+    let refused = |job: &str| Verdict::Refused {
+        job: job.to_owned(),
+        reason: Reason::NoRecord,
+    };
+    let rows = [
+        ("whole", both(), vec![], (true, true)),
+        ("a gap of a head", both(), vec![gap(None)], (false, false)),
+        (
+            "a gap of a check job",
+            both(),
+            vec![gap(Some("js-lint"))],
+            (false, true),
+        ),
+        (
+            "a gap of a verify job",
+            both(),
+            vec![gap(Some("js-test"))],
+            (true, false),
+        ),
+        (
+            "one runs",
+            vec![covered("js-lint"), run("js-test")],
+            vec![],
+            (true, false),
+        ),
+        (
+            "one is refused",
+            vec![refused("js-lint"), covered("js-test")],
+            vec![],
+            (false, true),
+        ),
+        (
+            "one has no verdict",
+            vec![covered("js-lint")],
+            vec![],
+            (true, false),
+        ),
+    ];
+    for (case, verdicts, gaps, (check, verify)) in rows {
+        assert_eq!(
+            Parts::of(&names, &verdicts, &gaps),
+            Parts { check, verify },
+            "{case}"
+        );
+    }
 }
