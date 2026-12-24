@@ -149,3 +149,55 @@ def test_a_pull_request_that_may_give_production_is_refused(
     released: Path, environment: str
 ) -> None:
     assert hits(released, REQUEST, environment) == found(PULL)
+
+
+OTHER_STARTS = (
+    "pull_request_review",
+    "pull_request_review_comment",
+    "issue_comment",
+    "merge_group",
+    "workflow_run",
+    "workflow_call",
+    "check_suite",
+)
+
+
+@pytest.mark.parametrize("event", OTHER_STARTS)
+def test_another_event_that_a_pull_request_can_start_must_be_ruled_out_too(
+    released: Path, event: str
+) -> None:
+    triggers = f"{REQUEST}  {event}:\n"
+    assert hits(released, triggers, f"${{{{ {NOT_PR} && {PICK}") == found(PULL)
+    assert hits(released, triggers, f"${{{{ {PUSH} && {PICK}") == []
+
+
+def test_a_called_workflow_has_the_event_name_of_its_caller(released: Path) -> None:
+    triggers = REQUEST + "  workflow_call:\n"
+    test = f"{NOT_PR} && github.event_name != 'workflow_call'"
+    assert hits(released, triggers, f"${{{{ {test} && {PICK}") == found(PULL)
+
+
+@pytest.mark.parametrize(
+    "event", ["workflow_dispatch", "schedule", "release", "repository_dispatch"]
+)
+def test_an_event_that_no_pull_request_starts_needs_no_test(
+    released: Path, event: str
+) -> None:
+    triggers = f"{REQUEST}  {event}:\n"
+    assert hits(released, triggers, f"${{{{ {NOT_PR} && {PICK}") == []
+
+
+@pytest.mark.parametrize("name", ["prod", "prd-eu", "Live"])
+def test_a_short_production_name_on_a_pull_request_stays_refused(
+    released: Path, name: str
+) -> None:
+    environment = f"${{{{ {PUSH} && 'production' || '{name}' }}}}"
+    assert hits(released, REQUEST, environment) == found(PULL)
+
+
+@pytest.mark.parametrize("key", ["", "\n      name: "])
+def test_a_name_that_goes_on_after_its_first_line_stays_refused(
+    released: Path, key: str
+) -> None:
+    environment = f"{key}${{{{ {PUSH} && {PICK}\n        -production"
+    assert hits(released, REQUEST, environment) == found(PULL)
