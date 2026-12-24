@@ -94,11 +94,13 @@ def found_by(command: list[str], root: Path) -> list[str]:
     return sorted(found)
 
 
-def gate_command(runner: ModuleType, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def gate_command(
+    runner: ModuleType, monkeypatch: pytest.MonkeyPatch, own: Group | None = None
+) -> list[str]:
     monkeypatch.setattr(
         project_setup, "python_interpreter", Mock(return_value=sys.executable)
     )
-    group = template_group()
+    group = own or template_group()
     command: list[str] = runner.prepare_command(group, group["checks"][0], 300, [group])
     return command
 
