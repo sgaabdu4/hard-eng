@@ -287,6 +287,15 @@ fn an_action_is_judged_and_a_workflow_that_breaks_with_it_too() -> Tested {
 fn a_runner_of_the_project_needs_its_label_in_the_settings_and_they_hide_nothing_else() -> Tested {
     let repo = project("lang-runner", &[])?;
     let file = ".github/workflows/tests.yml";
+    let known = "[self-hosted, linux]";
+    write(&repo.root, file, &workflow("run: echo hello", known))?;
+    said(&repo, "check", 0)?;
+    let title = "run: echo ${{ github.event.pull_request.title }}";
+    write(&repo.root, file, &workflow(title, known))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["tests.yml:14 template-injection"],
+    );
     write(&repo.root, file, &workflow("run: echo hello", "my-box"))?;
     has(&said(&repo, "check", 1)?, &["tests.yml:10 runner-label"]);
     let settings = "self-hosted-runner:\n  labels:\n    - my-box\npaths:\n  .github/workflows/**/*.yml:\n    ignore:\n      - .*\n";
