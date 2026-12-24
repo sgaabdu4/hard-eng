@@ -566,7 +566,9 @@ def changed_routes(root: Path, changed: set[str]) -> set[str]:
         page_path(route)
         for name in plans
         if (root / name).is_file()
-        for route in surface_routes_or_problem((root / name).read_text())[0]
+        for route in surface_routes_or_problem(
+            (root / name).read_text(errors="replace")
+        )[0]
     }
 
 
