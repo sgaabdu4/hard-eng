@@ -575,7 +575,9 @@ def update_record_problems(
     elif kind != "sole":
         if left := unchanged_growth(root, base, current, before):
             return [UNCHANGED.format(", ".join(left))]
-        return schedule_problems(current, before, True, added, base) if full else []
+        if not full:
+            return []
+        return schedule_problems(current, before, True, added, base, root)
     if current.schedules == added_schedule(current, before):
         return []
     return [
@@ -593,7 +595,7 @@ def record_problems(
 ) -> list[str]:
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
     from debt import no_change
-    from debt_schedule import schedule_problems
+    from debt_schedule import schedule_problems, uncounted
 
     if before is None or base is None:
         if (
@@ -610,10 +612,7 @@ def record_problems(
     if not grown and (
         not (full and schedule_problems(current, before, base=base))
         or no_change(root, base)
-        or (
-            current.schedules == before.schedules
-            and dependency_bump(root, base, planned=True)
-        )
+        or (current.schedules == before.schedules and uncounted(root, base))
     ):
         return []
     if not full and (joined := join_problems(root, base, current)) is not None:
@@ -624,7 +623,7 @@ def record_problems(
         return [
             f"HE-DEBT-SHRINK-ONLY: {DEBT_FILE} grew for {', '.join(sorted(grown))}; repair the new findings instead"
         ]
-    return schedule_problems(current, before, base=base)
+    return schedule_problems(current, before, base=base, root=root)
 
 
 def keeps_fixed_rules(root: Path, base: str | None) -> bool:
@@ -778,52 +777,23 @@ def judged_update(
     )
 
 
-def _parse_record(raw: str | None) -> Record | None:
-    try:
-        return parse(json.loads(raw)) if raw else None
-    except (ValueError, KeyError, TypeError):
-        return None
+def subject_step(root: Path, base: str) -> str:
+    """The step for a change that reads as mixed because the commit that moved the revision has another subject than an update's; empty for any other change."""
+    from project_files import UPDATE_SUBJECT
+    from update_pr import generated_commits, git_lines, project_setup_edit
+    from update_runner import REPAIR_SUBJECT
 
-
-def _integration_tip(root: Path, base: str, current: Record) -> str | None:
-    if not (ship_base := committed_base(root, base)):
-        return None
-    ref = f"origin/{ship_base}"
-    if (
-        ancestor(root, ref, base)
-        or (held := _parse_record(git_file(root, ref, DEBT_FILE))) is None
-        or held.pending
-        or growth(current, held)
-        or current.schedules != held.schedules
+    if not project_setup_edit(root, base, committed_names(root, base)):
+        return ""
+    listing = ["log", "--format=%x01%H%x1f%s", "--name-only", f"{base}..HEAD"]
+    if not any(
+        SOURCE_FILE in files
+        and subject != REPAIR_SUBJECT
+        and not subject.startswith(UPDATE_SUBJECT)
+        for _, subject, files in generated_commits(git_lines(root, *listing) or [])
     ):
-        return None
-    return ref
-
-
-def _counted_history(root: Path, base: str, current: Record) -> bool:
-    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and the exact counted schedules of `current`."""
-    from plans import _git_output
-
-    if not current.schedules or any(not total for total, _ in current.schedules):
-        return False
-    if (
-        current.schedules[0][1] < 1
-        or (tip := _integration_tip(root, base, current)) is None
-    ):
-        return False
-    try:
-        commits = _git_output(
-            root, "rev-list", "--reverse", f"{base}..{tip}", "--", DEBT_FILE
-        ).splitlines()
-    except subprocess.CalledProcessError:
-        return False
-    parsed = (_parse_record(git_file(root, sha, DEBT_FILE)) for sha in commits)
-    first = next((rec for rec in parsed if rec and not rec.pending), None)
-    return (
-        first is not None
-        and first.schedules == [(first.lines(), 0)]
-        and current.schedules[0][0] == first.lines()
-    )
+        return ""
+    return f" If the commit that changes {SOURCE_FILE} holds the update alone, give it a subject that starts with `{UPDATE_SUBJECT}`."
 
 
 def beside_other_work(
@@ -844,6 +814,8 @@ def new_file_problems(
     """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or a recorded first record with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
     if base is None:
         return []
+    from debt_schedule import counted_history
+
     kind = first_record_kind(root, base)
     if current.pending or current.schedules == [(current.lines(), 0)]:
         clean_env = (
@@ -854,7 +826,7 @@ def new_file_problems(
         if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
             return []
         return [UPDATE_ALONE]
-    if kind == "other" and _counted_history(root, base, current):
+    if kind == "other" and counted_history(root, base, current):
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []
         return [
@@ -923,6 +895,10 @@ def _verified_update(
     from update_drops import verified_update_files
 
     def prove() -> tuple[str, str, set[str]] | None:
+        from update_pr import project_setup_edit
+
+        if project_setup_edit(root, base, names):
+            return None
         try:
             return verified_update_files(root, base, names, found)
         except UNPROVEN as error:
