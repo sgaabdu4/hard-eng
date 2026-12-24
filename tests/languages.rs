@@ -1,0 +1,327 @@
+//! `check` on Python, shell scripts and workflow files, with the real pinned programs.
+
+mod command;
+mod scratch;
+mod support;
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::write;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+struct Repo {
+    root: PathBuf,
+    records: PathBuf,
+    data: PathBuf,
+    base: String,
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let who = [
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+    ];
+    let out = hard_eng::work::tool_command(Path::new("git"), root)
+        .args(who)
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn project(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let top = scratch::scratch(name)?;
+    let mut repo = Repo {
+        root: top.join("project"),
+        records: top.join("records"),
+        data: top.join("data"),
+        base: String::new(),
+    };
+    fs::create_dir_all(&repo.root)?;
+    command::link_tools(&repo.data.join("hard-eng/tools"))?;
+    git(&repo.root, &["init", "-q"])?;
+    write(&repo.root, "README.md", "# A project\n")?;
+    for (file, content) in files {
+        write(&repo.root, file, content)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(repo)
+}
+
+fn run(repo: &Repo, command: &str) -> Result<Output, Box<dyn Error>> {
+    let mut program = command::program()?;
+    program.args([command, "--base", &repo.base]);
+    if command == "check" {
+        program.arg("--records").arg(&repo.records);
+    }
+    program.env("XDG_DATA_HOME", &repo.data);
+    Ok(program.current_dir(&repo.root).output()?)
+}
+
+fn said(repo: &Repo, command: &str, code: i32) -> Result<String, Box<dyn Error>> {
+    let out = run(repo, command)?;
+    let said = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert_eq!(out.status.code(), Some(code), "{command}: {said}");
+    Ok(said)
+}
+
+fn has(said: &str, parts: &[&str]) {
+    for part in parts {
+        assert!(said.contains(part), "no {part:?} in {said}");
+    }
+}
+
+const NEAT: &str = "def valid(text: str) -> bool:\n    return bool(text)\n";
+
+#[test]
+fn an_unformatted_python_file_is_a_finding_and_the_format_command_repairs_it() -> Tested {
+    let repo = project("lang-format", &[])?;
+    write(
+        &repo.root,
+        "app.py",
+        "def valid(text: str) -> bool:\n    return  bool( text )\n",
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["app.py:2 unformatted", "hard-eng format"]);
+    has(
+        &said(&repo, "format", 0)?,
+        &["1 Python files changed (1 files judged)"],
+    );
+    assert_eq!(fs::read_to_string(repo.root.join("app.py"))?, NEAT);
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_python_fault_is_a_finding_with_its_message_and_a_comment_does_not_hide_it() -> Tested {
+    let repo = project("lang-lint", &[])?;
+    let faults = [
+        ("import os\n", "app.py:1 F401"),
+        ("import os  # noqa: F401\n", "app.py:1 F401"),
+        ("import os  # noqa: F401\n", "app.py:1 switch-off"),
+        ("def valid(text):\n    return text\n", "app.py:1 ANN"),
+        ("KEYS = [1]\nprint(KEY)\n", "app.py:2 F821"),
+        ("def broken(:\n", "app.py:1 "),
+        (
+            "import subprocess\n\nsubprocess.run(\"ls\", shell=True, check=True)\n",
+            "app.py:3 S602",
+        ),
+        ("X = 1  # type: ignore\n", "app.py:1 switch-off"),
+    ];
+    for (text, wanted) in faults {
+        write(&repo.root, "app.py", text)?;
+        has(&said(&repo, "check", 1)?, &[wanted]);
+    }
+    write(&repo.root, "app.py", "import os\n")?;
+    has(&said(&repo, "check", 1)?, &["`os` imported but unused"]);
+    write(
+        &repo.root,
+        "app.py",
+        "NOTE = \"# noqa and # type: ignore\"\n",
+    )?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn settings_of_the_project_do_not_loosen_the_python_rules() -> Tested {
+    let loose = "[tool.ruff]\nexclude = [\"*.py\"]\n[tool.ruff.lint]\nignore = [\"F401\"]\n";
+    let repo = project(
+        "lang-loose",
+        &[
+            ("pyproject.toml", loose),
+            ("ruff.toml", "exclude = [\"*\"]\n"),
+        ],
+    )?;
+    write(&repo.root, "app.py", "import os\n")?;
+    has(&said(&repo, "check", 1)?, &["app.py:1 F401"]);
+    Ok(())
+}
+
+const MATCH: &str = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n";
+
+#[test]
+fn a_file_is_judged_by_the_lowest_python_that_its_nearest_project_names() -> Tested {
+    let old = "[project]\nname = \"old\"\nversion = \"1\"\nrequires-python = \">=3.9\"\n";
+    let new = old.replace("3.9", "3.12");
+    let poetry = "[tool.poetry.dependencies]\npython = \"^3.9\"\n";
+    let files = [
+        ("old/pyproject.toml", old),
+        ("new/pyproject.toml", new.as_str()),
+        ("poetry/pyproject.toml", poetry),
+        ("pinned/.python-version", "3.9.2\n"),
+        ("wrong/pyproject.toml", "[project\n"),
+    ];
+    let repo = project("lang-version", &files)?;
+    write(&repo.root, "new/src/app.py", MATCH)?;
+    said(&repo, "check", 0)?;
+    for folder in ["old", "poetry", "pinned"] {
+        let file = format!("{folder}/app.py");
+        write(&repo.root, &file, MATCH)?;
+        has(&said(&repo, "check", 1)?, &[&format!("{file}:2 ")]);
+        fs::remove_file(repo.root.join(&file))?;
+    }
+    write(&repo.root, "wrong/app.py", NEAT)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["wrong/pyproject.toml is not TOML"],
+    );
+    Ok(())
+}
+
+const UNQUOTED: &str = "#!/bin/sh\nrm $1\n";
+
+#[test]
+fn a_shell_fault_is_a_finding_in_a_script_with_and_without_an_ending() -> Tested {
+    let repo = project("lang-shell", &[(".shellcheckrc", "shell=sh\n")])?;
+    for file in ["run.sh", "tools/run"] {
+        write(&repo.root, file, UNQUOTED)?;
+        has(&said(&repo, "check", 1)?, &[&format!("{file}:2 SC2086")]);
+        let hidden = "#!/bin/sh\n# shellcheck disable=SC2086\nrm $1\n";
+        write(&repo.root, file, hidden)?;
+        has(
+            &said(&repo, "check", 1)?,
+            &[&format!("{file}:2 switch-off")],
+        );
+        write(&repo.root, file, "#!/bin/sh\nrm \"$1\"\n")?;
+        said(&repo, "check", 0)?;
+    }
+    write(&repo.root, "notes", "rm $1\n")?;
+    write(&repo.root, "run.zsh", "#!/bin/zsh\nrm $1\n")?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+const PINNED: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
+
+fn workflow(step: &str, runner: &str) -> String {
+    format!(
+        "name: tests\non: push\npermissions: {{}}\nconcurrency:\n  group: tests-${{{{ github.ref }}}}\n  cancel-in-progress: true\njobs:\n  tests:\n    name: tests\n    runs-on: {runner}\n    permissions:\n      contents: read # to read the code\n    steps:\n      - {step}\n"
+    )
+}
+
+#[test]
+fn a_workflow_fault_is_a_finding_of_the_program_that_knows_it() -> Tested {
+    let repo = project("lang-workflow", &[])?;
+    let file = ".github/workflows/tests.yml";
+    let good = workflow("run: echo hello", "ubuntu-latest");
+    write(&repo.root, file, &good)?;
+    said(&repo, "check", 0)?;
+    let faults = [
+        ("run: echo ${{ matrix.none }}", "tests.yml:14 expression"),
+        ("run: rm $HOME/$1", "tests.yml:14 shellcheck"),
+        ("uses: actions/checkout@v4", "tests.yml:14 unpinned-uses"),
+        (
+            "run: echo ${{ github.event.issue.title }}",
+            "template-injection",
+        ),
+        ("runs: echo", "tests.yml:14 syntax-check"),
+    ];
+    for (step, wanted) in faults {
+        write(&repo.root, file, &workflow(step, "ubuntu-latest"))?;
+        has(&said(&repo, "check", 1)?, &[wanted]);
+    }
+    let kept = format!(
+        "uses: actions/checkout@{PINNED} # v6.0.2\n        with:\n          persist-credentials: false"
+    );
+    write(&repo.root, file, &workflow(&kept, "ubuntu-latest"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn an_action_is_judged_and_a_workflow_that_breaks_with_it_too() -> Tested {
+    let action = |input: &str| {
+        format!(
+            "name: greet\ndescription: Greets\ninputs:\n  {input}:\n    description: Who\n    required: true\nruns:\n  using: composite\n  steps:\n    - run: echo hello\n      shell: bash\n"
+        )
+    };
+    let calls = workflow(
+        "uses: ./.github/actions/greet\n        with:\n          who: you",
+        "ubuntu-latest",
+    );
+    let before = action("who");
+    let files = [
+        (".github/actions/greet/action.yml", before.as_str()),
+        (".github/workflows/tests.yml", calls.as_str()),
+    ];
+    let repo = project("lang-action", &files)?;
+    let file = ".github/actions/greet/action.yml";
+    write(&repo.root, file, &action("name"))?;
+    has(&said(&repo, "check", 1)?, &["tests.yml:16 action"]);
+    write(
+        &repo.root,
+        file,
+        &before.replace("echo hello", "echo ${{ inputs.who }}"),
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["action.yml:10 template-injection"],
+    );
+    write(&repo.root, file, &before.replace("hello", "hi"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_runner_of_the_project_needs_its_label_in_the_settings_and_they_hide_nothing_else() -> Tested {
+    let repo = project("lang-runner", &[])?;
+    let file = ".github/workflows/tests.yml";
+    write(&repo.root, file, &workflow("run: echo hello", "my-box"))?;
+    has(&said(&repo, "check", 1)?, &["tests.yml:10 runner-label"]);
+    let settings = "self-hosted-runner:\n  labels:\n    - my-box\npaths:\n  .github/workflows/**/*.yml:\n    ignore:\n      - .*\n";
+    write(&repo.root, ".github/actionlint.yaml", settings)?;
+    said(&repo, "check", 0)?;
+    write(&repo.root, file, &workflow("run: rm $HOME/$1", "my-box"))?;
+    has(&said(&repo, "check", 1)?, &["tests.yml:14 shellcheck"]);
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_is_not_installed_is_owed_with_the_command_that_installs_it() -> Tested {
+    let repo = project("lang-missing", &[])?;
+    write(&repo.root, "app.py", NEAT)?;
+    said(&repo, "check", 0)?;
+    fs::remove_dir_all(repo.data.join("hard-eng/tools/ruff"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &[
+            "py-format (no-tool)",
+            "py-lint (no-tool) run hard-eng tools install ruff",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn files_of_an_agent_pack_and_generated_files_are_named_and_not_judged() -> Tested {
+    let repo = project("lang-left", &[])?;
+    write(&repo.root, ".hooks/own.py", "import os\n")?;
+    write(&repo.root, ".claude/skills/a/run.sh", UNQUOTED)?;
+    write(
+        &repo.root,
+        "api_pb2.py",
+        "# Generated by the protocol buffer compiler.  DO NOT EDIT!\nimport os\n",
+    )?;
+    let heard = said(&repo, "check", 0)?;
+    has(
+        &heard,
+        &["1 file not judged, written by a tool: api_pb2.py"],
+    );
+    write(&repo.root, "app.py", "import os\n")?;
+    has(
+        &said(&repo, "check", 1)?,
+        &[
+            "app.py:1 F401",
+            "in a folder of an agent pack: .hooks/own.py",
+        ],
+    );
+    Ok(())
+}
