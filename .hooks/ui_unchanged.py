@@ -195,11 +195,12 @@ def _picture_blob(root: Path, commit: str, link: str) -> str:
 def _native_project(
     root: Path, visible: Sequence[str], commits: tuple[str, ...]
 ) -> bool:
-    """Whether the changed screens are native and no named commit holds web code."""
-    from native_ui import _origin_is_native
+    """Whether the changed screens are native, of Dart, Swift or an Android module, and no named commit holds web code."""
+    from native_ui import _origin_is_native, android_only
 
     return bool(visible) and all(
         _origin_is_native(list(visible), root, commit, verify_native=True)
+        or android_only(visible, root, commit)
         for commit in commits
     )
 
