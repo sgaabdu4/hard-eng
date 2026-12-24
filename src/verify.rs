@@ -304,7 +304,7 @@ fn verify_changed(
         loaded.has_types(),
         &loaded.changes,
     );
-    ledger.plan(&loaded.base, expected);
+    ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
     let mut moved = Moved::Nothing;
     if !coverage_hit {
@@ -336,7 +336,7 @@ fn verify_changed(
         writer: &writer,
         dir: &dir,
         tree: &tree,
-        base: &loaded.base,
+        base: &loaded.asked_base,
         changes: &loaded.changes,
     };
     let refusal = match &reuse.disk {

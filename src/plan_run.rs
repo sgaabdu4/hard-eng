@@ -26,7 +26,7 @@ pub fn run(
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<Summary, CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
-    let base = git::resolve(&root, &config.base)?;
+    let base = git::compared(&root, &config.base)?.from;
     git::refuse_hidden(&root)?;
     let text = head_text(&root, &config.file)?;
     let head = plain(git::tree_files(&root, ".")?);

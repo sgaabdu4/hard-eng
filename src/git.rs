@@ -446,6 +446,53 @@ pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "commit")
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compared {
+    pub asked: String,
+    /// The commit that HEAD and the asked one share. With more than one it is the asked commit:
+    /// a change of the branch that the asked commit lacks also differs from it, so this can only
+    /// select more.
+    pub from: String,
+}
+
+/// A branch that is behind is not judged on what only the other branch changed.
+pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
+    let one = format!("{rev}^{{commit}}");
+    let both = format!("{one}...HEAD");
+    let output = git_command(root)?
+        .args(["rev-parse", &one, &both])
+        .output()
+        .map_err(cannot_start)?;
+    if rev.starts_with('-') || !output.status.success() {
+        resolve(root, rev)?;
+        resolve(root, "HEAD")?;
+        return Err(git_failed(&["rev-parse"], &output));
+    }
+    let mut lines = utf8(&output.stdout)?.lines();
+    let asked = lines.next().unwrap_or_default().to_owned();
+    let shared: Vec<&str> = lines.filter_map(|line| line.strip_prefix('^')).collect();
+    let from = match shared.as_slice() {
+        [] => return Err(GitError(no_shared_commit(root, rev)?)),
+        [one] => (*one).to_owned(),
+        _ => asked.clone(),
+    };
+    Ok(Compared { asked, from })
+}
+
+fn no_shared_commit(root: &Path, rev: &str) -> Result<String, GitError> {
+    let is_shallow = git(root, &["rev-parse", "--is-shallow-repository"], None)? == b"true\n";
+    let rev = escaped(rev.as_bytes());
+    Ok(if is_shallow {
+        format!(
+            "this checkout holds only a part of the history, and no commit in it is shared by HEAD and {rev}. Next step: run `git fetch --unshallow`, then the same command again."
+        )
+    } else {
+        format!(
+            "HEAD and {rev} share no commit, so the changes of this branch are not known. Next step: give the branch that this one started from as --base."
+        )
+    })
+}
+
 fn peeled(command: Command, rev: &str, kind: &str) -> Result<String, GitError> {
     let spec = format!("{rev}^{{{kind}}}");
     let out = finished(

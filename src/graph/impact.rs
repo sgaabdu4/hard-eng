@@ -348,7 +348,7 @@ fn undeclared(root: &Path) -> Paths {
 
 pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let root = root.canonicalize().map_err(work::io)?;
-    let base = git::resolve(&root, base)?;
+    let base = git::compared(&root, base)?.from;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
     let changed: Paths = git::changes(&root, &base)?

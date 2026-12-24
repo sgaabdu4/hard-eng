@@ -75,7 +75,7 @@ pub(crate) fn planned(
 
 pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, CheckError> {
     if crate::analyzer::app(root) {
-        let base = crate::git::resolve(root, base)?;
+        let base = crate::git::compared(root, base)?.from;
         crate::git::refuse_hidden(root)?;
         if crate::git::changes(root, &base)?.is_empty() {
             return Ok(Vec::new());

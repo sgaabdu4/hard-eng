@@ -145,6 +145,9 @@ pub struct Summary {
 pub struct Loaded {
     pub diff_identity: String,
     pub root: PathBuf,
+    /// The commit that a record names.
+    pub asked_base: String,
+    /// The commit that the files are compared with.
     pub base: String,
     pub changes: Vec<Change>,
     pub pick: Pick,
@@ -208,7 +211,10 @@ impl Loaded {
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
-    let base = git::resolve(&root, base)?;
+    let git::Compared {
+        asked: asked_base,
+        from: base,
+    } = git::compared(&root, base)?;
     let working = git::Working::read(&root, &base)?;
     let (changes, diff_identity) = working.changes();
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
@@ -254,6 +260,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     Ok(Loaded {
         diff_identity,
         root,
+        asked_base,
         base,
         changes,
         pick,
@@ -968,7 +975,7 @@ impl RunLedger {
         if self.expected.is_empty()
             && let Ok(expected) = crate::jobs::expected(loaded)
         {
-            self.plan(&loaded.base, expected);
+            self.plan(&loaded.asked_base, expected);
         }
     }
 
