@@ -29,7 +29,7 @@ struct Sources<'a> {
 impl Sources<'_> {
     fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
         let found = match &self.packages {
-            Some(packages) => packages.resolve(file, uri),
+            Some(packages) => packages.of(file).resolve(file, uri),
             None => (!uri.contains([':', '/'])).then(|| file.with_file_name(uri)),
         };
         found.filter(|path| path.starts_with(self.top))
@@ -212,7 +212,7 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         .and_then(|(at, _)| locations.get(*at))
         .map(|place| {
             let line = place.line.unwrap_or(1);
-            format!(", named by {}:{line}", shown(Path::new(&place.file)))
+            format!(", named by {}:{line}", shown(&root.join(&place.file)))
         })
         .unwrap_or_default();
     let files = match missing.len() {

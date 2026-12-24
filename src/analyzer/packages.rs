@@ -26,20 +26,32 @@ fn hidden(rest: &Path) -> bool {
     )
 }
 
-/// The packages of the list that Dart finds first, from the app up the folders.
-pub(super) struct Packages {
+/// The package list that Dart finds first, from a folder up. It gives the names in the files of that folder their meaning.
+pub(super) struct List {
+    dir: PathBuf,
     /// Each package folder as the list names it, with its real folder.
-    pub(super) roots: BTreeMap<PathBuf, PathBuf>,
-    real: BTreeSet<PathBuf>,
+    roots: BTreeMap<PathBuf, PathBuf>,
     folders: BTreeMap<String, PathBuf>,
     libraries: BTreeMap<String, Url>,
     /// The folder of the list, which is the workspace root for Dart.
     holder: PathBuf,
+}
+
+/// The list of the app and those of the packages inside it that have their own, such as `example`.
+pub(super) struct Packages {
+    pub(super) roots: BTreeMap<PathBuf, PathBuf>,
+    real: BTreeSet<PathBuf>,
+    own: List,
+    inner: Vec<List>,
     top: PathBuf,
 }
 
-impl Packages {
-    pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
+impl List {
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn read(app: &Path, top: &Path) -> Result<Self, String> {
         let holder = app
             .ancestors()
             .find(|dir| there(&dir.join(CONFIG)))
@@ -92,12 +104,11 @@ impl Packages {
             return Err("package config omits the app".into());
         }
         Ok(Self {
-            real: roots.values().cloned().collect(),
+            dir: app.to_owned(),
             roots,
             folders,
             libraries,
             holder: holder.to_owned(),
-            top: top.to_owned(),
         })
     }
 
@@ -106,11 +117,68 @@ impl Packages {
     }
 
     /// Dart reads a file in the folder of build_runner as if it lay in its package.
-    pub(super) fn source(&self, file: &Path) -> Option<PathBuf> {
+    fn source(&self, file: &Path) -> Option<PathBuf> {
         let rest = file.strip_prefix(self.built()).ok()?;
         let name = rest.iter().next()?;
         let folder = self.folders.get(name.to_str()?)?;
         Some(folder.join(rest.strip_prefix(name).ok()?))
+    }
+
+    pub(super) fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
+        let url = if let Some(spec) = uri.strip_prefix("package:") {
+            let (name, path) = spec.split_once('/')?;
+            self.libraries.get(name)?.join(path).ok()?
+        } else {
+            Url::from_file_path(file).ok()?.join(uri).ok()?
+        };
+        let path = url.to_file_path().ok()?;
+        (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
+    }
+}
+
+/// The folders below the app with a manifest and a package list of their own.
+fn inner(app: &Path) -> Result<Vec<PathBuf>, String> {
+    let files = git::tree_files(app, ".").map_err(|e| e.0)?;
+    let dirs = files.iter().filter_map(|file| {
+        let dir = file.strip_suffix("/pubspec.yaml")?;
+        (!hidden(Path::new(dir))).then(|| app.join(dir))
+    });
+    Ok(dirs.filter(|dir| there(&dir.join(CONFIG))).collect())
+}
+
+impl Packages {
+    pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
+        let own = List::read(app, top)?;
+        // Without its list such a package stays a nested one, which `nested` refuses when Dart reads it.
+        let inner: Vec<List> = inner(app)?
+            .iter()
+            .filter_map(|dir| List::read(dir, top).ok())
+            .collect();
+        let mut roots = own.roots.clone();
+        roots.extend(inner.iter().flat_map(|list| list.roots.clone()));
+        Ok(Self {
+            real: roots.values().cloned().collect(),
+            roots,
+            own,
+            inner,
+            top: top.to_owned(),
+        })
+    }
+
+    fn lists(&self) -> impl Iterator<Item = &List> {
+        std::iter::once(&self.own).chain(&self.inner)
+    }
+
+    /// The list for a file that Dart reads by itself. What such a file reads takes its names from the same list.
+    pub(super) fn of(&self, file: &Path) -> &List {
+        self.lists()
+            .filter(|list| file.starts_with(&list.dir) || file.starts_with(list.built()))
+            .max_by_key(|list| list.dir.components().count())
+            .unwrap_or(&self.own)
+    }
+
+    pub(super) fn source(&self, file: &Path) -> Option<PathBuf> {
+        self.of(file).source(file)
     }
 
     pub(super) fn in_repository(&self, path: &Path) -> bool {
@@ -129,17 +197,6 @@ impl Packages {
                 .filter(|dir| *dir == self.top || self.real.contains(*dir))
                 .any(|dir| !real.starts_with(dir.join(".git")))
         })
-    }
-
-    pub(super) fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
-        let url = if let Some(spec) = uri.strip_prefix("package:") {
-            let (name, path) = spec.split_once('/')?;
-            self.libraries.get(name)?.join(path).ok()?
-        } else {
-            Url::from_file_path(file).ok()?.join(uri).ok()?
-        };
-        let path = url.to_file_path().ok()?;
-        (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
     }
 
     /// The Flutter tool rewrites these links on each run, and Dart finds the packages behind them by the list.
@@ -164,7 +221,8 @@ impl Packages {
         for dir in file.ancestors().skip(1) {
             let inside = dir.starts_with(app) && dir != app;
             let listed = self.holds(dir);
-            if dir == app || !inside && (listed || dir.starts_with(&self.top)) {
+            let has_known_list = self.inner.iter().any(|list| list.dir == dir);
+            if dir == app || has_known_list || !inside && (listed || dir.starts_with(&self.top)) {
                 break;
             }
             for name in markers {
@@ -222,36 +280,71 @@ impl Packages {
         })
     }
 
-    fn settings(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<Value, Unnamed> {
+    fn settings(&self, path: &Path) -> Result<Value, Unnamed> {
+        self.settings_by(self.of(path), path, &mut BTreeSet::new())
+    }
+
+    fn settings_by(
+        &self,
+        list_of: &List,
+        path: &Path,
+        chain: &mut BTreeSet<PathBuf>,
+    ) -> Result<Value, Unnamed> {
         let shown = git::shown(path);
         if !chain.insert(path.to_owned()) {
             return Err(Repair::Read.refuse(format!("{shown} includes itself")));
         }
         let settings = yaml(path)?;
         for layer in layers(&settings) {
-            let parts = layer.get("analyzer").map(layers).unwrap_or_default();
-            for part in std::iter::once(layer).chain(parts) {
-                if let Some(name) = part.get("plugins").and_then(plugin) {
-                    return Err(
-                        Repair::Read.refuse(format!("the analyzer plugin {name} in {shown}"))
-                    );
-                }
-            }
             for value in list(layer.get("include")) {
                 let uri = value.as_str().ok_or_else(|| {
                     Repair::Read.refuse(format!("an include in {shown} is no text"))
                 })?;
-                let target = self
+                let target = list_of
                     .resolve(path, uri)
                     .filter(|target| target.is_file() && self.covered(target))
                     .ok_or_else(|| {
                         Repair::ProjectFile.refuse(format!("unresolved include {uri} in {shown}"))
                     })?;
-                self.settings(&target, chain)?;
+                self.settings_by(list_of, &target, chain)?;
             }
         }
         chain.remove(path);
         Ok(settings)
+    }
+
+    /// The plugins that the settings of the app name. The analyzer starts without them, so they are only told.
+    pub(super) fn plugins(app: &Path, top: &Path) -> BTreeSet<String> {
+        let packages = Self::read(app, top).ok();
+        let above = app.ancestors().take_while(|dir| dir.starts_with(top));
+        let first = above.map(|dir| dir.join(OPTIONS)).find(|path| there(path));
+        let below = git::tree_files(app, ".").unwrap_or_default();
+        let below = below
+            .into_iter()
+            .filter(|file| Path::new(file).ends_with(OPTIONS) && !hidden(Path::new(file)))
+            .map(|file| app.join(file));
+        let mut found = BTreeSet::new();
+        for entry in first.into_iter().chain(below) {
+            let list_of = packages.as_ref().map(|packages| packages.of(&entry));
+            let mut seen = BTreeSet::new();
+            let mut pending = vec![entry];
+            while let Some(path) = pending.pop() {
+                let Some(settings) = yaml(&path).ok().filter(|_| seen.insert(path.clone())) else {
+                    continue;
+                };
+                for layer in layers(&settings) {
+                    let parts = layer.get("analyzer").map(layers).unwrap_or_default();
+                    let parts = std::iter::once(layer).chain(parts);
+                    found.extend(parts.filter_map(|part| part.get("plugins")).flat_map(names));
+                    let includes = list(layer.get("include")).iter().filter_map(Value::as_str);
+                    pending.extend(includes.filter_map(|uri| match list_of {
+                        Some(list_of) => list_of.resolve(&path, uri),
+                        None => Some(path.with_file_name(uri)),
+                    }));
+                }
+            }
+        }
+        found
     }
 }
 
@@ -282,21 +375,21 @@ fn layers(value: &Value) -> Vec<&Value> {
     found
 }
 
-fn plugin(value: &Value) -> Option<String> {
-    let first = match value {
-        Value::Null => return None,
-        Value::Sequence(names) => names.first()?,
-        Value::Mapping(names) => names.keys().next()?,
-        name => name,
-    };
-    Some(first.as_str().unwrap_or("without a name").to_owned())
+fn names(plugins: &Value) -> Vec<String> {
+    let name = |value: &Value| value.as_str().unwrap_or("without a name").to_owned();
+    match plugins {
+        Value::Null => Vec::new(),
+        Value::Sequence(all) => all.iter().map(name).collect(),
+        Value::Mapping(all) => all.keys().map(name).collect(),
+        one => vec![name(one)],
+    }
 }
 
 /// The part of the app that the analyzer reads by itself.
 pub(super) struct Scope {
     app: PathBuf,
     excluded: Vec<PathBuf>,
-    built: PathBuf,
+    built: Vec<PathBuf>,
 }
 
 impl Scope {
@@ -304,7 +397,7 @@ impl Scope {
         let mut scope = Self {
             app: app.to_owned(),
             excluded: Vec::new(),
-            built: packages.built(),
+            built: packages.lists().map(List::built).collect(),
         };
         let first = |dir: &Path| {
             dir.ancestors()
@@ -316,14 +409,14 @@ impl Scope {
                 return Err(Repair::ProjectFile
                     .refuse(format!("{} lies above the repository", git::shown(path))));
             }
-            packages.settings(path, &mut BTreeSet::new())
+            packages.settings(path)
         };
         let Some(path) = first(app) else {
             return Ok(scope);
         };
         let settings = judged(&path)?;
         // Dart takes the exclude list of the workspace root too.
-        if let Some(root) = first(&packages.holder).filter(|root| *root != path) {
+        if let Some(root) = first(&packages.own.holder).filter(|root| *root != path) {
             judged(&root)?;
         }
         let exclude = settings
@@ -355,8 +448,8 @@ impl Scope {
         packages: &Packages,
         inspect: &mut dyn FnMut(&Path),
     ) -> Result<(), Unnamed> {
-        let is_built = path.starts_with(&self.built);
-        if is_link && (is_built || self.built.starts_with(path)) {
+        let is_built = self.built.iter().any(|dir| path.starts_with(dir));
+        if is_link && (is_built || self.built.iter().any(|dir| dir.starts_with(path))) {
             return Err(Repair::Link.refuse(format!(
                 "{} is a link in the folder of built files",
                 git::shown(path)
@@ -419,7 +512,7 @@ impl Scope {
         packages
             .nested(path, &self.app, &[CONFIG])
             .map_err(|why| Repair::ProjectFile.refuse(why))?;
-        packages.settings(path, &mut BTreeSet::new()).map(drop)
+        packages.settings(path).map(drop)
     }
 }
 
