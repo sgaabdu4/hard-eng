@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zip::ZipArchive;
 
@@ -128,6 +129,8 @@ pub struct File {
     pub commit: Option<String>,
     /// The copy holds only the path of the file.
     pub is_name: bool,
+    /// For a commit the text of the same file in the base. A secret there is sent already.
+    pub sent: Arc<str>,
 }
 
 impl File {
@@ -424,6 +427,19 @@ impl Place {
         &self.physical_location.artifact_location.uri
     }
 
+    /// What the finding names in the text of the copy.
+    fn value<'a>(&self, copy: &'a str) -> Option<&'a str> {
+        let region = &self.physical_location.region;
+        let place = |number: u32, column: u32| {
+            let skipped = usize::try_from(number.checked_sub(1)?).ok()?;
+            let line = copy.split_inclusive('\n').nth(skipped)?;
+            let start = line.as_ptr().addr() - copy.as_ptr().addr();
+            Some(start + address::offset(line, column)?)
+        };
+        let start = place(region.start_line, region.start_column)?;
+        copy.get(start..place(region.end_line, region.end_column)?)
+    }
+
     /// The file, whether the changed lines are out of this copy, and the first and last line.
     fn read<'a>(&self, files: &'a [File]) -> Option<(&'a File, bool, (u32, u32))> {
         let uri = self.uri();
@@ -444,6 +460,18 @@ impl Place {
         let end = region.end_line.saturating_sub(ahead).max(start);
         Some((file?, matches!(folder, "m" | "q"), (start, end)))
     }
+}
+
+/// Whether the text holds the value as a whole one and not as a part of a longer one. A short value
+/// can stand anywhere by chance.
+fn holds(text: &str, value: &str) -> bool {
+    let is_part = |one: char| one.is_alphanumeric() || one == '_' || one == '-';
+    value.len() >= 8
+        && text.match_indices(value).any(|(at, _)| {
+            let front = text.get(..at).unwrap_or_default();
+            let rest = text.get(at + value.len()..).unwrap_or_default();
+            !front.ends_with(is_part) && !rest.starts_with(is_part)
+        })
 }
 
 /// The lines of the copies whose value decides whether they count: a password in an address, and
@@ -491,6 +519,7 @@ fn places(
         let is_one_line = region.start_line == region.end_line;
         Some(is_one_line && named_value::is_made_up_id(line, start, end, is_test_code(path)))
     };
+    let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let mut before = BTreeSet::new();
     let mut now = Vec::new();
     for finding in results {
@@ -517,6 +546,17 @@ fn places(
                 FIREBASE => has_firebase_name(&file.path),
                 _ => false,
             };
+            // The scanner does not name the second part of such a secret, and that one can be new.
+            let is_whole = window(&finding.rule_id) == 0 && !file.is_name;
+            if !file.sent.is_empty() && is_whole {
+                let copy = read
+                    .entry(place.uri())
+                    .or_insert_with(|| fs::read_to_string(copies.join(place.uri())).ok());
+                let value = copy.as_deref().and_then(|copy| place.value(copy));
+                if value.is_some_and(|value| holds(&file.sent, value)) {
+                    continue;
+                }
+            }
             if !is_made_up {
                 now.push((file, finding.rule_id.as_str(), at, place));
             }
@@ -820,11 +860,11 @@ fn copy_changes(
     }
     let mut files = Vec::new();
     let mut own = Places::new();
-    let mut budget = UNPACKED_BYTES;
+    let mut shared = UNPACKED_BYTES;
     let now = changed.into_iter().map(|(path, lines)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
-        Ok::<_, String>((path, None, content, lines))
+        Ok::<_, String>((path, None, content, lines, Arc::default()))
     });
     let earlier = earlier.iter().map(|one| {
         let commit = Some(one.commit.as_str());
@@ -833,13 +873,22 @@ fn copy_changes(
             commit,
             one.content.clone(),
             one.lines.clone(),
+            one.sent.clone(),
         ))
     });
     for one in now.chain(earlier) {
-        let (path, commit, content, mut lines): (_, Option<&str>, _, _) = one?;
+        let (path, commit, content, mut lines, sent): (_, Option<&str>, _, _, Arc<str>) = one?;
+        // A file that ten commits write counts one time for each of them, and not ten times for all.
+        let mut for_commit = UNPACKED_BYTES;
+        let budget = if commit.is_some() {
+            &mut for_commit
+        } else {
+            &mut shared
+        };
+        let unread = |why: String| named_in(&format!("{path} {why}"), commit);
         let mut here = Places::new();
-        let members = members(&content, PACKED_DEPTH, &mut budget)
-            .map_err(|why| format!("{path} {why}, so the secret check cannot read it"))?;
+        let members = members(&content, PACKED_DEPTH, budget)
+            .map_err(|why| unread(format!("{why}, so the secret check cannot read it")))?;
         let packed = members.is_some();
         if packed {
             lines = None;
@@ -851,8 +900,8 @@ fn copy_changes(
         let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
         for bytes in std::iter::once(content).chain(members) {
-            let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
-            here.extend(database_addresses(path, &text, lines.as_ref()));
+            let text = unicode(bytes).map_err(|why| unread(why.to_owned()))?;
+            here.extend(database_addresses(path, &text, lines.as_ref(), &sent));
             // Such a text is no secret, so it is not worth a new history.
             if commit.is_none() {
                 here.extend(private_texts(path, &text, lines.as_ref()));
@@ -865,6 +914,7 @@ fn copy_changes(
                 added: lines.clone(),
                 commit: commit.map(str::to_owned),
                 is_name: false,
+                sent: sent.clone(),
             };
             let name = file.copy_name();
             if named {
@@ -895,10 +945,11 @@ fn copy_changes(
                     added: lines.clone(),
                     commit: commit.map(str::to_owned),
                     is_name: false,
+                    sent: sent.clone(),
                 });
             }
             if let Some(text) = without_zeros(&text) {
-                here.extend(database_addresses(path, &text, None));
+                here.extend(database_addresses(path, &text, None, &sent));
                 let copy = read_as_is(&text);
                 write(folder, &format!("n/{}", files.len()), &copy)?;
                 files.push(File {
@@ -908,6 +959,7 @@ fn copy_changes(
                     added: None,
                     commit: commit.map(str::to_owned),
                     is_name: false,
+                    sent: sent.clone(),
                 });
             }
         }
@@ -921,6 +973,7 @@ fn copy_changes(
                 added: None,
                 commit: commit.map(str::to_owned),
                 is_name: true,
+                sent: Arc::default(),
             });
         }
         let place = |(path, line, rule): (_, _, String)| (path, line, named_in(&rule, commit));
@@ -937,12 +990,25 @@ fn can_hold_a_key(path: &str) -> bool {
 }
 
 /// Kingfisher drops such an address when its own database code cannot read a parameter of it.
-fn database_addresses(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
+fn database_addresses(
+    path: &str,
+    text: &[u8],
+    changed: Option<&BTreeSet<u32>>,
+    sent: &str,
+) -> Places {
+    let is_new = |line: &str| {
+        let ends = |one: char| one.is_whitespace() || "\"'`".contains(one);
+        let mut words = line
+            .split(ends)
+            .filter(|word| address::opens_database(word));
+        address::opens_database(line)
+            && (words.clone().next().is_none() || words.any(|word| !holds(sent, word)))
+    };
     (1..)
         .zip(text.split(|byte| *byte == b'\n'))
         .filter(|(number, line)| {
             changed.is_none_or(|changed| changed.contains(number))
-                && address::opens_database(
+                && is_new(
                     &str::from_utf8(line)
                         .map_or_else(|_| line.escape_ascii().to_string(), str::to_owned),
                 )

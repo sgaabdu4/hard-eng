@@ -8,7 +8,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
@@ -3105,6 +3105,7 @@ fn of_commits(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
     let mut args = vec![
         "log",
         "--no-show-signature",
+        "--no-relative",
         "-z",
         "-c",
         "--raw",
@@ -3182,6 +3183,8 @@ pub(crate) struct Earlier {
     /// same file.
     /// `None`: the content has no lines.
     pub(crate) lines: Option<BTreeSet<u32>>,
+    /// The text of the same file in the base, which is sent already.
+    pub(crate) sent: Arc<str>,
 }
 
 pub(crate) fn earlier(
@@ -3234,6 +3237,7 @@ pub(crate) fn earlier(
         }
         Some(lines)
     };
+    let mut sent: BTreeMap<&str, Arc<str>> = BTreeMap::new();
     let mut found = Vec::new();
     for one in passed {
         let lines = added(one);
@@ -3246,6 +3250,13 @@ pub(crate) fn earlier(
                     .cloned()
                     .unwrap_or_default(),
                 lines,
+                sent: sent
+                    .entry(&one.path)
+                    .or_insert_with(|| {
+                        let base = old.get(&one.path).and_then(|id| text(id));
+                        base.unwrap_or_default().into()
+                    })
+                    .clone(),
             });
         }
     }
