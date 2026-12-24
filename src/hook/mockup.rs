@@ -157,14 +157,16 @@ fn proved(quote: &str, transcript: Option<&Path>) -> Result<(), String> {
                 .to_owned()
         })
         .collect();
-    let is_answer_yes = forms.iter().any(|form| form == "yes");
+    let is_answer = forms
+        .iter()
+        .any(|form| approval::agrees(&approval::plain(form)));
     let is_enough = |form: &String| {
         let words = form.split_whitespace();
         let words = words.filter(|word| word.chars().any(char::is_alphanumeric));
         words.count() >= MIN_WORDS || form.chars().filter(|c| is_spaceless(*c)).count() >= MIN_SIGNS
     };
     let forms: Vec<&String> = forms.iter().filter(|form| is_enough(form)).collect();
-    if !is_answer_yes && forms.is_empty() {
+    if !is_answer && forms.is_empty() {
         return Err(format!(
             "{quote:?} is too short to show what the person asked for"
         ));
@@ -175,16 +177,16 @@ fn proved(quote: &str, transcript: Option<&Path>) -> Result<(), String> {
         .map_err(|why| {
             format!("the record of this session cannot be read, so nothing shows who typed the words: {why}")
         })?;
-    if is_answer_yes {
-        return record.agreed.then_some(()).ok_or_else(|| {
-            format!("the person did not answer yes to \"{QUESTION}\" in this session")
-        });
-    }
     let is_said = record
         .said
         .iter()
         .any(|message| forms.iter().any(|form| holds(message, form)));
-    is_said.then_some(()).ok_or_else(|| {
+    if is_said || is_answer && record.agreed {
+        return Ok(());
+    }
+    Err(if forms.is_empty() {
+        format!("the person did not answer yes to \"{QUESTION}\" in this session")
+    } else {
         format!("no message of the person in this session holds the words {quote:?}")
     })
 }
@@ -247,14 +249,9 @@ fn command_words(text: &str) -> Option<&str> {
     Some(words)
 }
 
-/// Whether the client marks the row as one that the person did not type.
+/// Whether the client marks a message as one that the person did not type.
 fn is_of_the_client(row: &Value) -> bool {
-    let marks = [
-        "isMeta",
-        "isSidechain",
-        "isCompactSummary",
-        "isVisibleInTranscriptOnly",
-    ];
+    let marks = ["isMeta", "isCompactSummary", "isVisibleInTranscriptOnly"];
     let origin = &row["origin"];
     marks.iter().any(|mark| row[*mark] == true)
         || !row["planContent"].is_null()
@@ -288,18 +285,23 @@ impl Record {
     }
 
     fn row(&mut self, row: &Value) {
+        if row["type"] == "assistant" {
+            return self.agent(row);
+        }
+        if row["isSidechain"] == true {
+            return;
+        }
         let content = &row["message"]["content"];
         match row["type"].as_str() {
-            Some("assistant") => self.agent(row),
-            Some("user") if !is_of_the_client(row) => {
+            Some("user") => {
                 let parts = content.as_array().into_iter().flatten();
                 let mut results = parts
                     .filter(|part| part["type"] == "tool_result")
                     .peekable();
-                if results.peek().is_none() {
-                    self.person(content);
-                } else {
+                if results.peek().is_some() {
                     results.for_each(|result| self.answered(row, result));
+                } else if !is_of_the_client(row) {
+                    self.person(content);
                 }
             }
             Some("attachment") if !is_of_the_client(row) => {
