@@ -17,7 +17,7 @@ use hard_eng::verify::Reports;
 use hard_eng::work::Tool;
 use serde_json::{Value, json};
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
@@ -4048,8 +4048,8 @@ fn base_workflow() -> Value {
         },
         "permissions": {"contents": "read"},
         "concurrency": {
-            "group": "ci-${{ github.event.pull_request.number || github.ref }}",
-            "cancel-in-progress": true
+            "group": "ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
+            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
         },
         "env": {"CARGO_INCREMENTAL": 0, "CARGO_TARGET_DIR": "/home/runner/target"},
         "jobs": {
@@ -4248,6 +4248,72 @@ fn the_clean_up_of_a_job_that_keeps_records_removes_the_program_only_without_a_c
             .status()?;
         assert!(ended.success(), "{hit:?}");
         assert_eq!(built.exists(), left, "{hit:?}");
+    }
+    Ok(())
+}
+
+/// Fills each `${{ }}` of a text: a compare gives true or false, and else the first fact that is not empty counts.
+fn filled(text: &str, facts: &BTreeMap<&str, &str>) -> Result<String, Box<dyn Error>> {
+    let mut parts = text.split("${{");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (inner, after) = part.split_once("}}").ok_or("an open expression")?;
+        let fact = |name: &str| {
+            let found = facts.get(name.trim());
+            found.copied().ok_or_else(|| format!("unknown fact {name}"))
+        };
+        if let Some((name, wanted)) = inner.split_once("==") {
+            let wanted = wanted.trim().trim_matches('\'');
+            out.push_str(&(fact(name)? == wanted).to_string());
+        } else {
+            let found = inner.split("||").map(fact).collect::<Result<Vec<_>, _>>()?;
+            out.push_str(
+                found
+                    .into_iter()
+                    .find(|text| !text.is_empty())
+                    .unwrap_or(""),
+            );
+        }
+        out.push_str(after);
+    }
+    Ok(out)
+}
+
+#[test]
+fn only_a_later_run_of_the_same_request_cancels_a_run_and_each_push_has_its_own_group()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let read = |event: &str, request: &str, run: &str| -> Result<_, Box<dyn Error>> {
+        let facts = BTreeMap::from([
+            ("github.event_name", event),
+            ("github.event.pull_request.number", request),
+            ("github.run_id", run),
+            ("github.ref", "refs/heads/rebuild/from-scratch"),
+        ]);
+        let rule = &file["concurrency"];
+        let cancels = match &rule["cancel-in-progress"] {
+            Value::Bool(cancels) => cancels.to_string(),
+            text => filled(text.as_str().ok_or("no cancel rule")?, &facts)?,
+        };
+        let group = filled(rule["group"].as_str().ok_or("no group")?, &facts)?;
+        Ok((group, cancels))
+    };
+    let request = read("pull_request", "7", "100")?;
+    assert_eq!(request.1, "true");
+    assert_eq!(request, read("pull_request", "7", "101")?);
+    let others = [
+        read("pull_request", "8", "102")?,
+        read("push", "", "7")?,
+        read("push", "", "103")?,
+        read("push", "", "104")?,
+        read("workflow_dispatch", "", "105")?,
+        read("workflow_dispatch", "", "106")?,
+    ];
+    let groups: BTreeSet<&String> = others.iter().map(|(group, _)| group).collect();
+    assert_eq!(groups.len(), others.len(), "{others:?}");
+    assert!(!groups.contains(&request.0), "{others:?}");
+    for (group, cancels) in others.iter().skip(1) {
+        assert_eq!(cancels, "false", "{group}");
     }
     Ok(())
 }
