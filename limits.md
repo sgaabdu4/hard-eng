@@ -509,3 +509,12 @@
 - A file that the format tool cannot read, for example one with a syntax error, stays as it is and is named. The other files still get their commit, and the exit code is 1.
 - When no default branch of `origin` is known, setup refuses the branches `main` and `master`. A default branch with another name is then not seen.
 - `setup` does not write the line that pins the version of Hard Eng, the file `hard-eng.json` or the workflow of the host. So a project is not ready for its host after `setup` alone.
+
+## Limits of the build and fetch step
+
+- The lock file proves that the bytes are the ones it names. It does not prove who built them: there is no signature.
+- The Linux build needs glibc 2.35 or newer. Alpine and other systems with musl cannot start it.
+- There is no build for Linux on ARM, for a Mac with an Intel processor and for Windows.
+- The code compiles for macOS, but no build was linked or started on a Mac yet, and the `build` workflow never ran on GitHub. The memory booking and the process reader are not written for macOS.
+- Two builds of one commit were not compared byte for byte.
+- The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
