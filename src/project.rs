@@ -14,7 +14,48 @@ pub struct Project {
     pub schema_version: u32,
     #[serde(default)]
     pub base_branch: Option<String>,
+    #[serde(default, deserialize_with = "screens")]
+    pub screens: Option<Screens>,
     pub deploy_units: Vec<DeployUnit>,
+}
+
+/// The folders that hold the pages of the apps and the shared design library.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Screens {
+    #[serde(default)]
+    pub pages: Vec<String>,
+    #[serde(default)]
+    pub library: Vec<String>,
+}
+
+fn folders(name: &str, listed: Vec<String>) -> Result<Vec<String>, String> {
+    let mut found: Vec<String> = Vec::new();
+    for folder in listed {
+        let plain = folder.strip_suffix('/').unwrap_or(&folder).to_owned();
+        let is_part = |part: &str| !matches!(part, "" | "." | "..") && !part.contains('\\');
+        if !plain.split('/').all(is_part) || found.contains(&plain) {
+            return Err(format!(
+                "screens.{name}: {folder:?} is not a folder inside the project that is named once, such as src/components"
+            ));
+        }
+        found.push(plain);
+    }
+    Ok(found)
+}
+
+fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>, D::Error> {
+    use serde::de::Error;
+    let value = serde_json::Value::deserialize(from)?;
+    let fault = |why: String| D::Error::custom(format!("screens: {why}"));
+    if !value.is_object() {
+        return Err(fault("it is an object with `pages` and `library`".into()));
+    }
+    let read = Screens::deserialize(value).map_err(|why| fault(why.to_string()))?;
+    Ok(Some(Screens {
+        pages: folders("pages", read.pages).map_err(D::Error::custom)?,
+        library: folders("library", read.library).map_err(D::Error::custom)?,
+    }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -75,19 +116,33 @@ impl Project {
 
     /// The `base_branch` field. The file is optional, and here its deploy map is too.
     pub fn base_branch(root: &Path) -> Result<Option<String>, ProjectError> {
+        Ok(Project::optional(root)?.and_then(|project| project.base_branch))
+    }
+
+    /// The `screens` field, read as `base_branch` is.
+    pub fn screens(root: &Path) -> Result<Option<Screens>, ProjectError> {
+        Ok(Project::optional(root)?.and_then(|project| project.screens))
+    }
+
+    fn optional(root: &Path) -> Result<Option<Project>, ProjectError> {
         if std::fs::symlink_metadata(root.join(FILE))
             .is_err_and(|e| e.kind() == ErrorKind::NotFound)
         {
             return Ok(None);
         }
+        Project::partial(&text(root)?).map(Some)
+    }
+
+    /// A file that may leave out its deploy map.
+    pub(crate) fn partial(text: &str) -> Result<Project, ProjectError> {
         let mut value: serde_json::Value =
-            serde_json::from_str(&text(root)?).map_err(|error| ProjectError(error.to_string()))?;
+            serde_json::from_str(text).map_err(|error| ProjectError(error.to_string()))?;
         if let Some(fields) = value.as_object_mut() {
             fields
                 .entry("deploy_units")
                 .or_insert_with(|| serde_json::json!([]));
         }
-        Ok(Project::from_json(&value.to_string())?.base_branch)
+        Project::from_json(&value.to_string())
     }
 
     pub fn from_json(text: &str) -> Result<Project, ProjectError> {
