@@ -12,12 +12,14 @@ use std::path::{Path, PathBuf};
 mod excluded;
 mod generated;
 mod kept;
+mod locked;
 mod packages;
 pub(crate) use excluded::Excluded;
+pub(crate) use locked::unlike_lock;
 use packages::{Packages, Scope};
 
 pub(crate) const REPORT: &str = "dart-analyze.report.json";
-const CONFIG: &str = ".dart_tool/package_config.json";
+pub(crate) const CONFIG: &str = ".dart_tool/package_config.json";
 const OPTIONS: &str = "analysis_options.yaml";
 /// A plugin starts apart from the analyzer, and the same files gave another count of its findings from run to run.
 const NO_PLUGINS: &str = "--no-plugins";

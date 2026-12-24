@@ -3,8 +3,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-/// It says each source back as it is, and ` ;` as `;`.
+/// It says each source back as it is, and ` ;` as `;`. Pub refuses with the text of a file, or finds all in order.
 const FORMAT: &str = r#"#!/bin/sh
+if [ "$2" = pub ]; then
+  [ -e "$HOME/pub" ] || exit 0
+  cat "$HOME/pub" >&2
+  exit 65
+fi
 if [ "$2" = format ]; then
   if [ "$3" = -- ]; then
     shift 3

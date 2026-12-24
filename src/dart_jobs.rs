@@ -9,6 +9,7 @@ use std::path::Path;
 use yaml_serde::Value;
 
 mod reach;
+mod resolved;
 mod tests_run;
 pub(crate) use tests_run::{Ran, merged, run};
 
@@ -81,6 +82,8 @@ pub(crate) struct Scope {
     left_out: BTreeSet<String>,
     data: BTreeSet<String>,
     generated: BTreeSet<String>,
+    /// The changed files that name the packages.
+    manifests: BTreeSet<String>,
 }
 
 /// The project files that the scope is read from.
@@ -131,8 +134,7 @@ fn test_owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a Stri
     crate::dart_test::is_test_file(inside).then_some(dir)
 }
 
-/// The names that a manifest gives to its package and to those it needs.
-fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
+fn read_manifest(root: &Path, dir: &str) -> Result<Value, CheckError> {
     let file = graph::join(dir, PUBSPEC);
     let unread = |why: &str| {
         CheckError(format!(
@@ -141,7 +143,12 @@ fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>)
     };
     let bytes =
         git::read_project_file(root, &file).ok_or_else(|| unread("it is not a regular file"))?;
-    let spec: Value = yaml_serde::from_slice(&bytes).map_err(|error| unread(&error.to_string()))?;
+    yaml_serde::from_slice(&bytes).map_err(|error| unread(&error.to_string()))
+}
+
+/// The names that a manifest gives to its package and to those it needs.
+fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
+    let spec = read_manifest(root, dir)?;
     let local = git::read_project_file(root, &graph::join(dir, OVERRIDES))
         .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok());
     let specs = || [Some(&spec), local.as_ref()].into_iter().flatten();
@@ -233,6 +240,7 @@ impl Scope {
             picked: picked(files, &packages, &before)?,
             packages,
             data,
+            manifests: resolved::manifests(files.changes),
             ..Scope::default()
         };
         let text = |file: &str| {
