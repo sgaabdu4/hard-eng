@@ -303,6 +303,9 @@ fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
     let off = "ignore";
     for attribute in [
         plain.clone(),
+        format!("#[/* why */ {off}]"),
+        format!("#[ // why\n    {off}]"),
+        format!("#[cfg_attr(unix, /**/{off})]"),
         format!("#[cfg_attr(unix, {off})]"),
         format!("#[cfg_attr(all(), {off})]"),
         format!("#[cfg_attr(\n    any(unix, windows),\n    {off} = \"x\"\n)]"),
