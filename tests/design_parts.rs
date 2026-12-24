@@ -176,7 +176,7 @@ fn a_new_variant_of_a_part_needs_a_yes_and_a_refactor_does_not() -> Fine {
     let ran = check(&repo)?;
     assert_eq!(
         ran.found(),
-        [format!("{file}:3 design-part")],
+        [format!("{file}:2 design-part")],
         "{}",
         ran.said
     );

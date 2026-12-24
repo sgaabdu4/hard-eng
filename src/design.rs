@@ -1,6 +1,6 @@
 //! The design library of a project: its parts need the person's yes, and its pages use its templates.
 
-use crate::approval::{self, Answer};
+use crate::approval::{self, Answer, Given};
 use crate::design_imports::Tree;
 use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_parts::{self as parts, Lang};
@@ -17,7 +17,9 @@ use std::path::Path;
 
 pub(crate) const EVIDENCE: &str = "design.evidence.json";
 const FILE: &str = "hard-eng.json";
+const RULES_FILE: &str = "DESIGN.md";
 const PART_RULE: &str = "design-part";
+const TEXT_RULE: &str = "design-rules";
 const PAGE_RULE: &str = "page-template";
 const NAMED: usize = 8;
 
@@ -95,6 +97,8 @@ struct Entry {
 struct Library {
     parts: BTreeMap<(Lang, String), Entry>,
     unread: BTreeMap<String, &'static str>,
+    /// The variants that each file writes out, with the line of the first of them.
+    variants: BTreeMap<String, (BTreeSet<String>, u32)>,
 }
 
 /// `Button.native.tsx` and `Button.tsx` are one part on two platforms.
@@ -170,6 +174,10 @@ impl Library {
             if let Some(why) = read.unread {
                 library.unread.insert(file.clone(), why);
             }
+            if let Some(line) = read.variants_at {
+                let found = (read.variants, line);
+                library.variants.insert(file.clone(), found);
+            }
             for part in read.parts {
                 library.add(file, part);
             }
@@ -214,6 +222,8 @@ struct Delta {
     /// The folder of the library that holds it.
     folder: String,
     closest: Option<Nearest>,
+    /// The variants that a part has at the base, or the digest of the new design rules.
+    more: String,
 }
 
 /// An existing part, as a finding and a question name it.
@@ -245,6 +255,8 @@ impl Nearest {
 const ADDED: &str = "new part";
 const REMOVED: &str = "removal of the part";
 const FOLDER: &str = "new library folder";
+const VARIANT: &str = "new variant of the part";
+const RULES: &str = "change of the design rules in";
 
 /// The words of a name such as `PromoSpinner` or `promo_spinner`.
 pub(crate) fn words_of(name: &str) -> Vec<String> {
@@ -300,6 +312,7 @@ fn deltas(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
                 line: None,
                 folder: folder.clone(),
                 closest: None,
+                more: String::new(),
             });
         }
     }
@@ -322,6 +335,7 @@ fn deltas(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
             folder: folder_of(&config.head.library, &file),
             closest: second.or_else(|| closest(base, key.0, &key.1)),
             file,
+            more: String::new(),
         });
     }
     for (key, entry) in &base.parts {
@@ -335,9 +349,60 @@ fn deltas(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
             line: None,
             folder: folder_of(&config.base.library, &entry.file),
             closest: closest(head, key.0, &key.1),
+            more: String::new(),
         });
     }
+    found.extend(new_variants(config, base, head));
     found
+}
+
+/// The variants that a file gains over the base. A file that moved is found again by a part that it declares.
+fn new_variants(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
+    let gained = head.variants.iter().filter_map(|(file, (now, line))| {
+        let own = without_platform(file);
+        let declared = |(_, entry): &(&(Lang, String), &Entry)| entry.declared.contains(&own);
+        let parts: Vec<_> = head.parts.iter().filter(declared).map(|it| it.0).collect();
+        let moved = || {
+            let old = parts.iter().filter_map(|key| base.parts.get(*key));
+            old.map(|entry| &entry.file)
+                .find_map(|file| base.variants.get(file))
+        };
+        // A part with no written variants at the base only gets a list of what it does.
+        let (before, _) = base.variants.get(file).or_else(moved)?;
+        let new: Vec<&str> = now.difference(before).map(String::as_str).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let name = parts
+            .first()
+            .map_or_else(|| parts::file_name_of(file), |(_, name)| name.clone());
+        let before: Vec<&str> = before.iter().map(String::as_str).collect();
+        Some(Delta {
+            subject: format!("{name} {}", new.join(" ")),
+            what: VARIANT,
+            file: file.clone(),
+            line: Some(*line),
+            folder: folder_of(&config.head.library, file),
+            closest: None,
+            more: before.join(" "),
+        })
+    });
+    gained.collect()
+}
+
+/// The written design rules are a part of the design. A line that only breaks elsewhere is no change.
+fn new_rules(before: Option<String>, now: Option<String>) -> Option<Delta> {
+    let before = before?;
+    let now = now.unwrap_or_default();
+    (!before.split_whitespace().eq(now.split_whitespace())).then(|| Delta {
+        subject: RULES_FILE.to_owned(),
+        what: RULES,
+        file: RULES_FILE.to_owned(),
+        line: None,
+        folder: RULES_FILE.to_owned(),
+        closest: None,
+        more: crate::tools::sha256_hex(now.as_bytes()),
+    })
 }
 
 type Files = Vec<(String, Option<String>)>;
@@ -396,26 +461,62 @@ enum Standing {
     NotAsked,
 }
 
-fn standing(root: &Path, delta: &Delta, branch: Option<&str>) -> Result<Standing, CheckError> {
+/// The act of a question. It holds at most 200 characters.
+fn act(delta: &Delta) -> String {
+    if delta.what == RULES {
+        let digest = delta.more.get(..12).unwrap_or(&delta.more);
+        return format!("design-rules:{digest}");
+    }
     let act = format!("design-part:{}", delta.subject);
+    if act.chars().count() <= 200 {
+        return act;
+    }
+    format!("design-part:{}", crate::tools::sha256_hex(act.as_bytes()))
+}
+
+fn standing(root: &Path, delta: &Delta, branch: Option<&str>) -> Result<Standing, CheckError> {
     let scope = scope(branch, &delta.folder);
-    let answer = approval::find(root, &act, &scope).map_err(CheckError)?;
+    let answer = approval::find(root, &act(delta), &scope).map_err(CheckError)?;
     Ok(match answer {
-        Answer::Yes(_) => Standing::Yes,
+        Answer::Yes(given) if is_own(delta, branch, &given)? => Standing::Yes,
+        Answer::Yes(_) => Standing::NotAsked,
         Answer::No(given) | Answer::Chosen(given) => Standing::No(given.id),
         Answer::Open(id) => Standing::Open(id),
         Answer::NotAsked => Standing::NotAsked,
     })
 }
 
-/// The record of `hard-eng ask` for one delta.
-fn record(delta: &Delta, branch: Option<&str>) -> String {
+/// Whether the person answered the question of this delta. The file and the closest part can be others by now, and no other word can.
+fn is_own(delta: &Delta, branch: Option<&str>, given: &Given) -> Result<bool, CheckError> {
+    let (question, ..) = words(delta);
+    let start = question
+        .split_once('(')
+        .map_or(question.as_str(), |(start, _)| start);
+    let id = approval::id_of(&record(delta, branch, &given.question)).map_err(CheckError)?;
+    Ok(given.question.starts_with(start) && id == given.id)
+}
+
+/// The question on one delta, and what a yes and a no do.
+fn words(delta: &Delta) -> (String, &'static str, &'static str) {
     let (subject, file) = (&delta.subject, &delta.file);
     let nearest = delta.closest.as_ref().map_or_else(
         || "The library holds no other part.".to_owned(),
         |part| format!("The closest part is {}.", part.shown()),
     );
     let (question, yes, no) = match delta.what {
+        VARIANT => (
+            format!(
+                "Add new variants to a part of the design library: {subject} ({file})? It has these: {}.",
+                delta.more
+            ),
+            "The part has these variants too.",
+            "The task uses the variants that exist.",
+        ),
+        RULES => (
+            format!("Change the design rules in {subject} as this change does?"),
+            "Each screen follows the changed rules.",
+            "The design rules stay as they are.",
+        ),
         ADDED => (
             format!("Add the new part {subject} ({file}) to the design library? {nearest}"),
             "The part stays in the library.",
@@ -433,10 +534,16 @@ fn record(delta: &Delta, branch: Option<&str>) -> String {
         ),
     };
     let question: String = question.chars().take(1000).collect();
+    (question.trim().to_owned(), yes, no)
+}
+
+/// The record of `hard-eng ask` for one delta.
+fn record(delta: &Delta, branch: Option<&str>, question: &str) -> String {
+    let (_, yes, no) = words(delta);
     json!({
-        "act": format!("design-part:{subject}"),
+        "act": act(delta),
         "scope": scope(branch, &delta.folder),
-        "question": question.trim(),
+        "question": question,
         "options": [
             {"label": "Yes", "consequence": yes},
             {"label": "No", "consequence": no},
@@ -460,9 +567,11 @@ fn message(delta: &Delta, standing: &Standing) -> String {
         Standing::Open(id) => format!(". Question {id} waits for the answer"),
         _ => String::new(),
     };
-    let nearest = delta.closest.as_ref().map_or_else(String::new, |part| {
-        format!(". Closest part: {}", part.shown())
-    });
+    let nearest = match (&delta.closest, delta.what) {
+        (Some(part), _) => format!(". Closest part: {}", part.shown()),
+        (None, VARIANT) => format!(". It has these: {}", delta.more),
+        (None, _) => String::new(),
+    };
     format!("{} needs the person's yes{answered}{nearest}", said(delta))
 }
 
@@ -485,7 +594,10 @@ fn library_now(
     let before = Library::read(&config.base.library, &base_files, &|path| {
         read_at(root, base, path)
     });
-    Ok((deltas(config, &before, &head), head))
+    let mut deltas = deltas(config, &before, &head);
+    let rules = read_at(root, base, RULES_FILE);
+    deltas.extend(new_rules(rules, read_now(root, RULES_FILE)));
+    Ok((deltas, head))
 }
 
 /// What `hard-eng decide` still needs from the person: the CI run that it reads holds no answer.
@@ -515,7 +627,10 @@ pub(crate) fn unsettled(
     let before = library(base, &config.base.library)?;
     let after = library(head, &config.head.library)?;
     let mut owed = Vec::new();
-    for delta in deltas(&config, &before, &after) {
+    let [rules, new] = [base, head].map(|rev| read_at(root, rev, RULES_FILE));
+    let mut deltas = deltas(&config, &before, &after);
+    deltas.extend(new_rules(rules, new));
+    for delta in deltas {
         if !matches!(standing(root, &delta, branch)?, Standing::Yes) {
             owed.push(format!("the {} {}", delta.what, delta.subject));
         }
@@ -582,17 +697,22 @@ impl Judged {
             if matches!(standing, Standing::Yes) {
                 continue;
             }
+            let rule = if delta.what == RULES {
+                TEXT_RULE
+            } else {
+                PART_RULE
+            };
             self.findings.push(Location {
                 file: delta.file.clone(),
                 line: delta.line,
-                rule: Some(PART_RULE.to_owned()),
+                rule: Some(rule.to_owned()),
                 message: Some(message(&delta, &standing)),
             });
             if !matches!(standing, Standing::No(_)) {
                 asks.push(format!(
                     "ask the person for the {}, or take it back:\nhard-eng ask <<'ASK'\n{}\nASK",
                     said(&delta),
-                    record(&delta, branch.as_deref())
+                    record(&delta, branch.as_deref(), &words(&delta).0)
                 ));
             }
         }
