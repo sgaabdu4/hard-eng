@@ -5,6 +5,7 @@ use crate::graph::{self, Pick};
 use crate::jobs;
 use crate::key;
 use crate::origin;
+use crate::own_rules;
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::store::{Lookup, Store};
@@ -149,10 +150,11 @@ fn run_checks(
         .inspect_err(|_| ledger.plan_if_missing(&loaded))?;
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     let scope = crate::verify::scope(&loaded)?;
-    let expected = jobs::selected(
+    let expected = jobs::planned(
         !lintable.is_empty(),
         scope.runs(),
         covered::has_added_source(&loaded, &added)?,
+        &loaded.changes,
     );
     ledger.plan(&loaded.base, expected);
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
@@ -193,7 +195,7 @@ fn run_checks(
     let mut ran = 0;
     let mut format_findings = false;
     let mut finished = Vec::new();
-    // A stored result and the search for switch-offs start no program, so one tree after the last of them covers all.
+    // A stored result, the search for switch-offs and the own rules start no program that writes, so one tree after the last of them covers all.
     let mut is_tree_checked = true;
     let mut compiled = BTreeSet::new();
     let changed = |name: &str, ledger: &work::RunLedger| Summary {
@@ -204,13 +206,23 @@ fn run_checks(
             ledger.stopped_line(options),
         ],
     };
+    let mut notes = Vec::new();
 
     if let Ok(disk) = context.disk()
         && let Some(cause) = context.judged(disk).fault()
     {
         refusal.get_or_insert_with(|| cause.clone());
     }
-    for name in [jobs::FORMAT, jobs::LINT, jobs::SWITCH_OFFS, jobs::TYPES] {
+    for name in [
+        jobs::FORMAT,
+        jobs::LINT,
+        jobs::SWITCH_OFFS,
+        jobs::OWN_RULES,
+        jobs::TYPES,
+    ] {
+        if name == jobs::OWN_RULES && !own_rules::reads(&context.changes) {
+            continue;
+        }
         let saved = match context.reusable(name).transpose() {
             Ok(saved) => saved,
             Err(cause) => {
@@ -226,6 +238,16 @@ fn run_checks(
         let mut job = match restored {
             Some(job) => job,
             None if name == jobs::SWITCH_OFFS => switch_off_job(&context, &added)?,
+            None if name == jobs::OWN_RULES => {
+                let (job, said) = own_rules::job(&own_rules::Run {
+                    root: &context.root,
+                    dir: &context.dir,
+                    changes: &context.changes,
+                    added: &added,
+                })?;
+                notes = said;
+                job
+            }
             None if name != jobs::TYPES && context.lintable.is_empty() => {
                 skipped(&context, name, "no changed JavaScript or TypeScript file")?
             }
@@ -250,7 +272,7 @@ fn run_checks(
             })?,
         };
         ledger.note_failure(&job);
-        is_tree_checked = !hit && name != jobs::SWITCH_OFFS;
+        is_tree_checked = !hit && !matches!(name, jobs::SWITCH_OFFS | jobs::OWN_RULES);
         if is_tree_checked && hasher.hash()? != context.tree {
             let mut stopped = changed(job.name, ledger);
             stopped.lines.splice(0..0, lines);
@@ -294,10 +316,10 @@ fn run_checks(
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
     for (mut job, hit, entry) in finished {
-        if job.name == jobs::SWITCH_OFFS
+        if matches!(job.name, jobs::SWITCH_OFFS | jobs::OWN_RULES)
             && let Ok(disk) = context.disk()
         {
-            job.inputs = switch_key(&context.tree, &context.base, &diff_identity, disk);
+            job.inputs = diff_key(job.name, &context.tree, &context.base, &diff_identity, disk);
         }
         let record = if hit {
             let evidence = Evidence::StoreHit {
@@ -329,7 +351,9 @@ fn run_checks(
             context.pick.packages().len(),
             crate::git::shown(&context.dir)
         )];
+        lines.extend(notes);
     } else {
+        lines.extend(notes);
         let retry = if refusal.is_none() {
             ", then run hard-eng check again"
         } else {
@@ -739,8 +763,9 @@ struct Owner<'a> {
 }
 
 impl Owner<'_> {
-    fn switch_offs(&self) -> String {
-        switch_key(self.tree, self.base, &self.loaded.diff_identity, self.disk)
+    fn diff_job(&self, name: &str) -> String {
+        let diff = &self.loaded.diff_identity;
+        diff_key(name, self.tree, self.base, diff, self.disk)
     }
 
     fn job_key(
@@ -786,7 +811,14 @@ pub(crate) fn prior(
         judged,
         files: lintable,
     };
-    ledger.prior(stamp.dir, jobs::SWITCH_OFFS, owner.switch_offs());
+    ledger.prior(
+        stamp.dir,
+        jobs::SWITCH_OFFS,
+        owner.diff_job(jobs::SWITCH_OFFS),
+    );
+    if own_rules::reads(&loaded.changes) {
+        ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
+    }
     let hash = Ok(bun_hash(bun)?);
     for name in KEYED {
         if let Some(key) = owner.job_key(&hash, name) {
@@ -839,7 +871,11 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
         files: &files,
     };
     let hash = bun_hash(bun);
-    let mut jobs = BTreeMap::from([(jobs::SWITCH_OFFS.to_owned(), Ok(owner.switch_offs()))]);
+    let mut jobs = BTreeMap::new();
+    let ruled = own_rules::reads(&loaded.changes).then_some(jobs::OWN_RULES);
+    for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled) {
+        jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
+    }
     for name in KEYED {
         if let Some(key) = owner.job_key(&hash, name) {
             jobs.insert(name.to_owned(), key.map_err(|cause| cause.0));
@@ -852,10 +888,10 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     })
 }
 
-fn switch_key(tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
+fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
     tools::sha256_hex(
         format!(
-            "switch-offs-added {} {tree} {base} {diff} {}",
+            "{job} {} {tree} {base} {diff} {}",
             env!("PROGRAM_BUILD"),
             disk.digest()
         )

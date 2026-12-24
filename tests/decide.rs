@@ -1075,7 +1075,7 @@ fn collect(
 }
 
 #[test]
-fn a_host_job_that_is_skipped_refuses_all_four_check_jobs_by_name() -> Result<(), Box<dyn Error>> {
+fn a_host_job_that_is_skipped_refuses_every_check_job_by_name() -> Result<(), Box<dyn Error>> {
     let case = case("decide-skipped-host")?;
     let mut world = standard(&case)?;
     world.jobs[0] = job_json("check", &case.head, 1, "skipped");
@@ -1086,13 +1086,13 @@ fn a_host_job_that_is_skipped_refuses_all_four_check_jobs_by_name() -> Result<()
         .iter()
         .filter(|job| host_of(job) == "check")
         .collect();
-    assert_eq!(checks.len(), 4, "{:?}", case.jobs);
+    assert_eq!(checks.len(), 5, "{:?}", case.jobs);
     for job in checks {
         refused(&answer, "job-skipped", Some(job));
     }
     assert_eq!(
         answer.err.matches("job-skipped").count(),
-        4,
+        5,
         "{}",
         answer.err
     );
