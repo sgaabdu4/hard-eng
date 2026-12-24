@@ -20,7 +20,7 @@ const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
 /// The rules that the scanner had for this report.
-const PASSWORD_RULES: &str = "aaad3ca4593ee859aef34148c7cfff55cf5aa5df1f2e7cbd616461ddb49edafe";
+const PASSWORD_RULES: &str = "82135425bae2616e4722a6d00ea864835b40c6ff7b0d6a43bb4a21e9f1d033f0";
 // Read with a YAML parser from the rule files of that release of the scanner.
 const DISTANCES: &str = include_str!("fixtures/supply-chain/kingfisher-2.23.0-distances.txt");
 const STAND_IN: &str = concat!(
