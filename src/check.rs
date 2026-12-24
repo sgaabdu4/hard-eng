@@ -720,14 +720,14 @@ pub const LINT_ARGS: &[&str] = &[
     "-c",
 ];
 
-fn format_args(mode: &str, files: &[String]) -> Vec<OsString> {
+pub(crate) fn format_args(mode: &str, files: &[String]) -> Vec<OsString> {
     let mut args = os(FORMAT_ARGS);
     args.push(mode.into());
     args.extend(work::path_args(files));
     args
 }
 
-fn escaped_output(bytes: &[u8]) -> String {
+pub(crate) fn escaped_output(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 

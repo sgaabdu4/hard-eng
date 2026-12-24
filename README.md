@@ -240,10 +240,10 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 `hard-eng setup` prepares a project one time, on a branch of its own, so that its first change is judged on its own work.
 
 - It writes the format of every JavaScript and TypeScript file, as `hard-eng format` does for a change.
-- It corrects the type settings that `check` refuses: `checkJs`, `strict`, the nine settings that `strict` holds, and `noCheck`. It writes them into the file that `check` names, also when an inherited file holds the old value. Comments and all other settings stay.
-- Both go into one commit. The commit runs the Git hooks of the project. A second run finds nothing to change and makes no commit.
+- It corrects the type settings that `check` refuses: `checkJs` with the `allowJs` that it needs, `strict`, the nine settings that `strict` holds, and `noCheck`. It writes them into the file that `check` names, also when an inherited file holds the old value. Comments and all other settings stay.
+- Both go into one commit, with no other file. The commit runs the Git hooks of the project. When a hook gives a file another format than `check` wants, that is named and is no pass. A second run finds nothing to change and makes no commit.
 - It never makes a rule weaker and never repairs a type error. After the commit it runs the types job again. A finding that is left is named, and the exit code is then 1.
-- It changes nothing when the project has changes that are not in a commit, on the default branch, or when the types job cannot run. The packages must be installed.
+- It changes nothing when the project has changes that are not in a commit, when a merge, a rebase or other work of Git is in progress, on the default branch, on no branch, or when the types job cannot run. The packages must be installed.
 
 ## The merge decision
 
