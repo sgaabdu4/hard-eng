@@ -491,6 +491,12 @@ fn a_config_that_cannot_be_read_and_a_file_in_part_are_named() -> Fine {
     let start = "own-rules: appwrite.json: not judged for self-starting functions, ";
     assert!(named(&notes, start), "{notes:?}");
 
+    let odd =
+        "{\"functions\": [{\"$id\": \"a\", \"path\": \"functions/a\", \"events\": \"all\"}]}\n";
+    put(&repo, CONFIG, odd)?;
+    let note = "own-rules: appwrite.json: not judged for self-starting functions, function `a` has events that are no list of texts";
+    assert_said(&repo, &[], &[note.to_owned()])?;
+
     put(&repo, CONFIG, &config(&[("a", &[ON_POSTS])]))?;
     put(&repo, "functions/a/broken.js", "export const = ;\n")?;
     commit(&mut repo)?;
