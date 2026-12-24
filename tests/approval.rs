@@ -377,7 +377,7 @@ fn only_a_number_a_label_or_a_whole_phrase_answers() -> Tested {
         desk.holds(&id, word)?;
         assert_eq!(
             line.contains("no clear answer"),
-            *word == "open" && !words.starts_with('<'),
+            *word == "open",
             "{words}: {line}"
         );
         desk.say(&format!("{id} 2"))?;
@@ -559,7 +559,9 @@ fn with_two_open_questions_only_the_named_one_is_answered() -> Tested {
     let second = desk.ask(&choice())?;
     let line = desk.say("yes")?;
     assert!(
-        line.contains("2 questions are open") && line.contains(&first) && line.contains(&second),
+        line.contains("2 questions are still open")
+            && line.contains(&first)
+            && line.contains(&second),
         "{line}"
     );
     desk.holds(&first, "open")?;
@@ -574,6 +576,84 @@ fn with_two_open_questions_only_the_named_one_is_answered() -> Tested {
     };
     assert!(desk.state(named.0)?.1);
     desk.holds(named.1, "open")
+}
+
+#[test]
+fn an_answer_by_id_names_what_is_still_open_and_each_line_can_answer_one() -> Tested {
+    let desk = Desk::new("lines")?;
+    let first = desk.ask(&act())?;
+    let second = desk.ask(&choice())?;
+    let line = desk.say(&format!("{first} 1"))?;
+    assert!(
+        line.contains("stored") && line.contains(&format!("still open ({second})")),
+        "{line}"
+    );
+    let line = desk.say(&format!("{first} no\n\n{second} Grid\n"))?;
+    assert_eq!(line.matches("stored the answer").count(), 2, "{line}");
+    desk.holds(&first, "no")?;
+    assert!(desk.state(&second)?.0.contains("chosen: \"Grid\""));
+    Ok(())
+}
+
+#[test]
+fn an_answer_by_id_in_another_project_is_told_whatever_its_words_are() -> Tested {
+    let desk = Desk::new("other-project")?;
+    let id = desk.ask(&choice())?;
+    desk.say("1")?;
+    let other = desk.root.with_file_name("other");
+    fs::create_dir_all(&other)?;
+    git(&other, &["init", "-q"])?;
+    for words in ["no", "do not", "List"] {
+        let mut input = desk.message("s1", &format!("{id} {words}"));
+        input["cwd"] = json!(other);
+        let line = desk.event_at(&other, &input)?;
+        assert!(
+            line.contains("this project has no question"),
+            "{words}: {line}"
+        );
+    }
+    let id = desk.ask(&act())?;
+    let mut input = chosen(
+        &desk,
+        &act(),
+        &json!({ "Skip the run against the real service?": "Yes" }),
+        None,
+    );
+    input["cwd"] = json!(other);
+    let line = desk.event_at(&other, &input)?;
+    assert!(line.contains("stored"), "{line}");
+    desk.holds(&id, "yes")
+}
+
+#[test]
+fn markup_and_an_unclear_word_in_the_question_tool_end_the_time_of_a_bare_answer() -> Tested {
+    let desk = Desk::new("closed")?;
+    let id = desk.ask(&act())?;
+    let line = desk.say("<Button> is misaligned, fix that first")?;
+    assert!(line.contains("no clear answer"), "{line}");
+    desk.say("yes")?;
+    desk.holds(&id, "open")?;
+    let id = desk.ask(&act())?;
+    let answers = json!({ "Skip the run against the real service?": "first show me the diff" });
+    let line = desk.event(&chosen(&desk, &act(), &answers, None))?;
+    assert!(line.contains("no clear answer"), "{line}");
+    desk.say("yes")?;
+    desk.holds(&id, "open")
+}
+
+#[test]
+fn the_question_tool_tells_that_a_later_question_took_the_place() -> Tested {
+    let desk = Desk::new("tool-replaced")?;
+    desk.ask(&choice())?;
+    desk.ask(&with(choice(), "question", &json!("Which layout now?")))?;
+    let line = desk.event(&chosen(
+        &desk,
+        &choice(),
+        &json!({ "Which layout?": "Grid" }),
+        None,
+    ))?;
+    assert!(line.contains("took the place"), "{line}");
+    Ok(())
 }
 
 #[test]
@@ -1030,5 +1110,42 @@ fn a_message_with_no_open_question_starts_no_program_and_gets_no_line() -> Teste
     );
     assert_eq!(desk.event_at(&outside, &input)?, "");
     assert!(!desk.data.join("hard-eng/answers").exists());
+    Ok(())
+}
+
+#[test]
+fn a_scope_that_fits_each_later_task_is_refused() -> Tested {
+    let desk = Desk::new("scope")?;
+    let asked = |scope: &str| {
+        let record = with(act(), "scope", &json!(scope));
+        desk.run(&["ask"], &record.to_string())
+    };
+    for scope in [
+        "This task",
+        "the task",
+        "task",
+        "this task.",
+        "this PR",
+        "my current branch",
+        "current branch",
+        "here",
+        "this pull request",
+    ] {
+        let (line, passed) = asked(scope)?;
+        assert!(
+            !passed && line.contains("fits each later task too"),
+            "{scope}: {line}"
+        );
+    }
+    for scope in [
+        "branch fix/login",
+        "this project",
+        "the start page",
+        "task 12",
+        "pull request 7",
+    ] {
+        let (line, passed) = asked(scope)?;
+        assert!(passed, "{scope}: {line}");
+    }
     Ok(())
 }

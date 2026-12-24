@@ -103,9 +103,7 @@ impl Question {
                 "an act that starts with `standing:` is kept for `hard-eng ask --standing`".into(),
             );
         }
-        if ["this task", "this branch", "this session", "this change"]
-            .contains(&&*self.scope.to_lowercase())
-        {
+        if is_vague(&self.scope) {
             return Some(format!(
                 "the scope {:?} fits each later task too, so name the one that you mean, such as `branch fix/login`",
                 self.scope
@@ -177,3 +175,19 @@ impl Question {
 }
 
 pub(super) const FORM: &str = r#"Next step: correct the record and run the command again. A record that works: {"act": "skip:real-service", "scope": "branch fix/login", "question": "Skip the run against the real service?", "options": [{"label": "Yes", "consequence": "The change ships without that run."}, {"label": "No", "consequence": "The task waits for the service."}], "recommended": 2, "kind": "act"}. In a `choice`, no label starts with yes or no."#;
+
+/// Whether the scope names no one task, such as `this branch`, `the task` or `here`.
+fn is_vague(scope: &str) -> bool {
+    let words = reader::plain(scope);
+    let mut words = words.split(' ').peekable();
+    words.next_if(|word| ["this", "the", "my", "our"].contains(word));
+    words.next_if(|word| ["current", "same"].contains(word));
+    let kinds = [
+        "task", "branch", "session", "change", "pr", "worktree", "commit", "here", "now", "it",
+        "this", "that",
+    ];
+    let is_pull = words.next_if(|word| *word == "pull").is_some();
+    let last = words.next().unwrap_or_default();
+    let is_kind = kinds.contains(&last) || is_pull && last == "request" || last.is_empty();
+    is_kind && words.next().is_none()
+}

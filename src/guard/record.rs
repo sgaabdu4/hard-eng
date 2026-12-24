@@ -9,7 +9,7 @@ const WRITERS: [&str; 11] = [
 const COPIERS: [&str; 4] = ["cp", "install", "ln", "rsync"];
 
 /// Refuses to make an answer of the person: by the hook, by a client that gets the words, or by a file.
-pub(super) fn judge(source: &str, made: &Call) -> Option<Refusal> {
+pub(super) fn judge(made: &Call) -> Option<Refusal> {
     let mut call = made.clone();
     unwrap(&mut call, &mut Vec::new());
     let first = call.words.first().map_or("", |first| program(&first.text));
@@ -21,13 +21,13 @@ pub(super) fn judge(source: &str, made: &Call) -> Option<Refusal> {
         "sed" => {
             let mut options = words.iter().map(|word| &*word.text);
             options.any(|word| word.starts_with("-i") || word.starts_with("--in-place"))
-                && words.iter().any(names_folder)
+                && sed_files(words).any(names_folder)
         }
         _ if WRITERS.contains(&first) => words.iter().any(names_folder),
         _ if COPIERS.contains(&first) => words.last().is_some_and(names_folder),
         _ => false,
     };
-    (is_forged || redirects(source)).then(|| {
+    is_forged.then(|| {
         Refusal::Named(
             "This writes an answer in the name of the person. Only the hook that the client starts stores one, from the person's own message. Ask with `hard-eng ask`, show the text to the person, and read the answer with `hard-eng answers`."
                 .into(),
@@ -50,6 +50,20 @@ fn answers(call: &Call, resumes: &[&str]) -> bool {
         .any(|word| approval::reads_as_answer(&word.text, goes_on))
 }
 
+/// The words of `sed` without its script, which can hold any text.
+fn sed_files(words: &[Word]) -> impl Iterator<Item = &Word> {
+    let is_script = |word: &Word| ["-e", "-f", "--expression", "--file"].contains(&&*word.text);
+    let is_named = words
+        .iter()
+        .any(|word| is_script(word) || word.text.starts_with("--expression="));
+    let mut before = None;
+    let files = words.iter().filter(move |word| {
+        let is_value = before.replace(*word).is_some_and(is_script);
+        !is_value && !word.text.starts_with('-')
+    });
+    files.skip(usize::from(!is_named))
+}
+
 fn is_folder(text: &str) -> bool {
     let mut parts = text.split("hard-eng/answers").skip(1);
     parts.any(|rest| {
@@ -59,12 +73,4 @@ fn is_folder(text: &str) -> bool {
 
 fn names_folder(word: &Word) -> bool {
     is_folder(&word.text)
-}
-
-/// Whether the text sends output into the folder of the answers by its name.
-fn redirects(source: &str) -> bool {
-    source.split('>').skip(1).any(|target| {
-        let target = target.trim_start_matches(['|', '>', ' ', '"', '\'']);
-        is_folder(target.split_whitespace().next().unwrap_or_default())
-    })
 }

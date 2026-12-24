@@ -66,7 +66,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 return Some(refusal.text());
             }
             for mut made in values::calls(&reading, call, &mut left) {
-                if let Some(refusal) = record::judge(&text, &made) {
+                if let Some(refusal) = record::judge(&made) {
                     return Some(refusal.text());
                 }
                 staging.see(&reading, call, &made);
@@ -79,6 +79,13 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 }
                 let inner = inner.into_iter();
                 texts.extend(inner.map(|text| (text, staging.is_temporary)));
+            }
+        }
+        let mut most = values::MOST;
+        for call in &reading.writes {
+            let made = values::calls(&reading, call, &mut most);
+            if let Some(refusal) = made.iter().find_map(record::judge) {
+                return Some(refusal.text());
             }
         }
         let mut unread = reading.unread.iter().map(|word| program(word));
