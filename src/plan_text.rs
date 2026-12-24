@@ -128,6 +128,19 @@ pub(crate) fn not_pinned(file: &str) -> String {
     )
 }
 
+pub(crate) fn copies(files: &[String]) -> String {
+    let Some(first) = files.first() else {
+        return String::new();
+    };
+    let first = crate::git::plain_path(first.as_bytes());
+    match files.len() {
+        1 => format!(". Both runs had a copy of 1 file that Git ignores: {first}"),
+        many => {
+            format!(". Both runs had a copy of {many} files that Git ignores, the first {first}")
+        }
+    }
+}
+
 pub(crate) fn settled(kept: &Kept) -> &'static str {
     match kept {
         Kept::Same => "settled; the base holds the same row and the same test",
