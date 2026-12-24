@@ -1,10 +1,12 @@
 mod command;
 mod fake_host;
+mod reviewed;
 mod scratch;
 
 use command::program;
 use fake_host::{Fake, Reply, Seen, serve};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
@@ -178,10 +180,16 @@ impl Project {
     }
 
     fn pull(&self, number: u64, files: Files) -> Result<Pull, Box<dyn Error>> {
-        self.pull_from(&self.base, number, files)
+        let pull = self.unread(number, files)?;
+        if !files.is_empty() {
+            reviewed(program()?, &self.root, &pull.base, &pull.head, "[]")?;
+        }
+        Ok(pull)
     }
 
-    fn pull_from(&self, base: &str, number: u64, files: Files) -> Result<Pull, Box<dyn Error>> {
+    /// A judged pull request with no review.
+    fn unread(&self, number: u64, files: Files) -> Result<Pull, Box<dyn Error>> {
+        let base = &self.base;
         let root = &self.root;
         git(root, &["checkout", "-q", "--detach", base])?;
         let head = self.commit(files)?;
@@ -542,7 +550,8 @@ fn every_member_that_may_not_join_is_told_in_one_run_and_nothing_is_checked() ->
         head: "c".repeat(40),
         ..change(12)?
     };
-    let told = project.batch(&[good, failed, draft, elsewhere, nothing, absent])?;
+    let unread = project.unread(13, &[("packages/app/six.test.ts", &five())])?;
+    let told = project.batch(&[good, failed, draft, elsewhere, nothing, absent, unread])?;
     told.stops(&[
         "pull request 8: refused: job-failed (job js-format), ",
         "hard-eng decide --repo owner/name --pr 8 tells the whole reason",
@@ -550,6 +559,7 @@ fn every_member_that_may_not_join_is_told_in_one_run_and_nothing_is_checked() ->
         "pull request 10: other-base-branch: it does not have the base branch of pull request 7.",
         "pull request 11: no-check: ",
         "pull request 12: undecided: ",
+        "pull request 13: refused: review-missing. Next step: hard-eng decide --repo owner/name --pr 13 ",
     ]);
     told.lacks(&["pull request 7: ", "stays", "memory booking"]);
     Ok(())
@@ -782,6 +792,11 @@ fn a_missing_tool_or_tip_and_a_refusal_from_another_folder_have_a_step_that_help
     let first = project.pull(7, &[(NEW_TEST, &five())])?;
     let mut second = project.pull(8, &[("packages/lone/note.txt", "note\n")])?;
     let empty = scratch::scratch("batch-steps-no-tools")?;
+    for pull in [&first, &second] {
+        let mut elsewhere = program()?;
+        elsewhere.env("XDG_DATA_HOME", &empty);
+        reviewed(elsewhere, &project.root, &pull.base, &pull.head, "[]")?;
+    }
     let asked = |fake: &Fake, dir: &Path, more: &[&str]| -> Result<_, Box<dyn Error>> {
         let mut command = program()?;
         command

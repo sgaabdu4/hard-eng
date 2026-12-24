@@ -66,7 +66,12 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     landing.may_start(&judged.base).map_err(not_merged)?;
     let tree = git::tree_of(&config.root, &judged.head).map_err(|error| not_merged(error.0))?;
     let commit = landing.merged_commit()?;
-    landing.read_back(&commit, &tree)
+    let told = landing.read_back(&commit, &tree)?;
+    Ok(if judged.settled.is_read {
+        told
+    } else {
+        format!("{told}. {}", judged.settled.review)
+    })
 }
 
 fn not_merged(why: String) -> Vec<String> {

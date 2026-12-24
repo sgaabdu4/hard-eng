@@ -1,11 +1,13 @@
 mod command;
 mod fake_host;
+mod reviewed;
 mod scratch;
 
 use command::program;
 use fake_host::{Fake, Reply, Seen, serve};
 use hard_eng::host_write::{Put, WriteHost};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
@@ -65,6 +67,13 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
 }
 
 fn case(name: &str) -> Result<Case, Box<dyn Error>> {
+    let case = changed(name, &[(SOURCE, "export const cents = 2;\n")])?;
+    reviewed(program()?, &case.root, &case.base, &case.head, "[]")?;
+    Ok(case)
+}
+
+/// A judged pull request with no review.
+fn changed(name: &str, files: &[(&str, &str)]) -> Result<Case, Box<dyn Error>> {
     let root = scratch::scratch(name)?;
     for (path, body) in PROJECT {
         let path = root.join(path);
@@ -75,8 +84,11 @@ fn case(name: &str) -> Result<Case, Box<dyn Error>> {
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-q", "-m", "base"])?;
     let base = git(&root, &["rev-parse", "HEAD"])?;
-    fs::write(root.join(SOURCE), "export const cents = 2;\n")?;
-    git(&root, &["commit", "-q", "-a", "-m", "change"])?;
+    for (path, body) in files {
+        fs::write(root.join(path), body)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "change"])?;
     let head = git(&root, &["rev-parse", "HEAD"])?;
     let tree = git(&root, &["rev-parse", "HEAD^{tree}"])?;
     let listed = program()?
@@ -621,5 +633,20 @@ fn a_host_with_no_loopback_mark_is_never_asked_over_plain_http() -> Tested {
         assert_eq!(matches!(put, Put::Merged(_)), loopback, "{put:?}");
         assert_eq!(fake.targets().len(), calls);
     }
+    Ok(())
+}
+
+#[test]
+fn a_head_with_no_review_is_not_merged_and_a_small_one_says_that_none_was_needed() -> Tested {
+    let more = "packages/money/src/more.ts";
+    let unread = changed("merge-no-review", &[(more, "export const more = 1;\n")])?;
+    let answer = ask(&unread, standard(&unread)?)?;
+    answer.stopped("review-missing: ", 0);
+    assert!(answer.err.contains("Nothing was merged."), "{}", answer.err);
+    let small = changed("merge-small", &[(SOURCE, "export const cents = 2;\n")])?;
+    let answer = ask(&small, standard(&small)?)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    let words = "Review: not needed for a small change (1 files, 2 lines).\n";
+    assert!(answer.out.ends_with(words), "{}", answer.out);
     Ok(())
 }
