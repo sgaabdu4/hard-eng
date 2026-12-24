@@ -14,4 +14,6 @@ mod scratch;
 mod silent;
 #[path = "versions/tell.rs"]
 mod tell;
+#[path = "versions/tools.rs"]
+mod tools;
 mod ws;
