@@ -327,6 +327,8 @@ fn files_of_an_agent_pack_and_generated_files_are_named_and_not_judged() -> Test
     let repo = project("lang-left", &[])?;
     write(&repo.root, ".hooks/own.py", "import os\n")?;
     write(&repo.root, ".claude/skills/a/run.sh", UNQUOTED)?;
+    write(&repo.root, ".codex/skills/a/own.py", "import os\n")?;
+    write(&repo.root, "docs/.agents/skills/a/own.py", "import os\n")?;
     write(
         &repo.root,
         "api_pb2.py",
