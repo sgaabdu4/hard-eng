@@ -227,20 +227,24 @@ fn code_span(text: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Whether the quote sign here, after `before`, can start a quote.
+fn opens_quote(before: char, rest: &str) -> bool {
+    let body = rest.strip_prefix('"').unwrap_or_default();
+    !before.is_alphanumeric() && !body.starts_with(char::is_whitespace)
+}
+
 /// The text in double quotes that start here, and the text after them.
 fn quotation(text: &str) -> Option<(&str, &str)> {
     let body = text.strip_prefix('"')?;
-    if body.starts_with(char::is_whitespace) {
-        return None;
-    }
     let (mut rest, mut before) = (body, '"');
     while let Some(sign) = rest.chars().next() {
         if sign == '"' && !before.is_whitespace() {
             return Some((body.get(..body.len() - rest.len())?, rest.get(1..)?));
         }
-        let after = match code_span(rest) {
-            Some((_, after)) if sign == '`' => after,
-            _ => rest.get(sign.len_utf8()..)?,
+        let after = if sign == '`' {
+            code_span(rest).map_or(rest.trim_start_matches('`'), |(_, after)| after)
+        } else {
+            rest.get(sign.len_utf8()..)?
         };
         (rest, before) = (after, sign);
     }
@@ -252,10 +256,16 @@ fn unquoted(text: &str, hides: impl Fn(&str) -> bool) -> String {
     let text = text.replace(['\u{201c}', '\u{201d}'], "\"");
     let mut kept = String::new();
     let (mut rest, mut before) = (text.as_str(), ' ');
+    // After one quote with no end, no later one has an end either.
+    let mut quotes_end = true;
     while let Some(sign) = rest.chars().next() {
         let span = match sign {
             '`' => code_span(rest),
-            '"' if !before.is_alphanumeric() => quotation(rest),
+            '"' if quotes_end && opens_quote(before, rest) => {
+                let found = quotation(rest);
+                quotes_end = found.is_some();
+                found
+            }
             _ => None,
         };
         let after = match span {
