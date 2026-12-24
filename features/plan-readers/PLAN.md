@@ -1,0 +1,119 @@
+# Plan readers agree and report what they refuse
+
+Status: Ready
+
+## Outcome + scope
+
+Eight plan-reader faults are repaired: #1758, #1757, #1754, #1669, #1829, #1466, #1486 and #1382. Non-goals: the rows marked Later below.
+Journeys: N/A — a command-line check; no user-facing screen or channel changes.
+
+## Sources + coverage
+
+Sources: the eight issues with their comments and batch notes, read in full; the builder brief and the shared builder rules, read in full.
+Reviewer: N/A — the builder runs no second agent under the builder rules; the coordinator owns review.
+Deliverables: None
+
+- #1758 one reader of plan text turns a bad byte into one finding with the plan path: In scope — A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete
+- #1758 a whole-check test with a bad byte expects the finding and no traceback: In scope — A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete
+- #1757 one owner decides where a code block starts and ends: In scope — A table of fence forms gives the lines outside code blocks
+- #1757 every plan line reader takes its lines from that owner: In scope — Decision, Review declined, Controls and section readers skip the lines of a code block
+- #1757 one test fails when another module holds a fence pattern of its own: In scope — No other plan reader holds a fence mark of its own
+- #1754 a row mark inside the text of another row is a plan fault: In scope — A row mark inside another row is refused in a changed plan
+- #1754 a row mark inside a code span is not refused: In scope — A row mark inside another row is refused in a changed plan
+- #1754 count the plans that hold a row mark inside a row before it blocks: In scope — A row mark inside another row is refused in a changed plan
+- #1669 a Ready parent is also checked when a step leaves it: In scope — A Ready parent is checked when a step that named it at the base is gone or no longer names it
+- #1669 the stale test reference and the missing tick are printed in one run: In scope — A stale test reference of an unchanged plan and a missing parent tick are both printed in one run
+- #1829 point 1 an example route is refused with a text that says how to write it: In scope — The refusal of an example of a read route says how to write the example
+- #1829 point 2 a query or fragment of a read page is accepted: In scope — A read page with a query or a fragment is accepted
+- #1829 point 3 the brace refusal names the file that it misses: In scope — A mixed brace form is refused with the file that it misses
+- #1829 point 4 a word that starts with a group is no longer dropped with no message: In scope — A brace word that starts with a group is refused
+- #1466 a Draft check prints the problems and keeps exit 0: In scope — A Draft check prints the problems of the Draft plan and passes
+- #1466 the Stop notice shows the whole Blockers list: In scope — The Draft notice shows each item of a Blockers list
+- #1466 two faulty plans are both reported: In scope — A Draft check prints the problems of the Draft plan and passes
+- #1466 a draft with a missing section hides coverage faults: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1486 fault 1 a look record with counted Fails does not satisfy the mockup rule: In scope — A mockup whose newest look verdict has a counted Fail is refused
+- #1486 fault 3 look records survive a removed worktree: In scope — A look record that a removed worktree wrote still counts
+- #1486 fault 5 Regression: Logic: is a logic row: In scope — A row that starts Regression: Logic: is a logic row and a regression row
+- #1486 fault 2 a usability Pass line needs a look of this plan's screens: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1486 fault 4 a test rename does not force a new judgement of an old Complete plan: In scope — An old Complete plan that only repoints a test name is not judged again
+- #1486 fault 6 the UI evidence that Complete asks for is printed at Ready: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1382 a UI plan lists each role, job and proof row: In scope — A changed Ready plan with a screen change needs the role and job table
+- #1382 the Ready check refuses a UI plan with no table or a job with no proof row: In scope — A changed Ready plan with a screen change needs the role and job table
+- #1382 the template holds the table: In scope — The plan template holds the role and job table
+
+## Repository context
+
+Owners: `.hooks/plan_parent.py` (plan text reader, code blocks), `.hooks/plan_texts.py`, `.hooks/decision_lines.py`, `.hooks/plan_controls.py`, `.hooks/plans.py`, `.hooks/plan_tests.py`, `.hooks/plan_progress.py`, `.hooks/plan_runs.py`, `.hooks/plan_e2e.py`, `.hooks/ui_plan_owner.py`.
+Same cause: each plan reader read lines in its own way (#1492, #1459, #1467 earlier repairs of single readers; helped, but left other readers). Searched `.hooks/*.py` for fence marks and plan reads; `turn_rules.py` and `nightly_e2e_repair.py` read other text than plans.
+Single source: code block lines are decided in one function of `.hooks/plan_parent.py`; plan text is read by one function there.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026; commits on this branch only, the coordinator owns review, push and delivery.
+Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case for the rule text is owed; the coordinator thread runs it.
+
+Rule table of the screen-job rule (#1382), for a plan that the branch adds or changes, in a full check:
+
+| Status | `ux_reference` | Table | Result |
+| --- | --- | --- | --- |
+| Draft or Complete | any | any | no finding |
+| Ready | `N/A — reason` | any | no finding |
+| Ready | screen change | no table | refused: needs the table |
+| Ready | screen change | header with no row | refused: needs a row |
+| Ready | screen change | row with an empty role or job | refused |
+| Ready | screen change | row whose proof words are in no acceptance line | refused |
+| Ready | screen change | every row filled and proved | no finding |
+
+Rule table of the row mark rule (#1754), for a checkbox line of a plan that the branch adds or changes: a `- [ ]` or `- [x]` mark outside a code span after the line's own mark is refused; inside a code span, or on its own line, it is not.
+
+Rule table of the mockup look rule (#1486 fault 1): newest verdict `clean` counts; newest verdict `findings` counts when the image owns no Fail item; newest verdict `findings` with a Fail item of the image, or with a Fail that names no image, does not count; no verdict record keeps the result of today.
+
+## Acceptance + steps
+
+- [ ] A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete → `tests/test_plan_readers.py::test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it`
+- [ ] A table of fence forms gives the lines outside code blocks → `tests/test_plan_readers.py::test_each_fence_form_gives_the_lines_outside_code`
+- [ ] Decision, Review declined, Controls and section readers skip the lines of a code block → `tests/test_plan_readers.py::test_every_plan_line_reader_skips_code_blocks`
+- [ ] No other plan reader holds a fence mark of its own → `tests/test_plan_readers.py::test_no_other_plan_reader_holds_a_fence_mark`
+- [ ] A row mark inside another row is refused in a changed plan → `tests/test_plan_readers.py::test_a_row_inside_a_row_is_refused`
+- [ ] A Ready parent is checked when a step that named it at the base is gone or no longer names it → `tests/test_plan_readers.py::test_a_parent_is_checked_when_a_step_leaves_it`
+- [ ] A stale test reference of an unchanged plan and a missing parent tick are both printed in one run → `tests/test_plan_readers.py::test_a_stale_reference_and_a_missing_tick_are_printed_together`
+- [ ] The refusal of an example of a read route says how to write the example → `tests/test_plan_readers.py::test_an_example_of_a_read_route_says_how_to_write_it`
+- [ ] A read page with a query or a fragment is accepted → `tests/test_plan_readers.py::test_a_query_or_fragment_of_a_read_page_is_read`
+- [ ] A mixed brace form is refused with the file that it misses → `tests/test_plan_readers.py::test_a_mixed_brace_form_names_the_missed_file`
+- [ ] A brace word that starts with a group is refused → `tests/test_plan_readers.py::test_a_brace_word_that_starts_with_a_group_is_refused`
+- [ ] A Draft check prints the problems of the Draft plan and passes → `tests/test_plan_readers.py::test_a_draft_check_prints_the_problems_and_passes`
+- [ ] The Draft notice shows each item of a Blockers list → `tests/test_plan_readers.py::test_the_draft_notice_shows_each_blocker`
+- [ ] A mockup whose newest look verdict has a counted Fail is refused → `tests/test_plan_readers.py::test_a_mockup_with_a_counted_fail_is_not_looked_at`
+- [ ] A look record that a removed worktree wrote still counts → `tests/test_plan_readers.py::test_a_look_record_outlives_its_worktree`
+- [ ] A row that starts Regression: Logic: is a logic row and a regression row → `tests/test_plan_readers.py::test_regression_logic_is_a_logic_row`
+- [ ] A changed Ready plan with a screen change needs the role and job table → `tests/test_plan_readers.py::test_a_screen_plan_needs_each_role_job_and_proof_row`
+- [ ] The plan template holds the role and job table → `tests/test_plan_readers.py::test_the_template_holds_the_role_job_table`
+- [ ] An old Complete plan that only repoints a test name is not judged again → `tests/test_old_plan_test_ref_repair.py::test_repairing_only_acceptance_test_refs_in_an_old_complete_plan_counts_as_unchanged`
+
+## Baseline + execution
+
+Result: Passed
+Evidence: base `origin/develop` e983fbaba; `check --static --plan-stage Ready` on this plan before the first code change passed.
+Execution: one builder; one test commit and one fix commit for each issue; the coordinator runs review and the judged case.
+
+## Risks + recovery
+
+A new refusal could stop an old plan: new refusals read only plans that the branch changes, and each was replayed on the tracked plans. Each issue has its own commits, so one can be reverted.
+
+## ux_reference
+
+N/A — command-line checks and plan rules; no visual interface.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey; the whole-check tests run the real check on temporary repositories.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI or paid call is added.
+Retro: None — written at task end.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
