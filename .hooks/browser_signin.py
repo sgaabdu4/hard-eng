@@ -230,7 +230,7 @@ def reopen(
         else:
             step("--state", str(state), "open", landing)
         step("wait", "--load", "load")
-        status, _, where, _ = settled_after_moves(step)
+        status, _, where, _ = settled_after_moves(step, storage=True)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         raise ValueError("the browser could not reopen the page") from None
     if status >= 400:
@@ -477,11 +477,11 @@ def signin(root: Path, argv: list[str]) -> int:
     tool = ensure_tool()
     limit_sessions(tool, folder, args.session)
     login = f"{args.role}-{uuid.uuid4().hex[:12]}"
-    incomplete = (
-        "the sign-in did not complete within the wait limit. Check the role URL and credential "
-        f"names {role['username_env']} and {role['password_env']}, then run "
-        f"`hard-eng.py browser signin {args.role} --session <new-name>` again."
+    again = (
+        f"Check the role URL and credential names {role['username_env']} and {role['password_env']}, "
+        f"then run `hard-eng.py browser signin {args.role} --session <new-name>` again."
     )
+    incomplete = f"the sign-in did not complete within the wait limit. {again}"
 
     def step(*arguments: str, text: str | None = None) -> str:
         return require(
@@ -527,7 +527,8 @@ def signin(root: Path, argv: list[str]) -> int:
                 run_tool(tool, folder, args.session, "close")
         if empty or (pending.suffix == ".json" and holds_nothing(_state_json(pending))):
             raise ValueError(
-                f"{incomplete} The app saved nothing that a later run can restore: no cookie, no storage and no IndexedDB copy."
+                "the sign-in did not complete. The app saved nothing in time that a later run can restore: "
+                f"no cookie, no storage and no IndexedDB copy. {again}"
             )
         state = pending.replace(state.parent / pending.name)
     print(state)
