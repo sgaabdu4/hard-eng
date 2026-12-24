@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 from test_look import PNG, look_project, next_head
-from test_look_renamed_stored import ready, two_read
 from test_look_rename import capture, move
+from test_look_renamed_stored import ready, two_read
 
 project = pytest.fixture(look_project)
 

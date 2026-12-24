@@ -706,6 +706,11 @@ def plan_inputs(
     return rel, scope, digest, list(dict.fromkeys(decisions))
 
 
+def further_plans(root: Path, plans: list[str] | None, head: str) -> list[str]:
+    """The committed path of each plan after the first."""
+    return [committed_plan(root, Path(plan), head)[0] for plan in (plans or [])[1:]]
+
+
 def with_plan(
     record: dict[str, object],
     rel: str,
@@ -845,13 +850,17 @@ def look_command(root: Path, argv: list[str]) -> int:
             fresh, run, open_places, skipped, judged_names(lacking), reasons
         )
         record = combined(images, held, base, fresh, root, head)
-        stamped(record, [entry.key for entry in run], design_digest)
-        mark_uncaptured(root, record)
+        stamped(
+            mark_uncaptured(root, record), [entry.key for entry in run], design_digest
+        )
         record.update(head=head, tree=tree)
-        further = [
-            committed_plan(root, Path(plan), head)[0] for plan in (args.plan or [])[1:]
-        ]
-        with_plan(record, rel_plan, plan_digest, decisions, further)
+        with_plan(
+            record,
+            rel_plan,
+            plan_digest,
+            decisions,
+            further_plans(root, args.plan, head),
+        )
         with_owner_lines(record, root, head, digests, rules, (old, same), start)
         with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
