@@ -1333,3 +1333,24 @@ fn a_plan_in_form_tells_the_limits_for_code_before_it_is_written() -> Tested {
     project.plan("plan")?.lacks(&["cognitive"]);
     Ok(())
 }
+
+#[test]
+fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() -> Tested {
+    let project = Project::new("plan-later-rule")?;
+    let rule = r#"{"id":"ruled","text":"No later-rule finding is left","proof":{"kind":"rule","rule":"later-rule"}}"#;
+    project.commit(&[
+        (CRITERIA, &criteria(&[rule.to_owned()])),
+        (TEST, &plain_test()),
+    ])?;
+    project.plan("verify")?.says(
+        1,
+        &[
+            "the rule later-rule, which the program does not hold",
+            "prove the row with a test",
+        ],
+    );
+    let row = test_row("later-rule", "test", TEST, NAME);
+    project.commit(&[(CRITERIA, &criteria(&[row]))])?;
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    Ok(())
+}

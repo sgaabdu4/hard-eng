@@ -2404,6 +2404,42 @@ fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
 }
 
 #[test]
+fn landed_rows_whose_test_and_file_moved_since_are_not_judged_again() -> Result<(), Box<dyn Error>>
+{
+    let money = "packages/shared/src/money.ts";
+    let repo = repo("decide-landed-rows-moved", false)?;
+    let pin = json!({"kind": "pin", "file": LANDED_TEST, "test": "is landed"});
+    let fix = json!({
+        "kind": "regression", "file": LANDED_TEST, "test": "is landed",
+        "fixes": [money], "same_cause": ["words"],
+    });
+    let test = "import { test } from \"bun:test\";\ntest(\"is landed\", () => {});\n";
+    write_all(
+        &repo,
+        &[
+            (LANDED_TEST, test),
+            ("features/pin/criteria.json", &criteria(&pin)),
+            ("features/fix/criteria.json", &criteria(&fix)),
+        ],
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "landed"])?;
+    let moved = "packages/shared/src/moved.test.ts";
+    git(&repo.root, &["mv", LANDED_TEST, moved])?;
+    write_all(&repo, &[(moved, &test.replace("is landed", "is renamed"))])?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "moved"])?;
+    let case = case_from(repo, "", |repo| repo.append(money, ADDITION))?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    judged(&case)?.allows("Proof: this change has no criteria file.");
+    Ok(())
+}
+
+#[test]
 fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
 -> Result<(), Box<dyn Error>> {
     let mut repo = repo("decide-design", false)?;
