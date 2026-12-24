@@ -1,5 +1,6 @@
 """Inputs that an independent reader of the plan readers ran and found read wrong."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -106,3 +107,30 @@ def test_a_correct_role_table_in_another_form_passes(table: str) -> None:
 def test_a_row_without_outer_pipes_is_still_judged() -> None:
     table = "Role | Job on the screen | Proof row\n--- | --- | ---\nA | b | no such\n"
     assert len(job_errors(table)) == 1
+
+
+def test_the_tick_of_a_parent_is_enough_when_a_step_is_deleted(
+    repository: Path, visual_plan: str
+) -> None:
+    import change_size
+    from conftest import commit, git, ready_plan
+    from test_plan_parent import with_parent, write
+
+    parent = "features/effort/PLAN.md"
+    proof = "The app works → `tests/test_app.py::test_works`"
+    bare = re.sub(r"(?ms)^\| Role \|.*?\n\n", "", visual_plan)
+    row = ROW.removeprefix("- [x] ")
+    old = ready_plan(bare).replace(row, proof)
+    assert f"- [ ] {proof}" in old
+    step = with_parent(plan_document().replace(row, proof))
+    write(repository, "tests/test_app.py", "def test_works():\n    pass\n")
+    write(repository, parent, old)
+    write(repository, "features/effort/step-1/PLAN.md", step)
+    open_step = with_parent(ready_plan(plan_document()))
+    write(repository, "features/effort/step-2/PLAN.md", open_step)
+    commit(repository, "an old screen parent and its steps")
+    base = git(repository, "rev-parse", "HEAD")
+    (repository / "features/effort/step-2/PLAN.md").unlink()
+    write(repository, parent, old.replace(f"- [ ] {proof}", f"- [x] {proof}"))
+    commit(repository, "tick the row and drop a step")
+    change_size.judged_stage(repository, base, "Ready", quick=False)
