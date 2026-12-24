@@ -178,10 +178,10 @@ DESIGN_ADDENDUM = (
 )
 FINDINGS_NOTE = (
     "Hard Eng: look: the rules are intended. Fix every counted Fail. A [judgement] item "
-    "on a picture that this change did not touch, or a new one in a closing read, is not "
-    "counted and needs no fix. A Fail is a reviewer fault only when it contradicts a "
-    "measured value, the markup, a quoted DESIGN.md line or a Decision line of the plan; "
-    "then dispute that item: "
+    "on a picture that this change did not touch, one on an element that looks the same as "
+    "on the base, or a new one in a closing read, is not counted and needs no fix. A Fail "
+    "is a reviewer fault only when it contradicts a measured value, the markup, a quoted "
+    "DESIGN.md line or a Decision line of the plan; then dispute that item: "
     "`look <images> --dispute '<item>' --cite <path>:<from>-<to> [--measured <key>]`. "
     "A cite of a Decision line in the plan's ux_reference clears a [judgement] item when the "
     "line names the element in backticks or quotes, holds a date, and quotes owner words or an "
