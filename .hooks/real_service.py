@@ -189,9 +189,7 @@ def recorded_run(
         )
         return done.returncode
     digest = hashlib.sha256(done.stdout + done.stderr).hexdigest()
-    return _add_records(
-        kind, root, head, proved, {"command": words, "digest": digest}
-    )
+    return _add_records(kind, root, head, proved, {"command": words, "digest": digest})
 
 
 def _passed_line(text: str) -> str | None:
