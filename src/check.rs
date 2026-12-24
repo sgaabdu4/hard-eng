@@ -114,6 +114,103 @@ fn with_said(words: &str, said: &Said) -> String {
     }
 }
 
+/// What a run adds to the loaded project.
+struct Asked<'a> {
+    options: &'a Options,
+    writer: Writer,
+    store: Option<&'a Store>,
+    tree: String,
+    lintable: Vec<String>,
+    format: Split,
+}
+
+fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, CheckError> {
+    let is_emptied = loaded.is_emptied();
+    let dir = work::absolute(&asked.options.records)?.join(&asked.tree);
+    fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
+    Ok(Context {
+        disk: std::cell::OnceCell::new(),
+        judged: std::cell::OnceCell::new(),
+        store: asked.store,
+        writer: asked.writer,
+        root: loaded.root,
+        asked_base: loaded.asked_base,
+        base: loaded.base,
+        tree: asked.tree,
+        dir,
+        bun: &asked.options.tools.bun,
+        pin: pinned("bun")?,
+        changes: loaded.changes,
+        lintable: asked.lintable,
+        format: asked.format,
+        pick: loaded.pick,
+        head_packages: loaded.head_packages,
+        is_emptied,
+        untyped: loaded.untyped.into_iter().map(|one| one.package).collect(),
+        has_package: loaded.has_package,
+    })
+}
+
+/// The types job of `check` by itself, for a caller that needs no other answer. It stores nothing
+/// and reads no stored answer. `None` stands for a project that the job does not apply to.
+pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckError> {
+    let loaded = work::load(&options.root, &options.base)?;
+    if loaded.changes.is_empty() || !loaded.has_types() {
+        return Ok(None);
+    }
+    if lacks_packages(&loaded)? {
+        return Err(CheckError(format!(
+            "no packages are installed in {}, so the types cannot be judged. Next step: {INSTALL_STEPS}.",
+            git::shown(&loaded.root)
+        )));
+    }
+    let hasher = TreeHasher::new(&loaded.root);
+    let asked = Asked {
+        options,
+        writer: origin::current()?,
+        store: None,
+        tree: hasher.hash()?,
+        lintable: Vec::new(),
+        format: Split::default(),
+    };
+    let context = context(loaded, asked)?;
+    let job = booking::run(
+        &context.root,
+        jobs::TYPES,
+        context.pick.packages(),
+        |lease| types_job(&context, &mut BTreeSet::new(), lease),
+    )?;
+    if hasher.hash()? != context.tree {
+        return Err(CheckError(
+            "a file changed during the run, so the types are not judged. Next step: finish the edit, then run the command again.".into(),
+        ));
+    }
+    Ok(Some(job.outcome))
+}
+
+/// A manifest names a package to install, and no folder of installed packages is there.
+fn lacks_packages(loaded: &work::Loaded) -> Result<bool, CheckError> {
+    const TABLES: [&str; 3] = ["dependencies", "devDependencies", "optionalDependencies"];
+    if key::installed(&loaded.root, &git::repository(&loaded.root)?) {
+        return Ok(false);
+    }
+    let names_one = |package: &String| {
+        let manifest = loaded.text(&graph::join(package, "package.json"));
+        let manifest: Option<serde_json::Value> =
+            manifest.and_then(|text| serde_json::from_str(&text).ok());
+        TABLES.iter().any(|table| {
+            let held = manifest.as_ref().and_then(|manifest| manifest.get(table));
+            held.and_then(serde_json::Value::as_object)
+                .is_some_and(|entries| !entries.is_empty())
+        })
+    };
+    let root = String::new();
+    Ok(std::iter::once(&root)
+        .chain(&loaded.head_packages)
+        .any(names_one))
+}
+
 pub fn run(options: &Options) -> Result<Summary, CheckError> {
     run_as(options, origin::current()?, std::env::var_os("CI"))
 }
@@ -183,47 +280,19 @@ pub(crate) fn run_checks(
     }
     ledger.plan(&loaded.asked_base, expected.clone());
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
-    let is_emptied = loaded.is_emptied();
-    let has_types = loaded.has_types();
     let mut unjudged = loaded.unjudged();
     unjudged.extend(scope.unjudged(&loaded.changes));
-    let work::Loaded {
-        root,
-        asked_base,
-        base,
-        changes,
-        pick,
-        head_packages,
-        diff_identity,
-        untyped,
-        has_package,
-        ..
-    } = loaded;
-
-    let dir = work::absolute(&options.records)?.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let dir = fs::canonicalize(dir).map_err(io)?;
-    let mut context = Context {
-        disk: std::cell::OnceCell::new(),
-        judged: std::cell::OnceCell::new(),
-        store: store.as_ref(),
+    let has_types = loaded.has_types();
+    let diff_identity = loaded.diff_identity.clone();
+    let asked = Asked {
+        options,
         writer,
-        root,
-        asked_base,
-        base,
+        store: store.as_ref(),
         tree,
-        dir,
-        bun: &options.tools.bun,
-        pin: pinned("bun")?,
-        changes,
         lintable,
         format,
-        pick,
-        head_packages,
-        is_emptied,
-        untyped: untyped.into_iter().map(|one| one.package).collect(),
-        has_package,
     };
+    let mut context = context(loaded, asked)?;
 
     let mut lines = Vec::new();
     let mut passed = true;

@@ -4,8 +4,8 @@ use crate::git;
 use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
-use crate::work::{self, CheckError, RunLedger, Summary, TempFolder, Tool, io};
-use crate::{jobs, origin, tsc};
+use crate::work::{self, CheckError, Summary, TempFolder, Tool, io};
+use crate::{jobs, tsc};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,7 +29,8 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     ready(&root)?;
     let mut lines = Vec::new();
     let mut changes = BTreeMap::new();
-    for (file, keys) in wanted(&types(options)?) {
+    let before = types(options)?;
+    for (file, keys) in before.iter().flat_map(wanted) {
         let old = git::read_project_file(&root, &file)
             .ok_or_else(|| CheckError(format!("{file} is no regular file of the project")))?;
         let new = std::str::from_utf8(&old)
@@ -66,6 +67,9 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             .filter(|((_, old), (_, new))| old != new)
             .map(|((file, old), (_, new))| (file, Change { old, new })),
     );
+    if before.is_none() {
+        lines.push("hard-eng setup: no type job applies to this project.".into());
+    }
     if changes.is_empty() {
         lines.push("hard-eng setup: nothing to change, so there is no commit.".into());
     } else {
@@ -75,7 +79,10 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             counted(changes.len(), "file")
         ));
     }
-    let (is_kept, is_done) = judged(options, &root, &changes, &mut lines).unwrap_or_else(|error| {
+    // With no change the types are as the first run of the job found them.
+    let known = if changes.is_empty() { before } else { None };
+    let judged = judged(options, &root, &changes, known, &mut lines);
+    let (is_kept, is_done) = judged.unwrap_or_else(|error| {
         lines.push(format!(
             "The files are ready, but they were not judged after that: {error}"
         ));
@@ -96,6 +103,7 @@ fn judged(
     options: &Options,
     root: &Path,
     changes: &BTreeMap<String, Change>,
+    known: Option<Places>,
     lines: &mut Vec<String>,
 ) -> Result<(bool, bool), CheckError> {
     let mut by_hook = Texts::new();
@@ -120,7 +128,10 @@ fn judged(
             untidy.join(", ")
         ));
     }
-    let left = types(options)?;
+    let left = match known {
+        Some(left) => left,
+        None => types(options)?.unwrap_or_default(),
+    };
     if !left.is_empty() {
         lines.push(format!(
             "{} of js-types {} left. Each one stops the first change in its package, so repair them first:",
@@ -259,30 +270,25 @@ fn ready(root: &Path) -> Result<(), CheckError> {
     Ok(())
 }
 
-/// The findings of the types job for all files, as place and reason.
-fn types(options: &Options) -> Result<Places, CheckError> {
-    let mut ledger = RunLedger::default();
-    let summary = check::run_checks(options, origin::current()?, None, &mut ledger)?;
-    let told = ledger
-        .outcomes
-        .into_iter()
-        .find(|(job, _)| *job == jobs::TYPES);
-    match told {
-        None => Err(CheckError(format!(
-            "the types were not judged: {}",
-            summary.lines.first().map_or("", String::as_str)
-        ))),
-        Some((_, Outcome::Invalid(why))) => Err(CheckError(format!("{}: {why}", jobs::TYPES))),
-        Some((_, Outcome::Pass)) => Ok(Places::new()),
-        Some((_, Outcome::Findings { locations, .. })) => Ok(locations
-            .into_iter()
-            .map(|at| {
-                let place = at
-                    .line
-                    .map_or(at.file.clone(), |line| format!("{}:{line}", at.file));
-                (place, at.rule.unwrap_or_default())
-            })
-            .collect()),
+/// The findings of the types job for all files, as place and reason, or `None` with no type job.
+fn types(options: &Options) -> Result<Option<Places>, CheckError> {
+    let Some(outcome) = check::types_alone(options)? else {
+        return Ok(None);
+    };
+    match outcome {
+        Outcome::Invalid(why) => Err(CheckError(format!("{}: {why}", jobs::TYPES))),
+        Outcome::Pass => Ok(Some(Places::new())),
+        Outcome::Findings { locations, .. } => Ok(Some(
+            locations
+                .into_iter()
+                .map(|at| {
+                    let place = at
+                        .line
+                        .map_or(at.file.clone(), |line| format!("{}:{line}", at.file));
+                    (place, at.rule.unwrap_or_default())
+                })
+                .collect(),
+        )),
     }
 }
 
