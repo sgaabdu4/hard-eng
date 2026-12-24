@@ -1,7 +1,8 @@
 use crate::git::{self, Added, Change};
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location};
-use crate::rules::{self, Engine, PartialFile};
+use crate::rules::{self, Engine, PartialFile, Reading};
+use crate::tsc;
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,7 +46,7 @@ type Texts = BTreeMap<String, String>;
 type Group = (String, String, String);
 
 fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFile>), CheckError> {
-    let (found, partial) = engine
+    let (mut found, partial) = engine
         .scan(
             texts
                 .iter()
@@ -53,6 +54,16 @@ fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFil
         )
         .map_err(CheckError)?
         .into_parts();
+    let settings: Texts = texts
+        .iter()
+        .filter(|(path, _)| rules::reading(path) == Some(Reading::Settings))
+        .map(|(path, text)| (path.clone(), text.clone()))
+        .collect();
+    let (more, _) = engine
+        .scan_project(&settings)
+        .map_err(CheckError)?
+        .into_parts();
+    found.extend(more);
     Ok((found, partial))
 }
 
@@ -109,6 +120,7 @@ struct Judged {
     findings: BTreeSet<(String, u32, String)>,
     old: usize,
     notes: Vec<String>,
+    unread: Vec<Value>,
 }
 
 impl Judged {
@@ -140,9 +152,34 @@ impl Judged {
             }
         }
     }
+
+    fn unread(&mut self, partial: Vec<PartialFile>, fresh: &Fresh) {
+        for mut file in partial {
+            let name = file.file.clone();
+            let is_judged_elsewhere = tsc::is_source(&name);
+            file.ranges.retain(|range| {
+                let line = |at: &usize| u32::try_from(*at).unwrap_or(u32::MAX);
+                let (first, last) = (line(range.lines.start()), line(range.lines.end()));
+                self.unread
+                    .push(json!({ "file": name, "first": first, "last": last }));
+                match fresh.first(&name, first, last) {
+                    Some(line) if !is_judged_elsewhere => {
+                        self.block(&name, line, "unread-syntax");
+                        false
+                    }
+                    _ => true,
+                }
+            });
+            if !file.ranges.is_empty() {
+                self.notes.push(format!(
+                    "own-rules: {file}; a finding that needs this part can be missing"
+                ));
+            }
+        }
+    }
 }
 
-/// The base file of each file that has a finding on a line that Git calls new.
+/// The base file of each file that has a finding or an unread part on a line that Git calls new.
 fn moved(run: &Run<'_>, files: &BTreeSet<&str>) -> Result<BTreeMap<String, String>, CheckError> {
     if files.is_empty() || !run.changes.iter().any(|change| change.deleted) {
         return Ok(BTreeMap::new());
@@ -157,16 +194,18 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     let mut texts = Texts::new();
     for path in ruled(run.changes) {
-        if let Some(text) = source(run.root, path)? {
-            texts.insert(path.to_owned(), text);
+        match source(run.root, path)? {
+            Some(text) => drop(texts.insert(path.to_owned(), text)),
+            None => judged.block(path, 1, "unread-file"),
         }
     }
-    let (found, _) = scan(&engine, &texts)?;
+    let (found, partial) = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
     let on_new: BTreeSet<&str> = found
         .iter()
         .filter(|place| fresh.has(&place.file, place.line.unwrap_or(1)))
         .map(|place| place.file.as_str())
+        .chain(partial.iter().map(|file| file.file.as_str()))
         .collect();
     let mut sources = Texts::new();
     let moved = moved(run, &on_new)?;
@@ -193,6 +232,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         let group = (from(file), rule.to_owned(), text.to_owned());
         held.get(&group).map_or(0, BTreeSet::len)
     });
+    judged.unread(partial, &fresh);
     if judged.old > 0 {
         let word = if judged.old == 1 {
             "finding"
@@ -213,6 +253,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         "scanned": texts.len(),
         "old": judged.old,
         "findings": findings,
+        "unread": judged.unread,
         "rules_not_read": NOT_READ.map(|rule| json!({ "rule": rule, "why": NOT_READ_WHY })),
     });
     Ok((written(run, &body)?, judged.notes))
@@ -239,6 +280,7 @@ fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
         required: vec![
             ("scanned".into(), JsonType::Number),
             ("old".into(), JsonType::Number),
+            ("unread".into(), JsonType::Array),
             ("rules_not_read".into(), JsonType::Array),
         ],
         findings: "findings".into(),
