@@ -37,8 +37,7 @@ impl Ran {
         self.said
             .lines()
             .filter_map(|line| line.strip_suffix(" (own-rules)"))
-            .filter_map(|line| line.split_once(": "))
-            .filter_map(|(place, rest)| Some(format!("{place} {}", rest.split(':').next()?)))
+            .filter_map(|line| Some(line.split_once(": ")?.0.to_owned()))
             .collect()
     }
 
