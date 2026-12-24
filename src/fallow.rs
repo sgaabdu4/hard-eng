@@ -11,6 +11,9 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 pub const VERSION: &str = "3.59.1";
+/// A function over one of these is a finding. A project cannot move them.
+pub const MOST_BRANCHES: u32 = 20;
+pub const MOST_COGNITIVE: u32 = 15;
 /// With these settings no file of the project gives Fallow other ones. The risk score needs the
 /// cover of the tests, so its limit is out of reach here. The patterns make Fallow read the
 /// folders that it leaves out by their name alone.
@@ -23,9 +26,15 @@ const SETTINGS: &str = r#"{
     "ignoreDefaults": false,
     "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
   },
-  "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false }
+  "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false, LIMITS }
 }
 "#;
+
+fn settings() -> String {
+    let limits = format!(r#""maxCyclomatic": {MOST_BRANCHES}, "maxCognitive": {MOST_COGNITIVE}"#);
+    SETTINGS.replace("LIMITS", &limits)
+}
+
 /// What to change first, made from the other findings.
 const ADVICE: &str = "fallow/refactoring-target";
 const COPY: &str = "fallow/code-duplication";
@@ -398,7 +407,8 @@ pub fn run(
         own.path().join("fallow.json"),
         own.path().join("facts.json"),
     );
-    fs::write(&settings, foreign::unread_by_fallow(root, SETTINGS)?).map_err(io)?;
+    let text = foreign::unread_by_fallow(root, &self::settings())?;
+    fs::write(&settings, text).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Outcome::Invalid(NO_LIST.into()));

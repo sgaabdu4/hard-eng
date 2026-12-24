@@ -481,7 +481,7 @@ The others have limits:
 - The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
 - A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
 - React Doctor is not used. 27 rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
-- Fallow judges with its own limits for complexity and copies, and a project cannot change them.
+- The program sets the limits for complexity itself, and Fallow judges copies with its own. A project cannot change them.
 - The texts `fallow-ignore` and `@expected-unused` are findings in a string too, not only in a comment.
 - A copy between two test files or two mock files is never named.
 - The branches of an Angular template count for its complexity, but not for the risk score.
