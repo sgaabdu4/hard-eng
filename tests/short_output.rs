@@ -1,6 +1,7 @@
 mod scratch;
 mod ws;
 
+use hard_eng::record::{Evidence, Outcome};
 use hard_eng::report::Location;
 use hard_eng::rule_words;
 use hard_eng::work::{LINE_BYTES, finding_line};
@@ -82,7 +83,19 @@ fn a_finding_line_is_cut_at_its_limit_and_never_in_its_place() {
     }
     let long = "a".repeat(400);
     let line = finding_line("js-lint", &place(&long, Some("rule"), Some("words")));
-    assert_eq!(line, format!("{long}:7 ... (js-lint)"));
+    assert_eq!(line, format!("{long}:7 (js-lint)"));
+}
+
+#[test]
+fn a_path_of_any_length_that_fits_leaves_a_line_within_the_limit() {
+    for length in 1..=288 {
+        let file = "a".repeat(length);
+        let line = finding_line("js-lint", &place(&file, Some("rule"), Some("words")));
+        assert!(
+            line.len() <= LINE_BYTES && line.starts_with(&file),
+            "{line}"
+        );
+    }
 }
 
 #[test]
@@ -121,6 +134,17 @@ fn a_failed_check_is_answered_again_with_the_same_text_and_no_tool_start() -> Fi
     assert!(!told.iter().any(|part| said.contains(part)), "{said}");
     let again = repo.run("check")?;
     assert_eq!((again.status.code(), say(&again)), (Some(1), said.clone()));
+    assert!(ws::single_entry(&repo.records)?.is_some());
+    let jobs = ["js-format", "js-lint", "js-types"];
+    let records = repo.records(&jobs)?;
+    for job in jobs {
+        let record = &records[job];
+        assert_eq!(record.result, Outcome::Failure, "{job}");
+        assert!(
+            matches!(record.evidence, Evidence::StoreHit { .. }),
+            "{job}"
+        );
+    }
     let asked = repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?;
     let numbers = say(&asked);
     assert!(numbers.contains("disk walk: "), "{numbers}");
@@ -145,6 +169,21 @@ fn a_kept_failure_ends_with_the_next_change_of_the_file() -> Fine {
     assert!(out.status.success(), "{}", say(&out));
     repo.edit(LIST, |text| text.replace("\nexport const wide = 1;\n", BAD))?;
     assert_eq!(repo.run("check")?.status.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_type_check_that_misses_a_file_runs_again() -> Fine {
+    let repo = ready("short-missing")?;
+    repo.append(LIST, "\nexport { gone } from \"./gone.ts\";\n")?;
+    let numbers = [("HARD_ENG_STATS", "1")];
+    for _ in 0..2 {
+        let said = say(&repo.run_with_env("check", &numbers)?);
+        assert!(said.contains(" TS2307: "), "{said}");
+        if cfg!(target_os = "linux") {
+            assert!(said.contains("memory booking: starts, js-types "), "{said}");
+        }
+    }
     Ok(())
 }
 

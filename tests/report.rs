@@ -576,7 +576,9 @@ fn format_hit(file: &str) -> Location {
         file: file.into(),
         line: None,
         rule: Some("format".into()),
-        message: Some("not in the standard format. Run `bun fmt` on it".into()),
+        message: Some(
+            "not in the standard format. `hard-eng format` with the same --base repairs it".into(),
+        ),
     }
 }
 

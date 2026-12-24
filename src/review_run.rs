@@ -959,7 +959,10 @@ Write a file name from the top folder as in the list of changed files. In a name
         told_open(&mut out, life, change)?;
         if told_focus(&mut out, change, newest)? && objects.lacks(&newest.head, head)?.is_none() {
             let new = objects.patch(&newest.head, head)?;
-            newer = (new.len() < patch.len()).then_some((&newest.head, new));
+            // A file that was binary at the read head shows no content in the new diff alone.
+            let hidden = objects.binaries(&newest.head, head)?;
+            let is_whole = hidden.iter().all(|path| binaries.contains(path));
+            newer = (is_whole && new.len() < patch.len()).then_some((&newest.head, new));
         }
     }
     if !left_out.is_empty() {
@@ -980,7 +983,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     let (what, shown) = match newer {
         Some((read, new)) => (
             format!(
-                "The last round read the rest of {diff}. `git diff --no-ext-diff --no-textconv --no-renames {start} {head}` shows the whole diff, {} bytes.\nThe diff of the new commits, {read}..{head}",
+                "The last round read the rest of {diff}. `git diff --no-ext-diff --no-textconv --no-renames --text {start} {head}` shows the whole diff, {} bytes.\nThe diff of the new commits, {read}..{head}",
                 patch.len()
             ),
             new,

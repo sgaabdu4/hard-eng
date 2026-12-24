@@ -54,7 +54,8 @@ fn three_runs(repo: &Repo, edit: impl FnOnce(&Repo) -> Fine) -> Fine {
     edit(repo)?;
     let (second_ok, second) = run(repo)?;
     aside(repo)?;
-    let (fresh_ok, fresh) = run(repo)?;
+    let fresh = repo.run("verify")?;
+    let (fresh_ok, fresh) = (fresh.status.success(), say(&fresh));
     assert!(!fresh_ok, "expected a failure after the edit: {fresh}");
     assert_eq!(second_ok, fresh_ok, "warm: {second}\nfresh: {fresh}");
     assert!(!second.contains("result store: hit"), "{second}");

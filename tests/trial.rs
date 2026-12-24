@@ -907,7 +907,7 @@ fn a_bad_added_line_is_refused_at_the_turn_end() -> Tested {
     for (line, found) in [
         (
             "export const   wide = 1;",
-            "list.ts format: not in the standard format. Run `bun fmt` on it (js-format)",
+            "list.ts format: not in the standard format. `hard-eng format` with the same --base repairs it (js-format)",
         ),
         (
             "export const loose: any = 1;",

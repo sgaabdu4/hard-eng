@@ -880,7 +880,7 @@ pub(crate) fn stat(line: &str) {
 
 pub const LINE_BYTES: usize = 300;
 
-/// The place stays whole. The rule and its message are cut, and the record keeps the whole report.
+/// The place stays whole, also when it alone is longer. The rule and its message are cut, and the record keeps the whole report.
 pub fn finding_line(job: &str, place: &crate::report::Location) -> String {
     const CUT: &str = "...";
     let mut line = String::new();
@@ -903,16 +903,13 @@ pub fn finding_line(job: &str, place: &crate::report::Location) -> String {
     let said = parts.join(": ");
     let end = format!(" ({job})");
     let room = LINE_BYTES.saturating_sub(line.len() + 1 + end.len());
-    if !said.is_empty() {
+    if !said.is_empty() && room >= CUT.len() {
         line.push(' ');
         if said.len() <= room {
             line.push_str(&said);
         } else {
-            let mut at = room.saturating_sub(CUT.len());
-            while !said.is_char_boundary(at) {
-                at -= 1;
-            }
-            line.push_str(said[..at].trim_end());
+            let end = said.floor_char_boundary(room - CUT.len());
+            line.push_str(said.get(..end).unwrap_or_default().trim_end());
             line.push_str(CUT);
         }
     }
