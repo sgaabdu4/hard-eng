@@ -124,6 +124,9 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
     Ok(if titled.is_empty() { grouped } else { titled })
 }
 
+/// The places in the tree are those of `source`. The grammar takes a bare `&` in the text or in an attribute of JSX,
+/// such as `<p>Terms & Conditions</p>`, for the start of an entity, and it does not know a type such as
+/// `import("./x").Y[]`. Other bytes stand there for the parser.
 pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
     let grammar = if file.ends_with(".tsx") || file.ends_with(".jsx") || file.ends_with(".js") {
         tree_sitter_typescript::LANGUAGE_TSX
@@ -134,11 +137,79 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
     parser
         .set_language(&grammar.into())
         .map_err(|_| NotParsed)?;
-    let tree = parser.parse(source, None).ok_or(NotParsed)?;
-    if tree.root_node().has_error() {
-        return Err(NotParsed);
+    let mut tree = parser.parse(source, None).ok_or(NotParsed)?;
+    if !tree.root_node().has_error() {
+        return Ok(tree);
     }
-    Ok(tree)
+    let mut bytes = without_import_calls(source).into_bytes();
+    tree = parser.parse(&bytes, None).ok_or(NotParsed)?;
+    for _ in 0..MOST_ROUNDS {
+        let errors = errors(&tree);
+        let is_and = |at: &usize| bytes.get(*at) == Some(&b'&');
+        let ends = errors
+            .iter()
+            .flat_map(|range| [range.start, range.end.saturating_sub(1)]);
+        let mut found: Vec<usize> = ends.filter(is_and).collect();
+        if found.is_empty() {
+            found = errors
+                .into_iter()
+                .flatten()
+                .filter(is_and)
+                .take(1)
+                .collect();
+        }
+        if found.is_empty() {
+            break;
+        }
+        for at in found {
+            if let Some(byte) = bytes.get_mut(at) {
+                *byte = b'_';
+            }
+        }
+        tree = parser.parse(&bytes, None).ok_or(NotParsed)?;
+    }
+    (!tree.root_node().has_error())
+        .then_some(tree)
+        .ok_or(NotParsed)
+}
+
+/// A name of the same length stands for each `import("…")`. It is right as a value and as the start of a type.
+fn without_import_calls(source: &str) -> String {
+    const START: &str = "import(";
+    let mut text = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some((before, after)) = rest.split_once(START) {
+        text.push_str(before);
+        let end = after.find(')').filter(|end| {
+            let path = after.get(..*end).unwrap_or_default().trim();
+            let inner = path.trim_matches(['"', '\'']);
+            path.len() == inner.len() + 2 && !inner.contains(['"', '\'', '\n'])
+        });
+        let Some(end) = end else {
+            text.push_str(START);
+            rest = after;
+            continue;
+        };
+        text.push_str(&"_".repeat(START.len() + end + 1));
+        rest = after.get(end + 1..).unwrap_or_default();
+    }
+    text + rest
+}
+
+/// One error can hide the next one. Most files need one round.
+const MOST_ROUNDS: usize = 20;
+
+fn errors(tree: &Tree) -> Vec<Range<usize>> {
+    let mut waiting = vec![tree.root_node()];
+    let mut found = Vec::new();
+    while let Some(node) = waiting.pop() {
+        if node.is_error() {
+            found.push(node.byte_range());
+        }
+        let mut cursor = node.walk();
+        waiting.extend(node.children(&mut cursor).filter(|child| child.has_error()));
+    }
+    found
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -309,8 +380,7 @@ mod tests {
             }
             let other = format!("{before} // sum");
             let other = named("a.test.tsx", &other, "sum");
-            let is_read = before.contains('&');
-            assert_eq!(other.is_ok(), is_read, "{before}");
+            assert_eq!(other, Ok(Calls::None), "{before}");
         }
         let inner = "test('sum', () => { b(<p>Terms & Conditions</p>); })";
         assert_eq!(named("a.test.tsx", inner, "sum"), Ok(Calls::One(inner)));

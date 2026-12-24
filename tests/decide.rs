@@ -2585,6 +2585,14 @@ fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
         Ok(fs::write(path, text)?)
     })?;
     judged(&other)?.allows("Proof: this change has no criteria file.");
+    // The parser does not know this form, so nothing shows that the test is gone.
+    let unknown = landed_plans("decide-stale-plan-unknown-form", |repo| {
+        let path = repo.root.join(LANDED_TEST);
+        let text = fs::read_to_string(&path)?;
+        let text = text.replace("() => {});\n", "() => { let a: import(\"./x\").Y[]; });\n");
+        Ok(fs::write(path, text)?)
+    })?;
+    judged(&unknown)?.allows("Proof: this change has no criteria file.");
     Ok(())
 }
 
