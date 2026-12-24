@@ -257,25 +257,41 @@ impl Change {
             counting.iter().filter(from_start)
         };
         let found = same()
-            .rfind(|(_, life)| life.is_open())
+            .rfind(|(_, life)| !life.blocking().is_empty())
             .or_else(|| same().find(|(_, life)| life.has_read(self)))
             .or_else(|| same().next())
             .or(counting.first());
         found.map(|(place, _)| *place).ok_or(why)
     }
 
-    /// What a clean result says of an open point in rounds that HEAD holds and that it does not use.
-    fn left_out(&self, lives: &[Life], used: usize) -> Option<String> {
-        let mut others = lives.iter().enumerate().filter(|(place, _)| *place != used);
-        others.find_map(|(_, life)| {
-            let read = &life.rounds.last()?.head;
-            let outside = git::commits_outside(&self.top, &self.head, &[read]).ok()?;
-            (life.is_open() && !outside.contains(read)).then(|| {
-                format!(
-                    "HEAD holds the last read head {read} of other rounds that have an open must-fix point, and this result does not count them. If that change has not landed, check --base."
-                )
-            })
-        })
+    /// The open must-fix points of the other rounds that count for this base or that HEAD holds.
+    fn left_out(&self, lives: &[Life], used: usize) -> String {
+        let mut out = String::new();
+        let others = lives.iter().enumerate().filter(|(place, _)| *place != used);
+        for (_, life) in others {
+            let Some(Round { head: read, .. }) = life.rounds.last() else {
+                continue;
+            };
+            let blocking = life.blocking();
+            let is_held = || {
+                git::commits_outside(&self.top, &self.head, &[read])
+                    .is_ok_and(|outside| !outside.contains(read))
+            };
+            if blocking.is_empty() || !(is_held() || self.ended(life).is_none()) {
+                continue;
+            }
+            line(
+                &mut out,
+                &format!(
+                    "Other rounds, with the last read head {read}, have an open must-fix point, and this review does not count them. A wrong --base can be the cause."
+                ),
+            );
+            for Point { finding, .. } in &blocking {
+                told(&mut out, "must fix", &place_word(finding));
+                told(&mut out, "claim", finding.claim());
+            }
+        }
+        out
     }
 
     /// The rounds of a life count while HEAD holds the newest read head, or while the branch pointed
@@ -407,10 +423,12 @@ impl Life {
         Ok(left)
     }
 
-    fn is_open(&self) -> bool {
+    fn blocking(&self) -> Vec<Point> {
         let files = BTreeMap::new();
         let history = self.history.clone();
-        decide(&Loop { history, files }).is_ok_and(|decided| decided.step != Step::Clean)
+        let mut points = decide(&Loop { history, files }).map_or(vec![], |decided| decided.points);
+        points.retain(Point::blocks);
+        points
     }
 
     fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
@@ -532,8 +550,11 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     let left_out = change.left_out(&record.lives, place);
     match &args.act {
         Act::Show => match &life {
-            Some(life) if life.has_read(&change) => decision(life, &change, left_out.as_deref()),
-            _ => Ok((brief(&change, &objects, life.as_ref(), ended)?, false)),
+            Some(life) if life.has_read(&change) => decision(life, &change, &left_out),
+            _ => Ok((
+                brief(&change, &objects, life.as_ref(), ended, &left_out)?,
+                false,
+            )),
         },
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
@@ -568,7 +589,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 base: change.base.clone(),
                 start: change.start.clone(),
             });
-            let answer = decision(&life, &change, left_out.as_deref())?;
+            let answer = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
@@ -597,7 +618,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     ),
                 );
             }
-            let answer = decision(&life, &change, left_out.as_deref())?;
+            let answer = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
@@ -629,11 +650,7 @@ fn root_flag(args: &Args) -> String {
     root.map_or_else(String::new, |root| format!(" --root {}", shell_word(root)))
 }
 
-fn decision(
-    life: &Life,
-    change: &Change,
-    left_out: Option<&str>,
-) -> Result<(String, bool), Refusal> {
+fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, bool), Refusal> {
     let again = &change.again;
     let (decided, lines) = life.decided(change)?;
     let is_read = life.has_read(change);
@@ -685,8 +702,8 @@ fn decision(
     told_declines(&mut out, &life.history);
     told_origins(&mut out, &decided, lines.as_ref());
     let clean = is_read && decided.step == Step::Clean;
-    if let Some(words) = left_out.filter(|_| clean) {
-        line(&mut out, words);
+    if clean {
+        out.push_str(left_out);
     }
     line(&mut out, &format!("Next step: {next}"));
     Ok((out, clean))
@@ -847,6 +864,7 @@ fn brief(
     objects: &ObjectGit,
     life: Option<&Life>,
     ended: Option<String>,
+    left_out: &str,
 ) -> Result<String, Refusal> {
     let Change {
         top,
@@ -883,6 +901,12 @@ Write a file name from the top folder as in the list of changed files. In a name
     if let Some((life, newest)) = life.and_then(|life| Some((life, life.rounds.last()?))) {
         told_open(&mut out, life, change)?;
         told_focus(&mut out, change, newest)?;
+    }
+    if !left_out.is_empty() {
+        let _ = writeln!(
+            out,
+            "{left_out}Report one of these as a new finding, with no number, when it is still there.\n"
+        );
     }
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {

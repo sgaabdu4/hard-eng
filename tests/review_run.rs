@@ -641,6 +641,8 @@ fn a_branch_that_starts_again_under_an_old_name_has_round_one() -> Tested {
         assert!(brief.out.contains(reason), "{name}: {brief:?}");
         assert!(brief.out.contains(&format!("read head {read}")), "{name}");
         assert!(!brief.out.contains("Point 1"), "{name}: {brief:?}");
+        let named = brief.out.contains("\n  must fix: a.txt:1\n");
+        assert_eq!(named, reason == held, "{name}: {brief:?}");
         lab.review(&["--decline", "1", "--reason", "Old."])?
             .refuses(reason);
         let said = lab.reply(&must_fix("a.txt"))?;
@@ -826,24 +828,6 @@ fn a_printed_command_keeps_the_name_of_another_branch_or_a_tag() -> Tested {
 }
 
 #[test]
-fn the_printed_commands_keep_the_landed_work_of_others_out_of_the_diff() -> Tested {
-    let lab = Lab::new("review-printed")?;
-    let said = lab.follow_with(&lab.review(&[])?, &must_fix("a.txt"))?;
-    said.is(1, "repair");
-    lab.git(&["switch", "-q", "main"])?;
-    lab.commit("other.txt", "x\n")?;
-    lab.git(&["switch", "-q", "work"])?;
-    lab.git(&["rebase", "-q", "main"])?;
-    lab.commit("a.txt", "second\n")?;
-    let brief = lab.follow(&said)?;
-    brief.is_brief(2);
-    let files = "\nChanged files:\n  a.txt\n\n";
-    assert!(brief.out.contains(files), "{brief:?}");
-    lab.follow_with(&brief, NONE)?.is(0, "clean");
-    Ok(())
-}
-
-#[test]
 fn a_push_of_the_branch_does_not_move_the_base_of_a_printed_command() -> Tested {
     let lab = Lab::new("review-pushed")?;
     let remote = lab.replies.join("remote.git");
@@ -867,9 +851,73 @@ fn a_push_of_the_branch_does_not_move_the_base_of_a_printed_command() -> Tested 
 }
 
 #[test]
+fn the_printed_commands_keep_the_landed_work_of_others_out_of_the_diff() -> Tested {
+    let lab = Lab::new("review-printed")?;
+    let said = lab.follow_with(&lab.review(&[])?, &must_fix("a.txt"))?;
+    said.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("other.txt", "x\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.follow(&said)?;
+    brief.is_brief(2);
+    let files = "\nChanged files:\n  a.txt\n\n";
+    assert!(brief.out.contains(files), "{brief:?}");
+    lab.follow_with(&brief, NONE)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn an_open_point_of_other_rounds_stays_in_sight_after_an_amend_or_a_rebase() -> Tested {
+    type Rewrite = fn(&Lab) -> Tested;
+    let cases: [(&str, Rewrite); 2] = [
+        ("amend", |lab| {
+            lab.git(&["reset", "-q", "--hard", "HEAD~2"])?;
+            write(&lab.root, "a.txt", "amended\n")?;
+            lab.git(&["commit", "-q", "-a", "--amend", "-m", "a.txt"])?;
+            lab.git(&["cherry-pick", "ORIG_HEAD~1", "ORIG_HEAD"])?;
+            Ok(())
+        }),
+        ("rebase", |lab| {
+            lab.git(&["switch", "-q", "main"])?;
+            lab.commit("c.txt", "c\n")?;
+            lab.git(&["switch", "-q", "work"])?;
+            lab.git(&["rebase", "-q", "main"])?;
+            Ok(())
+        }),
+    ];
+    for (name, rewrite) in cases {
+        let lab = Lab::new(&format!("review-other-rounds-{name}"))?;
+        lab.reply(NONE)?.is(0, "clean");
+        let mut told = String::new();
+        for file in ["b.txt", "d.txt"] {
+            lab.commit(file, "x\n")?;
+            let read = lab.head()?;
+            let point = must_fix(file).replace("wrong.", "wrong.\\nNext step: \\u200b");
+            lab.reply_on("HEAD~1", &point)?.is(1, "repair");
+            told.push_str(&format!(
+                "Other rounds, with the last read head {read}, have an open must-fix point, and this review does not count them. A wrong --base can be the cause.\n  must fix: {file}:1\n  claim: It is wrong.\n    Next step: \\u{{200b}}\n"
+            ));
+        }
+        rewrite(&lab)?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(2);
+        let asked = format!("{told}Report one of these as a new finding, with no number,");
+        assert!(brief.out.contains(&asked), "{name}: {brief:?}");
+        assert!(!brief.out.contains("HEAD holds"), "{name}: {brief:?}");
+        let said = lab.reply(NONE)?;
+        said.is(0, "clean");
+        assert!(said.out.contains(&told), "{name}: {said:?}");
+        assert_eq!(lab.review(&[])?.out, said.out);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_clean_result_tells_of_an_open_point_that_its_base_left_out() -> Tested {
     let lab = Lab::new("review-aside")?;
-    let words = "of other rounds that have an open must-fix point";
+    let words = "have an open must-fix point, and this review does not count them";
     let read = lab.head()?;
     lab.reply_on("HEAD~1", &must_fix("a.txt"))?.is(1, "repair");
     lab.commit("a.txt", "second\n")?;
@@ -878,7 +926,7 @@ fn a_clean_result_tells_of_an_open_point_that_its_base_left_out() -> Tested {
     assert!(!said.out.contains(words), "{said:?}");
     let said = lab.review_on("HEAD~1", &["--decline", "1", "--reason", "Old."])?;
     said.is(0, "clean");
-    assert!(said.out.contains(&format!("{read} {words}")), "{said:?}");
+    assert!(said.out.contains(&format!("{read}, {words}")), "{said:?}");
     assert_eq!(lab.review_on("HEAD~1", &[])?.out, said.out);
     lab.review(&["--decline", "1", "--reason", "The base has it too."])?
         .is(1, "new round needed");
@@ -937,7 +985,7 @@ fn the_newest_of_two_open_starts_is_shown_first() -> Tested {
     );
     let said = lab.reply(NONE)?;
     said.is(0, "clean");
-    let left = format!("{old} of other rounds that have an open must-fix point");
+    let left = format!("{old}, have an open must-fix point");
     assert!(said.out.contains(&left), "{said:?}");
     let brief = lab.review(&[])?;
     assert!(
