@@ -3,6 +3,7 @@ mod support;
 mod ws;
 
 use hard_eng::install::{START, marked_block};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -1674,6 +1675,17 @@ const NEW_HOOKS: &str = r#"{
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -1701,13 +1713,39 @@ const NEW_HOOKS: &str = r#"{
 }
 "#;
 
+/// The group for the question tool, which only Claude Code has.
+const NEW_QUESTIONS: &str = r#",
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
+fn new_hooks(name: &str) -> String {
+    if name == ".codex/hooks.json" {
+        return NEW_HOOKS.to_owned();
+    }
+    let start = NEW_HOOKS.strip_suffix("\n  }\n}\n").unwrap_or_default();
+    format!("{start}{NEW_QUESTIONS}")
+}
+
 #[test]
-fn install_writes_the_same_hooks_for_both_clients_and_a_second_run_writes_nothing() -> Tested {
+fn install_writes_the_hooks_of_each_client_and_a_second_run_writes_nothing() -> Tested {
     let root = scratch::scratch("install-hooks-new")?;
     installed(&root)?;
     let mut first = Vec::new();
     for name in HOOK_FILES {
-        assert_eq!(read(&root, name)?, NEW_HOOKS, "{name}");
+        assert_eq!(read(&root, name)?, new_hooks(name), "{name}");
         first.push(fs::metadata(root.join(name))?.ino());
     }
     assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
@@ -1723,6 +1761,49 @@ fn install_writes_the_same_hooks_for_both_clients_and_a_second_run_writes_nothin
         "hard-eng install: wrote .claude/settings.json\n",
         "the words on Codex come only with its file"
     );
+    Ok(())
+}
+
+#[test]
+fn a_hook_file_of_the_earlier_form_gets_the_new_events_and_keeps_the_rest() -> Tested {
+    let root = scratch::scratch("install-hooks-upgrade")?;
+    for name in HOOK_FILES {
+        let mut old: Value = serde_json::from_str(NEW_HOOKS)?;
+        let hooks = old["hooks"].as_object_mut().ok_or("no hooks")?;
+        hooks.remove("UserPromptSubmit").ok_or("no event")?;
+        support::write(&root, name, &format!("{old:#}\n"))?;
+    }
+    assert_ne!(installed(&root)?, "hard-eng install: unchanged\n");
+    for name in HOOK_FILES {
+        let now: Value = serde_json::from_str(&read(&root, name)?)?;
+        let wanted: Value = serde_json::from_str(&new_hooks(name))?;
+        assert_eq!(now, wanted, "{name}");
+    }
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
+fn a_wrapper_of_the_person_for_an_answer_event_leaves_no_own_group_beside_it() -> Tested {
+    let root = scratch::scratch("install-hooks-answers")?;
+    let name = ".claude/settings.json";
+    let wrapper = |matcher: &str| serde_json::json!([{ "matcher": matcher, "hooks": [{ "type": "command", "command": "env hard-eng hook" }] }]);
+    for (matcher, count) in [
+        ("AskUserQuestion", 1),
+        ("Edit|AskUserQuestion", 1),
+        ("", 1),
+        ("Edit", 2),
+    ] {
+        let text = serde_json::json!({ "hooks": {
+            "UserPromptSubmit": wrapper("x"), "PostToolUse": wrapper(matcher),
+        }});
+        support::write(&root, name, &text.to_string())?;
+        installed(&root)?;
+        let now: Value = serde_json::from_str(&read(&root, name)?)?;
+        let groups = |event: &str| now["hooks"][event].as_array().map(Vec::len);
+        assert_eq!(groups("UserPromptSubmit"), Some(1), "{now}");
+        assert_eq!(groups("PostToolUse"), Some(count), "{matcher}: {now}");
+    }
     Ok(())
 }
 
@@ -1745,6 +1826,16 @@ const OWN_START: &str = r#"            {
                     }
                 ]
             }"#;
+const OWN_QUESTION: &str = r#"            {
+                "matcher": "AskUserQuestion",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 10
+                    }
+                ]
+            }"#;
 const OWN_STOP: &str = r#"            {
                 "hooks": [
                     {
@@ -1757,7 +1848,7 @@ const OWN_STOP: &str = r#"            {
 
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(
-        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [{{\"hooks\": []}}]\n    }},\n    \"limit\": 1.50\n}}",
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_QUESTION}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
         guards.join(",\n"),
         stops.join(",\n"),
     )

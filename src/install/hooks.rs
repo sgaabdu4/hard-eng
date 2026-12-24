@@ -26,16 +26,31 @@ fn handler(seconds: String) -> CstInputValue {
     json!({ "type": "command", "command": COMMAND, "timeout": (CstInputValue::Number(seconds)) })
 }
 
-fn wanted() -> [(&'static str, CstInputValue); 3] {
+/// The events of one file, each with its tool. Only Claude Code has the question tool.
+fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
     let short = || handler(SHORT.to_string());
-    [
-        ("SessionStart", json!({ "hooks": [(short())] })),
+    let mut events = vec![
+        ("SessionStart", "", json!({ "hooks": [(short())] })),
+        ("UserPromptSubmit", "", json!({ "hooks": [(short())] })),
         (
             "PreToolUse",
+            "Bash",
             json!({ "matcher": "Bash", "hooks": [(short())] }),
         ),
-        ("Stop", json!({ "hooks": [(handler(turn_end_seconds()))] })),
-    ]
+        (
+            "Stop",
+            "",
+            json!({ "hooks": [(handler(turn_end_seconds()))] }),
+        ),
+    ];
+    if name == CLAUDE {
+        events.push((
+            "PostToolUse",
+            "AskUserQuestion",
+            json!({ "matcher": "AskUserQuestion", "hooks": [(short())] }),
+        ));
+    }
+    events
 }
 
 /// The text of a hook file with the hooks of Hard Eng, and each other byte as it was where the form allows it.
@@ -73,11 +88,11 @@ pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, Instal
     let hooks = object
         .object_value_or_create("hooks")
         .ok_or_else(|| shape(name, "hooks"))?;
-    for (event, group) in wanted() {
+    for (event, tool, group) in wanted(name) {
         let groups = hooks
             .array_value_or_create(event)
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
-        place_group(event, &groups, group);
+        place_group(event, tool, &groups, group);
     }
     Ok(root.to_string())
 }
@@ -134,13 +149,14 @@ fn place_antigravity(object: &CstObject, value: &Value) -> Result<(), InstallErr
     });
     let hooks: Vec<_> = hooks.collect();
     let short = || handler(SHORT.to_string());
-    for (event, wanted) in [
-        ("SessionStart", short()),
+    for (event, tool, wanted) in [
+        ("SessionStart", "", short()),
         (
             "PreToolUse",
+            "run_command",
             json!({ "matcher": "run_command", "hooks": [(short())] }),
         ),
-        ("Stop", handler(turn_end_seconds())),
+        ("Stop", "", handler(turn_end_seconds())),
     ] {
         let mut is_there = false;
         for (name, hook) in &hooks {
@@ -148,7 +164,7 @@ fn place_antigravity(object: &CstObject, value: &Value) -> Result<(), InstallErr
                 continue;
             };
             is_there |= self::value(hook).get("enabled") != Some(&Value::Bool(false))
-                && has_wrapper(event, "run_command", &entries);
+                && has_wrapper(event, tool, &entries);
             if name != NAME {
                 remove_own(&entries, None);
             }
@@ -252,13 +268,12 @@ fn is_own(handler: &CstNode) -> bool {
     guard::is_pair(&command) && matches!(&*guard::programs(&command), [only] if is_hook(only))
 }
 
-/// Whether the entry runs for each start or end of a session or turn, or for the shell tool of the client.
-fn reaches(event: &str, shell: &str, entry: &Value) -> bool {
+/// Whether the entry runs for each event of its kind, or for the tool that Hard Eng needs.
+fn reaches(event: &str, tool: &str, entry: &Value) -> bool {
     let matcher = entry.get("matcher").and_then(Value::as_str);
     let mut parts = matcher.unwrap_or_default().split('|');
-    event == "Stop"
-        || parts
-            .any(|part| ["", "*", ".*"].contains(&part) || event == "PreToolUse" && part == shell)
+    ["Stop", "UserPromptSubmit"].contains(&event)
+        || parts.any(|part| ["", "*", ".*"].contains(&part) || part == tool)
 }
 
 /// The handlers of an entry: those in its list, or the entry itself.
@@ -271,9 +286,9 @@ fn handlers(entry: &CstNode) -> Option<Vec<CstNode>> {
 }
 
 /// Whether a command of the person starts the hook among other programs.
-fn has_wrapper(event: &str, shell: &str, entries: &CstArray) -> bool {
+fn has_wrapper(event: &str, tool: &str, entries: &CstArray) -> bool {
     entries.elements().iter().any(|entry| {
-        reaches(event, shell, &value(entry))
+        reaches(event, tool, &value(entry))
             && handlers(entry).into_iter().flatten().any(|handler| {
                 let programs = guard::programs(&command(&value(&handler)));
                 !is_own(&handler) && programs.iter().any(|words| is_hook(words))
@@ -335,8 +350,8 @@ fn put_own(entries: &CstArray, wanted: CstInputValue) {
 }
 
 /// Leaves one group of Hard Eng in the event, or none beside a wrapper of the person.
-fn place_group(event: &str, groups: &CstArray, wanted: CstInputValue) {
-    if has_wrapper(event, "Bash", groups) {
+fn place_group(event: &str, tool: &str, groups: &CstArray, wanted: CstInputValue) {
+    if has_wrapper(event, tool, groups) {
         remove_own(groups, None);
     } else {
         put_own(groups, wanted);
