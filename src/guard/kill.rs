@@ -68,7 +68,15 @@ const HARMLESS: [&str; 12] = [
     "-n0",
 ];
 
-/// Refuses to stop processes that are picked by their name.
+/// How processes are picked that can belong to another agent.
+#[derive(Clone, Copy, PartialEq)]
+enum Pick {
+    Name,
+    /// The children of process 1 and of the kernel: whatever lost its own parent.
+    Orphans,
+}
+
+/// Refuses to stop processes that are picked by their name, or as those that have no parent of their own.
 pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     let mut started = call.clone();
     unwrap(&mut started, &mut Vec::new());
@@ -77,19 +85,45 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     if !["kill", "pkill", "killall"].contains(&name) || is_harmless(words) {
         return None;
     }
-    let is_refused = match name {
-        "pkill" => !is_by_number(words),
-        "killall" => true,
+    let pick = match name {
+        "pkill" => picked(words),
+        "killall" => Some(Pick::Name),
         _ => {
-            words.iter().any(|word| is_found(reading, word, call.at))
-                || is_fed(reading, words, call.at)
+            let mut found = words.iter();
+            let found = found.find_map(|word| found_by(reading, word, call.at));
+            found.or_else(|| fed_by(reading, words, call.at))
         }
+    }?;
+    let why = match pick {
+        Pick::Name => "picks processes by their name",
+        Pick::Orphans => "picks the processes of every agent whose parent has ended",
     };
-    is_refused.then(|| {
-        Refusal::Named(format!(
-            "This `{name}` picks processes by their name, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & echo $!`, then `kill <that number>`."
-        ))
-    })
+    Some(Refusal::Named(format!(
+        "This `{name}` {why}, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & echo $!`, then `kill <that number>`."
+    )))
+}
+
+/// How `pkill` and `pgrep` pick, or none when the words give a number that only the agent has.
+fn picked(words: &[Word]) -> Option<Pick> {
+    let arguments = pick_arguments(words);
+    let is_orphans = |argument: &Argument| {
+        matches!(argument, Argument::Value(name, value)
+            if ["-P", "--parent"].contains(&&**name) && names_no_parent(value))
+    };
+    let by_number = |argument: &Argument| matches!(argument, Argument::Value(name, _) if BY_NUMBER.contains(&&**name));
+    if arguments.iter().any(is_orphans) {
+        Some(Pick::Orphans)
+    } else if arguments.iter().any(by_number) {
+        None
+    } else {
+        Some(Pick::Name)
+    }
+}
+
+/// Whether a list of parents holds process 1 or the kernel.
+fn names_no_parent(value: &Word) -> bool {
+    let mut numbers = value.text.split([',', ' ']);
+    numbers.any(|number| number.parse::<u32>().is_ok_and(|number| number < 2))
 }
 
 fn is_harmless(words: &[Word]) -> bool {
@@ -100,7 +134,7 @@ fn is_harmless(words: &[Word]) -> bool {
     zero || words.iter().any(|word| HARMLESS.contains(&&*word.text))
 }
 
-fn is_by_number(words: &[Word]) -> bool {
+fn pick_arguments(words: &[Word]) -> Vec<Argument> {
     let is_signal = |word: &&Word| {
         let name = word.text.strip_prefix('-').unwrap_or_default();
         let is_number = name.chars().all(|c| c.is_ascii_digit());
@@ -112,38 +146,35 @@ fn is_by_number(words: &[Word]) -> bool {
         .filter(|word| !is_signal(word))
         .cloned()
         .collect();
-    scan(&words, PICK, false).0.iter().any(
-        |argument| matches!(argument, Argument::Value(name, _) if BY_NUMBER.contains(&&**name)),
-    )
+    scan(&words, PICK, false).0
 }
 
-/// A word that is the output of a search by name, or a variable that holds it.
-fn is_found(reading: &Reading, word: &Word, at: usize) -> bool {
+/// How the search picks whose output is this word, or is in a variable of it.
+fn found_by(reading: &Reading, word: &Word, at: usize) -> Option<Pick> {
     let searches = |word: &Word| {
-        word.source.contains(['(', '`'])
-            && shell::read(&word.source).is_ok_and(|inner| is_search(inner.calls.iter()))
+        let is_made = word.source.contains(['(', '`']);
+        let inner = is_made.then(|| shell::read(&word.source).ok()).flatten()?;
+        search(inner.calls.iter())
     };
     let given = |part: &Part| match part {
-        Part::Variable { name, .. } => reading.sources(name, at).into_iter().any(searches),
-        Part::Text(_) => false,
+        Part::Variable { name, .. } => reading.sources(name, at).into_iter().find_map(searches),
+        Part::Text(_) => None,
     };
-    searches(word) || word.parts.iter().any(given)
+    searches(word).or_else(|| word.parts.iter().find_map(given))
 }
 
-/// True when the PIDs come through a pipe from a search by name.
-fn is_fed(reading: &Reading, words: &[Word], at: usize) -> bool {
+/// How the search picks that gives the PIDs through a pipe.
+fn fed_by(reading: &Reading, words: &[Word], at: usize) -> Option<Pick> {
     let from = |before: &Range<usize>| {
         let calls = reading.calls.iter();
-        is_search(calls.filter(|call| before.contains(&call.at)))
+        search(calls.filter(|call| before.contains(&call.at)))
     };
-    words.iter().any(|word| word.text.contains(RUN_TIME))
-        && reading
-            .pipes
-            .iter()
-            .any(|(before, part)| part.contains(&at) && from(before))
+    let is_open = words.iter().any(|word| word.text.contains(RUN_TIME));
+    let mut pipes = reading.pipes.iter().filter(|_| is_open);
+    pipes.find_map(|(before, part)| from(before).filter(|_| part.contains(&at)))
 }
 
-fn is_search<'c>(calls: impl Iterator<Item = &'c Call>) -> bool {
+fn search<'c>(calls: impl Iterator<Item = &'c Call>) -> Option<Pick> {
     let mut lists = false;
     let mut picks = false;
     for call in calls {
@@ -153,8 +184,8 @@ fn is_search<'c>(calls: impl Iterator<Item = &'c Call>) -> bool {
             continue;
         };
         match program(&first.text) {
-            "pidof" => return true,
-            "pgrep" if !is_by_number(words) => return true,
+            "pidof" => return Some(Pick::Name),
+            "pgrep" if picked(words).is_some() => return picked(words),
             "ps" => {
                 let (arguments, _) = scan(words, LIST, false);
                 let has = |options: &[&str]| {
@@ -164,7 +195,14 @@ fn is_search<'c>(calls: impl Iterator<Item = &'c Call>) -> bool {
                     })
                 };
                 if has(&["-C"]) {
-                    return true;
+                    return Some(Pick::Name);
+                }
+                let is_orphans = |argument: &Argument| {
+                    matches!(argument, Argument::Value(name, value)
+                        if name == "--ppid" && names_no_parent(value))
+                };
+                if arguments.iter().any(is_orphans) {
+                    return Some(Pick::Orphans);
                 }
                 let is_number = |argument: &Argument| {
                     matches!(argument, Argument::Operand(word)
@@ -178,5 +216,5 @@ fn is_search<'c>(calls: impl Iterator<Item = &'c Call>) -> bool {
             _ => {}
         }
     }
-    lists && picks
+    (lists && picks).then_some(Pick::Name)
 }
