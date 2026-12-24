@@ -334,3 +334,11 @@
 - A version that fixes a known fault skips the release age. Each later version outside the affected range counts, also of another major line, not only the first fixed one. So a bad release that no list holds yet passes for a package that the project holds a faulty version of. A fix whose advisory names no kind of fault waits for the release age like any other version.
 - Only the root `bunfig.toml` can ask for more than three days. A duration written as text, such as `"3d"`, is refused, although Bun reads it.
 - An entry of the lock counts as new when its name, version or integrity is not in the base lock. The age is measured with the clock of the machine. The lookups run one after another.
+
+## Limits of one package
+
+- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. It must be in the compiled files of a `tsconfig.json`, and a changed line of it needs a test that loads it.
+- A test file below the root that Git ignores, for example a built copy in `dist`, runs too and can fail.
+- A project of one package whose last source file is in another language than JavaScript or TypeScript, for example only `.vue`, has nothing that a test is owed for.
+- When one package becomes several, tests that stood in a folder with no source of its own, such as `test/` at the root, can go without a finding.
+- A project with no JavaScript package, such as Python, Rust or Swift, is still refused.

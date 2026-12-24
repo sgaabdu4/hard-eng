@@ -5,7 +5,7 @@ use crate::install::START;
 use crate::project::Project;
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
-use crate::work::Summary;
+use crate::work::{self, Summary};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
@@ -255,23 +255,30 @@ fn is_time(word: &str) -> bool {
     number.is_some_and(|number| number.parse::<f64>().is_ok())
 }
 
-/// A manifest that `check` picks packages from, or a broken one.
-fn is_workspace(manifest: &[u8]) -> bool {
+/// A manifest that `check` picks packages from, or a broken one. Without workspaces the root is the one package, if the project holds source.
+fn is_checked(
+    manifest: &[u8],
+    files: impl FnOnce() -> Result<Vec<String>, GitError>,
+) -> Result<bool, GitError> {
     let fields: Result<serde_json::Map<String, Value>, _> = serde_json::from_slice(manifest);
-    fields.map_or(true, |fields| fields.contains_key("workspaces"))
+    if fields.map_or(true, |fields| fields.contains_key("workspaces")) {
+        return Ok(true);
+    }
+    Ok(files()?.iter().any(|file| work::is_own_source(file)))
 }
 
 fn has_check(root: &Path) -> bool {
     if fs::symlink_metadata(root.join("package.json")).is_err() {
         return analyzer::app(root);
     }
-    is_workspace(&git::read_project_file(root, "package.json").unwrap_or_default())
+    let manifest = git::read_project_file(root, "package.json").unwrap_or_default();
+    is_checked(&manifest, || git::tree_paths(root, ".")).unwrap_or(true)
 }
 
 /// The answer at the base, so that a change that breaks the project is not a project of another kind.
 fn had_check(root: &Path, base: &str) -> Result<bool, GitError> {
     match git::file_at(root, base, "package.json")? {
-        Some(manifest) => Ok(is_workspace(&manifest)),
+        Some(manifest) => is_checked(&manifest, || git::files_at(root, base, ".")),
         None => Ok(!git::files_at(root, base, "pubspec.yaml")?.is_empty()),
     }
 }

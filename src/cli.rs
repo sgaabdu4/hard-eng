@@ -230,7 +230,7 @@ fn plan_units(root: &std::path::Path, base: &str) -> Result<serde_json::Value, w
     let project =
         Project::read(&loaded.root).map_err(|error| work::CheckError(error.to_string()))?;
     let units: Vec<serde_json::Value> = project
-        .units_for(&loaded.pick)
+        .units_for(&loaded.pick, &loaded.known_packages())
         .iter()
         .map(|unit| serde_json::json!({ "name": unit.name, "path": unit.path }))
         .collect();

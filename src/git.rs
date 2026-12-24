@@ -695,6 +695,7 @@ pub fn read_project_file(root: &Path, relative: &str) -> Option<Vec<u8>> {
 }
 
 pub fn tree_paths(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
+    let under = if under.is_empty() { "." } else { under };
     let out = git(
         root,
         &["ls-files", "-co", "--exclude-standard", "-z", "--", under],

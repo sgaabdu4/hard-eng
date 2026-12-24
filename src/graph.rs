@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The folder of the package of a project that has no `workspaces` field: its root.
+pub const ONE_PACKAGE: &str = "";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub from: String,
@@ -64,6 +67,8 @@ pub enum Cause {
     LinkedPackage {
         path: String,
     },
+    /// The project changed between one package and workspaces, so an owner at the base says nothing about the head.
+    OtherShape,
     UnsupportedPreload {
         file: String,
         place: String,
@@ -155,6 +160,12 @@ pub fn pick_with(
         .flat_map(|state| state.packages.keys().cloned())
         .collect();
     let at_head: BTreeSet<String> = states[1].packages.keys().cloned().collect();
+    let [was_one, is_one] = states
+        .each_ref()
+        .map(|state| state.packages.contains_key(ONE_PACKAGE));
+    if was_one != is_one {
+        causes.insert(Cause::OtherShape);
+    }
 
     let mut extra: BTreeSet<(String, String)> = BTreeSet::new();
     for link in links {
@@ -293,10 +304,21 @@ pub fn owner<'a>(dirs: impl Iterator<Item = &'a String>, path: &str) -> Option<&
         return None;
     }
     dirs.filter(|dir| {
+        if dir.as_str() == ONE_PACKAGE {
+            return true;
+        }
         let dir_parts: Vec<&str> = dir.split('/').collect();
         parts.len() >= dir_parts.len() && parts[..dir_parts.len()] == dir_parts[..]
     })
     .max_by_key(|dir| dir.len())
+}
+
+pub(crate) fn shown(dir: &str) -> &str {
+    if dir.is_empty() {
+        "the project root"
+    } else {
+        dir
+    }
 }
 
 fn read_json(root: &Path, relative: &str) -> Option<Value> {
@@ -311,7 +333,7 @@ fn unreadable(side: Side, path: &str) -> Cause {
     }
 }
 
-fn join(dir: &str, name: &str) -> String {
+pub(crate) fn join(dir: &str, name: &str) -> String {
     if dir.is_empty() {
         name.to_owned()
     } else {
@@ -335,6 +357,9 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     };
 
     let mut dirs: BTreeSet<String> = BTreeSet::new();
+    if manifest.get("workspaces").is_none() {
+        dirs.insert(ONE_PACKAGE.to_owned());
+    }
     for pattern in patterns {
         match expand(root, &pattern) {
             Ok(found) => dirs.extend(found),
@@ -355,6 +380,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         let held = read_json(root, &manifest_path);
         let (name, deps) = match held.as_ref().and_then(stated) {
             Some((Some(name), deps)) => (name, deps),
+            Some((None, deps)) if dir == ONE_PACKAGE => (dir.clone(), deps),
             _ => {
                 state.problems.push(unreadable(side, &manifest_path));
                 (dir.clone(), Vec::new())

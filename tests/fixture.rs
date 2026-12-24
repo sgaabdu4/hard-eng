@@ -2,7 +2,7 @@ use hard_eng::graph::{Link, Pick, pick};
 use hard_eng::jobs;
 use hard_eng::project::Project;
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -95,7 +95,7 @@ fn the_expected_deploy_units_are_the_units_of_the_picked_packages() -> Result<()
     let project = project()?;
     let result = picked()?;
     let names: BTreeSet<String> = project
-        .units_for(&result)
+        .units_for(&result, &hard_eng::graph::packages(Path::new(FIXTURE)))
         .into_iter()
         .map(|unit| unit.name.clone())
         .collect();
@@ -122,6 +122,23 @@ fn every_expected_job_is_a_job_name_that_the_program_defines() -> Result<(), Box
 }
 
 #[test]
+fn the_unit_of_a_removed_package_is_reached() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let known: BTreeSet<String> = project
+        .deploy_units
+        .iter()
+        .map(|unit| unit.path.clone())
+        .collect();
+    let gone = project.deploy_units.first().ok_or("no unit")?;
+    let pick = Pick::Some {
+        entries: BTreeMap::new(),
+        removed: BTreeSet::from([gone.path.clone()]),
+    };
+    assert_eq!(project.units_for(&pick, &known), [gone]);
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_deploys_every_unit() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let widened = Pick::All {
@@ -130,7 +147,7 @@ fn a_widened_pick_deploys_every_unit() -> Result<(), Box<dyn Error>> {
         removed: BTreeSet::new(),
     };
     assert_eq!(
-        project.units_for(&widened).len(),
+        project.units_for(&widened, &BTreeSet::new()).len(),
         project.deploy_units.len()
     );
     Ok(())

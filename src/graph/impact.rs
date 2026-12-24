@@ -1,4 +1,4 @@
-use super::{Cause, manifest_dependencies, owner, packages, pick_with};
+use super::{Cause, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
 use crate::verify;
@@ -74,7 +74,7 @@ impl<'a> Resolver<'a> {
         let workspace = workspace
             .into_iter()
             .filter_map(|(name, dir)| {
-                let manifest = super::read_json(root, &format!("{dir}/package.json"))?;
+                let manifest = super::read_json(root, &join(&dir, "package.json"))?;
                 let exports = &manifest["exports"];
                 let entry = exports.as_str().or_else(|| exports["."].as_str())?;
                 let path = local(Path::new(&dir), entry.strip_prefix("./")?)?;
@@ -335,7 +335,7 @@ fn affected(before: &Edges, after: &Edges, mut changed: Paths, unknown: &mut Pat
 fn undeclared(root: &Path) -> Paths {
     packages(root)
         .into_iter()
-        .map(|dir| format!("{dir}/package.json"))
+        .map(|dir| join(&dir, "package.json"))
         .filter(|path| {
             !super::read_json(root, path).is_some_and(|manifest| {
                 super::DEPENDENCY_SECTIONS
@@ -412,7 +412,10 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
         .collect();
     let project = Project::read(&root).map_err(|error| CheckError(error.to_string()))?;
     let units: Paths = project
-        .units_for(&pick)
+        .units_for(
+            &pick,
+            &packages(&old).union(&packages(&root)).cloned().collect(),
+        )
         .iter()
         .map(|unit| unit.name.clone())
         .collect();

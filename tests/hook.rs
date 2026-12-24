@@ -935,13 +935,7 @@ fn a_project_that_no_check_knows_is_told_so_once_for_each_state() -> Tested {
     let kinds: [(&str, &[(&str, &str)]); 3] = [
         ("rust", &[("Cargo.toml", "[package]\nname = \"a\"\n")]),
         ("python", &[("pyproject.toml", "[project]\nname = \"a\"\n")]),
-        (
-            "single",
-            &[
-                ("package.json", "{\"name\": \"a\"}"),
-                ("index.ts", "let   a = 1;\n"),
-            ],
-        ),
+        ("tools", &[("package.json", "{\"name\": \"a\"}")]),
     ];
     for (name, files) in kinds {
         let top = scratch(&format!("hook-kind-{name}"))?;
@@ -973,6 +967,25 @@ fn a_project_that_no_check_knows_is_told_so_once_for_each_state() -> Tested {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_project_of_one_package_is_checked_and_its_loss_is_told() -> Tested {
+    let (root, data) = plain("hook-one-package")?;
+    write(&root, "package.json", "{\"name\": \"a\"}")?;
+    write(&root, "index.ts", "let   a = 1;\n")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "one"])?;
+    name_the_base(&root)?;
+    write(&root, "index.ts", "let   b = 1;\n")?;
+    let reason = Session::new(Client::Claude, &root, &data).blocked()?;
+    assert!(!reason.contains("no check"), "{reason}");
+    write(&root, "package.json", "{")?;
+    Session::new(Client::Codex, &root, &data).blocked()?;
+    fs::remove_file(root.join("package.json"))?;
+    let reason = Session::new(Client::Claude, &root, &data).blocked()?;
+    assert!(reason.contains("no longer of a kind"), "{reason}");
     Ok(())
 }
 

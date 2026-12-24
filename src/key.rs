@@ -446,7 +446,8 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
             ..
         }) => (
             format!(
-                ": the dependency {dependency} of {package} is a path or a workspace value that names no workspace package"
+                ": the dependency {dependency} of {} is a path or a workspace value that names no workspace package",
+                graph::shown(package)
             ),
             Repair::Graph,
         ),

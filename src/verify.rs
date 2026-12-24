@@ -56,14 +56,6 @@ struct Plan {
     expected: BTreeSet<String>,
 }
 
-fn label(folder: &str) -> &str {
-    if folder.is_empty() {
-        "the project root"
-    } else {
-        folder
-    }
-}
-
 pub fn is_test_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let Some((stem, extension)) = name.rsplit_once('.') else {
@@ -95,6 +87,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         tests: BTreeSet::new(),
         vanished: Vec::new(),
     };
+    let is_emptied = loaded.is_emptied();
     for package in loaded.pick.packages() {
         let now: Vec<String> = loaded
             .listed
@@ -110,12 +103,44 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             .base_files
             .iter()
             .any(|file| is_counted_test(file) && owns(&loaded.base_packages, package, file));
-        if now.is_empty() && had {
+        let is_gone = package == graph::ONE_PACKAGE && is_emptied;
+        if now.is_empty() && had && !is_gone {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
     }
+    if !is_emptied {
+        let lost = lost_with_the_shape(loaded);
+        found.vanished.extend(lost);
+        found.vanished.sort();
+        found.vanished.dedup();
+    }
     Ok(found)
+}
+
+/// The folders that lost their tests while the project changed between one package and workspaces, or got its first `package.json`. A package name of one side can have no pair on the other, so the folders of both are compared.
+fn lost_with_the_shape(loaded: &work::Loaded) -> Vec<String> {
+    let is_one = |packages: &BTreeSet<String>| packages.contains(graph::ONE_PACKAGE);
+    let is_same = is_one(&loaded.base_packages) == is_one(&loaded.head_packages);
+    if is_same && !loaded.base_packages.is_empty() {
+        return Vec::new();
+    }
+    let mut folders = loaded.known_packages();
+    folders.insert(graph::ONE_PACKAGE.to_owned());
+    let has_test = loaded.listed.iter().any(|file| is_counted_test(file));
+    let is_lost = |dir: &&String| {
+        let mut had = loaded.base_files.iter();
+        let mut now = loaded
+            .listed
+            .iter()
+            .filter(|file| owns(&folders, dir, file));
+        had.any(|file| is_counted_test(file) && owns(&folders, dir, file))
+            && !now.clone().any(|file| is_counted_test(file))
+            && (!has_test
+                || !dir.is_empty() && loaded.head_packages.contains(*dir)
+                || now.any(|file| work::is_own_source(file) && !work::is_root_settings(file)))
+    };
+    folders.iter().filter(is_lost).cloned().collect()
 }
 
 pub fn owns(packages: &BTreeSet<String>, package: &str, file: &str) -> bool {
@@ -738,7 +763,7 @@ fn start_bun(
         .arg(flag("--coverage-dir=", &coverage))
         .args(work::path_args(&plan.paths));
     let output = lease.output(command).map_err(work::bun_error)?;
-    let mut log = format!("start in {}\n", label(folder)).into_bytes();
+    let mut log = format!("start in {}\n", graph::shown(folder)).into_bytes();
     log.extend(output.stdout);
     log.extend_from_slice(&output.stderr);
     Ok((
@@ -785,7 +810,10 @@ fn plan_starts(loaded: &work::Loaded, tests: &BTreeSet<String>) -> (Vec<Plan>, B
                 expected: files,
             });
         } else {
-            shared.0.push(format!("./{package}/"));
+            shared.0.push(match package.as_str() {
+                graph::ONE_PACKAGE => "./".to_owned(),
+                _ => format!("./{package}/"),
+            });
             shared.1.extend(files);
         }
     }
@@ -876,7 +904,7 @@ fn test_job(
         };
         let part = report::read(&format, start.code, &start.junit);
         if let Outcome::Invalid(why) = &part {
-            invalid.push(format!("{why} (start in {})", label(&start.folder)));
+            invalid.push(format!("{why} (start in {})", graph::shown(&start.folder)));
             continue;
         }
         outcome = match (outcome, part) {
@@ -920,7 +948,7 @@ fn evidence_of(dir: &Path, ran: &Ran) -> Result<PathBuf, CheckError> {
     let path = dir.join("js-test.evidence.txt");
     let mut text: Vec<u8> = Vec::new();
     for start in &ran.starts {
-        text.extend(format!("start in {}\n", label(&start.folder)).into_bytes());
+        text.extend(format!("start in {}\n", graph::shown(&start.folder)).into_bytes());
         text.extend(fs::read(&start.junit).unwrap_or_default());
         text.push(b'\n');
     }
@@ -934,7 +962,10 @@ fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {
         vanished
             .iter()
             .map(|package| Location {
-                file: package.clone(),
+                file: match package.as_str() {
+                    graph::ONE_PACKAGE => "package.json".to_owned(),
+                    _ => package.clone(),
+                },
                 line: None,
                 rule: Some(LOST.to_owned()),
             })
