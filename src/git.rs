@@ -1852,7 +1852,7 @@ impl ObjectGit {
 
     /// The whole text of a change. No attribute file can hide a text file as binary here.
     pub(crate) fn patch(&self, from: &str, to: &str) -> Result<Vec<u8>, GitError> {
-        let args = ["diff", "--no-renames", "--ignore-submodules=none", from, to];
+        let args = ["diff", "--no-renames", from, to];
         finished(self.command(), &[&args[..], &["--"]].concat())
     }
 
