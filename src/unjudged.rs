@@ -243,6 +243,15 @@ pub(crate) fn left_out(files: &BTreeSet<String>) -> Option<String> {
     ))
 }
 
+/// The manifests that no Dart job can read, in folders that the change does not touch.
+pub(crate) fn broken(files: &[String]) -> Option<String> {
+    let all: Vec<&str> = files.iter().map(String::as_str).collect();
+    let shown = places("package", &all)?;
+    Some(format!(
+        "{START}{NO_JOB}: a folder with a pubspec.yaml that cannot be read counts as no Dart package, {shown}"
+    ))
+}
+
 /// One line for each language and each package. The text before the first comma stays the same while the cause does.
 pub(crate) fn lines(
     root: &Path,

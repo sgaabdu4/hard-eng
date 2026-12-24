@@ -1380,7 +1380,7 @@ When a change holds only Dart files, `verify` starts the test files that reach o
 
 A test that measures time fails on a busy machine. So the test files in a folder `performance`, `perf`, `benchmark` or `benchmarks`, and those whose name ends with `performance_test.dart` or `benchmark_test.dart`, get a start of their own with one worker, after the other tests of all packages. Their coverage counts too.
 
-- A package is a folder with a `pubspec.yaml`. One below a folder `test`, `tests` or `fixtures` is data of a test and gets no job of its own, and neither does one below a dot folder.
+- A package is a folder with a `pubspec.yaml`. One below a folder `test`, `tests` or `fixtures` is data of a test and gets no job of its own, and neither does one below a dot folder. A `pubspec.yaml` that cannot be read stops a change in its folder. For each other change that folder is no package, and a line names it.
 - A change picks its package and each package that names it as a dependency. `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `dart_test.yaml`, `build.yaml` and `tools.lock.json` count for each package below them.
 - `verify` runs all tests of each picked package that has a `test` folder with `_test.dart` files. A package that lost all its tests fails.
 - A pass of one package is stored. The key holds the files of the repository, the SDK, the packages outside and the tools of the Flutter engine. A failure is never stored, so it runs again.
