@@ -616,7 +616,7 @@ fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
     let line = last(&repo.run("verify")?, 1, false);
     assert!(line.contains(", 1 failed: js-test, 6 owed:"), "{line}");
     assert!(
-        line.contains(", js-types (no-record) run hard-eng check "),
+        line.contains(", js-types (no-record), secrets (no-record) run hard-eng check "),
         "{line}"
     );
     assert!(!line.contains(jobs::COVERED), "{line}");
