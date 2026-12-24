@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -634,8 +635,24 @@ def fill_skills(source: Path, path: str, sha: str, tree: Path) -> None:
             unpack(source / path, f"{sha}:{target[len(inside) :]}", [], link)
 
 
-def extract_tree(source: Path, commit: str, tree: Path) -> None:
-    """The hook code of one commit, as Git holds it, with each submodule skill filled from the source's own checkout, as setup installs it; compiled once, and each clone gets a copy that keeps the compiled files valid."""
+def tree_digest(tree: Path) -> str:
+    """One digest of every path in a tree, with its mode and its bytes or its link target."""
+    held: list[tuple[str, int, str]] = []
+    for current, folders, files in os.walk(tree):
+        for path in (f"{current}/{name}" for name in folders + files):
+            mode = os.lstat(path).st_mode
+            data = b""
+            if stat.S_ISLNK(mode):
+                data = os.fsencode(os.readlink(path))
+            elif stat.S_ISREG(mode):
+                data = Path(path).read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            held.append((os.path.relpath(path, tree), mode, digest))
+    return hashlib.sha256(json.dumps(sorted(held)).encode()).hexdigest()
+
+
+def extract_tree(source: Path, commit: str, tree: Path) -> str:
+    """The hook code of one commit, as Git holds it, with each submodule skill filled from the source's own checkout, as setup installs it; compiled once, and each clone gets a copy that keeps the compiled files valid. Returns the digest of the tree without the compiled files."""
     paths = [
         name for name in OWNED if git(source, "ls-tree", "--name-only", commit, name)
     ]
@@ -645,8 +662,10 @@ def extract_tree(source: Path, commit: str, tree: Path) -> None:
         mode, _, sha = facts.split(" ")
         if mode == GITLINK:
             fill_skills(source, path, sha, tree)
+    digest = tree_digest(tree)
     if not compileall.compile_dir(tree / ".hooks", quiet=2, force=True):
         raise ValueError(f"the hook modules of {commit} do not compile")
+    return digest
 
 
 def installed_paths(tree: Path, folders: tuple[str, ...]) -> set[str]:
