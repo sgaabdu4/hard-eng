@@ -321,7 +321,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
     assert_eq!(
         said,
-        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
     let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
@@ -365,6 +365,16 @@ fn install_replaces_an_old_block_in_place_and_keeps_the_project_lines() -> Teste
 }
 
 #[test]
+fn install_asks_for_a_commit_of_what_it_wrote() -> Tested {
+    let root = scratch::scratch("install-commit")?;
+    let said = installed(&root)?;
+    let asked = "Commit the files that it wrote, so that each clone and each worktree has them.";
+    assert!(said.contains(asked), "{said}");
+    assert!(!installed(&root)?.contains(asked));
+    Ok(())
+}
+
+#[test]
 fn a_second_install_writes_nothing() -> Tested {
     let root = scratch::scratch("install-twice")?;
     support::write(&root, "AGENTS.md", "own line\n")?;
@@ -394,6 +404,10 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
         ("src/main.rs", "fn main() {}\n"),
         (".claude/settings.json", "{}\n"),
         (".codex/config.toml", "\n"),
+        (
+            ".mcp.json",
+            "{\"mcpServers\": {\"a\": {\"command\": \"npx\", \"args\": [\"-y\", \"b\"]}}}\n",
+        ),
         (".agents/skills/own/SKILL.md", "own skill\n"),
         ("nested/AGENTS.md", "nested rules\n"),
     ] {
@@ -1858,7 +1872,7 @@ fn install_writes_the_hooks_of_each_client_and_a_second_run_writes_nothing() -> 
     fs::remove_file(root.join(".claude/settings.json"))?;
     assert_eq!(
         installed(&root)?,
-        "hard-eng install: wrote .claude/settings.json\n",
+        "hard-eng install: wrote .claude/settings.json\nCommit the files that it wrote, so that each clone and each worktree has them.\n",
         "the words on Codex come only with its file"
     );
     Ok(())
@@ -1894,7 +1908,7 @@ fn an_installed_matcher_with_no_page_tool_is_updated() -> Tested {
     support::write(&root, name, &earlier)?;
     assert_eq!(
         installed(&root)?,
-        "hard-eng install: wrote .claude/settings.json\n"
+        "hard-eng install: wrote .claude/settings.json\nCommit the files that it wrote, so that each clone and each worktree has them.\n"
     );
     assert_eq!(read(&root, name)?, now);
     Ok(())
