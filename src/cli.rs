@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] (a report only: it ends 0 also when a planted fault survived, because it blocks nothing) | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` is for live data, and a refusal names `eval`.
@@ -40,6 +40,9 @@ fn command(args: &[String]) -> ExitCode {
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
+        ["faults", rest @ ..] => {
+            run_job_command("faults", rest, false, bun_tools, crate::planted_run::report)
+        }
         ["whole", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
             run_job_command("whole", &words, true, Rc::clone, |asked| {
