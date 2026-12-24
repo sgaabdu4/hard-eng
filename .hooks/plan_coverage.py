@@ -21,7 +21,7 @@ FORMS = (
     "`- <item>: In scope — <exact words from the Acceptance + steps line that "
     "names and proves it>`, `- <item>: Later — user|client, <place of the "
     "decision>`, `- <item>: Proposal — <your own rule, limit or exclusion>; yes — "
-    "user|client, <place of the answer>` or `- <item>: Open — <question for the "
+    'user|client, <place of the answer>, "<their words>"` or `- <item>: Open — <question for the '
     f"client or the user>`. {OWNER_FORMS}"
 )
 ROWS = (
@@ -107,7 +107,7 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
                 "`Handoff: Approval` (`Clarification` while an `Open` row "
                 "waits), copy the proposal of this row into Blockers as a "
                 f"question and ask the user. {ASK}. After a yes, add `; yes — "
-                "user|client, <place of the answer>`"
+                'user|client, <place of the answer>, "<their words>"`'
             )
     return None
 

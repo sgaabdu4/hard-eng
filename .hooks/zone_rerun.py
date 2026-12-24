@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from gate_config import Gate, Group
+    from gate_times import TimeLeft
 
 ROLE = "tests-behind-utc"
 ZONE = "Etc/GMT+12"
@@ -422,10 +423,10 @@ def rerun_behind_utc(
     group: "Group",
     gate: "Gate",
     ran: list[str],
-    limit: tuple[float, str],
+    limit: "tuple[TimeLeft, str]",
 ) -> None:
     """After a tests gate passes in `check` or CI, run its changed test files against the base again at UTC-12; a result that changes fails with the zone and the files named."""
-    timeout, base = limit
+    left, base = limit
     directory = root / group["path"]
     kind = gate.get("report", {}).get("type", "")
     files = changed_test_files(root, group, base, directory, kind)
@@ -455,7 +456,7 @@ def rerun_behind_utc(
             mode="w+", encoding="utf-8", errors="replace"
         ) as log:
             result = run_gate_command(
-                ROLE, narrowed[0], narrowed[1], timeout, log, log, budget_bytes(gate)
+                ROLE, narrowed[0], narrowed[1], left(), log, log, budget_bytes(gate)
             )
             log.seek(0)
             text = log.read()

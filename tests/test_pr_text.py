@@ -332,7 +332,7 @@ def test_a_long_quoted_edge_single_quote_attribute_or_slash_label_is_refused(
 
 
 def _lines(count: int, width: int = 49) -> str:
-    return ("a" * width + "\n") * count
+    return ("- " + "a" * width + "\n") * count
 
 
 def _fold(text: str) -> str:

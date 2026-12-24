@@ -29,6 +29,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_flash.py",
         ".hooks/ui_requests.py",
         ".hooks/ui_load_frames.py",
+        ".hooks/ui_held_view.py",
         ".hooks/ui_shell.py",
         ".hooks/ui_rows.py",
         ".hooks/ui_fold.py",
@@ -45,15 +46,15 @@ TAKING_FILES = frozenset(
         ".hooks/ui_view_behind.py",
         ".hooks/ui_view_svg.py",
         ".hooks/ui_faults.py",
+        *(".hooks/ui_flush.py", ".hooks/ui_reach.py"),
         ".hooks/ui_late.py",
+        ".hooks/ui_one_state.py",
     )
 )
 REPORT_FOLDER = "docs/client-report/"
 UNBUILT_FILES = frozenset(
     (
-        "CODEOWNERS",
-        ".github/CODEOWNERS",
-        "docs/CODEOWNERS",
+        *("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS"),
         ".editorconfig",
         ".mailmap",
         ".prettierrc",

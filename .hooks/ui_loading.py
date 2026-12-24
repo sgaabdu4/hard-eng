@@ -601,7 +601,7 @@ def file_findings(name: str, parts: Parts) -> list[str]:
 
 def skeleton_parts(name: str, text: str) -> set[str]:
     """The skeleton parts that other files can use from this one."""
-    from ui_whole import EXPORT_LIST
+    from ui_exports import EXPORT_LIST
 
     parts = {part for _, part in definitions(name, text, every=False)}
     if not name.endswith((".dart", ".vue", ".svelte")):

@@ -477,10 +477,11 @@ def autonomous_problem(
     ]
     if not found:
         return f"{plan}: the Autonomous mock `{image}` is not on this machine; its `look` and measure records need it"
+    from plan_controls import look_fails
     from ui_tokens import WEB_SUFFIXES
 
     digest = hashlib.sha256(found[0].read_bytes()).hexdigest()
-    fails = _look_fails(root, digest)
+    fails = look_fails(root, digest)
     if fails:
         return (
             f"{plan}: the Autonomous mock `{image}`'s `look` record has findings: "
@@ -499,40 +500,6 @@ def autonomous_problem(
             "`Proposed:` image, then run `look` on it"
         )
     return None
-
-
-def _look_fails(root: Path, digest: str) -> list[str] | None:
-    """None when no `look` record opened the image; an empty list when one passes it; else the rules that a record fails it on."""
-    import json
-
-    from look_records import failing_images
-    from plan_controls import look_folders
-    from plans import split_rule_line
-
-    fails: list[str] | None = None
-    for folder in look_folders(root):
-        for path in folder.glob("*.json"):
-            try:
-                record = json.loads(path.read_text())
-                images = record["images"]
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
-            if not any(
-                i.get("sha256") == digest and i.get("read") is True for i in images
-            ):
-                continue
-            failing = (
-                set() if record.get("outcome") == "clean" else failing_images(record)
-            )
-            if failing is not None and digest not in failing:
-                return []
-            lines = [*record.get("rules", []), *record.get("reviewer_fails", [])]
-            fails = [
-                split_rule_line(line)[0]
-                for line in lines
-                if split_rule_line(line)[1] == "Fail"
-            ] or ["an unnamed rule"]
-    return fails
 
 
 def _redrawn(branch: Branch, plan: str, unlanded: set[str] | None) -> bool:
@@ -554,6 +521,31 @@ def _unchanged(root: Path, plans: list[str], head: str) -> bool:
         for plan in plans
         if head != "HEAD" or (root / plan).is_file()
     )
+
+
+def _unproven_mock(branch: Branch, plans: list[str], screens: set[str]) -> str | None:
+    """The first Autonomous mock of these plans that lacks its local records; none when the checkout's HEAD is judged and it is a release head."""
+    problem = next(
+        (
+            problem
+            for name in plans
+            if (
+                problem := autonomous_problem(
+                    branch.root,
+                    name,
+                    branch.lines_before(name, len(branch.commits)),
+                    screens,
+                )
+            )
+        ),
+        None,
+    )
+    if problem and branch.head == "HEAD":
+        from ship_record import skips_local_proof
+
+        if skips_local_proof(branch.root, branch.point):
+            return None
+    return problem
 
 
 def mock_first(
@@ -612,21 +604,7 @@ def mock_first(
         if not plan:
             return None
         judged = [n for n in plans if _redrawn(branch, n, unlanded)]
-        return next(
-            (
-                problem
-                for name in judged
-                if (
-                    problem := autonomous_problem(
-                        branch.root,
-                        name,
-                        branch.lines_before(name, len(branch.commits)),
-                        screens,
-                    )
-                )
-            ),
-            None,
-        )
+        return _unproven_mock(branch, judged, screens)
     return (
         f"mock first — {branch.short(screen[0])} changes screen code ({screen[1]}), "
         f"and no earlier commit of {', '.join(plans)} records an approved mock. To "

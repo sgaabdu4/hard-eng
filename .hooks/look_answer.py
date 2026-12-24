@@ -1,7 +1,7 @@
 """The reviewer's answer to a look run: its lines, the rules it decides, and why a line cannot stand."""
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import NamedTuple
 
 from look_facts import (
@@ -167,18 +167,43 @@ def part_item(part: str) -> tuple[str, Item | None]:
     return part[: found.start()], Item(text, frame.strip(), element, kind, note)
 
 
+def said(part: str) -> str:
+    """A part of a Fail line as two answers compare it: its spaces folded and no closing period."""
+    return " ".join(part.split()).rstrip(" .")
+
+
+def shown_parts(
+    rule_lines: list[str], shown: list[tuple[str, str]]
+) -> set[tuple[int, int]]:
+    """The place (line, part) of each Fail part that repeats, word for word, a part that the prompt showed under the same rule. It passed the item and cite checks when the branch first counted it, and the design words or the measured values that it rests on can have changed since."""
+    held = {(rule, said(part)) for rule, line in shown for part in fail_parts(line)[0]}
+    return {
+        (at, place)
+        for at, line in enumerate(rule_lines)
+        if split_rule_line(line)[1] == "Fail"
+        for place, part in enumerate(fail_parts(line)[0])
+        if (split_rule_line(line)[0], said(part)) in held
+    }
+
+
 Keys = Mapping[str, Mapping[str, frozenset[str]]]
 Cited = Mapping[str, Callable[[str], bool]]
 
 
-def item_problem(rule_lines: list[str], keys: Keys | None = None) -> str | None:
+def item_problem(
+    rule_lines: list[str],
+    keys: Keys | None = None,
+    repeated: Collection[tuple[int, int]] = (),
+) -> str | None:
     """Why a Fail line cannot stand: a size, ratio or colour stated anywhere but in an item of a measured kind, or, when the keys of the images are given, an item of a measured kind whose element is not a key of its image for that kind. A missing or unknown kind is a judgement item and never refuses the line."""
     from ui_measure import MEASURED_KINDS
 
-    for line in rule_lines:
+    for at, line in enumerate(rule_lines):
         if split_rule_line(line)[1] != "Fail":
             continue
-        for part in fail_parts(line)[0]:
+        for place, part in enumerate(fail_parts(line)[0]):
+            if (at, place) in repeated:
+                continue
             prose, item = part_item(part)
             states = CLAIM.search(prose) or (
                 None if item and item.kind in MEASURED_KINDS else CLAIM.search(part)
@@ -269,19 +294,22 @@ def _uncited(text: str, design: str) -> str:
     return QUOTE.sub(lambda hit: "" if _is_cite(hit[1], design) else hit[0], text)
 
 
-def cite_problem(rule_lines: list[str], design: str) -> str | None:
+def cite_problem(
+    rule_lines: list[str], design: str, repeated: Collection[tuple[int, int]] = ()
+) -> str | None:
     """Why a Design system Fail line cannot stand: an item that code does not decide and quotes no DESIGN.md words and names no token or component of the design text, in double quotes, in its own part or in the opening sentence of its line."""
-    for line in rule_lines:
+    for at, line in enumerate(rule_lines):
         if split_rule_line(line)[:2] != ("Design system", "Fail"):
             continue
         parts = fail_parts(line)[0]
         opening, first = part_item(parts[0]) if parts else ("", None)
         if first is not None and _uncited(opening, design) != opening:
             continue
-        for part in parts:
+        for place, part in enumerate(parts):
             item = part_item(part)[1]
             if (
                 item
+                and (at, place) not in repeated
                 and not decided_by_code(item.kind)
                 and _uncited(part, design) == part
             ):
@@ -338,21 +366,68 @@ def rule_refusal(
     keys: Keys | None = None,
     design: str = "",
     cited: Cited | None = None,
+    shown: list[tuple[str, str]] | None = None,
+) -> str | None:
+    """Why a Fail line cannot stand (see `_line_refused`); the refusal of a line that quotes a design line of another picture names that picture."""
+    refusal = _line_refused(rule_lines, names, keys, design, cited, shown or [])
+    if not refusal:
+        return None
+    refused = [
+        line
+        for line in rule_lines
+        if any(
+            form.rstrip(".") in refusal
+            for form in (line, without_cites(line, design, cited))
+        )
+    ]
+    if other := _offered_elsewhere(refused, cited):
+        return f"{refusal.rstrip('.')}. {other}"
+    return refusal
+
+
+def _offered_elsewhere(rule_lines: list[str], cited: Cited | None) -> str:
+    """A quote of a Fail line that is a design line offered for another picture and for none of the pictures of its line, or an empty text."""
+    for line in rule_lines:
+        frames = sorted(set(FRAME.findall(line)))
+        if split_rule_line(line)[1] != "Fail" or not cited or not frames:
+            continue
+        own = _cited(line, cited)
+        for quote in QUOTE.findall(line):
+            others = sorted(name for name, test in cited.items() if test(quote))
+            if others and not own(quote):
+                return (
+                    f'`"{quote}"` quotes a design line that the note offers for '
+                    f"{', '.join(others)}, not for {', '.join(frames)}"
+                )
+    return ""
+
+
+def _line_refused(
+    rule_lines: list[str],
+    names: list[str],
+    keys: Keys | None,
+    design: str,
+    cited: Cited | None,
+    shown: list[tuple[str, str]],
 ) -> str | None:
     """Why a Fail line cannot stand: its form (see `form_refusal`, checked with the design's own words taken out, see `without_cites`), or, with the design text and when the form is right, a Design system item that cites no source. A form refusal of a line that quotes a changed design line inside an item names where that quote goes."""
     checked = [without_cites(line, design, cited) for line in rule_lines]
-    if refusal := form_refusal(checked, names, keys):
+    repeated = shown_parts(rule_lines, shown)
+    if refusal := form_refusal(checked, names, keys, repeated):
         if cited and _quoted_in_item(rule_lines, cited):
-            return f"{refusal.rstrip('.')}. In a design-delta read: {QUOTE_PLACE}"
+            return f"{refusal.rstrip('.')}. For a changed design line: {QUOTE_PLACE}"
         return refusal
-    return cite_problem(rule_lines, design) if design else None
+    return cite_problem(rule_lines, design, repeated) if design else None
 
 
 def form_refusal(
-    rule_lines: list[str], names: list[str], keys: Keys | None = None
+    rule_lines: list[str],
+    names: list[str],
+    keys: Keys | None = None,
+    repeated: Collection[tuple[int, int]] = (),
 ) -> str | None:
     """Why a Fail line cannot stand: see `line_refusal`, or it states a measured fact outside a measured item, or a measured item has no key."""
-    return line_refusal(rule_lines, names) or item_problem(rule_lines, keys)
+    return line_refusal(rule_lines, names) or item_problem(rule_lines, keys, repeated)
 
 
 def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
@@ -379,6 +454,69 @@ def line_refusal(rule_lines: list[str], names: list[str]) -> str | None:
     ]:
         return f"not done: a Fail line names no frame (image-N.png) of this run: {unframed[0]}"
     return None
+
+
+def _points(line: str) -> set[tuple[str, str]]:
+    """The frame and folded element of each item of a Fail line."""
+    return {
+        (item.frame, " ".join(item.element.split()).lower())
+        for part in fail_parts(line)[0]
+        if (item := part_item(part)[1])
+    }
+
+
+def settled_quotes(
+    rule_lines: list[str],
+    stated: list[str],
+    cited: Cited | None,
+    earlier: list[tuple[str, str]],
+) -> list[str]:
+    """The counted lines with their quotes settled. A quote of a joined line leaves when the answer line that wrote it keeps no item (see `joined_line`). A line that holds every point of an earlier line keeps the quote of its opening words, since the prompt showed it without one (see `without_opening_quotes`)."""
+    return [
+        _kept_reason(_own_reason(line, stated, cited), earlier) for line in rule_lines
+    ]
+
+
+def _own_reason(line: str, stated: list[str], cited: Cited | None) -> str:
+    label, verdict = split_rule_line(line)[:2]
+    group = [own for own in stated if split_rule_line(own)[:2] == (label, "Fail")]
+    first = ITEM_START.search(line)
+    if verdict != "Fail" or len(group) < 2 or first is None:
+        return line
+    kept = _points(line)
+    held: set[str] = set()
+    gone: set[str] = set()
+    for own in group:
+        texts = own_items(own, cited)[0]
+        points = _points(f"{label}: Fail — {'; '.join(texts)}")
+        (held if points & kept else gone).update(cited_quotes(own, cited))
+    head = line[: first.start()]
+    for quote in gone - held:
+        head = head.replace(quote, "")
+    if head == line[: first.start()]:
+        return line
+    start, _, opening = head.partition(" — ")
+    words = _tidy(opening)
+    return (
+        f"{start} — {words + ' ' if words.strip(':;, ') else ''}{line[first.start() :]}"
+    )
+
+
+def _kept_reason(line: str, earlier: list[tuple[str, str]]) -> str:
+    label, verdict = split_rule_line(line)[:2]
+    if verdict != "Fail" or label == "Design system":
+        return line
+    points = _points(line)
+    quotes: dict[str, None] = {}
+    for rule, stored in earlier:
+        parts = fail_parts(stored)[0] if rule == label else []
+        if parts and set() < _points(stored) <= points:
+            opening = part_item(parts[0])[0]
+            quotes.update(dict.fromkeys(hit[0] for hit in QUOTE.finditer(opening)))
+    if not (missing := [quote for quote in quotes if quote not in line]):
+        return line
+    start, dash, text = line.partition(" — ")
+    return f"{start}{dash}{' '.join(missing)}: {text}"
 
 
 def judged_names(unmeasured: bool = False) -> list[str]:
@@ -605,6 +743,7 @@ def judge(
     rechecks: list[str] | None = None,
     keys: Keys | None = None,
     cited: Cited | None = None,
+    shown: list[tuple[str, str]] | None = None,
 ) -> tuple[str, list[str], dict[str, str]]:
     """The outcome, the rule lines and the image details of the reviewer's answer; `cited` tells, for each image in a design-delta read, whether a quote is of an added or changed line (see `without_cites`)."""
     if unread := [name for name in names if not read[name]]:
@@ -645,7 +784,7 @@ def judge(
             {},
         )
     stated = [line for line, _ in claimed]
-    if refusal := rule_refusal(stated, names, keys, design, cited):
+    if refusal := rule_refusal(stated, names, keys, design, cited, shown):
         return refusal, [], {}
     rule_lines = one_line_each(stated, wanted, cited)
     if refusal := recheck_problem(lines, rule_lines, rechecks or [], names):

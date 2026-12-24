@@ -3,7 +3,8 @@
 import json
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Concatenate, cast
@@ -318,25 +319,83 @@ def _single_local_look_problem(
     return None, opened
 
 
-def _newest_look_problem(
+UNCOVERED = "Look review: clean look records do not cover every changed route's capture; run `look` on each route's After images"
+type Refused = tuple[Path, dict[str, object], str]
+
+
+def _read_images(record: dict[str, object]) -> dict[str, str]:
+    """The digest and the name of each image that a look record opened."""
+    images = cast(list[dict[str, object]], record.get("images", []))
+    return {
+        str(item["sha256"]): str(item.get("name") or item["sha256"])
+        for item in images
+        if item.get("read") is True
+    }
+
+
+def _counting_records(
+    files: Sequence[tuple[Path, dict[str, object]]], refused: Sequence[Refused]
+) -> list[tuple[set[str], Problem]]:
+    """The images and the problem of each refused look record that counts: no newer record opened all the images that it opened."""
+    read = [
+        (path.stat().st_mtime_ns, _read_images(record).keys()) for path, record in files
+    ]
+    counted: list[tuple[set[str], Problem]] = []
+    for path, record, problem in refused:
+        taken, images = path.stat().st_mtime_ns, _read_images(record)
+        if not any(at > taken and images.keys() <= other for at, other in read):
+            names = list(images.values())
+            more = f" and {len(names) - 2} more" if len(names) > 2 else ""
+            label = ", ".join(names[:2]) + more
+            counted.append((set(images), Problem(label, problem)))
+    return counted
+
+
+def _unclean_look_problem(
+    counted: list[tuple[set[str], Problem]], route_hashes: list[set[str]]
+) -> str | None:
+    """The look problem when no record is clean: the records that opened a clean capture of a route group and the routes that none of them covers, else every record that counts."""
+    covering = [
+        item for item in counted if any(item[0] & hashes for hashes in route_hashes)
+    ]
+    problems = [problem for _, problem in covering or counted]
+    if covering and not all(
+        any(images & hashes for images, _ in covering) for hashes in route_hashes
+    ):
+        problems.append(Problem("", UNCOVERED))
+    return problem_text("the look records", problems)
+
+
+def _look_records_problem(
     clean: list[tuple[int, set[str]]],
     stray: list[tuple[int, set[str]]],
     route_hashes: list[set[str]],
+    counting: Callable[[], list[tuple[set[str], Problem]]],
     opened_problem: Callable[[set[str]], str | None],
 ) -> str | None:
-    """Each route is judged by the newest clean look record that covers it, so a later `look` on the clean captures replaces an earlier one that held strays. A refused record of this head counts only when it is newer than those."""
+    """Each route is judged by the newest clean look record that covers it, so a later `look` on the clean captures replaces an earlier one that held strays. A refused record of this head counts only when it is newer than those, or when it covers a route that no clean record covers."""
     chosen: list[tuple[int, set[str]]] = []
+    bare: list[set[str]] = []
     for hashes in route_hashes:
         covering = [item for item in clean if item[1] & hashes]
-        if not covering:
-            return "Look review: clean look records do not cover every changed route's capture; run `look` on each route's After images"
-        chosen.append(max(covering, key=lambda item: item[0]))
-    cutoff = max(item[0] for item in chosen)
-    chosen += [item for item in stray if item[0] > cutoff]
-    for _, opened in chosen:
-        if problem := opened_problem(opened):
-            return problem
-    return None
+        if covering:
+            chosen.append(max(covering, key=lambda item: item[0]))
+        else:
+            bare.append(hashes)
+    texts: list[str | None] = []
+    if bare:
+        failed = [
+            problem
+            for images, problem in counting()
+            if any(images & hashes for hashes in bare)
+        ]
+        problems = [Problem("", UNCOVERED), *failed]
+        texts.append(problem_text("the look records", problems))
+    if chosen:
+        cutoff = max(item[0] for item in chosen)
+        chosen += [item for item in stray if item[0] > cutoff]
+        texts.append(opened_problem(set[str]().union(*(item[1] for item in chosen))))
+    return "\n".join(filter(None, texts)) or None
 
 
 def _local_look_problem(
@@ -367,7 +426,7 @@ def _local_look_problem(
     }
     clean: list[tuple[int, set[str]]] = []
     stray: list[tuple[int, set[str]]] = []
-    first_problem: str | None = None
+    refused: list[Refused] = []
     for path, record in files:
         problem, opened = _single_local_look_problem(
             record,
@@ -381,7 +440,7 @@ def _local_look_problem(
             hashed,
         )
         if problem is not None:
-            first_problem = first_problem or problem
+            refused.append((path, record, problem))
             if path.stem.rpartition("-")[0] == head and opened:
                 stray.append((path.stat().st_mtime_ns, opened))
             continue
@@ -389,11 +448,14 @@ def _local_look_problem(
             return None
         clean.append((path.stat().st_mtime_ns, opened))
     if clean:
-        return _newest_look_problem(clean, stray, route_hashes, opened_problem)
-    return (
-        first_problem
-        or f"Look review: no clean record for {head[:12]}; run `python3 .hooks/hard-eng.py look <After images>`"
-    )
+        return _look_records_problem(
+            clean,
+            stray,
+            route_hashes,
+            partial(_counting_records, files, refused),
+            opened_problem,
+        )
+    return _unclean_look_problem(_counting_records(files, refused), route_hashes)
 
 
 def _active_plan_texts(
@@ -424,10 +486,19 @@ def _unchanged_routes(plan_text: str, reference: str) -> tuple[list[str], str | 
     routes, problem = surface_routes_or_problem(plan_text)
     if routes or problem:
         return routes, problem
-    tail = reference.rpartition(" — ")[2].strip()
-    if match := PLAN_ROUTE_TOKEN.search(tail):
-        return [match[1] or match[2] or match[3] or match[4] or ""], None
-    return [], None
+    from ui_unchanged import unchanged_pairs
+
+    if len(pairs := unchanged_pairs(reference)) > 1:
+        named = [pair.route for pair in pairs]
+        return list(dict.fromkeys(named)) if all(named) else [], None
+    route = named_route(reference.rpartition(" — ")[2].strip())
+    return [route] if route else [], None
+
+
+def named_route(text: str) -> str:
+    """The first route in the text of an unchanged pair, or empty."""
+    match = PLAN_ROUTE_TOKEN.search(text)
+    return (match[1] or match[2] or match[3] or match[4]) if match else ""
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
@@ -526,6 +597,10 @@ def local_ui_proof_problem(
     problem = needs_problem(root, base, context)
     if problem is None:
         return None
+    from ship_record import skips_local_proof
+
+    if skips_local_proof(root, base):
+        return None
     shown = shown_context(root, base, context)
     if shown is None:
         return None
@@ -552,8 +627,14 @@ def format_only_names(
     env: dict[str, str] | None = None,
 ) -> frozenset[str]:
     """The one owner of which changed files only the project's Biome format gate changed, from `point` to `head` (the checkout without it); run once per head, base commit and file list in a process, and only where a visible file would make the caller act. A guarded check passes its Git environment, which every Git command here then carries."""
+    if env is not None:
+        from worktree_guard import RETRY_FLOOR, time_left
+
+        if time_left() < RETRY_FLOOR:
+            return frozenset()
+    submodules = ("--ignore-submodules=dirty",) if env is not None else ()
     if head is None and not _git_stdout(
-        root, "status", "--porcelain", "--", *names, env=env
+        root, "status", "--porcelain", *submodules, "--", *names, env=env
     ):
         head = "HEAD"
     commits = point and _git_stdout(
@@ -568,10 +649,196 @@ def format_only_names(
         return frozenset()
     key = (str(root), head is None, " ".join(resolved), tuple(names))
     if key not in FORMATTED:
-        from update_gates import format_only
-
         FORMATTED[key] = frozenset(format_only(root, point, names, head, env))
     return FORMATTED[key]
+
+
+def pinned_tool(name: str) -> Path | None:
+    """The pinned version's launcher in the tool store, found with no lock, no process and no install."""
+    from tool_setup import (
+        native_data_dir,
+        package_spec,
+        pinned_folder,
+        shared_tool_folder,
+    )
+
+    installs = native_data_dir(shared_tool_folder()) / "installs"
+    folder = pinned_folder(installs, package_spec(name))
+    tool = folder / "bin" / name if folder else None
+    return tool if tool and tool.is_file() else None
+
+
+def format_only(
+    root: Path,
+    point: str,
+    names: list[str],
+    head: str | None = None,
+    env: dict[str, str] | None = None,
+) -> set[str]:
+    """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`, or for a guarded check in a folder of its objects with the pinned Biome found at once; none when Biome cannot run, so every file stays visible."""
+    import subprocess
+    import sys
+    from contextlib import redirect_stdout
+    from tempfile import TemporaryDirectory
+
+    from gate_config import parse_config
+    from tool_setup import package_spec, provision_batch
+    from update_gates import BIOME_CONFIGS, biome_scopes, format_biome_scopes
+    from update_runner import candidate_worktree
+
+    try:
+        biome, limit = "biome", None
+        if env is not None:
+            from worktree_guard import RETRY_FLOOR, time_left
+
+            tool = pinned_tool("biome")
+            if tool is None or time_left() < RETRY_FLOOR:
+                return set()
+            biome, limit = str(tool), time_left
+        bases = blob_texts(root, point, names, env)
+        if not bases:
+            return set()
+        heads = (
+            blob_texts(root, head, names, env)
+            if head
+            else {
+                name: (root / name).read_bytes()
+                for name in bases
+                if (root / name).is_file()
+            }
+        )
+        config = parse_config(
+            (root / "hard-eng.gates.json").read_text(),
+            require_impact_review=False,
+            root=root,
+        )
+        if env is None:
+            with redirect_stdout(sys.stderr):
+                provision_batch([package_spec("biome")], 30, offline=True)
+            folder = candidate_worktree(root, head or "HEAD", hooks=False)
+        else:
+            folder = TemporaryDirectory(prefix="hard-eng-format-")
+        with folder as made:
+            tree = Path(made)
+            configs = (
+                comparison_files(root, head or "HEAD", tree, env)
+                if env is not None
+                else subprocess.check_output(
+                    ["git", "ls-files", "-z", "--"]
+                    + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
+                    cwd=tree,
+                    text=True,
+                    timeout=30,
+                ).split("\0")
+            )
+            for name, data in bases.items():
+                (tree / name).parent.mkdir(parents=True, exist_ok=True)
+                (tree / name).write_bytes(data)
+            files = {*bases, *filter(None, configs)}
+            with known_marks(tree, files) if env is not None else nullcontext():
+                scopes, _ = biome_scopes(tree, config, files)
+            format_biome_scopes(tree, scopes, biome, limit)
+            return {
+                name
+                for name in bases
+                if name in heads
+                and bases[name] != heads[name]
+                and (tree / name).read_bytes() == heads[name]
+            }
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
+        if env is not None:
+            from worktree_guard import pass_refusal
+
+            pass_refusal(error)
+        return set()
+
+
+@contextmanager
+def known_marks(tree: Path, names: set[str]) -> Generator[None]:
+    """While it runs, the files of the comparison folder that `.gitattributes` marks as generated are known, so no reader starts Git there; a folder mark counts with no proof, so its files stay visible."""
+    from generated_marks import GENERATED_KEYS, LISTED, hidden_by_exact_marks
+
+    marked = {
+        name
+        for name in names
+        if hidden_by_exact_marks(tree, name, GENERATED_KEYS, prove=False)
+    }
+    added: list[Path] = []
+    for home in {folder for name in names for folder in Path(name).parents}:
+        inside = {name for name in names if Path(name).is_relative_to(home)}
+        LISTED[place := (tree / home).resolve()] = (
+            frozenset(str(Path(name).relative_to(home)) for name in inside),
+            {str(Path(name).relative_to(home)) for name in inside & marked},
+        )
+        added.append(place)
+    try:
+        yield
+    finally:
+        for place in added:
+            del LISTED[place]
+
+
+def comparison_files(
+    root: Path, revision: str, folder: Path, env: dict[str, str]
+) -> list[str]:
+    """Write the revision's plain Biome configs, JSON files, ignore files, Git attributes and editor settings into `folder` from Git objects, with no checkout; the Biome config names."""
+    from update_gates import BIOME_CONFIGS
+    from worktree_guard import guarded_run
+
+    listing = ["git", "ls-tree", "-r", "-z", "--full-tree", revision]
+    wanted: list[str] = []
+    for entry in guarded_run(listing, root, env, answers=(0,))[1].split("\0"):
+        info, _, name = entry.partition("\t")
+        base = name.rpartition("/")[2]
+        kept = base in {
+            *BIOME_CONFIGS,
+            ".gitattributes",
+            ".gitignore",
+            ".ignore",
+            ".editorconfig",
+        }
+        plain = info.startswith(("100644 ", "100755 "))
+        if kept and not plain:
+            raise ValueError(f"{name} is no plain file, so the comparison lacks it")
+        if plain and (kept or base.endswith((".json", ".jsonc"))):
+            wanted.append(name)
+    for name, data in blob_texts(root, revision, wanted, env).items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    return [name for name in wanted if name.rpartition("/")[2] in BIOME_CONFIGS]
+
+
+def blob_texts(
+    root: Path, point: str, names: list[str], env: dict[str, str] | None = None
+) -> dict[str, bytes]:
+    import subprocess
+
+    request = "".join(f"{point}:{name}\n" for name in names).encode()
+    if env is not None:
+        from worktree_guard import guarded_bytes
+
+        batch = ["git", "cat-file", "--batch"]
+        _, output, _ = guarded_bytes(batch, root, env, data=request, answers=(0,))
+    else:
+        output = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            input=request,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+    texts: dict[str, bytes] = {}
+    at = 0
+    for name in names:
+        end = output.index(b"\n", at)
+        header = output[at:end].split()
+        at = end + 1
+        if len(header) == 3 and header[1] == b"blob":
+            size = int(header[2])
+            texts[name] = output[at : at + size]
+            at += size + 1
+    return texts
 
 
 def without_format_only(

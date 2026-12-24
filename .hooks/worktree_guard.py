@@ -1,9 +1,193 @@
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 ENDS = ("&&", ";", "\n")
 SPACES = " \t"
 WORD_ENDS = frozenset(" \t\n;&|<>()")
+# Below `command_guard.TIME_LIMIT`, so the refusal is written before that clock ends the hook.
+BUDGET = 3.0
+COLLECT = 0.2
+RETRY_FLOOR = 1.0
+LINE_WIDTH = 160
+NULL: list[int] = []
+
+
+class GuardedGitError(ValueError):
+    """A guarded check that ran out of time, could not start Git, or got an exit that no call accepts; its text is the refusal sentence."""
+
+    def __init__(self, cause: str, detail: str = "") -> None:
+        self.cause = cause
+        self.detail = detail
+        self.found: list[str] = []
+        super().__init__(self.sentence())
+
+    def with_found(self, found: list[str]) -> None:
+        """Name the problems that the check found before it stopped."""
+        self.found = [*found, *self.found]
+        self.args = (self.sentence(),)
+
+    def sentence(self) -> str:
+        seconds = f"{BUDGET:g} second{'' if BUDGET == 1 else 's'}"
+        what = {
+            "budget": f"The check of the other checkout ran out of time after {seconds}",
+            "failed": f"Git failed while checking the other checkout ({self.detail})",
+            "start": f"Git could not start for the check of the other checkout ({self.detail})",
+        }[self.cause]
+        if self.found:
+            early = (
+                " and stopped early"
+                if self.cause == "budget"
+                else ", so the check stopped early"
+            )
+            return (
+                f"{what}{early}. It found these problems so far: {'; '.join(self.found)}. "
+                "Fix them, then run the command again, or run it from that checkout's own session."
+            )
+        if self.cause == "budget":
+            return f"{what}, so nothing was judged. Run the command again, or run it from that checkout's own session."
+        return (
+            f"{what}, so nothing was judged. Fix the Git setup that the error names, "
+            "or run the command from that checkout's own session."
+        )
+
+
+def pass_refusal(error: Exception) -> None:
+    """Raise `error` again when it is a guarded check's refusal, so that no catch turns it into a finding."""
+    if isinstance(error, GuardedGitError):
+        raise error
+
+
+def add_findings(error: Exception, found: list[str]) -> None:
+    """Name in a guarded check's refusal the problems found before it; any other error stays as it is."""
+    if isinstance(error, GuardedGitError):
+        error.with_found(found)
+
+
+def error_line(text: str) -> str:
+    """The last line of Git's error text, with no control characters and at most `LINE_WIDTH` characters."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    kept = "".join(
+        letter for letter in (lines[-1] if lines else "") if letter.isprintable()
+    )
+    return kept.strip()[:LINE_WIDTH]
+
+
+def time_left() -> float:
+    """The time left before the deadline: the budget from the hook start, or the whole budget outside the hook."""
+    import time
+
+    from command_guard import STARTED
+
+    return (
+        (time.monotonic() if STARTED is None else STARTED) + BUDGET - time.monotonic()
+    )
+
+
+def guarded_bytes(
+    command: Sequence[str],
+    cwd: os.PathLike[str] | str,
+    env: dict[str, str],
+    *,
+    data: bytes | None = None,
+    answers: tuple[int, ...] = (0, 1),
+) -> tuple[int, bytes, str]:
+    """The one way a guarded check starts Git: closed standard input (or `data` on a pipe), its own process group, the time left, and an exit in `answers`; the exit, the output as Git wrote it, and the error text."""
+    import signal
+    import subprocess
+
+    left = time_left()
+    if left <= 0:
+        raise GuardedGitError("budget")
+    if not NULL:
+        NULL.append(os.open(os.devnull, os.O_RDONLY))
+    try:
+        process = subprocess.Popen(
+            list(command),
+            cwd=cwd,
+            env=env,
+            stdin=NULL[0] if data is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as error:
+        raise GuardedGitError("start", error_line(str(error))) from error
+    try:
+        out, err = process.communicate(data, timeout=left)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.communicate(timeout=COLLECT)
+        except subprocess.TimeoutExpired:
+            # A child outside the group keeps the output open; the refusal does not wait for it.
+            for pipe in (process.stdin, process.stdout, process.stderr):
+                if pipe is not None:
+                    pipe.close()
+        raise GuardedGitError("budget") from None
+    said = err.decode(errors="replace")
+    if process.returncode not in answers:
+        raise GuardedGitError(
+            "failed", error_line(said) or f"exit {process.returncode}"
+        )
+    return process.returncode, out, said
+
+
+def guarded_run(
+    command: Sequence[str],
+    cwd: os.PathLike[str] | str,
+    env: dict[str, str],
+    *,
+    answers: tuple[int, ...] = (0, 1),
+    errors: str = "strict",
+) -> tuple[int, str, str]:
+    """`guarded_bytes` with the output as text: UTF-8 decoded with `errors`, every line end a line feed."""
+    code, out, said = guarded_bytes(command, cwd, env, answers=answers)
+    text = out.decode(errors=errors).replace("\r\n", "\n").replace("\r", "\n")
+    return code, text, said
+
+
+def guarded_output(
+    command: Sequence[str],
+    cwd: os.PathLike[str] | str,
+    env: dict[str, str],
+    answers: tuple[int, ...] = (0,),
+) -> str:
+    """The output of `guarded_run`; an exit in `answers` other than 0 raises `CalledProcessError`, and 128 there refuses unless the last word is a missing name."""
+    from subprocess import CalledProcessError
+
+    code, out, said = guarded_run(command, cwd, env, answers=answers)
+    if code == 128:
+        missing_name(cwd, command[-1], env, said)
+    if code:
+        raise CalledProcessError(code, command, out, said)
+    return out
+
+
+def guarded_text(
+    root: os.PathLike[str] | str, reference: str, name: str, env: dict[str, str]
+) -> str | None:
+    """The text of the file `name` at `reference`; none when it is absent there or no file."""
+    listing = ["git", "ls-tree", "-z", "--full-tree", reference, "--", name]
+    entry = guarded_output(listing, root, env)
+    kind, _, rest = entry.partition(" ")[2].partition(" ")
+    if kind != "blob":
+        return None
+    blob = ["git", "cat-file", "blob", rest.partition("\t")[0]]
+    return guarded_output(blob, root, env)
+
+
+def missing_name(
+    root: os.PathLike[str] | str, name: str, env: dict[str, str], said: str
+) -> None:
+    """After a Git exit 128 on `name`: return when Git's error text `said`, or else a second question, tells that the name is missing; refuse with that text when it exists, as then the checkout is broken."""
+    if said.strip() == f"fatal: Not a valid object name {name}":
+        return
+    verify = ["git", "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"]
+    if guarded_run(verify, root, env)[0] == 0:
+        raise GuardedGitError("failed", error_line(said) or "exit 128")
 
 
 def _leading_cd(command: str, cwd: str) -> tuple[str, str] | None:
@@ -127,6 +311,7 @@ def guarded_git_env() -> dict[str, str]:
         "GIT_NO_LAZY_FETCH": "1",
         "GIT_ALLOW_PROTOCOL": "",
         "GIT_OPTIONAL_LOCKS": "0",
+        "LC_ALL": "C",
     }
     env.pop("GIT_CONFIG_PARAMETERS", None)
     count = int(env.get("GIT_CONFIG_COUNT", "0"))
@@ -155,10 +340,12 @@ def guarded_diff_command() -> tuple[str, ...]:
     )
 
 
-def guarded_diff_env(root: os.PathLike[str]) -> dict[str, str]:
-    import subprocess
-
-    configured = subprocess.run(
+def guarded_diff_env(
+    root: os.PathLike[str], env: dict[str, str] | None = None
+) -> dict[str, str]:
+    """`env` (or a new guarded environment) completed for the compares in `root`, read once."""
+    base = guarded_git_env() if env is None else env
+    _, configured, _ = guarded_run(
         [
             "git",
             "config",
@@ -167,16 +354,12 @@ def guarded_diff_env(root: os.PathLike[str]) -> dict[str, str]:
             "--get-regexp",
             r"^filter\..*\.(clean|smudge|process|required)$",
         ],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+        root,
+        base,
     )
-    if configured.returncode not in (0, 1):
-        raise ValueError(configured.stderr.strip() or "Cannot read Git filter settings")
-    env = guarded_git_env()
+    env = dict(base)
     count = int(env.get("GIT_CONFIG_COUNT", "0"))
-    for key in filter(None, configured.stdout.split("\0")):
+    for key in filter(None, configured.split("\0")):
         value = "false" if key.endswith(".required") else ""
         env[f"GIT_CONFIG_KEY_{count}"] = key
         env[f"GIT_CONFIG_VALUE_{count}"] = value

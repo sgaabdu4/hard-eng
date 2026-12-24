@@ -483,7 +483,7 @@ def observe(
             chosen = shards.shard_groups([group], part)[0]
             gate = chosen["checks"][0]
             command, _ = shards.part_command(root, chosen, gate, COMMAND, None, 300)
-            rerun_behind_utc(root, chosen, gate, command, (300, "main"))
+            rerun_behind_utc(root, chosen, gate, command, (lambda: 300, "main"))
         twice = {Path(name).name for names in counted for name in names}
         counted.clear()
         dart = dart_parts(root, group)
@@ -653,7 +653,7 @@ def test_the_split_counts_twice_the_files_that_the_second_run_runs(
         chosen = shards.shard_groups([group], part)[0]
         gate = chosen["checks"][0]
         command, _ = shards.part_command(tmp_path, chosen, gate, COMMAND, None, 300)
-        rerun_behind_utc(tmp_path, chosen, gate, command, (300, base))
+        rerun_behind_utc(tmp_path, chosen, gate, command, (lambda: 300, base))
     names = {file_name(name) for name in SIZES}
     second_run = {word for command in ran for word in command if word in names}
     assert second_run == {file_name("beta"), file_name("delta")}

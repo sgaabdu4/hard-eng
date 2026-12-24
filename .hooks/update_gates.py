@@ -18,6 +18,8 @@ from gate_config import (
 from project_files import keeping
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from gate_config import GateConfig
 
 GATE_CHECK = """import sys
@@ -382,7 +384,12 @@ def run_biome_update(
     format_biome_scopes(root, scopes)
 
 
-def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
+def format_biome_scopes(
+    root: Path,
+    scopes: BiomeScopes,
+    biome: str = "biome",
+    limit: "Callable[[], float] | None" = None,
+) -> None:
     import os
     from collections import Counter
 
@@ -402,100 +409,19 @@ def format_biome_scopes(root: Path, scopes: BiomeScopes) -> None:
             for name in sorted(selected)
         }
         command = [*options, *flags, "--no-errors-on-unmatched", "--"]
-        prefix = ["xargs", "-0", "biome", "format"]
+        prefix = ["xargs", "-0", biome, "format"]
         run_formatter(
-            [*prefix, "--write", *command], root / home, "".join(paths.values())
+            [*prefix, "--write", *command],
+            root / home,
+            "".join(paths.values()),
+            **({"timeout": limit()} if limit else {}),
         )
         if common := "".join(path for name, path in paths.items() if name in overlaps):
             verify.append(([*prefix, *command], root / home, common))
     for command, directory, paths in verify:
-        run_formatter(command, directory, paths)
-
-
-def format_only(
-    root: Path,
-    point: str,
-    names: list[str],
-    head: str | None = None,
-    env: dict[str, str] | None = None,
-) -> set[str]:
-    """The names whose text at `head` (the checkout's file without it) equals their text at `point` after the project's Biome format gates, run in a worktree of `head`; none when Biome cannot run, so every file stays visible."""
-    from contextlib import redirect_stdout
-
-    from tool_setup import package_spec, provision_batch
-    from update_runner import candidate_worktree
-
-    try:
-        bases = blob_texts(root, point, names, env)
-        if not bases:
-            return set()
-        heads = (
-            blob_texts(root, head, names, env)
-            if head
-            else {
-                name: (root / name).read_bytes()
-                for name in bases
-                if (root / name).is_file()
-            }
+        run_formatter(
+            command, directory, paths, **({"timeout": limit()} if limit else {})
         )
-        config = parse_config(
-            (root / "hard-eng.gates.json").read_text(),
-            require_impact_review=False,
-            root=root,
-        )
-        with redirect_stdout(sys.stderr):
-            provision_batch([package_spec("biome")], 30, offline=True)
-        with candidate_worktree(root, head or "HEAD", hooks=False, env=env) as tree:
-            for name, data in bases.items():
-                (tree / name).parent.mkdir(parents=True, exist_ok=True)
-                (tree / name).write_bytes(data)
-            configs = subprocess.check_output(
-                ["git", "ls-files", "-z", "--"]
-                + [f":(glob)**/{name}" for name in BIOME_CONFIGS],
-                cwd=tree,
-                env=env,
-                text=True,
-                timeout=30,
-            )
-            scopes, _ = biome_scopes(
-                tree, config, {*bases, *filter(None, configs.split("\0"))}
-            )
-            format_biome_scopes(tree, scopes)
-            return {
-                name
-                for name in bases
-                if name in heads
-                and bases[name] != heads[name]
-                and (tree / name).read_bytes() == heads[name]
-            }
-    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
-        return set()
-
-
-def blob_texts(
-    root: Path, point: str, names: list[str], env: dict[str, str] | None = None
-) -> dict[str, bytes]:
-    request = "".join(f"{point}:{name}\n" for name in names).encode()
-    output = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        cwd=root,
-        env=env,
-        input=request,
-        capture_output=True,
-        check=True,
-        timeout=30,
-    ).stdout
-    texts: dict[str, bytes] = {}
-    at = 0
-    for name in names:
-        end = output.index(b"\n", at)
-        header = output[at:end].split()
-        at = end + 1
-        if len(header) == 3 and header[1] == b"blob":
-            size = int(header[2])
-            texts[name] = output[at : at + size]
-            at += size + 1
-    return texts
 
 
 def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
@@ -534,7 +460,7 @@ def biome_root_keys(text: str) -> int:
 
 
 def run_formatter(
-    command: list[str], directory: Path, paths: str | None = None
+    command: list[str], directory: Path, paths: str | None = None, timeout: float = 30
 ) -> None:
     import os
     from shlex import join
@@ -551,7 +477,7 @@ def run_formatter(
             capture_output=True,
             text=True,
             check=False,
-            timeout=30,
+            timeout=timeout,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f"`{step}` failed: {error}") from error
@@ -760,6 +686,7 @@ def base_plan(
 def committed_setup_files(
     root: Path, commit: str, names: set[str], planned: dict[str, str | None]
 ) -> set[str]:
+    from local_ui_proof import blob_texts
     from update_drops import REGULAR_MODES
     from update_runner import tree_entries
 

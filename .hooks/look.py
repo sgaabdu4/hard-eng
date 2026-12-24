@@ -29,7 +29,7 @@ from look_ends import (
     earlier_ends,
     rename_links,
 )
-from look_pictures import RunEntry, design_deltas, keys_under, stamped
+from look_pictures import RunEntry, design_reads, keys_under, stamped
 from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
@@ -504,6 +504,7 @@ def review(
     start: str,
     links: dict[str, str],
     deltas: dict[str, Delta] | None = None,
+    added: dict[tuple[str, str], Delta] | None = None,
 ) -> dict[str, object]:
     from look_dispute import answering, framed
     from look_pictures import Pictures, image_inputs, key_lines, measured_of
@@ -554,6 +555,7 @@ def review(
             start,
             links,
             deltas,
+            added,
         )
         ends.mark(listed)
         earlier = [
@@ -661,7 +663,10 @@ def _parse_look_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--host", choices=("claude", "codex", "agy"))
     parser.add_argument(
         "--plan",
-        help="Task plan whose Outcome + scope names required screen data and elements",
+        action="append",
+        help="Task plan whose Outcome + scope names required screen data and elements; "
+        "give it once for each plan: the first gives the scope and the Rules lines, "
+        "each further one adds its Decision lines",
     )
     parser.add_argument(
         "--all",
@@ -687,22 +692,39 @@ def _submode_result(root: Path, args: argparse.Namespace) -> int | None:
 
 
 def plan_inputs(
-    root: Path, plan: str | None, head: str
+    root: Path, plans: list[str] | None, head: str
 ) -> tuple[str, str, str, list[str]]:
-    """The path, the bounded scope, the digest and the Decision lines of the committed plan, or empty ones with no plan."""
-    if not plan:
+    """The path, the bounded scope and the digest of the first committed plan, and the Decision lines of every plan; empty ones with no plan."""
+    if not plans:
         return "", "", "", []
-    rel, scope, digest = plan_scope(root, Path(plan), head)
-    return rel, scope, digest, plan_decisions(root, Path(plan), head)
+    rel, scope, digest = plan_scope(root, Path(plans[0]), head)
+    decisions = [
+        entry
+        for plan in dict.fromkeys(plans)
+        for entry in plan_decisions(root, Path(plan), head)
+    ]
+    return rel, scope, digest, list(dict.fromkeys(decisions))
+
+
+def further_plans(root: Path, plans: list[str] | None, head: str) -> list[str]:
+    """The committed path of each plan after the first."""
+    return [committed_plan(root, Path(plan), head)[0] for plan in (plans or [])[1:]]
 
 
 def with_plan(
-    record: dict[str, object], rel: str, digest: str, decisions: list[str]
+    record: dict[str, object],
+    rel: str,
+    digest: str,
+    decisions: list[str],
+    further: list[str],
 ) -> None:
-    """Set the plan of this run on its record, and the Decision lines of the plan; a record carried from an earlier run keeps none of its own."""
+    """Set the plan of this run on its record, the further plans, also one with no Decision line yet, and the Decision lines; a record carried from an earlier run keeps none of its own."""
     record.pop("decisions", None)
+    record.pop("plans", None)
     if rel:
         record.update(plan=rel, plan_sha256=digest)
+    if further:
+        record["plans"] = further
     if decisions:
         record["decisions"] = decisions
 
@@ -752,6 +774,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     )
     from look_records import (
         lacks_record,
+        mark_uncaptured,
         stale_problem,
         with_owner_lines,
     )
@@ -780,7 +803,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, run, old, same, start)
     links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
-    deltas, wanted = design_deltas(
+    deltas, wanted, added = design_reads(
         root, head, point, run, keyed, design_digest, args.all, links
     )
     base, held = held_from(root, head, point, kept, wanted, args.all)
@@ -799,7 +822,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     skipped = refused_places(root, head, run, open_places, old, same, start)
     sent = [images[place] for place in open_places if place not in skipped]
     print(sent_line(len(sent), len(run), len(held)))
-    rules = plan_rules(root, Path(args.plan), head) if args.plan else None
+    rules = plan_rules(root, Path(args.plan[0]), head) if args.plan else None
     fresh = (
         review(
             sent,
@@ -816,6 +839,7 @@ def look_command(root: Path, argv: list[str]) -> int:
             start=start,
             links=links,
             deltas=deltas,
+            added=added,
         )
         if sent
         else None
@@ -826,9 +850,17 @@ def look_command(root: Path, argv: list[str]) -> int:
             fresh, run, open_places, skipped, judged_names(lacking), reasons
         )
         record = combined(images, held, base, fresh, root, head)
-        stamped(record, [entry.key for entry in run], design_digest)
+        stamped(
+            mark_uncaptured(root, record), [entry.key for entry in run], design_digest
+        )
         record.update(head=head, tree=tree)
-        with_plan(record, rel_plan, plan_digest, decisions)
+        with_plan(
+            record,
+            rel_plan,
+            plan_digest,
+            decisions,
+            further_plans(root, args.plan, head),
+        )
         with_owner_lines(record, root, head, digests, rules, (old, same), start)
         with_passes(root, record, head, held)
     hashes = [str(item["sha256"]) for item in listed_images(record)]
@@ -836,7 +868,9 @@ def look_command(root: Path, argv: list[str]) -> int:
     if not kept or record["outcome"] in VERDICT_OUTCOMES:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, indent=2) + "\n")
-    print_result(root, head, point, record, path, delta_advice(FINDINGS_NOTE, deltas))
+    print_result(
+        root, head, point, record, path, delta_advice(FINDINGS_NOTE, deltas or added)
+    )
     record_time(root, timed, str(record["outcome"]), started, path.parents[2])
     return 0 if record["outcome"] == "clean" else 1
 

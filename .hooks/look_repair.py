@@ -13,11 +13,12 @@ from look_answer import (
     judged_names,
     part_says,
     recheck_lines,
+    settled_quotes,
     stated_lines,
 )
 from look_ends import Ends, without_old_fails, without_uncounted
 from look_facts import item_keys
-from look_records import with_code_decisions, with_earlier_fails
+from look_records import shown_line, with_code_decisions, with_earlier_fails
 from look_reviewer import folder_proof, run_reviewer
 from plans import split_rule_line
 
@@ -112,7 +113,7 @@ def finish(
     keys = {name: item_keys(frame) if frame else {} for name, frame in frames.items()}
     read = {name: name in times for name in names}
     rechecks = [rule for rule, _ in items]
-    cited = {frame: delta.cites for frame, delta in ends.delta.items()}
+    cited = {frame: delta.cites for frame, delta in (ends.delta | ends.added).items()}
     answer, (outcome, rule_lines, details) = repaired(
         reviewer,
         root,
@@ -126,6 +127,7 @@ def finish(
             rechecks=rechecks,
             keys=keys,
             cited=cited,
+            shown=[(rule, shown_line(text)) for rule, text in items],
         ),
     )
     if outcome.startswith("not done"):
@@ -138,10 +140,12 @@ def finish(
     else:
         outcome, rule_lines = with_code_decisions(outcome, rule_lines, frames)
         wanted = judged_names(unmeasured)
-        says = part_says(stated_lines(answer, wanted), wanted, cited)
+        stated = stated_lines(answer, wanted)
+        says = part_says(stated, wanted, cited)
         outcome, rule_lines, moved = without_uncounted(outcome, rule_lines, ends, says)
         earlier_fails, old = without_old_fails(earlier_fails, ends)
         outcome, rule_lines = with_earlier_fails(outcome, rule_lines, earlier_fails)
+        rule_lines = settled_quotes(rule_lines, stated, cited, items)
         moved += [entry for entry in old if entry not in moved]
         if moved:
             record["not_counted"] = moved

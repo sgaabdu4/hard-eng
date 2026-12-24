@@ -458,7 +458,7 @@ def plan_problems(
     log: Callable[[], bytes | None],
     widened: tuple[str, list[str]] | None = None,
 ) -> list[str]:
-    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words, and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`). Skip lines are read against `base` in `names`; Decision lines against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words (a line that only names the mark in a code span or in quotes records no skip, see `plan_marks`), and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`). Skip lines are read against `base` in `names`; Decision lines against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
     from plans import is_plan_path
 
@@ -476,12 +476,11 @@ def plan_problems(
             decided.append((name, text, text_at(root, texts, f"{since}:{name}")))
         if name not in names or not skips.search(text):
             continue
-        before = set(text_at(root, texts, f"{base}:{name}").splitlines())
-        added += [
-            (name, line.strip())
-            for line in text.splitlines()
-            if skips.search(line) and line not in before
-        ]
+        from plan_marks import new_skip_lines
+
+        added += new_skip_lines(
+            name, text, text_at(root, texts, f"{base}:{name}"), skips
+        )
     if not (added or decided) or (data := log()) is None:
         return []
     from person_words import folded, person_messages, person_words

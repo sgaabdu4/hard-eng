@@ -36,6 +36,7 @@ from test_debt_schedule import (
     worked,
 )
 from test_debt_update import answers
+from test_gate_deadline import this_python_for_uv
 from test_update_pr_refusal import (
     ENV_LINT as LINT,
 )
@@ -283,6 +284,7 @@ def test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_a
     git(target, "fetch", "-q", "origin")
     git(target, "switch", "-qc", "hard-eng/update")
     select_release(source, monkeypatch)
+    this_python_for_uv(target.parent / "bin", monkeypatch)
     update.update(target)
     for name in ("https_proxy", "HTTPS_PROXY"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")

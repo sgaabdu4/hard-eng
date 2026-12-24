@@ -5,11 +5,13 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from plan_parent import PlanFaults, read_plan, without_code
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
     _is_test,
     acceptance_tests,
+    held_text,
     is_plan_path,
     line_references,
     plan_status,
@@ -22,6 +24,7 @@ NEXT_HEADING = re.compile(r"(?m)^## ")
 
 def acceptance_span(content: str) -> tuple[int, int] | None:
     """Where `## Acceptance + steps` holds its lines; None when the plan has no such heading."""
+    content = without_code(content)
     heading = ACCEPTANCE_HEADING.search(content)
     if heading is None:
         return None
@@ -40,6 +43,42 @@ def acceptance_rows(content: str) -> list[tuple[int, list[tuple[str, str]]]]:
         for offset, line in enumerate(content[span[0] : span[1]].splitlines())
         if (found := CHECKBOX_REST.match(line))
     ]
+
+
+SECOND_MARK = re.compile(
+    r"(?:[-*+]|(?<![\w.])\d{1,9}[.)])[ \t\xa0]+\[[ \t\xa0]*[xX~]?[ \t\xa0]*\]"
+)
+BLOCK_START = re.compile(r"\s*(?:[-*+]\s|\d{1,9}[.)]\s|#|\|)")
+
+
+def _outside_spans(text: str) -> str:
+    """`text` without its code spans: each run of backticks up to the next run of that length."""
+    kept: list[str] = []
+    done = 0
+    while (start := text.find("`", done)) >= 0:
+        run = len(text) - start - len(text[start:].lstrip("`"))
+        end = text.find("`" * run, start + run)
+        if end < 0:
+            break
+        kept.append(text[done:start])
+        done = end + run
+    return "".join([*kept, text[done:]])
+
+
+def joined_row_errors(content: str) -> list[str]:
+    """A checkbox row, or a line that wraps from it, that holds a second row mark: the readers see one row there, so the second is never judged. Lines in code blocks count, as the row readers read them."""
+    errors = []
+    in_row = False
+    for number, line in enumerate(content.split("\n"), 1):
+        row = CHECKBOX_REST.match(line)
+        in_row = bool(row or (in_row and line.strip() and not BLOCK_START.match(line)))
+        if in_row and SECOND_MARK.search(_outside_spans(row[1] if row else line)):
+            errors.append(
+                f"line {number} holds a second row mark inside a row, so that row is "
+                "not judged; put each row on its own line (a mark that is only text "
+                f"goes in backticks): {line.strip()[:80]}"
+            )
+    return errors
 
 
 def repo_paths(root: Path, text: str) -> set[str]:
@@ -296,10 +335,12 @@ def unchanged_plan_test_problem(
     """A change to a test file also judges every other Complete plan that names a test in it."""
     note_regression_rows(root, judged)
     tests = [name for name in changed if names_tests(PurePosixPath(name))]
+    faults: list[str] = []
+    stale: set[Path] = set()
     for path in paths:
         if path in judged:
             continue
-        content = path.read_text()
+        content = read_plan(path)
         if not tests or not any(name in content for name in tests):
             continue
         if plan_status(content) != "Complete":
@@ -314,11 +355,18 @@ def unchanged_plan_test_problem(
             lines = {
                 f"{path}::{name}": number for number, (path, name) in reversed(named)
             }
-            raise ValueError(
+            stale.add(path)
+            faults.append(
                 f"{path.relative_to(root)}: acceptance names tests that do not exist: "
                 + ", ".join(f"{found} (line {lines[found]})" for found in missing)
                 + ". Update that plan to the replacement test"
             )
+            from plan_runs import plan_rules_run
+
+            if not plan_rules_run():  # Hooks stop at the first fault.
+                break
+    if faults:
+        raise PlanFaults(faults, invalid=frozenset(stale))
 
 
 ACCEPTANCE_ARROW = re.compile(r"(?:→|->)")
@@ -474,3 +522,44 @@ def plan_item_unchanged(
         )
         for text in texts
     )
+
+
+def verified_test_ref_repair(
+    root: Path, references: set[str], name: str, changed: set[str]
+) -> bool:
+    """True when an old Complete plan changed only the proof targets on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
+    current = read_plan(root / name)
+    normalized = words_without_acceptance_refs(current)
+    if normalized is None:
+        return False
+    base_texts = [held_text(root, reference, name) for reference in references]
+    if not base_texts or any(
+        text is None or words_without_acceptance_refs(text) != normalized
+        for text in base_texts
+    ):
+        return False
+    new_rows = [references for _, references in acceptance_rows(current)]
+    base_rows = [
+        [references for _, references in acceptance_rows(text)]
+        for text in base_texts
+        if text is not None
+    ]
+    checked: list[tuple[str, str]] = []
+    for index, row in enumerate(new_rows):
+        common = (
+            set.intersection(*(set(rows[index]) for rows in base_rows))
+            if base_rows and all(index < len(rows) for rows in base_rows)
+            else set()
+        )
+        checked.extend(
+            ref
+            for ref in row
+            if ref not in common or (repo_paths(root, ref[0]) & changed)
+        )
+    if missing := missing_tests(root, checked):
+        raise ValueError(
+            f"{name}: acceptance names tests that do not exist: "
+            + ", ".join(missing)
+            + ". Update that plan to the replacement test"
+        )
+    return True

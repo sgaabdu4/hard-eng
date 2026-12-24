@@ -116,6 +116,58 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     return found is None or invocation_coverage(found, root, directory)
 
 
+def reads_left_coverage(root: Path, group: Group, gate: Gate) -> bool:
+    """A script gate that runs Fallow on the coverage that a tests gate of its group writes; that tests gate is left to CI, so this one is too (#1478)."""
+    reports = [
+        other["report"]["coverage"]
+        for other in group["checks"]
+        if other.get("role") == "tests" and other.get("report", {}).get("coverage")
+    ]
+    if not reports or gate.get("report", {}).get("type") == "fallow":
+        return False
+    from command_words import launch
+    from fallow_resolved import written_coverage
+
+    directory = root / group["path"]
+    try:
+        found = launch(gate["command"], directory)
+    except ValueError:
+        # The gate stays here, and its own judge refuses the command.
+        return False
+    invocation = native_fallow_command(found[1]) if found else None
+    if invocation is None:
+        return False
+    flag = option(invocation, "--coverage")
+    if flag is None:
+        path = invocation_settings(invocation, root, directory)
+        named = settings_values(root, path, frozenset()) if path else None
+    else:
+        named = {flag}
+    written = written_coverage(directory, reports)
+    return bool(named) and all((directory / n).resolve() in written for n in named)
+
+
+def leave_to_ci(groups: list[Group], root: Path | None) -> list[Group]:
+    """The groups without the gates that CI runs; one printed line names those gates."""
+    from gate_schedule import CI_LEAVES, leave_out, left_to_ci
+
+    kept, left = leave_out(
+        groups,
+        lambda group, gate: (
+            left_to_ci(gate)
+            or (root is not None and reads_left_coverage(root, group, gate))
+        ),
+    )
+    if owed := CI_LEAVES.owe(gate["name"] for _, gate in left):
+        print(
+            "Hard Eng: the full check is left to CI. These gates did not run here: "
+            f"{', '.join(owed)}. CI runs them on the PR. "
+            "Use --full to run them here.",
+            flush=True,
+        )
+    return kept
+
+
 def checked_fallow(
     path: Path, directory: Path, gate: Gate, command: list[str], failed: bool = False
 ) -> int:
@@ -207,13 +259,17 @@ def run_preview(
 def invocation_coverage(invocation: list[str], root: Path, directory: Path) -> bool:
     if option(invocation, "--coverage") is not None:
         return True
+    path = invocation_settings(invocation, root, directory)
+    return path is not None and settings_coverage(root, path, frozenset())
+
+
+def invocation_settings(
+    invocation: list[str], root: Path, directory: Path
+) -> Path | None:
+    """The settings file that this Fallow command reads, when it is there."""
     named = named_config(invocation)
     path = directory / named if named else loaded_settings(root, directory)
-    return (
-        path is not None
-        and path.is_file()
-        and settings_coverage(root, path, frozenset())
-    )
+    return path if path is not None and path.is_file() else None
 
 
 def loaded_settings(root: Path, directory: Path) -> Path | None:
@@ -230,20 +286,31 @@ def loaded_settings(root: Path, directory: Path) -> Path | None:
 
 def settings_coverage(root: Path, path: Path, seen: frozenset[Path]) -> bool:
     """Settings that name coverage, or extend a file that does or that cannot be read here."""
+    named = settings_values(root, path, seen)
+    return named is None or bool(named)
+
+
+def settings_values(root: Path, path: Path, seen: frozenset[Path]) -> set[str] | None:
+    """The coverage files that these settings name, else those of the files they extend; None when one cannot be read here."""
     path = path.resolve()
     if path in seen:
-        return False
+        return set()
     if not path.is_file() or not path.is_relative_to(root.resolve()):
-        return True
+        return None
     config = read_settings(path.name, path.read_text(errors="replace"))
-    if any(health.get("coverage") for health in tables(config.get("health"))):
-        return True
+    healths = tables(config.get("health"))
+    if named := {str(h["coverage"]) for h in healths if h.get("coverage")}:
+        return named
     name = path.relative_to(root.resolve()).as_posix()
-    return any(
-        not isinstance(target := extended_target(root, name, extended), Path)
-        or settings_coverage(root, target, seen | {path})
-        for extended in extended_names(config)
-    )
+    for extended in extended_names(config):
+        target = extended_target(root, name, extended)
+        if not isinstance(target, Path):
+            return None
+        more = settings_values(root, target, seen | {path})
+        if more is None:
+            return None
+        named |= more
+    return named
 
 
 def package_parts(spec: str) -> tuple[str, str]:

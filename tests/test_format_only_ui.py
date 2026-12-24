@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock
@@ -75,9 +76,26 @@ def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     script = folder / "biome"
     script.write_text(f"#!{sys.executable}\n{FAKE_BIOME}")
     script.chmod(0o755)
+    from tool_setup import TOOL_VERSIONS
+
+    store = tmp_path / "tool-store"
+    pinned = store / "installs/npm-biomejs-biome" / TOOL_VERSIONS["biome"]
+    pinned.mkdir(parents=True)
+    (pinned / "bin").symlink_to(folder)
+    monkeypatch.setenv("HARD_ENG_NATIVE_DATA_DIR", str(store))
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr("tool_setup.provision_batch", Mock())
     return folder / "calls.log"
+
+
+def commit_base(root: Path, files: Mapping[str, str]) -> None:
+    """Write these files and make their commit the main branch, here and on the remote."""
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    commit(root, "base")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
 
 
 def reformat_repo(
@@ -91,12 +109,7 @@ def reformat_repo(
     ]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     (root / "biome.json").write_text(config)
-    for name, text in base.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    commit(root, "base")
-    git(root, "branch", "-f", "main", "HEAD")
-    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    commit_base(root, base)
     (root / "biome.json").write_text("{}\n")
     for name, text in head.items():
         (root / name).write_text(text)
@@ -358,7 +371,7 @@ def test_a_point_that_names_no_commit_finds_no_format_only_file(
 def test_a_file_unchanged_since_the_point_is_not_format_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from update_gates import format_only
+    from local_ui_proof import format_only
 
     root, _ = format_only_branch(tmp_path, monkeypatch)
     reformatted = git(root, "rev-parse", "HEAD")

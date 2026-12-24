@@ -1,4 +1,4 @@
-"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, spec-run, tool-pins, shard-times, ui-library, text-walls, pr-text, gap-issue, challenge and ship."""
+"""The commands that run no gates: adopt, bloat-audit, bug-audit, candidate, ci-usage, hot-paths, live-change, real-service, spec-run, tool-pins, shard-times, ui-library, parts, text-walls, pr-text, gap-issue, challenge and ship."""
 
 import sys
 import time
@@ -21,6 +21,7 @@ DELIVER_COMMANDS = frozenset(
         "ci-usage",
         "hot-paths",
         "live-change",
+        "parts",
         "real-service",
         "spec-run",
         "reuse",
@@ -108,6 +109,15 @@ def add_reuse_command(add_parser: Callable[..., ArgumentParser]) -> None:
             help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
         )
         reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+
+
+def add_parts_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] not in (["parts"], ["-h"], ["--help"]):
+        return
+    add_parser(
+        "parts",
+        help="Print the parts and templates of the shared UI library that fit a job in plain words, best first, with use lines and variants",
+    ).add_argument("job", nargs="+", help='Such as "confirm a delete"')
 
 
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
@@ -235,6 +245,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_spec_run_command(add_parser)
     add_reuse_command(add_parser)
     add_candidate_command(add_parser)
+    add_parts_command(add_parser)
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
     ).add_argument("text", help="the missing check, described generically")
@@ -329,6 +340,10 @@ def _deliver_service(root: Path, args: Namespace) -> int | None:
         from candidate import candidate_command
 
         return candidate_command(root, args.base, args.members)
+    if args.command == "parts":
+        from ui_parts import parts_command
+
+        return parts_command(root, " ".join(args.job))
     if args.command == "nightly-e2e":
         from nightly_e2e_workflow import run_nightly_command
 

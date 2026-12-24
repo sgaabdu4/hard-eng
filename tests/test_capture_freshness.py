@@ -500,7 +500,7 @@ def test_the_taking_files_are_the_hook_files_that_run_in_a_capture(
     assert reached == expected
     setup_names = {"bun_node", "link_bun_outside_mise", "native_browser_within"}
     setup_names |= {"install_launcher", "shared_tool_folder", "without_store_bun"}
-    setup_names |= {"shared_lock", "unmark_tools"}
+    setup_names |= {"drained", "shared_lock", "unmark_tools"}
     assert tool_setup_reached_names() == setup_names
     assert not extras & capture_fresh.TAKING_FILES
     assert not (CHECKOUT_STATE_HOOK_FILES | recorders) & capture_fresh.TAKING_FILES

@@ -657,16 +657,12 @@ def held_launcher(launchers: Path) -> Generator[Path | None]:
 VERSION_ARGS = {"k6": "version"}
 
 
-def _all_pinned_dirs_present(installs: Path, batch: list[str]) -> bool:
-    if not batch or not installs.is_dir():
-        return False
-    for spec in batch:
-        name, sep, version = spec.rpartition("@")
-        if not sep or not version or version == "latest":
-            return False
-        if not (installs / install_folder(name) / version).is_dir():
-            return False
-    return True
+def pinned_folder(installs: Path, spec: str) -> Path | None:
+    name, sep, version = spec.rpartition("@")
+    if not sep or not version or version == "latest":
+        return None
+    folder = installs / install_folder(name) / version
+    return folder if folder.is_dir() else None
 
 
 def _resolve_offline(
@@ -679,7 +675,8 @@ def _resolve_offline(
     all_tools: bool = False,
 ) -> bool:
     data_directory = Path(environment["MISE_DATA_DIR"])
-    if all_tools and not _all_pinned_dirs_present(data_directory / "installs", batch):
+    installs = data_directory / "installs"
+    if all_tools and not (batch and all(pinned_folder(installs, s) for s in batch)):
         return False
     prefix = (
         ["env", "MISE_NPM_PACKAGE_MANAGER=bun", "MISE_OFFLINE=1", "mise"]
@@ -782,8 +779,10 @@ def broken_tools(
         try:
             _, error = probe.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
+            from gate_times import drained
+
             probe.kill()
-            error = probe.communicate()[1] + "\nno answer to --version"
+            error = drained(probe)[1] + "\nno answer to --version"
         if probe.returncode == 0:
             continue
         reason = (

@@ -7,13 +7,19 @@ Status: Draft
 [TODO: One sentence: result + non-goals.]
 Journeys: [TODO: Each affected user role's end-to-end journey (in-app or across channels: screens, email, SMS, chat, push). Report four separate counts for that role in the proposed version and in the current version (or a named reference): taps, typed fields, page or screen visits, and total channel messages (email, SMS, chat or push, counting both sent and received by that role; 0 for screen-only journeys). If the journey is brand-new with no prior version or reference, give those four proposed counts and state that the journey is new. No user-facing or cross-channel journey → N/A — reason]
 
+[TODO: Screen change → one row for each job of each user role on the screen; Proof row holds exact words of the Acceptance + steps line that proves it. No screen change → delete this table.]
+
+| Role              | Job on the screen                                  | Proof row                            |
+| ----------------- | -------------------------------------------------- | ------------------------------------ |
+| [TODO: user role] | [TODO: what that role must get done on the screen] | [TODO: words of the acceptance line] |
+
 ## Sources + coverage
 
 Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + `excluded by the user` + the user's own sentence that excludes it, copied exactly, in double quotes, from the user's message in this session; a coordinator's exclusion → `excluded by the coordinator — Authority: "<standing words>" (<place>)`. Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
 Reviewer: [TODO: More than one source, or one large source → what a second reader found. It read only the sources + this plan, not your notes or this conversation. Else `N/A — reason`.]
 Deliverables: [TODO: Each thing you make for the client outside the repository (video, document), or `None`. Make none while a row is `Open` or a `Proposal` has no answer.]
 
-- [TODO: One line for each person or role, team, screen, rule and requested outcome that the sources name, no sub-bullets: `<item>: In scope — <exact words from the Acceptance + steps line that names and proves it>`, `<item>: Later — user|client, <place of the decision: call time, page or user reply>` (a name goes in brackets: `client (head teacher), call minute 18`), `<item>: Proposal — <your own rule, limit or exclusion>; yes — user|client, <place of the answer>` (no answer yet → no `; yes` part, and the same words go in Blockers as a question) or `<item>: Open — <question>` (the same words also in Blockers)]
+- [TODO: One line for each person or role, team, screen, rule and requested outcome that the sources name, no sub-bullets: `<item>: In scope — <exact words from the Acceptance + steps line that names and proves it>`, `<item>: Later — user|client, <place of the decision: call time, page or user reply>` (a name goes in brackets: `client (head teacher), call minute 18`), `<item>: Proposal — <your own rule, limit or exclusion>; yes — user|client, <place of the answer>, "<their words>"` (no answer yet → no `; yes` part, and the same words go in Blockers as a question) or `<item>: Open — <question>` (the same words also in Blockers)]
 
 ## Repository context
 
@@ -61,7 +67,7 @@ Rules:
 Result: Pending
 Evidence: [TODO: Actual commands/results + limits before Complete]
 E2E: Required — [TODO: Journey + E2E test + expected proof; Complete needs Passed evidence (a local result, or a CI run: `Passed — CI <run URL> on <40-character commit>: <journey and result>`, added after the push, see plan checks) or N/A — reason; deployment-only proof uses Delivery plus configured Deploy verifier]
-Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, this session: <reason>, "<the user's own sentence that decides the skip, from this session>"]
+Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; run in the project's own test or staging project; none + no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, this session: <reason>, "<the user's own sentence that decides the skip, from this session>"]
 AI calls: [TODO: Each AI or paid-media call — why code cannot decide, deterministic path first, structured output schema, spend/cache proof per .agents/skills/he/references/ai-calls.md; none → N/A — reason]
 Retro: [TODO: Required on Complete plans; write it at task end per HE Learn's Retro section, before setting Status: Complete]
 

@@ -201,7 +201,7 @@ def test_a_changed_test_runs_again_behind_utc_and_a_local_date_read_fails(
     (tmp_path / "tests/perf").mkdir()
     (tmp_path / "tests/perf/test_speed.py").write_text(READS_UTC_DATE)
     split = [*check["command"], "--ignore=tests/perf"]
-    rerun_behind_utc(tmp_path, group, check, split, (120, "HEAD"))
+    rerun_behind_utc(tmp_path, group, check, split, (lambda: 120, "HEAD"))
     assert "for 1 changed test file(s)" in capsys.readouterr().out
 
 
@@ -364,7 +364,7 @@ def test_the_second_zone_run_narrows_each_runner_or_says_it_skips(
         "report": {"type": "lcov-tests", "tests": "j.xml", "coverage": "c.info"},
     }
     group: Group = {"path": ".", "checks": [wrapper]}
-    rerun_behind_utc(tmp_path, group, wrapper, ["npm", "test"], (60, "HEAD"))
+    rerun_behind_utc(tmp_path, group, wrapper, ["npm", "test"], (lambda: 60, "HEAD"))
     assert (
         "ZONE-RERUN skipped for ./tests: the runner of this gate cannot take the changed test files safely"
         in capsys.readouterr().out
@@ -414,7 +414,7 @@ def test_a_killed_rerun_behind_utc_names_the_signal_and_its_cap_not_the_clock(
     monkeypatch.setattr(os, "cpu_count", eight_cpus)
     ran = ["pytest", "-n", "auto", "-p", "no:cacheprovider", "--junitxml=j.xml"]
     with pytest.raises(ValueError, match="did not finish") as ended:
-        rerun_behind_utc(tmp_path, group, check, ran, (120, "HEAD"))
+        rerun_behind_utc(tmp_path, group, check, ran, (lambda: 120, "HEAD"))
     assert str(ended.value) == (
         "the rerun of ./tests at TZ=Etc/GMT+12 (UTC-12) did not finish. This gate was "
         "ended by SIGKILL (signal 9) (exit -9). The gate ran with at most 2 pytest "

@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import override
 
@@ -12,8 +12,94 @@ GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
+def _list_marker(line: str) -> int:
+    """How long the list marker at the start of `line` is with the spaces round it; 0 with none."""
+    head, space, rest = line.lstrip(" ").partition(" ")
+    numbered = head[-1:] in {".", ")"} and head[:-1].isdigit() and len(head) <= 10
+    if space and (head in {"-", "*", "+"} or numbered):
+        return len(line) - len(rest.lstrip(" "))
+    return 0
+
+
+def _fence_mark(body: str) -> str:
+    """The mark that opens a code block at the start of `body`; empty when none does."""
+    if body[:1] not in {"`", "~"}:
+        return ""
+    tail = body.lstrip(body[0])
+    mark = body[: len(body) - len(tail)]
+    if len(mark) < 3 or (mark[0] == "`" and "`" in tail):
+        return ""
+    return mark
+
+
+def outside_code(text: str) -> Iterator[tuple[int, str]]:
+    """Each line of `text` that is not part of a fenced code block, with its number. As Markdown viewers read it: a mark of three or more backticks or tildes, at most three spaces after the margin or the list item that holds it, closed by the same mark at least as long with nothing after it; a block with no end runs to the end of the text or of its list item."""
+    lines = enumerate(text.split("\n"), 1)
+    if "```" not in text and "~~~" not in text:
+        yield from lines
+        return
+    fence = ""
+    column = item = 0
+    for number, line in lines:
+        wide = line.rstrip("\r").expandtabs(4)
+        indent = len(wide) - len(wide.lstrip(" "))
+        if fence and wide.strip() and indent < column:
+            fence = ""
+        if fence:
+            end = wide.strip()
+            if end.startswith(fence) and not end.strip(fence[0]):
+                fence = "" if indent <= column + 3 else fence
+            continue
+        if marker := _list_marker(wide):
+            item = marker
+        elif wide.strip() and indent < item:
+            item = 0
+        mark = _fence_mark(wide[marker or indent :])
+        if mark and (marker or indent - item <= 3):
+            fence, column = mark, item
+            continue
+        yield number, line
+
+
+def without_code(text: str) -> str:
+    """`text` with each code block line written over with dots, so a search finds nothing there and each offset stays. A block with no end keeps the text as it is, so it never takes a section out of a plan."""
+    kept = {number for number, _ in outside_code(f"{text}\n.")}
+    if text.count("\n") + 2 not in kept:
+        return text
+    return "\n".join(
+        line if number in kept else "." * len(line)
+        for number, line in enumerate(text.split("\n"), 1)
+    )
+
+
+def split_outside_code(pattern: re.Pattern[str], text: str) -> list[str]:
+    """`pattern.split(text)` for a pattern with one group, with no match inside a code block."""
+    parts: list[str] = []
+    end = 0
+    for found in pattern.finditer(without_code(text)):
+        parts += [text[end : found.start()], text[found.start(1) : found.end(1)]]
+        end = found.end()
+    return [*parts, text[end:]]
+
+
+class UnreadablePlan(ValueError):
+    """A plan whose bytes are not UTF-8; the message names the plan itself."""
+
+
+def read_plan(path: Path) -> str:
+    """The text of a plan file, the one read that every plan rule uses."""
+    try:
+        return path.read_text()
+    except UnicodeDecodeError as error:
+        folders = (folder for folder in path.parents if (folder / ".git").exists())
+        name = path.relative_to(next(folders, path.parent)).as_posix()
+        raise UnreadablePlan(
+            f"{name}: is not valid UTF-8 (byte {error.start}); save the plan as UTF-8"
+        ) from error
+
+
 def plan_text(path: Path) -> str:
-    return keep("listings", ("plan_text", str(path)), path.read_text)
+    return keep("listings", ("plan_text", str(path)), lambda: read_plan(path))
 
 
 def header(path: Path) -> str:
@@ -87,7 +173,7 @@ def parent_problem(root: Path, path: Path, changed: set[str], base: str) -> None
         raise ValueError(f"Parent {name} has its own Parent; steps have one level")
     if not no_screen_step(root, name, (parent, path), (changed, base)):
         status_problem(
-            name, header_status(parent.read_text()), header_status(path.read_text())
+            name, header_status(read_plan(parent)), header_status(read_plan(path))
         )
 
 
@@ -122,6 +208,8 @@ def stage_faults(root: Path, path: Path, error: ValueError) -> ValueError:
     from plans import _collect
 
     name = path.relative_to(root)
+    if isinstance(error, UnreadablePlan):
+        return error
     if not plan_rules_run():
         return ValueError(f"{name}: {error}")
     entries = list(fault_entries(error))
@@ -162,6 +250,8 @@ def judge_plans(
 
     results = parallel_map(judge, jobs)
     validation = results[0]
+    if validation == "Draft":
+        print_draft_notice(root, point)
     if len(jobs) > 1 and isinstance(validation, (str, PlanFaults)):
         from plan_progress import progress_check
 
@@ -176,6 +266,19 @@ def judge_plans(
     if faults:
         raise PlanFaults(faults)
     return cast(str, results[0])
+
+
+def print_draft_notice(root: Path, point: str | None) -> None:
+    """A full check that stops at Draft says what each changed Draft plan still lacks; it passes."""
+    from gate_config import changed_files
+    from plan_runs import plan_rules_run
+    from plans import planning_feedback
+
+    if not plan_rules_run():
+        return
+    changed = changed_files(root, point or "HEAD") or set()
+    if notice := planning_feedback(root, changed)[0]:
+        print(notice)
 
 
 def each_stage(
@@ -219,7 +322,7 @@ def waits_on_design_only(root: Path, parent: Path) -> bool:
     from plan_runs import active_plan_errors
     from plans import _parse_sections, _validate_ready_shipping, header_status
 
-    content = parent.read_text()
+    content = read_plan(parent)
     try:
         if header_status(content) != "Draft":
             return False
@@ -269,7 +372,7 @@ def no_screen_step(
 
     parent, step = plans
     try:
-        claim = plan_sections(step.read_text(), allow_placeholders=True)["ux_reference"]
+        claim = plan_sections(read_plan(step), allow_placeholders=True)["ux_reference"]
     except (ValueError, KeyError):
         return False
     if not NOT_APPLICABLE_WITH_REASON.fullmatch(
@@ -298,7 +401,7 @@ def rides_on_steps(root: Path, path: Path) -> bool:
 
     try:
         return waits_on_design_only(root, path) and any(
-            header_status(step.read_text()) in {"Ready", "Complete"}
+            header_status(read_plan(step)) in {"Ready", "Complete"}
             for step in steps(root, path)
         )
     except ValueError:
@@ -312,12 +415,57 @@ def carried_by_steps(
     carried: dict[Path, str] = {}
     for path in paths:
         if not rides_on_steps(root, path):
-            carried[path] = path.read_text()
+            carried[path] = read_plan(path)
             continue
         for step in steps(root, path):
-            if building(text := step.read_text()):
+            if building(text := read_plan(step)):
                 carried[step] = text
     return list(carried.values())
+
+
+def draft_errors(content: str) -> tuple[list[str], bool]:
+    """What stops a Draft plan, and whether that leaves it unfinished."""
+    from plans import (
+        draft_handoff,
+        no_blockers,
+        plan_sections,
+        readiness_errors,
+    )
+
+    try:
+        sections = plan_sections(content, allow_placeholders=True)
+        handoff, blockers, errors = draft_handoff(sections)
+        if handoff == "Approval":
+            try:
+                plan_sections(content)
+            except ValueError as error:
+                errors.extend(fault_entries(error))
+            errors.extend(readiness_errors(sections))
+        if not errors and handoff == "Clarification":
+            shown = whole_blockers(sections["Decisions + authorization"], blockers)
+            return [f"waiting for: {shown}"], False
+        if errors:
+            return errors, True
+        errors = ["approval handoff prepared; authorization remains outside this plan"]
+        if blockers and not no_blockers(blockers):
+            shown = whole_blockers(sections["Decisions + authorization"], blockers)
+            errors.append(f"decisions to resolve: {shown}")
+        return errors, False
+    except ValueError as error:
+        return fault_entries(error), True
+
+
+def whole_blockers(decisions: str, first: str | None) -> str | None:
+    """The `Blockers:` line with the list items and indented lines below it."""
+    if first is None:
+        return None
+    below = f"\n{decisions}".partition("\nBlockers:")[2].split("\n")[1:]
+    held = [first]
+    for line in below:
+        if line.strip() and not (line[0].isspace() or _list_marker(line)):
+            break
+        held += [line.strip()] if line.strip() else []
+    return " ".join(held)
 
 
 def design_notice(
@@ -431,12 +579,26 @@ def changed_parents(root: Path, changed: set[str]) -> set[str]:
             if folder in folders:
                 return named_parents(
                     {
-                        name: (root / name).read_text()
+                        name: read_plan(root / name)
                         for name in names
                         if (root / name).is_file()
                     }
                 )
     return set()
+
+
+def above_a_changed_plan(changed: set[str]) -> set[str]:
+    """The changed plans with another changed plan below their folder: a step that was deleted, moved or cut loose names no parent now, and its old parent may hold only the tick."""
+    folders = {
+        name: name.rpartition("/")[0]
+        for name in changed
+        if name.rpartition("/")[2].lower() == "plan.md"
+    }
+    return {
+        name
+        for name, folder in folders.items()
+        if any(below.startswith(f"{folder}/") for below in folders.values())
+    }
 
 
 def close_problem(root: Path, path: Path) -> None:

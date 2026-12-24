@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import plans
+from plan_parent import outside_code, read_plan
 from project_files import git_stdout, keep
 
 RUN_LINE = re.compile(r"(Required|Passed|Delivery|N/A) — (\S.*)")
@@ -15,14 +16,19 @@ SERVICE_FIRST = re.compile(r"[^:]*\S: \S")
 USER_SKIP = re.compile(r"(?i)user, (?:[^:]|:(?=\S))*?\S: \S")
 PERSON_QUOTE = re.compile(r"\"([^\"\n]{3,})\"|“([^”\n]{3,})”")
 E2E_LINE = re.compile(r"(?:[\W_]|\[[ x]\])*e2e\b", re.IGNORECASE)
+OWN_TEST_PROJECT = (
+    "the project's own test or staging project: one that `environments/`, the "
+    "project's rules or its documents on the base branch name for tests. A name "
+    "that your own change adds is no approval."
+)
 SKIPS = {
     "Real service": (
         "the line",
         "Real service: N/A — user, this session: <reason>, ",
         (
             "Set the line to `Real service: Required — <service>: <the calls that "
-            "will run>`, and do the run with a test account that the person "
-            "approved. With no such account, ask the person for one."
+            f"will run>`, and do the run in {OWN_TEST_PROJECT} Only when none of "
+            "these names one, ask the person for a test account."
         ),
     ),
     "E2E": (
@@ -86,7 +92,7 @@ REAL_HELP = (
     "the service returned>` (first run the calls through `python3 .hooks/hard-eng.py "
     "real-service --plan <plan> --target <test project> -- <command>`, which records "
     "the run), or `Real service: N/A — <reason that the change calls "
-    "no outside service>`. With no approved test account, keep Required, set the "
+    f"no outside service>`. Do the run in {OWN_TEST_PROJECT} With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
     'own sentence from this session that decides the skip>"`, or with that sentence '
@@ -167,7 +173,7 @@ def staging_skip_problem(plan: Path) -> str | None:
     from plans import plan_sections
 
     try:
-        verification = plan_sections(plan.read_text()).get("Verification", "")
+        verification = plan_sections(read_plan(plan)).get("Verification", "")
         kind, text = run_line(verification, REAL, "Complete")
     except (OSError, UnicodeError, ValueError):
         return None
@@ -473,7 +479,7 @@ def judged_plan_controls(
     content: str, plan: Path | None, age: Callable[[], bool] | None
 ) -> None:
     """A plain `Controls: None — reason` line needs no part checks, so the Stop path loads no new module for it."""
-    lines = [x for x in content.splitlines() if x.startswith("Controls:")]
+    lines = [x for _, x in outside_code(content) if x.startswith("Controls:")]
     if (
         len(lines) == 1
         and lines[0].startswith("Controls: None — ")
@@ -706,7 +712,13 @@ def active_plan_errors(
         newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
+    if changed and any("[" in line.lstrip()[3:] for line in content.split("\n")):
+        from plan_tests import joined_row_errors
+
+        errors.extend(joined_row_errors(content))
     errors.extend(_journey_errors(path, content, changed, soft))
+    if changed and status == "Ready":
+        errors.extend(_job_errors(content, sections))
     if status == "Complete":
         if any(
             marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
@@ -724,7 +736,7 @@ def active_plan_errors(
 def ready_gaps(path: Path, status: str, stage: str) -> str:
     if (status, stage) != ("Draft", "Ready"):
         return ""
-    content = path.read_text()
+    content = read_plan(path)
     sections, errors = plans._parse_sections(content)
     errors += active_plan_errors(path, content, sections, "Ready", changed=True)
     return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
@@ -936,6 +948,17 @@ def _journey_errors(
     from plan_e2e import journey_row_errors
 
     return journey_row_errors(path, content, soft)
+
+
+def _job_errors(content: str, sections: dict[str, str]) -> list[str]:
+    ux = sections.get("ux_reference", "").strip()
+    if not ux or plans.NOT_APPLICABLE_WITH_REASON.fullmatch(ux):
+        return []
+    if not plan_rules_run():
+        return []
+    from plan_e2e import screen_job_errors
+
+    return screen_job_errors(content, sections.get("Acceptance + steps", ""))
 
 
 def plan_rules_run() -> bool:

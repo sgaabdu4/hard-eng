@@ -1,18 +1,21 @@
 """`look prepare`: take every capture that the UI evidence check still needs at HEAD, then run `look` once on the set."""
 
 import argparse
+import subprocess
 from pathlib import Path
 
 from project_files import keeping
 from ui_needs import (
     RouteGroup,
     UiEvidence,
+    full_command,
     group_page,
     head_evidence,
     missing_text,
 )
 
 SESSION = "look-prepare"
+CAPTURE_ERRORS = (ValueError, TypeError, OSError, subprocess.SubprocessError)
 
 
 def _parse(argv: list[str]) -> tuple[argparse.Namespace, dict[str, str]]:
@@ -80,12 +83,51 @@ def _images(root: Path, groups: tuple[RouteGroup, ...]) -> list[str]:
     ]
 
 
+def _raise_failed(root: Path, failed: dict[str, Exception]) -> None:
+    """Raise the capture errors in one text, with what the captures of the other groups still lack; one error alone is raised as it is."""
+    from ui_proof import Problem, problem_text
+
+    if not failed:
+        return
+    with keeping("records"):
+        found = head_evidence(root)
+    parts = [
+        problem_text(
+            "the captures",
+            [Problem(f"`{name}`", str(error)) for name, error in failed.items()],
+        )
+    ]
+    if isinstance(found, UiEvidence):
+        others = [g for g in found.groups if g.problem and g.name not in failed]
+        parts.append(
+            missing_text(found.head, others, found.saved_sign_ins, found.drift)
+            if others
+            else found.drift
+        )
+    texts = [part for part in parts if part]
+    if len(texts) == len(failed) == 1:
+        raise next(iter(failed.values()))
+    raise ValueError("\n".join(texts))
+
+
 def prepare(root: Path, argv: list[str]) -> int:
     import browser
     from look import look_command
 
     args, given = _parse(argv)
     missing = [group for group in _evidence(root).groups if group.problem]
+    if full := [group for group in missing if group.full]:
+        raise ValueError(
+            "look prepare: the plan names a full data state, which only you can load; first "
+            + "; ".join(
+                full_command(
+                    group,
+                    f" --state {args.state}" if args.state else "",
+                    lambda page: page_url(args.url, page),
+                )
+                for group in full
+            )
+        )
     pages = [(group, group_page(group.routes, given)) for group in missing]
     if unset := [group.routes[0] for group, page in pages if page is None]:
         raise ValueError(
@@ -94,6 +136,7 @@ def prepare(root: Path, argv: list[str]) -> int:
         )
     if pages and (reason := browser.sandbox_refusal([])):
         raise ValueError(reason)
+    failed: dict[str, Exception] = {}
     for group, page in pages:
         url = page_url(args.url, page) if page else args.url
         argv = [
@@ -105,12 +148,16 @@ def prepare(root: Path, argv: list[str]) -> int:
             group.name,
             *(["--state", args.state] if args.state else []),
         ]
-        browser.dispatch(root, argv)
+        try:
+            browser.dispatch(root, argv)
+        except CAPTURE_ERRORS as error:
+            failed[group.name] = error
+    _raise_failed(root, failed)
     with keeping("records"):
         found = _evidence(root)
         if missing := [group for group in found.groups if group.problem]:
             raise ValueError(
-                f"look prepare: {missing_text(found.head, missing, found.saved_sign_ins)}"
+                f"look prepare: {missing_text(found.head, missing, found.saved_sign_ins, found.drift)}"
             )
         if found.drift:
             raise ValueError(f"look prepare: {found.drift}")

@@ -412,7 +412,7 @@ def test_no_hook_entry_loads_the_candidate_module() -> None:
         "    deliver.add_deliver_commands(commands.add_parser)\n"
         "    print(entry, 'candidate' in commands.choices)\n"
         "import io, runpy\n"
-        'sys.stdin = io.StringIO(\'{"tool_name": "Bash", "tool_input": {"command": "ls"}}\')\n'
+        'sys.stdin = io.TextIOWrapper(io.BytesIO(b\'{"tool_name": "Bash", "tool_input": {"command": "ls"}}\'))\n'
         "try:\n"
         f"    runpy.run_path({str(HOOKS / 'polling.py')!r}, run_name='__main__')\n"
         "except SystemExit as stop:\n"

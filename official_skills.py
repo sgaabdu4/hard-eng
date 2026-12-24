@@ -379,7 +379,7 @@ def move_due(root: Path, work: Path) -> int:
         git(root, "add", "--all", "--", pinned)
     if not steps and not left:
         return apply_repairs(root, [], [], listed)
-    listed.write_text("".join(f"{line}\n" for line in dict.fromkeys(steps)))
+    listed.write_text("".join(f"{line}\n" for line in steps))
     (work / "left.txt").write_text("".join(f"{line}\n" for line in left))
     if left:
         print("Not moved; a person must look at each of these:\n" + "\n".join(left))

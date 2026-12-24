@@ -145,7 +145,12 @@ def carried_record(
             if isinstance(plan, str) and plan
             else ("", "", "")
         )
-        decisions = look.plan_decisions(root, Path(rel), head) if rel else []
+        further = cast(list[str], record.get("plans", []))
+        decisions = [
+            entry
+            for name in dict.fromkeys([rel, *further] if rel else [])
+            for entry in look.plan_decisions(root, Path(name), head)
+        ]
     except ValueError:
         return None
     try:
@@ -570,6 +575,54 @@ def owner_prefixes() -> tuple[str, ...]:
 
     kinds = {kind for found in PROOF_KINDS.values() for kind in found}
     return tuple(f"{kind}:" for kind in sorted(kinds - {"judgement"}))
+
+
+def plan_options(record: dict[str, object], *more: str) -> str:
+    """The `--plan` options of a `look` run that reads the plans of this record and these further ones, the first plan first."""
+    further = cast(list[str], record.get("plans", []))
+    names = dict.fromkeys([record.get("plan"), *further, *more])
+    return "".join(f" --plan {name}" for name in names if name)
+
+
+def renamed_problem(root: Path, record: dict[str, object]) -> str | None:
+    """Why a record with equal pictures cannot be used: a picture whose name held its bytes at the read has no capture of them under that name now, while a capture of those bytes has a name that the record lacks, as after a rename that no look run followed."""
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    digests = [str(item.get("sha256")) for item in entries]
+    if len(set(digests)) == len(digests):
+        return None
+    captures = Pictures.read(root).captures
+    held = {(str(c.get("image")), str(c.get("sha256"))) for c in captures}
+    listed = {str(item.get("file")) for item in entries}
+    for item, digest in zip(entries, digests, strict=True):
+        name = str(item.get("file"))
+        if (
+            not item.get("uncaptured")
+            and (name, digest) not in held
+            and any(sha == digest and image not in listed for image, sha in held)
+        ):
+            found = (
+                "the capture with that name now shows another picture"
+                if any(image == name for image, _ in held)
+                else "no capture has that name now"
+            )
+            return (
+                f"the record names the picture {name}, but {found}; "
+                "run `python3 .hooks/hard-eng.py look <After images>` again at this commit"
+            )
+    return None
+
+
+def mark_uncaptured(root: Path, record: dict[str, object]) -> dict[str, object]:
+    """Note each entry whose name has no capture of its bytes at this run, as a copy or a mockup has none: such a name was never a capture's, so `renamed_problem` does not wait for it."""
+    held = {
+        (str(capture.get("image")), str(capture.get("sha256")))
+        for capture in Pictures.read(root).captures
+    }
+    for item in cast(list[dict[str, object]], record.get("images", [])):
+        item.pop("uncaptured", None)
+        if (str(item.get("file")), str(item.get("sha256"))) not in held:
+            item["uncaptured"] = True
+    return record
 
 
 def lacks_record(root: Path | None, digests: list[str]) -> bool:

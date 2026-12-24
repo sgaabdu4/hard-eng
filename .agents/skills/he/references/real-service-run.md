@@ -12,7 +12,9 @@ Among the fields that are read, find the ones that the service sets by itself, t
 
 The changed code can also handle a refusal that it tells apart by its error, such as a duplicate record or a missing record. Cause each such refusal one time in the real run, with test records only. Compare which call the service refuses, and its error, with the fake: a service can accept a wrong write and refuse later, when the transaction commits. If they differ, correct the fake in the same change. Do not cause a refusal that can harm other users of the account, such as a rate limit.
 
-Use only a test account, a sandbox or a staging project that the user or the project's rules name for tests. A key in a file outside `environments/` is not an approval. A test project that a file in `environments/` names counts as approved, with the keys in that file. The files `local.json`, `production.json`, `prod.json` and `live.json`, and any file that points at production, give no approval. Never run a changed call against a production account or production data. Send a write only to test records and test recipients.
+Use the project's own test or staging project: one that `environments/`, the project's rules or its documents on the base branch name for tests. A name that your own change adds is no approval. Else use only a test account or a sandbox that the user approved. A key in a file outside `environments/` is not an approval. A test project that a file in `environments/` names counts as approved, with the keys in that file.
+
+The files `local.json`, `production.json`, `prod.json` and `live.json`, and any file that points at production, give no approval. Never run a changed call against a production account or production data. Send a write only to test records and test recipients.
 
 Run a payment only in the test mode of the provider. A call that only reads public data, such as a currency rate, needs no test account. After the run, delete the records that the run made, unless the user said to keep them.
 
@@ -22,7 +24,11 @@ The Verification section of the plan has one `Real service:` line, in one of thr
 - `Passed — <service>: <what ran and what the service returned>` records the run. Say there if the reply matched the fake in the fields that count as read. Name each refusal that you caused. Name each handled refusal that you did not cause, with the reason.
 - `N/A — <reason>` is for a change that calls no outside service, or for a skip that the user decided, as below.
 
-A run on a fake, a mock, a stub, a test double or an in-memory copy is not a real run. Such a run is not a reason for `N/A`. A run after the release is too late. Do not plan the real run for after a merge, deploy or release. If you have no approved test account, keep the line `Required`, set the plan to Draft with that blocker and ask the user. Only the user can decide to skip the real run: write `N/A — user, this session: <reason>, "<the user's own sentence from the current session that decides the skip>"`.
+A run on a fake, a mock, a stub, a test double or an in-memory copy is not a real run. Such a run is not a reason for `N/A`. A run after the release is too late. Do not plan the real run for after a merge, deploy or release.
+
+Only when no such project and no approved test account exists, keep the line `Required`, set the plan to Draft with that blocker and ask the user for one. Never ask for a second test project beside one that exists. The run needs a new optional database field that the test project gets only through a deploy: ship the field first, in a small change with no code that uses it. After its deploy, make the real run there, then push the code.
+
+Only the user can decide to skip the real run: write `N/A — user, this session: <reason>, "<the user's own sentence from the current session that decides the skip>"`.
 
 For a short answer such as `yes`, write your question too: `N/A — user, this session: <reason>, asked "<your question>", the user said "yes"`. If the user decided it in another place, first ask the user to confirm it in the current session. The user cannot skip a service that has a test project in `environments/`.
 

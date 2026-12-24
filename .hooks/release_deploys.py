@@ -1,6 +1,10 @@
 """Only a push to the release branch may start a production deploy job: each CI file is read from its YAML document, or line by line when that is not possible."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from release_staging import Document
 
 from release_expressions import (
     cut_points,
@@ -866,25 +870,6 @@ def shipping_base(gates: str) -> str:
     return base if isinstance(base, str) else ""
 
 
-def move_steps(where: str, release: str) -> str:
-    return (
-        f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
-        "Move to the release flow: "
-        "merge a waiting Hard Eng update PR first, if one is open, and run this check again; "
-        f"1. create the branch `develop` from `{release}` "
-        "on the forge, on its web page or with its API, as a local push runs this check; "
-        f"2. on a branch `hotfix/release-flow` from `{release}`, which may owe a cut of the recorded "
-        "findings in hard-eng.debt.json (HE-DEBT-SHRINK-ONLY; after the change, "
-        f"`python3 .hooks/hard-eng.py check --base origin/{release}` on that branch prints the exact number), "
-        f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
-        "make every check named in `shipping.checks` run on `develop` pushes "
-        "(workflow push branches and job conditions), "
-        f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
-        f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
-        f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
-    )
-
-
 def with_default(text: str, default: str) -> str:
     if default == "develop":
         return text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
@@ -967,7 +952,14 @@ def file_hits(
 
 
 def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
-    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
+    """The release findings alone, without the staging owner findings."""
+    return release_findings(root, ci, gates)[0]
+
+
+def release_findings(
+    root: Path, ci: dict[str, str], gates: str = ""
+) -> tuple[list[str], list[str], list[str]]:
+    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`. Second, in the release flow, the staging deploys that no one run owns, and third, why."""
     from importlib.util import find_spec
 
     from forge import release_branch
@@ -980,6 +972,7 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     hits: list[str] = []
     staged_hits: list[str] = []
     first = ""
+    documents: list[tuple[str, str, Document]] = []
     base = shipping_base(gates)
     done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, source in sorted(ci.items()):
@@ -990,6 +983,15 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
         first = first or (f"{name}: job `{job}`" if job else "")
         if has_yaml and base and base != release:
             staged_hits += staging_hits(name, source, loaded, release, default, done)
+            documents += [] if loaded is None else [(name, source, loaded)]
     if first and base == release:
+        from store_release import move_steps
+
         hits.append(move_steps(first, release))
-    return hits + staged_hits
+    owners: list[str] = []
+    why: list[str] = []
+    if documents:
+        from release_owner import owner_hits
+
+        owners, why = owner_hits(documents, base, release)
+    return hits + staged_hits, owners, why

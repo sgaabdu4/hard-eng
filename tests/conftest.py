@@ -472,6 +472,7 @@ def ux_rules_block(**verdicts: str) -> str:
 
 @pytest.fixture
 def visual_plan(completed_plan: str) -> str:
+    completed_plan = runner_fixture.with_jobs(completed_plan)
     return completed_plan.replace(
         "N/A — fixture commands have no visual interface.",
         "Result: Passed\n"

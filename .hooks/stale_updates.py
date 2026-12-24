@@ -48,7 +48,7 @@ from tidy_guards import (
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
 # `hard-eng-live-change-` is missing on purpose: a person undoes a live change from it.
-TEMPORARY_KINDS = " update push gate gitleaks dart-parser scaffold-check mutation tidy seal seal- look challenge rules | critique debt-base decimate dispute entries fallow fold head join jscpd look-fix merge pubspec red rev-update tidy-code workflow-check zone "
+TEMPORARY_KINDS = " update push gate gitleaks dart-parser scaffold-check mutation tidy seal seal- look challenge rules | critique debt-base decimate dispute entries fallow fold format head join jscpd look-fix merge pubspec red rev-update tidy-code workflow-check zone "
 TEMPORARY = re.compile(r"hard-eng-([a-z-]+|seal-\d+)-[a-z0-9_]{8}")
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (

@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 
 from plans import CHECKBOX_LABEL
-from ui_proof import reference_problem, reference_section
+from ui_proof import Problem, problem_text, reference_problem, reference_section
 
 PLAN_PATH_TOKEN = re.compile(
     r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+/?|[A-Za-z0-9_.-]+/"
@@ -115,6 +115,8 @@ def _unread_brace(text: str, unnamed: list[str]) -> tuple[str, list[str]]:
     for line in _scope_lines(text):
         for word, paths in _written_out(line)[1]:
             folders = FOLDER.findall(BRACE.split(word, maxsplit=1)[0])
+            if not folders and not paths:  # The word starts with a group.
+                folders = FOLDER.findall(BRACE_GROUP.sub(" ", word))
             if folders and paths:
                 bare = [path.strip("()[]\"'.,:;") for path in paths]
                 folders = [path + end for path in bare for end in "/."]
@@ -136,7 +138,8 @@ def plans_reference_problem(
     body: str = "",
     unchanged_note: bool = False,
 ) -> str | None:
-    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files. A brace form that names no changed file is refused when the plan does not fit a file that it may mean."""
+    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files. A brace form that names no changed file is refused when the plan does not fit a file that it may mean. Every plan that must change is named; when no plan names the files, one that fits is enough, so only the first is."""
+    found: list[Problem] = []
     for plan, text in plans.items():
         if len(plans) == 1:
             owned, why = visible, f" in {plan}, {ONE_PLAN}"
@@ -146,9 +149,19 @@ def plans_reference_problem(
             unnamed = [name for name in visible if name not in lines]
             word, meant = _unread_brace(text, unnamed)
             if word and reference_problem(text, meant, body, unchanged_note):
-                return (
-                    f"the brace form `{word}` on a scope line in {plan} names no changed file; "
-                    "write each path in full, a file with its ending and a folder with `/` at its end"
+                partly = [
+                    path
+                    for path in _written_out(word)[1][0][1]
+                    if path.lstrip("([\"'").rstrip(")]\"'.,:;") in visible
+                ]
+                missed = f"does not name the changed file `{meant[0]}`"
+                found.append(
+                    Problem(
+                        "",
+                        f"the brace form `{word}` on a scope line in {plan} "
+                        f"{missed if partly else 'names no changed file'}; "
+                        "write each path in full, a file with its ending and a folder with `/` at its end",
+                    )
                 )
             named = " and ".join(f"`{line}`" for line in dict.fromkeys(lines.values()))
             why = f" in {plan}, {OWNER_PLAN.format(lines=named)}"
@@ -157,7 +170,9 @@ def plans_reference_problem(
                 text, owned or visible, body, unchanged_note, why
             )
         ):
-            return problem
+            found.append(Problem("", problem))
+    if found:
+        return problem_text("the plans", found)
     problems = [
         reference_problem(text, visible, body, unchanged_note, f" in {plan} {NO_OWNER}")
         for plan, text in plans.items()
@@ -201,6 +216,27 @@ def _surface_items(tail: str, parts: bool = False) -> list[str] | None:
                 continue
         i += 1
     return [*items, tail[start:]]
+
+
+def full_routes(plan_text: str) -> list[str]:
+    """The routes after `full:` on the plan's `Capture:` line, the pages whose full data state needs its own capture; the word without `:` and a route is prose."""
+    line = next(
+        (
+            line
+            for line in reference_section(plan_text).splitlines()
+            if line.startswith("Capture:")
+        ),
+        "",
+    )
+    _, _, tail = line.replace("`full`", "full").partition(" full: ")
+    routes: list[str] = []
+    for item in _surface_items((_surface_items(tail, parts=True) or [""])[0]) or []:
+        if not (text := item.strip()) or not (route := _route_token(text)).startswith(
+            "/"
+        ):
+            break
+        routes.append(route)
+    return list(dict.fromkeys(routes))
 
 
 def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
@@ -256,6 +292,7 @@ def _unread_problem(texts: list[tuple[str, bool]], routes: list[str], line: str)
                 f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{line}`; "
                 f"{SURFACE_FORM}, "
                 "or start its own part with `; `, as in `/a, rendered by A; /b, rendered by B`"
+                f"{_example_hint(unread, routes)}"
             )
     return ""
 
@@ -274,6 +311,7 @@ def _first_problem(items: list[str], routes: list[str], line: str) -> str:
                     f"the plan's Surface line names {unread} where it is not read: `{line}`; {SURFACE_FORM}; "
                     "a page that is only a destination follows one of "
                     f"{', '.join(DESTINATION_VERBS)} and then `to`, as in `redirects to /login`"
+                    f"{_example_hint(unread, routes)}"
                 )
     return ""
 
@@ -289,9 +327,30 @@ def _is_destination(before: list[str]) -> bool:
     )
 
 
+def _page(route: str) -> str:
+    """The page of a route: without a query, a fragment or a `/` at the end; a `#/` route keeps all of it."""
+    if "#/" not in route:
+        route = route.split("?", 1)[0].split("#", 1)[0]
+    return route.rstrip("/") or "/"
+
+
 def _is_read(word: str, routes: list[str]) -> bool:
-    """Whether `word` is a route of `routes`; a `/` at the end of either makes no difference."""
-    return any((word.rstrip("/") or "/") == (r.rstrip("/") or "/") for r in routes)
+    """Whether `word` is a page of `routes`."""
+    return any(_page(word) == _page(route) for route in routes)
+
+
+def _example_hint(word: str, routes: list[str]) -> str:
+    """What to write when an unread route fits a read route with a `[name]` segment."""
+    from decision_lines import exact_route
+
+    for route in routes:
+        if "[" in route and exact_route(word, route):
+            return (
+                f"; `{word}` fits the read route `{route}`: when it is one example of "
+                "that route, write it without the first `/`, as "
+                f"`{word[1:]}`; when it is a page of its own, list it as a route"
+            )
+    return ""
 
 
 def _unread_route(text: str, routes: list[str], own: bool) -> str:

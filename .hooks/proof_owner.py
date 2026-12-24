@@ -15,6 +15,8 @@ from typing import NamedTuple
 import run_recap
 from branch_cache import branch_blobs
 from change_size import judged_point
+from check_scope import _transitive_deps
+from dependency_graph import failed_locks, inside, service_grants
 from gate_cache import (
     UNNAMED as UNREADABLE,
 )
@@ -46,7 +48,7 @@ from plan_order_full import (
 )
 from plan_parent import fault_entries
 from plans import _parse_sections, default_branch_point, is_plan_path
-from process_group import INSTALLS, STOPPED, install_key
+from process_group import INSTALL_ROLES, INSTALLS, STOPPED, install_key
 from project_files import KEPT, keeping
 from proof_packages import (
     DERIVED,
@@ -828,6 +830,67 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
     return [*faults, *problems]
 
 
+def _above(group: Group, other: Group) -> bool:
+    """Whether Node, which looks for packages in each folder above, can read the other group's install from this one."""
+    return (
+        group.get("language") == "javascript"
+        and other.get("language") in {"javascript", "deno", None}
+        and inside(group, other)
+        and any(gate.get("role") in INSTALL_ROLES for gate in other["checks"])
+    )
+
+
+def _installed(root: Path, groups: list[Group], group: Group, broken: set[str]) -> bool:
+    """Each lockfile gate that the group, the groups it depends on and the Node packages above it use passed in this run, and no install or code generation of them failed or did not run."""
+    needed = _transitive_deps(groups, group)
+    if not needed <= {each["path"] for each in groups}:
+        return False
+    owned = {id(gate): install_key(own) for own in groups for gate in own["checks"]}
+    others = [g for g in groups if g["path"] in needed or _above(group, g)]
+    for each in [group, *others]:
+        key = install_key(each)
+        grants = service_grants(root, each).get("lockfiles", [])
+        uses = [owned.get(id(gate), "") for gate in grants]
+        if any(gate.get("role") in INSTALL_ROLES for gate in each["checks"]):
+            uses.append(key)
+        if (
+            key in broken
+            or INSTALLS.get(key) is False
+            or not grants
+            or not all(INSTALLS.get(use) is True for use in uses)
+        ):
+            return False
+    return True
+
+
+def _sound_proofs(
+    root: Path,
+    groups: list[Group],
+    failed: set[str],
+    candidates: list[RegressionCandidate],
+    tally: run_recap.Tally,
+    since: float | None,
+) -> list[RegressionCandidate]:
+    """With a failed lockfile gate, the proofs whose own install passed in this run; each other one is owed with the lockfile reason (#1675)."""
+    gates = tests_gates(root)
+    ran = {install_key(group): group for group in groups}
+    broken = failed_locks(root, groups, failed)
+    sound: list[RegressionCandidate] = []
+    for cand in candidates:
+        owners = _ci_owners(root, gates, cand.path, since)
+        owner = owners[0][0] if len(owners) == 1 else None
+        group = (
+            ran.get(install_key(owner))
+            if owner is not None and owner.get("language") in SUPPORTED_LANGUAGES
+            else None
+        )
+        if group is not None and _installed(root, groups, group, broken):
+            sound.append(cand)
+        else:
+            tally.owe(run_recap.LOCKFILE, cand)
+    return sound
+
+
 def check_regressions(
     root: Path,
     base: str | None,
@@ -853,10 +916,10 @@ def check_regressions(
     tally = run_recap.Tally()
     if cands and CI_LEAVES.is_set():
         if _lockfile_failed(groups, set(failed_gates)):
-            for cand in cands:
-                tally.owe(run_recap.LOCKFILE, cand)
-            tally.report(0)
-            return []
+            cands = _sound_proofs(root, groups, set(failed_gates), cands, tally, since)
+            if not cands:
+                tally.report(0)
+                return []
         problems = _ci_proofs(root, cands, tally, since)
     else:
         problems = regression_red_problems(

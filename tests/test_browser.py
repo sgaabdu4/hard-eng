@@ -840,11 +840,18 @@ def test_capture_fails_with_no_image_when_a_frame_slips_past(
     assert not list((tmp_path / ".hard-eng/browser").glob("*.png"))
 
 
+UNCHANGED = '{"found": [], "measured": {}}'
 EVAL_REPLIES = (
+    (
+        "const before = ((shown)",
+        json.dumps([UNCHANGED, '{"missing": [], "boxes": []}', UNCHANGED]),
+    ),
     ("data-he-ring", '{"missing": [], "boxes": []}'),
     ("const NAMES", '{"blank": false, "parts": {}, "ran": false}'),
     ("page.responseStatus", '[200, false, "http://x/", false]'),
     ("__heMode", "hold"),
+    ("0), marks, (() =>", json.loads("[0, [], [], []]")),
+    ("[marks, (() =>", json.loads("[[], [], []]")),
 )
 
 
@@ -885,7 +892,7 @@ def test_capture_keeps_no_image_when_the_frame_check_fails(
                         for mark, answer in EVAL_REPLIES
                         if mark in (text or arguments[-1])
                     ),
-                    '{"found": [], "measured": {}}',
+                    UNCHANGED,
                 )
             )
         if arguments[:1] == ("a11y",):

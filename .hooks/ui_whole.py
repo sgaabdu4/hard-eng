@@ -638,6 +638,7 @@ def ui_findings_whole(
     )
     from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
+    from ui_page_template import page_template_findings
     from ui_part_style import part_style_findings
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
@@ -669,6 +670,9 @@ def ui_findings_whole(
         + part_style_findings(root, texts, web_judged, library, token_set, exempt_set)
         + near_copy_findings(owned, library)
         + layer_import_findings(owned, library, index_layers)
+        + page_template_findings(
+            root, owned, web_judged, library, index_layers, exempt_set
+        )
         + native_screen_style_findings(
             texts,
             [name for name in native_judged if not exemption(name, texts[name])],
@@ -694,7 +698,6 @@ HOLDER = re.compile(
     r"""^(?:(export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:(?:cn|clsx|classNames|twMerge)\(([^)]*)\)|\{((?:(?!^export\b).)*?)(?:\}(?:\s*as\s+const)?\s*;?\s*$|^\})|((["'`])(?:\\.|(?!\6)[^\\])*\6))|export\s+default\s+((["'`])(?:\\.|(?!\8)[^\\])*\8))""",
     re.MULTILINE | re.DOTALL,
 )
-EXPORT_LIST = re.compile(r"^export\s*\{([^}]*)\}(?!\s*from\b)", re.MULTILINE)
 IMPORT_CLAUSE = re.compile(
     r"""^[ \t]*import\s+(?!type\b)([^'";]+?)\s*\bfrom\s*(['"])([^'"]+)\2""",
     re.MULTILINE,
@@ -759,18 +762,14 @@ def held_classes(body: str, allowed: set[str]) -> list[str]:
 def library_class_exports(
     texts: dict[str, str], library: list[str], allowed: set[str]
 ) -> dict[str, set[str]]:
+    from ui_exports import listed_exports
     from ui_raw import SCRIPT_SUFFIXES
 
     exports: dict[str, set[str]] = {}
     for name, text in texts.items():
         if name.endswith(SCRIPT_SUFFIXES) and inside(name, library):
             listed = {
-                local.strip(): (alias or local).strip()
-                for hit in EXPORT_LIST.finditer(text)
-                for local, _, alias in (
-                    item.partition(" as ") for item in hit[1].split(",")
-                )
-                if local.strip() and (alias or local).strip() != "default"
+                local: own for local, own in listed_exports(text) if own != "default"
             }
             held = {
                 "default" if hit[2] is None else hit[2] if hit[1] else listed[hit[2]]

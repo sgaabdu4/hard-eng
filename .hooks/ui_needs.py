@@ -3,7 +3,8 @@
 import hashlib
 import re
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -22,6 +23,7 @@ from local_ui_proof import (
     shown_context,
 )
 from ui_plan_owner import (
+    full_routes,
     plans_reference_problem,
     surface_line,
     surface_routes_or_problem,
@@ -32,6 +34,8 @@ from ui_proof import (
     NewFindings,
     Problem,
     Problems,
+    browser_record_files,
+    capture_set_problem,
     guideline_problem,
     is_native,
     problem_text,
@@ -47,13 +51,14 @@ NOT_SLUG = re.compile(r"[^A-Za-z0-9]+")
 
 @dataclass(frozen=True)
 class RouteGroup:
-    """One route group that the active plans need a capture of: the clean capture sets of the head with their image hashes, or why there is none."""
+    """One route group that the active plans need a capture of: the clean capture sets of the head with their image hashes, or why there is none. `full` marks the full data state that a plan names for one route."""
 
     routes: tuple[str, ...]
     name: str
     plans: tuple[str, ...]
     clean: dict[str, set[str]]
     problem: str | None
+    full: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,18 +109,33 @@ def group_page(routes: tuple[str, ...], given: dict[str, str]) -> str | None:
     return next((given[route] for route in routes if route in given), None)
 
 
+def full_command(
+    group: RouteGroup, state: str, url: Callable[[str], str] = "<base url>{}".format
+) -> str:
+    """The step for a full data state: `look prepare` cannot load the data, so it never takes this capture."""
+    page = ROUTE_PARAM.sub("<value>", group.routes[0])
+    return (
+        f"load the largest realistic data for {group.routes[0]}, then run `python3 .hooks/hard-eng.py browser capture "
+        f"{url(page)} --session <name> --name {group.name}{state}`, and load the normal data again"
+    )
+
+
+def _state_option(saved: tuple[str, ...]) -> str:
+    return (
+        f" --state {saved[0]}" if len(saved) == 1 else " --state <file>" * bool(saved)
+    )
+
+
 def prepare_command(groups: list[RouteGroup], saved: tuple[str, ...] = ()) -> str:
     routes = [
         group.routes[0]
         for group in groups
-        if group.routes and group_page(group.routes, {}) is None
+        if group.routes and not group.full and group_page(group.routes, {}) is None
     ]
     real = "".join(
         f" --route '{route}={ROUTE_PARAM.sub('<value>', route)}'" for route in routes
     )
-    state = (
-        f" --state {saved[0]}" if len(saved) == 1 else " --state <file>" * bool(saved)
-    )
+    state = _state_option(saved)
     note = (
         "; a route with a `[name]` part needs a real page, so replace each `<value>`"
         if routes
@@ -140,7 +160,7 @@ def missing_text(
 
     widths = f"{', '.join(map(str, WIDTHS[:-1]))} and {WIDTHS[-1]} px"
     lines = [
-        f"{number}. Route group {', '.join(group.routes) or 'any page'} ({', '.join(group.plans) or 'no plan names a route'}): "
+        f"{number}. {'The full data state of' if group.full else 'Route group'} {', '.join(group.routes) or 'any page'} ({', '.join(group.plans) or 'no plan names a route'}): "
         f"a clean measured capture at {widths} under one name, `{group.name}`. Now: {group.problem}"
         for number, group in enumerate(missing, start=1)
     ]
@@ -155,6 +175,11 @@ def missing_text(
         [
             f"{len(lines)} items {'need work' if other else 'are missing'} at {head[:12]}:",
             *lines,
+            *(
+                f"First {full_command(group, _state_option(saved))}."
+                for group in missing
+                if group.full
+            ),
             prepare_command(missing, saved),
         ]
     )
@@ -198,6 +223,87 @@ def _route_groups(
     return tuple(groups)
 
 
+def _with_full_states(
+    root: Path,
+    evidence: Path,
+    head: str,
+    active: dict[str, str],
+    groups: tuple[RouteGroup, ...],
+    edits: "Edits | None",
+    new_findings: NewFindings,
+) -> tuple[RouteGroup, ...]:
+    """The route groups, then one group for each route whose full data state a plan names: its own set counts for no other group, and a set with the pictures of the normal data is none."""
+    plans: dict[str, list[str]] = {}
+    for name in dict.fromkeys(name for group in groups for name in group.plans):
+        for route in full_routes(active[name]):
+            plans.setdefault(route, []).append(name)
+    if not plans:
+        return groups
+    names = capture_names([(route,) for route in plans])
+    full: list[RouteGroup] = []
+    for (route, owners), slug in zip(plans.items(), names, strict=True):
+        name = f"{slug}-full"
+        clean, problem = _capture_set(
+            root, evidence, head, [route], edits, name, new_findings
+        )
+        normal = next(
+            (
+                stem
+                for group in groups
+                for stem, hashes in group.clean.items()
+                if stem != name and clean and hashes == clean
+            ),
+            None,
+        )
+        if normal:
+            problem = f"its pictures show the same pictures as `{normal}`, so they do not show the full data; take `full: {route}` out of the Capture line when the normal data already fills the page"
+        full.append(
+            RouteGroup(
+                (route,),
+                name,
+                tuple(owners),
+                {} if problem else {name: clean},
+                problem,
+                full=True,
+            )
+        )
+    own = {group.name for group in full}
+    kept = []
+    for group in groups:
+        clean_sets = {k: v for k, v in group.clean.items() if k not in own}
+        problem = group.problem
+        if group.clean and not clean_sets:
+            problem = "only the full data state has a clean capture; take one with the normal data"
+        kept.append(replace(group, clean=clean_sets, problem=problem))
+    return (*kept, *full)
+
+
+def _capture_set(
+    root: Path,
+    evidence: Path,
+    head: str,
+    routes: list[str],
+    edits: "Edits | None",
+    name: str,
+    new_findings: NewFindings,
+) -> tuple[set[str], str | None]:
+    """The image hashes of one capture set by its name, or why it is not clean at the head."""
+    lines, hashes = capture_set_problem(
+        root,
+        {
+            str(record["image"]): (path, record)
+            for path, record in browser_record_files(evidence)
+        },
+        name,
+        head,
+        routes,
+        allow_dirty=edits is not None,
+        edits=edits,
+        new_findings=new_findings,
+    )
+    return hashes, problem_text(f"the capture set `{name}`", lines)
+
+
 def _unread_surface_problem(
     root: Path,
     active: dict[str, str],
@@ -238,8 +344,16 @@ def _plan_routes(
             and reference_problem(text, visible, "", False) is None
         ):
             routes, problem = surface_routes_or_problem(text)
+            unnamed = [
+                route for route in full_routes(text) if route not in (routes or [route])
+            ]
             if problem:
                 problems.append(f"{name}: {problem}")
+            elif unnamed:
+                problems.append(
+                    f"{name}: the Capture line names the full data state of {', '.join(unnamed)}, but the Surface line does not name that route; "
+                    "write the route as the Surface line has it"
+                )
             else:
                 plan_routes[name] = tuple(routes)
     return plan_routes, problems
@@ -285,6 +399,9 @@ def _web_evidence(
         edits,
         library is not None,
         new_findings,
+    )
+    groups = _with_full_states(
+        root, evidence, head, active, groups, edits, new_findings
     )
     routes = sorted({route for group in plan_routes.values() for route in group})
     screens = [(list(group.clean), group.plans) for group in groups if group.clean]
@@ -355,6 +472,15 @@ def _plan_state(
         problems += _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, edits, visible
         )
+    others = [route for found in plan_routes.values() for route in found]
+    if unchanged or others:
+        from ui_screens import Judged, pages_problem, screens_problem
+
+        judged = Judged(root, evidence, unchanged, active, visible, others)
+        problems += [
+            *(screens_problem(*judged) if unchanged else []),
+            *pages_problem(judged),
+        ]
     return unchanged, plan_routes, problems
 
 
@@ -366,12 +492,16 @@ def ui_evidence(
         return None
     head, base_branch, patterns, changed, visible, candidates = context
     active = _active_plan_texts(root, base, changed)
-    if problem := plans_reference_problem(active, visible):
-        return problem
-    if problem := guideline_problem(
-        root, [name for name in visible if (root / name).is_file()]
-    ):
-        return problem
+    present = [name for name in visible if (root / name).is_file()]
+    if problems := [
+        problem
+        for problem in (
+            plans_reference_problem(active, visible),
+            guideline_problem(root, present),
+        )
+        if problem
+    ]:
+        return "\n".join(problems)
     evidence = evidence_root(root)
     edits = _dirty_ui_edits(root, patterns, visible)
     unchanged, plan_routes, plan_problems = _plan_state(

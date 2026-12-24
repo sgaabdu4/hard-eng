@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 
+from appwrite_mcp_start import MCP_KEY, MCP_LAUNCH, installed_lines, moved_start
 from gate_config import GateConfig, JsonObject
 from local_stack import (
     CI_RUN,
@@ -409,8 +410,6 @@ supabase migration up
 {serve}
 """
 )
-MCP_LAUNCH = 'APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" exec uvx mcp-server-appwrite@'
-MCP_PIN = re.compile(rf"(?m)^([ \t]*{re.escape(MCP_LAUNCH)}){EXACT}$")
 CALL_REASON = """
 import json, os, pathlib, sys
 name, status, jar = sys.argv[1:]
@@ -450,8 +449,7 @@ fi
 endpoint=http://localhost:{port}/v1
 project=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["projectId"])' {config})
 if [ "${{1:-}}" = mcp ]; then
-  [ -s .local-stack/appwrite-key ] || {{ echo "Start the local stack first: sh scripts/local-stack.sh" >&2; exit 1; }}
-  {launch}{mcp}
+{key}{installed}  {launch}{mcp}
 fi
 if [ ! -f "$settings" ]; then
   sed "s/=local-stack-secret$/=$(openssl rand -hex 32)/" appwrite/.env.example > "$settings"
@@ -685,6 +683,8 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             cli=cli_version(root, "Appwrite"),
             reason=CALL_REASON,
             secret=KEY_SECRET,
+            key=MCP_KEY,
+            installed=installed_lines(TOOL_VERSIONS["mcp-server-appwrite"]),
             launch=MCP_LAUNCH,
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
@@ -752,13 +752,37 @@ def cli_version(root: Path, backend: str) -> str:
     return (found[1] or found[2]) if found else TOOL_VERSIONS[package]
 
 
+def update_branch_settles(root: Path) -> bool:
+    """Whether the update branch holds this commit and its files leave no Sentry notice (#1478)."""
+    import subprocess
+    import tempfile
+
+    from env_config import sentry_notice
+    from project_files import GIT_LISTING, UPDATE_BRANCH, UPDATE_REF
+
+    def git(*words: str) -> bool:
+        quiet = [*GIT_LISTING, "-c", "core.hooksPath=/dev/null"]
+        done = subprocess.run(
+            [*quiet, *words], cwd=root, capture_output=True, check=False
+        )
+        return done.returncode == 0
+
+    if not git("merge-base", "--is-ancestor", "HEAD", UPDATE_REF):
+        return False
+    with tempfile.TemporaryDirectory(prefix="hard-eng-update-") as folder:
+        if not git("clone", "-q", "--shared", "--branch", UPDATE_BRANCH, ".", folder):
+            return False
+        return sentry_notice(Path(folder), _ci_texts(Path(folder))) is None
+
+
 def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
-    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI and MCP server pins to their owners."""
+    """Add the start script for the detected backend when the project has none; in one that exists, move only the generated CLI and MCP server pins to their owners and give the generated MCP start its installed-server lines."""
     import sys
 
     from env_config import sentry_notice
 
-    if notice := sentry_notice(root, _ci_texts(root)):
+    notice = sentry_notice(root, _ci_texts(root))
+    if notice and not update_branch_settles(root):
         print(notice, file=sys.stderr)
     backends = local_stack_backends(root)
     if not backends or SCRIPT in changes:
@@ -775,7 +799,7 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
             from tool_setup import TOOL_VERSIONS
 
             server = TOOL_VERSIONS["mcp-server-appwrite"]
-            new = MCP_PIN.sub(rf"\g<1>{server}", new)
+            new = moved_start(new, server)
         if new != old:
             changes[SCRIPT] = new
         return

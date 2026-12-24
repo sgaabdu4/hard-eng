@@ -299,18 +299,18 @@ def test_only_a_judged_entry_counts(tmp_path: Path, lines: list[str]) -> None:
 
 
 @pytest.mark.parametrize("marks", ["```", "~~~"], ids=["backticks", "tildes"])
-def test_an_entry_in_a_code_block_counts_where_the_plan_check_judges_it(
+def test_an_entry_in_a_code_block_counts_in_neither_check(
     tmp_path: Path, marks: str
 ) -> None:
-    """The plan check reads the `Controls:` line of the raw section, so it judges the mockup of this entry too."""
+    """The plan check reads no `Controls:` line in a code block, so the design check counts no entry there."""
     from plan_controls import control_entries
     from plans import plan_sections
 
     root = project(tmp_path)
     text = document(YES, entry=f"{marks}\n{ENTRY}\n{marks}")
     write(root, {SPINNER: part("PromoSpinner"), "PLAN.md": text})
-    assert control_entries(plan_sections(text)["ux_reference"]) == [ENTRY[10:]]
-    assert findings(root) == []
+    assert control_entries(plan_sections(text)["ux_reference"]) is None
+    assert findings(root) == [f"{SPINNER}: the new part PromoSpinner {NO_ENTRY}."]
 
 
 OWN, BESIDE = "features/billing/PLAN.md", "features/later/PLAN.md"
@@ -410,6 +410,12 @@ PARENT, STEP = "features/billing/PLAN.md", "features/billing/spinner/PLAN.md"
 STEP_ROW = "tests/test_spinner.py::test_spinner"
 
 
+JOBS = (
+    "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+    "| Buyer | Wait for the payment | Show it |\n\n"
+)
+
+
 def document(
     line: str = "",
     status: str = "Ready",
@@ -424,6 +430,7 @@ def document(
     named = f"Parent: {parent}\n" if parent else ""
     return (
         NO_SECTION.replace("Status: Complete\n", f"Status: {status}\n{named}")
+        .replace("## Sources + coverage", f"{JOBS}## Sources + coverage")
         .replace("[x] Observe the configured command exit", f"[{tick}] Show it")
         .replace("N/A — fixture plan has no product test.", f"`{STEP_ROW}`")
         .replace(

@@ -171,6 +171,10 @@ def pages_of(args: argparse.Namespace) -> list[Page]:
     return [Page(args.name or "capture", args.url, [])]
 
 
+class ScriptRan(ValueError):
+    """A script file ran although its requests were blocked, so the page before its code cannot be read."""
+
+
 class ClickFailed(ValueError):
     def __init__(
         self, step: int, selector: str, done: subprocess.CompletedProcess[str]
@@ -467,6 +471,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
     between = len(pages) > 1 or bool(pages[0].steps)
     if between or (args.state and args.state.copy):
         refuse_route_scripts(folder, args.session, between)
+    was_open, keep = args.reused, False
     found = False
     try:
         for index, page in enumerate(pages):
@@ -478,6 +483,14 @@ def run_capture(root: Path, argv: list[str]) -> int:
                 )
             try:
                 images = capture_widths(tool, root, folder, args)
+            except ScriptRan:
+                keep = was_open and not index
+                if keep:
+                    print(
+                        f"browser: {args.session} was already open, so it is left open",
+                        file=sys.stderr,
+                    )
+                raise
             except ValueError:
                 refuse_dead_local_server(args.url)
                 raise
@@ -487,7 +500,8 @@ def run_capture(root: Path, argv: list[str]) -> int:
             print(line, file=sys.stderr, flush=True)
             found = found or page_found
     finally:
-        run_tool(tool, folder, args.session, "close")
+        if not keep:
+            run_tool(tool, folder, args.session, "close")
     return 1 if found else 0
 
 
@@ -497,7 +511,6 @@ def _absent_or_error(
     args: argparse.Namespace,
     width: int,
     start: tuple[str, bool],
-    reused: bool,
     failed: ClickFailed,
 ) -> Path:
     from browser import output_folder, require
@@ -508,8 +521,7 @@ def _absent_or_error(
         raise failed
     refuse_other_build(tool, root, args.session)
     image = folder / f"{args.name}-{width}.png"
-    opening = "" if reused else "fresh"
-    return absent_record(root, image, width, failed.step, opening)
+    return absent_record(root, image, width, failed.step, "fresh")
 
 
 def note_settle_limit(width: int) -> None:
@@ -592,9 +604,8 @@ def refuse_lost_dialog(
 def capture_stepped_page(
     tool: str, root: Path, args: argparse.Namespace, width: int
 ) -> Path:
-    """Open a stepped page in a fresh session at each width, run its steps, and shoot it."""
+    """Open a stepped page in a new session at each width, run its steps, and shoot it."""
     from browser import (
-        WIDTHS,
         output_folder,
         refuse_sign_in_page,
         require,
@@ -605,18 +616,13 @@ def capture_stepped_page(
     from ui_requests import settle_script
 
     folder = output_folder(root)
-    reused = (
-        args.reused
-        if width == WIDTHS[0] or args.state
-        else (run_tool(tool, folder, args.session, "close").returncode != 0)
-    )
     if args.state:
         from ui_load_frames import set_viewport, tool_steps
 
         step_tool, _, _ = tool_steps(tool, root, args.session)
-        set_viewport(step_tool, width, args.state, close=width != WIDTHS[0])
-        reused = reused and not args.state.replaced
+        set_viewport(step_tool, width, args.state, close=True)
     else:
+        run_tool(tool, folder, args.session, "close")
         require(
             run_tool(tool, folder, args.session, "set", "viewport", str(width), "900")
         )
@@ -629,7 +635,7 @@ def capture_stepped_page(
         try:
             take_steps(tool, folder, args.session, taken)
         except ClickFailed as failed:
-            return _absent_or_error(tool, root, args, width, start, reused, failed)
+            return _absent_or_error(tool, root, args, width, start, failed)
         reply = require(
             run_tool(
                 tool, folder, args.session, "eval", "--stdin", text=settle_script()
@@ -670,5 +676,5 @@ def capture_stepped_page(
         width,
         settle_limit=limited,
         after_shot=lambda: refuse_lost_dialog(tool, folder, args, width),
-        opening="" if reused else "fresh",
+        opening="fresh",
     )

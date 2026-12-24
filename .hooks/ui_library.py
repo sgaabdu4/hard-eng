@@ -42,6 +42,8 @@ LAYOUT_ROLES = {
     "detail dialog": ("DetailDialog", "DetailModal"),
 }
 FIXED_ROLES = {**CONTROL_ROLES, **LAYOUT_ROLES}
+# The parts of shadcn/ui whose last word looks like a layout role: a pop-over, and the text of the current crumb.
+NO_LAYOUT_ROLE = ("HoverCard", "BreadcrumbPage")
 COMPONENT_EXPORT = re.compile(
     r"^export\s+(?:default\s+)?(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)",
     re.MULTILINE,
@@ -118,6 +120,11 @@ def _declared(name: str, code: str) -> list[tuple[str, int]]:
     pattern = _declarations(name)
     if pattern is None:
         return []
+    if name.endswith((".tsx", ".jsx", ".js")) and "export" in code:
+        from ui_exports import exported_later
+
+        held = [(hit[1], hit.start()) for hit in pattern.finditer(code)]
+        return sorted(held + exported_later(code), key=lambda part: part[1])
     if pattern is KOTLIN_PART:
         return [
             (hit["name"], hit.start())
@@ -188,6 +195,8 @@ def part_findings(files: dict[str, str]) -> list[str]:
 
 
 def _layout_role_of(part: str) -> str | None:
+    if part.endswith(NO_LAYOUT_ROLE):
+        return None
     best: tuple[int, str] | None = None
     for role, words in LAYOUT_ROLES.items():
         for word in words:

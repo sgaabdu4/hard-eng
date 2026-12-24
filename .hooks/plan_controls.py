@@ -4,6 +4,8 @@ import os
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from plan_parent import outside_code, without_code
+
 MOCKUP_OPEN = " — mockup !["
 _SKIP = object()
 _CHECK_GIT = object()
@@ -60,19 +62,69 @@ def look_folders(root: Path) -> list[Path]:
     return [common / "hard-eng/look", *common.glob("worktrees/*/hard-eng/look")]
 
 
-def looked_hashes(root: Path) -> set[str]:
-    """The hashes of the images that a `look` record of any worktree of this repository says were opened."""
+def looked_hashes(root: Path, digest: str) -> bool | None:
+    """Whether a `look` record of any worktree of this repository opened this image and leaves nothing counted against it: the newest record with a verdict decides. None when no record opened it."""
     import json
 
-    found: set[str] = set()
+    opened = False
+    newest: tuple[int, dict[str, object]] | None = None
     for folder in look_folders(root):
-        for record in folder.glob("*.json"):
+        for path in folder.glob("*.json"):
             try:
-                images = json.loads(record.read_text())["images"]
-                found.update(i["sha256"] for i in images if i["read"] is True)
+                record = json.loads(path.read_text())
+                if not any(
+                    i["sha256"] == digest and i["read"] is True
+                    for i in record["images"]
+                ):
+                    continue
+                opened = True
+                if record.get("outcome") in ("clean", "findings"):
+                    at = path.stat().st_mtime_ns
+                    if newest is None or at > newest[0]:
+                        newest = at, record
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-    return found
+    if newest is None:
+        return True if opened else None
+    if newest[1]["outcome"] == "clean":
+        return True
+    from look_records import failing_images
+
+    failing = failing_images(newest[1])
+    return failing is not None and digest not in failing
+
+
+def look_fails(root: Path, digest: str) -> list[str] | None:
+    """None when no `look` record opened the image; an empty list when one passes it; else the rules that a record fails it on."""
+    import json
+
+    from look_records import failing_images
+    from plans import split_rule_line
+
+    fails: list[str] | None = None
+    for folder in look_folders(root):
+        for path in folder.glob("*.json"):
+            try:
+                record = json.loads(path.read_text())
+                images = record["images"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if not any(
+                i.get("sha256") == digest and i.get("read") is True for i in images
+            ):
+                continue
+            failing = (
+                set() if record.get("outcome") == "clean" else failing_images(record)
+            )
+            if failing is not None and digest not in failing:
+                return []
+            lines = [*record.get("rules", []), *record.get("reviewer_fails", [])]
+            fails = [
+                split_rule_line(line)[0]
+                for line in lines
+                if split_rule_line(line)[1] == "Fail"
+            ] or ["an unnamed rule"]
+    return fails
 
 
 class WithoutIgnoreCheck:
@@ -302,8 +354,16 @@ def mockup_problem(
         return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
-    if hashlib.sha256(image.read_bytes()).hexdigest() not in looked_hashes(root):
+    seen = looked_hashes(root, hashlib.sha256(image.read_bytes()).hexdigest())
+    if seen is None:
         return f"Controls: the mockup `{mockup}` has no `look` record; run `python3 .hooks/hard-eng.py look {mockup}`"
+    if not seen:
+        return (
+            f"Controls: the newest `look` record of the mockup `{mockup}` holds a "
+            "counted item against it, or a Fail that names no image; fix the image or "
+            "dispute the item, then run `python3 .hooks/hard-eng.py look "
+            f"{mockup}` again"
+        )
     return None
 
 
@@ -380,7 +440,9 @@ def entry_problem(
 
 def control_entries(content: str) -> list[str] | None:
     """The entries of the one `Controls:` line, none for `None — reason`; None when the section has no such single line."""
-    found = [line[9:] for line in content.splitlines() if line.startswith("Controls:")]
+    found = [
+        line[9:] for _, line in outside_code(content) if line.startswith("Controls:")
+    ]
     if len(found) != 1 or not (line := found[0].strip()):
         return None
     if line.startswith("None — ") and line[7:8].strip():
@@ -412,12 +474,14 @@ def judged_controls(
 ) -> None:
     """A Complete plan untouched since the last Hard Eng update may predate the Controls line."""
     problem = controls_problem(content, root)
-    if problem and ("\nControls:" in f"\n{content}" or age is None or age()):
+    if problem and (
+        "\nControls:" in f"\n{without_code(content)}" or age is None or age()
+    ):
         raise ValueError(problem)
 
 
 def tracked_problem(content: str, root: Path | None) -> str | None:
     """The full gate's extra check for a plan that has a `Controls:` line: each reused part is tracked by Git."""
-    if "\nControls:" not in f"\n{content}":
+    if "\nControls:" not in f"\n{without_code(content)}":
         return None
     return controls_problem(content, root, tracked=True)

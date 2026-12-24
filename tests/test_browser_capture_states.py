@@ -827,7 +827,7 @@ def test_batch_replay_proves_only_fresh_openings(
     record = json.loads((folder / "orders-390.json").read_text())
     wider = json.loads((folder / "orders-768.json").read_text())
     assert record["replay"]["url"] == wider["replay"]["url"] == url
-    assert same_position_state(record, record) is (mode in ("plain-fresh", "wait"))
+    assert same_position_state(record, record) is (mode != "plain")
     assert same_position_state(wider, wider) is (mode != "plain")
     if mode == "plain-fresh":
         replay: dict[str, object] = {"url": url, "steps": []}

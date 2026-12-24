@@ -631,7 +631,7 @@ def test_native_cli_plan_stage_and_missing_plan(
         "Review: Inspected the mock with the affected controls and states.\n"
         + ux_rules_block(),
     )
-    plan.write_text(mock)
+    plan.write_text(conftest.runner_fixture.with_jobs(mock))
     assert (
         subprocess.run(
             command + ["--plan-stage", "Ready"],

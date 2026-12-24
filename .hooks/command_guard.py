@@ -2,7 +2,9 @@
 
 import json
 import sys
+import time
 from collections.abc import Callable
+from types import TracebackType
 
 REASON = (
     "HE-NO-FOREGROUND-POLL: this command waits in the foreground with sleep. "
@@ -42,7 +44,42 @@ CONFIG_SECTION_REMOVALS = frozenset(
 )
 PRODUCTION_HINTS = ("prod", "npm", "yarn", "bun")
 OWN_FILE = "/.hooks/command_guard.py"
-ELSEWHERE: list[tuple[dict[str, object], str, str, bool] | None] = [None]
+TIME_LIMIT = 3.5
+LONG_COMMAND = 2000
+CLOCK = {"runs": False, "set": False}
+ELSEWHERE: "list[tuple[dict[str, object], str, str, bool] | None]" = [None]
+STARTED: "float | None" = None
+
+
+class OutOfTimeError(BaseException):
+    """The guards read one command for too long. No handler of an error on the way may keep it."""
+
+
+def limit_time() -> None:
+    """Start the clock of the hook process, once: the host stops a hook after 5 seconds, and the command then runs unread."""
+    if CLOCK["set"] or not CLOCK["runs"]:
+        return
+    CLOCK["set"] = True
+    import signal
+
+    if hasattr(signal, "setitimer"):
+
+        def stop(_signal: int, _frame: object) -> None:
+            if CLOCK["runs"]:
+                raise OutOfTimeError
+
+        signal.signal(signal.SIGALRM, stop)
+        signal.setitimer(signal.ITIMER_REAL, TIME_LIMIT)
+
+
+def stop_clock() -> None:
+    """Stop the clock before an answer is written, so it cannot end the answer."""
+    CLOCK["runs"] = False
+    if CLOCK["set"]:
+        import signal
+
+        if hasattr(signal, "setitimer"):
+            signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 def _after_flags(words: list[str], start: int, wanted: Callable[[str], bool]) -> int:
@@ -129,7 +166,7 @@ def deny(reason: str, agy: bool = False) -> dict[str, object]:
     }
 
 
-def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | None:
+def _parse_command(payload: dict[str, object]) -> "tuple[str, bool, bool, str] | None":
     tool_call = payload.get("toolCall")
     if isinstance(tool_call, dict):
         args = tool_call.get("args")
@@ -152,12 +189,14 @@ def _parse_command(payload: dict[str, object]) -> tuple[str, bool, bool, str] | 
             isinstance(tool_input, dict) and tool_input.get("run_in_background") is True
         )
         agy, cwd = False, str(payload.get("cwd") or ".")
+    if len(command) > LONG_COMMAND:
+        limit_time()
     if command[:3] == "cd ":
         ELSEWHERE[0] = (payload, command, cwd, agy)
     return command, agy, skip_poll, cwd
 
 
-def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+def pr_text_refusal(payload: dict[object, object]) -> "dict[str, object] | None":
     """A host tool call that opens or updates a PR with a body that breaks the PR text rules."""
     tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool, str) or not isinstance(tool_input, dict):
@@ -175,8 +214,8 @@ def pr_text_refusal(payload: dict[object, object]) -> dict[str, object] | None:
 
 
 def pr_write_refusal(
-    command: str, bare: str, cwd: str, agy: bool, root: str | None
-) -> dict[str, object] | None:
+    command: str, bare: str, cwd: str, agy: bool, root: "str | None"
+) -> "dict[str, object] | None":
     """A Bash call that opens a PR or sets its body, in another form or with a body that breaks the PR text rules. An ANSI-C quote can spell any word, so a command with one is always read."""
     if "$'" not in command and (
         not (
@@ -189,6 +228,7 @@ def pr_write_refusal(
         or not pr_write_words(bare)
     ):
         return None
+    limit_time()
     from pathlib import Path
 
     from pr_create_check import pr_write_problem
@@ -206,7 +246,7 @@ def pr_write_refusal(
     return deny(f"PR text refused: {problem}", agy) if problem else None
 
 
-def sibling_context(cwd: str) -> str | None:
+def sibling_context(cwd: str) -> "str | None":
     if cwd + OWN_FILE == __file__:
         return None
     import os
@@ -340,8 +380,8 @@ def git_subcommands(words: list[str]) -> set[str]:
     return found
 
 
-def may_skip_hooks(command: str, bare: str) -> bool:
-    """Whether a command may push, commit or change core.hooksPath with a Git hook skipped, so the hook skip guard must read it."""
+def may_skip_hooks(command: str, bare: str, words_only: bool = False) -> bool:
+    """Whether a command may push, commit or change core.hooksPath with a Git hook skipped, so the hook skip guard must read it, as it must each command with a substitution, which can hide its `git` in a quote or behind a backtick; with `words_only`, whether it holds a word that says so."""
     if "git" not in bare:
         return False
     hooks_path, section = "hookspath" in bare, "section" in bare
@@ -351,6 +391,9 @@ def may_skip_hooks(command: str, bare: str) -> bool:
     )
     if not (hooks_path or section or no_verify or quoted or short_n):
         return False
+    if words_only or "`" in command or "$(" in command:
+        return True
+    limit_time()
     try:
         segments = shell_segments(command.replace("\\\n", "").lower())
     except ValueError:
@@ -373,6 +416,20 @@ def may_skip_hooks(command: str, bare: str) -> bool:
     )
 
 
+def may_do_harm(command: str) -> bool:
+    """Whether a command holds a word without which no guard would refuse it as a landing, a skipped hook or a kill by name; read with no parse, for a hook whose guards failed."""
+    bare = command.replace("\\\n", "").translate(UNQUOTE).lower()
+    return (
+        "glab" in bare
+        or "merge_request" in bare
+        or "pkill" in bare
+        or "killall" in bare
+        or ("pgrep" in bare and "kill" in bare.replace("pgrep", ""))
+        or watched_gh(command)
+        or may_skip_hooks(command, bare, words_only=True)
+    )
+
+
 def config_changes(words: list[str]) -> bool:
     """Whether a `git config` segment may write or remove core.hooksPath: a word after the key, an unset of the key, or a removal of the core section; a read ends with the key."""
     keys = [index for index, word in enumerate(words) if word.endswith("hookspath")]
@@ -385,19 +442,21 @@ def config_changes(words: list[str]) -> bool:
 
 def gate_skip_refusal(
     command: str, bare_lower: str, cwd: str, agy: bool
-) -> dict[str, object] | None:
+) -> "dict[str, object] | None":
     """A push or commit that skips a Git hook, or a merge that skips ship."""
     if may_skip_hooks(command, bare_lower):
         from hook_skip import hook_skip_problem
 
         if problem := hook_skip_problem(command, cwd):
             return deny(f"Hook skip refused: {problem}", agy)
-    if watched_gh(command):
+    if ("gh" in bare_lower or "$'" in command) and watched_gh(command):
+        limit_time()
         from merge_guard import merge_problem
 
         if problem := merge_problem(command, cwd):
             return deny(f"Merge refused: {problem}", agy)
     if "glab" in bare_lower or ("push" in bare_lower and "merge_request" in bare_lower):
+        limit_time()
         from pathlib import Path
 
         from forge import detect_forge, repo_root_for
@@ -533,7 +592,7 @@ def named_kill(segments: list[list[str]]) -> bool:
     return bool({lead_word(w) for w in segments} & KILLERS) or fed_kill(segments)
 
 
-def kill_refusal(command: str, segments: list[list[str]]) -> str | None:
+def kill_refusal(command: str, segments: list[list[str]]) -> "str | None":
     """The refusal of a command that the kill rule stops, or None when it reaches only the children of one process. A fault in this reading keeps the refusal."""
     try:
         from child_kills import names_a_process, stops_only_children
@@ -548,7 +607,7 @@ def kill_refusal(command: str, segments: list[list[str]]) -> str | None:
 
 def shared_refusal(
     command: str, agy: bool, kills: bool, stages: bool, comments: bool
-) -> dict[str, object] | None:
+) -> "dict[str, object] | None":
     """A kill by name, blanket staging or a comment body built in shell text, which reach other agents' work or carry PR text into the shell; the caller names which ones the command may hold."""
     try:
         if any(mark in command for mark in ("<<", "$(", "`", "$'")):
@@ -572,7 +631,7 @@ QUESTION_TOOL = "AskUserQuestion"
 SUBAGENT_QUESTION = "Question refused: a subagent does not ask the person; decide the reversible choice and report it to your coordinator."
 
 
-def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
+def question_refusal(payload: dict[object, object]) -> "dict[str, object] | None":
     """A question card from a subagent, or one whose question or options offer a skip that the person did not name first."""
     if payload.get("agent_id"):
         return deny(SUBAGENT_QUESTION)
@@ -609,14 +668,24 @@ def question_refusal(payload: dict[object, object]) -> dict[str, object] | None:
 
 def production_refusal(
     command: str, bare_lower: str, cwd: str, agy: bool
-) -> dict[str, object] | None:
+) -> "dict[str, object] | None":
     from production_scan import production_problem
 
-    problem = production_problem(command, bare_lower, cwd)
+    try:
+        problem = production_problem(command, bare_lower, cwd)
+    except ValueError as error:
+        from worktree_guard import GuardedGitError
+
+        if isinstance(error, UnicodeDecodeError):
+            problem = "Git named a file or a text that is not UTF-8, so the plans were not read; rename that file, then run the command again"
+        elif isinstance(error, GuardedGitError):
+            problem = str(error)
+        else:
+            raise
     return deny(f"Production data change refused: {problem}", agy) if problem else None
 
 
-def decision(payload: object, root: str | None = None) -> dict[str, object] | None:
+def decision(payload: object, root: "str | None" = None) -> "dict[str, object] | None":
     if not isinstance(payload, dict):
         return None
     tool = payload.get("tool_name")
@@ -658,24 +727,39 @@ def decision(payload: object, root: str | None = None) -> dict[str, object] | No
     return deny(AGY_REASON if agy else REASON, agy) if polls(command) else None
 
 
-def respond(decide: Callable[[object], dict[str, object] | None]) -> int:
-    try:
-        payload = json.load(sys.stdin)
-        output = decide(payload)
-    except ValueError:
-        return 0
+def judge_elsewhere(
+    payload: dict[str, object], command: str, cwd: str, agy: bool
+) -> "dict[str, object] | None":
+    """The decision about the rest of a command that starts with a `cd`; an error on the way refuses it."""
+    from worktree_guard import judge
+
+    previous = sys.excepthook
+
+    def refuse(
+        kind: type[BaseException], error: BaseException, trace: "TracebackType | None"
+    ) -> None:
+        if isinstance(error, OutOfTimeError):
+            previous(kind, error, trace)
+            return
+        stop_clock()
+        said = f"Worktree guard failed: {type(error).__name__}: {error}"
+        print(json.dumps(deny(said, agy)))
+
+    sys.excepthook = refuse
+    output = judge(payload, command, cwd, decision)
+    sys.excepthook = previous
+    return output
+
+
+def respond(decide: "Callable[[object], dict[str, object] | None]") -> int:
+    global STARTED
+    STARTED = time.monotonic()
+    payload = json.load(sys.stdin)
+    CLOCK["runs"] = True
+    output = decide(payload)
     if output is None and (elsewhere := ELSEWHERE[0]) is not None:
-        from worktree_guard import judge
-
-        payload, command, cwd, agy = elsewhere
-
-        def refusal(error: BaseException) -> dict[str, object]:
-            return deny(f"Worktree guard failed: {type(error).__name__}: {error}", agy)
-
-        previous = sys.excepthook
-        sys.excepthook = lambda _kind, error, _trace: print(json.dumps(refusal(error)))
-        output = judge(payload, command, cwd, decision)
-        sys.excepthook = previous
+        output = judge_elsewhere(*elsewhere)
+    stop_clock()
     if output is not None:
         print(json.dumps(output))
     return 0

@@ -31,7 +31,7 @@ from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
 from look_pictures import Pictures, capture_records, measured_of
-from look_records import CODE_STAMP, owner_prefixes
+from look_records import CODE_STAMP, owner_prefixes, plan_options, renamed_problem
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
 from project_files import keep
@@ -505,6 +505,7 @@ def decision_cites(
     for cite in cites:
         if not is_plan_path(Path(cite.path)):
             continue
+        options = plan_options(record, cite.path)
         spec = f"HEAD:{cite.path}"
         shown = subprocess.run(
             ["git", "show", spec], cwd=root, capture_output=True, check=True
@@ -520,7 +521,7 @@ def decision_cites(
                 raise problem(
                     f"the Decision line {cite.path}:{number} is outside the ux_reference "
                     "section of the plan, so it counts for nothing; move it into the "
-                    f"ux_reference, commit, and run `look --plan {cite.path}` again"
+                    f"ux_reference, commit, and run `look{options}` again"
                 )
         for entry in entries:
             place = entry.partition(" ")[0]
@@ -529,7 +530,7 @@ def decision_cites(
             if entry not in given:
                 raise problem(
                     f"the Decision line {place} is not among the Decision lines of this "
-                    f"record; run `look --plan {cite.path}` first"
+                    f"record; run `look{options}` first"
                 )
             found.append((place, entry.partition(" ")[2]))
     return found
@@ -819,6 +820,8 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         )
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
+    if renamed := renamed_problem(root, record):
+        raise problem(renamed)
     item = " ".join(args.dispute.split())
     decisions = decision_cites(root, record, cites)
     found, items = group_of(record, item, bool(decisions))

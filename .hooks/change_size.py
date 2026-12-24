@@ -7,13 +7,18 @@ from pathlib import Path, PurePosixPath
 
 from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
-from plan_parent import changed_parents, history_jobs, judge_plans
+from plan_parent import (
+    UnreadablePlan,
+    above_a_changed_plan,
+    changed_parents,
+    history_jobs,
+    judge_plans,
+    read_plan,
+)
 from plan_tests import (
-    acceptance_rows,
     plan_text_unchanged,
     plan_words,
-    repo_paths,
-    words_without_acceptance_refs,
+    verified_test_ref_repair,
 )
 from plans import (
     SMALL_SIZE,
@@ -696,13 +701,13 @@ def moved_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
         if held
         and is_plan_path(Path(name))
         and (root / name).is_file()
-        and (root / name).read_text() in held
+        and read_plan(root / name) in held
     }
     return moved
 
 
 def fails_todays_rules(root: Path, path: Path) -> bool:
-    if plan_status(path.read_text()) != "Complete":
+    if plan_status(read_plan(path)) != "Complete":
         return False
     age = lazy_age(path)
     try:
@@ -716,49 +721,6 @@ def fails_todays_rules(root: Path, path: Path) -> bool:
 def held_words(root: Path, reference: str, name: str) -> list[str] | None:
     text = held_text(root, reference, name)
     return None if text is None else plan_words(text)
-
-
-def verified_test_ref_repair(
-    root: Path, references: set[str], name: str, changed: set[str]
-) -> bool:
-    """True when an old Complete plan changed only the proof targets on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
-    from plan_tests import missing_tests
-
-    current = (root / name).read_text()
-    normalized = words_without_acceptance_refs(current)
-    if normalized is None:
-        return False
-    base_texts = [held_text(root, reference, name) for reference in references]
-    if not base_texts or any(
-        text is None or words_without_acceptance_refs(text) != normalized
-        for text in base_texts
-    ):
-        return False
-    new_rows = [references for _, references in acceptance_rows(current)]
-    base_rows = [
-        [references for _, references in acceptance_rows(text)]
-        for text in base_texts
-        if text is not None
-    ]
-    checked: list[tuple[str, str]] = []
-    for index, row in enumerate(new_rows):
-        common = (
-            set.intersection(*(set(rows[index]) for rows in base_rows))
-            if base_rows and all(index < len(rows) for rows in base_rows)
-            else set()
-        )
-        checked.extend(
-            ref
-            for ref in row
-            if ref not in common or (repo_paths(root, ref[0]) & changed)
-        )
-    if missing := missing_tests(root, checked):
-        raise ValueError(
-            f"{name}: acceptance names tests that do not exist: "
-            + ", ".join(missing)
-            + ". Update that plan to the replacement test"
-        )
-    return True
 
 
 def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
@@ -781,7 +743,7 @@ def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[st
         name
         for name in failing
         if all(
-            held_words(root, reference, name) == plan_words((root / name).read_text())
+            held_words(root, reference, name) == plan_words(read_plan(root / name))
             for reference in references
         )
         or verified_test_ref_repair(root, references, name, changed)
@@ -803,7 +765,7 @@ def unedited_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
         for name in names
         if all(
             plan_text_unchanged(
-                held_text(root, reference, name), (root / name).read_text()
+                held_text(root, reference, name), read_plan(root / name)
             )
             for reference in references
         )
@@ -830,7 +792,10 @@ def judged_plans(
     skipped: set[str] = keep("references", ("reformatted", str(root)), set)
     changed -= skipped
     with keeping("listings"):
-        if parents := changed_parents(root, changed):
+        parents = changed_parents(root, changed) | {
+            name for name in above_a_changed_plan(changed) if (root / name).is_file()
+        }
+        if parents:
             from plan_progress import required_ticks_only
 
             changed -= required_ticks_only(root, base, parents)
@@ -843,7 +808,7 @@ def judged_plans(
         or [
             path
             for path in paths
-            if changed and plan_status(path.read_text()) not in {None, "Complete"}
+            if changed and plan_status(read_plan(path)) not in {None, "Complete"}
         ],
     )
 
@@ -919,16 +884,23 @@ def _validated(root: Path, base: str | None, stage: str | None) -> str:
         return validate_plans(root, base, stage)
 
 
-def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
-    """Test names that the active plans' acceptance lines depend on."""
+def plan_references(
+    root: Path, base: str | None, late: bool = False
+) -> set[tuple[str, str]]:
+    """The test file and name of each test that the active plans depend on."""
     _, _, applicable = judged_plans(
         root, base, changed_files(root, base or "HEAD") or set()
     )
     from requirement_registry import requirement_tests
 
-    names = set()
+    found = set[tuple[str, str]]()
     for path in applicable:
-        content = path.read_text()
+        try:
+            content = read_plan(path)
+        except UnreadablePlan:
+            if late:  # The deferred plan faults already name it.
+                continue
+            raise
         if plan_status(content) in {"Ready", "Complete"}:
             if late:
                 sections, _ = _parse_sections(content, allow_placeholders=True)
@@ -936,12 +908,14 @@ def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
             else:
                 sections = plan_sections(content, allow_placeholders=True)
             references, requirements = acceptance_tests(sections, late=late)
-            names.update(name for _, name in references)
+            found.update(references)
             if requirements:
                 tests = requirement_tests(root)
                 for requirement in requirements:
-                    names.update(name for _, _, name in tests.get(requirement, []))
-    return names
+                    found.update(
+                        (test, name) for test, _, name in tests.get(requirement, [])
+                    )
+    return found
 
 
 def plan_skips(
@@ -949,7 +923,14 @@ def plan_skips(
 ) -> list[str]:
     from reports import skipped_tests
 
-    skipped = sorted(plan_tests(root, base, late) & skipped_tests(root, groups, since))
+    references = plan_references(root, base, late)
+    reported = skipped_tests(root, groups, since)
+    found = {name for _, name in references} & reported
+    if reported and references:
+        from skipped_names import skipped_by_form
+
+        found |= skipped_by_form(root, groups, since, references)
+    skipped = sorted(found)
     if skipped:
         print("FAIL plan acceptance tests were skipped: " + ", ".join(skipped))
     return skipped

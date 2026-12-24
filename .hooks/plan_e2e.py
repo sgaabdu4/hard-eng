@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+from plan_parent import outside_code
 from plans import CHECKBOX_REST
 
 LOGIC = "Logic:"
@@ -16,6 +17,75 @@ ROUTE_PARTS = frozenset({"routes", "pages"})
 ROUTE_STEMS = frozenset({"router", "routes"})
 BACKEND_FOLDERS = ("supabase/", "appwrite/", "functions/")
 REASONED_NA = re.compile(r"N/A — \S")
+JOB_HEAD = ["Role", "Job on the screen", "Proof row"]
+NEEDS_JOBS = (
+    "a plan with a screen change needs a table headed `| Role | Job on the screen | "
+    "Proof row |` with one row for each job of each user role; Proof row holds exact "
+    "words of the Acceptance + steps line that proves the job"
+)
+
+
+def _cells(line: str) -> list[str]:
+    """The cells of one table line; an escaped `\\|` is text of its cell."""
+    held = line.strip().replace("\\|", "\0").strip("|")
+    return [cell.strip().replace("\0", "|") for cell in held.split("|")]
+
+
+def _is_job_head(line: str) -> bool:
+    return [cell.strip("*_") for cell in _cells(line)] == JOB_HEAD
+
+
+def _job_rows(lines: list[str]) -> list[str]:
+    """The rows of every role and job table, with or without outer pipes."""
+    rows: list[str] = []
+    inside = False
+    for line in lines:
+        if _is_job_head(line):
+            inside = True
+        elif "|" not in line:
+            inside = False
+        elif inside and not all(cell and not cell.strip("-:") for cell in _cells(line)):
+            rows.append(line)
+    return rows
+
+
+def _holds(proof: str, words: str) -> bool:
+    """Whether `words` are two or more words that stand in `proof` with no word cut."""
+    if sum(any(map(str.isalnum, word)) for word in words.split()) < 2:
+        return False
+    start = proof.find(words)
+    while start >= 0:
+        before, after = proof[:start][-1:], proof[start + len(words) :][:1]
+        cut_before = before.isalnum() and words[0].isalnum()
+        if not (cut_before or (after.isalnum() and words[-1].isalnum())):
+            return True
+        start = proof.find(words, start + 1)
+    return False
+
+
+def screen_job_errors(content: str, acceptance: str) -> list[str]:
+    """The role and job tables of a plan with a screen change: each row names a role, a job and words of the acceptance line that proves it."""
+    rows = _job_rows([line.strip() for _, line in outside_code(content)])
+    if not rows:
+        return [f"ux_reference: {NEEDS_JOBS}"]
+    proofs = [proof.replace("\\|", "|") for proof in CHECKBOX_REST.findall(acceptance)]
+    errors = []
+    for row in rows:
+        cells = _cells(row)
+        words = cells[-1].strip('`"“”')
+        if not (
+            len(cells) == len(JOB_HEAD)
+            and all(cells)
+            and any(
+                _holds(proof, words) or ("::" in words and f"`{words}`" in proof)
+                for proof in proofs
+            )
+        ):
+            errors.append(
+                "ux_reference: a role and job row needs a role, a job and two or "
+                f"more exact words of one Acceptance + steps line: {row}"
+            )
+    return errors
 
 
 def journey_row_errors(
@@ -38,7 +108,7 @@ def journey_row_errors(
             continue
         found = CHECKBOX_REST.match(lines[number - 1])
         rest = found[1].lstrip() if found else ""
-        if not rest.startswith(LOGIC):
+        if not rest.removeprefix("Regression:").lstrip().startswith(LOGIC):
             errors.append(
                 f"Acceptance + steps line {number} names no E2E test: this app has a local stack and the plan has a user journey, so name a test under `e2e/`, `integration_test/` or `test_driver/` (it runs against environments/local.json), or start a logic-only row with `{LOGIC}`: {rest[:80]}"
             )

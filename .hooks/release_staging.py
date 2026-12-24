@@ -51,8 +51,8 @@ def field[T](mapping: dict[object, object], key: object, *kinds: type[T]) -> T |
     return value
 
 
-def is_staging(job: dict[object, object]) -> bool | None:
-    """Whether the job's environment names staging or preview, read by the environment reader that the production rule uses; None when the reader cannot read it."""
+def environment(job: dict[object, object]) -> Node | None:
+    """The job's environment as the environment reader of the production rule takes it; None when the reader cannot read it."""
     try:
         value = field(job, "environment", str, dict)
         parts = (
@@ -62,11 +62,16 @@ def is_staging(job: dict[object, object]) -> bool | None:
         )
     except Unread:
         return None
-    node: Node = {
+    return {
         VALUE: value if isinstance(value, str) else "",
         **{k: {VALUE: v} for k, v in parts.items() if v is not None},
     }
-    return staging(node)
+
+
+def is_staging(job: dict[object, object]) -> bool | None:
+    """Whether the job's environment names staging or preview; None when the reader cannot read it."""
+    node = environment(job)
+    return None if node is None else staging(node)
 
 
 def names(value: object) -> list[str]:
@@ -100,13 +105,18 @@ def admits(event: object, release: str) -> bool | None:
     return not listing or release.casefold() in {p.casefold() for p in literal}
 
 
+def events_of(document: dict[object, object]) -> dict[object, object]:
+    """Each event of the workflow with its filters; Unread for another shape."""
+    on = field(document, True if True in document else "on", str, list, dict)
+    return on if isinstance(on, dict) else dict.fromkeys(names(on))
+
+
 def request_events(
     document: dict[object, object], release: str
 ) -> dict[str, bool | None]:
     """Each pull request event of the workflow, with whether it can start on a request into the release branch."""
     try:
-        on = field(document, True if True in document else "on", str, list, dict)
-        triggers = on if isinstance(on, dict) else dict.fromkeys(names(on))
+        triggers = events_of(document)
     except Unread:
         return {"pull_request": None}
     return {
@@ -134,6 +144,19 @@ def and_arms(condition: str) -> list[str]:
         )
     ]
     return [unwrapped(part.strip()) for part in parts]
+
+
+def github_needs(
+    jobs: dict[str, dict[object, object]],
+) -> dict[str, list[str] | None]:
+    """The jobs that each job of a workflow needs; None where the reader cannot read its `needs`."""
+    needs: dict[str, list[str] | None] = {}
+    for job, body in jobs.items():
+        try:
+            needs[job] = names(field(body, "needs", str, list) or [])
+        except Unread:
+            needs[job] = None
+    return needs
 
 
 def github_guard(arm: str, release: str, target: bool) -> bool:
@@ -191,12 +214,7 @@ def github_staging(
     if all(way is False for way in events.values()):
         return []
     target = "pull_request_target" in events
-    needs: dict[str, list[str] | None] = {}
-    for job, body in jobs.items():
-        try:
-            needs[job] = names(field(body, "needs", str, list) or [])
-        except Unread:
-            needs[job] = None
+    needs = github_needs(jobs)
     kinds = {job: is_staging(body) for job, body in jobs.items()}
     hits: list[str] = []
     for job, deploy in staged(
@@ -311,6 +329,19 @@ def gitlab_needs(job: dict[object, object]) -> list[tuple[str, bool]]:
     return found
 
 
+def needed_jobs(
+    jobs: dict[str, dict[object, object]],
+) -> dict[str, list[str] | None]:
+    """The jobs that each job needs; None where the reader cannot read its `needs`."""
+    needs: dict[str, list[str] | None] = {}
+    for job, body in jobs.items():
+        try:
+            needs[job] = [n for n, _ in gitlab_needs(body)]
+        except Unread:
+            needs[job] = None
+    return needs
+
+
 def readable_rules(rules: object) -> list[object]:
     """The rule items of a rules value; none when there is none or it is not a list, as the job's own judge reads that."""
     try:
@@ -411,12 +442,7 @@ def gitlab_staging(
             return None
         return None if met and templates(data, data.get(job)) is None else met
 
-    needs: dict[str, list[str] | None] = {}
-    for job, body in jobs.items():
-        try:
-            needs[job] = [n for n, _ in gitlab_needs(body)]
-        except Unread:
-            needs[job] = None
+    needs = needed_jobs(jobs)
     kinds = {job: is_staging(body) for job, body in jobs.items()}
     found: dict[str, str] = {}
     for job, deploy in staged(

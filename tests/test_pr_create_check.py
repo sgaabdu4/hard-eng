@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from agent_actions import Action
@@ -437,7 +438,7 @@ def test_a_named_pr_edit_accepts_the_session_repository_match(
     session = bodies / "session"
     session.mkdir()
 
-    def match(root: Path, named: str) -> bool:
+    def match(root: Path, named: str, env: dict[str, str] | None = None) -> bool:
         return root == session and named == "owner/project"
 
     monkeypatch.setattr(pr_create_check, "_this_repository", match)
@@ -578,6 +579,29 @@ def _no_block_problem(*_arguments: object) -> None:
     return None
 
 
+def test_a_guarded_base_check_reads_the_session_checkout_without_the_guarded_runner(
+    branch_on_develop: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pr_create_check
+    import worktree_guard
+
+    root = branch_on_develop
+    runner = Mock(wraps=worktree_guard.guarded_run)
+    monkeypatch.setattr(worktree_guard, "guarded_run", runner)
+    env = worktree_guard.guarded_git_env()
+    plain = pr_create_check.base_problem(root, str(root), "main", None)
+    own = pr_create_check.base_problem(
+        root, str(root), "main", None, env=env, session=root
+    )
+    assert plain and own == plain
+    assert runner.call_count == 0
+    other = pr_create_check.base_problem(root, str(root), "main", None, env=env)
+    assert other == plain
+    assert runner.call_count > 0, (
+        "a guarded read of another checkout goes through the runner"
+    )
+
+
 def test_two_worktrees_with_the_same_shipping_base_compare_a_pr_once(
     branch_on_develop: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -589,22 +613,14 @@ def test_two_worktrees_with_the_same_shipping_base_compare_a_pr_once(
     git(root, "worktree", "add", "-qb", "same-policy", str(sibling))
     git(root, "update-ref", "refs/remotes/origin/nearby", "refs/remotes/origin/develop")
     (sibling / "body.md").write_text(PASSING)
-    diffs: list[str] = []
     policies: list[Path] = []
-    lines, read = pr_create_check._lines, shipping.kept_text
-
-    def git_lines(
-        cwd: str, *arguments: str, env: dict[str, str] | None = None
-    ) -> list[str] | None:
-        if arguments[0] == "diff":
-            diffs.append(arguments[-1])
-        return lines(cwd, *arguments, env=env)
+    lines, read = Mock(wraps=pr_create_check._lines), shipping.kept_text
 
     def read_policy(path: Path) -> str:
         policies.append(path.parent)
         return read(path)
 
-    monkeypatch.setattr(pr_create_check, "_lines", git_lines)
+    monkeypatch.setattr(pr_create_check, "_lines", lines)
     monkeypatch.setattr(shipping, "kept_text", read_policy)
     command = "gh pr create --base nearby --body-file body.md"
     assert (
@@ -612,7 +628,8 @@ def test_two_worktrees_with_the_same_shipping_base_compare_a_pr_once(
         is None
     )
     assert set(policies) == {root, sibling}
-    assert diffs == [
+    asked = [call.args for call in lines.call_args_list]
+    assert [words[-1] for words in asked if words[1] == "diff"] == [
         "refs/remotes/origin/nearby...HEAD",
         "refs/remotes/origin/develop...HEAD",
     ]
