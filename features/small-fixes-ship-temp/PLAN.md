@@ -90,7 +90,7 @@ Causes, checked in the code:
 | Count in the command | Last count in `PYTEST_ADDOPTS`, else the settings file | Result |
 | --- | --- | --- |
 | automatic | any | as on the base, which includes unchanged when `PYTEST_ADDOPTS` is set |
-| fixed | any | unchanged, no read |
+| fixed, also when it is only joined to short options as in `-vn4` | any | unchanged, no read |
 | none | none or fixed | unchanged, no memory read |
 | none | automatic | the cap, when every stop of the base allows it for all the words together |
 
@@ -108,9 +108,11 @@ Order of the words, as pytest joins them: settings file, `PYTEST_ADDOPTS`, comma
 - [x] Regression: the Git worktree entry of a swept red-proof tree goes from the repository that made it, also when a kill during the checkout left it locked → `tests/test_temporary_sweep.py::test_a_swept_red_proof_tree_leaves_no_worktree_entry`; fix in `.hooks/tidy_guards.py` and `.hooks/stale_updates.py`
 - [x] Regression: the code copy of the merge-time tidy counts as young from its start → `tests/test_worktree_background.py::test_the_code_copy_of_the_merge_time_tidy_is_young_for_the_sweep`; fix in `.hooks/ship_actions.py`
 - [x] Logic: the sweep keeps a Git checkout that a person made under a name of its own form → `tests/test_temporary_sweep.py::test_the_sweep_keeps_a_checkout_that_a_person_made_and_takes_the_debt_copy`
-- [x] Logic: the sweep keeps a folder that a person named with a word new to it, when its last part has only letters → `tests/test_temporary_sweep.py::test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds`
+- [x] Logic: the sweep keeps a folder that a person named with a word new to it, when its last part has only letters or only digits, as a date has → `tests/test_temporary_sweep.py::test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds`
 - [x] Logic: with no outstanding review, a rule that needs the branch up to date is not named, from a ruleset or from a branch protection, because GitHub gives a branch that is behind another state → `tests/test_stacked_pull.py::test_a_block_with_no_outstanding_review_names_the_unmet_requirement`
 - [x] Regression: an automatic worker count that sits only in the settings file or only in `PYTEST_ADDOPTS` gets the cap → `tests/test_worker_cap_settings.py::test_an_automatic_count_outside_the_command_gets_the_cap`; fix in `.hooks/temp_budget.py`
+- [x] Logic: an option value that is too long for a file name keeps the command, and the gate starts → `tests/test_worker_cap_settings.py::test_an_option_value_too_long_for_a_file_name_keeps_the_command`
+- [x] Logic: with no outstanding review, the unmet requirement is named also when another person made the PR → `tests/test_stacked_pull.py::test_a_block_with_no_outstanding_review_names_the_unmet_requirement`
 - [x] Logic: each command outside those two cases stays as on the base → `tests/test_worker_cap_settings.py::test_a_run_that_no_automatic_count_decides_keeps_the_command`, `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command`
 
 ## Baseline + execution
@@ -122,12 +124,14 @@ Execution: One builder made the four fixes in the order #1658, #1596, #1458, #14
 ## Risks + recovery
 
 - Limit: about 6 of 100 left folders with one of the new words have only letters in their last part. The sweep leaves those.
+- Limit: a person's own folder goes after a day when its name is `hard-eng-`, a known word, and 8 characters that mix letters, digits or `_`, for example `hard-eng-red-build_v2`. Nothing tells it from the folder of a killed run. With a word new to the sweep, a date or a plain word at the end keeps the folder; with a word that the base knows, the folder goes, as on the base.
+- Limit: only a red-proof tree loses its Git worktree entry. A killed run of the workflow check or of the revision update can leave a locked entry, as on the base.
 - Limit: the sweep keeps a Git checkout only when it is the matched folder itself. It removes one that a person put a level deeper in an old folder with exactly such a name, because a killed run leaves the same form.
 - Existing tests that call each changed function: `_fetch_remote_base` in `tests/test_shipping_delivered.py`; `bypass_problem` and `author_only_review_block` in `tests/test_review_bypass.py`, `tests/test_shipping.py`, `tests/test_update_pr.py` and `tests/test_ship_scope.py`; `sweep_temporary` in `tests/test_storage_hygiene.py` and, through its caller, `tests/test_update_race.py` and `tests/test_update_runner.py`; `capped_command` in `tests/test_temp_budget.py`; `start_tidy` in `tests/test_worktree_background.py`.
 - Existing words that stay: `tests/test_shipping.py` needs "required review" in the refusal when no review is required and all checks pass. The sentence says that the block is not a review, so it stays, with a note after it.
 - Deleting: the sweep removes whole folders. The table above is closed, and the live-change folder is named as kept in the test. A linked `tree` inside a red-proof folder is never given to Git.
 - Shared reach: every installed project gets the wider sweep at its next update run. A folder that a run uses for more than 24 hours with no change at its top level can go, as on the base.
-- Cost: a tests gate with no count in its command opens its pytest settings file one time more; no other run opens a file more. The recorder in `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command` watches the reader for named paths only, so it does not see that read; `tests/test_worker_cap_settings.py::test_a_run_with_no_count_in_its_command_opens_its_settings_file_one_time` counts it. The sweep makes one file status call for each folder in place of three, and starts Git only for an old red-proof tree. A failed fetch can take the time of two.
+- Cost: a tests gate with no count in its command opens its pytest settings file one time more; no other run opens a file more. The recorder in `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command` watches the reader for named paths only, so it does not see that read; `tests/test_worker_cap_settings.py::test_a_run_with_no_count_in_its_command_opens_its_settings_file_one_time` counts it. The sweep makes at most five file status calls for a folder with a word new to it and as many as the base for each other one, and starts Git only for an old red-proof tree. A failed fetch can take the time of two.
 - Boundary: the stack text uses only `stack.base.ref`. The person puts in the stack number.
 - Recovery: revert the fix commits of the issue; each issue stands alone.
 

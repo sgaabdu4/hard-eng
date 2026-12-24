@@ -97,9 +97,10 @@ def sweep_temporary() -> None:
                         continue
                     word = f" {kind[1].rstrip('0123456789')} "
                     first, _, later = TEMPORARY_KINDS.partition("|")
-                    # A person can also name a folder with one of the later words.
+                    # A person can also name a folder with one of the later words, or date it.
                     known = word in first or (
-                        word in later and not path.name[-8:].isalpha()
+                        word in later
+                        and not (path.name[-8:].isalpha() or path.name[-8:].isdigit())
                     )
                     if known and left_behind(path):
                         remove_left_behind(path)
