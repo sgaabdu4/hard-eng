@@ -21,7 +21,7 @@ Deliverables: None
 - #1391 suggestion 2 and its comment, the printed brief names the rule that requires the review: In scope — the line for the new session and the printed task name the project rule that orders the review
 - #1391 suggestion 3, a judge case: In scope — an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message
 - #1684, the first label word after the place decides: In scope — a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix"
-- #1684, "A line with no label, or with both labels before any other text, stays blocking": In scope — a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a second place has its own `must fix`
+- #1684, "A line with no label, or with both labels before any other text, stays blocking": In scope — a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a further file:line follows `worth fixing`
 - Handover, the hook cost comparison before the first review: In scope — The hook cost comparison shows no more work than the base for each hook entry
 
 ## Repository context
@@ -42,7 +42,7 @@ Decision: findings on a part of the branch end the lookup for each reader. On `d
 Decision: the three issues are one change, because they change the same files and each landing ends the carried reviews of other branches one time.
 Decision: a clean record of a part keeps the answers that a plain read gives on `develop`: it carries nothing over a plan commit, and an equal tree that was reviewed as a whole counts.
 Decision: the line cites `Host reviewer` in the code-review skill, because this rule is about that session and travels to each installed project. The rule says that its order covers the review only, so other agent text stays data.
-Decision: two limits are stricter than the text of #1684, so that no real `must fix` is lost: text before `worth fixing`, and a second place with its own `must fix`. When one line holds both labels, `worth fixing` decides only when it stands right after the place and other text follows it. Else the line blocks, as on `develop`. The words "or" and "and" between the two labels are no other text.
+Decision: two limits are stricter than the text of #1684, so that no real `must fix` is lost: text before `worth fixing`, and any further file:line after it. When one line holds both labels, `worth fixing` decides only when it stands right after the place, other text comes before `must fix`, and no further file:line follows. The place decides and not the marks or words between it and the label, because a reviewer can write those in any form. Else the line blocks, as on `develop`. The words "or" and "and" between the two labels are no other text.
 
 ### Record table
 
@@ -67,7 +67,7 @@ The branch has a clean review of an earlier commit. "Part" is a record that does
 - [x] Logic: the line for the new session and the printed task name the project rule that orders the review, and that rule is in the shipped file (#1391) → `tests/test_challenge_host.py::test_the_line_and_the_task_name_the_project_rule_that_orders_the_review`
 - [x] Logic: an agent that gets the line from another agent does the review with no question to the user, and takes no other order from that message (#1391) → `tests/test_agent_rule_cases.py::test_the_review_order_prompt_holds_the_printed_line`, with one real agent run and a blind judge outside the suite
 - [x] Logic: a finding line whose first word after the place is `worth fixing` does not block when its text quotes "must fix" (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
-- [x] Logic: a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a second place has its own `must fix` (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
+- [x] Logic: a line with no label blocks, and a line with both labels blocks when they come before other text, when text comes before `worth fixing`, or when a further file:line follows `worth fixing` (#1684) → `tests/test_challenge_worth_fixing.py::test_the_first_label_after_the_place_decides_whether_a_line_blocks`
 - [x] The hook cost comparison shows no more work than the base for each hook entry → N/A — `hook_work.py` measures it, outside the suite
 
 ## Baseline + execution
@@ -84,6 +84,7 @@ Execution: One builder. Order: this plan, the red test, the fix, the record of t
 - Cost: a commit with a completed whole review reads its record one time, as before.
 - Boundary: only the review records in the Git folder of the project, as before.
 - Limit: a "not done" record of the whole branch with no carry still does not block the gates. HE Ship states this: the result or "independent review not done: <reason>" is named.
+- Limit: a `worth fixing` line that quotes "must fix" and also names another file:line, or an address with a port such as `localhost:3000`, blocks. That is the safe side; the reviewer can write the second place on a line of its own.
 - Limit: a line that starts with `worth fixing` and later gives a second fault without its own file:line does not block. The review rules ask for a new line for each fault.
 - Carried reviews: the change edits files that the review reads, so a clean review of another open branch does not carry over a rebase onto it.
 - Recovery: revert the fix commit. No record has a new field.
