@@ -480,9 +480,8 @@ pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
 }
 
 fn no_shared_commit(root: &Path, rev: &str) -> Result<String, GitError> {
-    let is_shallow = git(root, &["rev-parse", "--is-shallow-repository"], None)? == b"true\n";
     let rev = escaped(rev.as_bytes());
-    Ok(if is_shallow {
+    Ok(if is_shallow(root) {
         format!(
             "this checkout holds only a part of the history, and no commit in it is shared by HEAD and {rev}. Next step: run `git fetch --unshallow`, then the same command again."
         )
@@ -1738,8 +1737,12 @@ pub(crate) fn empty_tree(root: &Path) -> Result<String, GitError> {
     written_id(git_command(root)?, &["mktree"])
 }
 
-/// A commit of a tree that no name points to. The same tree gives the same commit every time.
-pub(crate) fn unnamed_commit(root: &Path, tree: &str) -> Result<String, GitError> {
+/// A commit of a tree that no name points to. The same words give the same commit every time.
+pub(crate) fn unnamed_commit(
+    root: &Path,
+    tree: &str,
+    parent: Option<&str>,
+) -> Result<String, GitError> {
     let mut command = git_command(root)?;
     for side in ["AUTHOR", "COMMITTER"] {
         command
@@ -1747,7 +1750,9 @@ pub(crate) fn unnamed_commit(root: &Path, tree: &str) -> Result<String, GitError
             .env(format!("GIT_{side}_EMAIL"), "hard-eng@example.invalid")
             .env(format!("GIT_{side}_DATE"), "@0 +0000");
     }
-    written_id(command, &["commit-tree", tree, "-m", "hard-eng batch"])
+    let mut args = vec!["commit-tree", tree, "-m", "hard-eng batch"];
+    args.extend(parent.iter().flat_map(|parent| ["-p", *parent]));
+    written_id(command, &args)
 }
 
 fn written_id(command: Command, args: &[&str]) -> Result<String, GitError> {

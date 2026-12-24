@@ -370,7 +370,8 @@ struct Seen {
     without_tests: bool,
 }
 
-/// Whole-tree checks. Their base is a commit with no file, so every package is changed and runs.
+/// Whole-tree checks. Their base is a commit with no file and the parent of the judged commit, so
+/// every package is changed and runs.
 struct Checks<'a> {
     root: &'a Path,
     options: verify::Options,
@@ -384,7 +385,7 @@ impl Checks<'_> {
         });
         let bun = ready.map_err(|_| "no-bun: the pinned Bun is not ready. Next step: run hard-eng tools install, then run the command again.".to_owned())?;
         let base = git::empty_tree(root)
-            .and_then(|tree| git::unnamed_commit(root, &tree))
+            .and_then(|tree| git::unnamed_commit(root, &tree, None))
             .map_err(|_| not_written())?;
         Ok(Checks {
             root,
@@ -398,8 +399,9 @@ impl Checks<'_> {
     }
 
     fn run(&mut self, tree: &str) -> Result<Seen, String> {
-        let commit = git::unnamed_commit(self.root, tree).map_err(|_| not_written())?;
         let base = self.options.base.clone();
+        let commit =
+            git::unnamed_commit(self.root, tree, Some(&base)).map_err(|_| not_written())?;
         let no_answer = |why: &str| {
             format!(
                 "no-answer: {why} for the tree {tree}, so there is no answer and no pull request is set aside. Next step: run git worktree add --detach <new folder> {commit}, and in the project there run bun install --frozen-lockfile --ignore-scripts, hard-eng verify --base {base} and hard-eng check --base {base} to see the reason."
