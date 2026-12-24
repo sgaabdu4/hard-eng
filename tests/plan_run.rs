@@ -424,7 +424,7 @@ fn every_fault_of_the_rows_is_told_in_one_run_and_no_test_starts() -> Tested {
             "row 6: proof.file names packages/app/gone.test.ts, which this tree does not hold",
             "row 7 (late): no commit since the base changes bun.lock",
             "row 7 (late): no commit after the one that adds the test changes a file of proof.fixes",
-            "row 8 (was): the base already holds this test",
+            "row 8 (was): the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test",
             "owed: the run of row 1 (total-is-kept)",
         ],
     );

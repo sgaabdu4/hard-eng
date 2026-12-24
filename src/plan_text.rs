@@ -161,7 +161,7 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
             "the base holds this row with another test name, file or fixes, and it already holds the test. Next step: write the three in the row as the base has them, also when a file of proof.fixes is gone.".into()
         }
         Fault::TestNotNew => {
-            "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code.".into()
+            "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test when this test already failed at the base.".into()
         }
         Fault::NoFixAfterStart => {
             "no commit after the one that adds the test changes a file of proof.fixes, so the test never ran on the old code. Next step: commit the test first and the fix after it. A commit in between without the test, or with a test file that does not parse, starts the count again: join it with the commit that puts the test back.".into()
