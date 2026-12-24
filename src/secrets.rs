@@ -517,15 +517,23 @@ fn named_in(rule: &str, commit: Option<&str>) -> String {
 /// plain password cannot tell it from a real one; each rule for a real key still counts there.
 fn is_example(path: &str) -> bool {
     let path = path.to_lowercase();
+    let is_skill_text = path.ends_with(".md")
+        && path
+            .split('/')
+            .rev()
+            .skip(1)
+            .any(|folder| folder == "skills");
+    is_skill_text || is_test_code(&path)
+}
+
+fn is_test_code(path: &str) -> bool {
+    let path = path.to_lowercase();
     let mut folders: Vec<&str> = path.split('/').collect();
     let name = folders.pop().unwrap_or_default();
     let Some((stem, ending)) = name.rsplit_once('.') else {
         return false;
     };
     let is_in = |names: &[&str]| folders.iter().any(|folder| names.contains(folder));
-    if ending == "md" {
-        return is_in(&["skills"]);
-    }
     let is_test_name = [".test", ".spec", "_test", "_spec"]
         .iter()
         .any(|end| stem.ends_with(end))
@@ -821,13 +829,17 @@ fn database_addresses(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) 
         .collect()
 }
 
+/// A test of a tool for one machine makes up the folder of a person, so there only a session counts.
 /// Content with no lines, such as a built program, was not written by hand and is not read.
 fn private_texts(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
+    let reads_paths = !is_test_code(path);
     let lines = (1..).zip(text.split(|byte| *byte == b'\n'));
     lines
         .filter(|(number, _)| changed.is_some_and(|changed| changed.contains(number)))
         .filter_map(|(number, line)| Some((number, str::from_utf8(line).ok()?)))
-        .flat_map(|(number, line)| private_text::found(line).map(move |rule| (number, rule)))
+        .flat_map(|(number, line)| {
+            private_text::found(line, reads_paths).map(move |rule| (number, rule))
+        })
         .map(|(number, rule)| (path.to_owned(), Some(number), rule.to_owned()))
         .collect()
 }
