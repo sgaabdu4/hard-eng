@@ -113,6 +113,7 @@
 2 evals
 1 made_images
 3 model_calls
+1 branch_rules
 15 decide_gitlab
 6 merge_gitlab
 1 pipeline
