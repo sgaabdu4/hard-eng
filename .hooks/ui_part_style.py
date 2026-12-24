@@ -19,20 +19,24 @@ from ui_whole import IMPORT_CLAUSE, _import_target, inside, without_block_commen
 
 MANY_RULES = 10
 SHOWN_FILES = 5
+MOST_SELECTORS = 1000
+DEEPEST_BLOCK = 30
 PAINT = r"color|fill|stroke|background(?:-[\w-]+)?|border(?!-(?:collapse|spacing)\b)(?:-[\w-]+)?|box-shadow"
 PAINT_PROPERTY = re.compile(PAINT)
 LOOK_PROPERTY = re.compile(
     rf"{PAINT}|padding(?:-[\w-]+)?|font(?:-[\w-]+)?|letter-spacing|line-height"
     r"|text-(?:transform|shadow|decoration(?:-[\w-]+)?)"
 )
+PARENS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 MARK = re.compile(rf"{QUOTED}|#\{{[^{{}}]*\}}|[{{}};]")
 LINE_COMMENT = re.compile(r"(?<![:\w\"'(])//[^\n]*")
 OTHER_MEDIUM = re.compile(r"@media\b.*\b(?:print|forced-colors)\b", re.DOTALL)
 NO_ELEMENT = re.compile(
-    r"@(?:-\w+-)?(?:keyframes|font-face|page|property|mixin|function)\b"
+    r"@(?:-\w+-)?(?:keyframes|font-face|page|property|mixin|function|at-root)\b"
+    r"|[.#][\w-]+\s*\("
 )
-LIST_SPLIT = re.compile(r",(?![^()]*\))")
-FUNCTIONAL = re.compile(r":[\w-]+\((?:[^()]|\([^()]*\))*\)")
+LIST_ITEM = re.compile(rf"(?:[^,(]|{PARENS}|\()+")
+FUNCTIONAL = re.compile(rf":[\w-]+{PARENS}")
 COMPOUND = re.compile(r"(?:\[[^\]]*\]|\\.|[^\s>+~\[\]\\])+")
 ATTRIBUTE = re.compile(
     r"\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*[\"']?([^\"'\]]*)[\"']?[^\]]*)?\]"
@@ -51,7 +55,6 @@ TAG_TOKEN = re.compile(
 )
 OPEN_BRACE = re.compile(r"\s*\{\s*")
 BRACES = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
-PARENS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
 CLASS_PLACE = re.compile(
     rf"\bclass(?:Name|List)?\s*=\s*(?:\"[^\"]*\"|'[^']*'|{BRACES}|[\w-]+)"
     rf"|\b(?:cn|cx|clsx|cva|classNames|classnames|twMerge){PARENS}|\bclass:[\w-]+"
@@ -89,7 +92,11 @@ class Parts:
 
 
 def nested(outer: list[str], head: str) -> list[str]:
-    inner = [" ".join(item.split()) for item in LIST_SPLIT.split(head) if item.strip()]
+    """The whole selectors of a rule inside others; none past a size that only a file with blocks that never close reaches."""
+    items = LIST_ITEM.findall(head)
+    inner = [" ".join(item.split()) for item in items if item.strip()]
+    if len(outer) > 1 and len(outer) * len(inner) > MOST_SELECTORS:
+        return []
     return [
         item.replace("&", parent) if "&" in item else f"{parent} {item}".strip()
         for parent in outer
@@ -113,7 +120,11 @@ def style_rules(name: str, text: str) -> list[Block]:
         start = line + chunk[: len(chunk) - len(chunk.lstrip())].count("\n")
         if mark[0] == "{":
             outer = stack[-1].selectors
-            if OTHER_MEDIUM.match(head) or NO_ELEMENT.match(head):
+            if (
+                OTHER_MEDIUM.match(head)
+                or NO_ELEMENT.match(head)
+                or len(stack) > DEEPEST_BLOCK
+            ):
                 stack.append(Block(start, []))
             else:
                 at_rule = head.startswith("@")
