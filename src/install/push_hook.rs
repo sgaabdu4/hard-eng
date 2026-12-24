@@ -40,10 +40,10 @@ fn line_of(prefix: &str) -> (String, String) {
     };
     let line = format!(
         "{OURS}{{ echo \"pre-push: hard-eng is not on PATH, so nothing is pushed. Install it or \
-         put it on PATH, then push again.\" >&2; exit 1; }}; hard_eng_refs=$(mktemp) && \
+         put it on PATH, then push again.\" >&2; exit 1; }}; if hard_eng_refs=$(mktemp) && \
          cat >\"$hard_eng_refs\" && hard-eng push{root} \"$@\" <\"$hard_eng_refs\" && \
-         exec <\"$hard_eng_refs\" && rm -f \"$hard_eng_refs\" || {{ rm -f \"$hard_eng_refs\"; \
-         exit 1; }} {mark}"
+         exec <\"$hard_eng_refs\" && rm -f \"$hard_eng_refs\"; then :; else \
+         rm -f \"$hard_eng_refs\"; exit 1; fi {mark}"
     );
     (line, mark)
 }
