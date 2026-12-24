@@ -1274,3 +1274,47 @@ fn a_personal_setting_of_bun_does_not_reach_the_install_of_a_commit() -> Tested 
     assert!(told.contains("row 1 (total-is-kept): proved"), "{told}");
     Ok(())
 }
+
+#[test]
+fn a_test_that_cannot_load_gets_the_ignored_source_files_on_both_sides() -> Tested {
+    let project = Project::new("plan-generated")?;
+    let table = "packages/sum/generated/table.ts";
+    let code = |body: &str| format!("import {{ zero }} from \"./generated/table\";\n{body}");
+    project.commit(&[(".gitignore", "node_modules\ngenerated/\n.env\n")])?;
+    let base = project.commit(&[(FIX, &code(&BROKEN.replace("- b", "- b + zero")))])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, &code(&FIXED.replace("+ b", "+ b + zero")))])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(
+        1,
+        &["the test stops on an error before its own check fails"],
+    );
+    told.lacks(&["proved;"]);
+    project.write(&[(table, "export const zero = 0;\n"), (".env", "LIMIT=5\n")])?;
+    project.plan_from(&base, "verify")?.says(
+        0,
+        &[
+            "row 1 (total-is-kept): proved; the test of",
+            &format!("Both runs had a copy of 1 file that Git ignores: {table}"),
+        ],
+    );
+    assert_eq!(git(&project.top, &["worktree", "list"])?.lines().count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_test_name_that_a_template_makes_is_refused_with_the_form_to_use() -> Tested {
+    let project = Project::new("plan-template")?;
+    let test = "import { test } from \"bun:test\";\nfor (const kind of [\"a\", \"b\"]) test(`saves ${kind}`, () => {});\n";
+    let rows = [test_row("saved", "test", TEST, "saves a")];
+    project.commit(&[(CRITERIA, &criteria(&rows)), (TEST, test)])?;
+    project.plan("verify")?.says(
+        1,
+        &[
+            "row 1 (saved): ",
+            "holds no test of this name",
+            "one literal text",
+        ],
+    );
+    Ok(())
+}
