@@ -253,8 +253,10 @@ fn a_reply_of_two_documents_and_no_named_cache_prove_nothing() -> Tested {
         assert!(!world.proved()?.0, "{path}");
     }
     let mut world = World::new("proved-double")?;
-    world.caches = String::new();
-    assert!(!world.proved()?.0, "no cache");
+    for blank in ["", " "] {
+        world.caches = blank.into();
+        assert!(!world.proved()?.0, "no cache");
+    }
     Ok(())
 }
 
@@ -268,6 +270,21 @@ fn only_the_newest_run_of_the_request_counts() -> Tested {
         json!({ "total_count": 2, "workflow_runs": [run(7, 9), failed] }),
     );
     assert!(!world.proved()?.0);
+    let mut early = run(6, 8);
+    early["conclusion"] = json!("failure");
+    world.put(
+        &runs(),
+        json!({ "total_count": 2, "workflow_runs": [run(7, 9), early] }),
+    );
+    assert!(world.proved()?.0, "an older run that failed");
+    let mut unnumbered = run(8, 9);
+    unnumbered["run_number"] = Value::Null;
+    unnumbered["conclusion"] = json!("failure");
+    world.put(
+        &runs(),
+        json!({ "total_count": 2, "workflow_runs": [run(7, 9), unnumbered] }),
+    );
+    assert!(!world.proved()?.0, "a run with no number");
     let mut twin = run(8, 9);
     twin["conclusion"] = json!("failure");
     for twins in [json!([twin, run(7, 9)]), json!([run(7, 9), twin])] {
