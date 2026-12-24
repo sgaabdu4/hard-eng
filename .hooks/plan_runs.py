@@ -717,6 +717,8 @@ def active_plan_errors(
 
         errors.extend(joined_row_errors(content))
     errors.extend(_journey_errors(path, content, changed, soft))
+    if changed and status == "Ready":
+        errors.extend(_job_errors(content, sections))
     if status == "Complete":
         if any(
             marker.lower() != "x" for marker in plans.CHECKBOX_LABEL.findall(content)
@@ -946,6 +948,17 @@ def _journey_errors(
     from plan_e2e import journey_row_errors
 
     return journey_row_errors(path, content, soft)
+
+
+def _job_errors(content: str, sections: dict[str, str]) -> list[str]:
+    ux = sections.get("ux_reference", "").strip()
+    if not ux or plans.NOT_APPLICABLE_WITH_REASON.fullmatch(ux):
+        return []
+    if not plan_rules_run():
+        return []
+    from plan_e2e import screen_job_errors
+
+    return screen_job_errors(content, sections.get("Acceptance + steps", ""))
 
 
 def plan_rules_run() -> bool:

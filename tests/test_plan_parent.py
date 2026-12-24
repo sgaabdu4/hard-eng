@@ -619,6 +619,9 @@ def stack_effort(
     design = plan if craft else re.sub(r"(?m)^- Craft:.*\n", "", plan)
     rows = f"{PROVEN.replace('[x]', '[ ]')}\n{LATER}\n{DB_ROW}"
     parent = ready_plan(design).replace(FIXTURE_ROW.replace("[x]", "[ ]"), rows)
+    parent = parent.replace(
+        "| Observe the configured command exit |", "| The app works |"
+    )
     write(root, PARENT, parent.replace("Status: Ready\n", f"Status: Ready\n{journeys}"))
     done = done_step()
     write(root, CHILD, ready_plan(done))
