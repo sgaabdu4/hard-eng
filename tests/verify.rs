@@ -1007,7 +1007,7 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     let run = |repo: &Repo, place: &str, name: &str, content: &str| -> Result<_, Box<dyn Error>> {
         let text_of = body.replace("PLACE", place).replace("NAME", name);
         put(&repo.root, file, &text_of.replace("TEXT", content))?;
-        let out = repo.run("verify")?;
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
         let said = text(&out.stdout) + &text(&out.stderr);
         Ok((out.status.code(), said))
     };
@@ -1066,7 +1066,7 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     std::os::unix::fs::symlink("local/a", repo.root.join("gen"))?;
     let turn = "import { expect, test } from \"bun:test\";\nimport { symlinkSync, unlinkSync } from \"node:fs\";\n\ntest(\"turns a link\", () => {\n  unlinkSync(\"gen\");\n  symlinkSync(\"local/b\", \"gen\");\n  expect(1).toBe(1);\n});\n";
     put(&repo.root, file, turn)?;
-    let out = repo.run("verify")?;
+    let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
     let said = text(&out.stdout) + &text(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(said.contains("gen changed during the run"), "{said}");
