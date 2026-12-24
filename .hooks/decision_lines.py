@@ -1,7 +1,7 @@
 """The `Decision:` lines of a plan's ux_reference section: one parser for look and challenge."""
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from datetime import date
 from pathlib import Path
 from typing import NamedTuple
@@ -176,13 +176,11 @@ def read_line(line: str) -> Decision | None:
     return Decision(match[1], match[2], has_real_day(match[2]))
 
 
-def scan_decisions(text: str) -> list[tuple[int, str, Decision | None]]:
-    """Each `Decision:` line of the ux_reference section, outside fenced code blocks, as its line number, the stripped line and its parts; the parts are None when `read_line` refuses the line."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    found: list[tuple[int, str, Decision | None]] = []
+def section_lines(text: str, section: str) -> Iterator[tuple[int, str]]:
+    """Each line of one plan section, outside fenced code blocks, as its line number and the stripped line."""
     inside = False
     fence = ""
-    for number, raw in enumerate(lines, 1):
+    for number, raw in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
         if raw.lstrip().startswith(("```", "~~~")):
             mark = raw.lstrip()[:3]
             fence = "" if fence == mark else fence or mark
@@ -190,12 +188,19 @@ def scan_decisions(text: str) -> list[tuple[int, str, Decision | None]]:
         if fence:
             continue
         if heading := SECTION_HEADING.match(raw + "\n"):
-            inside = heading[1].strip() == "ux_reference"
+            inside = heading[1].strip() == section
             continue
-        line = raw.strip()
-        if inside and line.startswith("Decision:"):
-            found.append((number, line, read_line(line)))
-    return found
+        if inside:
+            yield number, raw.strip()
+
+
+def scan_decisions(text: str) -> list[tuple[int, str, Decision | None]]:
+    """Each `Decision:` line of the ux_reference section, outside fenced code blocks, as its line number, the stripped line and its parts; the parts are None when `read_line` refuses the line."""
+    return [
+        (number, line, read_line(line))
+        for number, line in section_lines(text, "ux_reference")
+        if line.startswith("Decision:")
+    ]
 
 
 def plan_decisions(name: str, text: str) -> list[tuple[str, str, bool]]:
