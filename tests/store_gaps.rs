@@ -123,6 +123,16 @@ fn another_checkout_of_the_repository_is_no_part_of_the_project() -> Fine {
     write(&repo.root, ".agents/one/node_modules/a/b.js", "")?;
     let (ok, same) = run(&repo)?;
     assert!(ok && same.contains("result store: hit"), "{same}");
+    git(
+        &repo.root,
+        &["worktree", "add", "-q", "--detach", "trees/one"],
+    )?;
+    write(&repo.root, ".git/info/exclude", "trees\n")?;
+    let (ok, visible) = run(&repo)?;
+    assert!(ok && visible.contains("miss, stored"), "{visible}");
+    write(&repo.root, "trees/one/more.ts", "export {};\n")?;
+    let (ok, edited) = run(&repo)?;
+    assert!(ok && edited.contains("miss, stored"), "{edited}");
     write(&repo.root, ".agents/one/.git", "gitdir: /nowhere\n")?;
     let (ok, other) = run(&repo)?;
     assert!(ok && other.contains("miss, stored"), "{other}");
