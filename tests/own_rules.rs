@@ -457,3 +457,17 @@ fn the_job_list_check_and_the_line_of_verify_agree_for_each_pair_of_changed_file
     }
     Ok(())
 }
+
+#[test]
+fn a_file_with_line_ends_that_git_does_not_count_has_no_old_finding() -> Fine {
+    let mut repo = ready("own-line-ends")?;
+    let settings = |code: &str| format!("# note\u{2028}disable={code}\nshell=bash\n");
+    put(&repo, ".shellcheckrc", settings("SC2086"))?;
+    commit(&mut repo)?;
+    put(&repo, ".shellcheckrc", settings("SC2046"))?;
+    assert_own(
+        &repo,
+        &[at(".shellcheckrc", 2, "shellcheckrc-guard")],
+        false,
+    )
+}
