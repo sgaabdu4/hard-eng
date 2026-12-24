@@ -56,7 +56,7 @@ The unchanged line can hold several pairs, one after the other, or on lines of t
 | the only changed file, when it is no page file with a readable route | as before: any pair |
 | a deleted file | not asked |
 
-One pair answers for one page or screen file. When its text names a page or screen file, that file counts, and the page that its address would open does not. So a page that opens at another address, such as after a redirect or a host rewrite, has a way on. One case stays refused: the address is the own route of another changed page, and the route of the named page does not end with it.
+One pair answers for one page or screen file. When its text names a page or screen file, that file counts, and the page that its address would open does not. So a page that opens at another address, such as after a redirect or a host rewrite, has a way on. One case stays refused: the address is the own route of another changed page, and that is the home page or the route of the named page does not end with it.
 One capture set counts for one pair, also when the plan links it at three widths. Any number of pairs can be added.
 Imports are followed by a relative path, by `@/` and `~/`, by the `paths` of a tsconfig and by the `$lib` folder of SvelteKit.
 With several plans, the unchanged plans answer for the files that their scope lines name, unless another visual plan names the file too. When every visual plan is unchanged, they answer for all files. A route on the `Surface:` line of another visual plan needs no pair, since its own capture is compared.
@@ -98,13 +98,15 @@ Newly refused: an unchanged plan with more changed screens than pairs, and a pla
 Cost: a plan with real captures starts no new process, except one list of the files just before a refusal. For a plan with the unchanged line, the project's files are read only when more than one file changed and one of them is no page file. All other runs do the same work as before.
 Stated limit: a pair that names a file is a claim of the plan, as the check cannot see which file draws a picture.
 Stated limit: a pair that names a screen file can add a folder with loose files, and each counts as a part of that screen. A file that nobody imports looks the same whether it is a part or a screen.
+Stated limit: a pair whose text names the source folder and an unchanged file of it, such as a router, counts for all loose files of that folder.
+Stated limit: a plan with real captures is never asked for a page with a `[name]` part in its route, so not for any page below a language folder such as `app/[locale]/`.
 Stated limit: a file that imports many screens, such as a router or a barrel file (`src/ui/index.ts`), makes a pair that names it, or a page that imports it, count for all of them.
 Stated limit: a changed `error`, `loading` or `not-found` file is proved by a normal picture of a page below it, which does not show that state.
 Stated limit: an import by the package name of a workspace, or by `paths` that stand only in another config than `tsconfig.json` and its `extends` chain, is not followed. The pair must then name the file.
 Stated limit: the Surface line needs each changed page, but one clean capture set still counts for all routes of that line. A changed file that is no page is not asked for in such a plan, and any capture record in the checkout counts as a capture of its page.
 Stated limit: with several plans, a changed screen file that no unchanged plan names on a scope line is not asked for a pair.
 Stated limit: `full:/orders` with no space, and `Full:` with a capital letter, are read as prose with no word about it.
-Stated limit: a changed stylesheet, or a script file with no markup, for which no page can be read asks for no pair of its own. A replay of this rule on 44 landed changes of real projects showed that such files (global styles, mockup styles, helpers) were most of the wrong refusals.
+Stated limit: a changed stylesheet, a script file with no markup or a file of a mail folder, for which no page can be read, asks for no pair of its own. So does a stylesheet that only another stylesheet or a screen file with no page imports, and each such file of an app with no page files. A replay of this rule on 44 landed changes of real projects showed that such files (global styles, mockup styles, helpers) were most of the wrong refusals.
 Stated limit: two apps in one repository with the same route count as one screen.
 
 ## ux_reference
