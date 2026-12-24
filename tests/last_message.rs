@@ -58,6 +58,8 @@ fn a_promise_after_a_code_block_is_found() {
     for message in [
         "````\n```\n````\nI'll check it when it finishes.",
         "~~~~\n~~~\n~~~~\nI'll check it when it finishes.",
+        "- - deep\n\n      I'll check it when it finishes.",
+        "1. - * deep\n\n         I'll check it when it finishes.",
         "```\nlog\n````\nI'll check it when it finishes.",
         "    ```\nI'll check it when it finishes.",
         "```make``` is the step.\nI'll check it when it finishes.",
@@ -93,6 +95,8 @@ fn a_sign_with_no_partner_hides_no_promise() {
         "The sign ` opens it. I'll check it when it finishes.",
         "The \" sign is read. I'll check it when it finishes.",
         "Add one \"(\" and `\"` to it. I'll check it when it finishes.",
+        "- `open\n- I'll check it when it finishes.\n- `open",
+        "1. He said \"yes\n2. I'll check it when it finishes.\n3. the end\"",
     ] {
         assert!(promises_check(message), "{message}");
     }

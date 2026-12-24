@@ -196,11 +196,15 @@ fn own_lines(message: &str) -> Vec<&str> {
         }
         after_blank = false;
         if column < inside + 4 {
-            if let Some((width, rest)) = item(text) {
+            // One line can hold items in items, and a span or a quote ends with its item.
+            while column < inside + 4
+                && let Some((width, rest)) = item(text)
+            {
                 column += width;
                 inside = column;
                 items.push(inside);
                 text = rest;
+                own.push("");
             }
             fence = Fence::opens(text, inside);
         }

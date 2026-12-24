@@ -1739,6 +1739,98 @@ fn a_session_is_not_blocked_for_commits_that_stood_before_it() -> Tested {
 }
 
 #[test]
+fn a_fault_that_a_merge_of_the_base_brings_is_no_work_of_the_session() -> Tested {
+    let repo = workspace("hook-merged-base")?;
+    let root = &repo.root;
+    let main = git(root, &["branch", "--show-current"])?;
+    git(root, &["switch", "-q", "-c", "task"])?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "own"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    git(root, &["switch", "-q", &main])?;
+    repo.append(LIST, "\nexport const   theirs = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "of the base"])?;
+    name_the_base(root)?;
+    git(root, &["switch", "-q", "task"])?;
+    git(root, &["merge", "-q", "-m", "join", &main])?;
+    repo.append(MONEY, "\nexport const more = 1;\n")?;
+    let reply = session.turn_end()?.to_string();
+    assert!(!reply.contains("list.ts"), "{reply}");
+    Ok(())
+}
+
+/// The Git programs that one hook starts, by a `git` that writes a line and goes on as the true one.
+#[test]
+fn each_hook_starts_a_fixed_number_of_git_programs_in_a_clone_and_in_a_worktree() -> Tested {
+    let repo = workspace("hook-count")?;
+    let bin = repo.xdg.join("counting");
+    let log = repo.xdg.join("started");
+    let path = std::env::var("PATH")?;
+    write(
+        &bin,
+        "git",
+        &format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
+            hard_eng::git::path_text(&log)?
+        ),
+    )?;
+    let run = std::process::Command::new("chmod")
+        .args(["+x"])
+        .arg(bin.join("git"))
+        .status()?;
+    assert!(run.success());
+    let tree = repo.xdg.join("worktree");
+    let place = hard_eng::git::path_text(&tree)?;
+    let bin = hard_eng::git::path_text(&bin)?;
+    git(&repo.root, &["worktree", "add", "-q", "-b", "other", place])?;
+    for (root, name) in [(&repo.root, "clone"), (&tree, "worktree")] {
+        let mut session = Session::new(Client::Claude, root, &repo.xdg);
+        session.id = format!("counted in the {name}");
+        session.env = vec![("PATH", format!("{}:{path}", bin).into())];
+        let started = |act: &dyn Fn() -> Result<Value, Box<dyn Error>>| -> Result<Vec<String>, Box<dyn Error>> {
+            fs::remove_file(&log).ok();
+            act()?;
+            let text = fs::read_to_string(&log).unwrap_or_default();
+            Ok(text.lines().map(str::to_owned).collect())
+        };
+        let guard = |command: &str| {
+            session.reply(&json!({
+                "session_id": session.id,
+                "cwd": session.cwd,
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": { "command": command },
+            }))
+        };
+        let mut counts = Vec::new();
+        for (what, most, ran) in [
+            ("a session start", 7, started(&|| session.start("startup"))?),
+            (
+                "a plain command",
+                0,
+                started(&|| guard("ls && git status"))?,
+            ),
+            (
+                "a push",
+                2,
+                started(&|| guard("git push --force origin x"))?,
+            ),
+            ("a turn end", 5, started(&|| session.turn_end())?),
+            ("a second turn end", 5, started(&|| session.turn_end())?),
+        ] {
+            counts.push((what, most, ran.len()));
+            println!("{what} in the {name}: {ran:#?}");
+        }
+        assert!(
+            counts.iter().all(|(_, most, ran)| most == ran),
+            "{name}: {counts:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_start_older_than_a_week_is_removed_by_the_next_start() -> Tested {
     let (root, data) = plain("hook-old-start")?;
     let folder = data.join("hard-eng/turn-starts");
