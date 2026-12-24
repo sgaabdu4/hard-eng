@@ -90,7 +90,9 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
             } else if state.groups.is_empty() {
                 end_by(number);
             }
+            let mut first = false;
             for (&group, end) in &mut state.groups {
+                first |= end.is_none();
                 let (signal, grace) = if end.is_some() {
                     (Signal::SIGKILL, Duration::ZERO)
                 } else {
@@ -100,10 +102,24 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
                 let _ = killpg(Pid::from_raw(group), signal);
                 *end = Some(Instant::now() + grace);
             }
+            if first {
+                let _ = std::thread::Builder::new().spawn(end_overdue);
+            }
         }
     })?;
     Ok(())
 });
+
+/// Ends the groups at the end of their grace time, also while the run waits for something else.
+fn end_overdue() {
+    std::thread::sleep(GRACE);
+    for (&group, &end) in &active().groups {
+        if end.is_some_and(|end| Instant::now() >= end) {
+            processes::stop(group.unsigned_abs());
+            let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);
+        }
+    }
+}
 
 /// Ends the program as the signal does by itself.
 fn end_by(number: i32) {
