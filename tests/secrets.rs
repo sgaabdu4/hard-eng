@@ -706,7 +706,7 @@ const NOT_LOCAL: [&str; 20] = [
     "http://u:{p}@[fd00::1]:3000/",
     "http://u:{p}@localhost.prod.test/",
     "postgres://u:{p}@167772167/x",
-    "postgres://localhost:80?{p}@db.prod.test/x",
+    concat!("postgres://localhost:80?", "{p}@db.prod.test/x"),
     r#"["postgres://u:{p}@localhost/x", "postgres://u:{p}@db.prod.test/x"]"#,
     r#"["postgres://u:{p}@db.prod.test/x", "postgres://u:{p}@localhost/x"]"#,
     "redis://:{p}@localhost:6379/0,redis://:{p}@db.prod.test:6379/0",
