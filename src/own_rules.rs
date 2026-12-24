@@ -92,27 +92,50 @@ fn is_template(path: &str, text: &str) -> bool {
         && (text.contains("{%") || text.match_indices("{{").any(is_marked))
 }
 
-/// The YAML grammar counts lines in 16 bits, stops the program at 254 open blocks and needs a call for each open list.
+/// The YAML grammar counts lines and columns in 16 bits, a CRLF as two lines, and stops the program at 254 open blocks.
+/// Each mark that can open a block counts as open until a line starts at its column or before it, so the count is never too low.
 fn outgrows(path: &str, text: &str) -> bool {
-    const LINES: usize = 32_767;
-    const DEPTH: usize = 250;
+    const PLACES: usize = 32_767;
+    const BLOCKS: usize = 250;
     if !matches!(ending(path), "yml" | "yaml") {
         return false;
     }
-    let is_deep = |line: &str| {
-        let opens = |c: &char| matches!(c, ' ' | '\t' | '-' | '?' | ':');
-        line.chars().take_while(opens).count() >= DEPTH
-    };
-    let mut open = 0_usize;
-    let is_nested = text.chars().any(|c| {
-        match c {
-            '[' | '{' => open += 1,
-            ']' | '}' => open = open.saturating_sub(1),
-            _ => {}
+    if text.matches(['\r', '\n']).count() > PLACES {
+        return true;
+    }
+    let is_blank = |c: char| matches!(c, ' ' | '\t');
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for line in text.split(['\r', '\n', '\0']) {
+        let body = line.trim_start_matches(' ');
+        if body.chars().all(is_blank) {
+            continue;
         }
-        open >= DEPTH
-    });
-    is_nested || text.lines().count() > LINES || text.lines().any(is_deep)
+        let start = line.len() - body.len();
+        let is_note = body.starts_with('#');
+        if !body.starts_with('\t') {
+            open.retain(|(at, note)| *at < start || (is_note && !note));
+        }
+        open.extend([(start, is_note); 2]);
+        let next = line.chars().skip(1).map(Some).chain([None]);
+        for (at, (mark, next)) in line.chars().zip(next).enumerate() {
+            let is_end = next.is_none_or(is_blank);
+            let column = match mark {
+                '-' | '?' if is_end => at,
+                ':' if is_end => start,
+                '|' | '>' if is_end || matches!(next, Some('+' | '-' | '1'..='9')) => start,
+                _ => continue,
+            };
+            if at > PLACES {
+                return true;
+            }
+            open.push((column, is_note));
+        }
+        if open.len() > BLOCKS {
+            return true;
+        }
+    }
+    false
 }
 
 type Sources = BTreeMap<String, String>;

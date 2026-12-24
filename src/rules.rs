@@ -231,6 +231,11 @@ impl Engine {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let doc =
                 StrDoc::try_new(source, lang).map_err(|e| format!("{file}: parse failed: {e}"))?;
+            if lang == Language::Yaml && is_too_deep(&doc.tree) {
+                return Err(format!(
+                    "{file}: more than {YAML_LEVELS} levels in the tree"
+                ));
+            }
             let partial = doc.tree.root_node().has_error();
             let tree = Tree::doc(View::new(doc));
             let facts = scope::Facts::new(file, &tree, context);
@@ -248,6 +253,26 @@ impl Engine {
             }
         }
         Ok(scan)
+    }
+}
+
+/// A rule for YAML calls itself for each level. The stack of a thread held 2,000 levels and not 3,000.
+const YAML_LEVELS: u32 = 1_000;
+
+fn is_too_deep(tree: &tree_sitter::Tree) -> bool {
+    let mut cursor = tree.walk();
+    loop {
+        if cursor.depth() > YAML_LEVELS {
+            return true;
+        }
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return false;
+            }
+        }
     }
 }
 
