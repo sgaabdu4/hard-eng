@@ -44,7 +44,12 @@ impl Slot {
         Slot::of("turn-unjudged", session.as_bytes())
     }
 
-    /// The tree at the start of one session.
+    /// Whether one session was told that commits from before it are not judged.
+    pub(super) fn narrowed(session: &str) -> Slot {
+        Slot::of("turn-narrowed", session.as_bytes())
+    }
+
+    /// The tree at the start of one session, and the commit after a space.
     pub(super) fn start(session: &str) -> Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
