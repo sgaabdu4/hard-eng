@@ -23,6 +23,7 @@ from test_taken_plans import (
     Answer,
     plan,
     project,
+    same_answer,
     started,
     stop,
     undrawn,
@@ -153,7 +154,8 @@ def test_a_stop_answers_as_without_the_taken_plans_unless_the_base_passes(
         letters += letter(shown)
         passed = BASE_PASSES.get(row.base[number])
         wanted = Answer("passes", passed) if passed else without[key]
-        if shown != wanted:
+        same = shown == wanted if passed else same_answer(shown, wanted)
+        if not same:
             wrong[state] = (shown, wanted)
     assert letters == row.wanted
     assert wrong == {}
