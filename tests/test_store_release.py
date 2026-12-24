@@ -17,8 +17,15 @@ def play(track: str, extra: str = "") -> str:
     return f"google_play:\n        track: {track}{extra}"
 
 
+def guard(condition: str) -> str:
+    return f"    when:\n      condition: {condition}\n"
+
+
 def codemagic(
-    publishing: str = IOS, events: str = "[push]", patterns: tuple[str, ...] = ()
+    publishing: str = IOS,
+    events: str = "[push]",
+    patterns: tuple[str, ...] = (),
+    when: str = "",
 ) -> str:
     listed = "".join(
         f"        - pattern: {pattern!r}\n          include: {include}\n"
@@ -30,7 +37,7 @@ def codemagic(
     branches = f"      branch_patterns:\n{listed}" if patterns else ""
     return (
         "workflows:\n  ship:\n    triggering:\n"
-        f"      events: {events}\n{branches}"
+        f"      events: {events}\n{branches}{when}"
         f"    scripts:\n      - ./build.sh\n    publishing:\n      {publishing}\n"
     )
 
@@ -58,8 +65,37 @@ def refusal(way: str) -> str:
         (codemagic(), "a push to any branch"),
         (codemagic(patterns=("!develop",)), "a push to any branch"),
         (codemagic(events="[pull_request]"), "a pull request"),
+        (codemagic(events="[pull_request_labeled]"), "a labeled pull request"),
+        (codemagic(events="[tag]"), "a tag"),
+        (
+            codemagic(
+                play(
+                    "internal",
+                    "\n        release_promotion:\n          track: production",
+                ),
+                patterns=("develop",),
+            ),
+            "a push to `develop`",
+        ),
+        (codemagic(patterns=("*", "!develop")), "a push to any branch but `develop`"),
+        (
+            codemagic(patterns=("develop",), when=guard('env.CM_BRANCH == "develop"')),
+            "a push to `develop`",
+        ),
     ],
-    ids=["app-store", "google-play", "glob", "no-pattern", "only-excludes", "request"],
+    ids=[
+        "app-store",
+        "google-play",
+        "glob",
+        "no-pattern",
+        "only-excludes",
+        "request",
+        "labeled-request",
+        "tag",
+        "promotion",
+        "all-but-one",
+        "another-condition",
+    ],
 )
 def test_a_store_release_from_another_branch_is_a_finding(
     released: Path, text: str, way: str
@@ -104,7 +140,17 @@ def test_a_production_job_and_a_store_release_name_the_move_once(
         codemagic(TESTFLIGHT, patterns=("develop",)),
         codemagic(play("internal"), patterns=("develop",)),
         codemagic(play("production", "\n        submit_as_draft: true")),
-        codemagic(events="[tag]"),
+        codemagic(patterns=("develop",), when=guard('env.CM_BRANCH == "main"')),
+        codemagic(events="[tag, pull_request]", when=guard('env.CM_BRANCH == "main"')),
+        codemagic(patterns=("*", "!*", "main")),
+        codemagic(
+            play(
+                "internal",
+                "\n        release_promotion:\n          track: production"
+                "\n          promote_as_draft: true",
+            ),
+            patterns=("develop",),
+        ),
         codemagic().split("    triggering:")[0] + f"    publishing:\n      {IOS}\n",
         "workflows:\n  build:\n    triggering:\n      events: [push]\n    scripts:\n      - ./t.sh\n",
         "workflows: [",
@@ -115,7 +161,10 @@ def test_a_production_job_and_a_store_release_name_the_move_once(
         "testflight",
         "internal-track",
         "production-draft",
-        "tag",
+        "guard-of-main",
+        "guard-of-main-on-each-event",
+        "a-later-exclude-of-all",
+        "promotion-as-draft",
         "started-by-hand",
         "no-publishing",
         "a-file-that-does-not-load",
@@ -123,3 +172,14 @@ def test_a_production_job_and_a_store_release_name_the_move_once(
 )
 def test_a_right_store_set_up_passes(released: Path, text: str) -> None:
     assert found(released, text) == []
+
+
+def test_a_guarded_release_with_the_release_branch_as_base_names_the_move(
+    released: Path,
+) -> None:
+    for text in (
+        codemagic(when=guard('env.CM_BRANCH == "main"')),
+        codemagic(patterns=("*", "!develop")),
+    ):
+        lines = found(released, text, "main")
+        assert "Move to the release flow" in lines[-1]
