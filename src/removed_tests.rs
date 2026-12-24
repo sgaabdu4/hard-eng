@@ -39,11 +39,64 @@ pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, Check
     Ok(judge_loaded(&work::load(root, base)?, bun)?.outcome)
 }
 
+/// Changed lines of one file that lie one below the other.
+pub(crate) type Block = (String, BTreeSet<u32>);
+
+pub(crate) fn blocks(changes: impl IntoIterator<Item = (String, Vec<u32>)>) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    for (path, lines) in changes {
+        for line in lines.into_iter().collect::<BTreeSet<u32>>() {
+            match blocks.last_mut() {
+                Some((file, block)) if *file == path && block.last() == Some(&(line - 1)) => {
+                    block.insert(line);
+                }
+                _ => blocks.push((path.clone(), BTreeSet::from([line]))),
+            }
+        }
+    }
+    blocks
+}
+
+pub(crate) enum Broken {
+    /// It must stay, for this reason.
+    Found(String),
+    /// It can go, and a line names it.
+    Told,
+    /// A new or changed test runs each changed block that it ran.
+    Meant,
+}
+
+/// Whether a removed test that fails against the new code can go. `ran`, `stay` and `new` are the lines that it, the tests that stay and the new or changed tests run.
+pub(crate) fn judge_broken(changed: &[Block], ran: &Lines, stay: &Lines, new: &Lines) -> Broken {
+    for (file, lines) in ran {
+        let by = stay.get(file);
+        let is_unrun = |line: &&u32| by.is_none_or(|by| !by.contains(line));
+        if let Some(line) = lines.iter().find(is_unrun) {
+            return Broken::Found(format!(
+                "it fails against the new code, and no test that stays runs {file}:{line}"
+            ));
+        }
+    }
+    let mut verdict = Broken::Told;
+    for (file, block) in changed {
+        let Some(line) = ran.get(file).and_then(|by| by.intersection(block).next()) else {
+            continue;
+        };
+        if new.get(file).is_none_or(|by| by.is_disjoint(block)) {
+            return Broken::Found(format!(
+                "it fails against the new code, and no new or changed test runs the changed line {file}:{line}"
+            ));
+        }
+        verdict = Broken::Meant;
+    }
+    verdict
+}
+
 pub(crate) struct Told {
     pub(crate) outcome: Outcome,
     /// How many faults were not asked about.
     pub(crate) left: usize,
-    /// The removed cases that fail against the new code because lines went away.
+    /// The removed cases that fail against the new code and ran no changed line.
     pub(crate) broken: Vec<String>,
 }
 
@@ -380,6 +433,7 @@ impl<'a> Judge<'a> {
         bun: &work::Tool,
     ) -> Result<Option<Unjudged>, CheckError> {
         if failing.iter().all(|(_, ran)| ran.is_empty()) {
+            self.tell(failing.iter().flat_map(|(cases, _)| cases));
             return Ok(None);
         }
         let all = self.bench.tests();
@@ -391,69 +445,35 @@ impl<'a> Judge<'a> {
         };
         let changed = self.changed(bun)?;
         let new = self.new_run()?;
-        let (mut found, mut broken) = (Vec::new(), Vec::new());
+        let (mut found, mut told) = (Vec::new(), Vec::new());
         for (cases, ran) in failing {
-            let unrun = ran.iter().find_map(|(file, lines)| {
-                let by = stay.tested.lines.get(file);
-                let line = lines
-                    .iter()
-                    .find(|line| by.is_none_or(|by| !by.contains(line)))?;
-                Some(format!("{file}:{line}"))
-            });
-            if let Some(place) = unrun {
-                let message =
-                    format!("it fails against the new code, and no test that stays runs {place}");
-                found.extend(cases.iter().map(|case| (case.clone(), message.clone())));
-                continue;
-            }
-            let hit = changed.iter().filter(|(file, block)| {
-                let by = ran.get(file);
-                by.is_some_and(|by| !by.is_disjoint(block))
-            });
-            let hit: Vec<&(String, BTreeSet<u32>)> = hit.collect();
-            if hit.is_empty() {
-                broken.extend(cases.iter().cloned());
-            }
-            let unseen = hit.into_iter().find_map(|(file, block)| {
-                let by = new.get(file);
-                let is_seen = by.is_some_and(|by| !by.is_disjoint(block));
-                let line = ran.get(file)?.intersection(block).next()?;
-                (!is_seen).then(|| format!("{file}:{line}"))
-            });
-            if let Some(place) = unseen {
-                let message = format!(
-                    "it fails against the new code, and no new or changed test runs the changed line {place}"
-                );
-                found.extend(cases.iter().map(|case| (case.clone(), message.clone())));
+            match judge_broken(&changed, ran, &stay.tested.lines, &new) {
+                Broken::Found(message) => {
+                    found.extend(cases.iter().map(|case| (case.clone(), message.clone())));
+                }
+                Broken::Told => told.extend(cases),
+                Broken::Meant => {}
             }
         }
-        let place = |case: &Case| format!("{}:{} {}", case.file, case.line, case.title);
-        self.broken.extend(broken.iter().map(place));
+        self.tell(told);
         for (case, message) in found {
             self.find(&case, &message);
         }
         Ok(None)
     }
 
-    /// Each block of changed lines that lie one below the other, without those of a formatter.
-    fn changed(&self, bun: &work::Tool) -> Result<Vec<(String, BTreeSet<u32>)>, CheckError> {
+    fn tell<'c>(&mut self, cases: impl IntoIterator<Item = &'c Case>) {
+        let place = |case: &Case| format!("{}:{} {}", case.file, case.line, case.title);
+        self.broken.extend(cases.into_iter().map(place));
+    }
+
+    /// The changed blocks without the lines of a formatter.
+    fn changed(&self, bun: &work::Tool) -> Result<Vec<Block>, CheckError> {
         let all = covered::changed_source(self.loaded)?;
         let files = all.iter().map(|change| change.file.as_str()).collect();
         let changes = covered::without_format(self.loaded, bun, &files)?.unwrap_or(all);
-        let mut blocks: Vec<(String, BTreeSet<u32>)> = Vec::new();
-        for change in changes {
-            for line in change.lines.into_iter().collect::<BTreeSet<u32>>() {
-                match blocks.last_mut() {
-                    Some((file, block))
-                        if *file == change.file && block.last() == Some(&(line - 1)) =>
-                    {
-                        block.insert(line);
-                    }
-                    _ => blocks.push((change.file.clone(), BTreeSet::from([line]))),
-                }
-            }
-        }
-        Ok(blocks)
+        let lines = changes.into_iter().map(|one| (one.file, one.lines));
+        Ok(blocks(lines))
     }
 
     /// The lines that the new and changed cases run without the others.

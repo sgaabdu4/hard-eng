@@ -15,6 +15,8 @@ pub(super) struct Case {
     /// The titles of the groups around it, which can have another start for equal cases.
     groups: String,
     body: String,
+    /// Each row of its `each` table.
+    rows: Vec<String>,
     pub(super) line: u32,
     range: Range<usize>,
     pub(super) uses: BTreeSet<String>,
@@ -65,7 +67,9 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), Che
     }
     let mut written = Written::new();
     for new in &now {
-        let is_same = |old: &Case| old.key == new.key && old.body == new.body;
+        // A new title or a row that left makes no new test.
+        let is_same =
+            |old: &Case| old.body == new.body && new.rows.iter().all(|row| old.rows.contains(row));
         if !before.iter().any(is_same) {
             let lines = written.entry(new.file.clone()).or_default();
             lines.insert(new.line);
@@ -140,6 +144,7 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         .or_else(|| source.get(title_node.byte_range()))?
         .to_owned();
     let body: String = parts.map(|part| tokens(source, part)).collect();
+    let rows = table.map_or_else(Vec::new, |table| rows(source, table));
     let table = table.map_or_else(String::new, |table| tokens(source, table));
     let mut uses = BTreeSet::new();
     walk(node, |inner| {
@@ -153,10 +158,23 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         groups: groups(source, node),
         title,
         body,
+        rows,
         line: u32::try_from(title_node.start_position().row + 1).ok()?,
         range: node.byte_range(),
         uses,
     })
+}
+
+fn rows(source: &str, table: Node<'_>) -> Vec<String> {
+    let whole = table.named_child(0).filter(|one| one.kind() == "array");
+    let Some(array) = whole else {
+        return vec![tokens(source, table)];
+    };
+    let mut cursor = array.walk();
+    let rows = array.named_children(&mut cursor);
+    rows.filter(|row| row.kind() != "comment")
+        .map(|row| tokens(source, row))
+        .collect()
 }
 
 fn groups(source: &str, node: Node<'_>) -> String {
