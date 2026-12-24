@@ -24,6 +24,8 @@ pub mod decision;
 pub mod delicate;
 mod delivered;
 mod design;
+mod design_imports;
+mod design_pages;
 mod design_parts;
 pub mod fallow;
 mod fault_index;
