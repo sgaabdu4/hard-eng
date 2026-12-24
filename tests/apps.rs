@@ -281,6 +281,9 @@ fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
 #[test]
 fn a_digest_follows_the_commit_the_words_the_settings_and_the_data() -> Tested {
     let project = Project::new("apps-digest")?;
+    let file = project.root.join("local/data.txt");
+    // The mode of a new file depends on the umask of the account.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
     let words = ["--setting", "SHADE", "--data", "local"];
     let first = project.digests(&words, "red")?;
     assert_ne!(first[0], first[1], "two commits have one digest");
@@ -301,7 +304,6 @@ fn a_digest_follows_the_commit_the_words_the_settings_and_the_data() -> Tested {
     differs("start", project.digests(&start, "red")?);
     let in_folder = |folder| [&words[..], &["--start", "start {port}", "--app", folder]].concat();
     differs("app", project.digests(&in_folder("packages/web"), "red")?);
-    let file = project.root.join("local/data.txt");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
     differs("mode of a data file", project.digests(&words, "red")?);
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644))?;
