@@ -181,6 +181,8 @@ pub struct PullSide {
     #[serde(rename = "ref")]
     pub git_ref: Option<String>,
     pub sha: String,
+    #[serde(default, rename = "ref")]
+    pub branch: Option<String>,
     pub repo: Option<RepoName>,
 }
 

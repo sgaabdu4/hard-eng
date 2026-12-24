@@ -1,5 +1,6 @@
 use crate::approval::{self, Answer};
 use crate::decision::Reason;
+use crate::design;
 use crate::git::{self, shell_word, shown};
 use crate::review_run::{Stored, stored};
 use crate::small_change::{package_folders, small};
@@ -19,7 +20,12 @@ pub struct Settled {
     pub proof: String,
 }
 
-pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, CheckError> {
+pub(crate) fn settle(
+    root: &Path,
+    base: &str,
+    head: &str,
+    branch: Option<&str>,
+) -> Result<Settled, CheckError> {
     let root = &root.canonicalize().map_err(crate::work::io)?;
     let place = Place { root, base, head };
     let mut settled = Settled::default();
@@ -34,6 +40,13 @@ pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, Che
     match place.standing(&start, &found)? {
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
+    }
+    for what in design::unsettled(root, &start, head, branch)? {
+        let next = place.at_head(None, &format!("hard-eng check --base {base}"))?;
+        let next = format!("{next}, and ask the person with the record that it prints.");
+        settled
+            .unsettled
+            .push(Reason::DesignUnapproved { what, next });
     }
     let judged = stored_proof::judge(root, base, &start, head)?;
     settled.proof = match judged.len() {
