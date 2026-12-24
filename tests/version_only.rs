@@ -4,6 +4,8 @@ mod bun;
 #[path = "version_only/dart.rs"]
 mod dart;
 mod faults;
+#[path = "version_only/requirements.rs"]
+mod requirements;
 #[path = "version_only/run.rs"]
 mod run;
 mod scratch;
