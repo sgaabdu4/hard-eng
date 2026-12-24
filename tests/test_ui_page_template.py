@@ -15,7 +15,7 @@ PAGE = "app/billing/page.tsx"
 FRAME = f"{UI}templates/PageFrame.tsx"
 NEXT = '{"dependencies": {"next": "16.0.0", "react": "19.0.0", "swr": "2.0.0"}}'
 LIBRARY = [f"{UI}*"]
-SAYS = "{}: the page uses no template. Use {}."
+SAYS = "{}: the page uses no template. Use {}, or add a template that fits this page."
 IMPORT_BUTTON = 'import { Button } from "@/components/ui/atoms/Button";\n'
 IMPORT_FRAME = 'import { PageFrame } from "@/components/ui/templates/PageFrame";\n'
 
