@@ -341,14 +341,19 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
 }
 
 #[test]
-fn a_second_stopped_runner_takes_the_place_of_the_first_whose_job_still_waits() -> Tested {
+fn two_stopped_runners_stand_in_one_record_with_the_settings_of_the_base() -> Tested {
     let lab = Lab::new("blocked-second")?;
     let settings = "{\"schema_version\":1,\"deploy_units\":[]}";
     lab.stop("secrets", "runner-stopped", None)?;
     let none = lab.record()?.settings;
     let second = lab.stop("switch-offs-added", "runner-stopped", None)?;
-    second.holds(0, &["waits: switch-offs-added, secrets\n"]);
-    second.lacks("blocked: secrets");
+    second.holds(
+        0,
+        &[
+            "blocked: secrets: its runner stopped\nblocked: switch-offs-added: its runner stopped\n",
+            "waits: switch-offs-added, secrets\n",
+        ],
+    );
     lab.commit("hard-eng.json", settings)?;
     lab.stop("secrets", "runner-stopped", None)?;
     assert_eq!(lab.record()?.settings, none, "the base has no such file");
@@ -361,6 +366,90 @@ fn a_second_stopped_runner_takes_the_place_of_the_first_whose_job_still_waits() 
     write(&lab.root, "package.json", "{\"workspaces\": 5}")?;
     lab.stop("review", "quota", Some("claude"))?
         .refuses(&["no package was found"]);
+    Ok(())
+}
+
+#[test]
+fn a_stopped_runner_is_told_until_its_own_job_passes_whatever_stopped_after_it() -> Tested {
+    let lab = Lab::packages("blocked-two-runners")?;
+    lab.stop("js-test", "runner-stopped", None)?;
+    lab.stop("js-lint", "runner-stopped", None)?;
+    lab.passes("check")?;
+    let told = lab.blocked(&[])?;
+    told.holds(
+        1,
+        &[
+            "blocked: js-test: its runner stopped\n",
+            "waits: js-test, changed-lines-covered\n",
+        ],
+    );
+    told.lacks("blocked: js-lint");
+    let verified = lab.start(&["verify", "--base", "main"])?;
+    assert_eq!(verified.code, Some(0), "{verified:?}");
+    lab.blocked(&[])?.holds(0, &[NONE]);
+    Ok(())
+}
+
+#[test]
+fn another_base_never_ends_a_stop() -> Tested {
+    let lab = Lab::new("blocked-other-base")?;
+    lab.commit("note.txt", "one\ntwo\nthree\n")?;
+    let checked = lab.start(&["check", "--base", "work~1"])?;
+    assert_eq!(checked.code, Some(0), "{checked:?}");
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.blocked(&["--base", "work~1"])?
+        .holds(2, &["old: secrets: its runner stopped\n"]);
+    lab.blocked(&[])?
+        .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    Ok(())
+}
+
+#[test]
+fn the_brief_names_the_asked_base_so_a_stop_joins_that_of_the_branch() -> Tested {
+    let lab = Lab::new("blocked-behind")?;
+    git(&lab.root, &["switch", "-q", "main"])?;
+    lab.commit("other.txt", "other\n")?;
+    git(&lab.root, &["switch", "-q", "work"])?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    let brief = lab.start(&["review", "--base", "main"])?;
+    let (_, command) = brief
+        .out
+        .split_once("`hard-eng blocked ")
+        .ok_or("no command")?;
+    let command = command
+        .split('`')
+        .next()
+        .unwrap_or_default()
+        .replace("<cause>", "quota")
+        .replace("<name>", "claude");
+    lab.blocked(&command.split(' ').collect::<Vec<_>>())?.holds(
+        0,
+        &[
+            "blocked: secrets: its runner stopped\n",
+            NO_QUOTA,
+            "waits: secrets, review\n",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn an_asked_review_of_an_older_commit_asks_for_a_new_brief() -> Tested {
+    let lab = Lab::new("blocked-newer")?;
+    lab.start(&["review", "--base", "main"])?;
+    let read = lab.head()?;
+    lab.commit("note.txt", "one\nfive\n")?;
+    let told = lab.blocked(&[])?;
+    let head = lab.head()?;
+    told.holds(
+        2,
+        &[
+            &format!("no answer yet: the review of {read} was asked at "),
+            &format!("The branch is at {head} now, so a reply for {read} counts no more.\n"),
+            "to a separate reviewer session\n",
+        ],
+    );
+    told.lacks("--reply");
     Ok(())
 }
 
