@@ -27,6 +27,7 @@ DROPPED = "stored counts not used: "
 EQUAL = re.compile(
     r"^(\S+): equal code: no measure needed \(installed tree [0-9a-f]{12}\); counts head <= base: yes$"
 )
+ELAPSED = re.compile(r"^  session: elapsed [0-9.]+ s(, expected ([0-9.]+) s)?$")
 OTHER_CHECKOUT = """
 import json, subprocess, sys
 from pathlib import Path
@@ -266,3 +267,23 @@ def test_a_head_whose_installed_tree_differs_is_measured(
     assert verdicts(lines)["guard"][0] == "yes", lines
     assert not any(EQUAL.match(line) for line in lines)
     assert any(line.startswith("guard: exit codes") for line in lines)
+
+
+def test_each_entry_prints_its_time_and_the_time_of_the_stored_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+
+    def times() -> list[str | None]:
+        return [m[2] for line in runs.run()[2] if (m := ELAPSED.match(line))]
+
+    assert times() == [None]
+    [record] = [p for p in runs.records() if "seconds" in json.loads(p.read_text())]
+    stored = json.loads(record.read_text())
+    record.write_text(json.dumps({**stored, "seconds": 1234.5}))
+    assert times() == ["1234.5"]
+    old = json.loads(record.read_text())
+    del old["seconds"]
+    record.write_text(json.dumps(old))
+    assert times() == [None]
+    assert "seconds" in json.loads(record.read_text())
