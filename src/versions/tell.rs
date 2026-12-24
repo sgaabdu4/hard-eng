@@ -1,3 +1,4 @@
+use super::holds::{self, Hold, Holds};
 use super::rule::{Known, Next, Verdict, judge};
 use super::store::{self, Copy, Stored};
 use super::tree::{Found, From, Held, Kind, Tree};
@@ -17,6 +18,7 @@ enum Word {
     Overdue,
     Due,
     Soon,
+    Held,
     Differs,
     NoRepair,
     NotKnown,
@@ -30,6 +32,7 @@ impl Word {
             Word::Overdue => "overdue",
             Word::Due => "due",
             Word::Soon => "soon",
+            Word::Held => "held",
             Word::Differs => "pin and comment differ",
             Word::NoRepair => "no repair",
             Word::NotKnown => "not known",
@@ -43,7 +46,7 @@ pub(super) struct Said {
     pub(super) is_late: bool,
 }
 
-fn date(day: u64) -> String {
+pub(super) fn date(day: u64) -> String {
     let whole = crate::approval::date(day * DAY * 1000);
     whole.split(' ').next().unwrap_or_default().to_owned()
 }
@@ -88,13 +91,24 @@ pub(super) fn run(asked: &Asked) -> Result<Said, String> {
     };
     let copy = stored(&root, asked)?;
     let here = Tree::present(&root)?.read();
-    Ok(verdict(&copy, &here, base.as_ref(), &asked.repair()))
+    let holds = holds::read(&root, copy.read / DAY);
+    Ok(verdict(
+        &copy,
+        &here,
+        base.as_ref(),
+        (&holds, &asked.repair()),
+    ))
 }
 
 /// The lines that differ only in their place are one line with all places.
 type Rows = BTreeMap<(Word, String, String), Vec<String>>;
 
-fn verdict(copy: &Copy, here: &Found, base: Option<&Found>, repair: &str) -> Said {
+fn verdict(
+    copy: &Copy,
+    here: &Found,
+    base: Option<&Found>,
+    (holds, repair): (&Holds, &str),
+) -> Said {
     let mut rows = Rows::new();
     let mut is_late = false;
     let mut unjudged = BTreeSet::new();
@@ -119,12 +133,36 @@ fn verdict(copy: &Copy, here: &Found, base: Option<&Found>, repair: &str) -> Sai
             }
             Some(Ok(known)) => known,
         };
-        let verdict = judge(&held.version, known, &BTreeSet::new(), copy.read);
+        let mut verdict = judge(&held.version, known, &BTreeSet::new(), copy.read);
+        let mut is_held = false;
+        if let Some(hold) = holds.of(&key) {
+            let barred = BTreeSet::from([hold.version.as_str()]);
+            let rest = judge(&held.version, known, &barred, copy.read);
+            if rest != verdict {
+                let Hold {
+                    version,
+                    until,
+                    reason,
+                    ..
+                } = hold;
+                add(
+                    Word::Held,
+                    format!(
+                        ": {} -> {version} waits until {until}: {reason}",
+                        held.version
+                    ),
+                );
+                verdict = rest;
+                is_held = true;
+            }
+        }
         let (word, mut detail) = told(held, verdict, known);
         if matches!(word, Word::Fault | Word::Overdue | Word::Due | Word::Soon) {
             detail.push_str(base.map_or("", |base| advice(held, base)));
         }
-        add(word, detail);
+        if word != Word::Newest || !is_held {
+            add(word, detail);
+        }
         if let Some(detail) = differs(held, known) {
             add(Word::Differs, detail);
         }
@@ -142,7 +180,7 @@ fn verdict(copy: &Copy, here: &Found, base: Option<&Found>, repair: &str) -> Sai
             lines.push(format!("{} {key} in {places}{detail}", word.text()));
         }
     }
-    lines.extend(here.notes.iter().cloned());
+    lines.extend(here.notes.iter().chain(&holds.notes).cloned());
     if let Some(why) = &copy.no_faults {
         lines.push(format!("the known faults are not read: {why}"));
     } else if let Some(first) = unjudged.first() {
