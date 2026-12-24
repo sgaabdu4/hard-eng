@@ -112,7 +112,13 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
         }
         Err(why) => Some(format!("{WORKFLOW} is not written: {why}")),
     };
-    let mode = without_execute_bit(root).map_err(failed)?;
+    // Install itself sets the bit on the disk.
+    let is_own = git::repository(root).is_err() || git::reads_modes(root).map_err(failed)?;
+    let mode = if is_own {
+        None
+    } else {
+        without_execute_bit(root).map_err(failed)?
+    };
     let open = match (open, mode) {
         (Some(open), Some(mode)) => Some(format!("{open}.\n{mode}")),
         (open, mode) => open.or(mode),
@@ -120,18 +126,27 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
     Ok(Some(Pin { files, open }))
 }
 
-/// Why other clones cannot start the launcher. Where Git does not read the mode from the disk, it
-/// writes the file without its execute bit.
+/// Why other clones cannot start the launcher. Where Git reads the mode from the disk, a commit
+/// takes the one there. Else it keeps the one that it holds, and a new file gets none.
 pub(crate) fn without_execute_bit(root: &Path) -> Result<Option<String>, GitError> {
     if git::repository(root).is_err() {
         return Ok(None);
     }
-    let has_bit = match git::index_mode(root, PROGRAM)? {
-        Some(mode) => mode == "100755",
-        None => git::reads_modes(root)?,
+    let (has_bit, step) = if git::reads_modes(root)? {
+        let mode = fs::metadata(root.join(PROGRAM)).map(|found| found.permissions().mode());
+        (
+            mode.is_ok_and(|mode| mode & 0o100 != 0),
+            format!("chmod +x {PROGRAM}"),
+        )
+    } else {
+        let mode = git::index_mode(root, PROGRAM)?;
+        (
+            mode.as_deref() == Some("100755"),
+            format!("git add --chmod=+x {PROGRAM}"),
+        )
     };
     Ok((!has_bit).then(|| {
-        format!("Git holds {PROGRAM} without its execute bit, so no other clone can start it. Next step: git add --chmod=+x {PROGRAM}, then commit it")
+        format!("Git gets {PROGRAM} without its execute bit, so no other clone can start it. Next step: {step}, then commit it")
     }))
 }
 
