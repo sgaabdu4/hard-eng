@@ -433,3 +433,26 @@ def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
         done = mcp_record(root, rows)
         assert done.returncode == 1 and "no record" in done.stderr, (case, done)
         assert records(root) == [], case
+
+
+MOVED = (
+    f'MCP tool "{SQL}" is still running after 120s. It was moved to the background as task t1.',
+    f'MCP tool "{SQL}" started server-side task t2, running in the background',
+)
+
+
+@pytest.mark.parametrize(
+    "content", [MOVED[0], MOVED[1], [{"type": "text", "text": MOVED[0]}]]
+)
+def test_a_call_that_moved_to_the_background_gives_no_record(
+    tmp_path: Path, content: object
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    earlier = [use("call-1"), result("call-1")]
+    moved = [use("call-2"), result("call-2", content=content)]
+    done = mcp_record(root, earlier + moved)
+    assert done.returncode == 1 and records(root) == [], done
+    assert "moved to the background" in done.stderr
+    answer = "the job moved to the background as task t1"
+    done = mcp_record(root, moved + [use("call-3"), result("call-3", content=answer)])
+    assert done.returncode == 0, done.stderr
