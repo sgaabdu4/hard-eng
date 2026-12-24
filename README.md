@@ -679,6 +679,35 @@ In the words of the program, `{base-url}` and `{head-url}` become the two addres
 - `{live-url}` and `{deploy-url}` in the words of the program try a deploy while a page is open. The first address shows the app of the base commit. A request to the second one is the deploy: from then on the first address shows the app of HEAD, each open connection is cut, and nothing of the old version is served there. So a browser test opens a page, deploys, and then loads a lazy part, signs in or reads a list, as a person with an old tab does. A service worker of the old version stays too, because the address stays the same.
 - An interrupt stops both apps, the build and the program, removes the checkouts, and ends the command by that signal.
 
+## Local backend
+
+`hard-eng stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...]` starts the local backend of the project in Docker, waits until it is healthy, runs the program and stops what it started. The exit is the exit of the program. It is 1 when the stack fails and 2 for a wrong command line. The same words work in a terminal, a GitHub workflow and GitLab CI, for example `hard-eng stack -- bun run test:e2e`. No script is generated.
+
+- With no program it starts the stack, prints the address and leaves it. `hard-eng stack --stop` stops the stack of this checkout and keeps its data.
+- A stack that already runs for this checkout is used and left running.
+- An interrupt stops the program and then the stack.
+- `--app` names the folder of one app when the project has more than one backend. `--wait` is the time to get healthy, 300 seconds when it is left out.
+- The program runs in the folder of the caller, with no input.
+- The CLI of the backend has to be pinned by the project: `supabase` or `appwrite-cli` in `package.json`, installed, or `aqua:supabase/cli`, `supabase` or `npm:appwrite-cli` in `mise.toml`. A pin of `mise.toml` wins and the difference is told. With no pin the command refuses and names the line to add.
+
+### Supabase
+
+The backend is `supabase/config.toml`, `config.json` or `config.jsonc`. The command runs `supabase start`, which applies the migrations and the seed of the project, and `supabase stop`. Containers of the same `project_id` that another folder started are refused, so a checkout does not use or stop the stack of another one. Each checkout that runs beside another needs its own `project_id` and ports. The experimental stack of the CLI is refused.
+
+### Appwrite
+
+The backend is a compose file of self-hosted Appwrite with an `appwrite.config.json`. The command runs `docker compose up -d` with a `COMPOSE_PROJECT_NAME` that is made from the path of the checkout, waits for `/v1/health/version`, makes the account, the team, the project and an API key, and pushes the config with the pinned CLI. `docker compose down` stops it and keeps the volumes; `docker compose down -v` with the same project name removes them. The program that runs gets the same `COMPOSE_PROJECT_NAME`.
+
+Appwrite documents the account, session and team calls. It does not document how to make the project and the key over HTTP on a new self-hosted server: these are the calls that its Console makes, and a later version can change them. The documented way is to make the project and a key in the Console and to give the key in `HARD_ENG_APPWRITE_KEY`. The command then makes no account and only pushes.
+
+No password, cookie or key is printed. The password of the local account is made once for each checkout and kept in the data folder of the program. The CLI gets an empty home folder, so it never sees the login of the person.
+
+A compose file with a literal `container_name`, a fixed network or volume `name`, or a fixed `traefik.docker.network` label is refused with the line and the value to write, because two checkouts would share it. `external: true` entries are no fault.
+
+### In `check`
+
+The job `own-rules` gives the finding `no-local-backend` when a project has an app and one of these backends, and no job of a GitHub workflow or of `.gitlab-ci.yml` starts it. It blocks when the change touches the backend file, a CI file or a `package.json`, and is only named otherwise. A job starts the backend when it runs `hard-eng stack`, `supabase start` for Supabase, `docker compose up` for Appwrite, or a script of the repository that does so. The command is read as a shell reads it, so `echo supabase start` and `test:e2e:smoke` count for nothing. It gives `compose-fixed-name` for a fault above in a compose file of the change. The job reads files only.
+
 ## Stage job list
 
 `src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, and an older attempt never covers. A zero attempt in any observation of a run makes every observation of that run unusable. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.

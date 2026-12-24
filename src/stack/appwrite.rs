@@ -259,6 +259,9 @@ impl Appwrite {
     }
 
     pub(crate) fn up(&mut self, waiting: &Waiting<'_>) -> Result<String, String> {
+        if self.has_only_example {
+            eprintln!("hard-eng stack: note: there is no .env file, so .env.example is used");
+        }
         eprintln!(
             "hard-eng stack: starting the local Appwrite stack as {}; the first start downloads images and can take minutes",
             self.name
