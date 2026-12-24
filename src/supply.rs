@@ -1,4 +1,5 @@
 use crate::booking;
+use crate::first_scan;
 use crate::git::{Added, Change};
 use crate::jobs;
 use crate::owed::Why;
@@ -212,14 +213,20 @@ fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     }
     let stopped = RefCell::new(None);
     let (outcome, files) = booking::run(run.root, name, BTreeSet::<&str>::new(), |lease| {
-        Ok(secrets::scan_by(run.root, run.added, |folder, args| {
-            let mut command = work::tool_command(&program, folder);
-            command.args(args).arg(secrets::rules_flag(&rules));
-            let done = lease
-                .output(command)
-                .map_err(|error| not_run(&stopped, SECRETS_TOOL, error))?;
-            Ok(done.status.code())
-        }))
+        let output = |command| {
+            let done = lease.output(command);
+            done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
+        };
+        Ok(secrets::scan_by(
+            run.root,
+            run.added,
+            || first_scan::rules(&program, Some(&rules), output),
+            |folder, args| {
+                let mut command = work::tool_command(&program, folder);
+                command.args(args).arg(secrets::rules_flag(&rules));
+                Ok(output(command)?.status.code())
+            },
+        ))
     })?;
     if let Some(error) = stopped.into_inner() {
         return Err(error);

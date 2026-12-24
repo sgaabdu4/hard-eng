@@ -21,6 +21,7 @@ pub mod decide;
 pub mod decision;
 pub mod delicate;
 pub mod fallow;
+mod first_scan;
 pub mod forms;
 pub mod git;
 pub mod graph;
