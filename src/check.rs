@@ -355,6 +355,12 @@ pub(crate) fn run_checks(
         added: &added,
         store: store.as_ref(),
         key: secrets_key.clone(),
+        is_same: &|| {
+            refusal.is_none()
+                && hasher.hash().is_ok_and(|now| now == context.tree)
+                && own_key(&context, jobs::SECRETS) == secrets_key
+        },
+        changes: &context.changes,
         expected: &expected,
         options,
     });

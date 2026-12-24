@@ -1011,6 +1011,8 @@ pub(crate) struct RunLedger {
     records: std::collections::BTreeMap<String, Result<Record, String>>,
     keys: std::collections::BTreeMap<String, Option<String>>,
     steps: std::collections::BTreeMap<&'static str, (crate::owed::Why, String)>,
+    /// The jobs that did not run, each with a step of its own.
+    pub(crate) not_run: std::collections::BTreeSet<&'static str>,
 }
 
 impl RunLedger {
@@ -1090,6 +1092,7 @@ impl RunLedger {
 
     /// The job could not run here before the command is run.
     pub(crate) fn owes(&mut self, job: &'static str, why: crate::owed::Why, command: String) {
+        self.not_run.insert(job);
         self.steps.insert(job, (why, command));
     }
 
