@@ -113,7 +113,7 @@ def finish(
     keys = {name: item_keys(frame) if frame else {} for name, frame in frames.items()}
     read = {name: name in times for name in names}
     rechecks = [rule for rule, _ in items]
-    cited = {frame: delta.cites for frame, delta in ends.delta.items()}
+    cited = {frame: delta.cites for frame, delta in (ends.delta | ends.added).items()}
     answer, (outcome, rule_lines, details) = repaired(
         reviewer,
         root,

@@ -405,7 +405,7 @@ def _line_refused(
     repeated = shown_parts(rule_lines, shown)
     if refusal := form_refusal(checked, names, keys, repeated):
         if cited and _quoted_in_item(rule_lines, cited):
-            return f"{refusal.rstrip('.')}. In a design-delta read: {QUOTE_PLACE}"
+            return f"{refusal.rstrip('.')}. For a changed design line: {QUOTE_PLACE}"
         return refusal
     return cite_problem(rule_lines, design, repeated) if design else None
 
