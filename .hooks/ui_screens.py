@@ -25,7 +25,13 @@ FRAMES = frozenset(
 )
 LANGUAGE_PARTS = ("[locale]", "[lang]", "[language]", "[lng]")
 WORD_ENDS = "`.,;:()\"'"
-STYLE_SUFFIXES = (".css", ".scss", ".sass", ".less")
+QUIET_SUFFIXES = (".css", ".scss", ".sass", ".less", ".json", ".arb")
+DART_WIDGET = re.compile(r"\bWidget\b|\bextends\s+\w*Widget")
+MOUNT = re.compile(r"\b(?:createRoot|hydrateRoot|createApp|ReactDOM\.render)\(")
+MODULE_SCRIPT = re.compile(r"<script\b[^>]*\btype=[\"']module[\"']", re.IGNORECASE)
+SHOWN_HTML = re.compile(
+    r"<(?:h[1-6]|p|main|img|a|button|section|ul|table)\b", re.IGNORECASE
+)
 PLAIN_SCRIPTS = (".ts", ".mts", ".cts", ".js", ".mjs", ".cjs")
 READ_SCREENS = (".tsx", ".jsx", ".vue", ".svelte")
 DEFAULT = re.compile(r"\bdefault\b")
@@ -335,13 +341,22 @@ def _sends_on(text: str) -> bool:
 
 
 def _draws_nothing_itself(root: Path, name: str, text: str) -> bool:
-    """A stylesheet, a script file with no markup, or a file of a mail folder: with no page that can be read for it, nothing says which picture would show it."""
+    """A stylesheet or a file of texts, a script or Dart file with no markup, a file that only starts the app, or a file of a mail folder: with no page that can be read for it, nothing says which picture would show it."""
     kind = feature(name, root)
-    return (
-        name.endswith(STYLE_SUFFIXES)
-        or (kind is not None and kind[0] == "message")
-        or (name.endswith(PLAIN_SCRIPTS) and TAG.search(code_of(text)) is None)
+    if name.endswith(QUIET_SUFFIXES) or (kind is not None and kind[0] == "message"):
+        return True
+    if name.endswith((".dart", ".html")):
+        text = (root / name).read_text(errors="replace")
+        return not DART_WIDGET.search(text) if name.endswith(".dart") else _shell(text)
+    code = code_of(text)
+    return bool(MOUNT.search(code)) or (
+        name.endswith(PLAIN_SCRIPTS) and TAG.search(code) is None
     )
+
+
+def _shell(text: str) -> bool:
+    """An HTML page that only loads the module of an app."""
+    return bool(MODULE_SCRIPT.search(text)) and not SHOWN_HTML.search(text)
 
 
 def _judged_files(
@@ -373,12 +388,15 @@ def screens_problem(
     visible: list[str],
     routes: Sequence[str],
 ) -> Problems:
-    """One problem for each changed screen file that no pair of the unchanged plans shows: a page needs its own pair, a part that pages share a pair of one of them, and a file with no readable route a pair that names it, unless it draws nothing itself. The only changed file is proved by any pair, unless it is a page. `routes` are those of the other visual plans, whose captures show those pages."""
+    """One problem for each changed screen file that no pair of the unchanged plans shows: a page needs its own pair, a part that pages share a pair of one of them, and a file with no readable route a pair that names it, unless it draws nothing itself. The only changed file is proved by any pair, unless it is a page. The pictures of the pairs are no screens. `routes` are those of the other visual plans, whose captures show those pages."""
     names = {name for name, _, _ in unchanged}
+    pairs = [pair for _, ref, _ in unchanged for pair in unchanged_pairs(ref)]
+    pictures = {PurePosixPath(link).as_posix() for pair in pairs for link in pair[:2]}
     held = {
         name: text
         for name in _judged_files(names, plans, visible)
-        if (root / name).is_file()
+        if name not in pictures
+        and (root / name).is_file()
         and not _draws_no_screen(root, name, text := _script_text(root, name))
     }
     files = list(held)
@@ -392,7 +410,6 @@ def screens_problem(
         if name not in above
         or (name in project.screens and not above[name] & project.pages.keys())
     }
-    pairs = [pair for _, ref, _ in unchanged for pair in unchanged_pairs(ref)]
     loose = _loose(project, above, alone)
     shown = _shown(project, evidence, pairs, routes, alone, loose)
     owner = ", ".join(sorted(names))

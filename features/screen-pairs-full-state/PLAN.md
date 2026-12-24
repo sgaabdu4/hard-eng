@@ -106,7 +106,7 @@ Stated limit: an import by the package name of a workspace, or by `paths` that s
 Stated limit: the Surface line needs each changed page, but one clean capture set still counts for all routes of that line. A changed file that is no page is not asked for in such a plan, and any capture record in the checkout counts as a capture of its page.
 Stated limit: with several plans, a changed screen file that no unchanged plan names on a scope line is not asked for a pair.
 Stated limit: `full:/orders` with no space, and `Full:` with a capital letter, are read as prose with no word about it.
-Stated limit: a changed stylesheet, a script file with no markup or a file of a mail folder, for which no page can be read, asks for no pair of its own. So does a stylesheet that only another stylesheet or a screen file with no page imports, and each such file of an app with no page files. A replay of this rule on 44 landed changes of real projects showed that such files (global styles, mockup styles, helpers) were most of the wrong refusals.
+Stated limit: a changed stylesheet or file of texts, a script or Dart file with no markup, a file that only starts the app, or a file of a mail folder, for which no page can be read, asks for no pair of its own. So does a stylesheet that only another stylesheet or a screen file with no page imports, and each such file of an app with no page files. A replay of this rule on 44 landed changes of real projects showed that such files (global styles, mockup styles, helpers) were most of the wrong refusals.
 Stated limit: two apps in one repository with the same route count as one screen.
 
 ## ux_reference
