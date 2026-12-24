@@ -492,6 +492,14 @@ def git_folder(root: Path) -> Path:
     return folder
 
 
+def log_size(root: Path) -> int:
+    """The size of the log of each move of this work tree's HEAD; 0 with no log."""
+    try:
+        return (git_folder(root) / "logs/HEAD").stat().st_size
+    except FileNotFoundError:
+        return 0
+
+
 @contextmanager
 def keeping(*scopes: str) -> Generator[None]:
     """Keep what keep() answers in each named scope until the block ends, also on an error."""

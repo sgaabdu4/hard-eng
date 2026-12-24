@@ -521,7 +521,7 @@ def gate_status(root: Path) -> str:
 
 def record_session(root: Path, payload: JsonObject) -> bool:
     """Save the session's Git base before a background update can move HEAD."""
-    from project_files import background, clean_tree
+    from project_files import background, clean_tree, log_size
 
     state = session_state(root, payload)
     if state is None or state.exists():
@@ -534,7 +534,12 @@ def record_session(root: Path, payload: JsonObject) -> bool:
         state.parent.mkdir(parents=True, exist_ok=True)
         others = None if tree[1] else background(lambda: untracked(root), failures)
         dirty = dirty_files(root, tree[0], others) if others else {}
-        saved = {"base": tree[0], "dirty": dirty, "started": time.time()}
+        saved = {
+            "base": tree[0],
+            "dirty": dirty,
+            "started": time.time(),
+            "log_size": log_size(root),
+        }
         state.write_text(json.dumps(saved))
     except failures:
         return False
@@ -660,7 +665,9 @@ def run_check(
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                env={**os.environ, "HARD_ENG_STOP_FROM": str(since)} if since else None,
+                env={**os.environ, "HARD_ENG_STOP_FROM": str(since)}
+                if since or "HARD_ENG_STOP_FROM" in os.environ
+                else None,
             )
             returncode = check.wait(timeout=3500)
         except subprocess.TimeoutExpired:
@@ -700,6 +707,7 @@ def kept_reply(
     root: Path, saved: JsonObject, verified: JsonObject
 ) -> JsonObject | None:
     from process_group import lock_time
+    from turn_text import failed_block
 
     if saved.get("verified") == verified:
         return with_freshness(root, {"systemMessage": UNCHANGED_PASS})
@@ -714,17 +722,8 @@ def kept_reply(
     return failed_block(
         str(failed.get("output")),
         f"\nHard Eng: unchanged since the last failing check; not rerun. Cause fixed with no file edit → run `python3 .hooks/hard-eng.py {rerun}`; the next Stop then checks again.",
+        learning_context("failed verification"),
     )
-
-
-def failed_block(output: str, notes: str) -> JsonObject:
-    return {
-        "decision": "block",
-        "reason": output.rstrip("\n")
-        + notes
-        + "\n\nVerification failed; don't claim done. Fix every finding (unrelated too) as its own commit, then reverify. Edits/commits not allowed → report + stop. "
-        + learning_context("failed verification"),
-    }
 
 
 def saved_session(state: Path | None) -> tuple[str, JsonObject]:
@@ -858,7 +857,7 @@ def checked_session(
         notice, unfinished = planning_feedback(root, set(names), pushed)
         if unfinished:
             only = planning_only(root, set(names))
-            held = planning_hold(state, notice, (base, current), only)
+            held = planning_hold(state, notice, (base, current), only, bool(again))
             shown = again.refused(str(held.get("reason"))) if again else held
             return shown if "decision" in held else with_freshness(root, held)
         planning_clear(state)
@@ -893,6 +892,7 @@ def checked_changes(
     from plans import SMALL_SIZE, build_in_progress
     from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
     from turn_text import (
+        failed_block,
         held_elsewhere,
         last_message,
         passed_notice,
@@ -955,7 +955,8 @@ def checked_changes(
                 "at": lock_time(lock),
             },
         )
-    return failed_block(output, decisions + repeat_note(root, output))
+    notes = decisions + repeat_note(root, output)
+    return failed_block(output, notes, learning_context("failed verification"))
 
 
 def handle_event(root: Path, event: str, agent: str) -> int:
