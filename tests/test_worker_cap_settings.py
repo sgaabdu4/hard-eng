@@ -48,6 +48,11 @@ AUTOMATIC: list[tuple[Files, str | None, list[str]]] = [
     ({"pytest.ini": INI.format("-n auto")}, "-p no:cacheprovider", ["tests"]),
     ({"tests/pytest.ini": INI.format("-n auto")}, None, ["tests"]),
     ({"tests/pytest.ini": INI.format("-n auto")}, "tests", []),
+    ({"pytest.ini": INI.format('-n auto -m "not slow"')}, None, []),
+    ({"pytest.ini": INI.format("-n auto --verbosity 1 --log-level INFO")}, None, []),
+    ({"pytest.ini": INI.format("-n auto")}, None, ["--log-level", "INFO"]),
+    ({"pytest.ini": INI.format("-n auto")}, "--log-level INFO", []),
+    ({"pytest.ini": INI.format("")}, "-n auto --log-level INFO", ["tests"]),
 ]
 OTHER: list[tuple[Files, str | None, list[str]]] = [
     ({"pytest.ini": INI.format("")}, None, []),
@@ -78,6 +83,11 @@ OTHER: list[tuple[Files, str | None, list[str]]] = [
         {"pytest.ini": INI.format("-n auto @more.txt"), "more.txt": "-n4\n"},
         None,
         [],
+    ),
+    (
+        {"pytest.ini": INI.format("-n 4"), "tests/pytest.ini": INI.format("-n auto")},
+        None,
+        ["--ignore", "tests"],
     ),
     ({"pytest.ini": INI.format("-n auto")}, "-o addopts=", []),
     (

@@ -107,6 +107,10 @@ def test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step(
             "not every head check succeeded: release source",
         ),
         ({"isMergeQueueEnabled": True}, "the base branch may require a merge queue"),
+        (
+            {"rollup": "PENDING"},
+            "a head check still runs: build; wait for it, then run this stage again",
+        ),
         ({}, NO_CAUSE),
         ({"baseRef": required_rule("build", True)}, NO_CAUSE),
         ({"baseRef": protection(requiresStrictStatusChecks=True)}, NO_CAUSE),
