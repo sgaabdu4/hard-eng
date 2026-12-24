@@ -14,6 +14,8 @@ mod batch_run;
 mod blocked;
 #[path = "../blocked_tell.rs"]
 mod blocked_tell;
+#[path = "../blocked_write.rs"]
+mod blocked_write;
 #[path = "../check.rs"]
 mod check;
 #[path = "../clean_run.rs"]

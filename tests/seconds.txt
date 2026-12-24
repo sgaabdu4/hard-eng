@@ -129,3 +129,4 @@
 1 live_data
 1 rows
 3 blocked_tell
+12 blocked_write

@@ -174,13 +174,13 @@ fn a_missing_file_and_wrong_words_tell_what_to_type() -> Tested {
     assert_eq!(missing.code, Some(2));
     assert!(missing.err.contains("none.json"), "{}", missing.err);
     for words in [
-        &[][..],
         &[none.as_path(), none.as_path()][..],
         &[Path::new("--all")][..],
     ] {
         let told = told(words)?;
         assert_eq!(told.code, Some(2));
-        assert_eq!(told.err, "usage: hard-eng blocked <record file>\n");
+        let usage = "usage: hard-eng blocked <record file> | blocked ";
+        assert!(told.err.starts_with(usage), "{}", told.err);
     }
     Ok(())
 }
