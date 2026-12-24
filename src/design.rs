@@ -12,6 +12,7 @@ use crate::project::{Project, Screens};
 use crate::report::{Location, Outcome};
 use crate::work::{CheckError, Job, identity, io};
 use serde_json::{Value, json};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -24,6 +25,10 @@ const TEXT_RULE: &str = "design-rules";
 const PAGE_RULE: &str = "page-template";
 const PART_ACT: &str = "design-part:";
 const RULES_ACT: &str = "design-rules:";
+/// The act of one yes to all parts that a branch changes.
+const MANY_ACT: &str = "design-library";
+/// The most changes of parts that are asked for one by one.
+const MOST_ASKED: usize = 8;
 const NAMED: usize = 8;
 
 /// The screen folders at the base and at the head.
@@ -535,6 +540,13 @@ fn landed(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError>
 
 /// Whether the answers of other branches hold a yes to this change. The variants of a part can come from more than one task.
 fn is_approved(delta: &Delta, answers: &[Approved]) -> Result<bool, CheckError> {
+    if delta.what != RULES {
+        for answer in answers.iter().filter(|answer| answer.act == MANY_ACT) {
+            if is_for_many(&answer.scope, &answer.given)? {
+                return Ok(true);
+            }
+        }
+    }
     let whole = act(delta);
     let mut open: BTreeSet<&str> = delta.subject.split_whitespace().skip(1).collect();
     for Approved {
@@ -563,13 +575,68 @@ fn is_approved(delta: &Delta, answers: &[Approved]) -> Result<bool, CheckError> 
     Ok(delta.what == VARIANT && open.is_empty())
 }
 
+const MANY_START: &str = "Let this branch change the design library in many places?";
+
+/// The question on all changes of parts at once. Its counts are those of the time when it was asked.
+fn many_record(scope: &str, question: &str) -> String {
+    json!({
+        "act": MANY_ACT,
+        "scope": scope,
+        "question": question,
+        "options": [
+            {"label": "Yes", "consequence": "Each change of a part in this branch stands, also a later one."},
+            {"label": "No", "consequence": "The library keeps its parts, and the task uses them."},
+        ],
+        "recommended": 2,
+        "kind": "act",
+    })
+    .to_string()
+}
+
+fn is_for_many(scope: &str, given: &Given) -> Result<bool, CheckError> {
+    let id = approval::id_of(&many_record(scope, &given.question)).map_err(CheckError)?;
+    Ok(given.question.starts_with(MANY_START) && id == given.id)
+}
+
+/// What the person said to the question on all changes of parts.
+fn standing_of_many(root: &Path, scope: &str) -> Result<Standing, CheckError> {
+    let answer = approval::find(root, MANY_ACT, scope).map_err(CheckError)?;
+    Ok(match answer {
+        Answer::Yes(given) if is_for_many(scope, &given)? => Standing::Yes,
+        Answer::No(given) => Standing::No(given.id),
+        Answer::Open(id) => Standing::Open(id),
+        _ => Standing::NotAsked,
+    })
+}
+
+/// The number of the changes of each kind, and the first names.
+fn many_said(deltas: &[&Delta]) -> String {
+    let kinds = [
+        (ADDED, "new parts"),
+        (VARIANT, "parts with new variants"),
+        (REMOVED, "removed parts"),
+        (FOLDER, "new library folders"),
+    ];
+    let counts = kinds.iter().filter_map(|(what, words)| {
+        let count = deltas.iter().filter(|delta| delta.what == *what).count();
+        (count > 0).then(|| format!("{count} {words}"))
+    });
+    let counts: Vec<String> = counts.collect();
+    let names = deltas.iter().take(NAMED).map(|delta| {
+        let name = delta.subject.split_whitespace().next().unwrap_or_default();
+        name.chars().take(60).collect::<String>()
+    });
+    let names: Vec<String> = names.collect();
+    format!("{}. The first are {}", counts.join(", "), names.join(", "))
+}
+
 /// What the person said to each change. The yes of a task also counts in a release, for a change that landed as the person saw it.
 fn standings(
     root: &Path,
     deltas: Vec<Delta>,
     branch: Option<&str>,
     landed: impl FnOnce() -> Result<Vec<Delta>, CheckError>,
-) -> Result<Vec<(Delta, Standing)>, CheckError> {
+) -> Result<Vec<Asked>, CheckError> {
     let mut all = Vec::new();
     for delta in deltas {
         let standing = standing(root, &delta, branch)?;
@@ -579,11 +646,23 @@ fn standings(
     if !all.iter().any(|(_, standing)| is_open(standing)) {
         return Ok(all);
     }
+    let has_all = match branch {
+        Some(_) => matches!(standing_of_many(root, &scope(branch, ""))?, Standing::Yes),
+        None => false,
+    };
+    if has_all {
+        for (delta, standing) in &mut all {
+            if is_open(standing) && delta.what != RULES {
+                *standing = Standing::Yes;
+            }
+        }
+    }
     let landed = landed()?;
     if landed.is_empty() {
         return Ok(all);
     }
-    let wanted = |act: &str| act.starts_with(PART_ACT) || act.starts_with(RULES_ACT);
+    let starts = [PART_ACT, RULES_ACT, MANY_ACT];
+    let wanted = |act: &str| starts.iter().any(|start| act.starts_with(start));
     let answers = approval::approved(root, &wanted).map_err(CheckError)?;
     for (delta, standing) in &mut all {
         let is_same =
@@ -660,12 +739,16 @@ fn said(delta: &Delta) -> String {
     }
 }
 
-fn message(delta: &Delta, standing: &Standing) -> String {
-    let answered = match standing {
+fn answered(standing: &Standing) -> String {
+    match standing {
         Standing::No(id) => format!(". The person said no (question {id})"),
         Standing::Open(id) => format!(". Question {id} waits for the answer"),
         _ => String::new(),
-    };
+    }
+}
+
+fn message(delta: &Delta, standing: &Standing) -> String {
+    let answered = answered(standing);
     let nearest = match (&delta.closest, delta.what) {
         (Some(part), _) => format!(". Closest part: {}", part.shown()),
         (None, VARIANT) => format!(". It has these: {}", delta.more),
@@ -682,21 +765,43 @@ fn library_now(
     notes: &mut Vec<String>,
 ) -> Result<(Vec<Delta>, Library), CheckError> {
     let head_files = files_now(root, &config.head.library, notes)?;
+    let has_outside = Cell::new(false);
     let head = Library::read(&config.head.library, &head_files, &|path| {
+        has_outside.set(true);
         read_now(root, path)
     });
     // The empty tree, against which the whole project is judged, is no commit, and nothing changed since it.
     if git::resolve(root, base).is_err() {
         return Ok((Vec::new(), head));
     }
-    let base_files = texts_at(root, base, &config.base.library)?;
-    let before = Library::read(&config.base.library, &base_files, &|path| {
-        read_at(root, base, path)
-    });
-    let mut deltas = deltas(config, &before, &head);
+    let mut base_files = texts_at(root, base, &config.base.library)?;
+    base_files.sort();
+    let is_same = config.base.library == config.head.library && base_files == head_files;
+    let mut deltas = if is_same && !has_outside.get() {
+        Vec::new()
+    } else {
+        let before = Library::read(&config.base.library, &base_files, &|path| {
+            read_at(root, base, path)
+        });
+        deltas(config, &before, &head)
+    };
     let rules = read_at(root, base, RULES_FILE);
     deltas.extend(new_rules(rules, read_now(root, RULES_FILE)));
     Ok((deltas, head))
+}
+
+type Asked = (Delta, Standing);
+
+/// The changes of parts that get one question together, and those that get their own.
+fn many_of(owed: Vec<&Asked>) -> (Vec<&Delta>, Vec<&Asked>) {
+    let is_one_of_many =
+        |(delta, standing): &Asked| delta.what != RULES && !matches!(standing, Standing::No(_));
+    let count = owed.iter().filter(|one| is_one_of_many(one)).count();
+    if count <= MOST_ASKED {
+        return (Vec::new(), owed);
+    }
+    let (many, single): (Vec<_>, Vec<_>) = owed.into_iter().partition(|one| is_one_of_many(one));
+    (many.into_iter().map(|(delta, _)| delta).collect(), single)
 }
 
 fn project_at(root: &Path, rev: &str) -> Result<Option<Project>, CheckError> {
@@ -740,9 +845,15 @@ pub(crate) fn unsettled(
     let owed = all
         .iter()
         .filter(|(_, standing)| !matches!(standing, Standing::Yes));
-    Ok(owed
+    let (many, single) = many_of(owed.collect());
+    let mut said: Vec<String> = single
+        .iter()
         .map(|(delta, _)| format!("the {} {}", delta.what, delta.subject))
-        .collect())
+        .collect();
+    if !many.is_empty() {
+        said.push(format!("the change of {} parts", many.len()));
+    }
+    Ok(said)
 }
 
 /// Both lists, each folder one time.
@@ -800,10 +911,38 @@ impl Judged {
         let branch = git::branch(run.root)?;
         let mut asks = Vec::new();
         let landed = || landed(run.root, run.base, &git::resolve(run.root, "HEAD")?);
-        for (delta, standing) in standings(run.root, deltas, branch.as_deref(), landed)? {
-            if matches!(standing, Standing::Yes) {
-                continue;
+        let mut all = standings(run.root, deltas, branch.as_deref(), landed)?;
+        all.retain(|(_, standing)| !matches!(standing, Standing::Yes));
+        // With no branch each folder has its own scope, so each change keeps its own question.
+        let (many, single) = match branch {
+            Some(_) => many_of(all.iter().collect()),
+            None => (Vec::new(), all.iter().collect()),
+        };
+        if let Some(first) = many.first() {
+            let scope = scope(branch.as_deref(), "");
+            let standing = standing_of_many(run.root, &scope)?;
+            let said = many_said(&many);
+            self.findings.push(Location {
+                file: first.file.clone(),
+                line: first.line,
+                rule: Some(PART_RULE.to_owned()),
+                message: Some(format!(
+                    "{} changes of parts need the person's yes{}: {said}",
+                    many.len(),
+                    answered(&standing)
+                )),
+            });
+            if !matches!(standing, Standing::No(_)) {
+                let question = format!(
+                    "{MANY_START} It has {said}. The yes also holds for the parts that this branch changes later."
+                );
+                asks.push(format!(
+                    "take the changes back that the task does not need. For the others ask the person one time:\nhard-eng ask <<'ASK'\n{}\nASK",
+                    many_record(&scope, &question)
+                ));
             }
+        }
+        for (delta, standing) in single {
             let rule = if delta.what == RULES {
                 TEXT_RULE
             } else {
@@ -813,7 +952,7 @@ impl Judged {
                 file: delta.file.clone(),
                 line: delta.line,
                 rule: Some(rule.to_owned()),
-                message: Some(message(&delta, &standing)),
+                message: Some(message(delta, standing)),
             });
             if !matches!(standing, Standing::No(_)) {
                 let (change, exists) = match delta.what {
@@ -821,11 +960,11 @@ impl Judged {
                         format!("change of {RULES_FILE}"),
                         "a value that it already holds",
                     ),
-                    _ => (said(&delta), "a part and a variant that exist"),
+                    _ => (said(delta), "a part and a variant that exist"),
                 };
                 asks.push(format!(
                     "take the {change} back when the task does not need it, or use {exists}. Only when neither is enough, ask the person:\nhard-eng ask <<'ASK'\n{}\nASK",
-                    record(&delta, &scope(branch.as_deref(), &delta.folder), &words(&delta).0)
+                    record(delta, &scope(branch.as_deref(), &delta.folder), &words(delta).0)
                 ));
             }
         }
