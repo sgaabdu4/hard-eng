@@ -56,7 +56,7 @@ def test_each_coverage_refusal_names_its_own_cause(
 FLAG = f"fallow dead-code --coverage {MAP}"
 
 
-def group(root: Path, script: str, coverage: bool = True, **reader: object) -> Group:
+def group(root: Path, script: str, coverage: bool = True) -> Group:
     report = {"type": "lcov-tests", "tests": "coverage/junit.xml"}
     if coverage:
         report["coverage"] = "coverage/lcov.info"
@@ -71,7 +71,6 @@ def group(root: Path, script: str, coverage: bool = True, **reader: object) -> G
         "role": "boundaries",
         "command": ["bun", "run", "boundaries"],
     }
-    scan.update(reader)
     (root / "package.json").write_text(json.dumps({"scripts": {"boundaries": script}}))
     return {"path": ".", "language": "javascript", "checks": [scan, tests]}
 
