@@ -236,7 +236,8 @@ pub(crate) fn judge_paths(
     Ok(())
 }
 
-pub fn settings(root: &Path, file: &str) -> Result<String, String> {
+/// The settings file and each one that it extends, the nearest first.
+pub(crate) fn layers(root: &Path, file: &str) -> Result<Vec<Layer>, String> {
     let top = crate::git::repository(root).ok();
     let prefix = top
         .and_then(|top| Some(root.canonicalize().ok()?.strip_prefix(top).ok()?.to_owned()))
@@ -251,8 +252,12 @@ pub fn settings(root: &Path, file: &str) -> Result<String, String> {
             .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
         layer(file, bytes)
     };
-    let layers = chain(&place, file, crate::git::is_project_file, &mut read)
-        .map_err(|why| format!("{}. {}", why.0, why.1.step()))?;
+    chain(&place, file, crate::git::is_project_file, &mut read)
+        .map_err(|why| format!("{}. {}", why.0, why.1.step()))
+}
+
+pub fn settings(root: &Path, file: &str) -> Result<String, String> {
+    let layers = layers(root, file)?;
     let mut effective = serde_json::Map::new();
     let mut options = serde_json::Map::new();
     for (_, mut layer) in layers.into_iter().rev() {

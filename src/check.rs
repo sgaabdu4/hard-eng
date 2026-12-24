@@ -157,8 +157,8 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
     })
 }
 
-/// The types job of `check` alone, with no stored answer. `None`: the job does not apply.
-pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckError> {
+/// The project as the type job of `check` alone reads it. `None`: the job does not apply.
+fn alone(options: &Options) -> Result<Option<(TreeHasher, Context<'_>)>, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() || !loaded.has_types() {
         return Ok(None);
@@ -178,7 +178,14 @@ pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckErr
         lintable: Vec::new(),
         format: Split::default(),
     };
-    let context = context(loaded, asked)?;
+    Ok(Some((hasher, context(loaded, asked)?)))
+}
+
+/// The types job of `check` alone, with no stored answer. `None`: the job does not apply.
+pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckError> {
+    let Some((hasher, context)) = alone(options)? else {
+        return Ok(None);
+    };
     let job = booking::run(
         &context.root,
         jobs::TYPES,
@@ -191,6 +198,138 @@ pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckErr
         ));
     }
     Ok(Some(job.outcome))
+}
+
+/// A package as the type job sees it, with the source files that no compile of it reads.
+pub(crate) struct Package {
+    pub name: String,
+    pub has_settings: bool,
+    /// Its settings file names other settings files.
+    pub is_referenced: bool,
+    /// The settings files that compile something.
+    pub settings: Vec<String>,
+    pub sources: Vec<String>,
+    pub left: Vec<String>,
+}
+
+/// Lists the files that a compile reads, with the compiler of the type job.
+pub(crate) struct Compiler<'a> {
+    context: &'a Context<'a>,
+    lease: &'a Booking<'a>,
+}
+
+impl Compiler<'_> {
+    pub(crate) fn root(&self) -> &std::path::Path {
+        &self.context.root
+    }
+
+    /// The files of the project that a compile with these settings reads. `None`: the compiler cannot tell.
+    pub(crate) fn reads(
+        &self,
+        settings: &std::path::Path,
+        more: &[&str],
+    ) -> Result<Option<BTreeSet<String>>, CheckError> {
+        let mut args = os(TYPE_ARGS);
+        args.push(self.context.root.join(settings).into_os_string());
+        args.extend(
+            tsc::JOB_FLAGS
+                .into_iter()
+                .chain(more.iter().copied())
+                .map(OsString::from),
+        );
+        args.push(LIST_ONLY.into());
+        let listing = exec(self.context, self.lease, &args)?;
+        let output = git::strict_text(&listing.stdout, "the compiler's file list")?;
+        let (files, rest) = tsc::split_listing(output);
+        let heard = rest + git::strict_text(&listing.stderr, "the compiler's summary")?;
+        let is_empty = heard.lines().any(|line| line.starts_with("error TS18003:"));
+        if listing.code != Some(0) && !is_empty {
+            return Ok(None);
+        }
+        let inside = |file: &str| {
+            let path = std::path::Path::new(file).strip_prefix(&self.context.root);
+            path.ok()
+                .and_then(std::path::Path::to_str)
+                .map(str::to_owned)
+        };
+        Ok(Some(files.lines().filter_map(inside).collect()))
+    }
+}
+
+/// Runs `with` on each typed package of the project. `None`: no type job applies.
+pub(crate) fn with_compiler<T>(
+    options: &Options,
+    with: impl FnOnce(&Compiler<'_>, &[Package]) -> Result<T, CheckError>,
+) -> Result<Option<T>, CheckError> {
+    let Some((_, context)) = alone(options)? else {
+        return Ok(None);
+    };
+    let run = |lease: &mut Booking<'_>| {
+        let compiler = Compiler {
+            context: &context,
+            lease,
+        };
+        let mut packages = Vec::new();
+        for name in context.pick.packages() {
+            if !context.untyped.contains(name) {
+                packages.extend(package_of(&compiler, name)?);
+            }
+        }
+        with(&compiler, &packages)
+    };
+    booking::run(&context.root, jobs::TYPES, context.pick.packages(), run).map(Some)
+}
+
+/// `None`: the settings of the package are refused, so the type job says what to do first.
+fn package_of(compiler: &Compiler<'_>, name: &str) -> Result<Option<Package>, CheckError> {
+    let context = compiler.context;
+    let own = graph::join(name, "tsconfig.json");
+    let has_settings = git::is_project_file(&context.root, &own);
+    let mut settings = Vec::new();
+    let mut is_referenced = false;
+    let mut read = BTreeSet::new();
+    if has_settings {
+        let projects = package_projects(
+            context,
+            name,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )?;
+        if projects.refused {
+            return Ok(None);
+        }
+        is_referenced =
+            settings_of(context, &own).is_ok_and(|shown| !tsc::references(&shown).is_empty());
+        for (file, _) in projects.found {
+            let Some(files) = compiler.reads(file.as_ref(), &["--allowJs", "true"])? else {
+                return Ok(None);
+            };
+            read.extend(files);
+            settings.push(file);
+        }
+    }
+    let sources = package_sources(context, name)?;
+    let left = sources.iter().filter(|file| !read.contains(*file));
+    Ok(Some(Package {
+        name: name.to_owned(),
+        has_settings,
+        is_referenced,
+        settings,
+        left: left.cloned().collect(),
+        sources,
+    }))
+}
+
+fn package_sources(context: &Context<'_>, package: &str) -> Result<Vec<String>, CheckError> {
+    Ok(git::tree_files(&context.root, package)?
+        .into_iter()
+        .filter(|file| {
+            work::is_own_source(&context.root, file)
+                && !covered::is_tool_config(package, file)
+                && owns(&context.head_packages, package, file)
+        })
+        .collect())
 }
 
 /// A manifest names a package to install, and no folder of installed packages is there.
@@ -1339,6 +1478,9 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     })
 }
 
+pub(crate) const UNLISTED: &str = "this source file is not in the compiled set";
+pub(crate) const NO_SETTINGS: &str =
+    "this package has no tsconfig.json, so it cannot be type checked";
 const TYPE_REPORT: &str = "js-types.txt";
 const TYPE_ARGS: &[&str] = &[CONFIG, "check", "--no-script", "--no-pretty", "--all", "-p"];
 const LIST: &str = "--listFiles";
@@ -1542,10 +1684,7 @@ fn types_job(
         }
         let project = graph::join(package, "tsconfig.json");
         if !git::is_project_file(&context.root, &project) {
-            refusals.push(refusal(
-                project,
-                "this package has no tsconfig.json, so it cannot be type checked".into(),
-            ));
+            refusals.push(refusal(project, NO_SETTINGS.into()));
             continue;
         }
         identity_files.push(project);
@@ -1614,18 +1753,11 @@ fn types_job(
         if cannot_list {
             continue;
         }
-        let sources: Vec<String> = git::tree_files(&context.root, package)?
-            .into_iter()
-            .filter(|file| {
-                work::is_own_source(&context.root, file)
-                    && !covered::is_tool_config(package, file)
-                    && owns(&context.head_packages, package, file)
-            })
-            .collect();
+        let sources = package_sources(context, package)?;
         refusals.extend(
             tsc::left_out(&context.root, &listed, &sources)
                 .into_iter()
-                .map(|file| refusal(file, "this source file is not in the compiled set".into())),
+                .map(|file| refusal(file, UNLISTED.into())),
         );
     }
 
