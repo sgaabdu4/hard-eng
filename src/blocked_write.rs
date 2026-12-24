@@ -1,5 +1,5 @@
 mod earlier;
-mod shelf;
+pub(crate) mod shelf;
 
 use crate::approval::{date, now as time_now};
 use crate::blocked::{
@@ -525,7 +525,7 @@ fn json(facts: Facts, known: &Known<'_>) -> Result<String, String> {
 }
 
 /// The top folder holds `.git`, so its empty prefix needs no start of Git.
-fn prefix(root: &Path) -> Result<String, String> {
+pub(crate) fn prefix(root: &Path) -> Result<String, String> {
     if root.join(".git").symlink_metadata().is_ok() {
         return Ok(String::new());
     }

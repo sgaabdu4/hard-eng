@@ -1,5 +1,6 @@
 mod event;
 mod mockup;
+pub(crate) mod repeat;
 mod state;
 
 use crate::approval::{self, Heard};
@@ -571,6 +572,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     }
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
+            repeat::passed(&root);
             let mut lines = state::unheard(&event.session, &summary.lines);
             lines.extend(whole.and_then(|whole| narrowed(&event.session, &whole)));
             lines.extend(based(&event.session, &root, &found.branch));
@@ -719,7 +721,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
             "hard-eng check still fails{same}: {first}"
         )));
     }
-    Some(Reply::Block(failure.lines.join("\n")))
+    Some(Reply::Block(repeat::reason(&progress, &failure)))
 }
 
 #[cfg(test)]

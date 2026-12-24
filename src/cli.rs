@@ -22,7 +22,8 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 /// hook, `merge` names `delivered` itself, `rows` is for live data, a refusal names `eval`,
 /// `tidy` runs after a merge, the plan check prints the line of `service`,
 /// and the finding of a project with no local backend names `stack`.
-const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...]";
+/// The turn end names `learn` itself.
+pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -88,6 +89,7 @@ fn command(args: &[String]) -> ExitCode {
         }),
         ["version-only", rest @ ..] => crate::version_only::command(rest),
         ["versions", rest @ ..] => crate::versions::command(rest),
+        ["learn", rest @ ..] => crate::learn_command::command(rest),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
         ["eval", rest @ ..] => crate::evals_run::command(rest),
         ["stack", rest @ ..] => crate::stack::command(rest),
