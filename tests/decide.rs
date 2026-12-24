@@ -2597,6 +2597,53 @@ fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
 }
 
 #[test]
+fn a_proof_that_a_change_takes_away_is_named_in_the_answer() -> Result<(), Box<dyn Error>> {
+    let without_test = |repo: &Repo| {
+        let path = repo.root.join(LANDED_TEST);
+        let text = fs::read_to_string(&path)?;
+        let text = text.replace("test(\"is landed\", () => {});\n", "");
+        Ok::<_, Box<dyn Error>>(fs::write(path, text)?)
+    };
+    let older = "features/older/criteria.json";
+    let stays = json!({"kind": "test", "file": LANDED_TEST, "test": "stays"});
+    let told = format!(
+        "Taken away, so no check asks for it now: row total (test) of {CRITERIA}, whose test is gone from {LANDED_TEST}"
+    );
+    let removed = landed_plans("decide-plan-removed", |repo| {
+        without_test(repo)?;
+        fs::remove_file(repo.root.join(older))?;
+        Ok(fs::remove_file(repo.root.join(CRITERIA))?)
+    })?;
+    judged(&removed)?.allows(&told);
+    let other = landed_plans("decide-plan-weaker", |repo| {
+        without_test(repo)?;
+        fs::remove_file(repo.root.join(older))?;
+        write_all(repo, &[(CRITERIA, &criteria(&stays))])
+    })?;
+    judged(&other)?.allows(&told);
+    // The work has landed and its test stays, so nothing is lost.
+    let landed = landed_plans("decide-plan-landed", |repo| {
+        fs::remove_file(repo.root.join(older))?;
+        Ok(fs::remove_file(repo.root.join(CRITERIA))?)
+    })?;
+    let answer = judged(&landed)?;
+    answer.allows("Proof: this change has no criteria file.");
+    assert!(!answer.out.contains("Taken away"), "{}", answer.out);
+
+    // The branch had a regression row and made it weaker after its proof failed.
+    let case = regression_that("decide-own-plan-weaker", "-", "")?;
+    let rule = json!({"kind": "rule", "rule": "fixed-waits-tests"});
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    write_all(&case.repo, &[(CRITERIA, &criteria(&rule))])?;
+    let case = case.with_commit(&["-m", "weaker"])?;
+    case.review("[]")?;
+    judged(&case)?.allows(&format!(
+        "Weaker than in an earlier commit of this branch: row total of {CRITERIA} was regression and is rule"
+    ));
+    Ok(())
+}
+
+#[test]
 fn landed_rows_whose_test_and_file_moved_since_are_not_judged_again() -> Result<(), Box<dyn Error>>
 {
     let money = "packages/shared/src/money.ts";
