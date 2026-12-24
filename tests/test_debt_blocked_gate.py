@@ -185,6 +185,16 @@ class Project:
         self.amend()
         return base
 
+    def recorded_in_full(self) -> str:
+        """An update recorded with a complexity finding while the tests passed; they fail from now on."""
+        self.complex.touch()
+        self.broken.unlink()
+        base = self.update("b")
+        assert self.adopt() == sorted([*DEAD, COMPLEX])
+        self.amend()
+        self.broken.touch()
+        return base
+
     def check(self, base: str) -> int:
         debt.OUTPUTS.clear()
         return self.runner.check(base=base, verify_plan=False)
@@ -250,12 +260,7 @@ def test_the_check_names_the_failed_tests_gate_where_adopt_would_change_nothing(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project(runner, tmp_path, monkeypatch)
-    project.complex.touch()
-    project.broken.unlink()
-    base = project.update("b")
-    assert project.adopt() == sorted([*DEAD, COMPLEX])
-    project.amend()
-    project.broken.touch()
+    base = project.recorded_in_full()
     refused = project.refusal(base)
     assert refused.splitlines() == [TESTS_LINE, NAMED_CAUSE]
     assert "adopt --update" not in refused
@@ -370,12 +375,7 @@ def test_a_blocked_gate_that_the_release_did_not_change_brings_no_command_back(
     held = Record({"lib/fallow": Counter([DEAD[0]])}, {}, [(1, 0)])
     (tmp_path / DEBT_FILE).write_text(held.text())
     commit(tmp_path, "recorded")
-    project.complex.touch()
-    project.broken.unlink()
-    base = project.update("b")
-    assert project.adopt() == sorted([*DEAD, COMPLEX])
-    project.amend()
-    project.broken.touch()
+    base = project.recorded_in_full()
     recorded = (tmp_path / DEBT_FILE).read_text()
     assert project.refusal(base).splitlines() == [TESTS_LINE, NAMED_CAUSE]
     project.adopt()
