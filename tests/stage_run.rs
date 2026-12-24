@@ -4079,6 +4079,11 @@ fn base_workflow() -> Value {
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
     });
+    let unproved = |step: &Value| {
+        let mut step = step.clone();
+        step["if"] = json!("needs.proved.outputs.proved != 'yes'");
+        step
+    };
     let keep = json!({
         "name": "Keep only the built packages for the next run",
         "if": "steps.cache.outputs.cache-hit != 'true'",
@@ -4119,7 +4124,31 @@ fn base_workflow() -> Value {
         },
         "env": {"CARGO_INCREMENTAL": 0, "CARGO_TARGET_DIR": "/home/runner/target"},
         "jobs": {
+            "proved": {
+                "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 3,
+                "outputs": {"proved": "${{ steps.ask.outputs.proved }}"},
+                "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
+                "steps": [
+                    {"uses": CHECKOUT, "continue-on-error": true, "with": {"persist-credentials": false}},
+                    {
+                        "name": "Ask if the merged request passed the gate on this tree",
+                        "id": "ask",
+                        "timeout-minutes": 1,
+                        "continue-on-error": true,
+                        "env": {
+                            "BEFORE": "${{ github.event.before }}",
+                            "CACHES": "lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }} tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}",
+                            "GH_TOKEN": "${{ github.token }}"
+                        },
+                        "run": "./proved.sh >> \"$GITHUB_OUTPUT\""
+                    }
+                ]
+            },
             "lint": {
+                "needs": "proved",
+                "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 10,
                 "steps": [
@@ -4127,10 +4156,29 @@ fn base_workflow() -> Value {
                     toolchain.clone(),
                     cache("lint"),
                     {"name": "Format, lints and switch-offs", "run": "./gate.sh lint"},
+                    {
+                        "name": "Name the judged tree",
+                        "if": "github.event_name == 'pull_request'",
+                        "id": "tree",
+                        "run": "tree=$(git rev-parse 'HEAD^{tree}')\necho \"$tree\" > \"$RUNNER_TEMP/gate-tree\"\necho \"tree=$tree\" >> \"$GITHUB_OUTPUT\"\n"
+                    },
+                    {
+                        "uses": UPLOAD,
+                        "if": "github.event_name == 'pull_request'",
+                        "with": {
+                            "name": "gate-tree-${{ steps.tree.outputs.tree }}-${{ github.event.pull_request.base.sha }}",
+                            "path": "${{ runner.temp }}/gate-tree",
+                            "if-no-files-found": "error",
+                            "overwrite": true,
+                            "retention-days": 14
+                        }
+                    },
                     keep.clone()
                 ]
             },
             "tests": {
+                "needs": "proved",
+                "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 15,
                 "strategy": {"fail-fast": false, "matrix": {"part": [1, 2, 3, 4]}},
@@ -4167,7 +4215,7 @@ fn base_workflow() -> Value {
                 ]
             },
             "gate": {
-                "needs": ["lint", "tests"],
+                "needs": ["proved", "lint", "tests"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4177,13 +4225,16 @@ fn base_workflow() -> Value {
                         "name": "Every part passed",
                         "env": {
                             "LINT": "${{ needs.lint.result }}",
-                            "TESTS": "${{ needs.tests.result }}"
+                            "TESTS": "${{ needs.tests.result }}",
+                            "PROVED": "${{ needs.proved.outputs.proved }}",
+                            "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"lint $LINT, tests $TESTS\"\ntest \"$LINT\" = success && test \"$TESTS\" = success\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, tests $TESTS\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\" && test \"$TESTS\" = \"$wanted\"\n"
                     },
-                    download.clone(),
+                    unproved(&download),
                     {
                         "name": "List changed reference cases",
+                        "if": "needs.proved.outputs.proved != 'yes'",
                         "id": "cases",
                         "run": "cd \"$RUNNER_TEMP/rule-changes\"\nwc -l requests removed\nif test -s requests || test -s removed; then echo 'replay=true' >> \"$GITHUB_OUTPUT\"; fi\n"
                     }
@@ -4191,7 +4242,7 @@ fn base_workflow() -> Value {
             },
             "reference": {
                 "needs": "gate",
-                "if": "needs.gate.outputs.replay == 'true'",
+                "if": "${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.replay == 'true' }}",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 15,
                 "steps": [
