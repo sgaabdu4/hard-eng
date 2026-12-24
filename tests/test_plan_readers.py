@@ -1,5 +1,8 @@
 """The readers of a plan agree on what a plan says, and name what they refuse."""
 
+import hashlib
+import json
+import os
 from pathlib import Path
 
 import change_size
@@ -307,3 +310,104 @@ def test_the_draft_notice_shows_each_blocker(repository: Path) -> None:
         f"{PLAN}: waiting for: Two decisions wait. 1. Keep the old name? "
         "2. Drop the export?"
     ) in notice
+
+
+MOCKUP = b"mockup-image-bytes"
+MOCKUP_SHA = hashlib.sha256(MOCKUP).hexdigest()
+ENTRY = "Search box — new `src/ui/SearchField.tsx` — mockup ![M](design/search.png)"
+
+
+def look_record(folder: Path, name: str, outcome: str, *rules: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    images = [{"name": "image-1.png", "sha256": MOCKUP_SHA, "read": True}]
+    path = folder / name
+    path.write_text(
+        json.dumps({"images": images, "outcome": outcome, "rules": list(rules)})
+    )
+    return path
+
+
+def mockup_problem(root: Path) -> str | None:
+    from plan_controls import controls_problem
+
+    (root / "design").mkdir(exist_ok=True)
+    (root / "design/search.png").write_bytes(MOCKUP)
+    return controls_problem(f"Controls: {ENTRY}\n", root)
+
+
+@pytest.mark.parametrize(
+    ("rules", "refused"),
+    [
+        (["Spacing: Fail — image-1.png: the gap is 3px"], True),
+        (["Spacing: Fail — the gap is 3px"], True),
+        (["Spacing: Pass — 4 gaps"], True),
+    ],
+)
+def test_a_mockup_with_a_counted_fail_is_not_looked_at(
+    repository: Path, rules: list[str], refused: bool
+) -> None:
+    folder = repository / ".git/hard-eng/look"
+    clean = look_record(folder, "a-1.json", "clean")
+    assert mockup_problem(repository) is None
+    os.utime(clean, (1, 1))
+    later = look_record(folder, "b-2.json", "findings", *rules)
+    problem = mockup_problem(repository)
+    assert (problem is not None) is refused
+    assert problem == (
+        "Controls: the newest `look` record of the mockup `design/search.png` holds "
+        "a counted item against it, or a Fail that names no image; fix the image or "
+        "dispute the item, then run `python3 .hooks/hard-eng.py look "
+        "design/search.png` again"
+    )
+    os.utime(later, (0, 0))
+    assert mockup_problem(repository) is None
+
+
+def test_a_look_record_outlives_its_worktree(repository: Path) -> None:
+    from challenge import store
+
+    linked = repository.parent / "linked"
+    git(repository, "worktree", "add", "-q", "--detach", str(linked))
+    record = store(linked, "a-1", "look").with_suffix(".json")
+    look_record(record.parent, record.name, "clean")
+    git(repository, "worktree", "remove", str(linked))
+    assert mockup_problem(repository) is None
+
+
+@pytest.mark.parametrize(
+    ("start", "logic"),
+    [
+        ("Regression: Logic:", True),
+        ("Regression:Logic:", True),
+        ("Regression:   Logic:", True),
+        ("Logic:", True),
+        ("Logic: Regression:", True),
+        ("Regression:", False),
+        ("Regression: logic:", False),
+        ("Regression Logic:", False),
+        ("Regression: the Logic:", False),
+        ("Regression: Regression: Logic:", False),
+        ("Pin: Logic:", False),
+        ("**Regression:** Logic:", False),
+        ("regression: Logic:", False),
+    ],
+)
+def test_regression_logic_is_a_logic_row(
+    tmp_path: Path, start: str, logic: bool
+) -> None:
+    from plan_e2e import journey_row_errors
+    from plan_order import regressions
+
+    write(tmp_path, "scripts/local-stack.sh", "#!/bin/sh\n")
+    path = tmp_path / "PLAN.md"
+    rows = f"## Acceptance + steps\n- [ ] {start} tax → `tests/test_tax.py::test_tax`\n"
+    content = f"Journeys: a visitor pays.\n{rows}"
+    assert (not journey_row_errors(path, content)) is logic
+    if start == "Regression: Logic:":
+        sections = {
+            "Repository context": "Same cause: a fix",
+            "Acceptance + steps": rows,
+        }
+        assert regressions(sections)
+    write(tmp_path, "tests/test_tax.py", "from x import WidgetTester\n")
+    assert journey_row_errors(path, content)
