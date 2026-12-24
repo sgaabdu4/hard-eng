@@ -67,9 +67,9 @@ pub(crate) fn packaged(cwd: &Path, wanted: &Packed) -> Vec<(String, String)> {
         };
         let above = folder.ancestors().find_map(|above| {
             let mut all = names.iter().filter(|name| above.join(name).is_file());
-            all.find_map(|name| text_of(above, name, &wanted.name))
+            all.find_map(|name| texts_of(above, name, wanted))
         });
-        return above.into_iter().collect();
+        return above.unwrap_or_default();
     };
     let Ok(top) = git::repository(&folder) else {
         return Vec::new();
@@ -80,7 +80,7 @@ pub(crate) fn packaged(cwd: &Path, wanted: &Packed) -> Vec<(String, String)> {
         .filter_map(|file| file.strip_suffix("package.json"))
         .filter(|below| below.is_empty() || below.ends_with('/'))
         .collect();
-    let of = |below: &str| text_of(&top.join(below), "package.json", &wanted.name);
+    let of = |below: &str| texts_of(&top.join(below), "package.json", wanted);
     let named = package.trim_start_matches("./").trim_end_matches('/');
     let is_it = |below: &str| {
         let name = manifest(&top.join(below), "package.json")
@@ -95,7 +95,7 @@ pub(crate) fn packaged(cwd: &Path, wanted: &Packed) -> Vec<(String, String)> {
     } else {
         own
     };
-    all.into_iter().filter_map(of).collect()
+    all.into_iter().filter_map(of).flatten().collect()
 }
 
 fn manifest(folder: &Path, file: &str) -> Option<Value> {
@@ -103,14 +103,24 @@ fn manifest(folder: &Path, file: &str) -> Option<Value> {
     jsonc_parser::parse_to_serde_value(&text, &Default::default()).ok()
 }
 
-fn text_of(folder: &Path, file: &str, name: &str) -> Option<(String, String)> {
+/// The text with the words of the call, and the scripts that a package manager starts before and after it.
+fn texts_of(folder: &Path, file: &str, wanted: &Packed) -> Option<Vec<(String, String)>> {
     let manifest = manifest(folder, file)?;
     let list = if file == "package.json" {
         "scripts"
     } else {
         "tasks"
     };
-    let held = manifest.get(list)?.get(name)?;
-    let text = held.as_str().or_else(|| held.get("command")?.as_str())?;
-    Some((folder.to_str()?.to_owned(), text.to_owned()))
+    let scripts = manifest.get(list)?;
+    let text_of = |name: &str| {
+        let held = scripts.get(name)?;
+        held.as_str().or_else(|| held.get("command")?.as_str())
+    };
+    let after = wanted.after.iter();
+    let after = after.map(|word| format!(" {}", git::shell_word(Path::new(word))));
+    let own = text_of(&wanted.name)?.to_owned() + &after.collect::<String>();
+    let around = ["pre", "post"].map(|part| text_of(&format!("{part}{}", wanted.name)));
+    let folder = folder.to_str()?;
+    let all = std::iter::once(own).chain(around.into_iter().flatten().map(str::to_owned));
+    Some(all.map(|text| (folder.to_owned(), text)).collect())
 }
