@@ -45,6 +45,8 @@ echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
 [ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
 grep -q hard-eng "$AGENT_BROWSER_INIT_SCRIPTS" || exit 3
+# Without this word the tool writes a text beside the answer for a page that offers tools (#1481).
+[ "$AGENT_BROWSER_NO_WEBMCP" = 1 ] || exit 3
 echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
 ok='{"success":true,"data":{}}'
 if [ -e "$here/fail" ] && echo "$* $script" | grep -q "$(cat "$here/fail")"; then
@@ -772,6 +774,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "set viewport 1280 900",
         "open http://localhost:4200/a",
         "wait --load networkidle",
+        "network requests",
     ];
     let end = [
         "eval --stdin settle",
@@ -782,7 +785,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "errors",
         "network requests",
     ];
-    let steps = ["click menu", "wait --load networkidle"];
+    let steps = ["click menu", "wait --load networkidle", "network requests"];
     let dead = ["eval --stdin settle", "eval --stdin page"];
     let expected = [
         &show[..],
