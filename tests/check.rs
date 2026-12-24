@@ -2591,14 +2591,29 @@ fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off(
         "it.failing.each([1])(\"b\", () => {});",
         "test.fixme(\"c\", () => {});",
         "test.fixme();",
+        "test.failing.if(true)(\"d\", f);",
+        "test.failing.concurrent(\"e\", f);",
+        "test.failing?.(\"f\", f);",
+        "test.failing.call(null, \"g\", f);",
+        "test[\"failing\"](\"h\", f);",
+        "const known = test.failing;",
+        "const { failing } = test;",
+        "const run = process.env.CI ? test.failing : test;",
+        "test.fail();",
+        "it.fail(\"i\", f);",
+        "test.fails(\"j\", f);",
+        "it.concurrent.fails(\"k\", f);",
+        "assert.fail(\"no\"); expect.fail(); unit.fail(); const failingOnes = result.failingTests;",
     ];
     fs::write(folder.join("forms.test.ts"), forms.join("\n") + "\n")?;
-    let loud = "// @TS-NoCheck\nexport const size: number = 1;\n// @TS-IGNORE\n";
+    let loud =
+        "// @TS-NoCheck\nexport const size: number = 1;\n// @TS-IGNORE\nreport.failing(2);\n";
     fs::write(folder.join("loud.ts"), loud)?;
-    let mut wanted: Vec<String> = [2, 3, 4, 5]
+    let mut wanted: Vec<String> = (2..=17)
         .map(|line| format!("packages/shared/src/forms.test.ts:{line} switch-off"))
-        .to_vec();
+        .collect();
     wanted.push("packages/shared/src/loud.ts:1 switch-off".to_owned());
+    wanted.sort();
     assert_eq!(switched(&repo)?, wanted);
     Ok(())
 }
@@ -2622,6 +2637,10 @@ fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder
     )?;
     let page = "# Merging\n\n<<<<<<< HEAD\n\n```text\n<<<<<<< ours\n>>>>>>> theirs\n```\n\n~~~\n<<<<<<< ours\n~~~\n\n>>>>>>> other\n";
     put("notes/merging.md", page)?;
+    put("notes/UPPER.MD", "```text\n<<<<<<< ours\n```\n")?;
+    put(".claude/skills/merging/a.sql", conflict)?;
+    put("vendor/node_modules/pkg/a.sql", conflict)?;
+    git(&repo.root, &["add", "-f", "vendor/node_modules/pkg/a.sql"])?;
     let wanted: Vec<String> = [
         "db/a.sql:1",
         "db/a.sql:5",
@@ -2630,6 +2649,51 @@ fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder
     ]
     .map(|place| format!("{place} left-over-conflict-marker"))
     .to_vec();
+    assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_conflict_marker_in_a_file_that_is_not_utf_8_blocks_when_the_change_added_it()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("check-conflict-bytes")?;
+    let latin = |body: &str| [b"-- caf\xe9\n".as_slice(), body.as_bytes()].concat();
+    let old = "<<<<<<< kept\n";
+    fs::write(repo.root.join("old.sql"), latin(old))?;
+    git(&repo.root, &["add", "old.sql"])?;
+    git(&repo.root, &["commit", "-q", "-m", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let conflict = "<<<<<<< HEAD\nselect 1;\n=======\nselect 2;\n>>>>>>> other\n";
+    fs::write(
+        repo.root.join("old.sql"),
+        latin(&format!("{old}{conflict}")),
+    )?;
+    fs::write(repo.root.join("a.sql"), latin(conflict))?;
+    fs::write(repo.root.join("a.md"), latin(conflict))?;
+    fs::write(
+        repo.root.join("quoted.md"),
+        latin("```text\n<<<<<<< ours\n```\n"),
+    )?;
+    let marked = format!("\u{feff}{conflict}");
+    let little: Vec<u8> = marked.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    fs::write(repo.root.join("little.sql"), little)?;
+    let big: Vec<u8> = marked.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    fs::write(repo.root.join("big.sql"), big)?;
+    let mut wanted: Vec<String> = [
+        "a.md:2",
+        "a.md:6",
+        "a.sql:2",
+        "a.sql:6",
+        "big.sql:1",
+        "big.sql:5",
+        "little.sql:1",
+        "little.sql:5",
+        "old.sql:3",
+        "old.sql:7",
+    ]
+    .map(|place| format!("{place} left-over-conflict-marker"))
+    .to_vec();
+    wanted.sort();
     assert_eq!(switched(&repo)?, wanted);
     Ok(())
 }
