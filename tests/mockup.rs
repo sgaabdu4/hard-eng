@@ -414,6 +414,11 @@ fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
         ),
         ("relayed by a harness", QUOTE, vec![typed(&relay)]),
         (
+            "note of the client on a stop",
+            "request interrupted by user",
+            vec![blocks(&["[Request interrupted by user for tool use]"])],
+        ),
+        (
             "queued notice",
             QUOTE,
             vec![queued(ASKED, "task-notification")],
