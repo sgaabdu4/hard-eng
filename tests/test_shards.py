@@ -15,6 +15,7 @@ from typing import cast
 
 import gate_config
 import pytest
+import shards
 from ci_jobs import add_shard_option
 from conftest import SOURCE, commit, configure, gate, git
 from coverage_sources import python_coverage
@@ -29,7 +30,6 @@ from shards import (
     require_default_settings,
     require_no_path,
     shard_groups,
-    split_runs,
 )
 from test_plan_acceptance import UNPROVED, VALUE_ID
 
@@ -100,12 +100,12 @@ def names(groups: list[Group]) -> list[str]:
 
 def test_split_gives_each_file_to_the_lightest_shard_largest_first() -> None:
     sizes = {"a.py": 5, "b.py": 4, "d.py": 3, "c.py": 3, "e.py": 1}
-    assert split_runs(sizes, 2)[0] == [["a.py", "d.py"], ["b.py", "c.py", "e.py"]]
-    assert split_runs(dict.fromkeys("xyz", 2), 3)[0] == [["x"], ["y"], ["z"]]
+    assert shards.split_runs(sizes, 2)[0] == [["a.py", "d.py"], ["b.py", "c.py", "e.py"]]
+    assert shards.split_runs(dict.fromkeys("xyz", 2), 3)[0] == [["x"], ["y"], ["z"]]
 
 
 def test_more_shards_than_files_leaves_a_shard_empty() -> None:
-    assert split_runs({"a.py": 1, "b.py": 2}, 4)[0] == [["b.py"], ["a.py"], [], []]
+    assert shards.split_runs({"a.py": 1, "b.py": 2}, 4)[0] == [["b.py"], ["a.py"], [], []]
 
 
 def test_rest_drops_only_the_tests_gates_that_have_shards() -> None:
