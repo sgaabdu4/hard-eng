@@ -1,3 +1,4 @@
+use crate::host_write::url_path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
@@ -13,6 +14,7 @@ const LOOPBACK: &str = "http://127.0.0.1:";
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(120);
 pub const PAGE: u64 = 100;
+const FILE_PAGES: u64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostError(pub String);
@@ -184,6 +186,29 @@ pub struct Pull {
     pub state: String,
     pub head: PullSide,
     pub base: PullSide,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MergedPull {
+    pub state: String,
+    pub merged: bool,
+    pub merge_commit_sha: Option<String>,
+    pub commits: Option<u64>,
+    pub changed_files: Option<u64>,
+    pub base: BaseSide,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct BaseSide {
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    pub repo: Option<RepoName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ChangedFile {
+    pub filename: String,
+    pub previous_filename: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -569,6 +594,50 @@ impl Host {
             "/repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page={PAGE}"
         );
         let (runs, next): (Runs, Next) = self.page(&path)?;
+        listed(&path, Some(runs.total_count), runs.workflow_runs, next)
+    }
+
+    pub fn merged_pull(&self, repo: &str, number: u64) -> Result<MergedPull, HostError> {
+        self.json(&format!("/repos/{repo}/pulls/{number}"))
+    }
+
+    pub fn changed_files(&self, repo: &str, number: u64) -> Result<Vec<ChangedFile>, HostError> {
+        let mut all = Vec::new();
+        for page in 1..=FILE_PAGES {
+            let path = format!("/repos/{repo}/pulls/{number}/files?per_page={PAGE}&page={page}");
+            let (files, next): (Vec<ChangedFile>, Next) = self.page(&path)?;
+            all.extend(files);
+            match next {
+                Next::No => return Ok(all),
+                Next::Yes => {}
+                Next::Unread => return listed(&path, None, all, next),
+            }
+        }
+        Err(HostError(format!(
+            "GET /repos/{repo}/pulls/{number}/files: the host names more than {FILE_PAGES} pages, so the answer is not read in full."
+        )))
+    }
+
+    pub fn pushes_of(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
+        let path =
+            format!("/repos/{repo}/actions/runs?head_sha={head_sha}&event=push&per_page={PAGE}");
+        let (runs, next): (Runs, Next) = self.page(&path)?;
+        listed(&path, Some(runs.total_count), runs.workflow_runs, next)
+    }
+
+    /// The host lists the newest run first, so one page that reaches `since` holds each newer run.
+    pub fn branch_pushes(
+        &self,
+        repo: &str,
+        branch: &str,
+        since: u64,
+    ) -> Result<Vec<Run>, HostError> {
+        let branch = url_path(branch);
+        let path = format!("/repos/{repo}/actions/runs?branch={branch}&event=push&per_page={PAGE}");
+        let (runs, next): (Runs, Next) = self.page(&path)?;
+        if next != Next::Unread && runs.workflow_runs.iter().any(|run| run.id <= since) {
+            return Ok(runs.workflow_runs);
+        }
         listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
 
