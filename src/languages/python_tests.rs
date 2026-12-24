@@ -1,11 +1,12 @@
 use super::python::{MANIFEST, is_source, lowest, projects};
-use super::python_types::{Installed, install_step, installed, is_input, is_workspace};
+use super::python_types::{install_step, installed, is_input, is_workspace, lists, needs_packages};
 use super::{Told, answer_of, is_generated, is_in_pack, text_of};
 use crate::booking::{self, Booking};
 use crate::git::{self, Added, Change};
 use crate::graph::{join, shown};
 use crate::jobs;
 use crate::report::{self, LcovError, Location};
+use crate::supply;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, io, path_args};
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_core::{AstGrep, Node};
@@ -205,32 +206,130 @@ struct Python {
     program: PathBuf,
     options: Vec<&'static str>,
     minor: u32,
+    /// The folders of the pinned packages that the project does not bring.
+    own: Vec<PathBuf>,
+}
+
+/// The pinned pytest and coverage with all that they start, for a project that names neither.
+const OWN: [&str; 6] = [
+    "coverage",
+    "iniconfig",
+    "packaging",
+    "pluggy",
+    "pygments",
+    "pytest",
+];
+/// The lowest Python of the pinned packages, and the newest one that has a name to try.
+const OWN_MINORS: std::ops::RangeInclusive<u32> = 11..=15;
+/// A started program counts its lines too. Python reads the start file of coverage only from its own packages.
+const START: &str = "import coverage\n\ncoverage.process_startup()\n";
+
+fn minor_of(program: &str, root: &Path) -> Option<u32> {
+    let mut command = work::tool_command(Path::new(program), root);
+    command.args(["-I", "-S", "-c", "import sys; print(sys.version_info[1])"]);
+    let output = command.output().ok()?;
+    let minor = std::str::from_utf8(&output.stdout).ok()?.trim().parse();
+    minor.ok().filter(|_| output.status.success())
+}
+
+/// The Python of the machine, for a project with no package to install.
+fn of_machine(root: &Path, folder: &str) -> Result<(PathBuf, u32), String> {
+    let least = lowest(root, folder)?;
+    let named = least.map_or_else(|| OWN_MINORS.rev().collect(), |least| vec![least]);
+    let names = std::iter::once("python3".to_owned())
+        .chain(named.into_iter().map(|minor| format!("python3.{minor}")));
+    let is_right =
+        |minor: &u32| OWN_MINORS.contains(minor) && least.is_none_or(|least| least == *minor);
+    for name in names {
+        if let Some(minor) = minor_of(&name, root).filter(is_right) {
+            return Ok((PathBuf::from(name), minor));
+        }
+    }
+    let wanted = least.map_or_else(
+        || format!("Python 3.{} or a newer one", OWN_MINORS.start()),
+        |least| format!("Python 3.{least}, the lowest that it names"),
+    );
+    Err(format!(
+        "the tests of {} need {wanted}, and this machine has none that starts as python3{}. Next step: {}",
+        shown(folder),
+        least.map_or_else(String::new, |least| format!(" or python3.{least}")),
+        match least {
+            Some(least) if !OWN_MINORS.contains(&least) => "add pytest and coverage to its packages for development and install them into .venv".to_owned(),
+            Some(least) => format!("install Python 3.{least}"),
+            None => format!("install Python 3.{}", OWN_MINORS.start()),
+        }
+    ))
 }
 
 fn python(root: &Path, folder: &str) -> Result<Python, String> {
     let step = || install_step(root, folder);
-    let Some(Installed {
-        environment,
-        packages,
-        ..
-    }) = installed(root, folder)
-    else {
+    let found = installed(root, folder);
+    if found.is_none() && needs_packages(root, folder).is_some() {
         return Err(format!(
             "the Python packages of {} are not installed. Next step: {}",
             shown(folder),
             step()
         ));
-    };
+    }
+    let packages = found.as_ref().map_or(&[][..], |found| &found.packages);
     let has = |name: &str| packages.iter().any(|place| place.join(name).is_dir());
-    for name in ["pytest", "coverage"] {
-        if !has(name) {
+    let mut own = Vec::new();
+    for name in OWN.iter().filter(|name| !has(name)) {
+        if found.is_some() && ["pytest", "coverage"].contains(name) && lists(root, folder, name) {
             return Err(format!(
-                "{name} is not installed for {}. Next step: add pytest and coverage to its packages for development, then {}",
+                "{name} is not installed for {}. Next step: {}",
                 shown(folder),
                 step()
             ));
         }
+        own.push(*name);
     }
+    if has("pytest") {
+        own.retain(|name| *name == "coverage");
+    }
+    let (program, minor) = match &found {
+        None => of_machine(root, folder)?,
+        Some(found) => (
+            found.environment.join("bin/python"),
+            version(root, folder, packages)?,
+        ),
+    };
+    if !own.is_empty() && !OWN_MINORS.contains(&minor) {
+        return Err(format!(
+            "the pinned pytest and coverage do not run with the Python 3.{minor} of {}. Next step: add pytest and coverage to its packages for development, then {}",
+            shown(folder),
+            step()
+        ));
+    }
+    let own = own.into_iter().map(|name| {
+        let place = supply::installed(name)
+            .map_err(|said| format!("{said}. Next step: run hard-eng tools install"))?;
+        let folder = place.parent().and_then(Path::parent);
+        folder
+            .map(Path::to_owned)
+            .ok_or_else(|| format!("{name} has no folder"))
+    });
+    let own = own.collect::<Result<Vec<_>, String>>()?;
+    let mut options = Vec::new();
+    if has("xdist") {
+        options.push("-n0");
+    }
+    if has("pytest_randomly") {
+        options.extend(["-p", "no:randomly"]);
+    }
+    if has("pytest_cov") {
+        options.push("--no-cov");
+    }
+    Ok(Python {
+        program,
+        options,
+        minor,
+        own,
+    })
+}
+
+/// The version of the installed packages, which is the lowest that the project names.
+fn version(root: &Path, folder: &str, packages: &[PathBuf]) -> Result<u32, String> {
     let named = packages.iter().find_map(|place| {
         let folder = place.parent()?.file_name()?.to_str()?;
         folder.strip_prefix("python3.")?.parse::<u32>().ok()
@@ -247,24 +346,10 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
         return Err(format!(
             "the tests of {} would run with Python 3.{minor}, and the lowest Python that it names is 3.{least}. A call that is new in 3.{minor} would pass here and fail there. Next step: {} with Python 3.{least}",
             shown(folder),
-            step()
+            install_step(root, folder)
         ));
     }
-    let mut options = Vec::new();
-    if has("xdist") {
-        options.push("-n0");
-    }
-    if has("pytest_randomly") {
-        options.extend(["-p", "no:randomly"]);
-    }
-    if has("pytest_cov") {
-        options.push("--no-cov");
-    }
-    Ok(Python {
-        program: environment.join("bin/python"),
-        options,
-        minor,
-    })
+    Ok(minor)
 }
 
 /// The files in as many parts as the machine has room for, with about the same size of text each.
@@ -303,6 +388,11 @@ impl Tests<'_> {
         if self.python.minor >= 12 {
             command.env("COVERAGE_CORE", "sysmon");
         }
+        let own = &self.python.own;
+        let paths = std::iter::once(&self.dir).chain(own);
+        if let Ok(paths) = std::env::join_paths(paths) {
+            command.env("PYTHONPATH", paths);
+        }
         command.args(["-m", "coverage"]);
         command
     }
@@ -328,7 +418,6 @@ impl Tests<'_> {
             rest.and_then(Path::to_str).unwrap_or(path).to_owned()
         });
         command
-            .env("PYTHONPATH", &self.dir)
             .env(REPORT_VARIABLE, report)
             .arg("run")
             .arg(self.settings())
@@ -470,6 +559,13 @@ fn run_project(
     fs::create_dir_all(&dir).map_err(io)?;
     fs::write(dir.join("coverage.ini"), COVERAGE_SETTINGS).map_err(io)?;
     fs::write(dir.join(format!("{PLUGIN}.py")), PLUGIN_TEXT).map_err(io)?;
+    if python
+        .own
+        .iter()
+        .any(|place| place.join("coverage").is_dir())
+    {
+        fs::write(dir.join("sitecustomize.py"), START).map_err(io)?;
+    }
     let tests = Tests {
         root: run.root,
         dir,

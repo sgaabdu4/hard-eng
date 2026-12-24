@@ -45,6 +45,12 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
         "shellcheck",
         "opengrep",
         "semgrep-rules",
+        "coverage",
+        "iniconfig",
+        "packaging",
+        "pluggy",
+        "pygments",
+        "pytest",
     ] {
         let from = bun.with_file_name(name);
         if from.try_exists()? {

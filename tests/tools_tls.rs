@@ -172,11 +172,17 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
         "github.com",
         "registry.npmjs.org",
         "github.com",
+        "files.pythonhosted.org",
         "registry.npmjs.org",
+        "files.pythonhosted.org",
         "github.com",
         "github.com",
         "github.com",
+        "files.pythonhosted.org",
+        "files.pythonhosted.org",
+        "files.pythonhosted.org",
         "github.com",
+        "files.pythonhosted.org",
         "github.com",
         "github.com",
         "github.com",
@@ -184,7 +190,7 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     ]
     .map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
     assert_eq!(proxy.seen()?, asked);
-    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, fallow, kingfisher, opengrep, osv-scanner, pyrefly, ruff, semgrep-rules, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
+    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, coverage, fallow, iniconfig, kingfisher, opengrep, osv-scanner, packaging, pluggy, pygments, pyrefly, pytest, ruff, semgrep-rules, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
@@ -207,7 +213,7 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
         );
         assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
     }
-    assert_eq!(proxy.seen()?.len(), 36);
+    assert_eq!(proxy.seen()?.len(), 54);
     Ok(())
 }
 
@@ -270,8 +276,11 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
             assert!(text.contains(part), "{name} lacks {part:?}: {text}");
         }
-        // One line for each of the ten tools and one that names them again.
-        assert!(text.len() < 5_000, "{name} prints file content: {text}");
+        // One line for each tool and one that names them again.
+        let tools = hard_eng::tools::embedded_lock()?.tools.len();
+        assert_eq!(text.lines().count(), tools + 1, "{name}: {text}");
+        let is_short = text.lines().all(|line| line.len() < 420);
+        assert!(is_short, "{name} prints file content: {text}");
         for content in ["45, 45, 45", "-----", "67, 69, 82"] {
             assert!(!text.contains(content), "{name} prints {content:?}: {text}");
         }
