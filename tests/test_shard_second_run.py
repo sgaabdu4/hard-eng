@@ -41,7 +41,7 @@ def jobs(
             group, gate = chosen[0], chosen[0]["checks"][0]
             words, _ = shards.part_command(root, group, gate, command, None, 300)
             if words:
-                rerun_behind_utc(root, group, gate, words, (300, "main"))
+                rerun_behind_utc(root, group, gate, words, (lambda: 300, "main"))
             lists = [words, [word for words in ran for word in words]]
             first, second = (
                 {Path(word).name for word in words if word.endswith(".py")}
@@ -163,7 +163,7 @@ def test_a_failed_second_run_names_the_job_of_the_first_run(
 
     monkeypatch.setattr(gitleaks_scan, "run_gate_command", fails)
     with pytest.raises(ValueError, match=r"fail at TZ=Etc/GMT\+12") as raised:
-        rerun_behind_utc(tmp_path, chosen, gate, command, (300, "main"))
+        rerun_behind_utc(tmp_path, chosen, gate, command, (lambda: 300, "main"))
     assert "tests/test_beta.py first ran in job 3" in str(raised.value)
     assert "changed tests passed at UTC+14" not in str(raised.value)
 

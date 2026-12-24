@@ -15,7 +15,7 @@ from gate_config import Gate
 
 
 def result(limit: str) -> str:
-    return r"elapsed \d+\.\d{3}s; limit " + re.escape(limit) + r"s per command\)? @ \."
+    return r"elapsed \d+\.\d{3}s; limit " + re.escape(limit) + r"s per gate\)? @ \."
 
 
 def test_a_gate_result_line_names_its_limit(
@@ -73,4 +73,4 @@ def test_the_changed_dart_pass_names_its_limit(
     analysis: Gate = {"name": "dart", "command": list(dart_changed.DART_ANALYSIS[0])}
     assert dart_changed.changed_pass(analysis, ["lib/a.dart"], ".", lambda _: True, 7)
     out = capsys.readouterr().out
-    assert re.search(r"elapsed \d+\.\d{3}s; limit 7s per command\) @ \.", out), out
+    assert re.search(r"elapsed \d+\.\d{3}s; limit 7s per gate\) @ \.", out), out
