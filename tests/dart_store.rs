@@ -850,6 +850,58 @@ fn an_older_dart_starts_without_the_option_and_its_plugins_leave_the_store_off()
     Ok(())
 }
 
+/// The stand-in says what its cache holds, and leaves a word there.
+const KEEPS: &str = r#"echo start >> "$HOME/starts"
+for arg in "$@"; do case "$arg" in --cache=*) cache=${arg#--cache=} ;; esac; done
+echo "$(cat "$cache/word" 2>/dev/null) $cache" >> "$HOME/caches"
+if [ "$(cat "$cache/word" 2>/dev/null)" = broken ]; then echo 'Unhandled exception' >&2; exit 255; fi
+echo known > "$cache/word"
+cat "$HOME/answer"
+"#;
+
+#[test]
+fn the_analyzer_keeps_what_it_worked_out_for_one_sdk_and_a_broken_folder_is_replaced() -> Fine {
+    let project = Project::new("dart-store-kept")?;
+    let sdk = project.home.join("flutter/bin/cache/dart-sdk");
+    dart_sdk::dart(&sdk.join("bin/dart"), KEEPS)?;
+    let run = |text: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let place = project.home.join("caches");
+        let before = fs::read_to_string(&place).unwrap_or_default();
+        write(&project.app, "lib/other.dart", text)?;
+        let out = project.start()?;
+        assert!(!say(&out)?.contains("report is empty"), "{}", say(&out)?);
+        let all = fs::read_to_string(&place)?;
+        let new = all.strip_prefix(&before).ok_or("another text")?;
+        Ok(new.lines().map(str::to_owned).collect())
+    };
+    let first = run("int a = 1;\n")?;
+    let folder = PathBuf::from(first[0].trim());
+    assert!(first[0].starts_with(' ') && first.len() == 1, "{first:?}");
+    assert_eq!(run("int a = 2;\n")?, [format!("known {}", shown(&folder))]);
+
+    write(&folder, "word", "broken")?;
+    let again = run("int a = 3;\n")?;
+    assert_eq!(again.len(), 2, "{again:?}");
+    assert!(again[0].starts_with("broken ") && again[1].starts_with(' '));
+    assert!(!folder.exists());
+    assert_eq!(run("int a = 4;\n")?, [format!(" {}", shown(&folder))]);
+
+    write(&sdk, "version", "3.14.3")?;
+    let other = run("int a = 5;\n")?;
+    assert!(other[0].starts_with(' ') && !other[0].contains(&shown(&folder)));
+    assert!(folder.exists());
+
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 24 * 3600);
+    fs::File::options()
+        .write(true)
+        .open(folder.join("used"))?
+        .set_modified(long_ago)?;
+    write(&sdk, "version", "3.14.4")?;
+    run("int a = 6;\n")?;
+    assert!(!folder.exists());
+    Ok(())
+}
+
 #[test]
 fn a_usage_error_of_dart_is_told() -> Fine {
     let project = Project::new("dart-store-usage")?;
