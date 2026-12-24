@@ -307,7 +307,7 @@ struct Wrapper {
 fn wrapper(name: &str) -> Option<Wrapper> {
     let (values, long): (_, &'static [&'static str]) = match name {
         "env" => ("uCS", &["unset", "chdir", "split-string"]),
-        "command" | "nohup" => ("", &[]),
+        "command" | "nohup" | "cross-env" | "cross-env-shell" => ("", &[]),
         "exec" => ("a", &[]),
         "time" => ("fo", &["format", "output"]),
         "timeout" => ("ks", &["kill-after", "signal"]),
@@ -352,7 +352,7 @@ fn wrapper(name: &str) -> Option<Wrapper> {
             short_forms: false,
         },
         operands: usize::from(name == "timeout"),
-        assignments: matches!(name, "env" | "sudo"),
+        assignments: matches!(name, "env" | "sudo" | "cross-env" | "cross-env-shell"),
     })
 }
 
@@ -401,7 +401,11 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) {
             at += 1;
         }
         call.words = words.get(at..).unwrap_or_default().to_vec();
-        if name == "xargs" {
+        if name == "cross-env-shell" {
+            let words = std::mem::take(&mut call.words);
+            let words: Vec<String> = words.into_iter().map(|word| word.text).collect();
+            texts.push(words.join(" "));
+        } else if name == "xargs" {
             given_at_run_time(&mut call.words, replaced.as_deref());
         }
     }

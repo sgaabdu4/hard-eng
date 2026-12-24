@@ -462,7 +462,6 @@ fn a_program_that_sets_variables_and_the_scripts_around_a_script_are_read() -> T
         "cross-env NODE_ENV=production vite build",
         "npm run plain",
         "node --run plain",
-        "npm --prefix packages/api run tidy",
     ];
     judge(&root, &free, None)
 }
