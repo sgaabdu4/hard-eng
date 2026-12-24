@@ -84,6 +84,7 @@ Real tool: for the 661 `.tsx`, `.jsx` and `.js` files of ten public projects, th
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
+Retro: Escaped bug — the reader on `develop` missed a part that a file exports in a later line; prevention `tests/test_ui_export_forms.py::test_a_part_in_an_export_form_is_listed`. The builder's rows held no Windows line ends → `tests/test_ui_export_forms.py::test_a_part_of_the_base_with_windows_line_ends_is_no_new_part`.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run and the merge.

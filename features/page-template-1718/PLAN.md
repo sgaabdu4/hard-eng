@@ -144,6 +144,7 @@ Time: 1,000 pages over a library of 300 parts that import each other take 1.6 s.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
+Retro: No escaped bug — the rule is new. The reads of the builder missed that a library has layouts with other names, and that a default import across packages has no name → `tests/test_ui_page_template.py::test_a_page_in_another_layout_of_the_library_passes` and `tests/test_ui_page_template.py::test_the_path_of_an_import_shows_the_file_of_another_package` hold both.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run and the merge.
