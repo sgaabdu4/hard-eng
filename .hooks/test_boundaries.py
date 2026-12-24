@@ -7,7 +7,12 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from py_test_boundaries import has_py_test, same_py_non_test, same_py_test
+from py_test_boundaries import (
+    binds_py_test,
+    has_py_test,
+    same_py_non_test,
+    same_py_test,
+)
 from requirement_registry import RUST_TEST_ATTR
 
 if TYPE_CHECKING:
@@ -802,7 +807,7 @@ def _call_end(text: str, pos: int | None, *, is_dart: bool) -> int | None:
 
 
 def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
-    """The lines of the call that is the one JS/TS or Dart test titled `name`, from its first word to its closing parenthesis; empty when not exactly one has that title or its end is not found."""
+    """The lines of the call that is the one JS/TS or Dart test titled `name`, from its first word to its closing parenthesis, as they are when a string can span lines; empty when not exactly one has that title, its end is not found or code follows it."""
     calls = DART_GROUPS if is_dart else JS_GROUPS
     groups, leaf = grouped_name(name) or ((), name)
     spans = [
@@ -821,15 +826,19 @@ def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
             continue
         parsed = _parse_decl_title(text, scanned, token.end(), token.group(3) or "")
         if parsed is not None and parsed[2] == title_at:
-            lines = [line.strip() for line in text[token.start() : end].splitlines()]
-            return [line for line in lines if line]
+            call = text[token.start() : end]
+            if scanned[end:].lstrip(" \t")[:1] not in tuple("\r\n;,)}/") + ("",):
+                return []
+            if any(mark in call for mark in ("`", "'''", '"""')):
+                return call.splitlines()
+            return [line.strip() for line in call.splitlines() if line.strip()]
     return []
 
 
 def holds_test(path: str, text: str | None, node: str) -> bool:
     """Whether a text holds the test of this full title or node, in a language whose test bodies are read."""
     if path.endswith(".py"):
-        return has_py_test(text or "", node)
+        return binds_py_test(text or "", node)
     is_dart = path.lower().endswith(".dart")
     return match_test_title(text or "", node, is_dart=is_dart) is not None
 
