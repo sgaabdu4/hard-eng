@@ -18,7 +18,7 @@ pub(crate) struct Weighed {
     pub(crate) new: Vec<Found>,
     pub(crate) old: usize,
     unknown: Vec<Found>,
-    unread: BTreeMap<String, String>,
+    pub(crate) unread: BTreeMap<String, String>,
 }
 
 pub(crate) struct Before {

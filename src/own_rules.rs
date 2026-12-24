@@ -684,7 +684,8 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         let base = from(file);
         bases.contains_key(&base) && !before.partial.contains_key(&base)
     });
-    let deploys = before_deploys.weigh(&fresh)?;
+    let mut deploys = before_deploys.weigh(&fresh)?;
+    deploys.unread.retain(|path, _| !partial.contains_key(path));
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);
