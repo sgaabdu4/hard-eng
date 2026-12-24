@@ -683,9 +683,8 @@ impl Project {
 
     /// A real `git push` of `HEAD`, which runs the installed hook.
     fn git_push(&self, words: &[&str], path: &str) -> Result<Output, Box<dyn Error>> {
-        let mut command = Command::new("git");
+        let mut command = hard_eng::work::tool_command(Path::new("git"), &self.root);
         command
-            .current_dir(&self.root)
             .args(words)
             .env("PATH", path)
             .env("XDG_DATA_HOME", &self.xdg)
