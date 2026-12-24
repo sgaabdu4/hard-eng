@@ -1,0 +1,82 @@
+name: build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: ["rebuild/**"]
+    paths: ["release/**", ".github/workflows/build.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  # No release exists yet. The address is where a release of this version would hold the archives.
+  ADDRESS: https://github.com/${{ github.repository }}/releases/download
+
+jobs:
+  pack:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Linux image of the host, because a program needs the C library of its build or a newer one.
+          - { platform: linux-x64, image: ubuntu-22.04 }
+          - { platform: darwin-arm64, image: macos-15 }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Build
+        run: cargo build --locked --release
+      - name: Pack
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          version=$(target/release/hard-eng --version | cut -d ' ' -f 2)
+          release/pack.sh target/release/hard-eng "$PLATFORM" "$ADDRESS/hard-eng-$version" packed
+          cat "packed/hard-eng-$PLATFORM.lock"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hard-eng-${{ matrix.platform }}
+          path: packed/
+          if-no-files-found: error
+          retention-days: 14
+
+  clean-machine:
+    needs: pack
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64, image: ubuntu-24.04 }
+          - { platform: darwin-arm64, image: macos-15 }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hard-eng-${{ matrix.platform }}
+          path: ${{ runner.temp }}/packed
+      - name: Fetch, start and install the tools
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          program="$RUNNER_TEMP/tools/hard-eng"
+          release/fetch.sh "$RUNNER_TEMP/packed/hard-eng-$PLATFORM.lock" "$program" "$RUNNER_TEMP/packed/"*.gz
+          "$program" --version
+          "$program" tools install
+          "$("$program" tools path bun)" --version
