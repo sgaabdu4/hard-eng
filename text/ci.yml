@@ -24,10 +24,8 @@ jobs:
       verify: ${{ steps.stage.outputs.verify }}
     permissions:
       contents: read
-      # The runs of the pull request that this push merged, and their records.
-      actions: read
-      # Which pull request that was.
-      pull-requests: read
+      actions: read # The runs of the pull request that this push merged, and their records.
+      pull-requests: read # Which pull request that was.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
