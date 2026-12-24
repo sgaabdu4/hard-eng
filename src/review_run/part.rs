@@ -1,0 +1,140 @@
+use super::{Change, Life, Refusal};
+use crate::delicate::is_delicate;
+use crate::git::{self, ObjectGit, TreeJoin};
+
+/// What the next reviewer has to read of a change.
+pub(super) enum Part {
+    Whole {
+        why: String,
+    },
+    /// The rest of the change was read in the round before this one.
+    New {
+        why: String,
+        /// The head that the last round read.
+        read: String,
+        /// The commit or the tree that holds what was read, on the present start of the diff.
+        from: String,
+        patch: Vec<u8>,
+    },
+}
+
+impl Part {
+    /// The text that a reply repeats, so that it counts for the lines that its brief showed.
+    pub(super) fn key(&self, change: &Change) -> String {
+        match self {
+            Part::Whole { .. } => change.diff(),
+            Part::New { read, .. } => format!("{} after {read}", change.diff()),
+        }
+    }
+
+    pub(super) fn after(self) -> Option<String> {
+        match self {
+            Part::Whole { .. } => None,
+            Part::New { read, .. } => Some(read),
+        }
+    }
+}
+
+/// Each line that is not in the new part was read by the last round, or is on the base.
+pub(super) fn part(
+    change: &Change,
+    objects: &ObjectGit,
+    life: Option<&Life>,
+) -> Result<Part, Refusal> {
+    let Change {
+        top, head, start, ..
+    } = change;
+    let whole = |why: String| Ok(Part::Whole { why });
+    let Some(newest) = life.and_then(|life| life.rounds.last()) else {
+        return whole(String::new());
+    };
+    let read = &newest.head;
+    let holds = |tip: &str, commit: &str| {
+        git::commits_outside(top, tip, &[commit]).map(|outside| !outside.contains(commit))
+    };
+    let moved = if !holds(head, read)? {
+        if holds(read, head)? {
+            return whole(format!(
+                "HEAD went back to a commit before the last read head {read}, so read the whole diff.\n\n"
+            ));
+        }
+        Some(format!(
+            "HEAD does not hold the last read head {read}, as after a rebase, an amend or a reset"
+        ))
+    } else if newest.start == *start {
+        None
+    } else if holds(read, start)? {
+        return whole(format!(
+            "The last round read a diff for another base, from {}, so read the whole diff.\n\n",
+            newest.start
+        ));
+    } else {
+        Some(format!(
+            "The branch was joined with the base since the last read head {read}"
+        ))
+    };
+    let from = if moved.is_some() {
+        // An attribute of the project could hide a conflict.
+        let empty = git::empty_tree(top)?;
+        match objects.join_by(&empty, [&newest.start, start, read]) {
+            Ok(TreeJoin::Tree(tree)) => tree,
+            _ => {
+                return whole(format!(
+                    "{}, and Git cannot put the read change on the present base with no conflict, so read the whole diff.\n\n",
+                    moved.unwrap_or_default()
+                ));
+            }
+        }
+    } else {
+        read.clone()
+    };
+    let paths = objects.paths_between(&from, head)?;
+    let mut why = match &moved {
+        None => {
+            format!("Focus on the commits since the last read head, {read}..{head}. They change:\n")
+        }
+        Some(moved) if paths.is_empty() => {
+            return whole(format!("{moved}, so read the whole diff.\n\n"));
+        }
+        Some(moved) => format!(
+            "{moved}. Focus on what HEAD has over the read change on the present base, {from}..{head}. It changes:\n"
+        ),
+    };
+    if paths.is_empty() {
+        why.push_str("  no file\n\n");
+        return whole(why);
+    }
+    for path in &paths {
+        why.push_str(&format!("  {path}\n"));
+    }
+    why.push('\n');
+    let delicate: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .filter(|path| is_delicate(path))
+        .collect();
+    if !delicate.is_empty() {
+        why.push_str(&format!(
+            "Read the whole diff again, because the new lines are in a file with rights, payments or data: {}.\n\n",
+            delicate.join(", ")
+        ));
+        return whole(why);
+    }
+    if objects.lacks(&from, head)?.is_some() {
+        return whole(why);
+    }
+    let patch = objects.patch(&from, head)?;
+    // A file that was binary at the read head shows no content in the new diff alone.
+    let binaries = objects.binaries(start, head)?;
+    let hidden = objects.binaries(&from, head)?;
+    let is_shown = hidden.iter().all(|path| binaries.contains(path));
+    if !is_shown || patch.len() >= objects.patch(start, head)?.len() {
+        return whole(why);
+    }
+    Ok(Part::New {
+        why,
+        read: read.clone(),
+        from,
+        patch,
+    })
+}

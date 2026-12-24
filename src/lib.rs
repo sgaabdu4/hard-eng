@@ -19,6 +19,7 @@ pub mod dart_test;
 pub mod debt;
 pub mod decide;
 pub mod decision;
+pub mod delicate;
 pub mod fallow;
 pub mod forms;
 pub mod git;

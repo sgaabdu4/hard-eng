@@ -728,7 +728,7 @@ fn a_later_brief_prints_the_new_commits_and_names_the_command_for_the_whole_diff
     lab.commit("a.txt", "repaired\n")?;
     let brief = lab.review(&[])?;
     brief.is_brief(2);
-    let new = format!("\nThe diff of the new commits, {read}..{}, ", lab.head()?);
+    let new = format!("\nThe diff of the new lines, {read}..{}, ", lab.head()?);
     assert!(brief.out.contains(&new), "{brief:?}");
     assert!(brief.out.contains("\n-first\n+repaired\n"), "{brief:?}");
     assert!(!brief.out.contains("+a long line"), "{brief:?}");

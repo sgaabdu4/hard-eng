@@ -1521,6 +1521,7 @@ fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result
     let case = case.with_commit(&["-m", "long"])?;
     let read = case.head.clone();
     case.review("[]")?;
+    git(&root, &["checkout", "-q", "--detach", &read])?;
     fs::write(root.join("packages/shared/src/more.ts"), "export {};\n")?;
     let case = case.with_commit(&["-m", "a repair of one line"])?;
     judged(&case)?.line("review-outdated: ")?;

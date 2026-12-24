@@ -1,7 +1,9 @@
+mod part;
 mod stored;
 
 pub(crate) use stored::{Stored, stored};
 
+use part::{Part, part};
 use stored::{Elsewhere, Held};
 
 use crate::forms;
@@ -371,12 +373,17 @@ struct Round {
     head: String,
     base: String,
     start: String,
+    /// The head of the round before, when this one read only the lines since then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    after: Option<String>,
 }
 
 impl Record {
     fn read(bytes: &[u8]) -> Option<Record> {
         let Sealed { digest, record } = serde_json::from_slice(bytes).ok()?;
-        let is_whole = record.format == FORMAT && record.digest().as_ref() == Some(&digest);
+        let is_whole = record.format == FORMAT
+            && record.digest().as_ref() == Some(&digest)
+            && record.lives.iter().all(Life::is_read_whole);
         is_whole.then_some(record)
     }
 
@@ -395,6 +402,16 @@ impl Record {
 }
 
 impl Life {
+    /// A round of the new lines only counts beside the round that it goes on from.
+    fn is_read_whole(&self) -> bool {
+        let mut before = None;
+        self.rounds.iter().all(|round| {
+            let is_whole = round.after.is_none() || round.after.as_ref() == before;
+            before = Some(&round.head);
+            is_whole
+        })
+    }
+
     fn starts_at(&self, start: &str) -> bool {
         self.rounds.last().is_some_and(|round| round.start == start)
     }
@@ -589,27 +606,28 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
         }
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
-            if diff.as_ref() != Some(&change.diff()) {
+            let mut life = life.unwrap_or_default();
+            if life.has_read(&change) {
+                return refuse(
+                    format!("round {} has already read this HEAD", life.rounds.len()),
+                    &format!("run `{again}` to see its result."),
+                );
+            }
+            let part = part(&change, &objects, Some(&life))?;
+            let key = part.key(&change);
+            if diff.as_ref() != Some(&key) {
                 let why = diff.map_or_else(
                     || "it names no diff".to_owned(),
                     |diff| format!("it is for another diff, {}", data(&diff)),
                 );
                 return refuse(
                     format!(
-                        "the reply {} is not recorded: {why}, and the diff to review is {}",
+                        "the reply {} is not recorded: {why}, and the diff to review is {key}",
                         data(&shown(file)),
-                        change.diff()
                     ),
                     &format!(
                         "run `{again}`, and give its brief to a separate reviewer session; the reply repeats the \"diff\" of that brief."
                     ),
-                );
-            }
-            let mut life = life.unwrap_or_default();
-            if life.has_read(&change) {
-                return refuse(
-                    format!("round {} has already read this HEAD", life.rounds.len()),
-                    &format!("run `{again}` to see its result."),
                 );
             }
             if let Err(fault) = life.history.add(Entry::Read(reply)) {
@@ -619,6 +637,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 head: change.head.clone(),
                 base: change.base.clone(),
                 start: change.start.clone(),
+                after: part.after(),
             });
             let answer = decision(&life, &change, &left_out)?;
             record.keep(place, life);
@@ -930,10 +949,10 @@ fn brief(
         ..
     } = change;
     let binaries = objects.binaries(start, head)?;
-    let patch = objects.patch(start, head)?;
     let diff = change.diff();
+    let part = part(change, objects, life)?;
+    let key = part.key(change);
     let round = life.map_or(1, |life| life.rounds.len() + 1);
-    let mut newer = None;
     let mut out = format!(
         "Review brief: round {round} of {head}
 
@@ -943,8 +962,8 @@ Report only defects that are real and that a user or a caller can reach. Read th
 - worth_fixing: every other real defect.
 
 Reply with one JSON object and nothing else, in this form:
-{{\"diff\":\"{diff}\",\"findings\":[{EXAMPLE_FINDING}]}}
-With no defect, reply {{\"diff\":\"{diff}\",\"findings\":[]}}. `diff` is always this one text: it says which diff you read. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>.
+{{\"diff\":\"{key}\",\"findings\":[{EXAMPLE_FINDING}]}}
+With no defect, reply {{\"diff\":\"{key}\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>.
 Write a file name from the top folder as in the list of changed files. In a name that is not in the list, write a byte outside A-Z a-z 0-9 / . _ - + @ ~ # = , ( ) [ ] {{ }} ! $ & ' and inner spaces as % and two upper-case hex digits.
 
 "
@@ -955,16 +974,11 @@ Write a file name from the top folder as in the list of changed files. In a name
             &format!("Earlier rounds under this branch name do not count: {why}.\n"),
         );
     }
-    if let Some((life, newest)) = life.and_then(|life| Some((life, life.rounds.last()?))) {
+    if let Some(life) = life.filter(|life| !life.rounds.is_empty()) {
         told_open(&mut out, life, change)?;
-        if told_focus(&mut out, change, newest)? && objects.lacks(&newest.head, head)?.is_none() {
-            let new = objects.patch(&newest.head, head)?;
-            // A file that was binary at the read head shows no content in the new diff alone.
-            let hidden = objects.binaries(&newest.head, head)?;
-            let is_whole = hidden.iter().all(|path| binaries.contains(path));
-            newer = (is_whole && new.len() < patch.len()).then_some((&newest.head, new));
-        }
     }
+    let (Part::Whole { why } | Part::New { why, .. }) = &part;
+    out.push_str(why);
     if !left_out.is_empty() {
         let _ = writeln!(
             out,
@@ -980,15 +994,17 @@ Write a file name from the top folder as in the list of changed files. In a name
         };
         line(&mut out, &format!("  {path}{note}"));
     }
-    let (what, shown) = match newer {
-        Some((read, new)) => (
+    let (what, shown) = match part {
+        Part::New { from, patch, .. } => (
             format!(
-                "The last round read the rest of {diff}. `git diff --no-ext-diff --no-textconv --no-renames --text {start} {head}` shows the whole diff, {} bytes.\nThe diff of the new commits, {read}..{head}",
-                patch.len()
+                "The rounds before this one read the rest of {diff}. `git diff --no-ext-diff --no-textconv --no-renames --text {start} {head}` shows the whole diff.\nThe diff of the new lines, {from}..{head}"
             ),
-            new,
+            patch,
         ),
-        None => (format!("The whole diff, {diff}"), patch),
+        Part::Whole { .. } => (
+            format!("The whole diff, {diff}"),
+            objects.patch(start, head)?,
+        ),
     };
     let _ = write!(
         out,
@@ -1032,52 +1048,4 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
     }
     out.push_str("When an open or repaired point stands in a part that the change can do without, say so in the remedy: to take the part out is a repair too.\n\n");
     Ok(())
-}
-
-/// Whether the new commits alone show all that the last round did not read.
-fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<bool, Refusal> {
-    let Change {
-        top, head, start, ..
-    } = change;
-    let read = &newest.head;
-    let holds = |tip: &str, commit: &str| {
-        git::commits_outside(top, tip, &[commit]).map(|outside| !outside.contains(commit))
-    };
-    let why = if !holds(head, read)? {
-        Some(if holds(read, head)? {
-            format!("HEAD went back to a commit before the last read head {read}")
-        } else {
-            format!(
-                "HEAD does not hold the last read head {read}, as after a rebase, an amend or a reset"
-            )
-        })
-    } else if newest.start == *start {
-        None
-    } else if holds(read, start)? {
-        Some(format!(
-            "The last round read a diff for another base, from {}",
-            newest.start
-        ))
-    } else {
-        Some(format!(
-            "The branch was joined with the base since the last read head {read}"
-        ))
-    };
-    if let Some(why) = why {
-        line(out, &format!("{why}, so read the whole diff.\n"));
-        return Ok(false);
-    }
-    line(
-        out,
-        &format!("Focus on the commits since the last read head, {read}..{head}. They change:"),
-    );
-    let paths = git::paths_between(top, read, head)?;
-    if paths.is_empty() {
-        out.push_str("  no file\n");
-    }
-    for path in paths {
-        line(out, &format!("  {path}"));
-    }
-    out.push('\n');
-    Ok(true)
 }
