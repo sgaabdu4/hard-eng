@@ -123,7 +123,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
     runs-on: ubuntu-24.04
     timeout-minutes: 16
-    continue-on-error: true
+    outputs:
+      check: ${{ steps.stage.outputs.check }}
+      verify: ${{ steps.stage.outputs.verify }}
     permissions:
       contents: read
       actions: read
@@ -151,7 +153,8 @@ jobs:
         timeout-minutes: 1
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
-      - name: Print the stage list
+      - name: Say which part is covered
+        id: stage
         timeout-minutes: 5
         env:
           BEFORE: ${{ github.event.before }}
@@ -191,22 +194,18 @@ jobs:
           "$venv/bin/python" -B tests/rule_reference.py "$cases/replay" "$cases/results" "$cases/delta" \
             --semgrep "$venv/bin/semgrep" --semgrep-core "$core" --check-reference
 
-  project:
-    if: github.event_name == 'pull_request'
-    name: ${{ matrix.command }}
+  check:
+    needs: stage
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || needs.stage.outputs.check != 'covered') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        command: [check, verify]
-    env:
-      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+    env: &project-env
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
       PROJECT: tests/fixtures/ts-workspace
-    steps:
+    steps: &project-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Install the pinned toolchain
@@ -224,12 +223,12 @@ jobs:
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Run the command
-        run: cargo run --locked --quiet -- ${{ matrix.command }} --base "$BASE_SHA" --root "$PROJECT" --records "$RUNNER_TEMP/records"
+        run: cargo run --locked --quiet -- ${{ github.job }} --base "$BASE_SHA" --root "$PROJECT" --records "$RUNNER_TEMP/records"
       - name: Keep the records
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: records-${{ matrix.command }}-${{ github.run_attempt }}
+          name: records-${{ github.job }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/records/**/*.json
             ${{ runner.temp }}/records/**/lcov.info
@@ -241,3 +240,11 @@ jobs:
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         working-directory: ${{ env.CARGO_TARGET_DIR }}
         run: test "$CACHE_HIT" = true || rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
+
+  verify:
+    needs: stage
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || needs.stage.outputs.verify != 'covered') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: *project-env
+    steps: *project-steps
