@@ -3102,20 +3102,35 @@ pub(crate) fn blobs_here(
     let copy = folder.path().join("index");
     let real = git(root, &["rev-parse", "--git-path", "index"], None)?;
     let real = root.join(utf8(&real)?.trim());
-    match fs::copy(&real, &copy).and_then(|_| keep_index_time(&real, &copy)) {
+    // A plain copy would take over that nobody may write to the index.
+    let taken = fs::read(&real).and_then(|bytes| fs::write(&copy, bytes));
+    match taken.and_then(|()| keep_index_time(&real, &copy)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
         _ => {}
     }
+    // The new texts go into a store of their own, so the one of the project can be read only.
+    let objects = folder.path().join("objects");
+    let real = git(root, &["rev-parse", "--git-path", "objects"], None)?;
+    let mut shared = root.canonicalize().map_err(failed)?.into_os_string();
+    shared.push("/");
+    let real = std::ffi::OsStr::from_bytes(real.strip_suffix(b"\n").unwrap_or(&real));
+    let shared = PathBuf::from(shared).join(real);
+    let mut line = shared.into_os_string();
+    line.push("\n");
+    fs::create_dir_all(objects.join("info"))
+        .and_then(|()| fs::write(objects.join("info/alternates"), line.as_bytes()))
+        .map_err(failed)?;
     let run = |args: &[&str]| {
         let mut command = person_git(&program, root);
         command
             .env("GIT_INDEX_FILE", &copy)
+            .env("GIT_OBJECT_DIRECTORY", &objects)
             .env("GIT_LITERAL_PATHSPECS", "1");
         let names = names.iter().map(String::as_str);
         let args: Vec<&str> = args.iter().copied().chain(["--"]).chain(names).collect();
         finished(command, &args)
     };
-    run(&["add", "--force"])?;
+    run(&["add", "--force", "--sparse"])?;
     let mut blobs = BTreeMap::new();
     for row in split_nul(&run(&["ls-files", "--stage", "-z"])?)? {
         let (facts, name) = row.split_once('\t').unwrap_or_default();
