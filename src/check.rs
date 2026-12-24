@@ -893,7 +893,7 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     }
     let evidence = context.dir.join(LINT_REPORT);
     let format = Format::BunLint(context.lintable.len());
-    let kept = react_use::without_other_use(&context.root, &run.stdout);
+    let kept = react_use::without_wrong_react(&context.root, &run.stdout);
     fs::write(&evidence, kept.as_ref().unwrap_or(&run.stdout)).map_err(io)?;
     let mut outcome = report::read(&format, run.code, &evidence);
     if kept.is_some() && run.code == Some(1) && !matches!(outcome, Outcome::Findings { .. }) {

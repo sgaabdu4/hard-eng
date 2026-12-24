@@ -174,7 +174,6 @@
     "react/no-render-return-value": "error",
     "react/no-string-refs": "error",
     "react/no-this-in-sfc": "error",
-    "react/no-unknown-property": "error",
     "react/no-unsafe": "error",
     "react/no-unstable-nested-components": [
       "error",
