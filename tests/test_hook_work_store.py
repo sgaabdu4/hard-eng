@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import tool_setup
-from conftest import commit
+from conftest import commit, git
 from test_hook_work import (
     OPTIONS,
     case_repository,
@@ -86,6 +86,18 @@ def test_a_rerun_on_the_same_base_counts_only_the_head(
     assert any(STORED in line for line in again)
     assert not any(STORED in line for line in first)
     assert hook_work.main(command_line(runs.source, runs.case, "no-such", runs.head))
+
+
+def test_a_new_base_commit_with_an_equal_tree_uses_the_stored_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+    full = runs.run()[0]
+    words = ("commit-tree", f"{runs.base}^{{tree}}", "-p", runs.head, "-m", "rebased")
+    runs.base = git(runs.source, *words)
+    again, _, lines = runs.run()
+    assert again < full
+    assert any(STORED in line for line in lines)
 
 
 def test_a_changed_part_of_the_key_or_a_damaged_record_counts_base_again(
