@@ -7,6 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import challenge
+import challenge_away
 import challenge_carry
 import challenge_host
 import deliver
