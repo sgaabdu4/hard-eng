@@ -389,6 +389,7 @@ impl Record {
         let all = self.causes.values_mut();
         for seen in all.filter(|seen| seen.project == project && seen.a_pass_changes()) {
             seen.open = 0;
+            seen.count = 0;
             if let Some(answer) = &mut seen.answer {
                 answer.open = 0;
                 answer.passed = true;
