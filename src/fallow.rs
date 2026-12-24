@@ -3,9 +3,8 @@ use crate::git;
 use crate::report::{Location, Outcome};
 use crate::tsc;
 use crate::work::{self, CheckError, TempFolder, io};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -37,6 +36,7 @@ fn settings() -> String {
 
 /// What to change first, made from the other findings.
 const ADVICE: &str = "fallow/refactoring-target";
+const COMPLEX: &str = "fallow/high-";
 const COPY: &str = "fallow/code-duplication";
 const UNUSED_FILE: &str = "fallow/unused-file";
 /// Each of these texts takes a finding away, and no setting stops that.
@@ -51,9 +51,52 @@ const HISTORY: [&str; 3] = [
     "shallow-clone",
 ];
 
+const NOT_READ: &str = "Fallow does not read this file, so nothing judges it";
+const HIDES: &str = "this text hides a finding. Remove it and repair the finding";
+const PLUGIN: &str = "a plugin can hide findings. Remove it";
+const IGNORES: &str = "this file hides source files from the check. Remove it";
 pub(crate) const NO_LIST: &str = "Fallow could not list the files of the project";
 
-pub(crate) type Places = BTreeSet<(String, Option<u32>, String)>;
+pub(crate) type Place = (String, Option<u32>, String);
+pub(crate) type Places = BTreeSet<Place>;
+
+/// What stays the same of a finding when the lines above it move.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) enum Mark {
+    Said(String),
+    Copied(String),
+    Complex {
+        function: String,
+        cyclomatic: u32,
+        cognitive: u32,
+    },
+}
+
+/// Each place with its marks, and the words for the reader.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Told {
+    pub(crate) marks: BTreeSet<Mark>,
+    pub(crate) words: BTreeSet<String>,
+}
+
+pub(crate) type Marked = BTreeMap<Place, Told>;
+
+fn add(marked: &mut Marked, place: Place, mark: Mark, words: String) {
+    let told = marked.entry(place).or_default();
+    told.marks.insert(mark);
+    told.words.insert(words);
+}
+
+fn add_plain(marked: &mut Marked, places: impl IntoIterator<Item = Place>, words: &str) {
+    for place in places {
+        add(
+            marked,
+            place,
+            Mark::Said(words.to_owned()),
+            words.to_owned(),
+        );
+    }
+}
 
 #[derive(Deserialize)]
 struct Sarif {
@@ -82,12 +125,18 @@ struct Driver {
 #[serde(rename_all = "camelCase")]
 struct Finding {
     rule_id: String,
-    locations: Vec<Place>,
+    message: Message,
+    locations: Vec<At>,
+}
+
+#[derive(Deserialize)]
+struct Message {
+    text: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Place {
+struct At {
     physical_location: Physical,
 }
 
@@ -127,6 +176,20 @@ struct Dead {
 #[derive(Deserialize)]
 struct Copies {
     stats: CopyCount,
+    clone_groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    line_count: usize,
+    instances: Vec<Instance>,
+}
+
+#[derive(Deserialize)]
+struct Instance {
+    file: String,
+    start_line: u32,
+    fragment: String,
 }
 
 #[derive(Deserialize)]
@@ -137,7 +200,16 @@ struct CopyCount {
 #[derive(Deserialize)]
 struct Health {
     summary: Summary,
-    findings: Vec<IgnoredAny>,
+    findings: Vec<Function>,
+}
+
+#[derive(Deserialize)]
+struct Function {
+    path: String,
+    name: String,
+    line: u32,
+    cyclomatic: u32,
+    cognitive: u32,
 }
 
 #[derive(Deserialize)]
@@ -174,8 +246,9 @@ pub fn read(
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
 ) -> Outcome {
-    judged(answers, sources, generated)
-        .map_or_else(Outcome::Invalid, |(places, ..)| outcome(places))
+    judged(answers, sources, generated).map_or_else(Outcome::Invalid, |(marked, ..)| {
+        outcome(marked.into_keys().collect())
+    })
 }
 
 pub(crate) fn outcome(places: Places) -> Outcome {
@@ -200,7 +273,7 @@ fn judged(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-) -> Result<(Places, BTreeSet<String>, BTreeSet<String>), String> {
+) -> Result<(Marked, BTreeSet<String>, BTreeSet<String>), String> {
     let code = answers.code.ok_or("Fallow ended with no exit code")?;
     if code != 0 && code != 1 {
         return Err(format!("Fallow failed with exit code {code}"));
@@ -218,7 +291,7 @@ fn judged(
     let listed = listed(answers.listed, facts.health.summary.files_analyzed)?;
     let mut places = findings(answers.findings, &facts, &listed, generated)?;
     let sources = sources.difference(generated).cloned().collect();
-    places.extend(not_read(&sources, &listed));
+    add_plain(&mut places, not_read(&sources, &listed), NOT_READ);
     let unread = sources.difference(&listed).cloned().collect();
     Ok((places, unread, listed))
 }
@@ -266,18 +339,74 @@ pub(crate) fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
         .map_err(|error| format!("a report of Fallow has not the expected form: {error}"))
 }
 
+/// The copies and the complex functions by their file and first line.
+struct Details {
+    copies: BTreeMap<(String, u32), Vec<(Mark, String)>>,
+    complex: BTreeMap<(String, u32), Vec<Mark>>,
+}
+
+impl Details {
+    fn of(facts: &Facts) -> Details {
+        let mut found = Details {
+            copies: BTreeMap::new(),
+            complex: BTreeMap::new(),
+        };
+        for group in &facts.dupes.clone_groups {
+            for (number, one) in group.instances.iter().enumerate() {
+                let other = group.instances.iter().enumerate();
+                let other = other
+                    .filter(|(at, _)| *at != number)
+                    .map(|(_, other)| format!("{}:{}", other.file, other.start_line))
+                    .next()
+                    .unwrap_or_default();
+                let words = format!(
+                    "copied code, {} lines, also in {other}. Keep one of them and use it in both places",
+                    group.line_count
+                );
+                found
+                    .copies
+                    .entry((one.file.clone(), one.start_line))
+                    .or_default()
+                    .push((Mark::Copied(plain(&one.fragment)), words));
+            }
+        }
+        for one in &facts.health.findings {
+            found
+                .complex
+                .entry((one.path.clone(), one.line))
+                .or_default()
+                .push(Mark::Complex {
+                    function: one.name.clone(),
+                    cyclomatic: one.cyclomatic,
+                    cognitive: one.cognitive,
+                });
+        }
+        found
+    }
+}
+
+/// A piece of code without what a formatter changes.
+fn plain(code: &str) -> String {
+    code.chars()
+        .filter(|one| {
+            !one.is_whitespace() && !matches!(one, ';' | ',' | '(' | ')' | '"' | '\'' | '`')
+        })
+        .collect()
+}
+
 fn findings(
     text: &str,
     facts: &Facts,
     listed: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-) -> Result<Places, String> {
+) -> Result<Marked, String> {
     let sarif: Sarif = form(text)?;
     if sarif.version != "2.1.0" || sarif.runs.is_empty() {
         return Err("the report of Fallow is no SARIF report of a run".into());
     }
+    let details = Details::of(facts);
     let (mut copies, mut others) = (0, 0);
-    let mut places = Places::new();
+    let mut marked = Marked::new();
     for run in sarif.runs {
         if run.tool.driver.name != "fallow" || run.tool.driver.version != VERSION {
             return Err(format!("the report is not of Fallow {VERSION}"));
@@ -298,9 +427,25 @@ fn findings(
                     // Fallow writes only these two characters of a path in another form.
                     file = file.replace("%5B", "[").replace("%5D", "]");
                 }
-                if finding.rule_id == UNUSED_FILE || !generated.contains(&file) {
-                    let line = place.region.and_then(|region| region.start_line);
-                    places.insert((file, line, finding.rule_id.clone()));
+                if finding.rule_id != UNUSED_FILE && generated.contains(&file) {
+                    continue;
+                }
+                let line = place.region.and_then(|region| region.start_line);
+                let at = (file.clone(), line.unwrap_or(0));
+                let words = &finding.message.text;
+                let place = (file, line, finding.rule_id.clone());
+                match (details.copies.get(&at), details.complex.get(&at)) {
+                    (Some(all), _) if finding.rule_id == COPY => {
+                        for (mark, words) in all {
+                            add(&mut marked, place.clone(), mark.clone(), words.clone());
+                        }
+                    }
+                    (_, Some(all)) if finding.rule_id.starts_with(COMPLEX) => {
+                        for mark in all {
+                            add(&mut marked, place.clone(), mark.clone(), words.clone());
+                        }
+                    }
+                    _ => add(&mut marked, place, Mark::Said(words.clone()), words.clone()),
                 }
             }
         }
@@ -310,7 +455,66 @@ fn findings(
     if copies != facts.dupes.stats.clone_instances || others < least {
         return Err("the two reports of Fallow do not hold the same findings".into());
     }
-    Ok(places)
+    Ok(marked)
+}
+
+/// The places of `now` that `before` does not have. `from` gives the older path of a file.
+pub(crate) fn fresh(now: &Marked, before: &Marked, from: impl Fn(&str) -> String) -> Places {
+    type Group<'a> = BTreeMap<(String, &'a str), Vec<(&'a Place, &'a Mark)>>;
+    let mut olds: Group<'_> = BTreeMap::new();
+    for (place, told) in before {
+        let key = (place.0.clone(), place.2.as_str());
+        let marks = told.marks.iter().map(|mark| (place, mark));
+        olds.entry(key).or_default().extend(marks);
+    }
+    let mut news: Group<'_> = BTreeMap::new();
+    for (place, told) in now {
+        let key = (from(&place.0), place.2.as_str());
+        let marks = told.marks.iter().map(|mark| (place, mark));
+        news.entry(key).or_default().extend(marks);
+    }
+    let mut fresh = Places::new();
+    for (key, marks) in news {
+        let mut held: Vec<&Mark> = olds
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|(_, mark)| *mark)
+            .collect();
+        for (place, mark) in marks {
+            let covering = held.iter().enumerate();
+            let covering = covering.filter(|(_, old)| covers(old, mark));
+            let Some((at, _)) = covering.min_by_key(|(_, old)| **old) else {
+                fresh.insert(place.clone());
+                continue;
+            };
+            // One old copy can now be in several pieces.
+            if !matches!(mark, Mark::Copied(_)) {
+                held.swap_remove(at);
+            }
+        }
+    }
+    fresh
+}
+
+fn covers(old: &Mark, now: &Mark) -> bool {
+    match (old, now) {
+        (Mark::Said(old), Mark::Said(now)) => old == now,
+        (Mark::Copied(old), Mark::Copied(now)) => old.contains(now),
+        (
+            Mark::Complex {
+                function: old,
+                cyclomatic: most,
+                cognitive: deepest,
+            },
+            Mark::Complex {
+                function,
+                cyclomatic,
+                cognitive,
+            },
+        ) => old == function && cyclomatic <= most && cognitive <= deepest,
+        _ => false,
+    }
 }
 
 /// What a project can still use to hide a finding from Fallow: a comment in a file that it reads, a
@@ -319,8 +523,8 @@ fn hiding(
     root: &Path,
     read: &BTreeSet<&String>,
     unread: &BTreeSet<String>,
-) -> Result<Places, CheckError> {
-    let mut places = Places::new();
+) -> Result<Marked, CheckError> {
+    let mut places = Marked::new();
     for file in read {
         let bytes = git::read_project_file(root, file)
             .ok_or_else(|| CheckError(format!("{file} is not a regular file of the project")))?;
@@ -328,7 +532,9 @@ fn hiding(
             for mark in MARKS {
                 let mut parts = line.windows(mark.len());
                 if parts.any(|part| part == mark.as_bytes()) {
-                    places.insert(((*file).clone(), Some(number), mark.to_owned()));
+                    let place = ((*file).clone(), Some(number), mark.to_owned());
+                    let own = Mark::Said(String::from_utf8_lossy(line.trim_ascii()).into());
+                    add(&mut places, place, own, HIDES.to_owned());
                 }
             }
         }
@@ -337,7 +543,8 @@ fn hiding(
         for name in names(&root.join(folder))? {
             if name.starts_with(start) {
                 let path = Path::new(folder).join(name);
-                places.insert((git::shown(&path), None, "fallow/plugin".to_owned()));
+                let place = (git::shown(&path), None, "fallow/plugin".to_owned());
+                add_plain(&mut places, [place], PLUGIN);
             }
         }
     }
@@ -347,7 +554,8 @@ fn hiding(
     {
         let path = folder.join(IGNORE_FILE);
         if fs::symlink_metadata(root.join(&path)).is_ok() {
-            places.insert((git::shown(&path), None, "fallow/ignore-file".to_owned()));
+            let place = (git::shown(&path), None, "fallow/ignore-file".to_owned());
+            add_plain(&mut places, [place], IGNORES);
         }
     }
     Ok(places)
@@ -391,8 +599,23 @@ pub fn run(
     root: &Path,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+    output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
+    Ok(
+        marked(fallow, root, sources, generated, output)?.map_or_else(Outcome::Invalid, |marked| {
+            outcome(marked.into_keys().collect())
+        }),
+    )
+}
+
+/// The findings with what a comparison needs. The inner error is a run that is not proved.
+pub(crate) fn marked(
+    fallow: &Path,
+    root: &Path,
+    sources: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+) -> Result<Result<Marked, String>, CheckError> {
     let sources: BTreeSet<String> = sources
         .iter()
         .filter(|file| tsc::is_source(file) && !root.join(file).is_symlink())
@@ -400,7 +623,7 @@ pub fn run(
         .cloned()
         .collect();
     if sources.is_empty() {
-        return Ok(Outcome::Pass);
+        return Ok(Ok(Marked::new()));
     }
     let own = TempFolder::create("hard-eng-fallow")?;
     let (settings, facts) = (
@@ -411,7 +634,7 @@ pub fn run(
     fs::write(&settings, text).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
-        return Ok(Outcome::Invalid(NO_LIST.into()));
+        return Ok(Err(NO_LIST.into()));
     }
     let mut judge = command(fallow, root, &settings);
     judge
@@ -432,8 +655,8 @@ pub fn run(
                 .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
                 .collect();
             places.extend(hiding(root, &read, &unread)?);
-            outcome(places)
+            Ok(places)
         }
-        Err(why) => Outcome::Invalid(why),
+        Err(why) => Err(why),
     })
 }
