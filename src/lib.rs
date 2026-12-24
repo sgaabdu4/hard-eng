@@ -116,6 +116,7 @@ mod supply;
 pub mod test_calls;
 pub mod test_rules;
 mod tidy;
+mod tidy_compose;
 mod tidy_docker;
 mod tidy_git;
 mod tidy_ignored;

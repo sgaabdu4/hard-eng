@@ -1,5 +1,6 @@
 //! The containers that a compose project started from a worktree, with their volumes and networks.
 use crate::plain::one_line;
+use crate::tidy_compose;
 use crate::tidy_git::Tree;
 use crate::tidy_name::Names;
 use serde::Deserialize;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 
 const PROJECT: &str = "com.docker.compose.project";
 const FOLDER: &str = "com.docker.compose.project.working_dir";
+const FILES: &str = "com.docker.compose.project.config_files";
+const ENV_FILES: &str = "com.docker.compose.project.environment_file";
 /// A question is answered in this time, or the worktree stays.
 const ASK: Duration = Duration::from_secs(10);
 /// Docker gives each container ten seconds to end before it ends it.
@@ -61,6 +64,11 @@ impl Container {
         })
     }
 
+    fn no_file_names_it(&self, tree: &Path) -> Result<(), String> {
+        let (folder, files) = (self.label(FOLDER), self.label(FILES));
+        tidy_compose::no_file_names_it(tree, folder, files, self.label(ENV_FILES))
+    }
+
     fn is_in(&self, tree: &Path) -> bool {
         self.label(FOLDER).is_some_and(|folder| {
             let folder = Path::new(folder);
@@ -77,9 +85,10 @@ struct Volume {
     created_at: String,
 }
 
-/// What stays of a compose project whose name another checkout can use.
+/// What stays of a compose project whose name is not sure to be of one worktree alone.
 struct Left {
     project: String,
+    why: String,
     volumes: Vec<String>,
     networks: Vec<String>,
 }
@@ -132,8 +141,8 @@ impl Stacks {
             for (kind, names) in [("volume", &left.volumes), ("network", &left.networks)] {
                 if !names.is_empty() {
                     told.push(format!(
-                        "these {kind}s stay, because another checkout can use the compose project name {} too: {}. Next step: `docker {kind} rm {}` removes them when no checkout needs them",
-                        left.project,
+                        "these {kind}s stay, because {}: {}. Next step: `docker {kind} rm {}` removes them when no checkout needs them",
+                        left.why,
                         names.join(", "),
                         names.join(" "),
                     ));
@@ -289,20 +298,34 @@ impl Docker {
             stacks.projects.push(project.to_owned());
             let is_own = own.as_deref() == Some(project)
                 && containers.iter().all(|one| one.started_at(tree));
-            let keeper = (!is_own).then_some(project);
+            let doubt = if is_own {
+                let found = containers
+                    .iter()
+                    .find_map(|one| one.no_file_names_it(tree).err());
+                found.map(|reason| {
+                    format!(
+                        "it is not sure that the compose project name {project} is of this worktree alone, as {reason}"
+                    )
+                })
+            } else {
+                Some(format!(
+                    "another checkout can use the compose project name {project} too"
+                ))
+            };
+            let keeper = doubt.as_ref().map(|_| project);
             let label = format!("label={PROJECT}={project}");
             for name in self.lines(&["volume", "ls", "--quiet", "--filter", &label])? {
                 volumes.entry(name).or_insert(keeper);
             }
             let networks = self.lines(&["network", "ls", "--quiet", "--filter", &label])?;
-            if is_own {
-                stacks.networks.extend(networks);
-            } else {
-                stacks.left.push(Left {
+            match doubt {
+                None => stacks.networks.extend(networks),
+                Some(why) => stacks.left.push(Left {
                     project: project.to_owned(),
+                    why,
                     volumes: Vec::new(),
                     networks,
-                });
+                }),
             }
             for one in containers {
                 stacks.containers.push(one.id.clone());
