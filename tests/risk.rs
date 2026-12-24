@@ -190,7 +190,7 @@ impl Made {
 
 #[test]
 fn a_component_with_a_template_counts_as_its_functions_only() -> Fine {
-    let start = "const Component = (one: { template: string }) => (made: unknown): unknown => (one.template ? made : null);\n@Component({\n  template: \"@if (a) { <p>x</p> }\",\n})\n";
+    let start = "const Component = (one: { template: string }) => (made: unknown): unknown => (one.template ? made : null);\n@Component({\n  template: \"@if (a) { 1 } @if (a) { 2 } @if (a) { 3 } @if (a) { 4 } @if (a) { 5 }\",\n})\n";
     let source = format!(
         "{start}export class All {{\n  a = true;\n  pick(a: number): string {{\n{}}}\n",
         body("  }")
