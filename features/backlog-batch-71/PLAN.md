@@ -1,6 +1,6 @@
 # Backlog batch 71: the commit order rules judge repairs, moved tests and release requests right (#1614, #1586, #1549, #1735)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -139,12 +139,12 @@ All else is exactly as on the base.
 - [x] Logic: on each forge, a late test or a screen change that the shipping base lacks is still refused (brief, #1549) → `tests/test_plan_order_release.py::test_a_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks` and `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks`
 - [x] Regression: a word of 7 to 40 hex digits that names no repository file is no file of a Regression row; every other word stays as on the base (brief, #1735) → `tests/test_plan_order_repairs.py::test_a_commit_id_on_a_regression_row_is_no_file`; fixed files `.hooks/plan_order_full.py` and `.hooks/test_boundaries.py`
 - [x] Regression: `fold` keeps the fix of a repair row apart, so a branch with a repair still folds (found in this batch, #1614) → `tests/test_fold.py::test_a_fold_keeps_the_fix_of_a_repair_row_apart`; fixed file `.hooks/fold.py`
-- [ ] Regression: a JavaScript, TypeScript or Dart test with a square bracket in its title that the old file keeps is a new test (rulings 3, point 1) → `tests/test_plan_order_repairs.py::test_a_test_with_a_bracket_in_its_title_that_the_old_file_keeps_is_a_new_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/test_boundaries.py`
-- [ ] Regression: a JavaScript, TypeScript or Dart test whose call changes on the line before its title is a new test (rulings 3, point 2) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_changes_before_its_title_is_a_new_test`; fixed file `.hooks/test_boundaries.py`
-- [ ] Regression: a JavaScript, TypeScript or Dart test that moves without the comment, helper or hook after it is no new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_that_moves_without_the_code_after_it_is_no_new_test`; fixed file `.hooks/test_boundaries.py`
-- [ ] Logic: a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_has_no_clear_end_is_a_new_test` and `tests/test_plan_order_repairs.py::test_a_moved_test_is_compared_to_the_end_of_its_call`
-- [ ] Regression: the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add (rulings 3, point 4) → `tests/test_plan_order_repairs.py::test_the_push_path_judges_only_the_late_rows_of_a_repaired_test`; fixed file `.hooks/plan_order_full.py`
-- [ ] Regression: a Python test whose name the old or the new file binds twice is a new test (rulings 3, point 5) → `tests/test_plan_order_repairs.py::test_a_python_test_that_a_file_defines_twice_is_a_new_test`; fixed file `.hooks/py_test_boundaries.py`
+- [x] Regression: a JavaScript, TypeScript or Dart test with a square bracket in its title that the old file keeps is a new test (rulings 3, point 1) → `tests/test_plan_order_repairs.py::test_a_test_with_a_bracket_in_its_title_that_the_old_file_keeps_is_a_new_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/test_boundaries.py`
+- [x] Regression: a JavaScript, TypeScript or Dart test whose call changes on the line before its title is a new test (rulings 3, point 2) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_changes_before_its_title_is_a_new_test`; fixed file `.hooks/test_boundaries.py`
+- [x] Regression: a JavaScript, TypeScript or Dart test that moves without the comment, helper or hook after it is no new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_that_moves_without_the_code_after_it_is_no_new_test`; fixed file `.hooks/test_boundaries.py`
+- [x] Logic: a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_has_no_clear_end_is_a_new_test` and `tests/test_plan_order_repairs.py::test_a_moved_test_is_compared_to_the_end_of_its_call`
+- [x] Regression: the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add (rulings 3, point 4) → `tests/test_plan_order_repairs.py::test_the_push_path_judges_only_the_late_rows_of_a_repaired_test`; fixed file `.hooks/plan_order_full.py`
+- [x] Regression: a Python test whose name the old or the new file binds twice is a new test (rulings 3, point 5) → `tests/test_plan_order_repairs.py::test_a_python_test_that_a_file_defines_twice_is_a_new_test`; fixed file `.hooks/py_test_boundaries.py`
 - [x] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
 - [x] new rule code goes in `.hooks/plan_order_full.py`, `.hooks/plan_order.py` gets the range helpers and the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
 - [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base origin/develop` measures it
@@ -155,14 +155,14 @@ All else is exactly as on the base.
 
 Result: Passed
 Evidence: On the first base of this branch, `d9f225779`, a scratch run of `order_problem` in fixture projects shows #1614 in both paths, #1586 as a replay candidate and as a refusal of #1611, and the ID `3a9b1c2` as a file of a row. The branch is now rebased on `origin/develop` `6f4e47b32`. The two faults of the second read have red tests on the code before their fix.
-Execution: One builder. Order: this plan, all red tests, then one fix commit for each issue, then the rule text and the record. All red tests come first because the rows name the same files. The two repairs after the second read each add a red test commit and then a fix commit. The coordinator runs the review.
+Execution: One builder. Order: this plan, all red tests, then one fix commit for each issue, then the rule text and the record. All red tests come first because the rows name the same files. The repairs after the second and the third read each add red tests first and then one commit for each fix. The coordinator runs the review.
 
 ## Risks + recovery
 
 - Existing tests: `tests/test_plan_order.py`, `tests/test_plan_order_pin.py`, `tests/test_plan_order_join.py`, `tests/test_plan_order_release.py`, `tests/test_plan_order_gitlab_release.py`, `tests/test_independent_failures.py`, `tests/test_row_rule_invariants.py`, `tests/test_format_only_ui.py`, `tests/test_fold.py` and the `tests/test_regression_red*.py` files reach the changed functions. No expected value changes.
 - Other callers: `fold` calls `row_first_change` and `first_test_commit`; its decision says what it keeps apart.
 - Cost: the repair reads run only after a refusal. The moved-test rule reads the old plan text for a row whose test the branch adds; it reads files and commits only when the old plan names that test at another path.
-- Size: `.hooks/plan_order.py` has 991 lines, `.hooks/plan_order_full.py` 659, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 939 and `.hooks/py_test_boundaries.py` 710.
+- Size: `.hooks/plan_order.py` has 991 lines, `.hooks/plan_order_full.py` 669, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 979 and `.hooks/py_test_boundaries.py` 735.
 - Shared reach: the work on #1807 landed first; this branch is rebased on it, and the fix of #1549 was written again on its code.
 - Paths outside the project: none.
 - Limit: when a language has no replay on the machine that checks, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
