@@ -140,6 +140,8 @@ pub enum Script {
 pub(super) struct Live {
     file: Option<String>,
     folder: Option<String>,
+    /// The folder in which Bun starts in the mode for production.
+    mode: Option<String>,
     is_folder_hidden: bool,
     scripts: Vec<Script>,
     packaged: Vec<(String, String)>,
@@ -148,6 +150,8 @@ pub(super) struct Live {
 pub(super) struct Ask<'a> {
     /// The text of a script of the nearest `package.json`.
     pub packaged: &'a dyn Fn(&str, &str) -> Option<String>,
+    /// If a folder holds a file.
+    pub has: &'a dyn Fn(&str, &str) -> bool,
     pub unmerged: &'a dyn Fn(&Script) -> Option<String>,
 }
 
@@ -359,7 +363,9 @@ impl Live {
     }
 
     fn given(&mut self, call: &Call) {
-        call.files.iter().for_each(|word| self.file(&word.text));
+        let files = call.files.iter().map(|word| &*word.text);
+        let files = files.filter(|path| !path.starts_with("/dev/"));
+        files.for_each(|path| self.file(path));
     }
 
     /// Bun reads the file of the mode by itself.
@@ -369,8 +375,7 @@ impl Live {
             value.is_some_and(|value| value.trim_matches(['"', '\'']) == "production")
         };
         if call.assignments.iter().any(|word| mode(&word)) {
-            self.file
-                .get_or_insert_with(|| ".env.production".to_owned());
+            self.mode = Some(self.folder.clone().unwrap_or_default());
         }
     }
 
@@ -424,7 +429,13 @@ impl Live {
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
-        let file = self.file?;
+        let of_mode = || {
+            let folder = self.mode.as_ref()?;
+            let names = [".env.production.local", ".env.production"];
+            let found = names.into_iter().find(|name| (ask.has)(folder, name))?;
+            Some(found.to_owned())
+        };
+        let file = self.file.or_else(of_mode)?;
         let mut scripts = self.scripts;
         for (folder, name) in self.packaged {
             if starts_script(&folder, &name, ask, 0) {

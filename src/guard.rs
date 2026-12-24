@@ -50,6 +50,8 @@ pub struct Place<'p> {
     pub in_background: bool,
     /// The text of a script of the package in a folder.
     pub packaged: &'p dyn Fn(&str, &str) -> Option<String>,
+    /// If a folder holds a file.
+    pub has: &'p dyn Fn(&str, &str) -> bool,
     /// Why a script is not the one of the base branch.
     pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,
 }
@@ -145,6 +147,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
     }
     let ask = Ask {
         packaged: place.packaged,
+        has: place.has,
         unmerged: &|script| (place.unmerged)(base().as_deref(), script),
     };
     if let Some(refusal) = live.refusal(&ask)

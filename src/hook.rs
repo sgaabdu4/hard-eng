@@ -75,6 +75,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 },
                 in_background: *in_background,
                 packaged: &|folder, name| live_data::packaged(&event.cwd, folder, name),
+                has: &|folder, name| event.cwd.join(folder).join(name).is_file(),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };
             guard::refusal(command, &place).map(Reply::Deny)
