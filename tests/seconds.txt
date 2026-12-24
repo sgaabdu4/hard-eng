@@ -118,3 +118,4 @@
 3 model_calls
 20 test_rules
 6 dead_code
+3 planted
