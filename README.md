@@ -275,6 +275,7 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - `js-lint` judges whole files. A file whose bytes are those of its formatted base has no change of its own, so its findings are left out, and `check` says `js-lint: <count> with no change but the format, <count> left out`. With one other change the lint judges the whole file.
 - `js-types` judges a package, and each of its findings stays.
 - A run with no such finding starts no format tool for this. A run with one starts it for the files that a job asks about, and for each file one time.
+
 ## Python, shell scripts and workflow files in check
 
 `hard-eng check` judges the changed files of these kinds in each project, also in one with no JavaScript package. A job runs only when the change has a file for it. `py-format`, `py-lint` and `shell` judge the whole changed file, as `js-lint` does. `py-types` and `workflows` judge all files that belong together, because one file can break another one.
@@ -298,6 +299,16 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - A file that a tool wrote and a file in `.agents/`, `.claude/` or `.hooks/` is named and not judged.
 - A program that is not installed is owed (`no-tool`) with the command that installs it, and `check` ends with exit 1. A report that cannot be read is no pass.
 - `py-lint.evidence.json` and the files of the other jobs hold the files, the findings and the reports of the programs.
+
+## The design library
+
+A project names its screen folders in `hard-eng.json`: `"screens": {"pages": ["apps/web/app"], "library": ["packages/ui/src"]}`. Both lists are optional. A project with no `screens` field gets no job and no finding. The job `design` of `hard-eng check` then holds these rules. `limits.md` says what they do not read.
+
+- A part of the library is an exported component of a `tsx`, `jsx` or `js` file, a `.vue`, `.svelte` or `.astro` file, a public widget class in Dart, or a `View` struct in Swift. A new, removed or renamed part, a second part with the same name and a new library folder need the person's yes. A moved part owes nothing. The finding prints the record for `hard-eng ask` and names the closest part that exists. The yes is for the act `design-part:<name>` on the branch.
+- A CI runner holds no answer of a person. There the job names what needs a yes and does not judge it, and `hard-eng decide` and `hard-eng merge` refuse the pull request until this machine holds the yes.
+- A new page of a Next, SvelteKit or Astro app in a `pages` folder uses a template of the library, itself or through its layout. A template is a part in a `templates` folder, or one with a name such as `PageFrame`, `PageShell`, `AppLayout` or `...Template`. An old page is counted. A page whose imports cannot be followed is named as not judged.
+
+`hard-eng parts "<job in plain words>"` lists the parts and then the templates that fit the job, the best first, each with the first line of the comment above it. It uses no network and no model.
 
 ## A check of a whole project
 
@@ -401,6 +412,7 @@ A merge ends with the exact `hard-eng delivered` command, because the run of the
 - `--wait <seconds>` asks again every 10 seconds. It prints one line at the start and one when the reason changes. It does not wait when no run can change the answer, such as a cancelled run with no newer run.
 
 The token in `GITHUB_TOKEN` needs the rights `pull-requests: read` and `actions: read`.
+
 ## Review
 
 `hard-eng review --base <commit> [--root <dir>]` runs the review loop of a branch. The program starts no model and makes no network call: the session that wrote the change hands the printed brief to a separate reviewer session and brings back its reply.
@@ -804,6 +816,7 @@ Each start gives `--suppress-analytics`, because Dart otherwise writes a client 
 - A report that is cut off is invalid.
 
 `hard-eng format` writes the format of the changed Dart files too. `dart_format::run` asks `dart format --output=json` for the formatted text of the given files and names each file whose bytes differ. It writes no file of the project. A file with no result, a warning and a nonzero exit are invalid.
+
 ## Supply chain checks
 
 Two jobs of `hard-eng check` keep leaked secrets and unsafe packages out of a change of a TypeScript project: `secrets` and `packages`. Neither sends a request. The readers are in `src/secrets.rs` and `src/packages.rs`, the jobs in `src/supply.rs`. The tests use a stand-in for each tool and recorded reports, so they need no network. A build with debug assertions takes the tools from the folder in `HARD_ENG_TEST_SCANNERS`; a release build does not read that variable.
