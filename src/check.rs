@@ -356,9 +356,16 @@ pub(crate) fn run_checks(
         store: store.as_ref(),
         key: secrets_key.clone(),
         is_same: &|| {
-            refusal.is_none()
-                && hasher.hash().is_ok_and(|now| now == context.tree)
-                && own_key(&context, jobs::SECRETS) == secrets_key
+            refusal.is_none() && hasher.hash().is_ok_and(|now| now == context.tree) && {
+                let own = std::slice::from_ref(&context.dir);
+                key::Disk::read(&context.root, context.has_package, context.store, own).is_ok_and(
+                    |disk| {
+                        let (tree, base) = (&context.tree, &context.base);
+                        let now = diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk);
+                        secrets_key.as_ref() == Some(&now)
+                    },
+                )
+            }
         },
         changes: &context.changes,
         expected: &expected,
