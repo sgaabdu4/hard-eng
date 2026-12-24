@@ -149,7 +149,9 @@ def plans_reference_problem(
             unnamed = [name for name in visible if name not in lines]
             word, meant = _unread_brace(text, unnamed)
             if word and reference_problem(text, meant, body, unchanged_note):
-                partly = set(visible).intersection(_written_out(word)[1][0][1])
+                partly = [
+                    path for path in _written_out(word)[1][0][1] if path in visible
+                ]
                 missed = f"does not name the changed file `{meant[0]}`"
                 found.append(
                     Problem(

@@ -712,7 +712,11 @@ def active_plan_errors(
         newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
-    if changed and re.search(r"\[[ xX]?\].*[-*+] \[[ xX]?\]", content):
+    if changed and any(
+        f"{bullet} [" in line.lstrip()[2:]
+        for line in content.split("\n")
+        for bullet in "-*+"
+    ):
         from plan_tests import joined_row_errors
 
         errors.extend(joined_row_errors(content))
