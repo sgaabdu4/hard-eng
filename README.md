@@ -20,6 +20,8 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 Each finding is one line of at most 300 bytes: the place, the rule, what is wrong and what to do, and the job. A longer message is cut, never the place, so only a path that is longer itself makes a longer line, and the evidence file holds the whole. Memory, disk and store numbers differ from run to run, so they show only with `HARD_ENG_STATS=1`, on the error output. Owed jobs with the same command are told together, with that command one time.
 
+Each command with `--base` compares with the commit that HEAD and the named commit share. So a branch that is behind is not judged on what only the other branch changed. With more than one shared commit it compares with the named commit. A checkout that holds only a part of the history can lack the shared commit. The command then refuses and names `git fetch --unshallow`.
+
 `hard-eng format --base <commit>` writes the format of the files that the format job of `check` judges for that base, with the pinned `bun fmt` and the program's own settings, and prints the count of files that it changed. It uses the same file list, the same file rule and the same tool start as the job, and it starts no other tool. It never follows a symbolic link; a hard link that was made before the command is not seen (see the limit on a changing path). On a failure, the program prints the formatter's own text and the exit is 1. It claims nothing else: no count and no advice. `--base` is required, as for `check`.
 
 `hard-eng verify --base <commit>` runs the tests of the picked packages with the pinned Bun. The program sets the flags and Bun writes a JUnit report and an LCOV report. The result comes only from those reports.

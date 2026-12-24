@@ -755,9 +755,9 @@ fn unix_seconds(text: &str) -> Option<i64> {
     Some(minutes * 60 + i64::from(time.second.unwrap_or(0)))
 }
 
-/// The text of `bun.lock` at `base`, `None` when the base has none.
+/// The text of `bun.lock` at the commit that HEAD shares with `base`, `None` when it has none.
 pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
-    let commit = git::resolve(root, base).map_err(|error| error.0)?;
+    let commit = git::compared(root, base).map_err(|error| error.0)?.from;
     let empty = if commit.len() == 64 {
         EMPTY_TREE_SHA256
     } else {

@@ -195,7 +195,7 @@
 - The project cannot name its screen folders yet. So `ui-atomic-layers`, `ui-base-elements-in-library`, `ui-disclosure-part`, `ui-screen-styling` and `ui-typed-values` read nothing, and `ui-loading-states` reads only `.arb` files. The evidence file names all six.
 - A finding whose first line is untouched stays old when another of its lines is edited, as long as the base file has the same finding at the same first line text. An old finding that moves to an added line blocks.
 - A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. Git compares contents only up to a limit on the product of new and removed files (`-l1000`, one million pairs). Above it only files with equal content are pairs, and the findings of the others are new.
-- The base is the named commit and not the point where the branch left it. A branch behind its base blocks on a finding that the base has already fixed, until the branch takes the newer base.
+- The base is the commit that the branch and the named commit share. A finding that the named commit has already repaired stays old on a branch that is behind.
 - Some rules end a line at a form feed, U+2028 and other characters that Git keeps inside a line. In a file with one of these, every finding is new.
 - An added line in an unread part blocks only in a language where every valid file of a measured set was read in full. The set is each different text file of up to 3 MB on one build machine: packages, SDKs and tools, not projects.
 
@@ -446,7 +446,8 @@
 - One `preload` in a form that cannot be named, or one other setting of that kind, ends every run with exit 1, although the jobs of `check` do not read it.
 - A test file that the project leaves out on purpose with `pathIgnorePatterns`, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
 - `Bun.spawn` of `bun test` inside a test reads the `bunfig.toml` of the project, not the copy.
-- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. When the package has a `tsconfig.json`, the file must be in its compiled files, and a changed line of it needs a test that loads it.
+- A tool setting at the root of a package, such as `eslint.config.js` or `vite.config.ts`, needs no test and no place in the compiled files. The names come from a closed list of 50 tools in `src/covered.rs`. Another `NAME.config.ts` is source like each other file.
+- When code of the project imports such a setting, it owes a test. Imports of tool settings and of tests do not count. A use in `package.json`, for example as an export for other packages, is not seen, so a function in such a file can go without a test.
 - A test file below the root that Git ignores, for example a built copy in `dist`, runs too and can fail.
 - A project of one package whose last source file is in another language than JavaScript or TypeScript, for example only `.vue`, has nothing that a test is owed for.
 - When one package becomes several, tests that stood in a folder with no source of its own, such as `test/` at the root, can go without a finding.

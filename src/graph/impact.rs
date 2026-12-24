@@ -169,7 +169,7 @@ impl<'a> Resolver<'a> {
     fn imports(&self, file: &str, source: &str, kind: Language) -> Option<Paths> {
         let mut found = Paths::new();
         let grammar = match kind {
-            Language::Python => tree_sitter_python::LANGUAGE,
+            Language::Python => tree_sitter_python::LANGUAGE.into(),
             Language::Dart => {
                 for uri in dart_uris(source)? {
                     if !uri.starts_with("dart:") {
@@ -182,24 +182,14 @@ impl<'a> Resolver<'a> {
                 }
                 return Some(found);
             }
-            Language::Script if file.ends_with("sx") => tree_sitter_typescript::LANGUAGE_TSX,
-            Language::Script => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+            Language::Script => script_grammar(file),
         };
         let text = |node: Node<'_>| source.get(node.byte_range());
-        visit(source, grammar.into(), |node| {
+        visit(source, grammar, |node| {
             match (kind, node.kind()) {
-                (Language::Script, "import_statement" | "export_statement") => {
-                    if let Some(value) = node.child_by_field_name("source") {
-                        self.script(file, literal(text(value)?)?, &mut found)?;
-                    } else if node.kind() == "import_statement" {
-                        return None;
-                    }
-                }
-                (Language::Script, "call_expression") => {
-                    let call = text(node.child_by_field_name("function")?)?;
-                    if matches!(call, "require" | "import" | "require.resolve") {
-                        let arg = node.child_by_field_name("arguments")?.named_child(0)?;
-                        self.script(file, literal(text(arg)?)?, &mut found)?;
+                (Language::Script, _) => {
+                    if let Some(spec) = script_spec(source, node)? {
+                        self.script(file, spec, &mut found)?;
                     }
                 }
                 (Language::Python, "import_from_statement") => {
@@ -234,6 +224,64 @@ impl<'a> Resolver<'a> {
         })?;
         Some(found)
     }
+}
+
+fn script_grammar(file: &str) -> tree_sitter::Language {
+    if file.ends_with("sx") {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    }
+}
+
+/// The name that a JavaScript or TypeScript node imports. The outer `None`: an import of which the
+/// text does not show the name.
+fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
+    let text = |node: Node<'_>| source.get(node.byte_range());
+    let named = match node.kind() {
+        "import_statement" => node.child_by_field_name("source")?,
+        "export_statement" => match node.child_by_field_name("source") {
+            Some(named) => named,
+            None => return Some(None),
+        },
+        "call_expression" => {
+            let call = text(node.child_by_field_name("function")?)?;
+            if !matches!(call, "require" | "import" | "require.resolve") {
+                return Some(None);
+            }
+            node.child_by_field_name("arguments")?.named_child(0)?
+        }
+        _ => return Some(None),
+    };
+    literal(text(named)?).map(Some)
+}
+
+/// Whether a script imports the file `target`. It does too when it holds the name of that file and
+/// one of its imports cannot be read.
+pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {
+    let without_ending = |path: &str| match path.rsplit_once('.') {
+        Some((stem, _)) if language(path) == Some(Language::Script) => stem.to_owned(),
+        _ => path.to_owned(),
+    };
+    let target = without_ending(target);
+    let name = target.rsplit('/').next().unwrap_or(&target);
+    if !source.contains(name) {
+        return false;
+    }
+    let dir = Path::new(file).parent().unwrap_or(Path::new(""));
+    let mut is_found = false;
+    let read = visit(source, script_grammar(file), |node| {
+        if let Some(spec) = script_spec(source, node)? {
+            let spec = without_ending(spec);
+            is_found |= if spec.starts_with('.') {
+                local(dir, &spec).is_some_and(|path| path == target)
+            } else {
+                spec.rsplit('/').next() == Some(name)
+            };
+        }
+        Some(())
+    });
+    is_found || read.is_none()
 }
 
 pub(crate) fn dart_uris(source: &str) -> Option<Vec<&str>> {

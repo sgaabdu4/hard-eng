@@ -1,7 +1,7 @@
 mod forced;
 mod impact;
 mod installed;
-pub(crate) use impact::{dart_uris, impact};
+pub(crate) use impact::{dart_uris, impact, imports_file};
 use installed::Lock;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
