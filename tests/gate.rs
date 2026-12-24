@@ -291,10 +291,37 @@ fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
     let file = root.join("src/lib.rs");
     fs::write(&file, "pub fn one() {}\n")?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
-    fs::write(&file, format!("#[{}(dead_code)]\nfn one() {{}}\n", "allow"))?;
-    let ran = world.gate_in(&root, &["lint"], &[])?;
-    assert_eq!(ran.code, Some(1));
-    assert!(ran.err.contains("switch-off"), "{}", ran.err);
+    let refused = |attribute: &str| -> Tested {
+        fs::write(&file, format!("{attribute}\nfn one() {{}}\n"))?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(1), "{attribute}");
+        assert!(ran.err.contains("switch-off"), "{attribute}: {}", ran.err);
+        assert!(ran.err.contains("src/lib.rs"), "{attribute}: {}", ran.err);
+        Ok(())
+    };
+    let plain = format!("#[{}(dead_code)]", "allow");
+    let off = "ignore";
+    for attribute in [
+        plain.clone(),
+        format!("#[cfg_attr(unix, {off})]"),
+        format!("#[cfg_attr(all(), {off})]"),
+        format!("#[cfg_attr(\n    any(unix, windows),\n    {off} = \"x\"\n)]"),
+    ] {
+        refused(&attribute)?;
+    }
+    let gone = root.join("src/a=gone.rs");
+    fs::write(&gone, "pub fn two() {}\n")?;
+    let added = hard_eng::work::tool_command(Path::new("git"), &root)
+        .args(["add", "-A"])
+        .status()?;
+    assert!(added.success());
+    refused(&plain)?;
+    fs::remove_file(gone)?;
+    refused(&plain)?;
+    std::os::unix::fs::symlink("nowhere.rs", root.join("src/link.rs"))?;
+    refused(&plain)?;
+    fs::write(&file, "#[cfg_attr(unix, inline)]\nfn ignore() {}\n")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
     Ok(())
 }
 
@@ -458,7 +485,9 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     let gate = &jobs["gate"];
     assert_eq!(
         gate["needs"],
-        json!(["proved", "lint", "build", "tests", "check", "verify"])
+        json!([
+            "proved", "stage", "lint", "build", "tests", "check", "verify"
+        ])
     );
     assert_eq!(
         gate["if"],
@@ -467,7 +496,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let asked = |event: &str, proved: &str, results: [&str; 5]| {
+    let told = |event: &str, proved: &str, results: [&str; 5], stage: [&str; 3]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
@@ -477,9 +506,27 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
                     .into_iter()
                     .zip(results),
             )
+            .envs(
+                ["STAGE", "STAGE_CHECK", "STAGE_VERIFY"]
+                    .into_iter()
+                    .zip(stage),
+            )
             .output()
             .map(|out| out.status.success())
     };
+    let asked = |event: &str, proved: &str, results: [&str; 5]| {
+        told(event, proved, results, ["success", "covered", "nothing"])
+    };
+    let skipped = ["success", "success", "success", "skipped", "skipped"];
+    for stage in [
+        ["success", "run", "covered"],
+        ["success", "covered", ""],
+        ["failure", "covered", "covered"],
+        ["cancelled", "", ""],
+        ["skipped", "", ""],
+    ] {
+        assert!(!told("push", "no", skipped, stage)?, "{stage:?}");
+    }
     let good = ["success"; 5];
     for event in ["pull_request", "workflow_dispatch", "push"] {
         assert!(asked(event, "", good)?, "{event}");
@@ -556,7 +603,7 @@ fn an_interrupt_of_the_gate_ends_the_file_that_runs_beside_the_others() -> Teste
     let told = r#"#!/bin/sh
 case "$*" in
     *--list*) printf 'one::works: test\nscreen_browser::works: test\n' ;;
-    *screen_browser::*) echo $$ > "$TESTS.beside"; exec sleep 60 ;;
+    *screen_browser::*) trap 'sleep 1; exit 1' TERM; echo $$ > "$TESTS.beside"; while :; do sleep 0.1; done ;;
     *) while [ ! -s "$TESTS.beside" ]; do sleep 0.05; done; touch "$TESTS.ready"; exec sleep 60 ;;
 esac
 "#;
