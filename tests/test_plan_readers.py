@@ -282,7 +282,8 @@ def draft_plans(root: Path) -> str:
     base = git(root, "rev-parse", "HEAD")
     text = draft_plan(plan_document(), "Clarification", "None")
     write(root, PLAN, text.replace("Blockers: None", LISTED))
-    write(root, "features/second/PLAN.md", draft_plan(plan_document(), "Later", "x"))
+    pending = plan_document().replace("Result: Passed", "Result: Pending", 1)
+    write(root, "features/second/PLAN.md", draft_plan(pending, "Approval", "None"))
     commit(root, "two draft plans")
     return base
 
@@ -294,7 +295,7 @@ def test_a_draft_check_prints_the_problems_and_passes(
     assert change_size.judged_stage(repository, base, "Draft", quick=False) == "Draft"
     shown = capsys.readouterr().out
     assert f"{PLAN}: waiting for:" in shown
-    assert "features/second/PLAN.md: Handoff must be Clarification or Approval" in shown
+    assert "features/second/PLAN.md: Baseline + execution: plan Result" in shown
 
 
 def test_the_draft_notice_shows_each_blocker(repository: Path) -> None:
