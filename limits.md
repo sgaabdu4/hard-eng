@@ -560,7 +560,7 @@ The others have limits:
 - On a Mac no job waits for memory. That is a rule of the owner, so several heavy checks at once can fill the memory of the Mac.
 - A fetch that is killed can leave a folder `.hard-eng-fetch.*` beside the program. A stop signal is answered when the running download ends.
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
-- Two builds of one commit were not compared byte for byte.
+- Two Linux builds of one commit in the same folder of one machine were equal byte for byte. Builds on two machines or in two folders, and two Mac builds, were not compared.
 - The version is `0.0.0` in each build that is no release, so only the SHA-256 tells two such builds apart.
 
 ## Limits of what a killed run leaves behind
