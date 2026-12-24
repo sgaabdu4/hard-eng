@@ -875,7 +875,7 @@ type NamedCase = (
 /// The start stands in a file that the job reaches in a way that is not read.
 #[test]
 fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Tested {
-    let cases: [NamedCase; 16] = [
+    let cases: [NamedCase; 19] = [
         (
             "vitest",
             "bunx vitest run",
@@ -987,6 +987,20 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
             "db.sh",
             &[("db.sh", "#!/bin/sh\nnpx supabase@3.8.0 db start\n")],
         ),
+        ("eval-script", "eval 'bun run db'", WORKFLOW, &[]),
+        ("retry-package-script", "retry 3 bun run db", WORKFLOW, &[]),
+        (
+            "retry-node",
+            "retry 3 node scripts/db.mjs",
+            "scripts/db.mjs",
+            &[
+                (
+                    "package.json",
+                    "{\"dependencies\":{\"vite\":\"7.0.0\"},\"scripts\":{\"db\":\"node scripts/db.mjs\"}}\n",
+                ),
+                ("scripts/db.mjs", "execSync(\"supabase start\");\n"),
+            ],
+        ),
     ];
     let mut bad = Vec::new();
     for (name, run, file, files) in cases {
@@ -1012,7 +1026,12 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
 fn a_project_where_nothing_can_start_the_backend_is_still_found() -> Tested {
     const TEMPLATE: &str = "/* To invoke locally:\n\n  1. Run `supabase start`\n  2. supabase start\n*/\n// supabase start\nDeno.serve(() => new Response(\"ok\"));\n";
     const EVENTS: &str = "import { supabase } from \"@/lib/supabase\";\nconst start = new Date();\nexport const next = () => supabase.from(\"events\").select(\"start\").gte(\"start\", start);\n";
-    let cases: [Case; 8] = [
+    let cases: [Case; 9] = [
+        (
+            "eval-echo",
+            "eval 'echo ready'\nretry 3 bun run test:journey",
+            &[],
+        ),
         (
             "status",
             "pytest",
