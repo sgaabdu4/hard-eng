@@ -680,7 +680,7 @@ def _verify_gitlab_files(
     from ship_scope import deferred_problem, plan_in
 
     if stage == "delivered" and (
-        problem := deferred_problem(resolved_root, resolved_plan, pull.base_ref)
+        problem := deferred_problem(resolved_root, resolved_plan, pull)
     ):
         raise ShippingError(problem)
     if not (policy["ui_paths"] or (stage == "delivered" and resolved_plan is None)):

@@ -8,6 +8,7 @@ from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
     _is_test,
+    acceptance_tests,
     is_plan_path,
     line_references,
     plan_status,
@@ -268,6 +269,22 @@ def note_regression_rows(root: Path, judged: list[Path]) -> None:
         asked = ("changed", str(root), str(held.get(("branch_point", str(root)))))
         names = KEPT.get("listings", {}).get(asked)
         held[("regression rows", str(root))] = (plans, names)
+
+
+def named_test_problem(root: Path, sections: dict[str, str]) -> None:
+    """Refuse a finished plan that names a test or a requirement that is not there."""
+    references, requirements = acceptance_tests(sections)
+    named = {"acceptance": references, **claimed_tests(sections)}
+    for line, found in named.items():
+        if missing := missing_tests(root, found):
+            raise ValueError(
+                f"{line} names tests that do not exist: " + ", ".join(missing)
+            )
+    if untested := untested_requirements(root, requirements):
+        raise ValueError(
+            "acceptance names unknown, retired or untested requirements: "
+            + ", ".join(untested)
+        )
 
 
 def unchanged_plan_test_problem(

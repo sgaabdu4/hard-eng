@@ -878,8 +878,9 @@ def deferred_stage(
     """#1028: the stage that the plans reach; a plan refusal waits until the gates have run, so their faults show in the same run, and the run still fails. A full check reads the spec run records, and one asked for Complete the real-service run records."""
     if not verify:
         return stage, []
-    from plans import ScopeError
+    from plans import ScopeError, note_targets
 
+    note_targets(root, base, stage, quick)
     records: list[str] = []
     if not quick:
         point = base or default_branch_point(root)
