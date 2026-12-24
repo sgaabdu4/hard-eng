@@ -113,7 +113,7 @@
 - The reverse property test of `%` in `tests/forms.rs` does not mix `%` with `.` or `/` in one text. Separate tests cover them.
 - `src/git.rs` and `src/tools.rs` check tool output and the tool lock with forms of their own, which are not the same as the owner in `src/forms.rs`.
 - `is_key` in `src/store.rs` is a copy of the digest form in `src/forms.rs`. A later slice moves it.
-- No command calls the batch decision in `src/batch.rs` or its reader in `src/batch_git.rs` yet. The reader makes the joins. The program that calls it must check each joined tree, store the results and answer for the pass of each member.
+- `hard-eng batch` calls the batch decision in `src/batch.rs` through its reader in `src/batch_git.rs`. The reader makes the joins. The command checks each joined tree and answers for the pass of each member (see the batch command limits).
 - In the batch decision, a job name such as `test (ubuntu)` does not follow the name form, so the reader must give a job a name in that form.
 - The joins of a batch need Git 2.45 or later. With an older Git the reader refuses the first join.
 - The reads and joins of a batch use no setting or attribute file of the clone, the person or the machine. A merge driver that only the clone has does not run, so a file that needs it can be a conflict in the batch and none in the clone.
@@ -185,6 +185,22 @@
 - The delivery target of a project (stop at an open pull request, or merge) is not read yet. Who runs `merge` decides it.
 - `merge` reads no approval of a person and no open review thread. A branch rule of the host must ask for them.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.
+
+## Batch command limits
+
+- Only `js-test` and `js-types` are judged. A Dart app gets no answer. Format, lint, added switch-offs and changed-line coverage of the joined tree are left to the checks of the joined pull request.
+- The rule that a package may not lose all its test files compares with the base. The batch does not judge it, so two pull requests that each remove a part of the tests can stay together. The checks of the joined pull request find it.
+- Every package of the project is judged, also one that no pull request reaches. A package with no `tsconfig.json` is a failure of `js-types`, so the base fails.
+- A test run that writes a record with an invalid report, for example after a crash of the test runner, counts as a failure of `js-test`. The record does not tell a crash of the tool from a crash that the code made.
+- When a job of the joined tree fails, a pull request that fails alone over every package stops the batch, also when a later one repairs it. The program cannot place the fault without that check.
+- One run judges each tree. A test that fails only sometimes can set aside a pull request that has no fault.
+- Each check is a whole run of every package, one after the other, and the result store is not used. With one bad pull request among many, the count of runs grows with the logarithm of the list for each one that is set aside.
+- The heads are joined in the order of the command line. Another order can keep other pull requests.
+- The base branch, a head and the state of a pull request can change after they are read. The checks of the joined pull request judge the tree again.
+- The findings of a failed job are not printed, and their files are removed with the scratch folder.
+- Each checked tree leaves one commit in the clone that no name points to, and the run adds one with no file. Git removes them later.
+- A line about a refused pull request gives only the reason words and the job names of the decision. `hard-eng decide` gives the sentences.
+- When the host cannot be read, the error does not say which right of the token is missing.
 
 ## Plan limits
 
