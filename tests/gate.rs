@@ -299,7 +299,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
 
     let gate = &jobs["gate"];
-    assert_eq!(gate["needs"], json!(["lint", "tests"]));
+    assert_eq!(gate["needs"], json!(["proved", "lint", "tests"]));
     assert_eq!(
         gate["if"],
         json!("always()"),
@@ -307,15 +307,25 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let judged = |lint: &str, tests: &str| {
+    let asked = |event: &str, proved: &str, lint: &str, tests: &str| {
         Command::new("bash")
             .args(["-e", "-c", script])
+            .env("EVENT", event)
+            .env("PROVED", proved)
             .env("LINT", lint)
             .env("TESTS", tests)
             .output()
             .map(|out| out.status.success())
     };
+    let judged = |lint: &str, tests: &str| asked("pull_request", "", lint, tests);
     assert!(judged("success", "success")?);
+    assert!(asked("push", "no", "success", "success")?);
+    assert!(asked("push", "yes", "skipped", "skipped")?);
+    assert!(!asked("push", "yes", "failure", "skipped")?);
+    assert!(!asked("push", "yes", "skipped", "cancelled")?);
+    assert!(!asked("push", "no", "skipped", "skipped")?);
+    assert!(!asked("push", "", "skipped", "skipped")?);
+    assert!(!asked("pull_request", "yes", "skipped", "skipped")?);
     for bad in ["failure", "cancelled", "skipped", ""] {
         assert!(!judged(bad, "success")?, "lint {bad}");
         assert!(!judged("success", bad)?, "tests {bad}");
