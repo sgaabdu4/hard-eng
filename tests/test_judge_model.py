@@ -227,7 +227,15 @@ def test_a_run_with_another_default_judge_is_not_reused(
     assert _reused(tmp_path, earlier, _key("codex", named, judge)) is reused
 
 
-@pytest.mark.parametrize(("model", "kept"), [("claude-named-2", True), ("opus", False)])
+@pytest.mark.parametrize(
+    ("model", "kept"),
+    [
+        ("claude-named-2", True),
+        ("claude-named-2[1m]", True),
+        ("opus", False),
+        ("opus[1m]", False),
+    ],
+)
 def test_controls_are_kept_only_for_a_name_with_a_version(
     tmp_path: Path, model: str, kept: bool
 ) -> None:
