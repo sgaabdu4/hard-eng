@@ -13,8 +13,8 @@ Sources: issue #1459, read in full; the coordinator's task for the second part o
 Reviewer: a second reader still reads the issue, this plan and the change; the coordinator thread does that at the end.
 Deliverables: None
 
-- #1459, a new test file rates a change as big: In scope — a new file that a runner collects by its name, and that no other file loads, stays small
-- #1459, test lines in the 20-line limit: In scope — lines added to such a test file do not count
+- #1459, a new test file rates a change as big: In scope — a new test file that no other file loads stays small
+- #1459, test lines in the 20-line limit: In scope — lines added to a test do not count
 - #1459, a lock file change of an inner package: In scope — a `bun.lock` that only moves inner packages stays small
 
 ## Repository context
