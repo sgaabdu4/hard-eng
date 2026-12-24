@@ -103,10 +103,15 @@ fn has_header(comments: &str) -> bool {
     })
 }
 
+/// True for a source file with the name of a tool's output.
+pub(crate) fn has_generated_name(path: &str) -> bool {
+    NAMES.iter().any(|end| path.ends_with(end))
+}
+
 /// True for a file with the name of a tool's output, or with a tool's words in the comments above its first code.
 pub fn is_generated(path: &str, text: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if NAMES.iter().any(|end| name.ends_with(end)) || LOCKS.contains(&name) {
+    if has_generated_name(name) || LOCKS.contains(&name) {
         return true;
     }
     let Some(language) = language(path) else {
