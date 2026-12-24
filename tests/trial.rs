@@ -34,6 +34,7 @@ const JOBS: [&str; 9] = [
     "risky-code",
     "js-test",
     "changed-lines-covered",
+    "test-rules",
 ];
 const PACKAGES: [&str; 3] = ["packages/app-one", "packages/consumer", "packages/shared"];
 const TESTS: [&str; 7] = [
@@ -1028,8 +1029,8 @@ fn a_ci_job_that_the_host_did_not_run_is_refused_by_decide() -> Tested {
     let (stage, why) = refusal(trial.walk(PUSH, None)?)?;
     assert_eq!(stage, Stage::Decide);
     let refused: Vec<&str> = why.lines().filter(|line| line.contains(": job ")).collect();
-    let missing =
-        ["js-test", "changed-lines-covered"].map(|job| format!("job-missing: job {job}: "));
+    let missing = ["js-test", "changed-lines-covered", "test-rules"]
+        .map(|job| format!("job-missing: job {job}: "));
     assert_eq!(refused.len(), missing.len(), "{why}");
     for line in missing {
         assert!(why.contains(&line), "{line} is not in {why}");
