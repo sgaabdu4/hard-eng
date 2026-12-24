@@ -100,16 +100,9 @@ pub(super) fn parse(event: &str) -> Parsed {
 }
 
 impl Event {
-    fn is_fired_by(&self, write: Action) -> bool {
-        self.action.is_none_or(|wanted| {
-            wanted == write
-                || write == Action::Upsert && matches!(wanted, Action::Create | Action::Update)
-        })
-    }
-
     /// `ids` is `None` for a call that does not show its target.
     pub(super) fn fit(&self, kind: Kind, action: Action, ids: Option<&Ids>) -> Fit {
-        if self.kind != kind || !self.is_fired_by(action) {
+        if self.kind != kind || self.action.is_some_and(|it| it != action) {
             return Fit::No;
         }
         let Some(ids) = ids else {
