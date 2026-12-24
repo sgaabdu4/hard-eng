@@ -233,6 +233,73 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 }
 
 #[test]
+fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
+    let project = Project::new("plan-test-waits")?;
+    let old = "packages/app/old.test.ts";
+    let python = "packages/app/test_total.py";
+    let rows = [
+        test_row("there", "test", old, "is old"),
+        test_row("absent", "test", old, "is shown"),
+        regression_row("red", old, "keeps the total", FIX),
+    ];
+    project.write(&[(CRITERIA, &criteria(&rows))])?;
+    let told = project.plan("plan")?;
+    told.says(
+        0,
+        &[
+            "row 2 (absent): waiting: packages/app/old.test.ts holds no test of this name",
+            "row 3 (red): waiting: packages/app/old.test.ts holds no test of this name",
+            "3 rows, 2 wait for",
+        ],
+    );
+    told.lacks(&["row 1 ", "is shown"]);
+    let rows = [
+        test_row("other", "test", python, "x"),
+        test_row("pinned", "pin", old, "is new"),
+    ];
+    project.write(&[(CRITERIA, &criteria(&rows))])?;
+    project.plan("plan")?.says(
+        1,
+        &[
+            &format!("row 1: {python} is not a test file that this command can read"),
+            "row 2 (pinned): the base holds no test of this name in packages/app/old.test.ts",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_pin_needs_its_test_at_the_base_and_not_only_the_file() -> Tested {
+    let project = Project::new("plan-pin")?;
+    let old = "packages/app/old.test.ts";
+    let both = "import { test } from \"bun:test\";\ntest(\"is old\", () => {});\ntest(\"is late\", () => {});\n";
+    let rows = [
+        test_row("old", "pin", old, "is old"),
+        test_row("late", "pin", old, "is late"),
+    ];
+    project.commit(&[(CRITERIA, &criteria(&rows)), (old, both)])?;
+    let told = project.plan("verify")?;
+    told.says(1, &["row 2 (late): the base holds no test of this name in"]);
+    told.lacks(&["row 1 "]);
+    let landed = project.commit(&[])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["verified 2 rows"]);
+    let renamed = [
+        test_row("old", "pin", old, "is older"),
+        test_row("late", "pin", old, "is late"),
+    ];
+    project.commit(&[
+        (CRITERIA, &criteria(&renamed)),
+        (old, &both.replace("is old", "is older")),
+    ])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["verified 2 rows"]);
+    Ok(())
+}
+
+#[test]
 fn a_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> Tested {
     let project = Project::new("plan-proved")?;
     let before = git(&project.top, &["worktree", "list"])?;
@@ -358,10 +425,10 @@ fn every_fault_of_the_rows_is_told_in_one_run_and_no_test_starts() -> Tested {
             "row 7 (late): no commit since the base changes bun.lock",
             "row 7 (late): no commit after the one that adds the test changes a file of proof.fixes",
             "row 8 (was): the base already holds this test",
-            "owed: the runs of 1 regression tests",
+            "owed: the run of row 1 (total-is-kept)",
         ],
     );
-    told.lacks(&["proved;", "row 1 "]);
+    told.lacks(&["proved;", "row 1 (total-is-kept): "]);
     Ok(())
 }
 
@@ -377,21 +444,106 @@ fn a_change_that_is_not_committed_is_refused() -> Tested {
 }
 
 #[test]
-fn a_history_with_a_merge_is_refused_by_its_commit() -> Tested {
+fn a_row_is_proved_through_a_merge_from_either_side() -> Tested {
     let project = Project::new("plan-merge")?;
-    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    let old = project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
     git(&project.top, &["checkout", "-q", "-b", "side"])?;
-    project.commit(&[("side.txt", "side\n")])?;
+    let side = project.commit(&[("side.txt", "side\n")])?;
     git(&project.top, &["checkout", "-q", "main"])?;
     project.commit(&[(FIX, FIXED)])?;
+    git(&project.top, &["branch", "fixed"])?;
     git(&project.top, &["merge", "-q", "--no-edit", "side"])?;
-    let merge = git(&project.top, &["rev-parse", "HEAD"])?;
-    project.plan("verify")?.says(
+    let red = |commit: &str| {
+        format!("proved; the test of {TEST} fails on the old code (commit {commit})")
+    };
+    project.plan("verify")?.says(0, &[&red(&old)]);
+    git(&project.top, &["checkout", "-q", "side"])?;
+    git(&project.top, &["merge", "-q", "--no-edit", "fixed"])?;
+    project.commit(&[("later.txt", "later\n")])?;
+    project.plan("verify")?.says(0, &[&red(&side)]);
+    Ok(())
+}
+
+#[test]
+fn a_merge_that_brings_the_test_and_its_fix_together_proves_nothing_that_did_not_run() -> Tested {
+    let project = Project::new("plan-merge-late")?;
+    git(&project.top, &["checkout", "-q", "-b", "side"])?;
+    project.commit(&[
+        (CRITERIA, &criteria(&[total_row()])),
+        (TEST, &plain_test()),
+        (FIX, FIXED),
+    ])?;
+    git(&project.top, &["checkout", "-q", "main"])?;
+    project.commit(&[("own.txt", "own\n")])?;
+    git(&project.top, &["merge", "-q", "--no-edit", "side"])?;
+    let told = project.plan("verify")?;
+    told.says(
         1,
-        &[&format!(
-            "the history since the base is not one line: {merge}. Next step: fetch the whole history"
-        )],
+        &["no commit after the one that adds the test changes a file of proof.fixes"],
     );
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
+fn a_row_that_the_default_branch_or_the_base_branch_of_the_project_holds_is_settled() -> Tested {
+    let project = Project::new("plan-landed-elsewhere")?;
+    git(&project.top, &["checkout", "-q", "-b", "develop"])?;
+    project.commit(&[("own.txt", "own\n")])?;
+    git(&project.top, &["checkout", "-q", "main"])?;
+    let hotfix = project.commit(&[
+        (CRITERIA, &criteria(&[total_row()])),
+        (TEST, &plain_test()),
+        (FIX, FIXED),
+    ])?;
+    git(&project.top, &["checkout", "-q", "develop"])?;
+    let develop = git(&project.top, &["rev-parse", "HEAD"])?;
+    git(&project.top, &["merge", "-q", "--no-edit", "main"])?;
+    let settled = "row 1 (total-is-kept): settled";
+    let refused = "changes a file of proof.fixes";
+    project.plan_from(&develop, "verify")?.says(1, &[refused]);
+    let main = "refs/remotes/origin/main";
+    git(&project.top, &["update-ref", main, &hotfix])?;
+    git(
+        &project.top,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
+    )?;
+    project.plan_from(&develop, "verify")?.says(0, &[settled]);
+
+    let own = regression_row("own", "packages/app/own.test.ts", "is own", FIX);
+    project.commit(&[
+        (CRITERIA, &criteria(&[total_row(), own])),
+        (
+            "packages/app/own.test.ts",
+            &test_text("is own", "expect(sum(1, 1)).toBe(2);"),
+        ),
+        (FIX, &format!("{FIXED}// again\n")),
+    ])?;
+    let told = project.plan_from(&develop, "verify")?;
+    told.says(1, &["row 2 (own): ", refused]);
+    told.lacks(&["row 1 (total-is-kept): no"]);
+
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    project
+        .plan_from(&project.base, "verify")?
+        .says(1, &["row 2 (own): ", refused]);
+    git(
+        &project.top,
+        &["update-ref", "refs/remotes/origin/develop", &landed],
+    )?;
+    project
+        .plan_from(&project.base, "verify")?
+        .says(1, &["row 2 (own): ", refused]);
+    git(&project.top, &["checkout", "-q", "--detach", &project.base])?;
+    let base = project.commit(&[(
+        "hard-eng.json",
+        "{\"schema_version\":1,\"base_branch\":\"develop\",\"deploy_units\":[]}\n",
+    )])?;
+    git(&project.top, &["checkout", "-q", "develop"])?;
+    git(&project.top, &["merge", "-q", "--no-edit", &base])?;
+    project
+        .plan_from(&base, "verify")?
+        .says(0, &[settled, "row 2 (own): settled"]);
     Ok(())
 }
 
@@ -552,7 +704,7 @@ fn a_test_that_changes_after_it_failed_is_not_proved() -> Tested {
         1,
         &[
             &format!("the test in {TEST} has another text than at the commit {old}"),
-            "owed: the runs of 1 regression tests",
+            "owed: the run of row 1 (total-is-kept)",
         ],
     );
     told.lacks(&["proved;"]);
@@ -899,5 +1051,226 @@ fn wrong_words_print_the_usage_of_plan_and_exit_with_2() -> Tested {
         1,
         &["features/none.json is not a regular file of the project"],
     );
+    Ok(())
+}
+
+#[test]
+fn an_unchanged_commit_is_answered_from_the_stored_proof_and_starts_no_test() -> Tested {
+    let project = Project::new("plan-stored")?;
+    let marker = project.top.with_file_name("ran.txt");
+    let test = plain_test().replace(
+        "test(\"",
+        &format!("import {{ appendFileSync }} from \"node:fs\";\nappendFileSync({marker:?}, \"x\");\ntest(\""),
+    );
+    let runs = || {
+        fs::read_to_string(&marker)
+            .map(|text| text.len())
+            .unwrap_or(0)
+    };
+    project
+        .proved_in(&test, FIXED)?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    assert_eq!(runs(), 2);
+    project.plan("verify")?.says(
+        0,
+        &[
+            "row 1 (total-is-kept): proved",
+            "verified 1 rows",
+            "This is the stored result; no test ran.",
+        ],
+    );
+    assert_eq!(runs(), 2);
+
+    git(&project.top, &["reset", "-q", "--soft", &project.base])?;
+    project.commit(&[])?;
+    project
+        .plan("verify")?
+        .says(0, &["This is the stored result; no test ran."]);
+    assert_eq!(runs(), 2, "one commit with the same files needs no new run");
+
+    project.write(&[(FIX, BROKEN)])?;
+    project
+        .plan("verify")?
+        .says(1, &["the working tree is not the tree of HEAD"]);
+    project.write(&[(FIX, FIXED)])?;
+    project
+        .plan("verify")?
+        .says(1, &["no commit after the one that adds the test"]);
+    Ok(())
+}
+
+#[test]
+fn a_stored_proof_does_not_hold_for_another_byte() -> Tested {
+    let project = Project::new("plan-stored-byte")?;
+    project
+        .proved_in(&plain_test(), FIXED)?
+        .says(0, &["verified 1 rows"]);
+    project.commit(&[(
+        FIX,
+        "export const sum = (a: number, b: number): number => a * b;\n",
+    )])?;
+    let told = project.plan("verify")?;
+    told.says(1, &["on the head the test fails"]);
+    told.lacks(&["stored result"]);
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_follows_the_new_title_of_its_test() -> Tested {
+    let project = Project::new("plan-renamed")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    let new_name = "keeps the whole total";
+    let new_row = criteria(&[regression_row("total-is-kept", TEST, new_name, FIX)]);
+    let settled = "row 1 (total-is-kept): settled; the base holds the same row, and its test has a new title and the same text";
+    let renamed = plain_test().replace(NAME, new_name);
+    project.commit(&[(TEST, &renamed), (CRITERIA, &new_row)])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(0, &[settled]);
+    told.lacks(&[new_name]);
+
+    git(&project.top, &["reset", "-q", "--hard", &landed])?;
+    let moved = "packages/app/moved.test.ts";
+    git(&project.top, &["mv", TEST, moved])?;
+    let row = criteria(&[regression_row("total-is-kept", moved, new_name, FIX)]);
+    project.commit(&[(moved, &renamed), (CRITERIA, &row)])?;
+    project.plan_from(&landed, "verify")?.says(0, &[settled]);
+
+    git(&project.top, &["reset", "-q", "--hard", &landed])?;
+    let stale = project.commit(&[(TEST, &renamed)])?;
+    project.commit(&[(CRITERIA, &new_row)])?;
+    project.plan_from(&stale, "verify")?.says(0, &[settled]);
+    Ok(())
+}
+
+#[test]
+fn a_landed_row_with_a_new_title_and_another_text_is_not_settled_and_its_step_works() -> Tested {
+    let project = Project::new("plan-renamed-changed")?;
+    project.proved_in(&plain_test(), FIXED)?;
+    let landed = git(&project.top, &["rev-parse", "HEAD"])?;
+    let new_name = "keeps the whole total";
+    let empty = test_text(new_name, "expect(1).toBe(1);");
+    let row = criteria(&[regression_row("total-is-kept", TEST, new_name, FIX)]);
+    let refused = "row 1 (total-is-kept): the base holds this row with another test, and the two tests have different texts";
+    project.commit(&[(TEST, &empty), (CRITERIA, &row)])?;
+    let told = project.plan_from(&landed, "verify")?;
+    told.says(1, &[refused, "Next step: give the test the text that it has at the base, or give this row the kind test."]);
+    told.lacks(&["settled", "changes packages/sum/index.ts"]);
+
+    git(&project.top, &["reset", "-q", "--hard", &landed])?;
+    let stale = project.commit(&[(TEST, &empty)])?;
+    project.commit(&[(CRITERIA, &row)])?;
+    project.plan_from(&stale, "verify")?.says(1, &[refused]);
+    project.commit(&[(
+        CRITERIA,
+        &criteria(&[test_row("total-is-kept", "test", TEST, new_name)]),
+    )])?;
+    project
+        .plan_from(&stale, "verify")?
+        .says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
+fn a_test_file_that_is_no_text_hides_no_other_fault() -> Tested {
+    let project = Project::new("plan-no-text")?;
+    let odd = "packages/app/odd.test.ts";
+    let rows = [
+        total_row(),
+        test_row("odd", "test", odd, "x"),
+        test_row("absent", "test", "packages/app/old.test.ts", "one"),
+        test_row("gone", "test", "packages/app/gone.test.ts", "x"),
+    ];
+    fs::write(project.root.join(odd), [b'/', b'/', 0xff, b'\n'])?;
+    project.commit(&[(CRITERIA, &criteria(&rows)), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project.plan("verify")?.says(
+        1,
+        &[
+            &format!("row 2 (odd): {odd} is not UTF-8 text. Next step: save it as UTF-8."),
+            "row 3 (absent): packages/app/old.test.ts holds no test of this name",
+            "row 4: proof.file names packages/app/gone.test.ts",
+            "owed: the run of row 1 (total-is-kept)",
+        ],
+    );
+    fs::write(project.root.join(CRITERIA), [b'{', 0xff, b'}'])?;
+    for moment in ["plan", "verify"] {
+        project.commit(&[])?;
+        project
+            .plan(moment)?
+            .says(1, &[&format!("{CRITERIA} is not UTF-8 text")]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_is_named_by_its_groups_and_only_in_their_order() -> Tested {
+    let project = Project::new("plan-groups")?;
+    let body = |check: &str| format!("it(\"{NAME}\", () => {{ {check} }});");
+    let test = format!(
+        "import {{ describe, expect, it }} from \"bun:test\";\nimport {{ sum }} from \"@t/sum\";\ndescribe(\"calls\", () => {{\n  describe(\"sums\", () => {{ {} }});\n  {}\n}});\n",
+        body("expect(sum(2, 3)).toBe(5);"),
+        body("expect(sum(2, 0)).toBe(2);"),
+    );
+    let named = |name: &str| criteria(&[regression_row("total-is-kept", TEST, name, FIX)]);
+    project.commit(&[
+        (CRITERIA, &named("calls > sums > keeps the total")),
+        (TEST, &test),
+    ])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project
+        .plan("verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    for (name, why) in [
+        (
+            "sums > calls > keeps the total",
+            "holds no test of this name",
+        ),
+        ("sums > keeps the total", "holds no test of this name"),
+        (NAME, "holds this test name more than one time"),
+    ] {
+        project.commit(&[(CRITERIA, &named(name))])?;
+        project.plan("verify")?.says(1, &[why, "group > test"]);
+    }
+    project.commit(&[(CRITERIA, &named("calls > keeps the total"))])?;
+    project
+        .plan("verify")?
+        .says(1, &["the test passes, so it does not catch the fault"]);
+    Ok(())
+}
+
+#[test]
+fn a_personal_setting_of_bun_does_not_reach_the_install_of_a_commit() -> Tested {
+    let project = Project::new("plan-home")?;
+    let home = project.top.with_file_name("home");
+    fs::create_dir_all(&home)?;
+    fs::write(home.join(".bunfig.toml"), "[install]\ndev = false\n")?;
+    let app = "packages/app/package.json";
+    let manifest = "{\"name\":\"@t/app\",\"version\":\"1.0.0\",\"devDependencies\":{\"@t/sum\":\"workspace:*\"}}\n";
+    project.commit(&[
+        (app, manifest),
+        (
+            "bun.lock",
+            &LOCK.replace("\"dependencies\"", "\"devDependencies\""),
+        ),
+        (CRITERIA, &criteria(&[total_row()])),
+        (TEST, &plain_test()),
+    ])?;
+    project.commit(&[(FIX, FIXED)])?;
+    let out = command::program()?
+        .args([
+            "plan",
+            "--base",
+            &project.base,
+            "--file",
+            CRITERIA,
+            "--moment",
+            "verify",
+        ])
+        .current_dir(&project.root)
+        .env("HOME", &home)
+        .output()?;
+    let told = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert!(told.contains("row 1 (total-is-kept): proved"), "{told}");
     Ok(())
 }
