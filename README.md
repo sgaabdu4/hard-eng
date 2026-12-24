@@ -331,7 +331,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 
-When the same text gives the values of a variable, or of `"$@"` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time.
+When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time.
 
 The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
 

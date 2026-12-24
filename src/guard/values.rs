@@ -1,5 +1,6 @@
-use super::shell::{Call, Part, RUN_TIME, Reading, Word};
+use super::shell::{Assigned, Call, Part, RUN_TEXT, RUN_TIME, Reading, SPACE, Word};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Range;
 
 /// The combinations that are judged for one command text; a word beyond them counts as built at run time.
 pub(super) const MOST: usize = 1000;
@@ -8,14 +9,23 @@ pub(super) const MOST: usize = 1000;
 type Values = BTreeSet<Vec<String>>;
 
 fn unknown() -> Values {
-    BTreeSet::from([vec![RUN_TIME.to_string()]])
+    BTreeSet::from([vec![RUN_TEXT.to_owned()]])
 }
 
 /// The call with the words that the shell would build, once for each combination of values.
 pub(super) fn calls(reading: &Reading, call: &Call, left: &mut usize) -> Vec<Call> {
+    let mut call = call.clone();
+    for part in call.words.iter_mut().flat_map(|word| &mut word.parts) {
+        if let Part::Variable { name, .. } = part
+            && let Some(argument) = reading.argument(name, call.at)
+        {
+            argument.clone_into(name);
+        }
+    }
     let function = reading.function(call.at);
-    let list = function.map_or_else(unknown, |function| {
-        let uses = |part: &Part| matches!(part, Part::Variable { name, .. } if name == "@");
+    let list = function.map_or_else(unknown, |(_, function)| {
+        let uses =
+            |part: &Part| matches!(part, Part::Variable { name, .. } if list_name(name) == "@");
         let mut parts = call.words.iter().flat_map(|word| &word.parts);
         if parts.any(uses) {
             arguments(reading, function, left)
@@ -23,14 +33,26 @@ pub(super) fn calls(reading: &Reading, call: &Call, left: &mut usize) -> Vec<Cal
             unknown()
         }
     });
-    with_values(reading, call, list, left)
+    with_values(reading, &call, list, left)
+}
+
+fn is_argument(name: &str) -> bool {
+    matches!(name.as_bytes(), [b'1'..=b'9'])
+}
+
+/// The list that a variable takes its words from.
+fn list_name(name: &str) -> &str {
+    if is_argument(name) { "@" } else { name }
 }
 
 fn with_values(reading: &Reading, call: &Call, list: Values, left: &mut usize) -> Vec<Call> {
     let mut lists = BTreeMap::new();
     for part in call.words.iter().flat_map(|word| &word.parts) {
         if let Part::Variable { name, .. } = part {
-            lists.insert(name.as_str(), reading.values(name, call.at));
+            for name in ["IFS", list_name(name)] {
+                let values = || reading.values(name, call.at);
+                lists.entry(name).or_insert_with(values);
+            }
         }
     }
     if lists.is_empty() {
@@ -93,13 +115,16 @@ fn arguments(reading: &Reading, function: &str, left: &mut usize) -> Values {
     }
 }
 
-/// A quoted variable stays one word; an unquoted one is split at white space and can match file names.
+/// A quoted variable stays one word; an unquoted one is split where `IFS` says and can match file names.
 fn split(word: &Word, choice: &HashMap<&str, Vec<String>>) -> Vec<Word> {
     if word.parts.is_empty() {
         return vec![word.clone()];
     }
     let mut found = Vec::new();
     let mut open: Option<String> = None;
+    let marks = choice.get("IFS").and_then(|values| values.first());
+    let marks = marks.filter(|marks| !marks.contains(RUN_TIME));
+    let marks = marks.map_or(SPACE, |marks| marks);
     for part in &word.parts {
         let (name, quoted) = match part {
             Part::Text(text) => {
@@ -108,7 +133,16 @@ fn split(word: &Word, choice: &HashMap<&str, Vec<String>>) -> Vec<Word> {
             }
             Part::Variable { name, quoted } => (name.as_str(), *quoted),
         };
-        for (at, value) in choice.get(name).into_iter().flatten().enumerate() {
+        let mut values = choice.get(list_name(name)).map_or(&[][..], |list| list);
+        if values != [RUN_TEXT]
+            && let Some(at) = name.parse::<usize>().ok().filter(|_| is_argument(name))
+        {
+            values = values.get(at - 1..at).unwrap_or_default();
+        }
+        if quoted && name != "@" {
+            open.get_or_insert_default();
+        }
+        for (at, value) in values.iter().enumerate() {
             if at > 0 {
                 found.extend(open.take());
             }
@@ -116,12 +150,12 @@ fn split(word: &Word, choice: &HashMap<&str, Vec<String>>) -> Vec<Word> {
                 open.get_or_insert_default().push_str(value);
                 continue;
             }
-            for (at, piece) in value.split([' ', '\t', '\n']).enumerate() {
+            for (at, piece) in value.split(|c| marks.contains(c)).enumerate() {
                 if at > 0 {
                     found.extend(open.take());
                 }
                 if !piece.is_empty() {
-                    let piece = piece.replace(['*', '?', '['], &RUN_TIME.to_string());
+                    let piece = piece.replace(['*', '?', '['], RUN_TEXT);
                     open.get_or_insert_default().push_str(&piece);
                 }
             }
@@ -132,28 +166,67 @@ fn split(word: &Word, choice: &HashMap<&str, Vec<String>>) -> Vec<Word> {
 }
 
 impl Reading {
-    /// The values that the assignments in the text give a variable at a place.
-    fn values(&self, name: &str, at: usize) -> Values {
+    /// The assignments in the text that can give a variable its value at a place, and whether one of them surely did.
+    fn given(&self, name: &str, at: usize) -> (bool, Vec<&Assigned>) {
         if ["*", name]
             .iter()
             .any(|name| self.unfollowed.contains(*name))
         {
-            return unknown();
+            return (false, Vec::new());
         }
-        let named = self.assigned.iter();
-        let named = named.filter(|one| one.name == name || one.name == "*");
+        let named = self.assigned.iter().filter(|one| one.name == name);
         let sure = named.clone().filter(|one| one.holds.contains(&at));
         let sure = sure.map(|one| one.at).max();
-        let mut found = if sure.is_some() {
-            Values::new()
-        } else {
-            unknown()
-        };
-        for one in named {
-            let is_later = one.at > at && !self.repeats(at);
-            if self.function(one.at).is_some() || Some(one.at) >= sure && !is_later {
-                found.extend(one.values.iter().map(|value| vec![value.clone()]));
+        let here = self.function(at);
+        let is_home = here.is_none() || sure.is_some_and(|sure| self.function(sure) == here);
+        let counts = |one: &&Assigned| {
+            let there = self.function(one.at).filter(|there| Some(*there) != here);
+            let mut locals = self.locals.iter();
+            if is_home
+                && there.is_some()
+                && locals.any(|(range, local)| local == name && range.contains(&one.at))
+            {
+                return false;
             }
+            if one.at < at {
+                return there.is_some() || Some(one.at) >= sure;
+            }
+            let again = |range: &Range<usize>| {
+                let is_set = sure.is_some_and(|sure| range.contains(&sure));
+                range.contains(&at) && (there.is_some() || !is_set)
+            };
+            let mut loops = self.loops.iter().filter(|range| range.contains(&one.at));
+            loops.any(again) || self.functions.iter().any(|(range, _)| again(range))
+        };
+        (sure.is_some(), named.filter(counts).collect())
+    }
+
+    /// The argument of the function that is all that a variable can hold at a place.
+    fn argument(&self, name: &str, at: usize) -> Option<&str> {
+        let (true, given) = self.given(name, at) else {
+            return None;
+        };
+        let [one] = &*given else {
+            return None;
+        };
+        let parts = one.values.iter().flat_map(|value| &value.parts);
+        match &*parts.collect::<Vec<_>>() {
+            [Part::Variable { name, .. }]
+                if is_argument(name) && self.function(one.at) == self.function(at) =>
+            {
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The values that the assignments in the text give a variable at a place.
+    fn values(&self, name: &str, at: usize) -> Values {
+        let (is_sure, given) = self.given(name, at);
+        let values = given.iter().flat_map(|one| &one.values);
+        let mut found: Values = values.map(|value| vec![value.text.clone()]).collect();
+        if !is_sure {
+            found.extend(unknown());
         }
         found
     }
