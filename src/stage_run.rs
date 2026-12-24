@@ -8,6 +8,8 @@ use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Stage, Verdict, plan};
 use crate::stage_host::{Ask, gather, job_spec};
+use crate::verify::Reports;
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -475,7 +477,12 @@ fn probe(
     }
 }
 
-pub type Owner<'a> = &'a dyn Fn(&Path, &str) -> Result<Keys, String>;
+/// Who computes the keys of the jobs of each host job, for a project and a base.
+#[derive(Clone, Copy)]
+pub struct Owners<'a> {
+    pub check: &'a dyn Fn(&Path, &str) -> Result<Keys, String>,
+    pub verify: &'a dyn Fn(&Path, &str, &Reports) -> Result<Keys, String>,
+}
 
 fn compared(
     record: &Record,
@@ -508,13 +515,13 @@ fn compared(
 fn key_line(
     job: &str,
     priors: Option<&Vec<Prior>>,
-    owner: &dyn Fn() -> Result<Keys, String>,
+    owner: &dyn Fn(&str) -> Result<Keys, String>,
     tree: &str,
     before: &str,
 ) -> String {
     let said = match priors.map(Vec::as_slice) {
         Some([prior]) => match &prior.found {
-            Found::Record(record) => compared(record, job, &owner(), tree, before),
+            Found::Record(record) => compared(record, job, &owner(job), tree, before),
             Found::NoArtifact => "no record".to_owned(),
             Found::Expired => "no record, the archive expired".to_owned(),
             Found::Unreadable(_) => "record not read".to_owned(),
@@ -530,9 +537,9 @@ pub fn report(
     place: &Place,
     host: &Host,
     listed: Option<Vec<&'static str>>,
-    owner: Owner,
+    owners: Owners,
 ) -> Vec<String> {
-    let mut lines = judged(push, place, host, listed, owner);
+    let mut lines = judged(push, place, host, listed, owners);
     if let Some(stop) = host.stopped() {
         lines.push(format!("stage: refused, {}", stop.word()));
     }
@@ -544,7 +551,7 @@ fn judged(
     place: &Place,
     host: &Host,
     listed: Option<Vec<&'static str>>,
-    owner: Owner,
+    owners: Owners,
 ) -> Vec<String> {
     let mut lines = vec!["stage: base-push".to_owned()];
     let held = match push.before() {
@@ -587,13 +594,8 @@ fn judged(
         return lines;
     };
     lines.push(format!("jobs: {}", names.len()));
-    let checked: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| jobs::host_job(name) == Some(jobs::CHECK_HOST))
-        .collect();
     let mut specs = Vec::new();
-    for name in names {
+    for name in names.iter().copied() {
         let spec = class_of(name).and_then(|class| {
             job_spec(
                 place.top,
@@ -611,7 +613,7 @@ fn judged(
             None => lines.push(format!("job {name}: run inputs-not-read")),
         }
     }
-    let candidates: Vec<String> = head.into_iter().collect();
+    let candidates: Vec<String> = head.iter().cloned().collect();
     let gathered = gather(
         &Ask {
             root: place.top,
@@ -642,10 +644,19 @@ fn judged(
             .iter()
             .map(verdict_line),
     );
-    let asked = std::cell::OnceCell::new();
-    let keys = || asked.get_or_init(|| owner(place.project, before)).clone();
+    let none = Reports::new();
+    let reports = head.as_ref().and_then(|head| gathered.reports.get(head));
+    let (check, verify) = (OnceCell::new(), OnceCell::new());
+    let keys = |job: &str| {
+        let asked = if jobs::host_job(job) == Some(jobs::VERIFY_HOST) {
+            verify.get_or_init(|| (owners.verify)(place.project, before, reports.unwrap_or(&none)))
+        } else {
+            check.get_or_init(|| (owners.check)(place.project, before))
+        };
+        asked.clone()
+    };
     lines.extend(
-        checked
+        names
             .iter()
             .map(|name| key_line(name, gathered.priors.get(*name), &keys, tree, before)),
     );
@@ -695,7 +706,7 @@ pub fn run(
     get: &dyn Fn(&str) -> Option<String>,
     read: &dyn Fn(&Path) -> Option<Vec<u8>>,
     connect: &dyn Fn() -> Result<Host, String>,
-    owner: Owner,
+    owners: Owners,
 ) -> (Vec<String>, u8) {
     let Some(flags) = flags(words) else {
         return (vec![USAGE.to_owned()], 2);
@@ -709,7 +720,7 @@ pub fn run(
             0,
         ),
         Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], 0),
-        Ok(Event::Push(push)) => pushed(&push, &flags, connect, owner),
+        Ok(Event::Push(push)) => pushed(&push, &flags, connect, owners),
     };
     lines.push("parts: check run, verify run".to_owned());
     (lines, code)
@@ -726,7 +737,7 @@ fn pushed(
     push: &Push,
     flags: &Flags,
     connect: &dyn Fn() -> Result<Host, String>,
-    owner: Owner,
+    owners: Owners,
 ) -> (Vec<String>, u8) {
     let project = Path::new(flags.root);
     let Ok(top) = git::repository(project) else {
@@ -756,7 +767,7 @@ fn pushed(
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
     let place = Place { top: &top, project };
-    let mut lines = report(push, &place, &host, listed, owner);
+    let mut lines = report(push, &place, &host, listed, owners);
     if let Some((kept, faults)) = host.kept() {
         lines.push(format!("kept: {kept} replies, {faults} not kept"));
     }
@@ -766,11 +777,11 @@ fn pushed(
 pub fn command(
     words: &[&str],
     connect: impl Fn() -> Result<Host, String>,
-    owner: Owner,
+    owners: Owners,
 ) -> ExitCode {
     let get = |name: &str| std::env::var(name).ok();
     let read = |path: &Path| std::fs::read(path).ok();
-    let (lines, code) = run(words, &get, &read, &connect, owner);
+    let (lines, code) = run(words, &get, &read, &connect, owners);
     for line in &lines {
         if code == 0 {
             println!("{line}");
