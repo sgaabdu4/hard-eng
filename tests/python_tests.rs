@@ -105,6 +105,48 @@ fn a_changed_line_that_no_python_test_reaches_is_a_finding_until_a_test_runs_it(
 }
 
 #[test]
+fn a_turn_end_names_the_python_tests_that_no_run_has_passed() -> Tested {
+    let repo = project("py-turn-end", &[])?;
+    let remote = repo.xdg.join("remote.git");
+    let remote = hard_eng::git::path_text(&remote)?;
+    git(&repo.root, &["branch", "-M", "main"])?;
+    git(&repo.root, &["init", "-q", "--bare", "-b", "main", remote])?;
+    git(&repo.root, &["remote", "add", "origin", remote])?;
+    git(&repo.root, &["push", "-q", "origin", "main"])?;
+    git(&repo.root, &["remote", "set-head", "origin", "main"])?;
+    let installed = ws::hard_eng(&repo.root, &["install", "--root", "."])?;
+    assert!(installed.status.success(), "{installed:?}");
+    repo.edit("money.py", |text| text.replace("one + two", "one - two"))?;
+    let data = repo.xdg.join("hard-eng");
+    ws::command::link_tools(&data.join("tools"))?;
+    let scanner = Path::new(ws::command::SCANNERS.1).join("kingfisher");
+    let rules = hard_eng::secrets::rules_folder(&data, &scanner);
+    fs::create_dir_all(&rules)?;
+    fs::write(rules.join("rules.vscdb"), "")?;
+    let input = serde_json::json!({
+        "session_id": "python",
+        "cwd": repo.root,
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+    });
+    let stored = repo.xdg.join("input.json");
+    fs::write(&stored, input.to_string())?;
+    let out = ws::program()?
+        .arg("hook")
+        .current_dir(&repo.root)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("CLAUDE_PROJECT_DIR", &repo.root)
+        .stdin(fs::File::open(&stored)?)
+        .output()?;
+    has(
+        &text(&out.stdout),
+        &["Still owed: py-test, py-covered. Next step: run `hard-eng verify"],
+    );
+    Ok(())
+}
+
+#[test]
 fn only_lines_with_code_need_a_python_test_and_no_name_of_a_class_frees_its_lines() -> Tested {
     let total =
         "def total(one: int, two: int) -> int:\n    return sum(\n        (one, two)\n    )\n";

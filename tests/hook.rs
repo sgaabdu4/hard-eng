@@ -1816,6 +1816,25 @@ fn a_push_of_commits_from_before_the_session_blames_only_those_of_the_session() 
 }
 
 #[test]
+fn a_session_that_goes_on_with_no_stored_start_still_judges_what_it_pushes() -> Tested {
+    let (repo, _) = with_remote("hook-pushed-resumed")?;
+    let root = &repo.root;
+    repo.append(LIST, "\nexport const   older = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "older"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("resume")?;
+    // Its commits from before can be its own, so the same files are judged too.
+    assert!(session.blocked()?.contains(LIST));
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    session.start("compact")?;
+    git(root, &["push", "-q", "origin", "HEAD:main"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(MONEY) && reason.contains(LIST), "{reason}");
+    Ok(())
+}
+
+#[test]
 fn a_fault_in_the_first_push_of_a_new_base_branch_blocks() -> Tested {
     let (repo, _) = with_remote("hook-first-push")?;
     let root = &repo.root;

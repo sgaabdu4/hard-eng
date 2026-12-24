@@ -2294,13 +2294,13 @@ fn a_commit_of_documents_after_a_clean_round_needs_no_new_round() -> Tested {
     said.is(0, "clean");
     let told = "\nThe rounds of the branch other read the same change and have an open must-fix point.\n  must fix: a.txt:1\n";
     assert!(said.out.contains(told), "{said:?}");
-    // An amend with a note: HEAD does not hold the read head.
+    // An amend with a note: HEAD does not hold the read head, and has its files.
     let lab = Lab::new("review-documents-amend")?;
     lab.reply(NONE)?.is(0, "clean");
     write(&lab.root, "notes.md", "a note\n")?;
     lab.git(&["add", "-A"])?;
     lab.git(&["commit", "-q", "--amend", "-m", "with a note"])?;
-    lab.review(&[])?.is_brief(2);
+    lab.review(&[])?.is(0, "clean");
     // The clean round read a part of the change only.
     let lab = Lab::new("review-documents-part")?;
     lab.commit("b.txt", "b\n")?;
@@ -2314,6 +2314,85 @@ fn a_commit_of_documents_after_a_clean_round_needs_no_new_round() -> Tested {
     let said = lab.review(&[])?;
     said.is(0, "clean");
     assert!(!said.out.contains("documents only"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_commit_of_documents_needs_no_new_round_on_a_new_branch_or_after_a_squash() -> Tested {
+    let documents = |lab: &Lab| -> Tested {
+        lab.commit("notes.md", "a note\n")?;
+        let said = lab.review(&[])?;
+        said.is(0, "clean");
+        assert!(said.out.contains("documents only"), "{said:?}");
+        lab.commit("b.txt", "b\n")?;
+        let said = lab.review(&[])?;
+        assert!(said.out.starts_with("Review brief: "), "{said:?}");
+        Ok(())
+    };
+    let lab = Lab::new("review-documents-renamed")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "-c", "other"])?;
+    documents(&lab)?;
+    let lab = Lab::new("review-documents-squashed")?;
+    lab.commit("a.txt", "second\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["reset", "-q", "--soft", "main"])?;
+    lab.git(&["commit", "-q", "-m", "one commit"])?;
+    documents(&lab)?;
+    // An open round holds nothing on another branch.
+    let lab = Lab::new("review-documents-renamed-open")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "-c", "other"])?;
+    lab.commit("notes.md", "a note\n")?;
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn markdown_that_a_package_or_an_instruction_file_takes_in_is_no_document() -> Tested {
+    let lab = Lab::new("review-documents-top-package")?;
+    let cases = [
+        ("package.json", "{\"name\": \"site\"}\n", false),
+        ("package.json", "{\"workspaces\": [\"packages/*\"]}\n", true),
+        ("package.json", "{ no object\n", false),
+        ("pyproject.toml", "[project]\nname = \"shop\"\n", false),
+        ("pyproject.toml", "[tool.ruff]\nline-length = 100\n", true),
+        ("pubspec.yaml", "name: shop\n", false),
+        ("pubspec.yaml", "name: all\nworkspace:\n  - a\n", true),
+    ];
+    for (name, text, is_document) in cases {
+        lab.commit(name, text)?;
+        lab.reply(NONE)?.is(0, "clean");
+        for (path, is_document) in [("notes/a.md", is_document), ("docs/a.md", true)] {
+            lab.commit(path, &format!("{name} {text}\n"))?;
+            let said = lab.review(&[])?;
+            let is_clean = said.out.starts_with("hard-eng review: clean\n");
+            assert_eq!(is_clean, is_document, "{name} {text} {path}: {said:?}");
+            lab.git(&["reset", "-q", "--hard", "HEAD~1"])?;
+        }
+        lab.git(&["rm", "-q", name])?;
+        lab.git(&["commit", "-q", "-m", "gone"])?;
+    }
+
+    let lab = Lab::new("review-documents-taken-in")?;
+    let at_first = "See @docs/more.md, a@b.example and (@../up.md).\n";
+    lab.commit("CLAUDE.md", at_first)?;
+    lab.commit("docs/more.md", "Read `@deep/last.md`.\n")?;
+    lab.commit("docs/free.md", "Read @other.md.\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    for (path, is_document) in [
+        ("docs/more.md", false),
+        ("docs/deep/last.md", false),
+        ("docs/free.md", true),
+        ("docs/other.md", true),
+        ("up.md", true),
+    ] {
+        lab.commit(path, "Changed.\n")?;
+        let said = lab.review(&[])?;
+        let is_clean = said.out.starts_with("hard-eng review: clean\n");
+        assert_eq!(is_clean, is_document, "{path}: {said:?}");
+        lab.git(&["reset", "-q", "--hard", "HEAD~1"])?;
+    }
     Ok(())
 }
 
