@@ -43,7 +43,7 @@ const page = JSON.stringify({
   text_file: await read("text.txt"),
   left: await read("node_modules/left/i.js"),
 });
-if (process.env.SHADE === "goes-on") process.on("SIGTERM", () => {});
+if (process.env.SHADE === "goes-on" || process.env.SHADE === "mute") process.on("SIGTERM", () => {});
 if (process.env.SHADE?.startsWith("crash")) {
   process.stderr.write(new Uint8Array([255, 10]));
   console.error("bad\u001b[31m shade " + process.env.SHADE);
@@ -53,7 +53,9 @@ const port = process.env.SHADE === "deaf" ? 0 : Number(process.argv[2]);
 Bun.serve({
   hostname: "127.0.0.1",
   port,
+  idleTimeout: 0,
   fetch(request) {
+    if (process.env.SHADE === "mute") return new Promise(() => {});
     if (new URL(request.url).pathname === "/end") process.exit(4);
     return new Response(page, { status: process.env.SHADE === "broken" ? 503 : 404, headers: { folder: import.meta.dir } });
   },
@@ -748,6 +750,35 @@ fn each_group_of_an_interrupted_run_has_its_grace_time_and_is_then_ended() -> Te
         }
     }
     Ok(())
+}
+
+#[test]
+fn an_app_that_ignores_the_signal_is_ended_while_the_program_waits_for_its_answer() -> Tested {
+    let project = Project::new("apps-mute")?;
+    let mut child = project
+        .judged(&["--setting", "SHADE"], "zero", "mute")?
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    // The third wait for an answer begins after 15 seconds and takes 20.
+    std::thread::sleep(Duration::from_secs(17));
+    let begun = Instant::now();
+    Command::new("kill").arg(child.id().to_string()).status()?;
+    while child.try_wait()?.is_none() && begun.elapsed() < Duration::from_secs(40) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let took = begun.elapsed();
+    child.kill()?;
+    let left = child.wait_with_output()?;
+    assert_eq!(left.status.signal(), Some(15), "{}", left.status);
+    assert!(took < Duration::from_secs(15), "{took:?}");
+    let told = Told {
+        code: None,
+        out: String::new(),
+        err: String::from_utf8(left.stderr)?,
+    };
+    assert!(told.err.contains("the run was interrupted"), "{}", told.err);
+    project.nothing_is_left(&told)
 }
 
 #[test]
