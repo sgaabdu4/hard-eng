@@ -395,6 +395,11 @@ fn record_required(record: &Record) -> Vec<&str> {
             run_id,
             attempt: _,
         } => facts.extend([workflow.as_str(), run_id]),
+        Writer::GitlabJob {
+            project,
+            pipeline,
+            job,
+        } => facts.extend([project.as_str(), pipeline, job]),
         Writer::DeveloperMachine {} => {}
         Writer::Person { login } => facts.push(login),
     }

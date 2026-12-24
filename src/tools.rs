@@ -461,23 +461,32 @@ fn certificates_in(path: &Path) -> Result<Vec<Certificate<'static>>, ToolsError>
     Ok(found)
 }
 
+/// The roots of `SSL_CERT_FILE`, when it names a file. They replace the built-in roots.
+pub(crate) fn named_roots() -> Result<Option<(PathBuf, RootCerts)>, ToolsError> {
+    let Some(path) = std::env::var_os(CERTIFICATE_FILE)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+    else {
+        return Ok(None);
+    };
+    let roots = RootCerts::new_with_certs(&certificates_in(&path)?);
+    Ok(Some((path, roots)))
+}
+
 pub struct Https;
 
 impl Fetch for Https {
     fn get(&self, url: &str) -> Result<Vec<u8>, ToolsError> {
-        let named = std::env::var_os(CERTIFICATE_FILE)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
+        let named = named_roots()?;
         let mut config = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(0)
             .http_status_as_error(false)
             .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
-        if let Some(path) = &named {
-            let roots = RootCerts::new_with_certs(&certificates_in(path)?);
-            config = config.tls_config(TlsConfig::builder().root_certs(roots).build());
+        if let Some((_, roots)) = &named {
+            config = config.tls_config(TlsConfig::builder().root_certs(roots.clone()).build());
         }
-        let trusted = named.as_ref().map_or_else(String::new, |path| {
+        let trusted = named.as_ref().map_or_else(String::new, |(path, _)| {
             let path = crate::git::shown(path);
             format!("; only the certificates in {path}, named by {CERTIFICATE_FILE}, are trusted")
         });

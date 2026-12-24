@@ -3,6 +3,7 @@ use crate::decide;
 use crate::decision::Decision;
 use crate::forms::is_object_id;
 use crate::git;
+use crate::gitlab;
 use crate::host::Host;
 use crate::host_write::{MergePull, Put, WriteHost};
 use std::path::Path;
@@ -45,23 +46,11 @@ struct Landing<'a> {
 type Told = Result<String, Vec<String>>;
 
 /// What was told about a merge, the head that was merged and the base commit before it.
-type Landed = Result<(String, String, String), Vec<String>>;
+pub(crate) type Landed = Result<(String, String, String), Vec<String>>;
 
 pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteHost) -> Landed {
     let judged = decide::run(config, reader).map_err(|error| not_merged(error.to_string()))?;
-    match &judged.decision {
-        Decision::Allow => {}
-        Decision::NothingExpected => {
-            return Err(not_merged(
-                "no-check: no check job is expected for these paths, so no check judged this head. Next step: a person reads the change and merges it.".into(),
-            ));
-        }
-        Decision::Refuse(refusals) => {
-            let mut lines: Vec<String> = refusals.iter().map(ToString::to_string).collect();
-            lines.push(NOTHING.into());
-            return Err(lines);
-        }
-    }
+    passed(&judged.decision)?;
     let landing = Landing {
         config,
         method,
@@ -87,6 +76,20 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     Ok((format!("{told}{review}{eval}"), judged.head, judged.base))
 }
 
+pub(crate) fn passed(decision: &Decision) -> Result<(), Vec<String>> {
+    match decision {
+        Decision::Allow => Ok(()),
+        Decision::NothingExpected => Err(not_merged(
+            "no-check: no check job is expected for these paths, so no check judged this head. Next step: a person reads the change and merges it.".into(),
+        )),
+        Decision::Refuse(refusals) => {
+            let mut lines: Vec<String> = refusals.iter().map(ToString::to_string).collect();
+            lines.push(NOTHING.into());
+            Err(lines)
+        }
+    }
+}
+
 fn still_to_come(config: &decide::Config, branch: &str) -> String {
     let decide::Config {
         repo, pull, root, ..
@@ -102,7 +105,7 @@ fn still_to_come(config: &decide::Config, branch: &str) -> String {
     )
 }
 
-fn not_merged(why: String) -> Vec<String> {
+pub(crate) fn not_merged(why: String) -> Vec<String> {
     vec![why, NOTHING.into()]
 }
 
@@ -157,8 +160,11 @@ impl Landing<'_> {
             Some("blocked") => Err(self.only_owner(&found).unwrap_or_else(|| format!(
                 "blocked: the host says that a rule of the base branch {branch:?} is not met. {UNPROVED} The merge was not asked for, because a token with a right to bypass would pass the rule. Next step: open the pull request's page, meet the rule that it names, then run the command again."
             ))),
-            Some("unknown") => Err("not-computed: the host has not yet worked out if the pull request can be merged. Next step: run the command again.".into()),
-            _ => Ok(branch.clone()),
+            Some("unknown") | None => Err("not-computed: the host has not yet worked out if the pull request can be merged. Next step: run the command again.".into()),
+            Some("clean" | "unstable" | "has_hooks" | "behind" | "dirty" | "draft") => Ok(branch.clone()),
+            Some(other) => Err(format!(
+                "state-unknown: the host gives the state {other:?} of the pull request, which hard-eng does not know, so the merge was not asked for. Next step: open the pull request's page."
+            )),
         }
     }
 
@@ -174,7 +180,7 @@ impl Landing<'_> {
         };
         match self.host.pull(repo, *pull) {
             Ok(found) if !found.merged => {
-                if let Some(why) = refused.and_then(|_| self.only_owner(&found)) {
+                if let Some(why) = refused.filter(|status| *status == 405).and_then(|_| self.only_owner(&found)) {
                     return Err(vec![why, format!("{unclear}.")]);
                 }
                 Err(vec![refused.map_or_else(|| format!(
@@ -240,7 +246,9 @@ fn step(status: u16) -> &'static str {
     }
 }
 
-fn parse(words: &[&str]) -> Result<(decide::Config, Method), String> {
+type Parsed = (decide::Config, Method, Option<gitlab::Address>);
+
+fn parse(words: &[&str]) -> Result<Parsed, String> {
     let mut method = None;
     let mut rest = Vec::new();
     for pair in words.chunks(2) {
@@ -253,27 +261,37 @@ fn parse(words: &[&str]) -> Result<(decide::Config, Method), String> {
             _ => rest.extend_from_slice(pair),
         }
     }
-    let config = cli::parse_decide(&rest, "merge")?;
+    let (config, address) = cli::parse_witnessed(&rest, "merge")?;
     let word = method.ok_or("--method is required: rebase, merge or squash")?;
     let method = Method::from_word(word).ok_or_else(|| {
         format!("--method is {word:?}, and only rebase, merge or squash is known")
     })?;
-    Ok((config, method))
+    Ok((config, method, address))
 }
 
 pub fn command(words: &[&str]) -> ExitCode {
-    let (config, method) = match parse(words) {
+    let (config, method, address) = match parse(words) {
         Ok(parsed) => parsed,
         Err(problem) => {
             eprintln!("hard-eng: {problem}\n{}", cli::USAGE);
             return ExitCode::from(2);
         }
     };
-    let told = cli::access(RIGHTS).map_err(not_merged).and_then(|access| {
-        let reader = Host::new(access.api.clone(), access.loopback, access.token.clone());
-        let host = WriteHost::new(access.api, access.loopback, access.token);
-        run(&config, method, &reader, &host)
-    });
+    let request = if address.is_some() {
+        "merge request"
+    } else {
+        "pull request"
+    };
+    let told = match address {
+        Some(address) => cli::gitlab_host(address, "api")
+            .map_err(not_merged)
+            .and_then(|host| gitlab::merge::run(&config, method, &host)),
+        None => cli::access(RIGHTS).map_err(not_merged).and_then(|access| {
+            let reader = Host::new(access.api.clone(), access.loopback, access.token.clone());
+            let host = WriteHost::new(access.api, access.loopback, access.token);
+            run(&config, method, &reader, &host)
+        }),
+    };
     match told {
         Ok((line, head, base)) => {
             println!("{line}");
@@ -289,7 +307,7 @@ pub fn command(words: &[&str]) -> ExitCode {
                 eprintln!("{line}");
             }
             eprintln!(
-                "hard-eng merge: stopped at pull request {} of {}",
+                "hard-eng merge: stopped at {request} {} of {}",
                 config.pull, config.repo
             );
             ExitCode::FAILURE

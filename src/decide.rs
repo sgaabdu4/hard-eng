@@ -1,6 +1,6 @@
 use crate::decision::{self, Decision, Facts, Found, Reason, RunFact, about_all};
 use crate::git::{self, DetachedCheckout};
-use crate::host::{self, Host};
+use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
@@ -17,12 +17,83 @@ const JUDGES: [&str; 4] = [
     "hard-eng.lock",
 ];
 
+/// The files that a request changes. What only the base changed is no change of the request.
+pub(crate) fn changed_by_request(
+    config: &Config,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>, git::GitError> {
+    let from = git::merge_base(&config.root, base, head).unwrap_or_else(|_| base.to_owned());
+    git::changed_between(&config.root, &from, head, "")
+}
+
 pub struct Config {
     pub repo: String,
     pub pull: u64,
     pub root: PathBuf,
     pub wait: Duration,
     pub step: Duration,
+}
+
+pub type Read<T> = Result<Result<T, Reason>, CheckError>;
+
+/// What a host tells about one pull request. An inner `Err` is a refusal that needs no further read.
+pub trait Witness {
+    fn pull(&self, config: &Config) -> Read<Pull>;
+    /// The ref of the host that holds the head commit.
+    fn head_ref(&self, number: u64) -> String;
+    fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()>;
+    /// The newest run of the head, and its jobs when the run is completed.
+    fn run(&self, config: &Config, head: &str) -> Read<(Option<RunFact>, Vec<host::Job>)>;
+    fn records(
+        &self,
+        config: &Config,
+        run: &RunFact,
+        expected: &[String],
+        jobs_found: &[host::Job],
+    ) -> Result<BTreeMap<String, Found>, CheckError>;
+}
+
+impl Witness for Host {
+    fn pull(&self, config: &Config) -> Read<Pull> {
+        Ok(Ok(Host::pull(self, &config.repo, config.pull)?))
+    }
+
+    fn head_ref(&self, number: u64) -> String {
+        format!("refs/pull/{number}/head")
+    }
+
+    fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
+        let mut changed = changed_by_request(config, base, head)?;
+        changed.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
+        if changed.is_empty() {
+            Ok(Ok(()))
+        } else {
+            Ok(Err(Reason::WorkflowChanged(changed)))
+        }
+    }
+
+    fn run(&self, config: &Config, head: &str) -> Read<(Option<RunFact>, Vec<host::Job>)> {
+        let found = latest_run(config, self, head)?;
+        let jobs = match found
+            .as_ref()
+            .filter(|run| run.is_named && run.status == "completed")
+        {
+            Some(run) => self.jobs(&config.repo, run.id, run.attempt)?,
+            None => Vec::new(),
+        };
+        Ok(Ok((found, jobs)))
+    }
+
+    fn records(
+        &self,
+        config: &Config,
+        run: &RunFact,
+        expected: &[String],
+        jobs_found: &[host::Job],
+    ) -> Result<BTreeMap<String, Found>, CheckError> {
+        fetch_records(config, self, run, expected, jobs_found)
+    }
 }
 
 pub struct Outcome {
@@ -50,43 +121,42 @@ fn early(reason: Reason, settled: Settled, head: &str, base: &str) -> Outcome {
     }
 }
 
-pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
-    let first = host.pull(&config.repo, config.pull)?;
+pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
+    let first = match host.pull(config)? {
+        Ok(first) => first,
+        Err(reason) => return Ok(early(reason, Settled::default(), "", "")),
+    };
     if let Some(reason) = decision::pull_gate(&config.repo, &first) {
         let settled = Settled::default();
         return Ok(early(reason, settled, &first.head.sha, &first.base.sha));
     }
     let head = git::resolve(&config.root, &first.head.sha).map_err(|error| {
         CheckError(format!(
-            "the head commit {} is not in the checkout ({error}). Next step: fetch it with git fetch origin refs/pull/{}/head, then run the command again.",
-            first.head.sha, config.pull
+            "the head commit {} is not in the checkout ({error}). Next step: fetch it with git fetch origin {}, then run the command again.",
+            first.head.sha,
+            host.head_ref(config.pull)
         ))
     })?;
     let base = git::resolve(&config.root, &first.base.sha)?;
     let head_tree = git::tree_of(&config.root, &head)?;
-    // What only the base changed is no change of the pull request.
-    let from = git::merge_base(&config.root, &base, &head).unwrap_or_else(|_| base.clone());
-    let mut changed_workflows = git::changed_between(&config.root, &from, &head, "")?;
-    changed_workflows.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
-    if !changed_workflows.is_empty() {
-        return Ok(early(
-            Reason::WorkflowChanged(changed_workflows),
-            settle(&config.root, &base, &head, first.head.git_ref.as_deref())?,
-            &head,
-            &base,
-        ));
+    if let Err(reason) = host.judge_changed(config, &base, &head)? {
+        let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+        return Ok(early(reason, settled, &head, &base));
     }
     let expected = expected_jobs(config, &head, &base)?;
 
     if expected.is_empty() {
         let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
-        let last = host.pull(&config.repo, config.pull)?;
+        let last = match host.pull(config)? {
+            Ok(last) => last,
+            Err(reason) => return Ok(early(reason, settled, &head, &base)),
+        };
         let facts = Facts {
             repo: &config.repo,
             workflow: jobs::WORKFLOW,
             first: &first,
             last: &last,
-            changed_workflows: &changed_workflows,
+            changed_workflows: &[],
             expected: &expected,
             head_tree: &head_tree,
             run: None,
@@ -105,9 +175,17 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
 
     let started = Instant::now();
     let (run, jobs_found) = loop {
-        let found = latest_run(config, host, &head)?;
-        if let Some(run) = found.as_ref().filter(|run| run.status == "completed") {
-            let jobs = host.jobs(&config.repo, run.id, run.attempt)?;
+        let (found, jobs) = match host.run(config, &head)? {
+            Ok(read) => read,
+            Err(reason) => {
+                let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+                return Ok(early(reason, settled, &head, &base));
+            }
+        };
+        if found
+            .as_ref()
+            .is_some_and(|run| !run.is_named || run.status == "completed")
+        {
             break (found, jobs);
         }
         let left = config.wait.saturating_sub(started.elapsed());
@@ -118,19 +196,22 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     };
 
     let records = match &run {
-        Some(run) if run.status == "completed" => {
-            fetch_records(config, host, run, &expected, &jobs_found)?
+        Some(run) if run.is_named && run.status == "completed" => {
+            host.records(config, run, &expected, &jobs_found)?
         }
         _ => BTreeMap::new(),
     };
     let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
-    let last = host.pull(&config.repo, config.pull)?;
+    let last = match host.pull(config)? {
+        Ok(last) => last,
+        Err(reason) => return Ok(early(reason, settled, &head, &base)),
+    };
     let facts = Facts {
         repo: &config.repo,
         workflow: jobs::WORKFLOW,
         first: &first,
         last: &last,
-        changed_workflows: &changed_workflows,
+        changed_workflows: &[],
         expected: &expected,
         head_tree: &head_tree,
         run: run.as_ref(),
@@ -160,17 +241,22 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
 
 fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact>, CheckError> {
     let runs = host.runs(&config.repo, head)?;
+    let listed = |run: &host::Run| run.pull_requests.clone().unwrap_or_default();
+    let is_named = |run: &host::Run| listed(run).iter().any(|one| one.number == config.pull);
     Ok(runs
         .into_iter()
         .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
+        .filter(|run| is_named(run) || listed(run).is_empty())
         .max_by_key(|run| run.id)
         .map(|run| RunFact {
+            is_named: is_named(&run),
             id: run.id,
             path: run.path,
             head_sha: run.head_sha,
             attempt: run.run_attempt,
             status: run.status,
             head_repo: run.head_repository.map(|repo| repo.full_name),
+            job_ids: None,
         }))
 }
 
@@ -230,7 +316,7 @@ fn fetch_records(
     Ok(found)
 }
 
-fn open(bytes: &[u8], job: &str) -> Found {
+pub(crate) fn open(bytes: &[u8], job: &str) -> Found {
     let archive = match read_archive(bytes) {
         Ok(archive) => archive,
         Err(unread) => {

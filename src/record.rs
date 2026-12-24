@@ -31,6 +31,11 @@ pub enum Writer {
         run_id: String,
         attempt: u32,
     },
+    GitlabJob {
+        project: String,
+        pipeline: String,
+        job: String,
+    },
     DeveloperMachine {},
     Person {
         login: String,
@@ -95,6 +100,17 @@ impl Record {
                     "the CI writer has attempt 0 (the field attempt starts at 1)",
                 ));
             }
+        }
+        if let Writer::GitlabJob {
+            project,
+            pipeline,
+            job,
+        } = &record.writer
+            && (project.is_empty() || decimal(pipeline).is_none() || decimal(job).is_none())
+        {
+            return Err(serde::de::Error::custom(
+                "the GitLab writer needs a project, and a pipeline and a job number",
+            ));
         }
         Ok(record)
     }
