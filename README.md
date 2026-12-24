@@ -599,12 +599,33 @@ The same command works on a push to a release branch, with that branch as `--bas
 `hard-eng install` writes the hook:
 
 - The file is the `pre-push` in the folder of `core.hooksPath`, or in the hooks folder of Git. With husky it is `.husky/pre-push`. Install never changes `core.hooksPath`.
-- Install writes one line, marked `# hard-eng pre-push`. The line stops the push when `hard-eng` is not on `PATH`, gives the lines of refs to `hard-eng push`, and gives the same lines to the commands below it.
+- Install writes one line, marked `# hard-eng pre-push`. The line starts `.hard-eng/hard-eng` of the project, or `hard-eng` on the `PATH`, and stops the push when there is neither. It gives the lines of refs to `hard-eng push`, and gives the same lines to the commands below it.
 - A new hook is `#!/bin/sh` and that line. A hook that Git tracks gets the line below its `#!` line, and its other lines stay. A hook of your own that Git does not track is refused with the line to add. An older line of Hard Eng is replaced.
 - Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below other commands, a link on the way to the file, and a hooks folder outside the repository that does not hold the line. Above the line only a comment, `set` with plain options, `export` and `PATH=` may stand, each with a plain value: no second command, `$(...)`, redirection, single quote or backslash. A hook outside the repository that holds the line is judged in the same way.
 - The output names the written hook and says whether to commit it, or that no commit holds it.
 - A project folder that Git ignores, or with no `.git` in it or above it, gets no hook.
 - The hook is written like the other files of [Install](#install): a temporary file, one more read, then a rename.
+
+## The pinned program of a project
+
+A project names its version of Hard Eng in `.hard-eng/hard-eng.lock`, the lock file of a release. Each person, each agent and each hosted run then starts the same program, with nothing installed by hand. In the top folder of the project, with the two files of a release:
+
+```sh
+mkdir -p .hard-eng && cp <release>/hard-eng.lock .hard-eng/
+sh <release>/fetch.sh .hard-eng/hard-eng.lock /tmp/hard-eng-first/hard-eng
+/tmp/hard-eng-first/hard-eng install
+```
+
+Commit what it wrote. With the lock file in place, install also writes:
+
+- `.hard-eng/hard-eng`, a short `sh` script that starts the pinned program with its arguments. `.hard-eng/hard-eng check --base <commit>` works in a fresh clone and in each worktree. The program itself lies once for the user account, in `programs/<SHA-256>/hard-eng` of the data folder, so the project keeps no binary and a second start reads no network. The first start fetches it with `.hard-eng/fetch.sh`, which install writes too. A wrong archive or a broken lock file starts nothing.
+- The agent hooks and the pre-push hook start this script, so `hard-eng` need not be on the `PATH`. Hooks that named the program on the `PATH` change to it, in their place.
+- `hard-eng.json` with the default branch of `origin` as `base_branch`, when there is no such file.
+- `.github/workflows/ci.yml` with the jobs `stage`, `check` and `verify` for each pull request and each push to the base branch. The base is `base_branch` of `hard-eng.json`, or the default branch of `origin`.
+
+The program trusts the records of this workflow file only, so the file holds the jobs of Hard Eng alone, and the project keeps its own jobs in other files. The first line of the file holds a digest of its words. Install replaces the file while that digest fits, also after a formatter changed blank lines, and refuses any other `ci.yml` with the command that moves it. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with only Dart, with no known base branch, or with a lock file that has no `linux-x64` line.
+
+Install refuses a lock file that names another program than the one that runs, so the written files always fit the pin. A new version is: the new lock file in place of the old one, then `.hard-eng/hard-eng install`. Without a lock file, install does what it did before, and the hooks take `hard-eng` from the `PATH`.
 
 ## Agent hooks
 
