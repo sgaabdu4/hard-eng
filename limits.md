@@ -542,13 +542,13 @@ The others have limits:
 ## Limits of the check of a whole project
 
 - `whole` runs no test and measures no coverage. `verify` does that for a change.
-- Exit code 0 is possible while files are judged in part or read by no job. The last line gives both numbers. A line with `not judged` gives each reason with its count and the first file, and `whole.json` lists each file.
-- No job reads a file in a language that the program does not know, such as `.vue`, `.go` or `.sql`, a script with no ending, a text for people, a picture, a Git submodule or a file in a tracked `node_modules`.
+- Exit code 0 is possible while files are judged in part, read only by the secret scan or read by no job. The last line gives each number. A line with `not judged` gives each reason with its count and the first file, and `whole.json` lists each file.
+- Only the secret scan reads a file in a language that the program does not know, such as `.vue`, `.go` or `.sql`, a script with no ending, a text for people, a picture or a file in a tracked `node_modules`: it looks for secrets there and judges nothing else. Such a file is named as read only by the secret scan. When the scan did not run, it is read by no job. No job reads a Git submodule or a link. The job `missing` looks into readmes and command files for its two rules, which does not count as reading here.
 - An app of Dart in a folder of a JavaScript project gets the rules of this program and no analyzer.
 - Bun gets all files in one command line. With about 28,000 files the line is too long. The format, lint and type jobs then do not run, and the answer is not a pass.
 - Keep the records of `whole` apart from those of `check`. A workflow that puts both into one archive gives two records of one job, and `decide` then refuses the pull request.
 - An app of Dart gets `dart-analyze` and the rules of this program only.
-- A project with no JavaScript package gets no type job. The answer names each of its files that no job reads, and it can end with exit 0.
+- A project with no JavaScript package gets no type job. The answer names each of its files that only the secret scan or no job reads, and it can end with exit 0.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. The job `missing` has two such rules, and no other rule does that yet.
 - The job `missing` names two things that a project lacks. No change is refused for them, because `check` does not run this job.
   - `starter-readme`: one of the first five lines with text in a `README.md` is the text of a starter. The list has the starters of Flutter, Next.js, Create React App, Angular and Vite. Only the readme of the project and of a folder with a package file is read.

@@ -177,7 +177,8 @@ impl Seen {
         in_part.extend(unread.in_part.values().flatten().cloned());
         let count = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
         let (parts, none) = (count(in_part.len()), count(unread.by_no_job.len()));
-        let full = files.saturating_sub(parts).saturating_sub(none);
+        let secret = count(unread.by_secrets_only.len());
+        let full = files.saturating_sub(parts + secret + none);
         let report = dir.join(REPORT);
         let body = json!({
             "files": files,
@@ -189,6 +190,7 @@ impl Seen {
             "files_judged_in_full": full,
             "files_not_judged_in_full": parts,
             "files_in_part": in_part,
+            "files_read_only_by_the_secret_scan": unread.by_secrets_only,
             "files_read_by_no_job": unread.by_no_job,
             "rules_not_judged": rules,
         });
@@ -213,7 +215,7 @@ impl Seen {
             " The check is not complete, see each line with \"stopped\"."
         };
         lines.push(format!(
-            "hard-eng whole: {}. {}: {full} judged in full, {parts} in part, {none} read by no job. {} not judged. Jobs that ran: {names}.{cut} Tests and coverage are not part of this command. Report: {}",
+            "hard-eng whole: {}. {}: {full} judged in full, {parts} in part, {secret} read only by the secret scan, {none} read by no job. {} not judged. Jobs that ran: {names}.{cut} Tests and coverage are not part of this command. Report: {}",
             some(total, "finding"),
             some(files, "file"),
             some(rules, "rule"),

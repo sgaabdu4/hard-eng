@@ -3,7 +3,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError};
-use crate::{covered, graph, jobs, own_rules};
+use crate::{covered, git, graph, jobs, own_rules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -13,11 +13,14 @@ const REFUSED: &str = "with no types job, the type settings of its package are r
 const TOOL: &str = "with no types job, a setting that a tool reads";
 const NO_ANALYZER: &str = "with no analyzer, it is in no app at the root";
 const NO_FORMAT: &str = "with no format, written by a tool or marked";
+const ONLY_SECRETS: &str = "read only by the secret scan";
+const NO_JOB: &str = "read by no job";
 
-/// The files of the project that no job read, and those that a job left out, by the reason.
+/// The files of the project that no job read or only the secret scan, and those that a job left out, by the reason.
 #[derive(Default)]
 pub(crate) struct Unread {
     pub(crate) by_no_job: Vec<String>,
+    pub(crate) by_secrets_only: Vec<String>,
     pub(crate) in_part: BTreeMap<&'static str, BTreeSet<String>>,
 }
 
@@ -43,6 +46,8 @@ impl Unread {
             }
         }
         let sources: BTreeSet<String> = sources.into_iter().collect();
+        let answered =
+            |job: &str| matches!(told(job), Some(Outcome::Pass | Outcome::Findings { .. }));
         for path in changes
             .iter()
             .filter(|one| !one.deleted)
@@ -56,7 +61,12 @@ impl Unread {
                 .iter()
                 .any(|job| told(job).is_some());
             if !is_ruled && !(is_dart && has_analyzer) && !(is_script && has_script_job) {
-                found.by_no_job.push(path.clone());
+                if path == "bun.lock" && answered(jobs::PACKAGES) {
+                } else if answered(jobs::SECRETS) && git::is_project_file(root, path) {
+                    found.by_secrets_only.push(path.clone());
+                } else {
+                    found.by_no_job.push(path.clone());
+                }
                 continue;
             }
             if is_dart && !has_analyzer {
@@ -82,10 +92,6 @@ impl Unread {
     }
 
     pub(crate) fn notes(&self) -> Vec<String> {
-        let mut endings: BTreeMap<String, Vec<&str>> = BTreeMap::new();
-        for path in &self.by_no_job {
-            endings.entry(ending(path)).or_default().push(path);
-        }
         let parts = self.in_part.iter().filter_map(|(why, files)| {
             let first = files.first()?;
             Some(format!(
@@ -94,16 +100,25 @@ impl Unread {
                 named(first, files.len())
             ))
         });
-        let none = endings.iter().filter_map(|(ending, files)| {
-            let first = files.first()?;
-            Some(format!(
-                "{} read by no job: {ending}, {}",
-                counted(files.len()),
-                named(first, files.len())
-            ))
-        });
+        let none = by_ending(&self.by_secrets_only, ONLY_SECRETS)
+            .chain(by_ending(&self.by_no_job, NO_JOB));
         parts.chain(none).collect()
     }
+}
+
+fn by_ending(files: &[String], who: &'static str) -> impl Iterator<Item = String> {
+    let mut endings: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for path in files {
+        endings.entry(ending(path)).or_default().push(path);
+    }
+    endings.into_iter().filter_map(move |(ending, files)| {
+        let first = files.first()?;
+        Some(format!(
+            "{} {who}: {ending}, {}",
+            counted(files.len()),
+            named(first, files.len())
+        ))
+    })
 }
 
 fn counted(files: usize) -> String {
