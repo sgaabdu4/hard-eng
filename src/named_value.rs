@@ -74,6 +74,17 @@ fn is_id(value: &str) -> bool {
     is_length && parts.into_iter().all(is_hex)
 }
 
+/// The public half of a web push key: an uncompressed point of 65 bytes, the first of them 4, in
+/// 87 signs of base64url. Each visitor gets it, and the secret half has 43 signs.
+fn is_public_push_key(value: &str) -> bool {
+    let value = value.strip_suffix('=').unwrap_or(value).as_bytes();
+    value.len() == 87
+        && matches!(value, [b'B', b'A'..=b'P', .., last] if b"AEIMQUYcgkosw048".contains(last))
+        && value
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))
+}
+
 /// The words of a name in small letters: `authUserId`, `AUTH_USER_ID` and `auth-user-id` have three.
 fn words(name: &str) -> Vec<String> {
     let mut words = vec![String::new()];
@@ -112,14 +123,15 @@ fn names_an_id(name: &str) -> bool {
     )
 }
 
-/// Whether the value from `start` to `end` of the line is an ID or a hash, and no key. A test makes
+/// Whether the value from `start` to `end` of the line is an ID, a hash or a public key, and no secret. A test makes
 /// up a UUID for a key too.
-pub(crate) fn is_made_up_id(line: &str, start: usize, end: usize, is_test: bool) -> bool {
+pub(crate) fn is_no_secret(line: &str, start: usize, end: usize, is_test: bool) -> bool {
     let (Some(front), Some(value)) = (line.get(..start), line.get(start..end)) else {
         return false;
     };
     let is_word = |one: char| one.is_alphanumeric() || one == '_' || one == '-';
     let name = front.trim_end_matches(|one| !is_word(one));
     let name = name.rsplit(|one| !is_word(one)).next().unwrap_or_default();
-    is_id(value) && (names_an_id(name) || is_test && value.contains('-'))
+    is_public_push_key(value)
+        || is_id(value) && (names_an_id(name) || is_test && value.contains('-'))
 }

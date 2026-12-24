@@ -517,7 +517,7 @@ fn places(
         let start = address::offset(line, region.start_column)?;
         let end = address::offset(line, region.end_column)?;
         let is_one_line = region.start_line == region.end_line;
-        Some(is_one_line && named_value::is_made_up_id(line, start, end, is_test_code(path)))
+        Some(is_one_line && named_value::is_no_secret(line, start, end, is_test_code(path)))
     };
     let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let mut before = BTreeSet::new();
@@ -666,6 +666,11 @@ fn is_test_code(path: &str) -> bool {
         || stem.starts_with("test_") && ending == "py";
     PROGRAM_TEXT.contains(&ending)
         && (is_test_name || is_in(&["test", "tests", "__tests__", "integration_test"]))
+}
+
+/// A file that a test writes itself. A file in `fixtures` can hold the answer of a real machine.
+fn is_snapshot(path: &str) -> bool {
+    path.ends_with(".snap") || path.ends_with(".ambr") || path.contains("__snapshots__/")
 }
 
 /// The caller puts it in the key of a stored result, beside the version of the scanner.
@@ -1023,11 +1028,14 @@ fn database_addresses(
         .collect()
 }
 
-/// A test of a tool for one machine makes up the folder of a person, and a container has its own, so
-/// there only a session counts.
+/// A test of a tool for one machine makes up the folder of a person, also in the snapshot that it
+/// writes, and a container has its own, so there only a session counts.
 /// Content with no lines, such as a built program, was not written by hand and is not read.
 fn private_texts(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
-    let reads_paths = !is_test_code(path) && !private_text::makes_a_machine(path);
+    let reads_paths = !is_test_code(path)
+        && !is_snapshot(path)
+        && !private_text::makes_a_machine(path)
+        && !private_text::is_kubernetes(path, text);
     let lines = (1..).zip(text.split(|byte| *byte == b'\n'));
     lines
         .filter(|(number, _)| changed.is_some_and(|changed| changed.contains(number)))
