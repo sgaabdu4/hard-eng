@@ -1,0 +1,178 @@
+rules:
+  - id: request-in-shell
+    message: >-
+      A value of a request reaches a shell, so the sender can run commands. Start the program with
+      `execFile` or `spawn` with a fixed name, and give the value as one entry of its list of words.
+    severity: ERROR
+    languages: [javascript, typescript]
+    mode: taint
+    pattern-sources: &request
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+              - pattern: $REQ.headers
+              - pattern: $REQ.cookies
+              - pattern: $REQ.url
+              - pattern: $REQ.nextUrl
+              - pattern: $REQ.json()
+              - pattern: $REQ.text()
+              - pattern: $REQ.formData()
+              - pattern: $REQ.param(...)
+              - pattern: $REQ.header(...)
+              - pattern: $REQ.get(...)
+              - pattern: $REQ.$ONE.query
+              - pattern: $REQ.$ONE.body
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx\.req|ctx\.request|c\.req|context\.req|context\.request|event\.request|event)$
+      - patterns:
+          - pattern-either:
+              - pattern: event.queryStringParameters
+              - pattern: event.pathParameters
+              - pattern: searchParams
+              - pattern: formData.get(...)
+    pattern-sanitizers: &cleaner
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: Number.parseInt(...)
+      - pattern: Number.parseFloat(...)
+      - pattern: BigInt(...)
+      - pattern: quote(...)
+      - pattern: $ANY.quote(...)
+      - pattern: $ANY.escape(...)
+      - pattern: $ANY.escapeId(...)
+      - pattern: $ANY.escapeLiteral(...)
+      - pattern: $ANY.escapeIdentifier(...)
+      - patterns:
+          - pattern: $LIST[...]
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import { ..., exec, ... } from "$CP"
+                          ...
+                      - pattern-inside: |
+                          const { ..., exec, ... } = require("$CP")
+                          ...
+                  - pattern: exec($CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import { ..., execSync, ... } from "$CP"
+                          ...
+                      - pattern-inside: |
+                          const { ..., execSync, ... } = require("$CP")
+                          ...
+                  - pattern: execSync($CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import { ..., exec as $NAME, ... } from "$CP"
+                          ...
+                      - pattern-inside: |
+                          import { ..., execSync as $NAME, ... } from "$CP"
+                          ...
+                      - pattern-inside: |
+                          const { ..., exec: $NAME, ... } = require("$CP")
+                          ...
+                  - pattern: $NAME($CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import $LIB from "$CP"
+                          ...
+                      - pattern-inside: |
+                          import * as $LIB from "$CP"
+                          ...
+                      - pattern-inside: |
+                          const $LIB = require("$CP")
+                          ...
+                  - pattern-either:
+                      - pattern: $LIB.exec($CMD, ...)
+                      - pattern: $LIB.execSync($CMD, ...)
+              - pattern: require("$CP").exec($CMD, ...)
+              - pattern: require("$CP").execSync($CMD, ...)
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          import { promisify } from "$UTIL"
+                          ...
+                      - pattern-inside: |
+                          const { promisify } = require("$UTIL")
+                          ...
+                  - pattern-inside: |
+                      import { ..., exec, ... } from "$CP"
+                      ...
+                  - pattern-inside: |
+                      const $NAME = promisify(exec)
+                      ...
+                  - pattern: $NAME($CMD, ...)
+          - metavariable-regex:
+              metavariable: $CP
+              regex: ^(node:)?child_process$
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-either:
+              - pattern: "$F($CMD, ..., {..., shell: true, ...}, ...)"
+              - pattern: "$F($CMD, ..., {..., shell: \"...\", ...}, ...)"
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^([A-Za-z_$][\w$]*\.)?(spawn|spawnSync|execFile|execFileSync|execa|execaSync)$
+      - patterns:
+          - pattern-either:
+              - pattern: '$F("$SHELL", ["$FLAG", $CMD, ...], ...)'
+          - metavariable-regex:
+              metavariable: $SHELL
+              regex: ^(.*/)?(ba|z|da|k)?sh$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^-[a-z]*c$
+          - focus-metavariable: $CMD
+
+  - id: request-in-query
+    message: >-
+      A value of a request is written into the text of a database command, so the sender can change the
+      command. Write a place such as `$1` or `?` there and give the value beside the text.
+    severity: ERROR
+    languages: [javascript, typescript]
+    mode: taint
+    pattern-sources: *request
+    pattern-sanitizers: *cleaner
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: "`$SQL${...}...`"
+              - pattern: '"$SQL" + $VALUE'
+          - pattern-not-inside: $TAG`...`
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: >-
+                ^\s*((select|SELECT)\s[\s\S]*?\s(from|FROM)\s|(insert|INSERT)\s+(into|INTO)\s|(update|UPDATE)\s+\S+\s+(set|SET)\s|(delete|DELETE)\s+(from|FROM)\s|(drop|DROP|alter|ALTER|create|CREATE)\s+(table|TABLE|database|DATABASE)\s)
+      - patterns:
+          - pattern-either:
+              - pattern: $DB.unsafe($TEXT, ...)
+              - pattern: $DB.$queryRawUnsafe($TEXT, ...)
+              - pattern: $DB.$executeRawUnsafe($TEXT, ...)
+          - focus-metavariable: $TEXT
+
+  - id: certificate-check-off
+    message: >-
+      This switches the check of certificates off for the whole process, so each server can stand in for
+      the right one. Give the certificate of an own server to Node with NODE_EXTRA_CA_CERTS.
+    severity: ERROR
+    languages: [javascript, typescript]
+    patterns:
+      - pattern-either:
+          - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = $OFF
+          - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = $OFF
+      - metavariable-regex:
+          metavariable: $OFF
+          regex: ^["'`]?0["'`]?$
