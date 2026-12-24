@@ -117,7 +117,7 @@ impl Scan {
 pub struct Engine {
     rules: Vec<Rule>,
     #[cfg(test)]
-    parses: std::cell::Cell<usize>,
+    parses: std::sync::atomic::AtomicUsize,
 }
 
 impl Engine {
@@ -143,19 +143,25 @@ impl Engine {
             .collect()
     }
 
+    /// A test of this module proves the examples of the embedded files, so a run does not repeat them.
     pub fn embedded() -> Result<Self, String> {
-        Self::load(FILES)
+        Self::read(FILES, false)
     }
 
+    #[cfg(test)]
     fn load(files: &[(&str, &str)]) -> Result<Self, String> {
+        Self::read(files, true)
+    }
+
+    fn read(files: &[(&str, &str)], with_examples: bool) -> Result<Self, String> {
         let mut rules = Vec::new();
         for &(name, text) in files {
-            compile(name, text, &mut rules).map_err(|e| format!("{name}: {e}"))?;
+            compile(name, text, with_examples, &mut rules).map_err(|e| format!("{name}: {e}"))?;
         }
         Ok(Self {
             rules,
             #[cfg(test)]
-            parses: std::cell::Cell::new(0),
+            parses: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -193,7 +199,8 @@ impl Engine {
                 continue;
             }
             #[cfg(test)]
-            self.parses.set(self.parses.get() + 1);
+            self.parses
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let doc =
                 StrDoc::try_new(source, lang).map_err(|e| format!("{file}: parse failed: {e}"))?;
             let partial = doc.tree.root_node().has_error();
@@ -234,7 +241,12 @@ fn project_matches(
     Ok(hits)
 }
 
-fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> {
+fn compile(
+    name: &str,
+    text: &str,
+    with_examples: bool,
+    rules: &mut Vec<Rule>,
+) -> Result<(), String> {
     let (mut yaml, examples, scope) = schema::documents(name, text)?;
     let input = yaml
         .as_object_mut()
@@ -309,7 +321,9 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
     let file_rule = yaml.as_object_mut().and_then(|obj| obj.remove("fileRule"));
     let mut config: SerializableRuleConfig<Language> =
         serde_json::from_value(yaml).map_err(|e| e.to_string())?;
-    let examples: Examples = from_str(examples).map_err(|e| e.to_string())?;
+    let examples: Option<Examples> = with_examples
+        .then(|| from_str(examples).map_err(|e| e.to_string()))
+        .transpose()?;
     if rules.iter().any(|rule| {
         rule.config.id == config.id
             && (rule.config.language == config.language
@@ -398,11 +412,16 @@ fn compile(name: &str, text: &str, rules: &mut Vec<Rule>) -> Result<(), String> 
             config: compiled,
             constants: constants.clone(),
         };
-        if lang != Language::TypeScript
-            || matches!(
-                scope,
-                Scope::Production | Scope::Owned | Scope::Test | Scope::Journey | Scope::TestOrE2e
-            )
+        if let Some(examples) = &examples
+            && (lang != Language::TypeScript
+                || matches!(
+                    scope,
+                    Scope::Production
+                        | Scope::Owned
+                        | Scope::Test
+                        | Scope::Journey
+                        | Scope::TestOrE2e
+                ))
         {
             examples.check(&rule).map_err(|e| format!("{lang}: {e}"))?;
         }
