@@ -901,6 +901,18 @@ fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result
         folder_of("/ho", "me/runner/work/shop"),
         folder_of("/ho", "me/homeuser/.ssh/config"),
         folder_of("/ho", "me/appuser/.config/shop"),
+        folder_of("/Us", "ers/you/shop"),
+        folder_of("/Us", "ers/my-name/shop"),
+        folder_of("C:\\Us", "ers\\MyUser\\shop"),
+        folder_of("/Us", "ers/testuser/shop"),
+        folder_of("/Us", "ers/user1/shop"),
+        folder_of("/Us", "ers/JaneSmith/shop"),
+        folder_of("/Us", "ers/vsts/work"),
+        folder_of("C:\\Us", "ers\\ContainerAdministrator\\shop"),
+        folder_of("/ho", "me/jenkins/workspace/shop"),
+        folder_of("/ho", "me/azureuser/.ssh/config"),
+        folder_of("get(\"/Us", "ers/create/new\")"),
+        folder_of("path=\"/Us", "ers/settings/billing\""),
         folder_of("/ho", "me/marla/offers"),
         folder_of("https://shop.example/ho", "me/marla/projects/1"),
         folder_of("/ho", "me/marla"),
@@ -926,6 +938,59 @@ fn a_made_up_path_in_a_test_is_no_finding_and_a_session_there_is() -> Result<(),
         let found = private_lines_in("private-paths-product", path, &lines)?;
         assert_eq!(found.len(), 3, "{path}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
+-> Result<(), Box<dyn Error>> {
+    let lines = [
+        folder_of("COPY /ho", "me/anyname/.local /usr/local\n"),
+        folder_of("path: /Us", "ers/anyname/Library/Caches\n"),
+    ];
+    for path in [
+        "Dockerfile",
+        "api/Dockerfile.dev",
+        "api/web.dockerfile",
+        "Containerfile",
+        "compose.yaml",
+        "docker-compose.test.yml",
+        ".github/workflows/ci.yml",
+        ".gitlab-ci.yml",
+        ".circleci/config.yml",
+        ".devcontainer/setup.sh",
+        "Jenkinsfile",
+    ] {
+        assert_eq!(
+            private_lines_in("private-paths-machine", path, &lines)?,
+            [],
+            "{path}"
+        );
+    }
+    for path in ["Dockerfile.md", "workflows/ci.yml", "composer.yml"] {
+        let found = private_lines_in("private-paths-no-machine", path, &lines)?;
+        assert_eq!(found.len(), 2, "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_path_on_a_line_that_the_change_does_not_touch_is_no_finding() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("private-paths-old")?;
+    let old = folder_of("See /Us", "ers/marla/shop\n");
+    let source = format!("{old}new\n");
+    fs::create_dir_all(project.root.join("docs"))?;
+    project.write("docs/plan.md", source.as_bytes())?;
+    let report = answer(&[], &[copy_size(source.as_bytes())], 1);
+    project.answer("report.json", &report)?;
+    assert_eq!(
+        project.scan(&added(&[("docs/plan.md", 2)], &[])),
+        Outcome::Pass
+    );
+    assert_ne!(
+        project.scan(&added(&[("docs/plan.md", 1)], &[])),
+        Outcome::Pass
+    );
     Ok(())
 }
 
