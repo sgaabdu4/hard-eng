@@ -1043,6 +1043,13 @@ impl RunLedger {
         }
     }
 
+    /// Forgets a run whose answers count for nothing, before the same run starts again.
+    pub(crate) fn begin_again(&mut self) {
+        let found = std::mem::take(&mut self.found);
+        found.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        *self = Self::telling(found);
+    }
+
     pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
         self.base = base.into();
         self.expected = expected;

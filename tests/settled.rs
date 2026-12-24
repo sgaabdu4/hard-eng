@@ -895,6 +895,41 @@ fn the_first_check_starts_its_jobs_before_it_has_read_the_installed_files() -> F
 }
 
 #[test]
+fn an_install_elsewhere_during_the_first_reading_stops_no_check() -> Fine {
+    let repo = ws::ready("settled-first-links")?;
+    let modules = repo.root.join("node_modules");
+    fs::File::create(modules.join("zy.bin"))?.set_len(400 << 20)?;
+    let shared = modules.join("zz.js");
+    put(&shared, "module.exports = 1;\n")?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    std::thread::sleep(std::time::Duration::from_millis(2_200));
+    let elsewhere = scratch::scratch("settled-first-links-elsewhere")?;
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    let first = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let pause = |time| std::thread::sleep(std::time::Duration::from_millis(time));
+            let has_begun =
+                || fs::read_dir(&repo.records).is_ok_and(|mut all| all.next().is_some());
+            while !has_begun() && !is_over.load(std::sync::atomic::Ordering::SeqCst) {
+                pause(5);
+            }
+            pause(60);
+            let _ = fs::hard_link(&shared, elsewhere.join("zz.js"));
+        });
+        let out = repo.run_with_env("check", &[("HARD_ENG_STATS", "1")]);
+        is_over.store(true, std::sync::atomic::Ordering::SeqCst);
+        out.map(|out| said(&out)).map_err(|error| error.to_string())
+    })?;
+    assert!(!first.contains("changed while reading"), "{first}");
+    assert!(first.contains("6 passed here, 0 failed"), "{first}");
+    let runs = first.matches("memory booking: starts, js-types").count();
+    assert_eq!(runs, 2, "{first}");
+    let again = said(&repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?);
+    assert!(!again.contains("memory booking: starts, js-"), "{again}");
+    Ok(())
+}
+
+#[test]
 fn a_verify_with_two_faults_names_the_settings_fault_first() -> Fine {
     let repo = with_settings_fault("settled-two-faults")?;
     fs::create_dir_all(repo.root.join("packages/app-one/src/bunfig.toml"))?;

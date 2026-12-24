@@ -450,6 +450,18 @@ pub(crate) fn run_checks(
         Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
+    attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)
+}
+
+/// `by` is the writer, and whether it runs in CI. `may_start_early` lets the jobs of a first run start before the installed files are read.
+fn attempt(
+    options: &Options,
+    by: &(Writer, bool),
+    store: Option<&Store>,
+    ledger: &mut work::RunLedger,
+    may_start_early: bool,
+) -> Result<Summary, CheckError> {
+    let (writer, in_ci) = by;
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
         return Ok(Summary {
@@ -485,7 +497,7 @@ pub(crate) fn run_checks(
     // A newer list only counts old faults, so a turn end does not wait for it.
     if !options.tools.is_turn_end
         && !expected.iter().any(|item| item.job == jobs::PACKAGES)
-        && crate::supply::is_due(&loaded.root, store.as_ref())
+        && crate::supply::is_due(&loaded.root, store)
     {
         expected.push(jobs::Expected {
             workflow: jobs::WORKFLOW.to_owned(),
@@ -503,8 +515,8 @@ pub(crate) fn run_checks(
     let dart = loaded.dart.clone();
     let asked = Asked {
         options,
-        writer,
-        store: store.as_ref(),
+        writer: writer.clone(),
+        store,
         tree,
         lintable,
         format,
@@ -518,7 +530,7 @@ pub(crate) fn run_checks(
         changes: context.changes.clone(),
         added: added.clone(),
         listed: context.listed.clone(),
-        store: store.clone(),
+        store: store.cloned(),
     });
 
     let mut lines = Vec::new();
@@ -539,12 +551,12 @@ pub(crate) fn run_checks(
     };
     let mut notes = Vec::new();
     let own_key = |context: &Context<'_>, name: &str| {
-        let disk = store.as_ref().and(context.disk().as_ref().ok())?;
+        let disk = store.and(context.disk().as_ref().ok())?;
         let (tree, base) = (&context.tree, &context.base);
         Some(diff_key(name, tree, base, &diff_identity, disk))
     };
     // On a machine with no stored result no lookup is worth the wait for all installed files.
-    let is_first = context.start();
+    let is_first = may_start_early && context.start();
     let own_rules_key = |context: &Context<'_>| {
         own_rules::reads(&context.root, &context.changes)
             .then(|| own_key(context, jobs::OWN_RULES))
@@ -572,7 +584,7 @@ pub(crate) fn run_checks(
         } else {
             context.nameable(name, &mut refusal)
         };
-        let restored = match (&store, &saved, &first_rules_key) {
+        let restored = match (store, &saved, &first_rules_key) {
             (Some(store), Some(entry), _) => entry.restore(store, name)?,
             (Some(store), None, Some(key)) if name == jobs::OWN_RULES => {
                 let found = match store.lookup(key) {
@@ -690,7 +702,7 @@ pub(crate) fn run_checks(
             tree: Some(&context.tree),
             changes: &context.changes,
             config,
-            in_ci,
+            in_ci: *in_ci,
         })?;
         notes.extend(said);
         is_tree_checked = false;
@@ -703,34 +715,50 @@ pub(crate) fn run_checks(
     let mut secrets_key = (!is_first)
         .then(|| own_key(&context, jobs::SECRETS))
         .flatten();
-    let answers = crate::supply::run(
-        &crate::supply::Run {
-            root: &context.root,
-            dir: &context.dir,
-            base: &context.base,
-            added: &added,
-            store: store.as_ref(),
-            key: secrets_key.clone(),
-            is_same: &|| {
-                refusal.is_none() && hasher.hash().is_ok_and(|now| now == context.tree) && {
-                    let own = std::slice::from_ref(&context.dir);
-                    key::Disk::read(&context.root, context.has_package, context.store, own)
-                        .is_ok_and(|disk| {
-                            let (tree, base) = (&context.tree, &context.base);
-                            let now = diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk);
-                            secrets_key.as_ref() == Some(&now)
-                        })
-                }
-            },
-            changes: &context.changes,
-            expected: &expected,
-            named_root: &options.root,
-            is_turn_end: options.tools.is_turn_end,
-        },
-        &context.reformatted,
-    );
+    // On the first run the key of the secrets waits for the reading that runs beside the jobs.
+    let keep = |report: &[u8]| {
+        let key = if is_first && context.fault().is_none() {
+            own_key(&context, jobs::SECRETS)
+        } else {
+            secrets_key.clone()
+        };
+        let is_same = |key: &str| {
+            refusal.is_none() && hasher.hash().is_ok_and(|now| now == context.tree) && {
+                let own = std::slice::from_ref(&context.dir);
+                key::Disk::read(&context.root, context.has_package, context.store, own).is_ok_and(
+                    |disk| {
+                        let (tree, base) = (&context.tree, &context.base);
+                        key == diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk)
+                    },
+                )
+            }
+        };
+        if let (Some(store), Some(key)) = (store, key)
+            && is_same(&key)
+        {
+            let _ = store.save_report(&key, report);
+        }
+    };
+    let supply = crate::supply::Run {
+        root: &context.root,
+        dir: &context.dir,
+        base: &context.base,
+        added: &added,
+        store,
+        key: secrets_key.clone(),
+        changes: &context.changes,
+        expected: &expected,
+        named_root: &options.root,
+        is_turn_end: options.tools.is_turn_end,
+    };
+    let answers = crate::supply::run(&supply, &context.reformatted, &keep);
     let others = others.ended();
     if is_first {
+        // A file moved while the jobs ran, so nobody knows which bytes they saw.
+        if answers.is_ok() && context.disk().as_ref().is_err_and(key::Unnamed::is_moved) {
+            ledger.begin_again();
+            return attempt(options, by, store, ledger, false);
+        }
         context.name(&mut finished, &mut refusal);
         first_rules_key = own_rules_key(&context);
         secrets_key = own_key(&context, jobs::SECRETS);
@@ -806,8 +834,8 @@ pub(crate) fn run_checks(
         return Ok(changed(jobs::SECRETS, ledger));
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
-    let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
-    if let (Some(store), None) = (&store, refusal) {
+    let mut reason = store.and(refusal).map(key::Unnamed::store_note);
+    if let (Some(store), None) = (store, refusal) {
         for (key, report) in &kept {
             let _ = store.save_report(key, report);
         }
@@ -839,7 +867,7 @@ pub(crate) fn run_checks(
                 jobs::SECRETS => &secrets_key,
                 _ => &None,
             };
-            if let (Some(store), Some(key), None) = (&store, own, refusal)
+            if let (Some(store), Some(key), None) = (store, own, refusal)
                 && !matches!(job.outcome, Outcome::Invalid(_))
                 && let Ok(report) = fs::read(&job.evidence)
             {
@@ -848,7 +876,7 @@ pub(crate) fn run_checks(
             write_record(&context.stamp(), &job)?
         };
         ledger.ran(&job, record);
-        if let (Some(store), Some(entry)) = (&store, entry)
+        if let (Some(store), Some(entry)) = (store, entry)
             && let Some(change) = entry.named.change(hit, store, &context.root, job.name)
         {
             reason.get_or_insert(change);

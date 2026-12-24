@@ -146,9 +146,9 @@ impl Index {
         Ok(())
     }
 
-    fn hash(&mut self, root: &Path, prior: &Index) -> Result<(), Unnamed> {
+    fn hash(&mut self, root: &Path, prior: &Index, when: When) -> Result<(), Unnamed> {
         in_parallel(&mut self.entries, |entry, i| {
-            entry.hash(root, prior, i).map(|_| ())
+            entry.hash(root, prior, i, when).map(|_| ())
         })?;
         let mut body = format!("project {:?}\n", self.prefix);
         for entry in &self.entries {
@@ -207,8 +207,15 @@ impl Index {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum When {
+    Alone,
+    /// A job may have read a file before its bytes are read here, so no time of the file may move.
+    BesideJobs,
+}
+
 /// An install elsewhere that links to the same file moves its ctime and nothing else, so equal bytes settle it.
-fn settled(path: &str, file: &Path, mut stat: Stat) -> Result<(String, Stat), Unnamed> {
+fn settled(path: &str, file: &Path, mut stat: Stat, when: When) -> Result<(String, Stat), Unnamed> {
     let digest = || {
         fs::read(file)
             .map(|bytes| sha256_hex(&bytes))
@@ -220,7 +227,7 @@ fn settled(path: &str, file: &Path, mut stat: Stat) -> Result<(String, Stat), Un
         if now == stat {
             return Ok((value, stat));
         }
-        if !now.is_linked_copy_of(&stat) {
+        if when == When::BesideJobs || !now.is_linked_copy_of(&stat) {
             break;
         }
         let again = digest()?;
@@ -241,7 +248,13 @@ impl Entry {
         self.stat.as_ref().map(|s| s.mode)
     }
 
-    fn hash(&mut self, root: &Path, old: &Index, index: usize) -> Result<bool, Unnamed> {
+    fn hash(
+        &mut self,
+        root: &Path,
+        old: &Index,
+        index: usize,
+        when: When,
+    ) -> Result<bool, Unnamed> {
         if !self.value.is_empty() {
             return Ok(false);
         }
@@ -266,7 +279,7 @@ impl Entry {
         if let Some(entry) = previous.filter(|_| reused) {
             self.value.clone_from(&entry.value);
         } else {
-            (self.value, stat) = settled(&self.path, &file, stat)?;
+            (self.value, stat) = settled(&self.path, &file, stat, when)?;
         }
         self.stat = Some(stat);
         Ok(!reused)
@@ -359,13 +372,13 @@ impl Disk {
                 .as_ref()
                 .is_some_and(|stat| !stat.stable(written));
             if is_new {
-                entry.hash(&root, &none, i)?;
+                entry.hash(&root, &none, i, When::Alone)?;
             }
             Ok(())
         })
         .ok()?;
         Some(std::thread::spawn(move || {
-            current.hash(&place.root, &none)?;
+            current.hash(&place.root, &none, When::BesideJobs)?;
             current.save(&path);
             let _ = FIRST.set((place.root.clone(), current.digest.clone()));
             Self::of(current, None, started).with_verdicts(&place.scope())
@@ -560,7 +573,7 @@ impl Disk {
         } else {
             let empty = Index::default();
             let prior = old.as_ref().unwrap_or(&empty);
-            current.hash(root, prior)?;
+            current.hash(root, prior, When::Alone)?;
             changed = old.as_ref().and_then(|last| current.changed(last));
             if let Some(path) = path {
                 current.save(&path);
@@ -882,6 +895,37 @@ mod tests {
     }
 
     #[test]
+    fn the_first_reading_takes_no_file_that_was_written_in_place_with_its_old_time()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("disk-first-old-time")?;
+        let top = folder.path().canonicalize()?;
+        let root = top.join("project");
+        fs::create_dir_all(root.join("node_modules"))?;
+        let made = crate::work::tool_command(std::path::Path::new("git"), &root)
+            .args(["init", "-q"])
+            .status()?;
+        assert!(made.success());
+        fs::File::create(root.join("node_modules/a.bin"))?.set_len(200 << 20)?;
+        let file = root.join("node_modules/b.js");
+        fs::write(&file, "one")?;
+        let time = fs::metadata(&file)?.modified()?;
+        std::thread::sleep(std::time::Duration::from_millis(2_200));
+        let store = crate::store::Store::new(top.join("data/store"));
+        let first = super::Disk::start(&root, true, &store, &[]).ok_or("no first reading")?;
+        fs::write(&file, "two")?;
+        fs::File::options()
+            .write(true)
+            .open(&file)?
+            .set_modified(time)?;
+        let first = first.join().map_err(|_| "the reading failed")?;
+        assert_eq!(
+            first.err().map(|error| error.0),
+            Some("node_modules/b.js changed while reading".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_file_that_changes_during_the_first_reading_gets_no_digest_of_its_new_bytes()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = crate::work::TempFolder::create("disk-first")?;
@@ -975,7 +1019,9 @@ mod tests {
                 "Retry with the project files available and unchanged.",
             ),
             (
-                moved.hash(&root, &Index::default(), 0).err(),
+                moved
+                    .hash(&root, &Index::default(), 0, super::When::Alone)
+                    .err(),
                 "a b changed while reading",
                 "Finish editing the file before retrying.",
             ),
@@ -1121,7 +1167,8 @@ mod tests {
         let before = || Stat::read(&file).map_err(|error| error.0);
         let mut linked = before()?;
         linked.ctime.1 ^= 1;
-        let (value, now) = super::settled("one", &file, linked).map_err(|error| error.0)?;
+        let (value, now) =
+            super::settled("one", &file, linked, super::When::Alone).map_err(|error| error.0)?;
         assert_eq!((value, now), (super::sha256_hex(b"one"), before()?));
         for change in [
             |stat: &mut Stat| stat.mtime.1 ^= 1,
@@ -1131,7 +1178,9 @@ mod tests {
         ] {
             let mut other = before()?;
             change(&mut other);
-            let why = super::settled("one", &file, other).err().ok_or("read")?;
+            let why = super::settled("one", &file, other, super::When::Alone)
+                .err()
+                .ok_or("read")?;
             assert_eq!(why.0, "one changed while reading");
         }
         Ok(())
@@ -1251,13 +1300,18 @@ mod tests {
             value: String::new(),
         };
         let mut file = entry();
-        file.hash(root, &Index::default(), 0).map_err(|e| e.0)?;
+        file.hash(root, &Index::default(), 0, super::When::Alone)
+            .map_err(|e| e.0)?;
         let mut index = Index {
             written,
             entries: vec![file],
             ..Index::default()
         };
-        let read = |index: &Index| entry().hash(root, index, 0).map_err(|e| e.0);
+        let read = |index: &Index| {
+            entry()
+                .hash(root, index, 0, super::When::Alone)
+                .map_err(|e| e.0)
+        };
         assert!(!read(&index)?);
         for field in 0..6 {
             let mut changed = Stat::read(&path).map_err(|e| e.0)?;

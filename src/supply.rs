@@ -33,10 +33,8 @@ pub(crate) struct Run<'a> {
     pub(crate) base: &'a str,
     pub(crate) added: &'a Added,
     pub(crate) store: Option<&'a Store>,
-    /// The key of the record of the secrets job, when it can be named.
+    /// The key of the record of the secrets job, when it can be named before the job.
     pub(crate) key: Option<String>,
-    /// The project still has the state that the key names, so an answer can be stored.
-    pub(crate) is_same: &'a (dyn Fn() -> bool + Sync),
     pub(crate) changes: &'a [Change],
     pub(crate) expected: &'a [jobs::Expected],
     /// The project folder as it was named, for the commands that are shown.
@@ -178,7 +176,12 @@ pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
 
 type Start<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
 
-pub(crate) fn run(run: &Run<'_>, reformatted: &Reformatted<'_>) -> Result<Vec<Answer>, CheckError> {
+/// `keep` stores the report of the secrets job.
+pub(crate) fn run(
+    run: &Run<'_>,
+    reformatted: &Reformatted<'_>,
+    keep: &dyn Fn(&[u8]),
+) -> Result<Vec<Answer>, CheckError> {
     let answer = |name: &'static str, start: Start<'_>| {
         let is_expected = run.expected.iter().any(|item| item.job == name);
         is_expected.then(|| {
@@ -195,7 +198,7 @@ pub(crate) fn run(run: &Run<'_>, reformatted: &Reformatted<'_>) -> Result<Vec<An
     };
     let (secrets, packages) = std::thread::scope(|scope| {
         let packages = scope.spawn(|| answer(jobs::PACKAGES, &packages_job));
-        let secrets = answer(jobs::SECRETS, &|run| secrets_job(run, reformatted));
+        let secrets = answer(jobs::SECRETS, &|run| secrets_job(run, reformatted, keep));
         let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
         (secrets, packages.join().unwrap_or_else(stopped))
     });
@@ -205,6 +208,7 @@ pub(crate) fn run(run: &Run<'_>, reformatted: &Reformatted<'_>) -> Result<Vec<An
 fn secrets_job(
     run: &Run<'_>,
     reformatted: &Reformatted<'_>,
+    keep: &dyn Fn(&[u8]),
 ) -> Result<Result<Answer, Owed>, CheckError> {
     let name = jobs::SECRETS;
     if let (Some(store), Some(key)) = (run.store, &run.key)
@@ -253,11 +257,8 @@ fn secrets_job(
             let report = json!({ "files": files, "findings": findings }).to_string();
             let job = placed(run, name, SECRETS_REPORT, report.as_bytes())?;
             // Stored at once, so a turn end that is cut during the next scan does not lose it.
-            if let (Some(store), Some(key)) = (run.store, &run.key)
-                && !matches!(job.outcome, Outcome::Invalid(_))
-                && (run.is_same)()
-            {
-                let _ = store.save_report(key, report.as_bytes());
+            if !matches!(job.outcome, Outcome::Invalid(_)) {
+                keep(report.as_bytes());
             }
             job
         }
