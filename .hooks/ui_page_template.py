@@ -63,6 +63,7 @@ SVELTE_LAYOUT = re.compile(r"\+layout(?:@.*)?\.svelte")
 NAME_BREAK = re.compile(r"[-_.]")
 TEXT_PAGES = (".mdx", ".md")
 FRAME_WORDS = tuple(word for word in LAYOUT_ROLES["page frame"] if word != "Page")
+LAYOUT_WORDS = ("Layout", "Shell", "Template")
 DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies")
 
 
@@ -123,6 +124,18 @@ def read_imports(module: Module, code: str) -> str:
     return EXPORT_LIST.sub("", code)
 
 
+def without_markup_comments(text: str) -> str:
+    """The text without its `<!-- -->` comments; one that never closes stays."""
+    kept: list[str] = []
+    at = 0
+    while (start := text.find("<!--", at)) >= 0:
+        if (end := text.find("-->", start)) < 0:
+            break
+        kept.append(text[at:start])
+        at = end + 3
+    return "".join((*kept, text[at:]))
+
+
 def read_module(text: str) -> Module:
     module = Module()
     code = read_imports(module, code_of(text))
@@ -180,17 +193,21 @@ class Project:
                 self.parts.setdefault(part, []).append(name)
                 rows = layers.get(library_entry(name, library) or "", {})
                 derived = part_layer(name, part, texts[name])
-                if (row_value(rows, part, name) or derived) == "template":
+                template = (row_value(rows, part, name) or derived) == "template"
+                if template or part.endswith(LAYOUT_WORDS):
                     self.templates.setdefault(name, set()).add(part)
-                    if derived != "template" or frame_part(name, part):
-                        self.frames.setdefault(name, set()).add(part)
+                if template and (derived != "template" or frame_part(name, part)):
+                    self.frames.setdefault(name, set()).add(part)
         self.template_names = {
             part for held in self.templates.values() for part in held
         }
 
     def module(self, name: str) -> Module:
         if name not in self.modules:
-            self.modules[name] = read_module(self.texts[name])
+            text = self.texts[name]
+            if name.endswith(FILE_PARTS):
+                text = without_markup_comments(text)
+            self.modules[name] = read_module(text)
         return self.modules[name]
 
     def packages_of(self, name: str) -> list[Package]:
@@ -251,7 +268,7 @@ class Project:
         package = "/".join(spec.split("/")[: 2 if spec[:1] == "@" else 1])
         for own in self.packages.values():
             if own.name and own.name == package:
-                return self.providers(own.folder).get(part)
+                return self.package_files(own.folder, spec, part)
         versions = [
             own.versions[package]
             for own in self.packages_of(name)
@@ -262,6 +279,16 @@ class Project:
             return None if local or self.hidden_by_file(name, spec) else []
         tail = spec[2:] if spec.startswith(("@/", "~/")) else spec.lstrip("$#/")
         return self.by_tail(self.home(name), tail) or None
+
+    def package_files(self, folder: str, spec: str, part: str) -> list[str] | None:
+        """The files of a package of this project that can hold the name; a default export has no name of its own, so only the path of its import shows the file."""
+        tail = spec.partition("/")[2]
+        if spec[:1] == "@":
+            tail = tail.partition("/")[2]
+        found = set(self.by_tail(folder, tail)) if tail else set()
+        if part != "default":
+            found |= set(self.providers(folder).get(part, []))
+        return sorted(found) or None
 
     def hidden_by_file(self, name: str, spec: str) -> bool:
         """Whether a file of this package can stand behind the name of an outside package, as a `baseUrl` allows."""
@@ -297,7 +324,10 @@ def template_file(name: str) -> bool:
     """Whether the path alone shows a template, so that a part in a form that the list of parts does not read still counts as one."""
     stem = module_stem(name).rpartition("/")[2]
     pascal = "".join(word[:1].upper() + word[1:] for word in NAME_BREAK.split(stem))
-    return in_template_folder(name) or _layout_role_of(pascal) in TEMPLATE_ROLES
+    layout = pascal.endswith(LAYOUT_WORDS) or "layouts" in name.split("/")[:-1]
+    return (
+        layout or in_template_folder(name) or _layout_role_of(pascal) in TEMPLATE_ROLES
+    )
 
 
 def frame_part(name: str, part: str) -> bool:

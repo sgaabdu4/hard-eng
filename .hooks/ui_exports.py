@@ -6,7 +6,7 @@ from ui_library import COMPONENT_NAME, _code
 
 EXPORT_LIST = re.compile(r"^export\s*\{([^}]*)\}(?!\s*from\b)", re.MULTILINE)
 EXPORT_DEFAULT = re.compile(
-    r"^export\s+default\s+([A-Z]\w*)[ \t]*(?:;|$|(?:as|satisfies)\b)", re.MULTILINE
+    r"^export\s+default\s+([A-Z]\w*)[ \t\r]*(?:;|$|(?:as|satisfies)\b)", re.MULTILINE
 )
 SCRIPT_DECLARED = re.compile(
     r"^(?:async\s+)?(?:function\b\s*\*?|class\b|const\b|let\b|var\b)\s*(\w+)",
