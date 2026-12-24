@@ -211,8 +211,9 @@ const LOG_TAGS: [&str; 16] = [
     "user-prompt-submit-hook",
 ];
 
-/// How a harness opens a message that it wrote in the place of the person.
-const RELAYED: [&str; 4] = [
+/// How a client or a harness opens a text that it wrote in the place of the person.
+const WRITTEN: [&str; 5] = [
+    "[request interrupted by user",
     "[t3 code: the agent in t3 thread",
     "[t3 code: this message came through t3 code's tools",
     "[t3 code: scheduled task",
@@ -238,7 +239,7 @@ fn is_client(text: &str) -> bool {
     let start = start.to_lowercase();
     approval::is_notice(text)
         || tag.is_some_and(|tag| LOG_TAGS.contains(&tag))
-        || RELAYED.iter().any(|words| start.starts_with(words))
+        || WRITTEN.iter().any(|words| start.starts_with(words))
 }
 
 /// The words after a slash command that the person typed.
