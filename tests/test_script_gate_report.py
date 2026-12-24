@@ -1,17 +1,20 @@
 """A gate behind a package script records from Fallow's report, and the debt record is no source (#1826)."""
 
 import json
-import subprocess
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
 import debt
+import gate_config
 import pytest
 import update
 from conftest import commit, git
 from debt import Record
-from gate_config import DEBT_FILE, SOURCE_FILE, Gate
+from gate_config import DEBT_FILE, SOURCE_FILE, Gate, GateConfig
+from gate_schedule import STATIC_RUN
+from reports import quick_groups
+from script_reports import refresh_scanner_gates
 from test_basic_mode import no_provisioning
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
@@ -91,6 +94,8 @@ def test_an_update_moves_a_script_gate_text_record_to_the_report_lines(
     made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    # One gate stands for the project, so no package group is asked of its manifest.
+    monkeypatch.setattr(gate_config, "package_manifests", lambda *_: set[object]())
     assert runner.adopt(update=True) == 0
     record = debt.load_record(tmp_path)
     assert record is not None
@@ -99,3 +104,128 @@ def test_an_update_moves_a_script_gate_text_record_to_the_report_lines(
     git(tmp_path, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     assert runner.adopt(judged=base) == 0
+
+
+RUN = ["bun", "run", "scan"]
+ADDED = [*("--format", "json"), "--output-file", "coverage/fallow-scan.json"]
+JSON = [*("--format", "json")]
+
+
+def refreshed(
+    root: Path, command: list[str], scripts: dict[str, str], *others: Gate
+) -> Gate:
+    """The `scan` gate after the setup step that brings scanner gates up to date."""
+    (root / "package.json").write_text(json.dumps({"scripts": scripts}))
+    gate: Gate = {"name": "scan", "command": list(command)}
+    config: GateConfig = {"packages": [], "shared": [*others, gate]}
+    refresh_scanner_gates(root, config)
+    return gate
+
+
+@pytest.mark.parametrize(
+    ("command", "script", "added", "report"),
+    [
+        (RUN, SCRIPT, ADDED, "coverage/fallow-scan.json"),
+        (["bun", "scan"], SCRIPT, ADDED, "coverage/fallow-scan.json"),
+        (RUN, f"bunx fallow@3.59.1 {SCRIPT[7:]}", ADDED, "coverage/fallow-scan.json"),
+        (RUN, f"{SCRIPT} --format json", ADDED[2:], "coverage/fallow-scan.json"),
+        (RUN, f"{SCRIPT} --format=json", ADDED[2:], "coverage/fallow-scan.json"),
+        ([*RUN, *JSON], SCRIPT, ADDED[2:], "coverage/fallow-scan.json"),
+        (RUN, f"{SCRIPT} --output-file coverage/own.json", JSON, "coverage/own.json"),
+        (
+            RUN,
+            f"{SCRIPT} --format json --output-file=coverage/own.json",
+            [],
+            "coverage/own.json",
+        ),
+    ],
+    ids=[
+        *("run", "no-run", "bunx", "json", "json-equals"),
+        *("json-in-gate", "own-report", "own-report-and-json"),
+    ],
+)
+def test_each_gate_command_and_script_has_one_result(
+    tmp_path: Path,
+    command: list[str],
+    script: str,
+    added: list[str],
+    report: str,
+) -> None:
+    """A gate that Hard Eng can read gets the report a direct gate gets, keeps its script and keeps its other words."""
+    gate = refreshed(tmp_path, command, {"scan": script})
+    run = command if command[1] == "run" else RUN
+    assert gate == {
+        "name": "scan",
+        "command": [*run, *added],
+        "report": {"type": "fallow", "path": report},
+    }
+
+
+@pytest.mark.parametrize(
+    ("command", "scripts"),
+    [
+        (["npm", "run", "scan"], {"scan": SCRIPT}),
+        (["pnpm", "run", "scan"], {"scan": SCRIPT}),
+        (["pnpm", "scan"], {"scan": SCRIPT}),
+        (["yarn", "run", "scan"], {"scan": SCRIPT}),
+        (["yarn", "scan"], {"scan": SCRIPT}),
+        (["bun", "run", "--silent", "scan"], {"scan": SCRIPT}),
+        (RUN, {"scan": "bun run real", "real": SCRIPT}),
+        (RUN, {"scan": f"bun x fallow@3.59.1 {SCRIPT[7:]}"}),
+        (RUN, {"scan": f"{SCRIPT} && echo done"}),
+        (RUN, {"scan": f"echo start; {SCRIPT}"}),
+        (RUN, {"scan": f"{SCRIPT} | cat"}),
+        (RUN, {"scan": SCRIPT, "prescan": "echo start"}),
+        (RUN, {"scan": SCRIPT, "postscan": "echo done"}),
+        (RUN, {"scan": f"uv run {SCRIPT}"}),
+        (RUN, {"scan": "uvx fallow@3.59.1 --fail-on-issues"}),
+        (RUN, {"scan": "node scan.mjs"}),
+        (RUN, {"scan": "fallow dead-code --fail-on-issues"}),
+        (RUN, {"scan": "fallow architecture --fail-on-issues"}),
+        (RUN, {"scan": f"{SCRIPT} src"}),
+        (RUN, {"scan": f"{SCRIPT} --format compact"}),
+        (RUN, {"scan": f"{SCRIPT} -f compact"}),
+        ([*RUN, "--format", "compact"], {"scan": f"{SCRIPT} --format human"}),
+        (RUN, {"scan": f"{SCRIPT} --output-file ../outside.json"}),
+        (RUN, {"scan": f"{SCRIPT} --output-file"}),
+        (RUN, {}),
+    ],
+)
+def test_a_form_that_hard_eng_cannot_read_keeps_its_gate(
+    tmp_path: Path, command: list[str], scripts: dict[str, str]
+) -> None:
+    assert refreshed(tmp_path, command, scripts) == {
+        "name": "scan",
+        "command": command,
+    }
+
+
+def test_a_script_gate_takes_no_other_gates_report_file(tmp_path: Path) -> None:
+    """Two checks may not write one report file, so the second gate stays as it was."""
+    other: Gate = {
+        "name": "first",
+        "command": ["true"],
+        "report": {"type": "fallow", "path": "coverage/own.json"},
+    }
+    script = f"{SCRIPT} --output-file coverage/own.json"
+    gate = refreshed(tmp_path, RUN, {"scan": script}, other)
+    assert gate == {"name": "scan", "command": RUN}
+
+
+def test_static_runs_a_scripted_gate_as_one_fallow_command(tmp_path: Path) -> None:
+    """`--static` keeps the gate that gained a report: it runs the script's Fallow command with no coverage."""
+    scripts = {"lint:boundaries": f"{SCRIPT} --coverage coverage/coverage-final.json"}
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": scripts}))
+    gate: Gate = {
+        "name": "dead-code",
+        "role": "dead-code",
+        "command": ["bun", "run", "lint:boundaries", *FLAGS],
+        "report": {"type": "fallow", "path": REPORT},
+    }
+    try:
+        (group,) = quick_groups(
+            tmp_path, [{"path": ".", "checks": [gate]}], static=True
+        )
+    finally:
+        STATIC_RUN.clear()
+    assert group["checks"] == [{**gate, "command": [*SCRIPT.split(), *FLAGS]}]
