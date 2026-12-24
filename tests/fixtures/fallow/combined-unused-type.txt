@@ -1,0 +1,24 @@
+── Unused Code ─────────────────────────────────────
+
+● Unused type exports (1)
+  src/lib.ts
+    :1 Unused
+  Type exports with no known consumers
+  https://fallow.tools/docs/rules/unused-type/
+
+■ Metrics: 8 LOC · dead files 0.0% · dead exports 50.0% · avg cyclomatic 1.0 · p90 cyclomatic 1 · maintainability 99.4 (good) · 0 churn hotspots (since 6 months)
+  Cyclomatic units: functions 1, module scopes 0, templates 0
+
+● File health scores (1 file) · sorted by triage concern
+
+   99.4    src/lib.ts                                      risk
+              5 LOC    1 fan-in    0 fan-out    0% dead  0.20 density  2.0 risk
+
+  Sorted by triage concern: the larger of low-MI concern and CRAP risk. The risk
+  / structure tag marks which one placed each file. MI reflects complexity,
+  coupling, and dead code; risk reflects untested complexity (CRAP) and can
+  diverge from MI. Risk: low <15, moderate 15-30, high >=30. CRAP scores are a
+  static estimate from export references (85% direct, 40% indirect, 0%
+  untested). Pass `--coverage <coverage-final.json>` for measured scores.
+  https://fallow.tools/docs/explanations/health/#file-health-scores
+
