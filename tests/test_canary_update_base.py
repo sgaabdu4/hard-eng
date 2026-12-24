@@ -4,11 +4,12 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import commit, git, init
+from conftest import commit, default_policy, git, init
 
 import release_canary
 
 REVISION = "a" * 40
+GATES: dict[str, object] = {"version": 1, "packages": [], "shared": []}
 UPDATER = """import json, subprocess
 from pathlib import Path
 
@@ -43,20 +44,8 @@ def installed_project(
         json.dumps({"revision": marker})
     )
     (project / "starts-from").write_text(starts_from)
-    policy = {
-        "base": shipping_base,
-        "checks": ["build"],
-        "ui_paths": [],
-        "ci_seconds": 180,
-        "pre_push_seconds": 180,
-        "delivery": [],
-    }
-    gates: dict[str, object] = {
-        "version": 1,
-        "packages": [],
-        "shared": [],
-        "shipping": policy,
-    }
+    policy = {**default_policy(), "base": shipping_base}
+    gates = {**GATES, "shipping": policy}
     (project / "hard-eng.gates.json").write_text(json.dumps(gates))
     main = commit(project, "installed")
     git(project, "checkout", "-qb", "develop")
