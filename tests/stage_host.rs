@@ -2498,6 +2498,9 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
     Ok(())
 }
 
+/// The calls of `hard-eng delivered`. Its own tests judge their replies.
+const ONLY_OF_DELIVERED: [&str; 4] = ["merged_pull", "changed_files", "pushes_of", "branch_pushes"];
+
 #[test]
 fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     let declared: Vec<String> = declared_fields()
@@ -2521,7 +2524,12 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
         .filter_map(|rest| rest.split('(').next())
+        .filter(|name| !ONLY_OF_DELIVERED.contains(name))
         .collect();
+    let stage = include_str!("../src/stage_host.rs");
+    for call in ONLY_OF_DELIVERED {
+        assert!(!stage.contains(call), "{call} is a call of this path too");
+    }
     assert_eq!(
         methods,
         vec![
