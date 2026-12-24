@@ -989,15 +989,17 @@ fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
         ("tools", "package.json", "main.go"),
     ];
     for (name, manifest, source) in kinds {
+        let text = if name == "tools" { "{}\n" } else { "" };
         let top = scratch(&format!("hook-kind-{name}"))?;
         let root = top.join("project");
         write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
-        write(&root, manifest, "{}\n")?;
+        write(&root, manifest, text)?;
         git(&root, &["init", "-q", "-b", "work"])?;
         git(&root, &["remote", "add", "origin", "../remote.git"])?;
         git(&root, &["add", "-A"])?;
         git(&root, &["commit", "-q", "-m", "base"])?;
         name_the_base(&root)?;
+        ws::command::link_tools(&top.join("data/hard-eng/tools"))?;
         write(&compiled_rules(&top.join("data")), "rules.vscdb", "")?;
         for client in CLIENTS {
             let session = Session::new(client, &root, &top.join("data"));
