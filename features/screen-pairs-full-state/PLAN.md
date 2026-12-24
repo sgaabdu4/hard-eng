@@ -60,18 +60,18 @@ The word `full` without `:` and a route stays prose, so no plan of today asks fo
 
 ## Acceptance + steps
 
-- [ ] Regression: an unchanged plan needs a pair of each changed screen (#1712, Problem) → `tests/test_ui_screens.py::test_an_unchanged_plan_needs_a_pair_of_each_changed_screen`; fix in `.hooks/ui_screens.py`
-- [ ] Regression: each pair of the unchanged line is compared (#1712, Suggestion) → `tests/test_ui_screens.py::test_each_pair_of_the_unchanged_line_is_compared`; fix in `.hooks/ui_unchanged.py`
-- [ ] Regression: a screen with no readable route is named, and the pair line can name its file (start message) → `tests/test_ui_screens.py::test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair`; fix in `.hooks/ui_screens.py`
-- [ ] Logic: one pair is enough for a changed part that several screens share (#1712, Suggestion) → `tests/test_ui_screens.py::test_one_pair_is_enough_for_a_part_that_screens_share`
-- [ ] Logic: the near misses pass: one changed part, a second visual plan, a deleted file, a base path → `tests/test_ui_screens.py::test_changes_that_one_pair_proves_stay_accepted`
-- [ ] Regression: the full data state that a plan names needs its own capture (#1088, Suggestion 2) → `tests/test_ui_full_state.py::test_the_full_state_that_a_plan_names_needs_its_own_capture`; fix in `.hooks/ui_needs.py`
-- [ ] Logic: prose with the word `full` asks for nothing → `tests/test_ui_full_state.py::test_prose_with_the_word_full_names_no_state`
+- [x] Regression: an unchanged plan needs a pair of each changed screen (#1712, Problem) → `tests/test_ui_screens.py::test_an_unchanged_plan_needs_a_pair_of_each_changed_screen`; fix in `.hooks/ui_screens.py`
+- [x] Regression: each pair of the unchanged line is compared (#1712, Suggestion) → `tests/test_ui_screens.py::test_each_pair_of_the_unchanged_line_is_compared`; fix in `.hooks/ui_unchanged.py`
+- [x] Regression: a screen with no readable route is named, and the pair line can name its file (start message) → `tests/test_ui_screens.py::test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair`; fix in `.hooks/ui_screens.py`
+- [x] Logic: one pair is enough for a changed part that several screens share (#1712, Suggestion) → `tests/test_ui_screens.py::test_one_pair_is_enough_for_a_part_that_screens_share`
+- [x] Logic: one changed part, one changed screen, a base path, a query and a named page stay accepted → `tests/test_ui_screens.py::test_changes_that_one_pair_proves_stay_accepted`
+- [x] Regression: the full data state that a plan names needs its own capture (#1088, Suggestion 2) → `tests/test_ui_full_state.py::test_the_full_state_that_a_plan_names_needs_its_own_capture`; fix in `.hooks/ui_needs.py`
+- [x] Logic: prose with the word `full` asks for nothing → `tests/test_ui_full_state.py::test_prose_with_the_word_full_names_no_state`
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the base, before an edit: a branch that changes two page files with an unchanged line and one equal pair passed `local_ui_proof_problem`, and a `Capture:` line with `full: /account` asked for no capture. The tests of the first and the fifth step hold both cases.
+Evidence: On the base, before an edit: a branch that changes three page files with an unchanged line and one equal pair passed `local_ui_proof_problem`, and a `Capture:` line with `full: /account` asked for no capture. The tests of the first and the fifth step hold both cases.
 Execution: One builder; all failing tests come first, then the fixes.
 
 ## Risks + recovery
@@ -87,12 +87,14 @@ N/A — no screen changes; only the reading of plan lines and refusal texts.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — filled after the last fix.
+Result: Passed
+Evidence: On 24 Dec 2026: the two new test files gave 28 passed. 30 other test files, picked by caller, gave 1,448 passed and none failed; two more, `test_capture_carry.py` and `test_ui_plan_ownership.py`, passed during the build. Before the fixes, 11 of the 25 tests of that time failed, and the 14 near misses passed. The commit order check printed `None`, and the four `Regression:` tests failed on the tree before the first fix.
+Measures of #1088: the three test files of the five rules gave 100 passed in a real browser.
+Speed: in a made project of 3,300 script files, the read of its pages and imports took 1.4 s. Only a plan with the unchanged line pays it. `hook_work.py` gave counts at or under the base and CPU inside the band for the Stop, pre-push, session and guard entries.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending — filled after the last fix.
+Retro: Two gaps on the base branch, each with a failing test now: a pair of one screen that proved many (#1712) → `tests/test_ui_screens.py::test_an_unchanged_plan_needs_a_pair_of_each_changed_screen`; a full data state that no check asked for (#1088) → `tests/test_ui_full_state.py::test_the_full_state_that_a_plan_names_needs_its_own_capture`. No new rule text is needed beyond the two forms in `ux.md`.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
