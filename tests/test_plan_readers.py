@@ -472,3 +472,30 @@ def test_the_template_holds_the_role_job_table() -> None:
     )
     lines = [" ".join(line.split()) for line in template.read_text().split("\n")]
     assert JOB_HEADER.split("\n")[0] in lines
+
+
+def test_a_controls_line_in_a_code_block_is_no_controls_line(tmp_path: Path) -> None:
+    """Both readers ask for the line when only an example of it stands in a code block."""
+    from plan_controls import tracked_problem
+    from plan_runs import judged_plan_controls
+
+    example = f"{F3}\nControls: None — an example\n{F3}\n"
+    with pytest.raises(ValueError, match="needs one `Controls:` line"):
+        judged_plan_controls(example, tmp_path / "PLAN.md", None)
+    judged_plan_controls("Controls: None — no control\n", tmp_path / "PLAN.md", None)
+    assert tracked_problem(f"{F3}\nControls: new `Button`\n{F3}\n", tmp_path) is None
+
+
+@pytest.mark.parametrize("cell", ["`{}`", "{}"])
+def test_a_whole_test_reference_is_a_proof_row(cell: str) -> None:
+    from plan_e2e import screen_job_errors
+
+    test = "tests/test_a.py::test_reads_the_plan_name"
+    rows = f"- [ ] Logic: the name is read → `{test}`\n"
+
+    def errors(name: str) -> list[str]:
+        table = f"{JOB_HEADER}| Visitor | Read | {cell.format(name)} |\n"
+        return screen_job_errors(table, rows)
+
+    assert errors(test) == []
+    assert len(errors(test[:-5])) == len(errors("tests/test_a.py")) == 1
