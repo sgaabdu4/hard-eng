@@ -779,12 +779,12 @@ def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
     return [table or "", *(line for line in lines if line)]
 
 
-def holds_test(path: str, text: str | None, name: str, node: str) -> bool:
-    """Whether a text holds the test, in a language whose test bodies are read."""
+def holds_test(path: str, text: str | None, node: str) -> bool:
+    """Whether a text holds the test of this full title or node, in a language whose test bodies are read."""
     if path.endswith(".py"):
         return has_py_test(text or "", node)
     is_dart = path.lower().endswith(".dart")
-    return match_test_title(text or "", name, is_dart=is_dart) is not None
+    return match_test_title(text or "", node, is_dart=is_dart) is not None
 
 
 def same_test(path: str, before: str, after: str, node: str) -> bool:

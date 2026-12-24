@@ -234,7 +234,7 @@ def _row_tests(text: str, label: str = "") -> set[tuple[str, str]]:
 
 def moved_test(branch: Branch, plan: str, row: OrderedRow) -> bool:
     """Whether a row only follows its test to a new file (#1586): the plan at the branch point has the row with the same fixed files and another path, that path held the test with the body of the head, and at the head neither that file nor a row of the plan still has it there."""
-    path, leaf, node, files = row
+    path, _, node, files = row
     root = branch.root
     sections, _ = _parse_sections(
         "\n".join(branch.lines_before(plan, 0)), allow_placeholders=True
@@ -253,9 +253,7 @@ def moved_test(branch: Branch, plan: str, row: OrderedRow) -> bool:
     after = plan_order._held(root, branch.head, path) or ""
     return any(
         same_test(path, before, after, node)
-        and not holds_test(
-            where, plan_order._held(root, branch.head, where), leaf, node
-        )
+        and not holds_test(where, plan_order._held(root, branch.head, where), node)
         for where in sorted(places)
         if (before := plan_order._held(root, branch.point, where))
     )
