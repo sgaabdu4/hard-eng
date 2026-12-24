@@ -449,6 +449,39 @@ pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "commit")
 }
 
+/// The commits below `commit` along first parents, the nearest first, at most `count`.
+pub fn first_parents(root: &Path, commit: &str, count: u64) -> Result<Vec<String>, GitError> {
+    let limit = format!("--max-count={}", count.saturating_add(1));
+    let out = git(root, &["rev-list", "--first-parent", &limit, commit], None)?;
+    let found: Vec<String> = utf8(&out)?.lines().skip(1).map(str::to_owned).collect();
+    let shallow = git(root, &["rev-parse", "--is-shallow-repository"], None)?;
+    if (found.len() as u64) < count && utf8(&shallow)?.trim() != "false" {
+        return Err(GitError(format!(
+            "the history below {commit} is cut off. Next step: git fetch --unshallow"
+        )));
+    }
+    Ok(found)
+}
+
+/// By path, the mode and object of each asked path that `commit` holds.
+pub fn entries_at(
+    root: &Path,
+    commit: &str,
+    paths: &[String],
+) -> Result<BTreeMap<String, String>, GitError> {
+    let mut args = vec!["ls-tree", "-z", "--full-tree", commit, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    split_nul(&git(root, &args, None)?)?
+        .into_iter()
+        .map(|entry| {
+            entry
+                .split_once('\t')
+                .map(|(object, path)| (path.to_owned(), object.to_owned()))
+                .ok_or_else(|| GitError(format!("git ls-tree gave the entry {entry:?}")))
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compared {
     pub asked: String,

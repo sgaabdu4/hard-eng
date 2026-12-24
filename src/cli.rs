@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
 /// Commands for a whole project. The block for agents leaves them out, because no change needs them.
 const WHOLE_USAGE: &str =
@@ -59,6 +59,7 @@ fn command(args: &[String]) -> ExitCode {
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
         ["decide", rest @ ..] => run_decide(rest),
         ["merge", rest @ ..] => crate::merge::command(rest),
+        ["delivered", rest @ ..] => crate::delivered::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
         ["screen", rest @ ..] => crate::screen_run::command(rest),

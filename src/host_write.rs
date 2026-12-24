@@ -177,7 +177,7 @@ fn read(
     Ok((status, body.read_to_vec().map_err(|_| Unread::Cut)?))
 }
 
-fn url_path(text: &str) -> String {
+pub(crate) fn url_path(text: &str) -> String {
     text.bytes()
         .map(|byte| {
             if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {

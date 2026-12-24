@@ -25,6 +25,7 @@ pub const COVERED: &str = "changed-lines-covered";
 
 pub const CHECK_HOST: &str = "check";
 pub const VERIFY_HOST: &str = "verify";
+pub const STAGE_HOST: &str = "stage";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
