@@ -25,6 +25,7 @@ from decision_lines import (
     read_line,
     reused,
     scan_decisions,
+    spoken_quotes,
 )
 from look_answer import Item, fail_parts, part_item, with_opening
 from look_ends import block_lines, decisions_of, drop_parts, held
@@ -542,6 +543,14 @@ class Owner(NamedTuple):
     routes: list[str]
     proven: bool
     line: str
+    said: list[str]
+
+
+def branch_owners(root: Path, head: str) -> list[Owner]:
+    """Each Decision line of the plans that this branch changes, at `head`, as `owners` reads it."""
+    given = branch_decisions(root, head)
+    gone = reused(given)
+    return [_owner(place, decision, "", gone) for place, decision in given]
 
 
 def branch_decisions(root: Path, head: str = "HEAD") -> list[tuple[str, Decision]]:
@@ -628,23 +637,23 @@ def reused_records(
 
 def owners(decisions: list[tuple[str, str]], gone: set[str]) -> list[Owner]:
     """Each cited Decision line as its place, the exact names of its choice, the routes among its quoted names (owner words prove only those), whether it can answer (a real date, quoted owner words that name each name of its choice, and an answer that no other line in `gone` (see `decision_lines.reused`) shares), and the line itself, whose routes `decision_lines.covers` reads for a judgement item."""
-    found: list[Owner] = []
-    for place, line in decisions:
-        if decision := read_line(line):
-            found.append(
-                Owner(
-                    place,
-                    quoted_names(decision.choice),
-                    [
-                        text
-                        for found in QUOTED.findall(decision.choice)
-                        if DECISION_ROUTE.fullmatch(text := next(p for p in found if p))
-                    ],
-                    bool(answered_names(decision)) and place not in gone,
-                    line,
-                )
-            )
-    return found
+    return [
+        _owner(place, decision, line, gone)
+        for place, line in decisions
+        if (decision := read_line(line))
+    ]
+
+
+def _owner(place: str, decision: Decision, line: str, gone: set[str]) -> Owner:
+    quotes = (next(p for p in found if p) for found in QUOTED.findall(decision.choice))
+    return Owner(
+        place,
+        quoted_names(decision.choice),
+        [text for text in quotes if DECISION_ROUTE.fullmatch(text)],
+        bool(answered_names(decision)) and place not in gone,
+        line,
+        [text for part in spoken_quotes(decision.approval) for text in part],
+    )
 
 
 def frame_routes(

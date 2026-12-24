@@ -527,7 +527,7 @@ def clean_records(evidence: Path) -> Records:
 def old_finder(
     root: Path, evidence: Path, point: Callable[[], str], head: str
 ) -> Callable[[Mapping[str, object]], str | None]:
-    """How to clear the findings of a record: None when the base capture of its screen records each of them, so none is new and none blocks; the base steps when that capture is missing; else fix the screen."""
+    """How to clear the findings of a record: None when the person's yes keeps them (see `owner_kept`) or the base capture of its screen records each of them, so none is new and none blocks; the base steps when that capture is missing; else fix the screen."""
     fix = FIX_SCREEN
 
     def judged(record: Mapping[str, object]) -> str | None:
@@ -561,11 +561,16 @@ def old_finder(
         return fix if changed else None
 
     def new_findings(record: Mapping[str, object]) -> str | None:
-        if (problem := judged(record)) is None or not (base := point()):
-            return problem
-        from ui_new_page import new_page_problem
+        from owner_kept import ask_text, without_kept
 
-        return new_page_problem((root, base, head), evidence, record, problem)
+        record = without_kept(root, head, record)
+        if not record.get("findings") or (problem := judged(record)) is None:
+            return None
+        if base := point():
+            from ui_new_page import new_page_problem
+
+            problem = new_page_problem((root, base, head), evidence, record, problem)
+        return problem and problem + ask_text(record)
 
     return new_findings
 

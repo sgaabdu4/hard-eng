@@ -19,6 +19,11 @@ ROUTE_PATH = rf"/(?:{SEGMENT}(?:/{SEGMENT})*)?"
 DECISION_ROUTE = re.compile(rf"(?<![\w/.:\])-])({ROUTE_PATH}(?:/?#{ROUTE_PATH})?)")
 
 
+HOME = "/"
+HOME_SAID = re.compile(
+    r"`/`|\b(?:on|at|page|route)\s+/(?=\s*(?:[?.,;:!)]|$|(?:and|for|as|with|when)\b))",
+    re.IGNORECASE,
+)
 QUOTED = re.compile(r"`([^`]+)`|\"([^\"]+)\"|“([^”]+)”")
 SPOKEN = re.compile(r"\"([^\"]+)\"|“([^”]+)”")
 AGREEMENT = r"(?:yes|yep|yup|yeah|okay|ok|sure|approved?|agreed|go ahead|go|do it|please do|correct|confirmed)"
@@ -44,23 +49,32 @@ def normal(text: str) -> str:
     return " ".join("".join(c if c.isalnum() else " " for c in text).split())
 
 
-def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
-    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, in normal form; text in backticks is a reference, not speech, also when it holds double quotes, and is read first, from left to right."""
+def spoken_quotes(approval: str) -> tuple[list[str], list[str]]:
+    """The owner answers and the questions (a quote right after the word `asked`) in double quotes of an approval part, as written; text in backticks is a reference, not speech, also when it holds double quotes, and is read first, from left to right."""
     answers: list[str] = []
     questions: list[str] = []
     for found in QUOTED.finditer(approval):
         if not (spoken := found[2] or found[3]):
             continue
-        text = normal(spoken)
         asked = approval[: found.start()].rstrip().lower().endswith("asked")
-        (questions if asked else answers).append(text)
+        (questions if asked else answers).append(spoken)
     return answers, questions
 
 
-def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
-    """True when one of the said texts holds each name as a whole phrase."""
-    texts = [f" {text} " for text in said]
-    return all(any(f" {normal(name)} " in text for text in texts) for name in names)
+def owner_quotes(approval: str) -> tuple[list[str], list[str]]:
+    """The owner answers and the questions of an approval part (see `spoken_quotes`), in normal form."""
+    answers, questions = spoken_quotes(approval)
+    return [normal(text) for text in answers], [normal(text) for text in questions]
+
+
+def names_said(names: Iterable[str], said: list[str]) -> bool:
+    """True when one of the quotes holds each name as a whole phrase in normal form; the start page `/`, which has no normal form, needs a quote that names it as a route (see `HOME_SAID`): a slash between two words is no page."""
+    texts = [f" {normal(text)} " for text in said]
+    home = any(HOME_SAID.search(text) for text in said)
+    return all(
+        home if name == HOME else any(f" {normal(name)} " in text for text in texts)
+        for name in names
+    )
 
 
 def refuses(said: str, names: Iterable[str]) -> bool:
@@ -79,6 +93,7 @@ def refuses(said: str, names: Iterable[str]) -> bool:
 def answered_names(decision: "Decision") -> frozenset[str]:
     """The quoted names of the choice, in normal form, when the line can answer: it has a real date and quoted owner words, no answer says the approval is still to come, each answer to an asked question is a whole phrase of agreement (see `AGREED`), with at most `please` or `thanks` after it, an answer with no asked question holds no word of refusal outside the names (see `refuses`), and the words or the quoted question hold each name. Text that the builder wrote outside the quotes never names the choice."""
     answers, questions = owner_quotes(decision.approval)
+    said, asked = spoken_quotes(decision.approval)
     names = quoted_names(decision.choice)
     declined = any(
         NOT_GIVEN.match(answer)
@@ -86,10 +101,10 @@ def answered_names(decision: "Decision") -> frozenset[str]:
         for answer in answers
     )
     if declined or not (
-        decision.dated and answers and names_said(names, answers + questions)
+        decision.dated and answers and names_said(names, [*said, *asked])
     ):
         return frozenset()
-    return frozenset(normal(name) for name in names)
+    return frozenset(normal(name) or name for name in names)
 
 
 def reused(decisions: list[tuple[str, "Decision"]]) -> set[str]:
@@ -104,7 +119,7 @@ def reused(decisions: list[tuple[str, "Decision"]]) -> set[str]:
         for place, decision in decisions
         if place in shared
         and not names_said(
-            quoted_names(decision.choice), owner_quotes(decision.approval)[1]
+            quoted_names(decision.choice), spoken_quotes(decision.approval)[1]
         )
     }
 
