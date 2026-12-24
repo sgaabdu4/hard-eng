@@ -17,6 +17,9 @@ pub struct Known {
     /// Each release that is no pre-release and not withdrawn, with its second in Unix time. None
     /// for a date that is missing or cannot be read.
     pub releases: BTreeMap<String, Option<u64>>,
+    /// The versions that the list of known faults was asked for.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub judged: BTreeSet<String>,
     /// The known faults of each version.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub faults: BTreeMap<String, BTreeSet<String>>,
@@ -119,7 +122,8 @@ pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -
     offers.sort_by(|one, other| one.order.cmp(&other.order));
     let highest = |fits: &dyn Fn(&Offer) -> bool| offers.iter().rfind(|offer| fits(offer));
     let is_dated = |offer: &Offer| offer.released.is_some();
-    let is_repair = |offer: &Offer| offer.faults.len() < own.len();
+    let is_repair =
+        |offer: &Offer| offer.faults.len() < own.len() && known.judged.contains(offer.text);
     let can_wait = known.malware.contains(version);
     if !own.is_empty()
         && let Some(offer) = highest(&|offer| is_repair(offer) && offer.is_old(today))

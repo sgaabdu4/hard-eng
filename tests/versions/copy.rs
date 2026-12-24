@@ -8,6 +8,7 @@ fn copy() -> Copy {
     let known = Known {
         latest: Some("1.1.0".into()),
         releases: [("1.0.0".into(), Some(5)), ("1.1.0".into(), None)].into(),
+        judged: ["1.0.0".into(), "1.1.0".into()].into(),
         faults: [("1.0.0".into(), ["GHSA-1".into()].into())].into(),
         malware: ["1.0.0".into()].into(),
     };
