@@ -235,11 +235,11 @@ The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: 
 - It makes the decision of `hard-eng decide` for each pull request. A pull request that is refused, that is a draft, that has no expected check job or that has another base branch than the first one stops the batch. Every such pull request is told in one run, by number.
 - The base is the commit that the host names as the tip of the shared base branch. The clone must hold it and each head.
 - Git joins the heads on that base, in the order of the command line, with no checkout. A pull request in conflict is set aside.
-- The program checks the joined tree in a scratch worktree, with the packages of the tree's own lock file and no install script. It runs `verify` and `check` against a commit with no file. Every package is then a changed package, so `js-test` and `js-types` judge all of them.
+- The program checks the joined tree in a scratch worktree, with the packages of the tree's own `bun.lock`, when it has one, and no install script. It runs `verify` and `check` against a commit with no file. Every package is then a changed package, so `js-test` and `js-types` judge all of them.
 - Only the records of `js-test` and `js-types` count. The other jobs of that run depend on the base, so the batch does not read them.
 - When the joined tree fails, the program checks the base tree next. If the base fails, no pull request is set aside. Else it halves the list to find the first pull request that makes the tree fail, sets it aside and joins the others again.
 - The checks of a pull request on the host ran only the packages that it reaches. So the program runs every package of its tree too, before it blames another pull request or keeps it alone. One that fails there stops the batch with `fails-alone`.
-- A failed install, a run that stops and a missing record are `no-answer`. They are never a failure of a pull request. The line gives the commands that show the reason.
+- A failed install, a run of `verify` or `check` that stops and a missing record are `no-answer`, never a failure of a pull request. A tool that is killed inside such a run is different: see the limits. The line gives the commands that show the reason.
 - A joined tree with no test file in any package has no test that can fail. It stays when `js-types` passes, and the line `no-test` says that no test ran.
 
 The answer names who stays and who is set aside, with the jobs or the paths and with whom. A cause that is not proved is told as possible. The last step is a `git commit-tree` command that makes one commit of the joined tree, with the base and the kept heads as parents. A person pushes it as a new branch and opens one pull request for it.

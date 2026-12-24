@@ -81,6 +81,10 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
     let mut told = Vec::new();
     let mut shared: Option<(u64, String)> = None;
     let mut heads = Vec::new();
+    let at = match config.root.as_path() {
+        root if root == Path::new(".") => String::new(),
+        root => format!(" --root {}", git::shell_word(root)),
+    };
     for number in &config.pulls {
         let name = format!("pull request {number}");
         let Ok(found) = host.pull(repo, *number) else {
@@ -108,7 +112,7 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
             step: Duration::ZERO,
         };
         let whole = format!(
-            "Next step: hard-eng decide --repo {repo} --pr {number} tells the whole reason; repair that, or leave the pull request out."
+            "Next step: hard-eng decide --repo {repo} --pr {number}{at} tells the whole reason; repair that, or leave the pull request out."
         );
         match decide::run(&asked, reader) {
             Ok(judged) => match judged.decision {
@@ -243,8 +247,7 @@ impl Judging<'_> {
         }
     }
 
-    /// The tree that must still be checked for this answer. The checks of a pull request ran only
-    /// the packages that it reaches, so an answer that rests on its tree needs a check of that tree.
+    /// A tree that this answer rests on and that no run of every package has judged yet.
     fn unproved(&self, answer: &Answer) -> Option<String> {
         let (whole, aside) = match answer {
             Answer::Check { tree, .. } => return Some(tree.clone()),
@@ -253,7 +256,11 @@ impl Judging<'_> {
             _ => return None,
         };
         let facts = self.batch.facts();
-        let blamed = aside.iter().any(|one| matches!(one.cause, Cause::Jobs(_)));
+        let blamed: BTreeSet<&str> = aside
+            .iter()
+            .filter(|one| matches!(one.cause, Cause::Jobs(_)))
+            .map(|one| one.member.head.as_str())
+            .collect();
         let was_joined = |tree: &String| {
             let made = crate::batch::Joined::Tree(tree.clone());
             facts.joins.values().any(|joined| *joined == made)
@@ -261,14 +268,16 @@ impl Judging<'_> {
         self.batch
             .members()
             .iter()
-            .map(|member| &member.tree)
-            .filter(|tree| !facts.checks.contains_key(*tree))
-            .find(|tree| Some(*tree) == whole || blamed && was_joined(tree))
-            .cloned()
+            .filter(|member| !facts.checks.contains_key(&member.tree))
+            .find(|member| {
+                Some(&member.tree) == whole
+                    || blamed.contains(member.branch.head.as_str())
+                    || !blamed.is_empty() && was_joined(&member.tree)
+            })
+            .map(|member| member.tree.clone())
     }
 
-    /// Stores the result of a tree. After a first failure it checks the base too, because no pull
-    /// request is at fault when the base fails, and gives the jobs that fail there.
+    /// Gives the jobs that fail on the base, which a first failure of another tree has checked too.
     fn check(&mut self, tree: &str) -> Result<Option<Vec<String>>, Vec<String>> {
         let result = self.judged(tree)?;
         let base = self.batch.base().tree.clone();
@@ -295,7 +304,11 @@ impl Judging<'_> {
         let base = &self.batch.base().commit;
         let names: Vec<&str> = kept.iter().map(|one| one.name.as_str()).collect();
         let names = names.join(", ");
-        let parents: String = kept.iter().map(|one| format!(" -p {}", one.head)).collect();
+        let parents: String = kept
+            .iter()
+            .filter(|one| one.head != *base)
+            .map(|one| format!(" -p {}", one.head))
+            .collect();
         let mut lines: Vec<String> = aside.iter().map(set_aside).collect();
         lines.push(format!(
             "stays: pull requests {names}. js-test and js-types over every package pass in their joined tree {tree} on the base commit {base}."
@@ -360,7 +373,11 @@ struct Checks<'a> {
 
 impl Checks<'_> {
     fn new(root: &Path, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Checks<'_>, String> {
-        let bun = bun().map_err(|_| "no-bun: the pinned Bun is not ready. Next step: run hard-eng tools install, then run the command again.".to_owned())?;
+        let ready = bun().and_then(|bun| match bun.fresh_path() {
+            Ok(_) => Ok(bun),
+            Err(error) => Err(error.0),
+        });
+        let bun = ready.map_err(|_| "no-bun: the pinned Bun is not ready. Next step: run hard-eng tools install, then run the command again.".to_owned())?;
         let base = git::empty_tree(root)
             .and_then(|tree| git::unnamed_commit(root, &tree))
             .map_err(|_| not_written())?;
