@@ -659,3 +659,156 @@ def test_a_valid_hotfix_that_raises_a_schedule_is_refused(project: Path) -> None
     hold(project, {"./lint": TEN}, (20, 0))
     with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
         debt.require_shrink(project, base)
+
+
+def uncounted_in_develop(root: Path) -> str:
+    base = shipped_from_develop(root)
+    for kind in ("hotfix", "bump"):
+        develop_pr(root, kind)
+    return base
+
+
+@pytest.mark.parametrize("moved", ["develop", "main"])
+def test_a_release_counts_no_pr_after_a_branch_moved_on(
+    project: Path, monkeypatch: pytest.MonkeyPatch, moved: str
+) -> None:
+    write(project, "src/both.py", "".join(f"v{n} = 1\n" for n in range(20)))
+    uncounted_in_develop(project)
+    both = (project / "src/both.py").read_text()
+    write(project, "src/both.py", both.replace("v0 = 1", "v0 = 2"))
+    commit(project, "work in develop")
+    git(project, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    git(project, "switch", "-q", "main")
+    if moved == "main":
+        write(project, "src/both.py", both.replace("v19 = 1", "v19 = 2"))
+        commit(project, "work in main")
+    base = git(project, "rev-parse", "HEAD")
+    git(project, "merge", "-q", "--no-ff", "develop")
+    ci_run(monkeypatch, "pull_request" if moved == "main" else "push", "main")
+    if moved == "develop":
+        git(project, "switch", "-q", "develop")
+        write(project, "src/both.py", both)
+        hold(project, {"./lint": NINE}, (10, 1))
+        commit(project, "a counted pull request")
+        git(project, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        git(project, "switch", "-q", "main")
+    debt.require_shrink(project, base)
+
+
+@pytest.mark.parametrize("run", ["pull request", "--no-ff", "--squash"])
+@pytest.mark.parametrize("work", ["new file", "same file", "merge commit", "alone"])
+def test_a_release_with_work_of_its_own_is_counted(
+    project: Path, monkeypatch: pytest.MonkeyPatch, work: str, run: str
+) -> None:
+    base = uncounted_in_develop(project)
+    if work == "alone":
+        git(project, "switch", "-qC", "develop", base)
+    if work == "merge commit":
+        git(project, "switch", "-qC", "side", "develop~1")
+        write(project, "src/side.py", "s = 1\n")
+        commit(project, "side")
+        git(project, "switch", "-q", "develop")
+        git(project, "merge", "-q", "--no-ff", "--no-commit", "side")
+    write(project, "package.json" if work == "same file" else "src/own.py", "{}\n")
+    commit(project, "work that develop does not hold")
+    git(project, "switch", "-q", "main")
+    git(project, "merge", "-q", run if run[0] == "-" else "--no-ff", "develop")
+    if run == "--squash":
+        commit(project, "release")
+    ci_run(monkeypatch, "pull_request" if run == "pull request" else "push", "main")
+    with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
+        debt.require_shrink(project, base)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_a_run_for_the_integration_branch_still_counts_its_pr(
+    project: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    uncounted_in_develop(project)
+    base = git(project, "rev-parse", "HEAD")
+    write(project, "src/own.py", "y = 1\n")
+    commit(project, "plain work")
+    git(project, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    ci_run(monkeypatch, event, "develop")
+    with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
+        debt.require_shrink(project, base)
+
+
+def test_work_that_landed_on_a_default_shipping_base_is_counted_with_no_ci(
+    project: Path, shipping_policy: ShippingPolicy
+) -> None:
+    gates: dict[str, object] = {
+        "packages": [],
+        "shared": [],
+        "shipping": shipping_policy,
+    }
+    write(project, "hard-eng.gates.json", json.dumps(gates))
+    base = ten_on_main(project)
+    write(project, "src/own.py", "y = 1\n")
+    default_tip(project, commit(project, "plain work"))
+    with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
+        debt.require_shrink(project, base)
+
+
+@pytest.mark.parametrize("held", ["in develop", "only here"])
+@pytest.mark.parametrize(
+    ("lines", "plan", "refusal"),
+    [
+        (TEN | {"new.py:N rule-k": 1}, (10, 0), "grew for ./lint"),
+        (TEN, (20, 0), "this PR must bring .* at most 9 lines"),
+    ],
+    ids=["a grown line", "a raised schedule"],
+)
+def test_a_release_with_more_debt_than_its_base_is_refused(
+    project: Path,
+    held: str,
+    lines: dict[str, int],
+    plan: tuple[int, int],
+    refusal: str,
+) -> None:
+    base = uncounted_in_develop(project)
+    hold(project, {"./lint": lines}, plan)
+    commit(project, "more debt")
+    if held == "in develop":
+        git(project, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    with pytest.raises(ValueError, match=refusal):
+        debt.require_shrink(project, base)
+
+
+@pytest.mark.parametrize("case", ["own work", "a line develop fixed", "own record"])
+def test_a_first_record_beside_work_that_develop_does_not_hold_is_refused(
+    project: Path, case: str
+) -> None:
+    base = shipped_from_develop(project, record=False)
+    if case == "own record":
+        write(project, "src/own.py", "y = 1\n")
+        commit(project, "plain work")
+        install(project, "b" * 40)
+        hold(project, {"./lint": TEN})
+        commit(project, "Update Hard Eng")
+    else:
+        first_record_in_develop(project)
+        develop_pr(project, "hotfix", NINE)
+        if case == "own work":
+            write(project, "src/own.py", "y = 1\n")
+        else:
+            hold(project, {"./lint": TEN})
+        commit(project, case)
+    with pytest.raises(ValueError, match="holds the Hard Eng update alone"):
+        debt.require_shrink(project, base)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_a_landed_hotfix_brought_into_develop_by_ci_is_counted(
+    project: Path, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    base = shipped_from_develop(project)
+    git(project, "switch", "-q", "work")
+    change(project, "hotfix")
+    landed = commit(project, "hotfix")
+    write(project, "src/more.py", "z = 1\n")
+    default_tip(project, commit(project, "later work on the default branch"))
+    git(project, "switch", "-qC", "bring", landed)
+    ci_run(monkeypatch, event, "develop")
+    with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
+        debt.require_shrink(project, base)

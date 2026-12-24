@@ -292,13 +292,16 @@ def _own_verdict(
 
 
 def _landed(root: Path) -> bool:
-    """The default branch is the shipping base and holds HEAD, as in the push run after a merge, so its plans are the change itself."""
+    """The default branch holds HEAD and is the shipping base or the branch of this push run, so its plans are the change itself."""
     from debt_change import ancestor, committed_base
     from forge import release_branch
+    from ship_record import ci_target_branch
 
     default = release_branch(root)
     tip = f"refs/remotes/origin/{default}"
-    return ancestor(root, "HEAD", tip) and committed_base(root, tip) in {"", default}
+    return ancestor(root, "HEAD", tip) and (
+        committed_base(root, tip) in {"", default} or ci_target_branch() == default
+    )
 
 
 def adds_hotfix(root: Path, point: str) -> bool:

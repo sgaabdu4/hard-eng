@@ -595,7 +595,7 @@ def record_problems(
 ) -> list[str]:
     """Judge `current` after waiting-mark checks: enforce exact joined schedules before the ordinary PR fast path."""
     from debt import no_change
-    from debt_schedule import schedule_problems, uncounted
+    from debt_schedule import released_commit, schedule_problems, uncounted
 
     if before is None or base is None:
         if (
@@ -612,7 +612,10 @@ def record_problems(
     if not grown and (
         not (full and schedule_problems(current, before, base=base))
         or no_change(root, base)
-        or (current.schedules == before.schedules and uncounted(root, base))
+        or (
+            current.schedules == before.schedules
+            and (uncounted(root, base) or released_commit(root, base, current))
+        )
     ):
         return []
     if not full and (joined := join_problems(root, base, current)) is not None:
@@ -811,7 +814,7 @@ def beside_other_work(
 def new_file_problems(
     root: Path, base: str | None, current: Record, full: bool
 ) -> list[str]:
-    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or a recorded first record with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and counted PRs only keeps its share."""
+    """A new file holds one schedule of all its lines, or a waiting mark, only beside the update alone (or a recorded first record with clean `environments/<name>.json` fixes and their plan), or in the first install; a release PR that carries the update and later PRs only keeps its share."""
     if base is None:
         return []
     from debt_schedule import counted_history
@@ -825,7 +828,8 @@ def new_file_problems(
         )
         if git_file(root, base, SOURCE_FILE) is None or kind == "sole" or clean_env:
             return []
-        return [UPDATE_ALONE]
+        if current.pending or kind != "other":
+            return [UPDATE_ALONE]
     if kind == "other" and counted_history(root, base, current):
         if (count := current.lines()) <= (allowed := current.allowed()):
             return []

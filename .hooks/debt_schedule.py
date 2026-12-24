@@ -132,33 +132,67 @@ def _parse_record(raw: str | None) -> Record | None:
         return None
 
 
+def _holds_record(root: Path, commit: str, base: str, current: Record) -> bool:
+    """`commit` is newer than the base, and its record has each line and exactly the schedules of `current`."""
+    from debt_change import ancestor
+
+    return (
+        not ancestor(root, commit, base)
+        and (held := _parse_record(git_file(root, commit, DEBT_FILE))) is not None
+        and not held.pending
+        and not growth(current, held)
+        and current.schedules == held.schedules
+    )
+
+
 def _integration_tip(root: Path, base: str, current: Record) -> str | None:
-    from debt_change import ancestor, committed_base
+    from debt_change import committed_base
 
     if not (ship_base := committed_base(root, base)):
         return None
     ref = f"origin/{ship_base}"
-    if (
-        ancestor(root, ref, base)
-        or (held := _parse_record(git_file(root, ref, DEBT_FILE))) is None
-        or held.pending
-        or growth(current, held)
-        or current.schedules != held.schedules
-    ):
+    return ref if _holds_record(root, ref, base, current) else None
+
+
+def released_commit(root: Path, base: str, current: Record) -> str | None:
+    """The commit of the integration branch (`origin/<shipping.base>`) that this change brings into another branch with no work of its own: each PR in it was judged alone, so the change counts none."""
+    from debt_change import (
+        _merge_base,
+        ancestor,
+        committed_base,
+        committed_names,
+        pr_head,
+    )
+    from forge import release_branch
+    from ship_record import ci_target_branch
+
+    ship_base = committed_base(root, base)
+    target = ci_target_branch() or release_branch(root)
+    if not target or ship_base in {"", target}:
         return None
-    return ref
+    ref, head = f"origin/{ship_base}", pr_head(root)
+    landed = head != "HEAD" and ancestor(root, head, ref)
+    for commit in (_merge_base(root, head, ref), ref):
+        if (
+            commit
+            and _holds_record(root, commit, base, current)
+            and (
+                landed
+                or committed_names(root, base).isdisjoint(committed_names(root, commit))
+            )
+        ):
+            return commit
+    return None
 
 
 def counted_history(root: Path, base: str, current: Record) -> bool:
-    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and the exact counted schedules of `current`."""
+    """True when the base's checked integration branch (`origin/<shipping.base>`) holds an earlier uncounted first record and the exact schedules of `current`; with no PR counted since, the change must be a release of that branch."""
     from plans import _git_output
 
     if not current.schedules or any(not total for total, _ in current.schedules):
         return False
-    if (
-        current.schedules[0][1] < 1
-        or (tip := _integration_tip(root, base, current)) is None
-    ):
+    find = _integration_tip if current.schedules[0][1] else released_commit
+    if (tip := find(root, base, current)) is None:
         return False
     try:
         commits = _git_output(
