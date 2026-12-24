@@ -407,7 +407,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         .filter(|s| {
             !matches!(
                 s.as_str(),
-                "." | jobs::WORKFLOW | jobs::CHECK_HOST | jobs::VERIFY_HOST
+                "." | jobs::WORKFLOW | jobs::CHECK_HOST | jobs::VERIFY_HOST | jobs::STAGE_HOST
             )
         })
         .collect();
