@@ -477,7 +477,9 @@ fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckE
     let mut judged = Judged::default();
     let mut is_hit = true;
     let state = list_state();
-    let brings_new = !head.published.is_subset(&base.published) || head.elsewhere != base.elsewhere;
+    let is_new = |(package, host)| base.elsewhere.get(package) != Some(host);
+    let brings_new =
+        !head.published.is_subset(&base.published) || head.elsewhere.iter().any(is_new);
     let needs_list = brings_new || matches!(state, Stored::Fresh(_));
     if !head.published.is_empty() && needs_list {
         let list = match state {
