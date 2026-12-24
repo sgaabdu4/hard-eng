@@ -275,6 +275,37 @@ fn a_new_complex_function_that_no_test_loads_is_named() -> Fine {
     Ok(())
 }
 
+/// The fixture with `app-two` made of one function whose branch only its last test case tells.
+fn decided(name: &str) -> Result<(Repo, String), Box<dyn Error>> {
+    let code = "export function isBig(a: number): boolean {\n  return a > 10;\n}\n";
+    let kept = "import { expect, test } from \"bun:test\";\nimport { isBig } from \"./big\";\n\n\
+                test(\"far\", () => {\n  expect(isBig(99)).toBe(true);\n});\n";
+    let edge = "\ntest(\"edge\", () => {\n  expect(isBig(10)).toBe(false);\n});\n";
+    let whole = format!("{kept}{edge}");
+    let repo = app_two(name, &[("big.ts", code.to_owned()), ("big.test.ts", whole)])?;
+    Ok((repo, edge.to_owned()))
+}
+
+const BIG_TEST: &str = "packages/app-two/src/big.test.ts";
+
+#[test]
+fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_moved() -> Fine {
+    let (repo, edge) = decided("rules-removed")?;
+    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    let lines = refused(&repo)?;
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    let start = format!("{BIG_TEST}:8 removed-test: edge: ");
+    assert!(lines[0].starts_with(&start), "{lines:#?}");
+    fs::remove_dir_all(&repo.records)?;
+    repo.edit(BIG_TEST, |text| {
+        text.replace(
+            "expect(isBig(99)).toBe(true);",
+            "expect(isBig(99)).toBe(true);\n  expect(isBig(10)).toBe(false);",
+        )
+    })?;
+    passes(&repo)
+}
+
 fn named_function(name: &str) -> Result<Repo, Box<dyn Error>> {
     app_two(
         name,
