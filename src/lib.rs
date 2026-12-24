@@ -156,6 +156,7 @@ mod unjudged;
 mod unlisted;
 mod unread;
 mod unwritable;
+mod untrusted_types;
 pub mod verify;
 pub mod version_only;
 pub mod versions;

@@ -1144,3 +1144,42 @@ fn a_place_that_git_ignores_or_that_holds_a_link_gets_no_new_settings_file() -> 
     assert!(fs::symlink_metadata(repo.root.join(SHARED))?.is_symlink());
     Ok(())
 }
+
+#[test]
+fn the_types_for_text_from_outside_move_out_of_the_folder_of_the_old_version() -> Fine {
+    const READER: &str = "packages/app-one/tsconfig.json";
+    const PLACE: &str = "untrusted-input.d.ts";
+    let mut repo = old_project("setup-untrusted-types")?;
+    let types = include_str!("../text/untrusted-input.d.ts");
+    fs::create_dir(repo.root.join(".hooks"))?;
+    fs::write(repo.root.join(".hooks/untrusted-input.d.ts"), types)?;
+    let include = |text: String| {
+        text.replace(
+            "\"include\": [",
+            "\"include\": [\"../../.hooks/untrusted-input.d.ts\", ",
+        )
+    };
+    repo.edit(READER, include)?;
+    assert!(fs::read_to_string(repo.root.join(READER))?.contains(".hooks/"));
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains(PLACE) && said.contains(READER), "{said}");
+    assert_eq!(fs::read_to_string(repo.root.join(PLACE))?, types);
+    let settings = fs::read_to_string(repo.root.join(READER))?;
+    assert!(
+        settings.contains("\"../../untrusted-input.d.ts\""),
+        "{settings}"
+    );
+    git(&repo.root, &["rm", "-r", "-q", ".hooks"])?;
+    commit(&mut repo)?;
+    second_run_changes_nothing(&mut repo)?;
+    fs::write(
+        repo.root.join(WIDE),
+        "export const wide: string = JSON.parse(\"{}\").name;\n",
+    )?;
+    let out = repo.run("check")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(said.contains("app-one/src/wide.ts:1 TS"), "{said}");
+    Ok(())
+}

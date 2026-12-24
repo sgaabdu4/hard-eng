@@ -262,6 +262,30 @@ pub(crate) fn broken(files: &[String]) -> Option<String> {
     ))
 }
 
+fn judged(root: &Path, files: &[&str]) -> &'static str {
+    let is_ruled = files.iter().any(|path| own_rules::is_ruled(root, path));
+    if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
+}
+
+/// The changed scripts that lie in no package.
+pub(crate) fn unowned(
+    root: &Path,
+    changes: &[Change],
+    packages: &BTreeSet<String>,
+) -> Option<String> {
+    let files: Vec<&str> = changes
+        .iter()
+        .map(|change| change.path.as_str())
+        .filter(|path| is_own_source(root, path) && !is_foreign(root, path))
+        .filter(|path| graph::owner(packages.iter(), path).is_none())
+        .collect();
+    let shown = places("changed", &files)?;
+    let what = judged(root, &files);
+    Some(format!(
+        "{START}{what}: JavaScript and TypeScript in no package, {shown}"
+    ))
+}
+
 /// One line for each language and each package. The text before the first comma stays the same while the cause does.
 pub(crate) fn lines(
     root: &Path,
@@ -279,10 +303,6 @@ pub(crate) fn lines(
             .collect()
     };
     let mut lines = foreign::lines(root, changes);
-    let judged = |files: &[&str]| {
-        let is_ruled = files.iter().any(|path| own_rules::is_ruled(root, path));
-        if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
-    };
     for (name, endings) in LANGUAGES {
         let files = changed(&|path| endings.contains(&ending(path)) && !dart.owns(path));
         let (typed, files): (Vec<_>, Vec<_>) = files
@@ -294,20 +314,11 @@ pub(crate) fn lines(
             .collect();
         let shown = places("changed", &left);
         lines.extend(shown.map(|shown| format!("{START}tests: {name}, {shown}")));
-        let what = judged(&files);
+        let what = judged(root, &files);
         let shown = places("changed", &files);
         lines.extend(shown.map(|shown| format!("{START}{what}: {name}, {shown}")));
     }
-    let is_unowned =
-        |path: &str| is_own_source(root, path) && graph::owner(packages.iter(), path).is_none();
-    let files = changed(&is_unowned);
-    let what = judged(&files);
-    let shown = places("changed", &files);
-    lines.extend(
-        shown.map(|shown| {
-            format!("{START}{what}: JavaScript and TypeScript in no package, {shown}")
-        }),
-    );
+    lines.extend(unowned(root, changes, packages));
     let is_not_run = |path: &str| {
         is_test_file(path)
             && graph::owner(packages.iter(), path)

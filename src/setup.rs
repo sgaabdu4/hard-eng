@@ -7,7 +7,7 @@ use crate::reformatted::{Texts, formatted};
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{CheckError, Summary, TempFolder, io};
-use crate::{jobs, tsc, unlisted, work};
+use crate::{jobs, tsc, unlisted, untrusted_types, work};
 use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -39,11 +39,13 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let mut lines = Vec::new();
     let mut changes = BTreeMap::new();
     bun_pin::repair(&root, &mut changes, &mut lines)?;
+    untrusted_types::repair(&root, &mut changes, &mut lines)?;
     let before = types(options)?;
     for (file, keys) in before.iter().flat_map(wanted) {
         let old = git::read_project_file(&root, &file)
             .ok_or_else(|| CheckError(format!("{file} is no regular file of the project")))?;
-        let new = std::str::from_utf8(&old)
+        let held = changes.get(&file).map_or(&old, |change| &change.new);
+        let new = std::str::from_utf8(held)
             .map_err(|_| "it is no UTF-8 text".to_owned())
             .and_then(|text| with_settings(text, &keys))
             .map_err(|why| CheckError(format!("{file} cannot be changed: {why}")))?

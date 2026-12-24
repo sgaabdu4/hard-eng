@@ -39,6 +39,7 @@ const JUNIT: &str = "js-test.junit.xml";
 const COVERAGE: &str = "js-test.coverage";
 const LCOV: &str = "lcov.info";
 const BUNFIG: &str = "bunfig.toml";
+const STRAY: &str = "this test file lies in no package, so nothing runs it. Next step: give its folder a package.json with a name, add the folder to `workspaces` of the root package.json, and run bun install";
 const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 8] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"];
 pub(crate) const BUN_FLAGS: [&str; 6] = [
@@ -84,13 +85,36 @@ pub fn is_test_file(path: &str) -> bool {
 pub struct Scope {
     pub tests: BTreeSet<String>,
     pub vanished: Vec<String>,
+    /// Test files in no package, in a folder where the change touches a script that lies in no package either.
+    pub(crate) stray: BTreeSet<String>,
     /// Playwright runs these files, so no start of Bun gets them.
     pub(crate) played: BTreeSet<String>,
 }
 
 impl Scope {
     pub fn runs(&self) -> bool {
-        !self.tests.is_empty() || !self.vanished.is_empty()
+        !self.tests.is_empty() || self.is_short()
+    }
+
+    /// Tests that must run have no start.
+    fn is_short(&self) -> bool {
+        !self.vanished.is_empty() || !self.stray.is_empty()
+    }
+
+    /// The findings that no report of a start holds.
+    fn missing(&self) -> Vec<Location> {
+        let place = |file: &str, rule: &str| Location {
+            file: file.to_owned(),
+            line: None,
+            rule: Some(rule.to_owned()),
+            message: None,
+        };
+        let lost = self.vanished.iter().map(|package| match package.as_str() {
+            graph::ONE_PACKAGE => place("package.json", LOST),
+            package => place(package, LOST),
+        });
+        let stray = self.stray.iter().map(|file| place(file, STRAY));
+        lost.chain(stray).collect()
     }
 
     pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Option<String> {
@@ -109,6 +133,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     let mut found = Scope {
         tests: BTreeSet::new(),
         vanished: Vec::new(),
+        stray: BTreeSet::new(),
         played: BTreeSet::new(),
     };
     if !loaded.has_package {
@@ -116,6 +141,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     }
     let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
     let played_before = OnceCell::new();
+    found.stray = stray(loaded, &played);
     let was_played = |file: &String| {
         let before = played_before.get_or_init(|| played_at_base(loaded));
         before.contains(file)
@@ -159,6 +185,27 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         found.vanished.dedup();
     }
     Ok(found)
+}
+
+fn stray(loaded: &work::Loaded, played: &BTreeSet<String>) -> BTreeSet<String> {
+    let is_unowned = |file: &str| graph::owner(loaded.head_packages.iter(), file).is_none();
+    let top = |file: &str| file.split_once('/').map(|(top, _)| top.to_owned());
+    let changed = loaded.changes.iter().map(|change| change.path.as_str());
+    let touched: BTreeSet<Option<String>> = changed
+        .filter(|file| work::is_own_source(&loaded.root, file) && is_unowned(file))
+        .map(top)
+        .collect();
+    if touched.is_empty() {
+        return BTreeSet::new();
+    }
+    let is_left = |file: &&String| {
+        is_counted_test(&loaded.root, "", file)
+            && is_unowned(file)
+            && touched.contains(&top(file))
+            && !played.contains(*file)
+            && git::is_project_file(&loaded.root, file)
+    };
+    loaded.listed.iter().filter(is_left).cloned().collect()
 }
 
 /// All code of the project that the lost tests of a package run is deleted, and no new code took its place. Then nothing is left that they could test.
@@ -924,12 +971,13 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
+    lines.extend(loaded.unowned());
     lines.extend(scope.unjudged(&loaded.changes));
     lines.extend(foreign::lines(&loaded.root, &loaded.changes));
     lines.extend(loaded.dart.unjudged(&loaded.changes));
@@ -1717,7 +1765,7 @@ fn test_job(
     let inputs = key.map_or_else(|| test_identity(loaded, &scope.tests), str::to_owned);
     let Some(ran) = ran else {
         let evidence = dir.join("js-test.txt");
-        if scope.vanished.is_empty() {
+        if !scope.is_short() {
             fs::write(&evidence, "no test file in a picked package\n").map_err(io)?;
             return Ok(Job {
                 name: jobs::TEST,
@@ -1727,14 +1775,15 @@ fn test_job(
                 inputs,
             });
         }
-        fs::write(
-            &evidence,
-            format!("{LOST}: {}\n", scope.vanished.join(", ")),
-        )
-        .map_err(io)?;
+        let missing = scope.missing();
+        let text: String = missing
+            .iter()
+            .map(|one| format!("{} {}\n", one.file, one.rule.as_deref().unwrap_or_default()))
+            .collect();
+        fs::write(&evidence, text).map_err(io)?;
         return Ok(Job {
             name: jobs::TEST,
-            outcome: with_vanished(Outcome::Pass, &scope.vanished),
+            outcome: with_places(Outcome::Pass, missing),
             skipped: false,
             evidence,
             inputs,
@@ -1779,7 +1828,7 @@ fn test_job(
     let evidence = evidence_of(dir, ran)?;
     Ok(Job {
         name: jobs::TEST,
-        outcome: with_vanished(outcome, &scope.vanished),
+        outcome: with_places(outcome, scope.missing()),
         skipped: false,
         evidence,
         inputs,
@@ -1799,24 +1848,6 @@ fn evidence_of(dir: &Path, ran: &Ran) -> Result<PathBuf, CheckError> {
     }
     fs::write(&path, text).map_err(io)?;
     Ok(path)
-}
-
-fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {
-    with_places(
-        outcome,
-        vanished
-            .iter()
-            .map(|package| Location {
-                file: match package.as_str() {
-                    graph::ONE_PACKAGE => "package.json".to_owned(),
-                    _ => package.clone(),
-                },
-                line: None,
-                rule: Some(LOST.to_owned()),
-                message: None,
-            })
-            .collect(),
-    )
 }
 
 fn with_places(outcome: Outcome, places: Vec<Location>) -> Outcome {
