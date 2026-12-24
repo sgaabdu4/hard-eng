@@ -7,7 +7,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import challenge
-import challenge_away
 import challenge_carry
 import challenge_host
 import deliver
@@ -348,9 +347,12 @@ def test_the_answer_is_refused(
 def test_an_answer_inside_the_asking_checkout_can_be_moved_out_and_received(
     two: Two,
 ) -> None:
-    path = two.sent()
+    path = two.folder / "ask"
+    session(two.monkeypatch, ASKER)
+    assert two.run(two.asking)[0] == 1
+    printed = two.run(two.asking, "--send", str(path))[1]
+    assert "outside this checkout" in printed
     held = challenge_host.requests(two.asking)
-    assert "outside this checkout" in challenge_away.waiting("x", {"path": str(path)})
     two.taken(path)
     token = str(challenge_host.requests(two.reviewing)[0][1]["token"])
     shown = two.run(two.reviewing, "--answer", token, text=CLEAN)[1]
