@@ -447,7 +447,7 @@ The others have limits:
 - The digest does not cover the content of a submodule, which is not in the checkout, a program outside the project such as `/usr/bin/git`, or the version of the operating system.
 - Any change in the commit gives a new digest, also one that no page shows.
 - Both apps get the same settings, so they share a database that a setting names. A change of its tables by one app can break the other.
-- The port is free when it is picked, and another program can take it before the app does. An app that then moves to another port by itself is not seen to have moved: the program would speak to the other one.
+- The port is free when it is picked. Another run of `hard-eng apps` does not take it, because the first run holds the same number for UDP, so an app cannot use that number for UDP. Another program can still take it before the app does. An app that then moves to another port by itself is not seen to have moved: the program would speak to the other one.
 - The program waits for `/` only. A page that is still being built is the matter of the program that reads it.
 - An app that puts itself into a session of its own is not stopped. When the program itself is killed with no chance to act, a process that the app started can live on, and both checkouts stay in the temporary folder. The next start removes them, see "What a killed run leaves behind".
 - A second interrupt within a few milliseconds of the first can stop Git while it removes a checkout. `git worktree prune` removes the entry that stays.
@@ -589,4 +589,4 @@ The others have limits:
 - The note that names the judged tree and base is written by the request's own run, and so is the base that the tests compared with. The equal tree of the head, the passed run and the merged request come from the host, which also shows that the head holds that base.
 - A changed runner image between the request and the push is not seen, because the parts do not run. The next request runs them on the new image.
 - A cache is found by its key. A request that changes only the cached paths in the workflow, and no lock file, finds the old key, so change the key with the paths.
-- A push of several requests at once, or of a commit with no request, runs both parts.
+- A push of several requests at once, or of a commit with no request, runs all parts.
