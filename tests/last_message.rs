@@ -135,6 +135,18 @@ fn a_card_that_only_names_a_skip_in_quotes_passes() {
 }
 
 #[test]
+fn a_long_message_full_of_lone_signs_is_read_in_time() {
+    let message = format!(
+        "{}{}\nI'll check it when it finishes.",
+        "the \"a ".repeat(40_000),
+        "` \"b `` ".repeat(200)
+    );
+    let started = std::time::Instant::now();
+    assert!(promises_check(&message));
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
+#[test]
 fn a_card_that_offers_a_skip_is_refused_unless_its_question_is_stored() {
     let card = |question: &str, labels: [&str; 2]| {
         let options = labels.map(|label| json!({ "label": label, "description": "" }));
