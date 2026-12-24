@@ -15,6 +15,10 @@ fn known(latest: &str, releases: &[(&str, u64)]) -> Known {
             .iter()
             .map(|(version, age)| ((*version).to_owned(), Some(MIDNIGHT - age)))
             .collect(),
+        judged: releases
+            .iter()
+            .map(|(version, _)| (*version).to_owned())
+            .collect(),
         ..Known::default()
     }
 }
@@ -177,10 +181,12 @@ fn a_known_fault_is_due_at_once_when_a_newer_release_lacks_it() {
         faults: faults(&["GHSA-1"]),
     };
     assert_eq!(of("1.0.0", &known), wanted);
-    // A release that is old enough goes first.
     known
         .releases
         .insert("1.1.0".into(), Some(MIDNIGHT - 9 * DAY));
+    assert_eq!(of("1.0.0", &known), wanted, "the faults of 1.1.0 are open");
+    // A release that is old enough goes first.
+    known.judged.insert("1.1.0".into());
     let wanted = Verdict::Fault {
         to: "1.1.0".into(),
         faults: faults(&["GHSA-1"]),
