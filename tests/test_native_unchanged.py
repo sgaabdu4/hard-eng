@@ -517,6 +517,7 @@ def test_a_git_log_that_shows_signatures_keeps_a_good_pair(
 
 ACCENT = "app/src/main/java/shop/ui/theme/Color.kt"
 MANIFEST = "app/src/main/AndroidManifest.xml"
+LIBRARY = "app/design/build.gradle.kts"
 SHOT = "app/src/test/snapshots/card.png"
 ANDROID_PAIR = (
     f"N/A — unchanged: ![Before]({SHOT}) ![After]({AFTER}) — the card at rest"
@@ -547,21 +548,40 @@ def android_repo(
 
 
 @pytest.mark.parametrize(
-    ("manifest", "screen"),
+    ("files", "screen"),
     [
-        (MANIFEST, ACCENT),
+        ({MANIFEST: "<manifest />\n"}, ACCENT),
         (
-            "app/src/androidMain/AndroidManifest.xml",
+            {"app/src/androidMain/AndroidManifest.xml": "<manifest />\n"},
             "app/src/commonMain/kotlin/shop/theme/Color.kt",
         ),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                LIBRARY: 'android {\n  namespace = "shop"\n}\n',
+            },
+            "app/design/src/main/kotlin/shop/theme/Color.kt",
+        ),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                LIBRARY: 'kotlin {\n  androidLibrary {\n    namespace = "shop"\n  }\n}\n',
+            },
+            "app/design/src/commonMain/kotlin/shop/theme/Color.kt",
+        ),
     ],
-    ids=["an app module", "a multiplatform module"],
+    ids=[
+        "an app module",
+        "a multiplatform module",
+        "a library with no manifest",
+        "a multiplatform library with no manifest",
+    ],
 )
 def test_a_native_android_project_uses_the_tracked_pair(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifest: str, screen: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], screen: str
 ) -> None:
     clear_ci(monkeypatch)
-    root = android_repo(tmp_path, {manifest: "<manifest />\n"}, (screen,))
+    root = android_repo(tmp_path, files, (screen,))
     assert local(root) is None
     assert shipped(root, ANDROID_PAIR) is None
 
@@ -574,6 +594,16 @@ def test_a_native_android_project_uses_the_tracked_pair(
         ({MANIFEST: "<manifest />\n", "web/index.html": "<p>Shop</p>\n"}, ()),
         ({MANIFEST: "<manifest />\n", "site/package.json": "{}\n"}, ()),
         ({"docs/AndroidManifest.xml": "<manifest />\n"}, ()),
+        ({MANIFEST: "<manifest />\n"}, ("app/src/jsMain/kotlin/theme/Color.kt",)),
+        ({MANIFEST: "<manifest />\n"}, ("app/src/wasmJsMain/kotlin/theme/Color.kt",)),
+        ({MANIFEST: "<manifest />\n", "site/src/webMain/kotlin/Main.kt": "\n"}, ()),
+        (
+            {
+                MANIFEST: "<manifest />\n",
+                "server/build.gradle.kts": "// android {\nplugins {}\n",
+            },
+            ("server/src/main/kotlin/theme/Color.kt",),
+        ),
     ],
     ids=[
         "no Android module",
@@ -581,6 +611,10 @@ def test_a_native_android_project_uses_the_tracked_pair(
         "a web page",
         "a web package",
         "a manifest that is in no source set",
+        "a JavaScript source set of the module",
+        "a WebAssembly source set of the module",
+        "a web source set of another module",
+        "a server module beside the app",
     ],
 )
 def test_other_kotlin_and_java_projects_keep_the_browser_route(
