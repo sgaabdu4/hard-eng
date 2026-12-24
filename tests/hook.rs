@@ -1504,6 +1504,30 @@ fn a_session_that_changed_no_file_is_not_blocked_by_older_changes() -> Tested {
 }
 
 #[test]
+fn a_session_whose_checkout_has_no_change_is_told_once_that_nothing_was_checked() -> Tested {
+    let (root, data) = plain("hook-unchanged")?;
+    let other = worktree(&root, "other")?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    session.start("startup")?;
+    write(&other, "more.ts", "export const   a = 1;\n")?;
+    let folder = hard_eng::git::shown(&root.canonicalize()?);
+    assert_eq!(
+        session.told()?,
+        format!(
+            "Hard Eng saw no change in {folder} since the start of this session, so it checked nothing. Next step: for work in another folder or clone, run `hard-eng check --base <commit> --root <that folder>`."
+        )
+    );
+    assert_eq!(session.turn_end()?, Value::Null, "told once in a session");
+
+    session.id = "with a change".into();
+    session.start("startup")?;
+    write(&root, "more.txt", "a")?;
+    let reason = session.blocked()?;
+    assert!(!reason.contains("saw no change"), "{reason}");
+    Ok(())
+}
+
+#[test]
 fn a_start_older_than_a_week_is_removed_by_the_next_start() -> Tested {
     let (root, data) = plain("hook-old-start")?;
     let folder = data.join("hard-eng/turn-starts");
