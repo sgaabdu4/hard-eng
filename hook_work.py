@@ -817,17 +817,12 @@ def main(argv: list[str]) -> int:
         measured: dict[str, Measured] = {}
         unmeasured: set[str] = set()
         with scratch_folder() as scratch:
-            case = (
-                args.case.resolve()
-                if args.case
-                else standard_case(
-                    scratch, environment(scratch / "case", None, scratch)
-                )
-            )
+            sealed = environment(scratch / "case", None, scratch)
+            case = args.case.resolve() if args.case else standard_case(scratch, sealed)
             branch = case_branch(case, args.case_base)
             case_base, case_head = resolve(case, branch), resolve(case, "HEAD")
             case_ids = [case_base, case_head] if args.case else []
-            record = functools.partial(record_path, source, case_ids)
+            record = functools.partial(record_path, source, case_ids, sealed)
             (scratch / "counter").mkdir()
             (scratch / "counter/sitecustomize.py").write_text(COUNTER)
             prepare_trees(source, commits, scratch, names)
