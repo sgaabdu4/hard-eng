@@ -3044,5 +3044,21 @@ fn a_package_that_names_a_file_of_the_changed_one_by_its_path_is_tested()
         }
         answer(&repo, 1, "size.test.ts")?;
     }
+    for (name, place) in [
+        ("folder", "`${import.meta.dir}/../../app-two/src/words.ts`"),
+        ("root", "\"packages/app-two/src/words.ts\""),
+    ] {
+        let mut repo = ready(&format!("verify-by-{name}"))?;
+        let test = format!(
+            "import {{ expect, test }} from \"bun:test\";\n\ntest(\"named\", () => {{\n  expect({place}).toContain(\"words.ts\");\n}});\n"
+        );
+        put(&repo.root, "packages/shared/src/named.test.ts", &test)?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "named"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        repo.append("packages/app-two/src/words.ts", "// a note\n")?;
+        // The two of the change itself, and the ones that depend on shared.
+        answer(&repo, 0, "4 packages")?;
+    }
     Ok(())
 }

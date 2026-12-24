@@ -219,6 +219,14 @@ pub(crate) fn by_path(
             {
                 places.extend(project_path(folder_of(file), named));
             }
+            // After a folder that the program finds at run time, such as `${import.meta.dir}/../two`.
+            if let Some((_, rest)) = named.split_once("/../").filter(|_| !named.starts_with('.')) {
+                places.extend(project_path(folder_of(file), &format!("../{rest}")));
+            }
+            // From the project root.
+            if named.contains('/') && holder(&dirs, named).is_some() {
+                places.push(named.to_owned());
+            }
             for one in aliases.iter() {
                 one.places(named, &mut places);
             }
