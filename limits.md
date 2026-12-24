@@ -831,6 +831,7 @@ The others have limits:
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A file `tests.py`, usual in Django, is not run and not named.
 - `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod` and a line of `...` need no test.
+- When a `.venv` has no coverage of its own, a `sitecustomize.py` of the project is not read during `py-test`, because the one that counts the lines of started programs comes first.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
 - `py-types` counts each old fault too when the change touches a file that can list packages (a manifest, a lock file, and each `.txt`, `.in`, `.cfg` and `.toml` file), or when the project has a link that can lead to a module. The installed packages are those of now, so it cannot tell an old fault from one that a new package brings.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.

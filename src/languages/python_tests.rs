@@ -215,6 +215,7 @@ struct Python {
     minor: u32,
     /// The folders of the pinned packages that the project does not bring.
     own: Vec<PathBuf>,
+    is_of_machine: bool,
 }
 
 /// The pinned pytest and coverage with all that they start, for a project that names neither.
@@ -230,6 +231,8 @@ const OWN: [&str; 6] = [
 const OWN_MINORS: std::ops::RangeInclusive<u32> = 11..=15;
 /// A started program counts its lines too. Python reads the start file of coverage only from its own packages.
 const START: &str = "import coverage\n\ncoverage.process_startup()\n";
+/// The packages of the machine are none of the project, so a test must not find them.
+const NO_PACKAGES: &str = "import sys\n\nsys.path[:] = [one for one in sys.path if not one.endswith((\"site-packages\", \"dist-packages\"))]\n";
 
 fn minor_of(program: &str, root: &Path) -> Option<u32> {
     let mut command = work::tool_command(Path::new(program), root);
@@ -332,6 +335,7 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
         options,
         minor,
         own,
+        is_of_machine: found.is_none(),
     })
 }
 
@@ -571,7 +575,12 @@ fn run_project(
         .iter()
         .any(|place| place.join("coverage").is_dir())
     {
-        fs::write(dir.join("sitecustomize.py"), START).map_err(io)?;
+        let alone = if python.is_of_machine {
+            NO_PACKAGES
+        } else {
+            ""
+        };
+        fs::write(dir.join("sitecustomize.py"), format!("{alone}{START}")).map_err(io)?;
     }
     let tests = Tests {
         root: run.root,

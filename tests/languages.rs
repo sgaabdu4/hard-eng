@@ -450,6 +450,17 @@ fn a_deleted_link_to_a_module_is_a_new_fault_in_each_file_that_imports_it() -> T
 }
 
 #[test]
+fn a_deleted_compiled_module_is_a_new_fault_in_each_file_that_imports_it() -> Tested {
+    let user = "import fast\n\nprint(fast)\n";
+    let repo = project("types-compiled", &[("fast.pyx", ""), ("user.py", user)])?;
+    write(&repo.root, "app.py", "SIZE = 1\n")?;
+    said(&repo, "check", 0)?;
+    fs::remove_file(repo.root.join("fast.pyx"))?;
+    has(&said(&repo, "check", 1)?, &["user.py:1 missing-import"]);
+    Ok(())
+}
+
+#[test]
 fn neither_a_comment_nor_a_setting_of_the_project_hides_a_type_fault() -> Tested {
     let loose = "[tool.pyrefly]\npreset = \"off\"\nproject-excludes = [\"**\"]\n[tool.pyrefly.errors]\nbad-assignment = false\n";
     let files = [

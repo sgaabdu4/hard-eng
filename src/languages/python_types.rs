@@ -29,8 +29,20 @@ const INSTALLS: [(&str, &str); 3] = [
     ),
 ];
 
+/// More files that can name the packages of the tests.
+const TEST_LISTS: [&str; 7] = [
+    MANIFEST,
+    "setup.cfg",
+    "requirements-dev.txt",
+    "requirements-test.txt",
+    "requirements/dev.txt",
+    "requirements/test.txt",
+    "dev-requirements.txt",
+];
 /// Endings of the files that list packages, such as `requirements/prod.txt`, `constraints.in` and `pdm.lock`.
 const PACKAGE_LISTS: [&str; 5] = ["txt", "in", "cfg", "toml", "lock"];
+/// Modules that are no Python file, so a copy of the Python files lacks them.
+const COMPILED: [&str; 4] = ["so", "pyd", "pyx", "pxd"];
 /// A link with such an ending leads to no module.
 const TEXTS: [&str; 6] = ["md", "txt", "json", "yml", "yaml", "toml"];
 
@@ -123,7 +135,10 @@ fn listed(root: &Path, owner: &str) -> Option<(String, &'static str)> {
     let list = above
         .flat_map(|folder| INSTALLS.map(|one| (folder, one)))
         .find_map(|(folder, (list, step))| {
-            git::is_project_file(root, &join(folder, list)).then_some((folder, step))
+            let text = text_of(root, &join(folder, list))?;
+            let mut lines = text.lines().map(str::trim);
+            let names_one = lines.any(|line| !line.is_empty() && !line.starts_with('#'));
+            names_one.then_some((folder, step))
         });
     let named = || {
         let table = manifest(root, owner).ok()??;
@@ -177,11 +192,17 @@ pub(super) fn lists(root: &Path, owner: &str, package: &str) -> bool {
     let above = Path::new(owner).ancestors().filter_map(Path::to_str);
     let mut texts = above
         .flat_map(|folder| {
-            [MANIFEST, INSTALLS[0].0, INSTALLS[1].0, INSTALLS[2].0].map(|list| join(folder, list))
+            let own = INSTALLS.iter().map(|(list, _)| *list).chain(TEST_LISTS);
+            own.map(|list| join(folder, list)).collect::<Vec<_>>()
         })
         .filter_map(|list| text_of(root, &list));
     let is_part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
-    texts.any(|text| text.split(|c| !is_part(c)).any(|word| word == package))
+    // A plug-in, such as `pytest-asyncio`, needs its program.
+    let is_named = |word: &str| {
+        let rest = word.strip_prefix(package);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '_']))
+    };
+    texts.any(|text| text.split(|c| !is_part(c)).any(is_named))
 }
 
 /// Why the types of a project cannot be judged, when it needs packages and none are installed.
@@ -401,14 +422,15 @@ fn count(said: &str) -> Option<usize> {
     })
 }
 
-/// The file can name the packages of a project, by its own name or its ending.
-fn names_packages(root: &Path, path: &str) -> bool {
+/// The file can name the packages of a project or be a compiled module, by its own name or its ending.
+fn changes_modules(root: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     is_input(root, path) && !is_source(path)
         || name == "setup.py"
         || name.starts_with("Pipfile")
-        || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending))
+        || ending
+            .is_some_and(|ending| PACKAGE_LISTS.contains(&ending) || COMPILED.contains(&ending))
         || name.starts_with("environment.")
         || name.starts_with("conda")
 }
@@ -424,7 +446,7 @@ fn can_be_module(link: &str) -> bool {
 fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     let changed = || run.changes.iter().map(|change| &change.path);
     let is_link = |path: &&String| run.root.join(path).is_symlink();
-    if changed().any(|path| names_packages(run.root, path))
+    if changed().any(|path| changes_modules(run.root, path))
         || run
             .listed
             .iter()
