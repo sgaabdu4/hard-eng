@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+from agent_clients import CLIENTS
 from challenge import common_dir, delayed_reviewers
 from models import local_override_path, role_config, trusted_base_ref
 
@@ -20,6 +21,15 @@ def other_client(name: str) -> str:
 def judge_program(options: argparse.Namespace) -> str:
     """The program that grades: the one `--judge-agent` names, or else the other one."""
     return options.judge_agent or other_client(options.client)
+
+
+def judge_model_key(options: argparse.Namespace) -> dict[str, str]:
+    """The judge's model in a run's key: the named one, or the default, which the local overlay can move on the same tree."""
+    if options.judge_model:
+        return {"judge_model": options.judge_model}
+    if options.judge:
+        return {"judge_default_model": CLIENTS[judge_program(options)].model}
+    return {}
 
 
 def graded_itself(client: object) -> bool:
@@ -71,7 +81,7 @@ def run_key(
             "isolation": client[1],
             "judge": options.judge,
             "judge_client": judge_program(options) if options.judge else None,
-            **({"judge_model": options.judge_model} if options.judge_model else {}),
+            **judge_model_key(options),
         },
     }
 
