@@ -796,6 +796,11 @@ fn a_line_that_other_commands_run_before_is_not_taken_for_a_hook() -> Fine {
         &["below other commands", "second line"],
     );
     assert_eq!(project.read(".git/hooks/pre-push")?, late);
+
+    let older = format!("#!/bin/sh\ncat > refs\ncommand -v hard-eng >/dev/null || exit 1 {MARK}\n");
+    project.hook(".git/hooks/pre-push", &older)?;
+    has(&project.install()?, false, &["below other commands"]);
+    assert_eq!(project.read(".git/hooks/pre-push")?, older);
     Ok(())
 }
 
