@@ -1,4 +1,5 @@
 use crate::booking::{self, Booking};
+use crate::built;
 use crate::git;
 use crate::graph;
 use crate::jobs;
@@ -216,6 +217,8 @@ pub(crate) struct Answer {
     pub(crate) causes: Vec<String>,
     /// The ignored files that both runs got as a copy.
     pub(crate) copies: Digests,
+    /// The packages whose script `build` ran before the test.
+    pub(crate) built: BTreeSet<String>,
 }
 
 type Seen = Result<Vec<Ended>, Stop>;
@@ -228,14 +231,15 @@ enum Stop {
 
 /// Runs each named test on the old code and on the head, each in a clean checkout, in the memory of one test booking.
 /// A test that did not start on one side can need a generated file that Git ignores. It runs again on both sides
-/// with a copy of the ignored source files, so the two runs still have the same ground.
+/// with a copy of the ignored source files, so the two runs still have the same ground. A package that is used through
+/// a build is built from its own source on each side, because a copy holds the new code on both sides.
 pub(crate) fn run(
     root: &Path,
     head: &str,
     bun: &Tool,
     asks: &[Ask],
 ) -> Result<Vec<Answer>, CheckError> {
-    let mut answers = attempt(root, head, bun, asks, &Copies::default())?;
+    let (mut answers, unbuilt) = attempt(root, head, bun, asks, None)?;
     let stopped: Vec<usize> = (0..answers.len())
         .filter(|at| answers.get(*at).is_some_and(did_not_start))
         .collect();
@@ -255,13 +259,11 @@ pub(crate) fn run(
             }
         }
     }
-    if copies.is_empty() {
+    if copies.is_empty() && unbuilt.is_empty() {
         return Ok(answers);
     }
-    for (at, answer) in stopped
-        .into_iter()
-        .zip(attempt(root, head, bun, &again, &copies)?)
-    {
+    let (second, _) = attempt(root, head, bun, &again, Some(&copies))?;
+    for (at, answer) in stopped.into_iter().zip(second) {
         if let Some(slot) = answers.get_mut(at) {
             *slot = answer;
         }
@@ -273,13 +275,14 @@ fn did_not_start(answer: &Answer) -> bool {
     matches!(&answer.state, State::Failed(wrong) if wrong.iter().any(|(_, run)| *run == Run::DidNotStart))
 }
 
+/// Gives also the packages that need a build. Only the second attempt makes it.
 fn attempt(
     root: &Path,
     head: &str,
     bun: &Tool,
     asks: &[Ask],
-    copies: &Copies,
-) -> Result<Vec<Answer>, CheckError> {
+    second: Option<&Copies>,
+) -> Result<(Vec<Answer>, BTreeSet<String>), CheckError> {
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
         lease.partial();
@@ -293,12 +296,24 @@ fn attempt(
             }
         }
         let mut runs = BTreeMap::new();
+        let mut unbuilt = BTreeSet::new();
+        let mut faults = Vec::new();
         for (commit, files) in wanted {
             let program = bun.fresh_path()?;
             let start = |command| lease.output(command);
             let seen = match Prepared::new(root, commit, &program, start) {
                 Ok(prepared) => {
-                    copies.write(prepared.root())?;
+                    let missing = built::missing(prepared.root(), &files);
+                    if let Some(copies) = second {
+                        copies.write(prepared.root())?;
+                        if !missing.is_empty() {
+                            let start = |command| lease.output(command);
+                            if !built::build(prepared.root(), &program, &missing, start)? {
+                                faults.push(built::fault(&missing, commit));
+                            }
+                        }
+                    }
+                    unbuilt.extend(missing);
                     run_files(prepared.root(), commit, bun, lease, &files)?
                 }
                 Err(error) => files
@@ -308,7 +323,7 @@ fn attempt(
             };
             runs.insert(commit, seen);
         }
-        Ok(asks
+        let answers = asks
             .iter()
             .map(|ask| {
                 let seen = |commit: &str, file: &str| runs.get(commit)?.get(file);
@@ -317,10 +332,15 @@ fn attempt(
                     seen(&ask.commit, &ask.replay_file),
                     seen(head, &ask.head_file),
                 );
-                answer.copies = copies.digests();
+                answer.copies = second.map(Copies::digests).unwrap_or_default();
+                if second.is_some() {
+                    answer.built.clone_from(&unbuilt);
+                }
+                answer.causes.extend(faults.iter().cloned());
                 answer
             })
-            .collect())
+            .collect();
+        Ok((answers, unbuilt))
     })
 }
 
@@ -346,6 +366,7 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
         state,
         causes,
         copies: Digests::new(),
+        built: BTreeSet::new(),
     }
 }
 

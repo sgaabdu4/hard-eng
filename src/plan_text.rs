@@ -1,9 +1,11 @@
+use crate::built;
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
 use crate::own_rules;
 use crate::plan_run::Kept;
 use crate::prepared::Digests;
 use crate::regression::{self, Run, Side, State};
 use crate::test_calls::Calls;
+use std::collections::BTreeSet;
 
 fn field(field: &Field) -> String {
     match field.item {
@@ -173,6 +175,14 @@ pub(crate) fn copies(files: &Digests) -> String {
     })
 }
 
+pub(crate) fn builds(packages: &BTreeSet<String>) -> String {
+    if packages.is_empty() {
+        return String::new();
+    }
+    let packages = built::shown(packages);
+    format!(". Each side ran the script build of {packages} first")
+}
+
 fn checkout(files: &Digests) -> String {
     let ignored = counted(files).map_or_else(
         || "no ignored file".into(),
@@ -268,7 +278,15 @@ pub(crate) fn run_lines(state: &State, commit: &str, copies: &Digests) -> Vec<St
     sides
         .iter()
         .map(|(side, run)| match side {
-            Side::Replay => format!("on the old code (commit {commit}) {}", replayed(*run)),
+            Side::Replay => {
+                let told = match (run, counted(copies)) {
+                    (Run::Passed, Some((count, first))) => format!(
+                        "the test passes, but both sides ran with a copy of {count} ({first}). When one is a build of the source, both sides ran the same code. Next step: give its package a script build that makes it, so that each side builds its own source. When none is, change the test so that it fails there, in a commit before the fix."
+                    ),
+                    _ => replayed(*run).to_owned(),
+                };
+                format!("on the old code (commit {commit}) {told}")
+            }
             Side::Head => format!("on the head {}", now(*run, copies)),
         })
         .collect()
