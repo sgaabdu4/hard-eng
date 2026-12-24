@@ -102,6 +102,7 @@ fn case(
             "tool".to_owned(),
             Tool {
                 only: BTreeSet::new(),
+                by_name: false,
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([(PLATFORM.to_owned(), artifact)]),
             },
@@ -375,6 +376,7 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "actionlint",
             "agent-browser",
             "bun",
+            "chrome-headless-shell",
             "coverage",
             "fallow",
             "iniconfig",
@@ -618,6 +620,7 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
         "other".to_owned(),
         Tool {
             only: BTreeSet::new(),
+            by_name: false,
             version: "2.0.0".into(),
             platforms: BTreeMap::from([(
                 PLATFORM.to_owned(),
@@ -652,6 +655,23 @@ fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
         fs::read(case.data.join("tools/tool/1.0.0/tool-bin"))?,
         b"#!/bin/sh\necho tool\n"
     );
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_is_installed_by_name_only_is_no_part_of_every_tool() -> Result<(), Box<dyn Error>> {
+    let mut case = two_tools("tools-by-name")?;
+    case.lock.tools.get_mut("other").ok_or("no tool")?.by_name = true;
+    let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch);
+    let names: Vec<&str> = done.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["tool"]);
+    assert_eq!(case.fetch.calls.get(), 1);
+    let asked = install(&case.lock, "other", PLATFORM, &case.data, &case.fetch)?;
+    assert!(asked.fresh && asked.path.is_file());
+    let lock = embedded_lock()?;
+    let by_name = lock.tools.iter().filter(|(_, tool)| tool.by_name);
+    let by_name: Vec<&str> = by_name.map(|(name, _)| name.as_str()).collect();
+    assert_eq!(by_name, ["chrome-headless-shell"]);
     Ok(())
 }
 

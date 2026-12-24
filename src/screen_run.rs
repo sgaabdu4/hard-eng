@@ -1617,6 +1617,7 @@ fn new_line<'a>(new: &New, way: impl Fn(&str) -> Option<&'a String>) -> String {
 }
 
 const TOOL: &str = "agent-browser";
+const BROWSER: &str = "chrome-headless-shell";
 
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
@@ -1652,6 +1653,15 @@ impl Installed {
         tools::verified(&self.lock, TOOL, self.platform, &self.data, Some(store))
     }
 
+    /// The pinned browser, where somebody has installed it by its name.
+    fn browser(&self, store: &Store) -> Result<Option<PathBuf>, tools::ToolsError> {
+        match tools::verified(&self.lock, BROWSER, self.platform, &self.data, Some(store)) {
+            Ok(program) => Ok(Some(program)),
+            Err(tools::ToolsError::NotInstalled { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     fn sources(&self, plan: &Plan, store: &Store) -> Option<Result<Sources, tools::ToolsError>> {
         let [base, head] = plan.digests.clone()?;
         let program = plan.browser.as_deref()?;
@@ -1685,6 +1695,13 @@ pub fn command(words: &[&str]) -> ExitCode {
     measured(plan, None, None)
 }
 
+/// The browser of a run with no `--browser`, where the pinned one is installed.
+pub(crate) fn pinned_browser() -> Result<Option<PathBuf>, tools::ToolsError> {
+    let installed = Installed::find()?;
+    let store = Store::new(store::results(&installed.data));
+    installed.browser(&store)
+}
+
 /// Says now what would stop the run for lack of the browser tool.
 pub(crate) fn tool_ready() -> Result<(), tools::ToolsError> {
     let installed = Installed::find()?;
@@ -1700,6 +1717,9 @@ pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path
         .map(|file| std::path::absolute(&file).unwrap_or(file));
     let found = Installed::find().and_then(|installed| {
         let store = Store::new(store::results(&installed.data));
+        if plan.browser.is_none() {
+            plan.browser = installed.browser(&store)?;
+        }
         Ok((installed.path(&store)?, installed, store))
     });
     let (tool, installed, store) = match found {
@@ -1711,8 +1731,10 @@ pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path
     };
     let kept = match installed.sources(&plan, &store) {
         Some(Ok(sources)) => Kept::new(&store, sources),
-        Some(Err(error)) => {
-            println!("screen store: not used ({error}); each page is still measured two times");
+        Some(Err(_)) => {
+            println!(
+                "screen store: not used, because the folder of the browser cannot be read as the files of one browser; each page is still measured two times. Next step: run hard-eng tools install chrome-headless-shell one time and leave out --browser"
+            );
             None
         }
         None => None,

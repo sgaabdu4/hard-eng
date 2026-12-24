@@ -6,6 +6,7 @@ use crate::screen_owed::{self, Owed};
 use crate::screen_run::{self, Plan};
 use crate::work::{CheckError, Tool, io};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::process::ExitCode;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -112,6 +113,11 @@ impl<'a> Words<'a> {
         read
     }
 
+    fn take_browser(&mut self, program: &'a str) {
+        self.has_browser = true;
+        self.measure.extend(["--browser", program]);
+    }
+
     fn mixed(&self) -> Option<String> {
         let listed =
             |flags: &BTreeSet<&str>| flags.iter().copied().collect::<Vec<&str>>().join(" and ");
@@ -161,7 +167,7 @@ impl<'a> Words<'a> {
     fn faults(&self, is_kept: bool) -> Vec<String> {
         if self.keeps_data && !is_kept {
             return vec![
-                "--steps-keep-data keeps the captures of states, and only --closed with --browser <file> keeps any capture. Next step: add --closed and --browser <file>, or leave out --steps-keep-data.".into(),
+                "--steps-keep-data keeps the captures of states, and only --closed with --browser <file> or the pinned browser keeps any capture. Next step: add --closed, and add --browser <file> or run hard-eng tools install chrome-headless-shell, or leave out --steps-keep-data.".into(),
             ];
         }
         let nowhere = ["http://127.0.0.1:1", "http://127.0.0.1:2"].map(String::from);
@@ -388,7 +394,7 @@ fn stopped(error: &str) -> ExitCode {
 }
 
 pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
-    let words = Words::read(words);
+    let mut words = Words::read(words);
     let wrong = |lines: &[String]| {
         tell(lines);
         eprintln!(
@@ -408,6 +414,17 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         Err(problem) => return wrong(&[problem]),
     };
     config.may_be_new = true;
+    let pinned = match words.has_browser {
+        true => Ok(None),
+        false => screen_run::pinned_browser(),
+    };
+    let pinned = match pinned {
+        Ok(found) => found,
+        Err(error) => return stopped(&error.to_string()),
+    };
+    if let Some(program) = pinned.as_deref().and_then(Path::to_str) {
+        words.take_browser(program);
+    }
     // A digest has a use only for a stored capture, and the store needs the browser file.
     let is_unkept = config.closed && !words.has_browser;
     config.closed &= words.has_browser;
@@ -449,7 +466,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     }
     if is_unkept {
         println!(
-            "screen: --closed keeps a capture only with --browser <file>, so each capture is taken anew"
+            "screen: --closed keeps a capture only with --browser <file> or the pinned browser, so each capture is taken anew. Next step: run hard-eng tools install chrome-headless-shell one time"
         );
     }
     if let Some(reason) = &asked.unnamed {
@@ -492,7 +509,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
 
 #[cfg(test)]
 mod tests {
-    use super::{Asked, written};
+    use super::{Asked, Words, written};
     use crate::screen_owed::{Owed, OwedPage};
     use std::collections::BTreeSet;
 
@@ -540,5 +557,15 @@ mod tests {
         assert_eq!(written("/a b/[id].html").as_deref(), Some("/a b/[id].html"));
         assert_eq!(written("/ü:?").as_deref(), Some("/%C3%BC%3A%3F"));
         assert_eq!(written("/a//b"), None);
+    }
+
+    #[test]
+    fn the_pinned_browser_keeps_captures_as_a_named_one_does() {
+        let words = ["--from", "HEAD", "--steps-keep-data", "--route", "/"];
+        let mut words = Words::read(&words);
+        assert!(!words.faults(true).is_empty());
+        words.take_browser("/tools/browser");
+        assert_eq!(words.faults(true), Vec::<String>::new());
+        assert!(words.has_browser);
     }
 }
