@@ -404,3 +404,29 @@ fn a_skipped_or_renamed_case_that_protects_nothing_more_can_be_removed() -> Fine
     assert_eq!(judged(&project)?, []);
     Ok(())
 }
+
+#[test]
+fn an_import_for_its_effect_of_a_deleted_module_does_not_take_the_other_cases() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let test = "import { expect, test } from \"bun:test\";\nimport \"./setup\";\nimport { price } from \"./price\";\ntest(\"edge price\", () => expect(price(10)).toBe(2));\n";
+    let project = Project::new(
+        "removed-effect",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/setup.ts", "export const ready = true;\n"),
+            ("src/app.ts", "import \"./setup\";\n"),
+            ("src/price.test.ts", test),
+        ],
+    )?;
+    project.remove("src/setup.ts")?;
+    project.write("src/app.ts", "export {};\n")?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
