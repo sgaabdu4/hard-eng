@@ -453,11 +453,13 @@ fn a_change_that_touches_no_lock_file_needs_no_list() -> Fine {
 fn a_lock_that_only_loses_packages_needs_no_list() -> Fine {
     let two = [("left-pad", "1.3.0"), ("lodash", "4.17.21")];
     let repo = based_on("supply-lost-package", &two)?;
-    repo.edit("bun.lock", |text| text.replace(&entry("lodash", "4.17.21"), ""))?;
+    repo.edit("bun.lock", |text| {
+        text.replace(&entry("lodash", "4.17.21"), "")
+    })?;
     let out = check(&repo)?;
     has(&out, true, &[]);
     assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
-    lock(&repo, &[("left-pad", "1.3.1")])?;
+    lock(&repo, &[("chalk", "4.0.0")])?;
     has(&check(&repo)?, false, &["packages (no-list) run"]);
     Ok(())
 }
