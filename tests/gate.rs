@@ -314,7 +314,10 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
 
     let gate = &jobs["gate"];
-    assert_eq!(gate["needs"], json!(["proved", "lint", "tests"]));
+    assert_eq!(
+        gate["needs"],
+        json!(["proved", "lint", "tests", "check", "verify"])
+    );
     assert_eq!(
         gate["if"],
         json!("always()"),
@@ -322,15 +325,21 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let asked = |event: &str, proved: &str, lint: &str, tests: &str| {
+    let judged_all = |event: &str, proved: &str, results: [&str; 4]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
             .env("PROVED", proved)
-            .env("LINT", lint)
-            .env("TESTS", tests)
+            .envs(
+                ["LINT", "TESTS", "CHECK", "VERIFY"]
+                    .into_iter()
+                    .zip(results),
+            )
             .output()
             .map(|out| out.status.success())
+    };
+    let asked = |event: &str, proved: &str, lint: &str, tests: &str| {
+        judged_all(event, proved, [lint, tests, "success", "success"])
     };
     let judged = |lint: &str, tests: &str| asked("pull_request", "", lint, tests);
     assert!(judged("success", "success")?);
@@ -344,7 +353,20 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     for bad in ["failure", "cancelled", "skipped", ""] {
         assert!(!judged(bad, "success")?, "lint {bad}");
         assert!(!judged("success", bad)?, "tests {bad}");
+        for event in ["pull_request", "workflow_dispatch"] {
+            for results in [
+                ["success", "success", bad, "success"],
+                ["success", "success", "success", bad],
+            ] {
+                assert!(!judged_all(event, "", results)?, "{event} {results:?}");
+            }
+        }
     }
+    let left = ["skipped"; 4];
+    assert!(
+        judged_all("push", "yes", left)?,
+        "the stage job covers both"
+    );
     Ok(())
 }
 

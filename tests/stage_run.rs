@@ -4219,7 +4219,7 @@ fn base_workflow() -> Value {
                 ]
             },
             "gate": {
-                "needs": ["proved", "lint", "tests"],
+                "needs": ["proved", "lint", "tests", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4230,10 +4230,12 @@ fn base_workflow() -> Value {
                         "env": {
                             "LINT": "${{ needs.lint.result }}",
                             "TESTS": "${{ needs.tests.result }}",
+                            "CHECK": "${{ needs.check.result }}",
+                            "VERIFY": "${{ needs.verify.result }}",
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, tests $TESTS\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\" && test \"$TESTS\" = \"$wanted\"\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\nif test \"$EVENT\" = push; then exit 0; fi\ntest \"$CHECK\" = success\ntest \"$VERIFY\" = success\n"
                     },
                     unproved(&download),
                     {
