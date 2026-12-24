@@ -1,4 +1,5 @@
 use crate::covered;
+use crate::dead_code;
 use crate::design;
 use crate::languages;
 use crate::own_rules;
@@ -29,6 +30,7 @@ pub const PY_TEST: &str = "py-test";
 pub const PY_COVERED: &str = "py-covered";
 pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
+pub const DEAD_CODE: &str = "dead-code";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 pub const TEST_RULES: &str = "test-rules";
@@ -42,8 +44,10 @@ pub const STAGE_HOST: &str = "stage";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE | DESIGN
-        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
+        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
+        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => {
+            Some(CHECK_HOST)
+        }
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => {
             Some(VERIFY_HOST)
         }
@@ -103,6 +107,7 @@ pub(crate) fn planned(
         (PY_TYPES, others.contains(&PY_TYPES)),
         (WORKFLOWS, others.contains(&WORKFLOWS)),
         (SHELL, others.contains(&SHELL)),
+        (DEAD_CODE, loaded.has_package && dead_code::reads(changes)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
         (TEST_RULES, has_tests),

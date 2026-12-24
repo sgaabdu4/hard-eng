@@ -1,0 +1,271 @@
+//! The job `dead-code` of `check`: unused code, copies and complexity that the base does not have.
+
+use crate::booking;
+use crate::fallow::{self, Marked, Place};
+use crate::git::{self, Change, DetachedCheckout};
+use crate::jobs;
+use crate::owed::Why;
+use crate::own_format::Split;
+use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::store::{Lookup, Store};
+use crate::supply::{self, Answer};
+use crate::tools::sha256_hex;
+use crate::tsc;
+use crate::work::{CheckError, Job, TempFolder, has_modules_folder, identity, io};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+const TOOL: &str = "fallow";
+const EVIDENCE: &str = "dead-code.evidence.json";
+const MODULES: &str = "node_modules";
+/// Files that Fallow does not read.
+const WORDS: [&str; 2] = [".md", ".txt"];
+
+pub(crate) struct Run<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) dir: &'a Path,
+    pub(crate) base: &'a str,
+    pub(crate) tree: &'a str,
+    pub(crate) changes: &'a [Change],
+    pub(crate) packages: &'a BTreeSet<String>,
+    pub(crate) listed: &'a BTreeSet<String>,
+    pub(crate) base_files: &'a [String],
+    pub(crate) store: Option<&'a Store>,
+    /// The key of the record, when it can be named.
+    pub(crate) key: Option<String>,
+    /// The digest of what is installed.
+    pub(crate) installed: Option<&'a str>,
+}
+
+/// A new export has a finding far from the change, so each file that Fallow can read counts.
+pub(crate) fn reads(changes: &[Change]) -> bool {
+    changes.iter().any(|change| {
+        !has_modules_folder(&change.path) && !WORDS.iter().any(|end| change.path.ends_with(end))
+    })
+}
+
+pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
+    if let (Some(store), Some(key)) = (run.store, &run.key)
+        && let Lookup::Report(report) = store.lookup(key)
+    {
+        let job = placed(run, &report)?;
+        if !matches!(job.outcome, Outcome::Invalid(_)) {
+            let note = old_note(&report);
+            return Ok(Answer::Done {
+                job,
+                hit: true,
+                note,
+            });
+        }
+    }
+    let program = match supply::program(TOOL) {
+        Ok(program) => program,
+        Err(said) => {
+            return Ok(Answer::Owed {
+                name: jobs::DEAD_CODE,
+                why: Why::NoTool,
+                said,
+                command: format!("hard-eng tools install {TOOL}"),
+            });
+        }
+    };
+    let judged = booking::run(
+        run.root,
+        jobs::DEAD_CODE,
+        BTreeSet::<&str>::new(),
+        |lease| {
+            let start = |root: &Path, files: &BTreeSet<String>| {
+                let sources: BTreeSet<String> = files
+                    .iter()
+                    .filter(|file| tsc::is_source(file) && !has_modules_folder(file))
+                    .filter(|file| git::is_project_file(root, file))
+                    .cloned()
+                    .collect();
+                let all: Vec<String> = sources.iter().cloned().collect();
+                let generated = Split::of(root, &all)?.left.into_iter().collect();
+                fallow::marked(&program, root, &sources, &generated, |command| {
+                    lease.output(command)
+                })
+            };
+            let now = match start(run.root, run.listed)? {
+                Ok(now) => now,
+                Err(why) => return Ok(Err(why)),
+            };
+            // With no finding there is nothing to compare, so the base needs no checkout.
+            if now.is_empty() || run.base_files.is_empty() {
+                let fresh = now.keys().cloned().collect();
+                return Ok(Ok((now, fresh)));
+            }
+            let before = match at_base(run, start)? {
+                Ok(before) => before,
+                Err(why) => return Ok(Err(format!("the base cannot be judged: {why}"))),
+            };
+            let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
+            let moved = if run.changes.iter().any(|change| change.deleted) {
+                git::renamed(run.root, run.base, run.tree, &files)?
+            } else {
+                BTreeMap::new()
+            };
+            let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
+            let fresh = fallow::fresh(&now, &before, from);
+            Ok(Ok((now, fresh)))
+        },
+    )?;
+    let (now, fresh) = match judged {
+        Ok(judged) => judged,
+        Err(why) => return refused(run, why),
+    };
+    let findings: Vec<Value> = fresh.iter().map(|place| shown(&now, place)).collect();
+    let old: Vec<Value> = now
+        .keys()
+        .filter(|place| !fresh.contains(*place))
+        .map(|place| shown(&now, place))
+        .collect();
+    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings });
+    let report = body.to_string();
+    Ok(Answer::Done {
+        job: placed(run, report.as_bytes())?,
+        hit: false,
+        note: old_note(report.as_bytes()),
+    })
+}
+
+fn shown(all: &Marked, place: &Place) -> Value {
+    let (file, line, rule) = place;
+    let words = all.get(place).map(|told| {
+        let words: Vec<&str> = told.words.iter().map(String::as_str).collect();
+        words.join("; ")
+    });
+    json!({
+        "file": file,
+        "line": line.unwrap_or(1),
+        "rule": rule,
+        "message": words.unwrap_or_default(),
+    })
+}
+
+fn old_note(report: &[u8]) -> Option<String> {
+    let body: Value = serde_json::from_slice(report).ok()?;
+    match body.get("old")?.as_u64()? {
+        0 => None,
+        1 => Some(format!(
+            "{}: 1 old finding, the base has it too",
+            jobs::DEAD_CODE
+        )),
+        old => Some(format!(
+            "{}: {old} old findings, the base has them too",
+            jobs::DEAD_CODE
+        )),
+    }
+}
+
+/// The findings of the base, from the store when they were asked for before.
+fn at_base(
+    run: &Run<'_>,
+    start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
+) -> Result<Result<Marked, String>, CheckError> {
+    let key = run.installed.map(|installed| {
+        let build = env!("PROGRAM_BUILD");
+        sha256_hex(format!("dead code of a base 1 {build} {} {installed}", run.base).as_bytes())
+    });
+    if let (Some(store), Some(key)) = (run.store, &key)
+        && let Lookup::Report(report) = store.lookup(key)
+        && let Ok(before) = serde_json::from_slice::<Vec<_>>(&report)
+    {
+        return Ok(Ok(before.into_iter().collect()));
+    }
+    let folder = TempFolder::create("hard-eng-base")?;
+    let checkout = DetachedCheckout::new(run.root, &folder.path().join("tree"), run.base)?;
+    let root = checkout.path().join(git::prefix(run.root)?);
+    for package in run.packages.iter().map(String::as_str).chain([""]) {
+        let (from, to) = (run.root.join(package), root.join(package));
+        if to.is_dir() {
+            link_modules(&from.join(MODULES), &to.join(MODULES))?;
+        }
+    }
+    let files = run.base_files.iter().cloned().collect();
+    let before = match start(&root, &files)? {
+        Ok(before) => before,
+        Err(why) => return Ok(Err(why)),
+    };
+    if let (Some(store), Some(key)) = (run.store, &key) {
+        let all: Vec<_> = before.iter().collect();
+        if let Ok(report) = serde_json::to_vec(&all) {
+            let _ = store.save_report(key, &report);
+        }
+    }
+    Ok(Ok(before))
+}
+
+/// The installed packages of the project, in the checkout of the base. A link between two packages of
+/// the project keeps its text, so there it leads to the package of the base.
+fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
+    let entries = match fs::read_dir(from) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io(error)),
+    };
+    if fs::symlink_metadata(to).is_ok() {
+        return Ok(());
+    }
+    fs::create_dir(to).map_err(io)?;
+    for entry in entries {
+        let entry = entry.map_err(io)?;
+        let (path, target) = (entry.path(), to.join(entry.file_name()));
+        if entry.file_type().map_err(io)?.is_symlink() {
+            symlink(fs::read_link(&path).map_err(io)?, &target).map_err(io)?;
+        } else if entry.file_name().as_encoded_bytes().starts_with(b"@") {
+            link_modules(&path, &target)?;
+        } else {
+            symlink(&path, &target).map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
+fn placed(run: &Run<'_>, report: &[u8]) -> Result<Job, CheckError> {
+    let evidence = run.dir.join(EVIDENCE);
+    fs::write(&evidence, report).map_err(io)?;
+    let spec = Format::Json(JsonSpec {
+        required: vec![
+            ("old".into(), JsonType::Number),
+            ("old_findings".into(), JsonType::Array),
+        ],
+        findings: "findings".into(),
+        places: Some(JsonPlaces {
+            file: "file".into(),
+            line: "line".into(),
+            rule: Some("rule".into()),
+        }),
+    });
+    let text = String::from_utf8_lossy(report).into_owned();
+    Ok(Job {
+        name: jobs::DEAD_CODE,
+        outcome: report::read(&spec, Some(0), &evidence),
+        skipped: false,
+        inputs: identity(run.root, jobs::DEAD_CODE, &[text], &[]),
+        evidence,
+    })
+}
+
+/// A job with no answer that can be trusted.
+fn refused(run: &Run<'_>, why: String) -> Result<Answer, CheckError> {
+    let evidence = run.dir.join(EVIDENCE);
+    fs::write(&evidence, json!({ "refused": why }).to_string()).map_err(io)?;
+    let job = Job {
+        name: jobs::DEAD_CODE,
+        inputs: identity(run.root, jobs::DEAD_CODE, std::slice::from_ref(&why), &[]),
+        outcome: Outcome::Invalid(why),
+        skipped: false,
+        evidence,
+    };
+    Ok(Answer::Done {
+        job,
+        hit: false,
+        note: None,
+    })
+}
