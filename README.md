@@ -547,6 +547,13 @@ The exit code is 0 for a clean result on the present HEAD and for a printed brie
 
 The rounds are in the data folder, in `reviews/`, one file for each branch of a repository, so each worktree of a clone sees the same rounds. A rebase or an amend keeps them. A branch that starts again from the base under an old name starts at round 1. The file keeps the older rounds too, and a call with a wrong `--base` replaces none: of the rounds that still count for its base, it takes those whose last diff started at the same commit: the newest with an open must-fix point, else those that read HEAD, else the oldest. With none of these it takes the oldest that count, and with none at all it starts new ones beside them. The brief and a clean result name each open must-fix point of the other rounds that count for the base or whose last read head HEAD holds. A file that cannot be read is refused with its path, and never counts as no round.
 
+## A stopped run
+
+`hard-eng blocked <record file>` tells a blocked record in short lines: each cause, the jobs that are done, the jobs that can run now, the jobs that wait, and each next step with who does it. A person's step stands before the agent app's step.
+
+- Exit 1: the run is blocked. Exit 2: the file cannot be read or is no true record; it then tells no step.
+- The steps come from the causes. A record whose own steps differ from them is refused.
+
 ## Batch
 
 `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>]` judges two or more approved pull requests as one joined tree, so that one check run on the host can answer for all of them. It merges nothing and writes nothing to the host. It works in a workspace.

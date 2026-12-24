@@ -706,6 +706,11 @@ impl Saved {
         &self.facts
     }
 
+    /// The actions of the record itself: a record with others is not read.
+    pub fn own_next(&self) -> Vec<Next> {
+        own_next(&Draft::of(&self.facts)).unwrap_or_default()
+    }
+
     /// What to do while no provider is chosen. It is empty only when each listed job is kept.
     pub fn next(
         &self,

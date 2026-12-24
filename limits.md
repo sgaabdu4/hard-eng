@@ -884,7 +884,6 @@ The others have limits:
 - A wrapper of the person that runs `hard-eng hook` for `Bash` alone leaves no own group of install for `PreToolUse`, so no page call reaches the hook.
 - A push of several requests at once, or of a commit with no request, runs all parts.
 - Two builds of one commit were not compared byte for byte.
-- The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
 
 ## Push hook limits
 
@@ -976,3 +975,9 @@ The others have limits:
 - A folder that is mounted into a worktree is emptied like any folder.
 - A bare repository has no main checkout, and `tidy` refuses it, also from a linked worktree of it.
 - With a `docker` on PATH that is not running, every finished worktree stays.
+
+## Limits of a stopped run
+
+- No command writes a blocked record yet. `hard-eng blocked` tells a record that another part or a person's tool gives it.
+- It does not compare the tree of the record with the tree of now, so an old record is told as if it still holds. The rule for that is `resume` in `src/blocked.rs`; no command calls it yet.
+- The approved providers and the jobs of now are not read. A step can name a provider that is approved no longer.
