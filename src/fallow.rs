@@ -1,9 +1,12 @@
 use crate::foreign;
 use crate::git;
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::report::{Location, Outcome};
+use crate::tools::sha256_hex;
 use crate::tsc;
 use crate::work::{self, CheckError, TempFolder, io};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -29,7 +32,7 @@ const SETTINGS: &str = r#"{
 }
 "#;
 
-fn settings() -> String {
+fn with_limits() -> String {
     let limits = format!(r#""maxCyclomatic": {MOST_BRANCHES}, "maxCognitive": {MOST_COGNITIVE}"#);
     SETTINGS.replace("LIMITS", &limits)
 }
@@ -55,6 +58,8 @@ const NOT_READ: &str = "Fallow does not read this file, so nothing judges it";
 const HIDES: &str = "this text hides a finding. Remove it and repair the finding";
 const PLUGIN: &str = "a plugin can hide findings. Remove it";
 const IGNORES: &str = "this file hides source files from the check. Remove it";
+/// Fallow left out a folder whose name starts with a dot.
+pub(crate) const HIDDEN_FOLDER: &str = "skipped-source-dotdir";
 pub(crate) const NO_LIST: &str = "Fallow could not list the files of the project";
 
 pub(crate) type Place = (String, Option<u32>, String);
@@ -220,7 +225,7 @@ struct Summary {
 #[derive(Deserialize)]
 pub(crate) struct Diagnostic {
     path: String,
-    kind: String,
+    pub(crate) kind: String,
     #[serde(default)]
     degrades_analysis: bool,
     message: Option<String>,
@@ -246,7 +251,7 @@ pub fn read(
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
 ) -> Outcome {
-    judged(answers, sources, generated).map_or_else(Outcome::Invalid, |(marked, ..)| {
+    judged(answers, sources, generated, false).map_or_else(Outcome::Invalid, |(marked, ..)| {
         outcome(marked.into_keys().collect())
     })
 }
@@ -273,6 +278,7 @@ fn judged(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
+    installs_nothing: bool,
 ) -> Result<(Marked, BTreeSet<String>, BTreeSet<String>), String> {
     let code = answers.code.ok_or("Fallow ended with no exit code")?;
     if code != 0 && code != 1 {
@@ -284,7 +290,7 @@ fn judged(
             "the facts are not of a whole run of Fallow {VERSION}"
         ));
     }
-    all_read(&facts.workspace_diagnostics)?;
+    all_read(&facts.workspace_diagnostics, installs_nothing)?;
     if code != 0 {
         return Err("Fallow failed and names no reason".into());
     }
@@ -296,10 +302,28 @@ fn judged(
     Ok((places, unread, listed))
 }
 
-pub(crate) fn all_read(diagnostics: &[Diagnostic]) -> Result<(), String> {
+/// Whether the root package has no dependency and no workspace, so that no install makes a folder.
+pub(crate) fn installs_nothing(root: &Path) -> bool {
+    let manifest = git::read_project_file(root, "package.json");
+    let manifest = manifest.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    manifest.is_some_and(|manifest| {
+        let mut parts = DEPENDENCY_SECTIONS.iter().chain(&["workspaces"]);
+        parts.all(|part| manifest.get(part).is_none_or(is_empty))
+    })
+}
+
+fn is_empty(part: &Value) -> bool {
+    part.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+pub(crate) fn all_read(diagnostics: &[Diagnostic], installs_nothing: bool) -> Result<(), String> {
+    let is_needless = |one: &Diagnostic| {
+        installs_nothing && one.kind == "node-modules-missing" && one.path == "node_modules"
+    };
     let unsure: Vec<String> = diagnostics
         .iter()
         .filter(|one| one.degrades_analysis || one.kind.starts_with("source-"))
+        .filter(|one| !is_needless(one))
         .filter(|one| !HISTORY.contains(&one.kind.as_str()))
         .map(|one| {
             let why = one.message.as_deref().unwrap_or("no reason is given");
@@ -533,7 +557,7 @@ fn hiding(
                 let mut parts = line.windows(mark.len());
                 if parts.any(|part| part == mark.as_bytes()) {
                     let place = ((*file).clone(), Some(number), mark.to_owned());
-                    let own = Mark::Said(String::from_utf8_lossy(line.trim_ascii()).into());
+                    let own = Mark::Said(sha256_hex(line.trim_ascii()));
                     add(&mut places, place, own, HIDES.to_owned());
                 }
             }
@@ -569,6 +593,26 @@ fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(io(error)),
     }
+}
+
+/// The settings with each hidden folder that holds one of the files, because Fallow leaves these
+/// folders out by their name.
+pub(crate) fn settings(text: &str, files: &BTreeSet<String>) -> Result<String, CheckError> {
+    let bad = |error: serde_json::Error| CheckError(format!("the settings of Fallow: {error}"));
+    let mut settings: Value = serde_json::from_str(text).map_err(bad)?;
+    let folders: BTreeSet<&str> = files.iter().flat_map(|file| hidden_folders(file)).collect();
+    if let Some(patterns) = settings["ignorePatterns"].as_array_mut() {
+        patterns.extend(folders.iter().map(|name| format!("!**/{name}/**").into()));
+    }
+    // A text that Fallow does not read starts the scripts of such a folder.
+    let starts: Vec<String> = folders.iter().map(|name| format!("**/{name}/**")).collect();
+    settings["entry"] = starts.into();
+    Ok(settings.to_string())
+}
+
+fn hidden_folders(file: &str) -> impl Iterator<Item = &str> {
+    let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+    folder.split('/').filter(|name| name.starts_with('.'))
 }
 
 pub(crate) fn command(fallow: &Path, root: &Path, settings: &Path) -> Command {
@@ -630,8 +674,8 @@ pub(crate) fn marked(
         own.path().join("fallow.json"),
         own.path().join("facts.json"),
     );
-    let text = foreign::unread_by_fallow(root, &self::settings())?;
-    fs::write(&settings, text).map_err(io)?;
+    let read = self::settings(&with_limits(), &sources)?;
+    fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Err(NO_LIST.into()));
@@ -648,15 +692,17 @@ pub(crate) fn marked(
         findings: str::from_utf8(&done.stdout).unwrap_or_default(),
         facts: &fs::read_to_string(&facts).unwrap_or_default(),
     };
-    Ok(match judged(&answers, &sources, generated) {
-        Ok((mut places, unread, listed)) => {
-            let read = sources.union(&listed);
-            let read = read
-                .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
-                .collect();
-            places.extend(hiding(root, &read, &unread)?);
-            Ok(places)
-        }
-        Err(why) => Err(why),
-    })
+    Ok(
+        match judged(&answers, &sources, generated, installs_nothing(root)) {
+            Ok((mut places, unread, listed)) => {
+                let read = sources.union(&listed);
+                let read = read
+                    .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
+                    .collect();
+                places.extend(hiding(root, &read, &unread)?);
+                Ok(places)
+            }
+            Err(why) => Err(why),
+        },
+    )
 }

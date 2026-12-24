@@ -62,9 +62,7 @@ fn places(source: &str, test: &str) -> Result<Found, Box<dyn Error>> {
 fn judged_places(source: &str, test: &str, held: Option<u32>) -> Result<Found, Box<dyn Error>> {
     let folder = TempFolder::create("risk-test")?;
     let root = fs::canonicalize(folder.path())?;
-    // An install makes this folder in a package with no dependency too.
     fs::create_dir(root.join("src"))?;
-    fs::create_dir(root.join("node_modules"))?;
     fs::write(
         root.join("package.json"),
         r#"{"name":"one","private":true}"#,
