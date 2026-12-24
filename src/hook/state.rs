@@ -305,7 +305,7 @@ impl Subject<'_> {
             key,
         });
         let summary = check(run)?;
-        let first = || Some(self.named(Disk::first_digest(self.root)?, dart.as_ref()?));
+        let first = || self.named(Disk::first_digest(self.root)?, dart.as_ref()?);
         let key = key.or_else(first);
         let after = || self.key(&self.dart(true)?, true);
         let findings = if summary.passed {

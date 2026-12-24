@@ -5,9 +5,10 @@ mod support;
 mod ws;
 
 use hard_eng::record::Outcome;
+use hard_eng::verify::Reports;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use support::write;
 use ws::{Repo, git, text};
 
@@ -542,5 +543,43 @@ fn a_folder_of_scripts_with_its_own_list_gets_its_packages_and_the_pinned_pytest
         &verify(&repo, 1)?,
         &["pytest is not installed for scripts. Next step: run python3 -m venv"],
     );
+    Ok(())
+}
+
+#[test]
+fn a_push_finds_the_stored_pass_of_the_python_tests_and_of_the_covered_lines() -> Tested {
+    let repo = project("py-keys", &[])?;
+    let more = "\n\ndef test_subtract() -> None:\n    assert subtract(3, 2) == 1\n";
+    repo.append("money.py", SUBTRACT)?;
+    let test = format!(
+        "{}{more}",
+        TEST.replace("import add", "import add, subtract")
+    );
+    write(&repo.root, "test_money.py", &test)?;
+    verify(&repo, 0)?;
+    let options = || hard_eng::work::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::check::Tools {
+            bun: PathBuf::from("/absent/bun").into(),
+            store: None,
+            is_turn_end: false,
+        },
+    };
+    let names = ["py-test", "py-covered"];
+    let written = repo.records(&names)?;
+    let now = hard_eng::verify::keys(&options(), &Reports::new())?.jobs;
+    assert_eq!(now.len(), names.len(), "{now:?}");
+    for (name, key) in now {
+        assert_eq!(key, Ok(written[&name].inputs.clone()), "{name}");
+    }
+    write(
+        &repo.root,
+        "money.py",
+        &format!("{MONEY}{SUBTRACT}# more\n"),
+    )?;
+    let now = hard_eng::verify::keys(&options(), &Reports::new())?.jobs;
+    assert_ne!(now["py-test"], Ok(written["py-test"].inputs.clone()));
     Ok(())
 }

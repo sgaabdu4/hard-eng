@@ -296,7 +296,7 @@ fn no_package(
         base: &loaded.asked_base,
         changes: &loaded.changes,
     };
-    let others = other_languages(loaded, &dir, ledger)?;
+    let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
         return Ok(moved_by_tests(options, ledger));
     }
@@ -465,13 +465,21 @@ impl Dart<'_> {
 }
 
 fn other_languages(
+    options: &Options,
     loaded: &work::Loaded,
-    dir: &Path,
+    (tree, dir): (&str, &Path),
     ledger: &mut work::RunLedger,
 ) -> Result<Vec<Job>, CheckError> {
-    let jobs = languages::verify(loaded, dir)?;
-    for job in &jobs {
+    let mut jobs = languages::verify(loaded, dir)?;
+    if jobs.is_empty() {
+        return Ok(jobs);
+    }
+    let disk = own_disk(options, loaded)?;
+    for job in &mut jobs {
         ledger.note_failure(job);
+        if let Ok(disk) = &disk {
+            job.inputs = diff_key(loaded, tree, job.name, disk);
+        }
     }
     Ok(jobs)
 }
@@ -599,7 +607,7 @@ fn verify_changed(
     if let Moved::Output(what) = moved {
         reuse.written = Some(what);
     }
-    let others = other_languages(loaded, &dir, ledger)?;
+    let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
         return Ok(moved_by_tests(options, ledger));
     }
@@ -789,11 +797,11 @@ pub type Reports = BTreeMap<usize, Vec<u8>>;
 pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let hasher = TreeHasher::new(&loaded.root);
-    let dart = dart_keys(options, &loaded, &hasher)?;
-    if !loaded.has_package && !dart.is_empty() {
+    let others = other_keys(options, &loaded, &hasher)?;
+    if !loaded.has_package && !others.is_empty() {
         return Ok(Keys {
             tree: hasher.hash()?,
-            jobs: dart,
+            jobs: others,
             refused: None,
         });
     }
@@ -846,14 +854,14 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
             (jobs::COVERED.to_owned(), coverage),
         ])
         .into_iter()
-        .chain(dart)
+        .chain(others)
         .collect(),
         refused: None,
     })
 }
 
-/// The keys of the Dart jobs that this change asks of `verify`, as their records hold them.
-fn dart_keys(
+/// The keys of the jobs of other languages that this change asks of `verify`, as their records hold them.
+fn other_keys(
     options: &Options,
     loaded: &work::Loaded,
     hasher: &TreeHasher,
@@ -864,19 +872,36 @@ fn dart_keys(
         (jobs::DART_TEST, dart.has_tests()),
         (jobs::DART_COVERED, dart.has_source(&added)),
     ];
-    let wanted: Vec<&str> = wanted.iter().filter(|one| one.1).map(|one| one.0).collect();
+    let mut wanted: Vec<&str> = wanted.iter().filter(|one| one.1).map(|one| one.0).collect();
+    wanted.extend(languages::wanted_tests(loaded));
     if wanted.is_empty() {
         return Ok(BTreeMap::new());
     }
     let tree = hasher.hash()?;
-    let left_out = left_out(options, &work::absolute(&options.records)?);
-    let disk = key::Disk::read(&loaded.root, loaded.has_package, None, &left_out);
+    let disk = own_disk(options, loaded)?;
     let key = |name: &str| {
         let disk = disk.as_ref().map_err(|cause| cause.0.clone())?;
-        dart_key(loaded, &tree, name, disk).map_err(|error| error.0)
+        if jobs::is_dart(name) {
+            return dart_key(loaded, &tree, name, disk).map_err(|error| error.0);
+        }
+        Ok(diff_key(loaded, &tree, name, disk))
     };
     let named = wanted.into_iter().map(|name| (name.to_owned(), key(name)));
     Ok(named.collect())
+}
+
+fn own_disk(
+    options: &Options,
+    loaded: &work::Loaded,
+) -> Result<Result<key::Disk, Unnamed>, CheckError> {
+    let left_out = left_out(options, &work::absolute(&options.records)?);
+    let has_package = loaded.has_package;
+    Ok(key::Disk::read(&loaded.root, has_package, None, &left_out))
+}
+
+fn diff_key(loaded: &work::Loaded, tree: &str, job: &str, disk: &key::Disk) -> String {
+    let diff = (loaded.diff_identity.as_str(), loaded.passed.as_slice());
+    crate::check::diff_key(job, tree, &loaded.base, diff, disk)
 }
 
 fn dart_key(
@@ -885,8 +910,7 @@ fn dart_key(
     job: &str,
     disk: &key::Disk,
 ) -> Result<String, CheckError> {
-    let diff = (loaded.diff_identity.as_str(), loaded.passed.as_slice());
-    let key = crate::check::diff_key(job, tree, &loaded.base, diff, disk);
+    let key = diff_key(loaded, tree, job, disk);
     crate::check::dart_key(&key, &loaded.root, None)
 }
 
