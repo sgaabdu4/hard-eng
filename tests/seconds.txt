@@ -23,6 +23,7 @@
 5 batch_git
 5 install
 5 clean_run
+5 languages
 5 other_languages
 4 criteria
 4 routes
