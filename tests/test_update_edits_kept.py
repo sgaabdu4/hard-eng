@@ -48,7 +48,7 @@ def leave(holder: Path, checkout: Path) -> str:
     return (
         f"The checkout {checkout} has edits that are not committed. Leave {BRANCH} with "
         f"`git -C {where} -c core.hooksPath=/dev/null switch --detach`; the edits stay in "
-        f"{checkout}, {RERUN} {WHOSE}"
+        f"{checkout} with no branch checked out, {RERUN} {WHOSE}"
     )
 
 
