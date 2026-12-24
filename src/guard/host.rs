@@ -1,7 +1,9 @@
 use super::Refusal;
+use super::deploy::names_production;
 use super::git::destination;
 use super::options::{Argument, Form, scan};
 use super::shell::{RUN_TIME, Word};
+use crate::deploy_start::is_deploy_name;
 
 const BEFORE: Form = Form {
     values: "R",
@@ -61,6 +63,26 @@ const SYNC: Form = Form {
     short_forms: false,
 };
 
+const RUN: Form = Form {
+    values: "fFrR",
+    attached: "",
+    long: &["field", "raw-field", "ref", "repo"],
+    short_forms: false,
+};
+
+/// Words of a place that is not production.
+const OTHER_PLACES: [&str; 9] = [
+    "dev",
+    "development",
+    "preview",
+    "qa",
+    "sandbox",
+    "stage",
+    "staging",
+    "test",
+    "uat",
+];
+
 const MERGE_MUTATIONS: [&str; 5] = [
     "mergePullRequest",
     "enablePullRequestAutoMerge",
@@ -108,7 +130,11 @@ pub(super) fn judge(
     let (_, at) = scan(rest, BEFORE, true);
     let second = rest.get(at)?;
     if first.text != group {
-        return (second.text == "disable").then(disable_refusal);
+        return match &*second.text {
+            "disable" => Some(disable_refusal()),
+            "run" => run(rest.get(at + 1..).unwrap_or_default(), input, base),
+            _ => None,
+        };
     }
     if !second.is_known() {
         return Some(Refusal::Hidden(group_name(program)));
@@ -144,6 +170,68 @@ pub(super) fn judge(
         program,
         &format!("{program} {group} {}", second.text),
     ))
+}
+
+fn run(words: &[Word], input: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
+    let (arguments, _) = scan(words, RUN, false);
+    let value = |names: &'static [&'static str]| {
+        arguments.iter().filter_map(move |argument| match argument {
+            Argument::Value(name, value) if names.contains(&&**name) => Some(value),
+            _ => None,
+        })
+    };
+    let workflow = arguments.iter().find_map(|argument| match argument {
+        Argument::Operand(word) => Some(&*word.text),
+        _ => None,
+    });
+    let branch = value(&["-r", "--ref"]).next_back()?;
+    let is_read = arguments
+        .iter()
+        .any(|argument| matches!(argument, Argument::Flag(name) if name == "--json"));
+    let given = value(&["-f", "-F", "--field", "--raw-field"]);
+    let given = given.chain(input.iter().filter(|_| is_read));
+    let given: Vec<&str> = given.map(|word| &*word.text).collect();
+    start_refusal(workflow.unwrap_or_default(), &branch.text, &given, base)
+}
+
+/// Refuses to start a deploy to production of a branch that is not the base branch.
+fn start_refusal(
+    workflow: &str,
+    branch: &str,
+    given: &[&str],
+    base: &dyn Fn() -> Vec<String>,
+) -> Option<Refusal> {
+    let name = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    let is_version = |name: &str| {
+        let mut letters = name.strip_prefix('v').unwrap_or(name).chars();
+        letters.next().is_some_and(|c| c.is_ascii_digit())
+    };
+    if name.starts_with("refs/tags/")
+        || is_version(name)
+        || matches!(name, "main" | "master")
+        || base().iter().any(|one| one == name)
+    {
+        return None;
+    }
+    // The last word is the value, in `environment=production` and in JSON.
+    let values: Vec<String> = given
+        .iter()
+        .filter(|text| !text.starts_with("ref="))
+        .flat_map(|text| text.split([',', '{', '}']))
+        .filter_map(|text| Some(text.rsplit_once(['=', ':'])?.1.to_ascii_lowercase()))
+        .collect();
+    let is_other = |text: &String| {
+        let mut words = text.split(|c: char| !c.is_ascii_alphabetic());
+        words.any(|word| OTHER_PLACES.contains(&word))
+    };
+    let is_production = values.iter().any(|value| names_production(value))
+        || is_deploy_name(workflow) && !values.iter().any(is_other);
+    is_production.then(|| {
+        Refusal::Named(
+            "This starts a deploy of work that is not merged. Merge the change first, and start the deploy on the base branch or a tag. When the person asked for this very run, they start it themselves."
+                .to_owned(),
+        )
+    })
 }
 
 fn sync(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
@@ -295,6 +383,19 @@ fn api(
         return Some(Refusal::Hidden("the path of this write to the host"));
     }
     let given: Vec<&Word> = input.iter().filter(|_| from_input).collect();
+    if let [.., "actions", "workflows", _, "dispatches"] = parts[..] {
+        let all = fields.iter().chain(&given).map(|word| &*word.text);
+        let all: Vec<&str> = all.collect();
+        let body = given
+            .iter()
+            .find_map(|word| serde_json::from_str::<serde_json::Value>(&word.text).ok());
+        let branch = all
+            .iter()
+            .find_map(|text| text.strip_prefix("ref=").map(str::to_owned))
+            .or_else(|| Some(body?.get("ref")?.as_str()?.to_owned()))?;
+        let workflow = parts.get(parts.len() - 2).copied().unwrap_or_default();
+        return start_refusal(workflow, &branch, &all, base);
+    }
     if let Some(name) = reference(&path.text) {
         let removes = method.is_some_and(|method| {
             method.eq_ignore_ascii_case("DELETE") || method.contains(RUN_TIME)

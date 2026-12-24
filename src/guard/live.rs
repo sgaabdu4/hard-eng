@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 const LOADERS: [&str; 4] = ["dotenv", "dotenv-cli", "dotenvx", "env-cmd"];
 const MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
 /// Programs whose first operand is a script, with the options that hold one instead.
-const RUNNERS: [(&str, &str, &[&str]); 22] = [
+const RUNNERS: [(&str, &str, &[&str]); 23] = [
     ("node", "rC", &["-e", "-p", "--eval", "--print"]),
     ("nodemon", "rewdx", &["-x", "--exec"]),
     ("bun", "r", &["-e", "-p", "--eval", "--print"]),
@@ -27,11 +27,12 @@ const RUNNERS: [(&str, &str, &[&str]); 22] = [
     ("bash", "oO", &["-c"]),
     ("zsh", "o", &["-c"]),
     ("dash", "o", &["-c"]),
-    ("psql", "dhpUvFLoPRT", &["-c", "--command"]),
-    ("mysql", "uhPDS", &["-e", "--execute"]),
-    ("mongosh", "up", &["--eval"]),
+    ("psql", "cdfFhLopPRTUv", &["-c", "--command"]),
+    ("mysql", "euhPDS", &["-e", "--execute"]),
+    ("mariadb", "euhPDS", &["-e", "--execute"]),
+    ("mongosh", "fup", &["--eval"]),
 ];
-const LONG: [&str; 17] = [
+const LONG: [&str; 18] = [
     "env-file",
     "env-file-if-exists",
     "require",
@@ -40,6 +41,7 @@ const LONG: [&str; 17] = [
     "experimental-loader",
     "conditions",
     "cwd",
+    "filter",
     "config",
     "import-map",
     "project",
@@ -51,7 +53,40 @@ const LONG: [&str; 17] = [
     "username",
 ];
 const LIVE: [&str; 4] = ["prod", "production", "prd", "live"];
-const DATABASES: [&str; 3] = ["psql", "mysql", "mongosh"];
+const DATABASES: [&str; 4] = ["psql", "mysql", "mariadb", "mongosh"];
+const DATABASE_LONG: [&str; 13] = [
+    "command", "file", "execute", "eval", "host", "port", "user", "username", "database", "dbname",
+    "variable", "set", "output",
+];
+/// Commands inside a text for a database that run a file.
+const INCLUDES: [&str; 6] = [
+    "\\i ",
+    "\\ir ",
+    "\\include ",
+    "\\include_relative ",
+    "\\. ",
+    "source ",
+];
+/// Options of a program that loads values, whose next word is a value and no script.
+const LOADED: [&str; 17] = [
+    "-e",
+    "-f",
+    "-p",
+    "-r",
+    "-v",
+    "--account",
+    "--directory",
+    "--env",
+    "--env-file",
+    "--environments",
+    "--extra",
+    "--file",
+    "--group",
+    "--project",
+    "--python",
+    "--with",
+    "--with-requirements",
+];
 /// Words with which a text for a database can change it.
 const WRITES: [&str; 20] = [
     "insert", "update", "delete", "truncate", "drop", "alter", "create", "replace", "merge",
@@ -59,7 +94,19 @@ const WRITES: [&str; 20] = [
     "load",
 ];
 /// The start of the name of a function that writes, such as `deleteMany` or `delete_old_rows`.
-const WRITERS: [&str; 5] = ["insert", "update", "delete", "drop", "replace"];
+const WRITERS: [&str; 11] = [
+    "insert",
+    "update",
+    "delete",
+    "drop",
+    "replace",
+    "remove",
+    "rename",
+    "save",
+    "bulkwrite",
+    "findoneand",
+    "findandmodify",
+];
 /// Own commands of a program that run no code of the project.
 const OWN_COMMANDS: [(&str, &[&str]); 2] = [
     (
@@ -141,16 +188,29 @@ pub enum Script {
 pub(super) struct Live {
     file: Option<String>,
     folder: Option<String>,
+    package: Option<String>,
     /// The folder in which Bun starts in the mode for production.
     mode: Option<String>,
     is_folder_hidden: bool,
+    /// Set for all later commands.
+    is_mode_kept: bool,
     scripts: Vec<Script>,
-    packaged: Vec<(String, String)>,
+    packaged: Vec<Packed>,
+}
+
+/// A script of a package by its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Packed {
+    pub folder: String,
+    pub name: String,
+    /// The package of the workspace, by its name, its folder or a pattern. Empty for all of them.
+    pub package: Option<String>,
+    pub is_deno: bool,
 }
 
 pub(super) struct Ask<'a> {
-    /// The text of a script of the nearest `package.json`.
-    pub packaged: &'a dyn Fn(&str, &str) -> Option<String>,
+    /// The folder and the text of each script that such a name can mean.
+    pub packaged: &'a dyn Fn(&Packed) -> Vec<(String, String)>,
     /// If a folder holds a file.
     pub has: &'a dyn Fn(&str, &str) -> bool,
     pub unmerged: &'a dyn Fn(&Script) -> Option<String>,
@@ -159,6 +219,7 @@ pub(super) struct Ask<'a> {
 impl Live {
     pub(super) fn keep(&mut self, reading: &Reading) {
         self.look(&reading.kept);
+        self.is_mode_kept |= reading.kept.iter().any(is_mode);
     }
 
     pub(super) fn see(&mut self, made: &Call) {
@@ -194,7 +255,7 @@ impl Live {
             }
             let is_mark = |word: &Word| word.text == "--";
             let at = rest.iter().position(is_mark).map(|at| at + 1);
-            let at = at.or_else(|| rest.iter().position(|word| runs(&word.text)));
+            let at = at.or_else(|| first_run(rest));
             return self.start(call, at.and_then(|at| rest.get(at..)).unwrap_or_default());
         }
         self.look(options(rest));
@@ -203,7 +264,7 @@ impl Live {
             "eval" => self.look(rest),
             "cd" | "pushd" => self.enter(rest.iter().find(|word| !word.text.starts_with('-'))),
             "uv" | "poetry" | "pipenv" | "op" => {
-                let at = rest.iter().position(|word| runs(&word.text));
+                let at = first_run(rest);
                 self.start(call, at.and_then(|at| rest.get(at..)).unwrap_or_default());
             }
             _ if name.starts_with("python3.") => self.run(call, "python3", rest),
@@ -225,13 +286,58 @@ impl Live {
         });
     }
 
-    /// A package manager starts a script of the package, a program, or with Bun a file.
+    /// The folder and the package of the workspace that the options of a package manager name.
     fn manage(&mut self, call: &Call, name: &str, words: &[Word]) {
         let form = Form {
-            values: if name == "bun" { "r" } else { "CFw" },
+            values: match name {
+                "bun" => "rF",
+                "npm" => "Cw",
+                _ => "CF",
+            },
             long: &["env-file", "filter", "cwd", "dir", "prefix", "workspace"],
             ..Form::default()
         };
+        let (before, at) = scan(words, form, true);
+        let rest = words.get(at..).unwrap_or_default();
+        let is_run = |word: &Word| ["run", "run-script"].contains(&&*word.text);
+        // npm takes its options also after the name of the script.
+        let (after, _) = match rest.split_first() {
+            _ if name == "npm" => scan(rest, form, false),
+            Some((step, rest)) if is_run(step) => scan(rest, form, true),
+            _ => (Vec::new(), 0),
+        };
+        let (folder, package) = (self.folder.clone(), self.package.clone());
+        for argument in before.iter().chain(&after) {
+            match argument {
+                Argument::Value(option, value) => match &**option {
+                    "-C" | "--cwd" | "--dir" | "--prefix" => self.enter(Some(value)),
+                    "-F" | "-w" | "--filter" | "--workspace" => {
+                        self.package = Some(value.text.clone());
+                    }
+                    _ => {}
+                },
+                Argument::Flag(option)
+                    if ["-r", "--recursive", "--workspaces", "--ws"].contains(&&**option) =>
+                {
+                    self.package = Some(String::new());
+                }
+                _ => {}
+            }
+        }
+        if let [first, package, ..] = rest
+            && (name, &*first.text) == ("yarn", "workspace")
+        {
+            self.package = Some(package.text.clone());
+        }
+        if name == "bun" {
+            self.look_at_mode(call);
+        }
+        self.managed(call, name, words, form);
+        (self.folder, self.package) = (folder, package);
+    }
+
+    /// A package manager starts a script of the package, a program, or with Bun a file.
+    fn managed(&mut self, call: &Call, name: &str, words: &[Word], form: Form) {
         let (_, at) = scan(words, form, true);
         let rest = words.get(at..).unwrap_or_default();
         let step = rest.first().map_or("", |word| &*word.text);
@@ -267,8 +373,12 @@ impl Live {
         if script.contains(RUN_TIME) {
             self.scripts.push(Script::Hidden);
         } else {
-            let folder = self.folder.clone().unwrap_or_default();
-            self.packaged.push((folder, script.to_owned()));
+            self.packaged.push(Packed {
+                folder: self.folder.clone().unwrap_or_default(),
+                name: script.to_owned(),
+                package: self.package.clone(),
+                is_deno: false,
+            });
         }
     }
 
@@ -306,7 +416,7 @@ impl Live {
                 || short.is_some_and(|own| letters.is_some_and(|all| all.contains(own)))
         };
         if is_database {
-            return self.database(call, words, inline, &holds);
+            return self.database(call, name, words, inline);
         }
         let (mut arguments, mut at) = scan(words, form, true);
         while let Some(step) = words.get(at)
@@ -327,9 +437,6 @@ impl Live {
         }) {
             return;
         }
-        if name == "bun" {
-            self.look_at_mode(call);
-        }
         if super::SHELLS.contains(&name) {
             // The guard reads the text of a shell itself.
             if before.iter().any(is_inline) {
@@ -347,7 +454,20 @@ impl Live {
                 Some("-") | None if !call.files.is_empty() => self.given(call),
                 Some("-") => self.scripts.push(Script::Inline),
                 Some("eval" | "repl") if name == "deno" => self.scripts.push(Script::Inline),
-                Some(_) if name == "deno" && !before.iter().any(|word| word.text == "run") => {}
+                Some("task") if name == "deno" => {
+                    let rest = words.get(at + 1..).unwrap_or_default();
+                    let (_, at) = scan(rest, form, true);
+                    if let Some(task) = rest.get(at) {
+                        self.package(&task.text);
+                        if let Some(packed) = self.packaged.last_mut() {
+                            packed.is_deno = true;
+                        }
+                    }
+                }
+                Some(word)
+                    if name == "deno"
+                        && !is_file(word)
+                        && !before.iter().any(|word| word.text == "run") => {}
                 Some(word)
                     if ["bun", "dart"].contains(&name)
                         && !is_file(word)
@@ -371,11 +491,7 @@ impl Live {
 
     /// Bun reads the file of the mode by itself.
     fn look_at_mode(&mut self, call: &Call) {
-        let mode = |word: &&Word| {
-            let value = word.source.strip_prefix("NODE_ENV=");
-            value.is_some_and(|value| value.trim_matches(['"', '\'']) == "production")
-        };
-        if call.assignments.iter().any(|word| mode(&word)) {
+        if self.is_mode_kept || call.assignments.iter().any(is_mode) {
             self.mode = Some(self.folder.clone().unwrap_or_default());
         }
     }
@@ -398,25 +514,30 @@ impl Live {
     }
 
     /// Counts only a text that can change rows, because a read is no change of live data.
-    fn database(
-        &mut self,
-        call: &Call,
-        words: &[Word],
-        inline: &[&str],
-        holds: &dyn Fn(&Word, &str) -> bool,
-    ) {
+    fn database(&mut self, call: &Call, name: &str, words: &[Word], inline: &[&str]) {
+        let runner = RUNNERS.iter().find(|(runner, ..)| *runner == name);
+        let form = Form {
+            values: runner.map_or("", |(_, values, _)| values),
+            long: &DATABASE_LONG,
+            ..Form::default()
+        };
+        let (arguments, _) = scan(words, form, false);
         let fed = call.input.iter().chain(call.piped.iter().flatten());
         let mut texts: Vec<&Word> = fed.collect();
-        for (at, word) in words.iter().enumerate() {
-            let next = words.get(at + 1);
-            if inline.iter().any(|option| holds(word, option)) {
-                texts.push(word);
-                texts.extend(next);
-            }
-            if ["-f", "--file"].contains(&&*word.text) {
-                self.file(next.map_or("", |word| &word.text));
-            } else if let Some(path) = word.text.strip_prefix("--file=") {
-                self.file(path);
+        let mut has_address = false;
+        for argument in &arguments {
+            match argument {
+                Argument::Value(option, text) if inline.contains(&&**option) => texts.push(text),
+                Argument::Value(option, path) if ["-f", "--file"].contains(&&**option) => {
+                    self.file(&path.text);
+                }
+                Argument::Operand(path) if name == "mongosh" => {
+                    if has_address || is_file_of_code(&path.text) {
+                        self.file(&path.text);
+                    }
+                    has_address = true;
+                }
+                _ => {}
             }
         }
         for text in texts {
@@ -425,6 +546,9 @@ impl Live {
             } else if writes(&text.text) {
                 self.scripts.push(Script::Inline);
             }
+            included(&text.text)
+                .into_iter()
+                .for_each(|path| self.file(path));
         }
         self.given(call);
     }
@@ -433,13 +557,13 @@ impl Live {
         let of_mode = || file_of_mode(self.mode.as_ref()?, ask);
         let mut file = self.file.clone().or_else(of_mode);
         let mut scripts = self.scripts;
-        for (folder, name) in self.packaged {
-            let found = packaged(&folder, &name, ask, &mut BTreeSet::new());
-            if found.is_script {
-                file = file.or(found.file);
-                let path = "package.json".to_owned();
-                scripts.push(Script::File { folder, path });
-            }
+        for wanted in &self.packaged {
+            let found = packaged(wanted, self.is_mode_kept, ask, &mut BTreeSet::new());
+            file = file.or(found.file.filter(|_| !found.folders.is_empty()));
+            scripts.extend(found.folders.into_iter().map(|folder| Script::File {
+                folder,
+                path: PACKAGE.to_owned(),
+            }));
         }
         let file = file?;
         let why = scripts.iter().find_map(ask.unmerged)?;
@@ -456,58 +580,122 @@ fn file_of_mode(folder: &str, ask: &Ask) -> Option<String> {
     Some(found.to_owned())
 }
 
-/// What a script of the package does: it starts a script, and names a file with production values.
+const PACKAGE: &str = "package.json";
+
+/// What the scripts of packages do.
 #[derive(Default)]
 struct Packaged {
-    is_script: bool,
+    /// The packages in which it starts a script of the project.
+    folders: Vec<String>,
+    /// The file with production values that it names.
     file: Option<String>,
 }
 
-fn packaged(folder: &str, name: &str, ask: &Ask, seen: &mut BTreeSet<String>) -> Packaged {
+fn packaged(wanted: &Packed, is_live: bool, ask: &Ask, seen: &mut BTreeSet<Packed>) -> Packaged {
     let mut found = Packaged::default();
-    if !seen.insert(name.to_owned()) {
+    if !seen.insert(wanted.clone()) {
         return found;
     }
-    let Some(text) = (ask.packaged)(folder, name) else {
-        return found;
-    };
-    let mut inner = Live::default();
-    let mut texts = vec![text];
-    while let Some(text) = texts.pop() {
-        let Ok(reading) = super::shell::read(&text) else {
-            continue;
+    for (folder, text) in (ask.packaged)(wanted) {
+        let mut inner = Live {
+            folder: Some(folder.clone()),
+            is_mode_kept: is_live,
+            ..Live::default()
         };
-        inner.keep(&reading);
-        for call in &reading.calls {
-            let mut call = call.clone();
-            call.piped = reading.piped(call.at);
-            call.files.extend(reading.poured(call.at));
-            inner.see(&call);
-            unwrap(&mut call, &mut texts);
-            if let Some((first, rest)) = call.words.split_first()
-                && super::SHELLS.contains(&super::program(&first.text))
-            {
-                texts.extend(super::shell_text(rest, &call.input));
+        let mut texts = vec![text];
+        while let Some(text) = texts.pop() {
+            let Ok(reading) = super::shell::read(&text) else {
+                continue;
+            };
+            inner.keep(&reading);
+            for call in &reading.calls {
+                let mut call = call.clone();
+                call.piped = reading.piped(call.at);
+                call.files.extend(reading.poured(call.at));
+                inner.see(&call);
+                unwrap(&mut call, &mut texts);
+                if let Some((first, rest)) = call.words.split_first()
+                    && super::SHELLS.contains(&super::program(&first.text))
+                {
+                    texts.extend(super::shell_text(rest, &call.input));
+                }
             }
         }
-    }
-    let of_mode = |inside: &String| match inside.as_str() {
-        "" => file_of_mode(folder, ask),
-        inside if folder.is_empty() || inside.starts_with('/') => file_of_mode(inside, ask),
-        inside => file_of_mode(&format!("{folder}/{inside}"), ask),
-    };
-    found.is_script = !inner.scripts.is_empty();
-    found.file = inner.file.or_else(|| of_mode(inner.mode.as_ref()?));
-    for (_, next) in inner.packaged {
-        let next = packaged(folder, &next, ask, seen);
-        found.is_script |= next.is_script;
-        found.file = found.file.or(next.file);
+        let of_mode = || file_of_mode(inner.mode.as_ref()?, ask);
+        let file = inner.file.clone().or_else(of_mode);
+        found.file = found.file.or(file);
+        if !inner.scripts.is_empty() {
+            found.folders.push(folder);
+        }
+        for next in &inner.packaged {
+            let next = packaged(next, inner.is_mode_kept, ask, seen);
+            found.folders.extend(next.folders);
+            found.file = found.file.or(next.file);
+        }
     }
     found
 }
 
+/// The first word that starts a script, past the options and their values.
+fn first_run(words: &[Word]) -> Option<usize> {
+    let mut is_value = false;
+    words.iter().position(|word| {
+        let is_skipped = is_value || word.text.starts_with('-');
+        is_value = !is_value && LOADED.contains(&&*word.text);
+        !is_skipped && runs(&word.text)
+    })
+}
+
+/// If the words set the mode for production.
+fn is_mode(word: &Word) -> bool {
+    let value = word.source.strip_prefix("NODE_ENV=");
+    value.is_some_and(|value| value.trim_matches(['"', '\'']) == "production")
+}
+
+/// The files that a text for a database runs.
+fn included(text: &str) -> Vec<&str> {
+    text.split(['\n', ';'])
+        .filter_map(|part| {
+            let part = part.trim();
+            let path = INCLUDES.iter().find_map(|word| part.strip_prefix(word))?;
+            Some(path.trim().trim_matches(['"', '\'']))
+        })
+        .collect()
+}
+
+/// If `copy` in the text after it only reads rows. What it reads them with is judged by its own words.
+fn is_read_by_copy(after: &str) -> bool {
+    let mut depth = 0_u32;
+    let mut word = String::new();
+    let mut is_to = false;
+    for c in after.chars().chain([' ']) {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c.to_ascii_lowercase());
+            continue;
+        }
+        if is_to && (!word.is_empty() || !c.is_whitespace()) {
+            return word != "program";
+        }
+        if depth == 0 {
+            match &*word {
+                "to" => is_to = true,
+                "from" => return false,
+                _ if c == ';' => return false,
+                _ => {}
+            }
+        }
+        word.clear();
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// If a text for a database holds a word that writes, or calls a function with such a name.
-fn writes(text: &str) -> bool {
+pub(super) fn writes(text: &str) -> bool {
     let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut left = text;
     while let Some(from) = left.find(is_part) {
@@ -517,7 +705,7 @@ fn writes(text: &str) -> bool {
         let word = word.get(..to).unwrap_or_default().to_ascii_lowercase();
         let is_call = left.trim_start().starts_with('(');
         // `replace(a, b, c)` gives a new text.
-        let is_write = if is_call && word == "replace" {
+        let is_write = if is_call && word == "replace" || word == "copy" && is_read_by_copy(left) {
             false
         } else {
             WRITES.contains(&&*word)
@@ -548,6 +736,12 @@ fn is_installed(path: &str) -> bool {
         || ["/usr/", "/opt/", "/bin/", "/sbin/"]
             .iter()
             .any(|folder| path.starts_with(folder))
+}
+
+fn is_file_of_code(path: &str) -> bool {
+    [".js", ".mjs", ".cjs", ".ts"]
+        .iter()
+        .any(|ending| path.ends_with(ending))
 }
 
 /// A program by its path, or a file with the ending of a script.

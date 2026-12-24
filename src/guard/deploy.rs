@@ -1,5 +1,6 @@
+use super::live::writes;
 use super::options::{Argument, Form, scan};
-use super::shell::Word;
+use super::shell::{RUN_TIME, Word};
 use super::{Refusal, program};
 
 struct Tool {
@@ -27,6 +28,8 @@ const TOOLS: [Tool; 11] = [
             "db reset --linked",
             "db reset --remote",
             "functions deploy",
+            "migration up --linked",
+            "migration up --db-url",
             "secrets set",
         ],
     },
@@ -80,13 +83,25 @@ const TOOLS: [Tool; 11] = [
         long: &[
             "project", "account", "config", "only", "except", "public", "message",
         ],
-        acts: &["deploy"],
+        acts: &[
+            "deploy",
+            "firestore:delete",
+            "database:remove",
+            "database:set",
+            "database:update",
+        ],
     },
     Tool {
         names: &["wrangler"],
         values: "ce",
-        long: &["config", "env", "cwd", "env-file"],
-        acts: &["deploy", "publish", "pages deploy"],
+        long: &["config", "env", "cwd", "env-file", "command", "file"],
+        acts: &[
+            "deploy",
+            "publish",
+            "pages deploy",
+            "d1 execute --remote @writes",
+            "d1 migrations apply --remote",
+        ],
     },
     Tool {
         names: &["fly", "flyctl"],
@@ -201,6 +216,10 @@ fn is_act(act: &str, arguments: &[Argument]) -> bool {
                 ["-n", "--namespace", "--context", "--cluster"].contains(&&**name)
                     && names_production(&value.text)
             }
+            (Argument::Value(name, value), "@writes") => {
+                name == "--file"
+                    || name == "--command" && (writes(&value.text) || value.text.contains(RUN_TIME))
+            }
             (Argument::Flag(name), _) => name == asked,
             (Argument::Value(name, value), _) => match asked.split_once('=') {
                 Some((option, one)) => name == option && value.text == one,
@@ -212,7 +231,7 @@ fn is_act(act: &str, arguments: &[Argument]) -> bool {
     starts && act.split(' ').filter(|word| !is_word(word)).all(has)
 }
 
-fn names_production(value: &str) -> bool {
+pub(super) fn names_production(value: &str) -> bool {
     let parts = || value.split(|c: char| !c.is_ascii_alphabetic());
     let has = |names: [&str; 2]| {
         parts().any(|part| names.iter().any(|name| part.eq_ignore_ascii_case(name)))
