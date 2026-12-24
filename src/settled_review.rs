@@ -1,6 +1,7 @@
 use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::design;
+use crate::evals_run;
 use crate::git::{self, shell_word, shown};
 use crate::review_run::{Stored, is_documents_since, stored};
 use crate::small_change::{package_folders, small};
@@ -10,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 /// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
 const WITHOUT_REVIEW: &str = "merge-without-review";
+/// The same for the evals of the AI features that the change touches.
+const WITHOUT_EVAL: &str = "merge-without-eval";
 
 /// What the review and the proofs of one head say, in sentences for the person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -18,6 +21,9 @@ pub struct Settled {
     pub is_read: bool,
     pub review: String,
     pub proof: String,
+    /// Empty when the change touches no feature with an eval.
+    pub eval: String,
+    pub is_eval_waived: bool,
 }
 
 pub(crate) fn settle(
@@ -77,6 +83,27 @@ pub(crate) fn settle(
             }
         });
     }
+    let evals = evals_run::judge(root, &start, head)?;
+    let mut told = evals.lines;
+    if !evals.faults.is_empty() {
+        match place.waived(WITHOUT_EVAL)? {
+            Some(words) => {
+                settled.is_eval_waived = true;
+                told = evals
+                    .faults
+                    .iter()
+                    .map(|fault| fault.word.text().into())
+                    .collect();
+                told.push(words);
+            }
+            None => settled
+                .unsettled
+                .extend(evals.faults.into_iter().map(Reason::Eval)),
+        }
+    }
+    if !told.is_empty() {
+        settled.eval = format!(" Eval: {}.", told.join("; "));
+    }
     Ok(settled)
 }
 
@@ -115,11 +142,18 @@ impl Place<'_> {
         if may_be_small && let Some(why) = small(&edits, &packages) {
             return Ok(Some(format!("not needed for {why}")));
         }
+        Ok(self
+            .waived(WITHOUT_REVIEW)?
+            .map(|words| format!("none; {words}")))
+    }
+
+    /// The yes of the person to an act for the tree of the head.
+    fn waived(&self, act: &str) -> Result<Option<String>, CheckError> {
         let tree = git::tree_of(self.root, self.head)?;
-        let answer = approval::find(self.root, WITHOUT_REVIEW, &tree).map_err(CheckError)?;
+        let answer = approval::find(self.root, act, &tree).map_err(CheckError)?;
         Ok(match answer {
             Answer::Yes(given) => Some(format!(
-                "none; the person said {:?} to {WITHOUT_REVIEW} for this tree (question {})",
+                "the person said {:?} to {act} for this tree (question {})",
                 given.words, given.id
             )),
             _ => None,

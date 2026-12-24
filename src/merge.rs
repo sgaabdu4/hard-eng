@@ -70,11 +70,18 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     let commit = landing.merged_commit()?;
     let told = landing.read_back(&commit, &tree)?;
     let told = format!("{told}. {}", still_to_come(config, &branch));
-    Ok(if judged.settled.is_read {
-        told
+    let settled = judged.settled;
+    let review = if settled.is_read {
+        String::new()
     } else {
-        format!("{told}. {}", judged.settled.review)
-    })
+        format!(". {}", settled.review)
+    };
+    let eval = if settled.is_eval_waived {
+        settled.eval
+    } else {
+        String::new()
+    };
+    Ok(format!("{told}{review}{eval}"))
 }
 
 fn still_to_come(config: &decide::Config, branch: &str) -> String {

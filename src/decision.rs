@@ -1,3 +1,4 @@
+use crate::evals::Fault;
 use crate::host::{Job, Pull};
 use crate::jobs;
 use crate::record::{Kind, Outcome, Record, Writer};
@@ -76,6 +77,7 @@ pub enum Reason {
     DesignUnapproved { what: String, next: String },
     ProofMissing { file: String, next: String },
     ProofFailed { file: String, why: String },
+    Eval(Fault),
 }
 
 impl Reason {
@@ -117,6 +119,7 @@ impl Reason {
             Reason::DesignUnapproved { .. } => "design-yes-missing",
             Reason::ProofMissing { .. } => "proof-missing",
             Reason::ProofFailed { .. } => "proof-failed",
+            Reason::Eval(fault) => fault.word.text(),
         }
     }
 
@@ -162,6 +165,7 @@ impl Reason {
             Reason::DesignUnapproved { what, next } => format!("{what} of the design library needs a yes of the person, and this machine holds none. Next step: {next}"),
             Reason::ProofMissing { file, next } => format!("no stored run proves the regression rows of {file} for the tree and the base of this pull request. Next step: {next}"),
             Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),
+            Reason::Eval(fault) => fault.why.clone(),
         }
     }
 }
