@@ -544,6 +544,12 @@ fn calls_names_and_texts_inside_each_other_are_read_one_time() -> Tested {
         nest("c.responses.create({ model: m, a: ", "})", 4000),
         nest("`${", "}`", 40_000) + "c.responses.create({ model: m });\n",
         names,
+        format!(
+            "import OpenAI from \"openai\";\nc.responses.create({{ model: 1 }});\n{}{}{}",
+            "{".repeat(100_000),
+            "x=\"\";".repeat(100_000),
+            "}".repeat(100_000)
+        ),
     ]
     .iter()
     .enumerate()
@@ -733,4 +739,69 @@ fn a_later_round_asks_only_about_its_own_lines() -> Tested {
         [format!("src/b.ts:5 (chat.completions.create), {NO_EVAL}")]
     );
     Ok(())
+}
+
+#[test]
+fn a_name_in_a_type_hides_no_value_and_a_plain_name_is_followed() -> Tested {
+    let web =
+        |body: &str| format!("import OpenAI from \"openai\";\nconst model = \"near\";\n{body}\n");
+    let call = "c.responses.create({ model, input: 1 });";
+    let given = web(&format!(
+        "function f(done: (model: string) => void) {{\n  {call}\n}}"
+    ));
+    let method = web(&format!(
+        "function f(o: {{ done(model: string): void }}) {{\n  {call}\n}}"
+    ));
+    let loops = web(&format!(
+        "function f() {{\n  for (const model of all) {{\n    show(model);\n  }}\n  {call}\n}}"
+    ));
+    let named = web("const M = model;\nc.responses.create({ model: M });");
+    let default = web(
+        "const A = 1;\nconst B = 2;\nfunction f(\n  temperature = A,\n) {\n  c.responses.create({ temperature });\n}",
+    );
+    let python = "from openai import OpenAI\n\nmodel = \"near\"\n\n\ndef f(model=model):\n    c.responses.create(model=model)\n";
+    let own = "from openai import OpenAI\n\nM = \"near\"\n\n\ndef f():\n    model = M\n    c.responses.create(model=model)\n";
+    changes(
+        "model-type",
+        &[
+            ("src/a.ts", &given, "near", "far", 2, VALUE),
+            ("src/b.ts", &method, "near", "far", 2, VALUE),
+            ("src/c.ts", &loops, "near", "far", 2, VALUE),
+            ("src/d.ts", &named, "near", "far", 2, VALUE),
+            ("src/e.ts", &default, "= A,", "= B,", 6, VALUE),
+            ("app/a.py", python, "near", "far", 3, VALUE),
+            ("app/b.py", own, "near", "far", 3, VALUE),
+        ],
+    )
+}
+
+#[test]
+fn a_name_of_a_loop_an_error_or_an_inner_function_hides_the_value() -> Tested {
+    let web =
+        |body: &str| format!("import OpenAI from \"openai\";\nconst input = \"near\";\n{body}\n");
+    let call = "c.responses.create({ input });";
+    let each = web(&format!("for (const input of all) {{\n  {call}\n}}"));
+    let caught = web(&format!(
+        "try {{\n  f();\n}} catch (input) {{\n  {call}\n}}"
+    ));
+    let inner = web(&format!(
+        "function f() {{\n  function input() {{}}\n  {call}\n}}"
+    ));
+    let python = |body: &str| {
+        format!("from openai import OpenAI\n\ntext = \"near\"\n\n\ndef f(all):\n{body}\n")
+    };
+    let read = "import OpenAI from \"openai\";\nexport function f(all: string, more: string) {\n  const input = all as string;\n  c.responses.create({ input });\n}\n";
+    let row = python("    for text in all:\n        c.responses.create(input=text)");
+    let opened = python("    with open(all) as text:\n        c.responses.create(input=text)");
+    changes(
+        "model-loops",
+        &[
+            ("src/a.ts", &each, "near", "far", 0, ""),
+            ("src/b.ts", &caught, "near", "far", 0, ""),
+            ("src/c.ts", &inner, "near", "far", 0, ""),
+            ("src/d.ts", read, "= all", "= more", 0, ""),
+            ("app/a.py", &row, "near", "far", 0, ""),
+            ("app/b.py", &opened, "near", "far", 0, ""),
+        ],
+    )
 }

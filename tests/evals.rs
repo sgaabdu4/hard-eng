@@ -740,3 +740,41 @@ fn a_wrong_command_line_changes_nothing() -> Tested {
     assert!(said.err.contains("none"), "{}", said.err);
     Ok(())
 }
+
+/// The digest is only a question about the files, so it adds nothing to the store of the project.
+#[test]
+fn a_digest_leaves_the_objects_of_the_project_as_they_are() -> Tested {
+    let lab = Lab::new("evals-objects")?;
+    lab.put(
+        PROMPT,
+        "export const prompt = \"A text that no commit holds.\";\n",
+    )?;
+    let before = lab.git(&["count-objects", "-v"])?;
+    lab.digest()?;
+    assert_eq!(lab.git(&["count-objects", "-v"])?, before);
+    Ok(())
+}
+
+#[test]
+fn a_listed_file_with_an_odd_name_or_an_ignored_one_is_measured() -> Tested {
+    for (number, name) in ["%3Ax.ts", "ignored.ts"].iter().enumerate() {
+        let lab = Lab::unmeasured(&format!("evals-odd-{number}"), "")?;
+        lab.put(".gitignore", "ignored.ts\n")?;
+        lab.put(&name.replace("%3A", ":"), "export const a = \"one\";\n")?;
+        let mut own = eval(floors());
+        own["files"] = json!([name]);
+        lab.put(EVAL, &own.to_string())?;
+        lab.measure(cases(9, &[]))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_listed_file_outside_of_a_sparse_checkout_is_measured() -> Tested {
+    let lab = Lab::new("evals-sparse")?;
+    lab.git(&["sparse-checkout", "set", "evals"])?;
+    for file in ["src/reply/send.ts", PROMPT] {
+        lab.put(file, "export const a = \"one\";\n")?;
+    }
+    lab.measure(cases(9, &[]))
+}
