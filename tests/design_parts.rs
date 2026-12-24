@@ -658,6 +658,10 @@ fn a_yes_given_in_a_task_counts_in_the_release_that_holds_the_landed_change() ->
 fn a_redesign_asks_one_question_for_its_parts_and_another_for_the_rules() -> Fine {
     let mut files = base_files();
     files.push(("DESIGN.md", "# Design\n"));
+    let mut named: Value = serde_json::from_str(&project(&library()))?;
+    named["base_branch"] = json!("develop");
+    let named = named.to_string();
+    files.push(("hard-eng.json", &named));
     let repo = based("design-many", &library(), &files)?;
     let part = |number: usize| -> Fine {
         let source = SPINNER.replace("Spinner", &format!("Promo{number}"));
@@ -668,12 +672,22 @@ fn a_redesign_asks_one_question_for_its_parts_and_another_for_the_rules() -> Fin
     }
     let ran = check(&repo)?;
     assert_eq!(acts(&ran).len(), 8, "{}", ran.said);
+    let first = records(&ran);
+    let refused = first
+        .iter()
+        .find(|one| one["act"] == "design-part:Promo0")
+        .ok_or("no question for one part")?;
+    answer(&repo, refused, 2)?;
 
+    // A part with its own no stays out of the question for all.
     part(8)?;
     fs::remove_file(repo.root.join(UI).join("spinner.tsx"))?;
     put(&repo, "DESIGN.md", "# Design\n\n- One action.\n")?;
     let ran = check(&repo)?;
-    assert_eq!(ran.found().len(), 2, "{}", ran.said);
+    let one = format!("{UI}/promo0.tsx:1 design-part");
+    let rules = "DESIGN.md design-rules".to_owned();
+    assert_eq!(ran.found().len(), 3, "{}", ran.said);
+    assert!(ran.found().contains(&one), "{}", ran.said);
     let asked = records(&ran);
     assert_eq!(asked.len(), 2, "{}", ran.said);
     let many = asked
@@ -682,7 +696,7 @@ fn a_redesign_asks_one_question_for_its_parts_and_another_for_the_rules() -> Fin
         .ok_or("no question for all")?;
     let question = many["question"].as_str().unwrap_or_default();
     assert!(
-        question.contains("9 new parts") && question.contains("1 removed"),
+        question.contains("8 new parts") && question.contains("1 removed parts"),
         "{question}"
     );
     answer(&repo, many, 2)?;
@@ -700,9 +714,44 @@ fn a_redesign_asks_one_question_for_its_parts_and_another_for_the_rules() -> Fin
     answer(&repo, many, 1)?;
     part(9)?;
     let ran = check(&repo)?;
-    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    assert_eq!(ran.found(), [rules.clone(), one], "{}", ran.said);
     git(&repo.root, &["checkout", "-q", "-b", "task/other"])?;
     let ran = check(&repo)?;
     assert_eq!(ran.found().len(), 2, "{}", ran.said);
+
+    // In a release the yes holds for the parts that landed.
+    let start = "refs/remotes/origin/develop";
+    git(&repo.root, &["update-ref", start, &repo.base])?;
+    land(&repo, "develop")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), [rules], "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_file_outside_that_the_library_hands_on_is_a_part_too() -> Fine {
+    let mut files = base_files();
+    files.push((
+        "packages/shared/src/ui/index.ts",
+        "export * from \"../outside\";\n",
+    ));
+    files.push(("packages/shared/src/outside.tsx", BUTTON));
+    let repo = based("design-outside", &library(), &files)?;
+    let more = SPINNER.replace("Spinner", "Handed");
+    repo.append("packages/shared/src/outside.tsx", &more)?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Handed"], "{}", ran.said);
+
+    // A folder that holds nothing yet is a change of the library too.
+    let repo = based("design-empty", &library(), &base_files())?;
+    let folders = json!({"library": [UI, "packages/shared/src/kit"]});
+    put(&repo, "hard-eng.json", &project(&folders))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        acts(&ran),
+        ["design-part:packages/shared/src/kit"],
+        "{}",
+        ran.said
+    );
     Ok(())
 }
