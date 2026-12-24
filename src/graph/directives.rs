@@ -19,6 +19,25 @@ pub(crate) fn always(source: &str) -> Option<Vec<String>> {
     Some(all.filter(|one| one.len() == 1).flatten().collect())
 }
 
+/// The platforms that a `@TestOn` above the first directive or declaration names.
+pub(crate) fn test_on(source: &str) -> Option<String> {
+    let mut lexer = Lexer {
+        rest: source.strip_prefix('\u{feff}').unwrap_or(source),
+    };
+    loop {
+        lexer.space()?;
+        if !lexer.skip("@") {
+            return None;
+        }
+        let before = lexer.rest;
+        if lexer.word() == "TestOn" && lexer.skip("(") {
+            return lexer.address();
+        }
+        lexer.rest = before;
+        lexer.metadata()?;
+    }
+}
+
 /// The addresses of each directive, the first one before those after `if (…)`.
 fn directives(source: &str) -> Option<Vec<Vec<String>>> {
     let mut lexer = Lexer {

@@ -334,13 +334,6 @@ pub(crate) fn literal(text: &str) -> Option<&str> {
     (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)
 }
 
-/// The text of the literal that `text` starts with.
-pub(crate) fn literal_start(text: &str) -> Option<&str> {
-    let quote = text.chars().next()?;
-    let end = text.get(1..)?.find(quote)? + 2;
-    literal(text.get(..end)?)
-}
-
 #[derive(Default)]
 struct Edges {
     imports: BTreeSet<(String, String)>,

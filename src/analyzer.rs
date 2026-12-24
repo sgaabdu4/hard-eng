@@ -137,6 +137,14 @@ pub(crate) fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<Sdk, CheckE
             .find(|binary| sdk_root(binary, is_flutter).is_some())
     };
     let flutter = crate::flutter_version::choose(root, on_path("flutter", true))?;
+    if let Some(binary) = &flutter
+        && sdk_root(binary, true).is_none()
+    {
+        return Err(CheckError(format!(
+            "the Flutter of {} has no Dart SDK yet. Next step: run flutter --version with it one time.",
+            git::shown(binary)
+        )));
+    }
     let found = flutter
         .and_then(|binary| sdk_root(&binary, true))
         .or_else(|| sdk_root(&on_path("dart", false)?, false));

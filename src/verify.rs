@@ -351,7 +351,12 @@ fn no_package(
             format!("{jobs} jobs, {tests} test files, {packages} packages")
         };
         lines.push(if jobs == 0 {
-            "hard-eng verify: no test ran, because the project has no JavaScript package and no Python test".into()
+            let why = if loaded.dart.packages.is_empty() {
+                "the project has no JavaScript package and no Python test"
+            } else {
+                "the change needs no test that this command starts"
+            };
+            format!("hard-eng verify: no test ran, because {why}")
         } else {
             let records = crate::git::shown(&dir);
             format!("hard-eng verify: {label} ({what}). Records: {records}")
