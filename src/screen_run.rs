@@ -1,10 +1,14 @@
 use crate::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Judged, New, Screens, is_route, judge,
 };
-use crate::screen_page::{AUDIT_TAGS, Answers, Asked, Audit, Unread, capture, done};
+use crate::screen_page::{
+    AUDIT_TAGS, Answers, Asked, Audit, Capture, SETTLE_SCRIPT, Unread, capture, done,
+};
+use crate::screen_state::{BadState, Reader, States, Step};
+use crate::screen_store::{Kept, KeptApp, Shown};
 use crate::tools;
 use crate::work::tool_command;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -13,10 +17,11 @@ use std::sync::mpsc;
 use std::time::Duration;
 use url::{Host, Url};
 
-pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>]";
+pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>]
+  after a --route: --state <name> with its steps: --click <element> | --hover <element> | --press <key> | --fill <element> <text>";
 const NOT_JUDGED: &str =
     "Nothing was judged, so no screen passed. Fix each line above and run the same command again.";
-const PAGE_HEIGHT: &str = "900";
+pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// Ends the browser of a run that was stopped before it could close it.
 const IDLE_TIME: &str = "2m";
@@ -47,6 +52,7 @@ pub enum BadWord {
     SamePort,
     Route(usize),
     Width(usize),
+    State(BadState),
 }
 
 impl fmt::Display for BadWord {
@@ -76,6 +82,28 @@ impl fmt::Display for BadWord {
                 WIDTHS.start(),
                 WIDTHS.end()
             ),
+            BadWord::State(bad) => match bad {
+                BadState::StepWithNoState => {
+                    out.write_str("a step comes before the --state that it belongs to")
+                }
+                BadState::NoRoute(at) => {
+                    write!(out, "--state number {} comes before each --route", at + 1)
+                }
+                BadState::Name(at) => {
+                    write!(out, "--state number {} must be one word", at + 1)
+                }
+                BadState::Twice(at) => write!(
+                    out,
+                    "--state number {} is there two times for its route",
+                    at + 1
+                ),
+                BadState::NoStep(at) => write!(out, "--state number {} has no step", at + 1),
+                BadState::Step(at) => write!(
+                    out,
+                    "--state number {} has a step with an empty word, a control character or a - at its start",
+                    at + 1
+                ),
+            },
         }
     }
 }
@@ -85,6 +113,7 @@ pub struct Plan {
     base: String,
     head: String,
     routes: BTreeSet<String>,
+    states: States,
     widths: BTreeSet<u32>,
     browser: Option<PathBuf>,
 }
@@ -94,8 +123,38 @@ impl Plan {
         let mut bad = Vec::new();
         let (mut base, mut head, mut browser) = (Vec::new(), Vec::new(), Vec::new());
         let (mut routes, mut widths) = (Vec::new(), Vec::new());
+        let mut states = Reader::default();
         let mut rest = words.iter();
         while let Some(word) = rest.next() {
+            let step: Option<(&'static str, MakeStep)> = match *word {
+                "--click" => Some(("--click", Step::Click)),
+                "--hover" => Some(("--hover", Step::Hover)),
+                "--press" => Some(("--press", Step::Press)),
+                _ => None,
+            };
+            if let Some((flag, step)) = step {
+                match rest.next() {
+                    Some(value) => states.step(step((*value).into())),
+                    None => bad.push(BadWord::NoValue(flag)),
+                }
+                continue;
+            }
+            if *word == "--fill" {
+                match (rest.next(), rest.next()) {
+                    (Some(element), Some(text)) => {
+                        states.step(Step::Fill((*element).into(), (*text).into()));
+                    }
+                    _ => bad.push(BadWord::NoValue("--fill")),
+                }
+                continue;
+            }
+            if *word == "--state" {
+                match rest.next() {
+                    Some(name) => states.state(name),
+                    None => bad.push(BadWord::NoValue("--state")),
+                }
+                continue;
+            }
             let (flag, values) = match *word {
                 "--base" => ("--base", &mut base),
                 "--head" => ("--head", &mut head),
@@ -108,7 +167,12 @@ impl Plan {
                 }
             };
             match rest.next() {
-                Some(value) => values.push(*value),
+                Some(value) => {
+                    if flag == "--route" {
+                        states.route(value);
+                    }
+                    values.push(*value);
+                }
                 None => bad.push(BadWord::NoValue(flag)),
             }
         }
@@ -156,11 +220,16 @@ impl Plan {
                 _ => bad.push(BadWord::Width(at)),
             }
         }
+        let states = states.finish().unwrap_or_else(|all| {
+            bad.extend(all.into_iter().map(BadWord::State));
+            States::new()
+        });
         match (base, head) {
             (Some((base, _)), Some((head, _))) if bad.is_empty() => Ok(Self {
                 base,
                 head,
                 routes: routes.into_iter().map(String::from).collect(),
+                states,
                 widths: read,
                 browser: browser.first().map(PathBuf::from),
             }),
@@ -171,6 +240,8 @@ impl Plan {
         }
     }
 }
+
+type MakeStep = fn(String) -> Step;
 
 /// The address with no slash at its end, and its port.
 fn local_address(text: &str) -> Option<(String, u16)> {
@@ -199,6 +270,10 @@ fn local_address(text: &str) -> Option<(String, u16)> {
 pub enum Why {
     NoStart,
     NoAnswer,
+    /// The number of the step, from 1.
+    Step(usize),
+    SameAsPlain,
+    Unstable,
     Unread(Unread),
 }
 
@@ -206,6 +281,7 @@ pub enum Why {
 pub struct NotMeasured {
     pub app: App,
     pub route: String,
+    pub state: Option<String>,
     pub width: u32,
     pub why: Why,
 }
@@ -213,7 +289,8 @@ pub struct NotMeasured {
 impl fmt::Display for NotMeasured {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let app = self.app.word();
-        write!(out, "{app} {} at {} px: ", self.route, self.width)?;
+        let screen = screen_text(&self.route, self.state.as_deref(), self.width);
+        write!(out, "{app} {screen}: ")?;
         match self.why {
             Why::NoStart => out.write_str("the browser tool did not start"),
             Why::NoAnswer => write!(
@@ -221,8 +298,23 @@ impl fmt::Display for NotMeasured {
                 "the browser tool gave no answer in {} seconds",
                 CALL_TIME.as_secs()
             ),
+            Why::Step(number) => {
+                write!(out, "step {number} of the state does not work on this page")
+            }
+            Why::SameAsPlain => out
+                .write_str("the steps change nothing that the page shows, so this is not a state"),
+            Why::Unstable => out.write_str(
+                "two captures of this page are not the same, so neither is stored or judged",
+            ),
             Why::Unread(unread) => unread.fmt(out),
         }
+    }
+}
+
+fn screen_text(route: &str, state: Option<&str>, width: u32) -> String {
+    match state {
+        Some(state) => format!("{route} in state {state} at {width} px"),
+        None => format!("{route} at {width} px"),
     }
 }
 
@@ -274,20 +366,44 @@ impl Browser<'_> {
         done(&self.call(words, "")?).map_err(Why::Unread)
     }
 
-    fn measure(&self, asked: &Asked<'_>) -> Result<CaptureFacts, Vec<Why>> {
+    /// The next page then opens in a new browser, with no cookie and no storage of an earlier page.
+    fn close(&self) {
+        let _ = self.call(&["close"], "");
+    }
+
+    fn measure(&self, origin: &str, shown: &Shown<'_>) -> Result<Capture, Vec<Why>> {
+        let asked = &Asked {
+            origin,
+            route: shown.route,
+            state: shown.state.map(|(name, _)| name),
+            width: shown.width,
+        };
         let one = |why| vec![why];
         let width = asked.width.to_string();
         let address = format!("{}{}", asked.origin, asked.route);
+        self.close();
         for words in [
             &["open", "about:blank"][..],
             &["set", "viewport", &width, PAGE_HEIGHT],
-            &["console", "--clear"],
-            &["errors", "--clear"],
             &["open", &address],
             &["wait", "--load", "networkidle"],
         ] {
             self.act(words).map_err(one)?;
         }
+        let steps = shown.state.map_or(&[][..], |(_, steps)| steps);
+        for (at, step) in steps.iter().enumerate() {
+            self.act(&step.words()).map_err(|why| match why {
+                Why::Unread(Unread::ToolFailed) => one(Why::Step(at + 1)),
+                why => one(why),
+            })?;
+        }
+        if !steps.is_empty() {
+            self.act(&["wait", "--load", "networkidle"]).map_err(one)?;
+        }
+        let still = self
+            .call(&["eval", "--stdin"], SETTLE_SCRIPT)
+            .map_err(one)?;
+        done(&still).map_err(|why| one(Why::Unread(why)))?;
         let audit = self
             .call(&["a11y", "--tags", AUDIT_TAGS], "")
             .map_err(one)?;
@@ -308,7 +424,7 @@ impl Browser<'_> {
 
 impl Drop for Browser<'_> {
     fn drop(&mut self) {
-        let _ = self.call(&["close"], "");
+        self.close();
     }
 }
 
@@ -332,33 +448,30 @@ impl Stopped {
     }
 }
 
-/// Measures each route at each width in both apps, and judges the head against the base.
-pub fn run(plan: &Plan, tool: &Path) -> Result<Judged, Stopped> {
+/// Measures each route at each width in both apps, plain and in each state, and judges the head against the base.
+pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Judged, Stopped> {
     let mut missed = Vec::new();
     let mut measure_all = |app: App, origin: &str| {
-        let browser = Browser {
-            tool,
-            program: plan.browser.as_deref(),
-            session: format!("hard-eng-{}-{}", std::process::id(), app.word()),
+        let taker = Taker {
+            app,
+            origin,
+            browser: Browser {
+                tool,
+                program: plan.browser.as_deref(),
+                session: format!("hard-eng-{}-{}", std::process::id(), app.word()),
+            },
+            kept: kept.map(|kept| kept.of(app)),
         };
         let mut found = Vec::new();
         for &width in &plan.widths {
             for route in &plan.routes {
-                let asked = Asked {
-                    origin,
+                taker.take_route(
                     route,
                     width,
-                };
-                match browser.measure(&asked) {
-                    Ok(facts) => found.push(facts),
-                    Err(all) if app == App::Base && is_only_missing(&all) => {}
-                    Err(all) => missed.extend(all.into_iter().map(|why| NotMeasured {
-                        app,
-                        route: route.clone(),
-                        width,
-                        why,
-                    })),
-                }
+                    plan.states.get(route),
+                    &mut found,
+                    &mut missed,
+                );
             }
         }
         found
@@ -372,6 +485,84 @@ pub fn run(plan: &Plan, tool: &Path) -> Result<Judged, Stopped> {
     let screens =
         Screens::new(&Facts { head, base }).map_err(|refused| Stopped::Refused(refused.len()))?;
     Ok(judge(&screens))
+}
+
+struct Taker<'a> {
+    app: App,
+    origin: &'a str,
+    browser: Browser<'a>,
+    kept: Option<KeptApp<'a>>,
+}
+
+impl Taker<'_> {
+    fn take_route(
+        &self,
+        route: &str,
+        width: u32,
+        states: Option<&BTreeMap<String, Vec<Step>>>,
+        found: &mut Vec<CaptureFacts>,
+        missed: &mut Vec<NotMeasured>,
+    ) {
+        let mut miss = |state: Option<&str>, all: Vec<Why>| {
+            missed.extend(all.into_iter().map(|why| NotMeasured {
+                app: self.app,
+                route: route.into(),
+                state: state.map(String::from),
+                width,
+                why,
+            }));
+        };
+        let plain = match self.take(&Shown {
+            route,
+            state: None,
+            width,
+        }) {
+            Ok(plain) => plain,
+            Err(all) => {
+                if self.app == App::Head || !is_only_missing(&all) {
+                    miss(None, all);
+                }
+                return;
+            }
+        };
+        for (name, steps) in states.into_iter().flatten() {
+            let state = Some((name.as_str(), steps.as_slice()));
+            match self.take(&Shown {
+                route,
+                state,
+                width,
+            }) {
+                Ok(capture) if self.app == App::Head && capture.look == plain.look => {
+                    miss(Some(name), vec![Why::SameAsPlain]);
+                }
+                Ok(capture) => found.push(capture.facts),
+                Err(all) if self.app == App::Base && is_only_a_step(&all) => {}
+                Err(all) => miss(Some(name), all),
+            }
+        }
+        found.push(plain.facts);
+    }
+
+    /// Only a capture that is the same two times is stored.
+    fn take(&self, shown: &Shown<'_>) -> Result<Capture, Vec<Why>> {
+        let Some(kept) = &self.kept else {
+            return self.browser.measure(self.origin, shown);
+        };
+        if let Some(capture) = kept.read(shown) {
+            return Ok(capture);
+        }
+        let capture = self.browser.measure(self.origin, shown)?;
+        if self.browser.measure(self.origin, shown)? != capture {
+            return Err(vec![Why::Unstable]);
+        }
+        kept.save(shown, &capture);
+        Ok(capture)
+    }
+}
+
+/// A state that the base cannot reach is a new state. The judge compares it with the plain page of the base.
+fn is_only_a_step(all: &[Why]) -> bool {
+    matches!(all, [Why::Step(_)])
 }
 
 /// A page that the base does not have is a new page. It has no base capture, so nothing on it is old.
@@ -431,9 +622,8 @@ fn cause_text(cause: Cause) -> &'static str {
 pub fn new_line(new: &New) -> String {
     let seen = &new.seen;
     format!(
-        "{} at {} px, {}: {}; {}",
-        seen.route,
-        seen.width,
+        "{}, {}: {}; {}",
+        screen_text(&seen.route, seen.state.as_deref(), seen.width),
         seen.finding.part,
         fault_text(&seen.finding.fault),
         cause_text(new.cause)
@@ -472,7 +662,7 @@ pub fn command(words: &[&str]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match run(&plan, &tool) {
+    match run(&plan, &tool, None) {
         Ok(judged) => report(&plan, &judged),
         Err(stopped) => {
             for line in stopped.lines() {
@@ -485,7 +675,8 @@ pub fn command(words: &[&str]) -> ExitCode {
 }
 
 fn report(plan: &Plan, judged: &Judged) -> ExitCode {
-    let screens = plan.routes.len() * plan.widths.len();
+    let states: usize = plan.states.values().map(BTreeMap::len).sum();
+    let screens = (plan.routes.len() + states) * plan.widths.len();
     let old = judged.old_findings().len();
     if !judged.blocks() {
         println!("screen: {screens} screens measured, no new fault, {old} old");

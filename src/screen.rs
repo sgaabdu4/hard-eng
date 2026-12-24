@@ -1,4 +1,5 @@
 use crate::forms::{is_digest, is_name, is_path};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 const CONTRAST_RANGE: std::ops::RangeInclusive<u32> = 100..=2100;
@@ -9,7 +10,8 @@ pub struct Facts {
     pub base: Vec<CaptureFacts>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CaptureFacts {
     pub route: String,
     pub state: Option<String>,
@@ -19,14 +21,16 @@ pub struct CaptureFacts {
     pub findings: Vec<Finding>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Part {
     pub print: Print,
     pub elements: BTreeSet<String>,
 }
 
 /// What tells whether a part is the same in two captures of one page.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Print {
     /// The digest of all that the page shows of the part: its elements, texts, styles and sizes.
     Digest(String),
@@ -36,13 +40,15 @@ pub enum Print {
     OwnContent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Finding {
     pub part: String,
     pub fault: Fault,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Fault {
     /// The pixels past the edge of the element's box.
     Overflow { element: String, pixels: u32 },
@@ -58,7 +64,8 @@ pub enum Fault {
     ConsoleError { digest: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum Check {
     Contrast,
     Touch,

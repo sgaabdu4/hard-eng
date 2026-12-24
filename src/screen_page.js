@@ -32,9 +32,6 @@
   };
   const above = (element) => element.parentElement ?? element.getRootNode().host ?? null;
 
-  await document.fonts.ready;
-  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-
   const everyElement = [];
   const walk = (parent) => {
     for (const element of parent.children) {
@@ -95,7 +92,7 @@
     if (pseudo && ["none", "normal"].includes(style.content)) return "";
     return [...style].map((name) => style.getPropertyValue(name)).join(";");
   };
-  const look = (element, _, elements) => {
+  const look = (order) => (element) => {
     const box = element.getBoundingClientRect();
     const attributes = [...element.attributes]
       .filter(({ name }) => !BUILD_ATTRIBUTES.test(name))
@@ -103,14 +100,18 @@
       .sort();
     const styles = [null, "::before", "::after"].map((pseudo) => styleOf(element, pseudo));
     const size = [box.width, box.height];
-    return [element.localName, elements.indexOf(above(element)), attributes, ownText(element), size, styles];
+    return [element.localName, order.get(above(element)), attributes, ownText(element), element.value, element.checked, size, styles];
+  };
+  const digestOf = async (elements) => {
+    const order = new Map(elements.map((element, at) => [element, at]));
+    const text = JSON.stringify(elements.map(look(order))).replaceAll(location.origin, "");
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   };
   const printOf = async (name, elements) => {
     if (/^(page|main)(-|$)/.test(name)) return "ownContent";
     if (elements.some((element) => element.matches(UNSEEN))) return "hidden";
-    const text = JSON.stringify(elements.map(look)).replaceAll(location.origin, "");
-    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-    return { digest: [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+    return { digest: await digestOf(elements) };
   };
   const partFacts = {};
   for (const [name, elements] of members) {
@@ -177,6 +178,7 @@
     path: location.pathname + location.search,
     width: innerWidth,
     isBlank: !everyElement.some(isContent),
+    look: await digestOf(everyElement.filter(isShown)),
     parts: partFacts,
     places: targets.map(place),
     overflow,
