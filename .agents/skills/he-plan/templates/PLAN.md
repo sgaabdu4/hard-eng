@@ -7,6 +7,12 @@ Status: Draft
 [TODO: One sentence: result + non-goals.]
 Journeys: [TODO: Each affected user role's end-to-end journey (in-app or across channels: screens, email, SMS, chat, push). Report four separate counts for that role in the proposed version and in the current version (or a named reference): taps, typed fields, page or screen visits, and total channel messages (email, SMS, chat or push, counting both sent and received by that role; 0 for screen-only journeys). If the journey is brand-new with no prior version or reference, give those four proposed counts and state that the journey is new. No user-facing or cross-channel journey → N/A — reason]
 
+[TODO: Screen change → one row for each job of each user role on the screen; Proof row holds exact words of the Acceptance + steps line that proves it. No screen change → delete this table.]
+
+| Role              | Job on the screen                                  | Proof row                            |
+| ----------------- | -------------------------------------------------- | ------------------------------------ |
+| [TODO: user role] | [TODO: what that role must get done on the screen] | [TODO: words of the acceptance line] |
+
 ## Sources + coverage
 
 Sources: [TODO: HE-SOURCE-COVERAGE. On this one line: each source the user gave, separated by `;`, each with "read in full", or the part not read + `excluded by the user` + the user's own sentence that excludes it, copied exactly, in double quotes, from the user's message in this session; a coordinator's exclusion → `excluded by the coordinator — Authority: "<standing words>" (<place>)`. Request is the only source → `N/A — reason`, and delete the `Reviewer:` line and the row line below.]
