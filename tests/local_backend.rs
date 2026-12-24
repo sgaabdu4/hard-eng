@@ -742,3 +742,111 @@ fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn an_import_by_another_name_is_followed_or_the_job_is_not_judged() -> Tested {
+    let setup = "export default () => execSync(\"supabase start\");\n";
+    let cases: [Case; 6] = [
+        (
+            "alias",
+            "node e2e/run.mjs",
+            &[
+                ("e2e/run.mjs", "import up from \"@/e2e/stack\";\nup();\n"),
+                (
+                    "src/e2e/stack.ts",
+                    "export default () => execSync(\"supabase start\");\n",
+                ),
+            ],
+        ),
+        (
+            "no-ending",
+            "node e2e/run.mjs",
+            &[
+                ("e2e/run.mjs", "execFileSync(\"./e2e/db\");\n"),
+                ("e2e/db", "#!/bin/sh\nsupabase start\n"),
+            ],
+        ),
+        (
+            "python",
+            "python e2e/run.py",
+            &[
+                ("e2e/run.py", "from stack import up\nup()\n"),
+                (
+                    "e2e/stack.py",
+                    "def up():\n    subprocess.run([\"supabase\", \"start\"])\n",
+                ),
+            ],
+        ),
+        (
+            "glob",
+            "node --test e2e/*.test.mjs",
+            &[(
+                "e2e/db.test.mjs",
+                "before(() => execSync(\"supabase start\"));\n",
+            )],
+        ),
+        (
+            "local-package",
+            "node e2e/run.mjs",
+            &[
+                (
+                    "e2e/run.mjs",
+                    "import { up } from \"@repo/stack\";\nup();\n",
+                ),
+                (
+                    "packages/stack/package.json",
+                    "{\"name\":\"@repo/stack\"}\n",
+                ),
+            ],
+        ),
+        (
+            "unknown-import",
+            "node e2e/run.mjs",
+            &[(
+                "e2e/run.mjs",
+                "const up = await import(process.env.STACK);\n",
+            )],
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, run, files) in cases {
+        let project = Project::new(&format!("backend-name-{name}"), &SUPABASE)?;
+        project.write("e2e/setup.mjs", setup)?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        if !(ran.found().is_empty() && ran.named("not judged")) {
+            bad.push(name);
+        }
+    }
+    assert_eq!(bad, [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_command_that_names_nothing_unread_is_still_judged() -> Tested {
+    let project = Project::new("backend-plain-commands", &SUPABASE)?;
+    project.write(
+        "e2e/setup.mjs",
+        "import { z } from \"zod\";\nimport \"@scope/outside\";\n",
+    )?;
+    project.write(
+        "src/lib/one.test.mjs",
+        "import { one } from \"@/lib/one\";\n",
+    )?;
+    project.write("src/lib/one.ts", "export const one = 1;\n")?;
+    for run in [
+        "node -p \"require('./package.json').version\"",
+        "node --test src/lib/*.test.mjs",
+        "${{ github.workspace }}/e2e/setup.mjs",
+        "echo \"PATH=$HOME/bin:$PATH\" >> \"$GITHUB_PATH\"\ncurl -fsSL https://example.invalid/install.sh | sh",
+        "if [[ \"${{ matrix.os }}\" == ubuntu* ]]; then sudo apt-get update; fi",
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found(), [MISSING], "{run:?}:\n{}", ran.said);
+    }
+    Ok(())
+}
