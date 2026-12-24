@@ -203,7 +203,7 @@ impl Judged {
     }
 }
 
-/// The base file of each file that has a finding or an unread part on a line that Git calls new.
+/// The base file of each renamed file that has a finding or an unread part.
 fn moved(run: &Run<'_>, files: &BTreeSet<&str>) -> Result<BTreeMap<String, String>, CheckError> {
     if files.is_empty() || !run.changes.iter().any(|change| change.deleted) {
         return Ok(BTreeMap::new());
@@ -232,27 +232,24 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     }
     let (found, partial) = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
-    for place in &found {
-        let is_uncounted = |text: &String| rules::has_own_line_ends(text);
-        if texts.get(&place.file).is_some_and(is_uncounted) {
-            fresh.0.insert(place.file.clone(), None);
-        }
-    }
-    let on_new: BTreeSet<&str> = found
+    let named: BTreeSet<&str> = found
         .iter()
-        .filter(|place| fresh.has(&place.file, place.line.unwrap_or(1)))
         .map(|place| place.file.as_str())
         .chain(partial.iter().map(|file| file.file.as_str()))
         .collect();
     let mut sources = Texts::new();
-    let moved = moved(run, &on_new)?;
+    let moved = moved(run, &named)?;
     for (path, from) in &moved {
-        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path))
-            && !rules::has_own_line_ends(now)
-        {
+        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path)) {
             let lines = git::inserted_lines(&before, now);
             fresh.0.insert(path.clone(), Some(lines));
             sources.insert(from.clone(), before);
+        }
+    }
+    for path in named {
+        let is_uncounted = |text: &String| rules::has_own_line_ends(text);
+        if texts.get(path).is_some_and(is_uncounted) {
+            fresh.0.insert(path.to_owned(), None);
         }
     }
     let from = |path: &str| moved.get(path).map_or(path, String::as_str).to_owned();

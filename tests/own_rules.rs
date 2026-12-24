@@ -107,6 +107,9 @@ fn a_bad_added_line_of_each_language_fails_with_its_rule_and_line_and_the_good_f
     for case in &PLANTED {
         put(&repo, case.path, case.bad)?;
     }
+    let installed = "tools/node_modules/match.py";
+    put(&repo, installed, PLANTED[1].bad)?;
+    git(&repo.root, &["add", "-f", installed])?;
     let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
     assert!(
         text(&listed.stdout).contains("\"job\":\"own-rules\""),
