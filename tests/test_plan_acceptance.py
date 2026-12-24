@@ -9,7 +9,6 @@ from types import ModuleType
 import change_size
 import gate_config
 import pytest
-from change_size import plan_tests
 from conftest import add_origin, commit, configure, gate, git, init, plan_document
 from gate_config import repository_files
 from plan_tests import acceptance_rows, missing_tests
@@ -301,7 +300,7 @@ def test_the_skip_rule_and_the_plan_rule_judge_the_same_plans(tmp_path: Path) ->
     (root / "features/moved").mkdir(parents=True)
     git(root, "mv", "PLAN.md", "features/moved/PLAN.md")
     commit(root, "move the plan")
-    assert plan_tests(root, None) == set()
+    assert change_size.plan_references(root, None) == set()
     git(root, "switch", "-q", "main")
     (root / "features/open").mkdir(parents=True)
     (root / "features/open/PLAN.md").write_text(
@@ -315,7 +314,9 @@ def test_the_skip_rule_and_the_plan_rule_judge_the_same_plans(tmp_path: Path) ->
     git(root, "merge", "-q", "main")
     (root / "a.py").write_text("value = 1\nother = 2\n" * 20)
     commit(root, "big change")
-    assert plan_tests(root, None) == {"test_open"}
+    assert {name for _, name in change_size.plan_references(root, None)} == {
+        "test_open"
+    }
     with pytest.raises(ValueError, match="features/open/PLAN.md: plan is Ready"):
         validate_plans(root)
 
