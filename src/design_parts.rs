@@ -219,7 +219,7 @@ fn is_wrapper(callee: &str) -> bool {
     matches!(name, "forwardRef" | "memo" | "lazy") || callee.starts_with("styled")
 }
 
-fn unwrapped(mut node: Node<'_>) -> Node<'_> {
+pub(crate) fn unwrapped(mut node: Node<'_>) -> Node<'_> {
     while matches!(
         node.kind(),
         "as_expression"
@@ -238,6 +238,8 @@ fn unwrapped(mut node: Node<'_>) -> Node<'_> {
 fn value_of(source: &str, node: Node<'_>, is_plain: bool) -> Value {
     let node = unwrapped(node);
     match node.kind() {
+        "class" if !is_part_class(source, node) => Value::Other,
+        "arrow_function" | "function_expression" if gives_a_value(source, node) => Value::Other,
         "arrow_function" | "function_expression" | "generator_function" | "class" if !is_plain => {
             Value::Makes
         }
@@ -264,11 +266,26 @@ fn is_part(name: &str, value: Value) -> bool {
     }
 }
 
-fn is_error_class(source: &str, node: Node<'_>) -> bool {
-    let heritage = nodes(node)
-        .into_iter()
-        .find(|one| one.kind() == "extends_clause");
-    heritage.is_some_and(|clause| text(source, clause).trim_end().ends_with("Error"))
+/// A component that is a class has a class above it, and that is no error.
+fn is_part_class(source: &str, node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    let heritage = node
+        .children(&mut cursor)
+        .find(|one| one.kind() == "class_heritage");
+    let above = heritage.and_then(|heritage| {
+        let mut cursor = heritage.walk();
+        heritage
+            .children(&mut cursor)
+            .find(|one| one.kind() == "extends_clause")
+    });
+    above.is_some_and(|clause| !text(source, clause).trim_end().ends_with("Error"))
+}
+
+/// Whether the declared result of a function is one that shows nothing.
+fn gives_a_value(source: &str, node: Node<'_>) -> bool {
+    let given = node.child_by_field_name("return_type");
+    let given = given.map(|it| text(source, it).trim_start_matches(':').trim());
+    given.is_some_and(|given| matches!(given, "number" | "boolean" | "bigint" | "void" | "never"))
 }
 
 /// The names that one statement declares, with what each one holds.
@@ -276,11 +293,12 @@ fn declared<'a>(source: &'a str, node: Node<'_>, is_plain: bool) -> Vec<(&'a str
     let name = |node: Node<'_>| node.child_by_field_name("name").map(|it| text(source, it));
     match node.kind() {
         "function_declaration" | "generator_function_declaration" => {
-            let value = if is_plain { Value::Other } else { Value::Makes };
+            let is_other = is_plain || gives_a_value(source, node);
+            let value = if is_other { Value::Other } else { Value::Makes };
             name(node).map(|name| (name, value)).into_iter().collect()
         }
         "class_declaration" | "abstract_class_declaration" => {
-            let is_other = is_plain || is_error_class(source, node);
+            let is_other = is_plain || !is_part_class(source, node);
             let value = if is_other { Value::Other } else { Value::Makes };
             name(node).map(|name| (name, value)).into_iter().collect()
         }
