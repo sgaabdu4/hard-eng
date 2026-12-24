@@ -5,7 +5,7 @@ use crate::graph;
 use crate::jobs;
 use crate::key::{self, Named, Unnamed};
 use crate::origin;
-use crate::record::{Evidence, Writer};
+use crate::record::{Evidence, Writer, decimal};
 use crate::report::{self, Location, Outcome};
 use crate::store::{Lookup, Output, Store};
 use crate::work::{
@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 const JUNIT: &str = "js-test.junit.xml";
 const COVERAGE: &str = "js-test.coverage";
+const LCOV: &str = "lcov.info";
 const BUNFIG: &str = "bunfig.toml";
 const LOST: &str = "this package had test files at the base and has none now";
 const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
@@ -703,6 +704,22 @@ fn output_paths(dir: &Path, number: usize) -> (PathBuf, PathBuf) {
     }
 }
 
+fn report_path(dir: &Path, number: usize) -> PathBuf {
+    output_paths(dir, number).1.join(LCOV)
+}
+
+/// The tree and the start of the coverage report that this archive entry holds.
+pub fn report_of(entry: &str) -> Option<(&str, usize)> {
+    let (tree, rest) = entry.split_once('/')?;
+    let number = match rest.split('.').nth(1)? {
+        "coverage/lcov" => 0,
+        number => usize::try_from(decimal(number)?).ok()?,
+    };
+    let holds = crate::forms::is_object_id(tree)
+        && report_path(Path::new(tree), number).as_os_str() == entry;
+    holds.then_some((tree, number))
+}
+
 fn restore(plans: &[Plan], outputs: Vec<Output>, dir: &Path, key: &str) -> Result<Ran, CheckError> {
     let mut starts = Vec::new();
     for (number, (plan, output)) in plans.iter().zip(outputs).enumerate() {
@@ -710,7 +727,7 @@ fn restore(plans: &[Plan], outputs: Vec<Output>, dir: &Path, key: &str) -> Resul
         remove_stale(fs::remove_file(&junit))?;
         remove_stale(fs::remove_dir_all(&coverage))?;
         fs::write(&junit, &output.junit).map_err(io)?;
-        let lcov = coverage.join("lcov.info");
+        let lcov = coverage.join(LCOV);
         if let Some(bytes) = &output.lcov {
             fs::create_dir_all(&coverage).map_err(io)?;
             fs::write(&lcov, bytes).map_err(io)?;
@@ -779,7 +796,7 @@ fn start_bun(
             folder: folder.to_owned(),
             code: output.status.code(),
             junit,
-            lcov: coverage.join("lcov.info"),
+            lcov: coverage.join(LCOV),
             expected: plan.expected.clone(),
         },
         log,
