@@ -739,7 +739,7 @@ fn a_project_below_the_top_is_named_in_its_line_and_judged_from_a_worktree() -> 
         .output()?;
     has(&out, true, &[".git/hooks/pre-push"]);
     let line = project.read(".git/hooks/pre-push")?;
-    assert!(marked_line(&line)?.contains("--root 'site'"), "{line}");
+    assert!(marked_line(&line)?.contains("--root site"), "{line}");
 
     project.commit_all("set up")?;
     git(&project.root, &["switch", "-q", "main"])?;
