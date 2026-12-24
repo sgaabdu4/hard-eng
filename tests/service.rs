@@ -8,6 +8,7 @@ use std::error::Error;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -909,5 +910,65 @@ fn a_failed_run_takes_the_place_of_a_pass_also_when_it_writes_a_file_or_spoils_t
             .verify()?
             .says(1, &["the last run against payments (staging)", "failed"]);
     }
+    Ok(())
+}
+
+#[test]
+fn a_change_of_an_imported_file_that_git_ignores_makes_the_record_stale() -> Tested {
+    const GENERATED: &str = "live/generated/client.ts";
+    let project = Project::at_base("service-ignored", &[(".gitignore", "live/generated/\n")])?;
+    project.write(&[(GENERATED, "export const version = 1;\n")])?;
+    let no_text = std::ffi::OsStr::from_bytes(b"live/generated/caf\xe9.png");
+    fs::write(project.root.join(no_text), "")?;
+    let script =
+        format!("import {{ version }} from \"./generated/client\";\nString(version);\n{RUNS}");
+    project.commit(&[
+        (CRITERIA, &criteria(&[script_row("pay")])),
+        (SCRIPT, &script),
+        (LIB, CALLS),
+    ])?;
+    project.service("pay")?.says(0, &["passed"]);
+    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["stored result"]);
+
+    project.write(&[(GENERATED, "export const version = 2;\n")])?;
+    let stale = project.verify()?;
+    stale.says(1, &["is stale", "live/generated/client.ts changed"]);
+    project.follow(stale.command()?)?.says(0, &["passed"]);
+    project.verify()?.says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
+fn a_row_that_only_the_default_branch_holds_is_not_told_as_a_row_of_the_base() -> Tested {
+    let project = Project::at_base("service-elsewhere", &[(SCRIPT, RUNS), (LIB, CALLS)])?;
+    let landed = project.commit(&[(CRITERIA, &criteria(&[script_row("pay")]))])?;
+    project.git(&["update-ref", "refs/remotes/origin/main", &landed])?;
+    project.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ])?;
+    let told = project.verify()?;
+    told.says(
+        0,
+        &["row 1 (pay): unchanged on the default branch or the base branch of the project, no run needed"],
+    );
+    told.lacks(&["since the base"]);
+    Ok(())
+}
+
+#[test]
+fn the_folder_of_the_report_is_closed_to_other_users() -> Tested {
+    let script = r#"import { statSync } from "node:fs";
+import { dirname } from "node:path";
+
+const report = process.env.HARD_ENG_SERVICE_REPORT!;
+const mode = (statSync(dirname(report)).mode & 0o777).toString(8);
+await Bun.write(report, JSON.stringify([{ call: `mode ${mode}`, status: 1, ok: true }]));
+"#;
+    let project = Project::new("service-report-folder", &[script_row("pay")])?;
+    project.commit(&[(SCRIPT, script)])?;
+    project.service("pay")?.says(0, &["passed", "mode 700"]);
     Ok(())
 }
