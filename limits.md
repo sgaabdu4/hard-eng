@@ -985,7 +985,7 @@ The others have limits:
 - The key of each job names every file of the repository. After a change of one file, no job of an old record still holds. After a move of the base branch, jobs can still hold.
 - Only records in the default data folder count as done. A run with `--records` is not seen.
 - A coverage record counts as done only while the reports of its test run are beside it.
-- `hard-eng blocked` works out the job list and the keys of now, so it takes as long as a `check` and a `verify` that find everything stored. A project that `check` refuses gets no record of a stop.
+- `hard-eng blocked` works out the job list and the keys of now from the whole project, as `check` and `verify` do, so it is too slow for a hook. A project that `check` refuses gets no record of a stop.
 - The session start does not compare the files. It says that a stop is recorded, not that it still holds.
 - A branch with a new name does not see the stop of the old name. A record of a deleted branch stays in the data folder. An open review of a branch that was amended or rebased is not told.
 - The stops are files of one user. Another program of this user can write them, and the digest shows damage only.

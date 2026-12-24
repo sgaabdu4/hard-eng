@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use support::write;
@@ -59,6 +60,7 @@ struct Lab {
     repo: Repo,
     root: PathBuf,
     data: PathBuf,
+    env: Vec<(&'static str, String)>,
 }
 
 impl Lab {
@@ -92,6 +94,7 @@ impl Lab {
         let lab = Lab {
             root: repo.root.clone(),
             data: repo.xdg.clone(),
+            env: Vec::new(),
             repo,
         };
         lab.install()?;
@@ -141,6 +144,7 @@ impl Lab {
         let out = program()?
             .args(words)
             .env("XDG_DATA_HOME", &self.data)
+            .envs(self.env.iter().map(|(name, value)| (name, value)))
             .current_dir(folder)
             .output()?;
         Ok(Said {
@@ -659,6 +663,38 @@ fn a_job_is_done_only_with_a_record_in_the_data_folder_that_passes() -> Tested {
     assert_eq!(failed.code, Some(1), "{failed:?}");
     let written = lab.stop("review", "quota", Some("claude"))?;
     written.holds(0, &["done: js-lint,", "can run now: js-format,"]);
+    Ok(())
+}
+
+#[test]
+fn an_analyzer_project_has_its_own_job_and_proof() -> Tested {
+    let mut lab = Lab::new("blocked-dart")?;
+    let home = lab.root.with_file_name("home");
+    let sdk = home.join("flutter/bin/cache/dart-sdk");
+    write(&sdk, "version", "3.14.2")?;
+    let clean = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
+    write(&sdk, "bin/dart", clean)?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let list = json!({ "configVersion": 2, "packages": [
+        { "name": "app", "rootUri": "../", "packageUri": "lib/" }
+    ]});
+    write(&lab.root, ".gitignore", ".dart_tool/\n")?;
+    let config = ".dart_tool/package_config.json";
+    write(&lab.root, config, &list.to_string())?;
+    write(&lab.root, "lib/main.dart", "int run() => 1;\n")?;
+    lab.commit("pubspec.yaml", "name: app\n")?;
+    let bin = hard_eng::git::shown(&sdk.join("bin"));
+    lab.env = vec![
+        ("PATH", format!("{bin}:{}", std::env::var("PATH")?)),
+        ("HOME", hard_eng::git::shown(&home)),
+    ];
+    lab.stop("review", "quota", Some("claude"))?
+        .holds(0, &["can run now: dart-analyze\n", "waits: review\n"]);
+    lab.passes("check")?;
+    lab.blocked(&[])?
+        .holds(1, &["done: dart-analyze\nwaits: review\n"]);
+    write(&lab.root, config, &list.to_string().replace("app", "other"))?;
+    lab.blocked(&[])?.holds(1, &["can run now: dart-analyze\n"]);
     Ok(())
 }
 
