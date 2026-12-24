@@ -638,6 +638,7 @@ def ui_findings_whole(
     )
     from ui_loading import loading_findings
     from ui_lost_utility import lost_utility_whole
+    from ui_page_template import page_template_findings
     from ui_part_style import part_style_findings
 
     index_layers = read_index_layers(owned.get("UI-LIBRARY.md", ""))
@@ -669,6 +670,9 @@ def ui_findings_whole(
         + part_style_findings(root, texts, web_judged, library, token_set, exempt_set)
         + near_copy_findings(owned, library)
         + layer_import_findings(owned, library, index_layers)
+        + page_template_findings(
+            root, owned, web_judged, library, index_layers, exempt_set
+        )
         + native_screen_style_findings(
             texts,
             [name for name in native_judged if not exemption(name, texts[name])],

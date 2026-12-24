@@ -1,0 +1,481 @@
+"""HE-UI-SOURCE: each page of a web app reaches a template of its library, itself or through its layout. Only the full check loads this module."""
+
+import json
+import posixpath
+import re
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from plan_features import ROUTER_CONFIGS, feature
+from ui_exempt import TAG, USED_NAME, code_of, module_files, module_stem
+from ui_library import (
+    _layout_role_of,
+    component_files,
+    library_entry,
+    parts_by_language,
+    row_value,
+)
+from ui_loading import without_strings
+from ui_whole import EXPORT_LIST, IMPORT_CLAUSE, inside
+
+NEXT_SUFFIXES = (".tsx", ".jsx", ".js", ".ts")
+NEXT_CONFIGS = tuple(name for name in ROUTER_CONFIGS if name.startswith("next."))
+NO_NEXT_PAGE = frozenset(("404", "500"))
+NO_IMPORT = r"""\s*['"][^'"]+['"]"""
+OTHER_IMPORT = re.compile(
+    rf"^[ \t]*import(?:\s+type\b[^'\";]+?\bfrom)?{NO_IMPORT}", re.MULTILINE
+)
+RE_EXPORT = re.compile(
+    r"""^[ \t]*export\s+(type\s+)?(?:\{([^}]*)\}|\*(?:\s*as\s+([\w$]+))?)\s*from\s*['"]([^'"]+)['"]""",
+    re.MULTILINE,
+)
+UNREAD_IMPORT = re.compile(
+    r"""\b(?:import|export)\b[^;'"()]{0,2000}?\bfrom\s*['"]|\bimport\.meta\.glob"""
+)
+LOADED = re.compile(r"\b(?:import|require)\s*\(\s*([^)]*)\)")
+PLAIN_PATH = re.compile(r"""(['"`])([^'"`$]+)\1\s*,?\s*""")
+WORD = re.compile(r"[A-Za-z_$][\w$]*")
+DECLARED = re.compile(
+    r"\b(?:function\s*\*?|class|const|let|var|type|interface|enum)\s+([A-Za-z_$][\w$]*)"
+)
+PLAIN_NAME = re.compile(r"(?<![</\w$.])[A-Z][\w$]*")
+DEFAULT = re.compile(r"\bdefault\b")
+QUIET_TAGS = frozenset(
+    ("html", "head", "body", "meta", "link", "title", "base", "script", "style")
+    + ("template", "slot")
+)
+ASSETS = frozenset(
+    (".css", ".scss", ".less", ".sass", ".svg", ".png", ".jpg", ".jpeg", ".webp")
+    + (".gif", ".ico", ".avif", ".json", ".woff", ".woff2")
+)
+ALWAYS_OUTSIDE = frozenset(
+    ("react", "react-dom", "next", "$app", "$env", "assert", "async_hooks", "buffer")
+    + ("child_process", "crypto", "events", "fs", "http", "https", "net", "os", "path")
+    + ("perf_hooks", "querystring", "stream", "tls", "url", "util", "zlib")
+)
+OUTSIDE_SCHEMES = ("node:", "astro:")
+LOCAL_VERSIONS = ("workspace:", "file:", "link:", "portal:")
+DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies")
+
+
+@dataclass
+class Module:
+    """What one source file imports, hands on, uses and draws."""
+
+    bound: dict[str, tuple[str, str]] = field(default_factory=dict)
+    handed: list[tuple[str, str, str]] = field(default_factory=list)
+    stars: list[str] = field(default_factory=list)
+    listed: dict[str, str] = field(default_factory=dict)
+    loaded: list[str] = field(default_factory=list)
+    unread: bool = False
+    code: str = ""
+    used: set[str] = field(default_factory=set)
+    foreign: set[str] = field(default_factory=set)
+    provided: set[str] = field(default_factory=set)
+    unbound: set[str] = field(default_factory=set)
+    draws: bool = False
+
+
+@dataclass
+class Package:
+    folder: str
+    name: str
+    versions: dict[str, str]
+
+
+def named_items(clause: str) -> list[tuple[str, str]]:
+    """Each name of a `{ a, b as c }` list with the name that it gets; a type gets none."""
+    items = [item.split() for item in clause.split(",")]
+    return [(item[0], item[-1]) for item in items if item and item[0] != "type"]
+
+
+def read_imports(module: Module, code: str) -> str:
+    """The code without its import and re-export lines, which join the module."""
+
+    def imported(hit: re.Match[str]) -> str:
+        lead, _, after = hit[1].partition("{")
+        names = named_items(after.partition("}")[0])
+        for item in lead.split(","):
+            if words := item.split():
+                names.append(("*" if words[0] == "*" else "default", words[-1]))
+        module.bound.update({local: (name, hit[3]) for name, local in names})
+        return ""
+
+    def handed(hit: re.Match[str]) -> str:
+        if hit[1]:
+            return ""
+        if hit[2] is not None:
+            module.handed += [(own, name, hit[4]) for name, own in named_items(hit[2])]
+        elif hit[3]:
+            module.handed.append((hit[3], "*", hit[4]))
+        else:
+            module.stars.append(hit[4])
+        return ""
+
+    def listed(hit: re.Match[str]) -> str:
+        module.listed.update({own: local for local, own in named_items(hit[1])})
+        return ""
+
+    code = OTHER_IMPORT.sub("", IMPORT_CLAUSE.sub(imported, code))
+    return EXPORT_LIST.sub(listed, RE_EXPORT.sub(handed, code))
+
+
+def read_module(text: str) -> Module:
+    module = Module()
+    code = read_imports(module, code_of(text))
+    module.unread = bool(UNREAD_IMPORT.search(code))
+    for hit in LOADED.finditer(code):
+        if plain := PLAIN_PATH.fullmatch(hit[1]):
+            module.loaded.append(plain[2])
+        else:
+            module.unread = True
+    module.code = code
+    module.used = set(USED_NAME.findall(code)) | set(module.listed.values())
+    declared = set(DECLARED.findall(code))
+    module.foreign = set(WORD.findall(code)) - declared
+    module.provided = declared | module.listed.keys()
+    module.provided |= {own for own, _, _ in module.handed}
+    tags = TAG.findall(without_strings(code))
+    module.draws = any(
+        tag[0].islower() and tag not in QUIET_TAGS and ":" not in tag for tag in tags
+    )
+    components = {tag.partition(".")[0] for tag in tags if tag[0].isupper()}
+    known = module.bound.keys() | set(PLAIN_NAME.findall(code)) | {"Fragment"}
+    module.unbound = components - known
+    return module
+
+
+class Project:
+    """The held files of a project, with its packages, its library parts and its templates."""
+
+    def __init__(
+        self,
+        texts: dict[str, str],
+        library: list[str],
+        layers: dict[str, dict[str, str]],
+        exempt_files: set[str],
+    ) -> None:
+        from ui_atomic import part_layer
+
+        self.texts = texts
+        self.packages = read_packages(texts)
+        self.by_last: dict[str, list[tuple[str, str]]] = {}
+        self.modules: dict[str, Module] = {}
+        self.provided: dict[str, dict[str, list[str]]] = {}
+        self.parts: dict[str, list[str]] = {}
+        self.templates: dict[str, set[str]] = {}
+        held = {
+            name: text
+            for name, text in texts.items()
+            if inside(name, library) and name not in exempt_files
+        }
+        for (language, part), files in component_files(parts_by_language(held)).items():
+            for name in files if language == "web" else ():
+                self.parts.setdefault(part, []).append(name)
+                rows = layers.get(library_entry(name, library) or "", {})
+                layer = row_value(rows, part, name) or part_layer(
+                    name, part, texts[name]
+                )
+                if layer == "template":
+                    self.templates.setdefault(name, set()).add(part)
+        self.template_names = {
+            part for held in self.templates.values() for part in held
+        }
+
+    def module(self, name: str) -> Module:
+        if name not in self.modules:
+            self.modules[name] = read_module(self.texts[name])
+        return self.modules[name]
+
+    def packages_of(self, name: str) -> list[Package]:
+        """The packages that hold this file, the nearest first."""
+        return [
+            self.packages[folder]
+            for folder in folders_of(name)
+            if folder in self.packages
+        ]
+
+    def home(self, name: str) -> str:
+        held = self.packages_of(name)
+        return held[0].folder if held else ""
+
+    def by_tail(self, home: str, tail: str) -> list[str]:
+        """The files of one package whose path ends with this import path."""
+        if not self.by_last:
+            for name in self.texts:
+                stem = module_stem(name.replace(".d.ts", ".ts"))
+                self.by_last.setdefault(stem.rpartition("/")[2], []).append(
+                    (stem, name)
+                )
+        wanted = module_stem(tail)
+        return [
+            name
+            for stem, name in self.by_last.get(wanted.rpartition("/")[2], [])
+            if f"/{stem}".endswith(f"/{wanted}") and self.home(name) == home
+        ]
+
+    def providers(self, folder: str) -> dict[str, list[str]]:
+        """The files of one package by each name that they declare or hand on."""
+        if folder not in self.provided:
+            found: dict[str, list[str]] = {}
+            for name in self.texts:
+                if name.startswith(folder) and name.endswith(NEXT_SUFFIXES):
+                    for part in self.module(name).provided:
+                        found.setdefault(part, []).append(name)
+            self.provided[folder] = found
+        return self.provided[folder]
+
+    def files_of(self, name: str, spec: str, part: str) -> list[str] | None:
+        """The held files that an import names; none for an outside package or an asset, and None when this reader cannot tell."""
+        spec = spec.partition("?")[0]
+        if PurePosixPath(spec).suffix in ASSETS or spec.startswith(OUTSIDE_SCHEMES):
+            return []
+        if spec.startswith("."):
+            path = posixpath.normpath(posixpath.join(posixpath.dirname(name), spec))
+            typed = {f"{path}.d.ts", f"{path}/index.d.ts"}
+            return sorted(self.texts.keys() & (module_files(path) | typed)) or None
+        package = "/".join(spec.split("/")[: 2 if spec[:1] == "@" else 1])
+        for own in self.packages.values():
+            if own.name and own.name == package:
+                return self.providers(own.folder).get(part)
+        versions = [
+            own.versions[package]
+            for own in self.packages_of(name)
+            if package in own.versions
+        ]
+        if package in ALWAYS_OUTSIDE or versions:
+            return None if any(v.startswith(LOCAL_VERSIONS) for v in versions) else []
+        tail = spec[2:] if spec.startswith(("@/", "~/")) else spec.lstrip("$#/")
+        return self.by_tail(self.home(name), tail) or None
+
+    def usable(self, page: str) -> list[str]:
+        """The templates that this page can import: those of its own package, of one above it and of a package that it names."""
+        packages = self.packages_of(page)
+        folders = {own.folder for own in packages} | {""}
+        named = {word for own in packages[:1] for word in own.versions}
+        folders |= {own.folder for own in self.packages.values() if own.name in named}
+        found = {
+            part
+            for name, parts in self.templates.items()
+            if self.home(name) in folders
+            for part in parts
+        }
+        return sorted(
+            found, key=lambda part: (_layout_role_of(part) != "page frame", part)
+        )
+
+
+def folders_of(name: str) -> list[str]:
+    """Each folder above a file as a path prefix, the nearest first and the root, as an empty text, last."""
+    parts = name.split("/")[:-1]
+    return ["".join(f"{p}/" for p in parts[:n]) for n in range(len(parts), -1, -1)]
+
+
+def read_packages(texts: dict[str, str]) -> dict[str, Package]:
+    found: dict[str, Package] = {}
+    for path, text in texts.items():
+        if path.rpartition("/")[2] != "package.json":
+            continue
+        try:
+            read = json.loads(text)
+        except ValueError:
+            read = None
+        held: dict[str, object] = read if isinstance(read, dict) else {}
+        versions = {
+            key: str(version)
+            for table in DEPENDENCIES
+            if isinstance(rows := held.get(table), dict)
+            for key, version in rows.items()
+        }
+        folder = path.removesuffix("package.json")
+        found[folder] = Package(folder, str(held.get("name") or ""), versions)
+    return found
+
+
+class Walk:
+    """What one page reaches. `open` turns true at a template and at a step that cannot be read: both end the walk with no finding."""
+
+    def __init__(self, project: Project) -> None:
+        self.project = project
+        self.open = False
+        self.draws = False
+        self.seen: set[tuple[str, str, bool]] = set()
+
+    def follow(self, name: str, spec: str, part: str, shown: bool) -> None:
+        files = self.project.files_of(name, spec, part)
+        if files is None or part in self.project.template_names:
+            self.open = True
+        for file in files or ():
+            self.visit(file, part, shown)
+
+    def visit(self, name: str, part: str, shown: bool) -> None:
+        """Read the holder of one exported name (`default` too), or with `*` the whole file."""
+        if self.open or (name, part, shown) in self.seen:
+            return
+        self.seen.add((name, part, shown))
+        held = self.project.templates.get(name)
+        if held and (part in held or part in ("*", "default")):
+            self.open = True
+            return
+        module = self.project.module(name)
+        if part != "*" and (steps := self.steps_of(name, module, part)) is not None:
+            for spec, inner in steps:
+                self.follow(name, spec, inner, shown)
+            return
+        self.read_whole(name, module, shown)
+        if part == "*":
+            for _, inner, spec in module.handed:
+                self.follow(name, spec, inner, shown)
+            for spec in module.stars:
+                self.follow(name, spec, "*", shown)
+
+    def steps_of(
+        self, name: str, module: Module, part: str
+    ) -> list[tuple[str, str]] | None:
+        """The imports that this file only hands on under this name; None when the file holds the name itself."""
+        steps = [(spec, inner) for own, inner, spec in module.handed if own == part]
+        if (local := module.listed.get(part)) in module.bound and local is not None:
+            inner, spec = module.bound[local]
+            steps.append((spec, inner))
+        if steps or part == "default" or part in module.provided or not module.stars:
+            return steps or None
+        found = [
+            (spec, part)
+            for spec in module.stars
+            if any(
+                self.provides(file, part, {name})
+                for file in self.star_files(name, spec)
+            )
+        ]
+        self.open |= not found
+        return found
+
+    def star_files(self, name: str, spec: str) -> list[str]:
+        files = self.project.files_of(name, spec, "*")
+        self.open |= files is None
+        return files or []
+
+    def provides(self, name: str, part: str, seen: set[str]) -> bool:
+        """Whether this file exports the name, itself or through its `export *` lines."""
+        if name in seen:
+            return False
+        seen.add(name)
+        module = self.project.module(name)
+        return part in module.provided or any(
+            self.provides(file, part, seen)
+            for spec in module.stars
+            for file in self.star_files(name, spec)
+        )
+
+    def read_whole(self, name: str, module: Module, shown: bool) -> None:
+        if module.unread or module.foreign & self.project.template_names:
+            self.open = True
+        self.draws |= shown and module.draws
+        for local, (part, spec) in module.bound.items():
+            if local in module.used:
+                visible = shown and local[0].isupper()
+                members = [part]
+                if part == "*":
+                    members = re.findall(rf"\b{re.escape(local)}\.(\w+)", module.code)
+                for member in dict.fromkeys(members or [part]):
+                    self.follow(name, spec, member, visible)
+        for spec in module.loaded:
+            self.follow(name, spec, "*", shown)
+        for part in sorted(module.unbound):
+            holders = self.project.parts.get(part, [])
+            self.open |= not holders
+            for file in holders:
+                self.visit(file, part, shown)
+
+
+def next_base(project: Project, name: str) -> str | None:
+    """The folder of the Next app that holds this file; the root when no `package.json` stands above it."""
+    held = {own.folder: own for own in project.packages_of(name)}
+    for folder in folders_of(name):
+        if (folder in held and "next" in held[folder].versions) or any(
+            f"{folder}{config}" in project.texts for config in NEXT_CONFIGS
+        ):
+            return folder
+    return None if held else ""
+
+
+def layout_files(
+    project: Project, folders: list[str], stems: tuple[str, ...]
+) -> list[str]:
+    return [
+        name
+        for folder in folders
+        for stem in stems
+        for suffix in NEXT_SUFFIXES
+        if (name := f"{folder}{stem}{suffix}") in project.texts
+    ]
+
+
+def next_layouts(project: Project, name: str) -> list[str] | None:
+    base = next_base(project, name)
+    if base is None or not DEFAULT.search(code_of(project.texts[name])):
+        return None
+    top, rest = base, name.removeprefix(base)
+    if rest.startswith("src/"):
+        beside = (f"{base}app/", f"{base}pages/")
+        if any(other.startswith(beside) for other in project.texts):
+            return None
+        top, rest = f"{base}src/", rest.removeprefix("src/")
+    router, *folders, file = rest.split("/")
+    stem = file.partition(".")[0]
+    if router == "app":
+        if stem != "page" or any(f.startswith(("_", "@", "(.")) for f in folders):
+            return None
+        above = [f for f in folders_of(name) if f.startswith(f"{top}app/")]
+        return layout_files(project, above, ("layout", "template"))
+    settings = [project.texts.get(f"{base}{config}", "") for config in NEXT_CONFIGS]
+    if (
+        router != "pages"
+        or stem in NO_NEXT_PAGE
+        or any("pageExtensions" in text for text in settings)
+    ):
+        return None
+    return layout_files(project, [f"{top}pages/"], ("_app",))
+
+
+def page_layouts(project: Project, root: Path, name: str) -> list[str] | None:
+    """The layout files above a page; None for a file that is no judged page."""
+    found = feature(name, root)
+    if found is None or found[0] != "route":
+        return None
+    if name.endswith("/+page.svelte"):
+        above = [f"{folder}+layout.svelte" for folder in folders_of(name)]
+        return [layout for layout in above if layout in project.texts]
+    if name.endswith(".astro"):
+        hidden = any(part.startswith("_") for part in name.split("/"))
+        return None if hidden else []
+    return next_layouts(project, name) if name.endswith(NEXT_SUFFIXES) else None
+
+
+def page_template_findings(
+    root: Path,
+    texts: dict[str, str],
+    names: list[str],
+    library: list[str],
+    layers: dict[str, dict[str, str]],
+    exempt_files: set[str],
+) -> list[str]:
+    """The judged pages that reach no template. The tables of `ui-source.md` hold which files are pages and what is not read."""
+    project = Project(texts, library, layers, exempt_files)
+    if not project.templates:
+        return []
+    found: list[str] = []
+    for name in sorted(names):
+        if inside(name, library) or name in exempt_files:
+            continue
+        if (layouts := page_layouts(project, root, name)) is None:
+            continue
+        if not (usable := project.usable(name)):
+            continue
+        walk = Walk(project)
+        walk.visit(name, "default" if name.endswith(NEXT_SUFFIXES) else "*", True)
+        for layout in layouts:
+            walk.visit(layout, "*", False)
+        if walk.draws and not walk.open:
+            found.append(f"{name}: the page uses no template. Use {usable[0]}.")
+    return found
