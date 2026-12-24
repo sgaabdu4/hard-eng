@@ -1,6 +1,6 @@
 # Stop rules and rule texts: skip marks, later checks, a yes in a plan, a test project, waiting work, sources for facts (#1472 #1392 #1728 #1798 #1394 #1518)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen or a message channel here; an agent re
 ## Sources + coverage
 
 Sources: issue #1472 with its comment and batch note, read in full; issue #1392 with its batch note, read in full; issue #1728 with its batch note, read in full; issue #1798 with its batch note, read in full; issue #1394 with its comment and batch note, read in full; issue #1518 with its comment and batch note, read in full; the coordinator's shared builder rules and task message of 24 Dec 2026, read in full; the Stop part of the hook pages of Claude Code, Codex and Antigravity, read in full
-Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
+Reviewer: No reader read only the sources and this plan. A second agent, which did not build the branch, read the sources, this plan and the code on 24 Dec 2026, and ran the code against its own inputs. It found the faults in Verification, all repaired except the limits named there.
 Deliverables: None
 
 - #1472, "Remove code spans and quoted text from the line before the marker test": In scope — a plan line that holds the skip mark only in a code span or in quotes passes Stop
@@ -65,13 +65,14 @@ What each host gives the Stop hook: Claude Code 2.1.357 gives `background_tasks`
 | either field is missing (Codex, Antigravity, old Claude Code) | not held |
 | a background task or a scheduled wake-up is listed | not held |
 | the log cannot be read, or it holds a call of an MCP tool that watches, subscribes, schedules, triggers, wakes or reminds | not held |
-| the message asks a question | not held |
-| the paragraph waits for the person, such as `once you approve` or `tell me`, or lists a plan or steps | not held |
-| the sentence reports a text (`shows`, `reads`, `note`, `label`, `said`) or a habit (`each`, `every`, `always`) | not held |
+| the message asks a question, or asks for a step (`please`, `tell me`, `you merge`, `waiting for you`, `I need the`) | not held |
+| the message names a coordinator, or holds a draft for someone else | not held |
+| the paragraph waits for the person, such as `when you open` or `if the owner`, or lists a plan or steps | not held |
+| the sentence stands in quote marks of any kind, reports a text (`shows`, `prints`, `text`, `mail`, `note`, `said`) or a habit (`each`, `every`, `always`) | not held |
 | a second Stop of the same turn | not held |
 | a phrase of the closed list, and none of the rows above | held once |
 
-The closed list: `I will` or `we will` (also `'ll` and `going to`) + a check word + `when`, `once`, `after` or `as soon as` a run, a job or CI ends, or `in N minutes`, or `again later`; and `I am watching`, `monitoring` or `keeping an eye on` a run, a job, CI or a pull request.
+The closed list: `I will` or `we will` (also `'ll` and `going to`) + a check word + `when`, `once`, `after` or `as soon as` a run, a job or CI ends, or `in N minutes`, or `again later` (check words include `ping you`, `post the result`, `take another look` and `circle back`); and `I am watching`, `monitoring` or `keeping an eye on` a run, a job, CI or a pull request.
 
 ### #1728: a new `Proposal` row with a yes, at Stop
 
@@ -81,7 +82,9 @@ The closed list: `I will` or `we will` (also `'ll` and `going to`) + a check wor
 | `yes — user, ...` whose place, right after the comma, is `AGENTS.md`, `AGENTS.override.md` or `docs/adr/` | not judged; the words are in the repository for the reviewer |
 | `yes — user, ...` with quoted words that the person gave in this session or in the cited one | passes |
 | `yes — user, ...` with quoted words that the person did not give | held |
-| `yes — user, ...` with no quoted words | held |
+| `yes — user, ...` with no words in double quotes on the line; single, low or angle quote marks do not count | held |
+| a shortened quote (`...`), or a dialog answer with no question after `asked` | held |
+| a row that a plan of the base holds word for word, in any plan file | not judged |
 | no session log | not judged, as before |
 
 The CI form of a row does not change: existing tests and installed plans hold rows with no quote. The three messages of `plan_coverage` that give the form of a yes name the quoted words, so that an agent writes them at once.
@@ -100,11 +103,13 @@ The CI form of a row does not change: existing tests and installed plans hold ro
 - [x] #1392: Codex and Antigravity are never held by the promise rule, and a registered task, wake-up or watch passes → `tests/test_turn_promises.py::test_what_the_host_shows_decides`
 - [x] #1392: a near miss of a promise is not held → `tests/test_turn_promises.py::test_a_near_miss_is_not_held`
 - [x] #1728: a new `Proposal` row with a yes of the user is held when its quoted words are missing or were not given → `tests/test_proposal_owner_words.py::test_a_new_yes_of_the_user_is_compared`
+- [x] #1728: a row that only moves to another plan is not judged → `tests/test_proposal_owner_words.py::test_a_row_that_only_moves_is_not_judged`
+- [x] #1472: a long line with many open quotes is read in linear time → `tests/test_plan_skip_marks.py::test_a_line_with_many_open_quotes_is_read_in_linear_time`
 - [x] #1798: each text on the real run names the project's own test project before a request to the person; each text says that a name from the agent's own change is no approval → `tests/test_own_test_project.py::test_each_text_names_the_projects_own_test_project_first`
 - [x] #1798: the rule names the way for a new optional field → `tests/test_own_test_project.py::test_the_rule_names_the_way_for_a_new_field`
-- [ ] #1394: HE Build holds one direct line for a blocked item → N/A — rule text; the judged case is owed
+- [x] #1394: HE Build holds one direct line for a blocked item → N/A — rule text, read in the file; the judged case is owed
 - [x] #1518: the shared rules hold one line on the source of a fact, within the byte limit → `tests/test_agent_hooks.py::test_shared_agent_rules_stay_within_the_released_size`
-- [ ] #1728: the review text tells the reviewer to check quoted words → N/A — rule text; the judged case is owed
+- [x] #1728: the review text tells the reviewer to check quoted words → N/A — rule text, read in the file; the judged case is owed
 
 ## Baseline + execution
 
@@ -122,11 +127,16 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The promise rule read each paragraph of the Markdown files of this repository and its two skill submodules as a last message: 39,207 paragraphs, none held. Claude Code 2.1.357 ran on this machine against a local stand-in for the model and gave 5 Stop inputs; the rule held the 2 with both lists empty and passed the one with a background command and the 2 with a wake-up. A count on installed private projects is owed.
+Result: Passed
+Evidence: The results of the affected test files and of the static and quick checks stand below.
+The promise rule read each paragraph of the Markdown files of this repository and its two skill submodules as a last message: 39,207 paragraphs, none held. Claude Code 2.1.357 ran on this machine against a local stand-in for the model and gave 5 Stop inputs; the rule held the 2 with both lists empty and passed the one with a background command and the 2 with a wake-up. A count on installed private projects is owed.
 Attack on #1472: 20 made-up plan lines ran through the reader. One real skip passed: a checkbox row whose only proof was a quoted mark. It is held now. A mark in a code span inside a table row still passes, because the plan check reads no table row.
 Attack on #1392: 58 made-up last messages ran through the rule. Four near misses, a habit and a reported text, were held; they pass now.
 Attack on #1728: a row that only mentioned `AGENTS.md` after another place passed. It is compared now. On this repository the reader compares 8 rows in 68 plans, and each holds quoted words. A count on installed private projects is owed.
+Review of 24 Dec 2026, by an agent that did not build the branch. It ran 96 more honest last messages and 32 promises. 35 of the first 79 honest messages were held: hand-offs in an earlier sentence or paragraph, drafts, quotes in single, low and angle marks, reported texts, headings such as `Monitoring jobs`, and `an hour-long`. 8 of the 96 are still held: 6 promise a later check with nothing listed, one gives a step of a runbook, and one says `in one hour blocks`. Of the 32 promises 25 passed before and 14 pass now, because the list is closed: `I'll merge once CI is green`, `I'm waiting for CI to finish`, `I'll check on it shortly` and `I'll keep you posted` are the main ones.
+Review of #1728: an old row was held when the branch only renamed its plan. It is not judged now. Both fault texts said that no words of the person were quoted, or that the person did not give them, also for single quote marks, a shortened quote and a dialog answer with no question. The texts now say what is compared.
+Review of #1472: a line of 100,000 open curly quotes took 42 seconds. It takes 0.02 seconds now. A mark in single quotes is still held, because an apostrophe can look like one; the refusal shows the line.
+Work on a turn with nothing to judge, counted against the base: with no plan and with a changed plan the pattern compiles (10 and 83), the loaded modules (86 and 91) and the started processes (0) are the same. Messages of 100,000 to 520,000 characters took at most 0.2 seconds.
 The requirements file was over the size that Codex reads, so the detail of the real-run record moved to `plan-checks.md#real-run-record`, and three sentences that HE-REAL-SERVICE-RUN says twice left.
 Rule text removed from `AGENTS.md`: `Explain additions in updates` (the line "Before done" asks to report expansion) and `apply publication privacy` in the issue line (the privacy line covers each publication). HE Build lost `continue independent authorized work`, which its new line says directly.
 Two tests of `tests/test_push_text_checks.py` and one smudge test of `tests/test_pr_text_local.py` fail on this machine, on the base commit too.
@@ -136,7 +146,7 @@ The judged Claude case is owed; the coordinator thread runs it.
 E2E: N/A — no user journey; the tests run the real Stop entry on a real Git repository.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Finding: the first attack list of the builder held few hand-offs, drafts and other quote marks, so the rule stopped honest messages; prevention: those messages are rows of `tests/test_turn_promises.py::test_a_near_miss_is_not_held`. No other repeated failure.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
