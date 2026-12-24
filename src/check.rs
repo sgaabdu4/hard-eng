@@ -4,6 +4,7 @@ use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::{self, Pick};
 use crate::jobs;
 use crate::key;
+use crate::languages;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
@@ -594,12 +595,23 @@ pub(crate) fn run_checks(
     if answers.is_err() && refusal.is_none() {
         context.save_finished(&finished);
     }
-    for answer in answers? {
+    let others = languages::run(&languages::Run {
+        root: &context.root,
+        dir: &context.dir,
+        changes: &context.changes,
+        added: &added,
+    });
+    if others.is_err() && refusal.is_none() {
+        context.save_finished(&finished);
+    }
+    for answer in answers?.into_iter().chain(others?) {
         is_tree_checked = false;
         match answer {
             Answer::Done { job, hit, note } => {
                 ledger.note_failure(&job);
                 passed &= job.outcome == Outcome::Pass;
+                format_findings |=
+                    job.name == jobs::PY_FORMAT && matches!(job.outcome, Outcome::Findings { .. });
                 ran += 1;
                 lines.extend(describe(&job));
                 notes.extend(note);
@@ -1030,8 +1042,20 @@ pub(crate) fn escaped_output(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
+/// Each language has its own formatter, and one that fails stops no other.
 pub fn format(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
+    let scripts = format_scripts(options, &loaded)?;
+    Ok(match languages::format(&loaded.root, &loaded.changes)? {
+        None => scripts,
+        Some(told) => Summary {
+            passed: scripts.passed && told.is_ok(),
+            lines: [scripts.lines, vec![told.unwrap_or_else(|said| said)]].concat(),
+        },
+    })
+}
+
+fn format_scripts(options: &Options, loaded: &work::Loaded) -> Result<Summary, CheckError> {
     let split = Split::of(&loaded.root, &work::lintable(&loaded.root, &loaded.changes))?;
     let files = &split.judged;
     if files.is_empty() {
@@ -1257,7 +1281,8 @@ impl Owner<'_> {
         let changes = &self.loaded.changes;
         let secrets = crate::supply::has_new_text(changes).then_some(jobs::SECRETS);
         let packages = crate::supply::has_package_file(changes).then_some(jobs::PACKAGES);
-        secrets.into_iter().chain(packages)
+        let others = languages::wanted(&self.loaded.root, changes);
+        secrets.into_iter().chain(packages).chain(others)
     }
 
     fn job_key(
