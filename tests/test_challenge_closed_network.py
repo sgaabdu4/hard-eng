@@ -5,6 +5,7 @@ from pathlib import Path
 import challenge_host
 import pytest
 from conftest import commit, git
+from project_files import PROBLEMS_HEADER
 from run_recap import BLOCK
 
 DENIED = "FAIL source-freshness: Registry unreachable: HTTP Error 403: Forbidden; elapsed 0.4s"
@@ -54,7 +55,8 @@ def test_only_a_refused_registry_does_not_stop_the_request(
 ) -> None:
     items = [f"  {item}" for item in listed]
     recap = [f"{BLOCK} ({len(items)}):", *items] if items else []
-    shown = "\n".join([*lines, *recap, "Hard Eng: verification failed"])
+    note = [PROBLEMS_HEADER, "  1 [blocked] the network refuses a registry"]
+    shown = "\n".join([*lines, *recap, "Hard Eng: verification failed", *note])
     (repository / ".hooks").mkdir(exist_ok=True)
     (repository / ".hooks/hard-eng.py").write_text(f"print({shown!r})\nexit(1)\n")
     commit(repository, "check")
