@@ -252,7 +252,7 @@ fn the_name_of_the_environment_decides_what_production_is() {
             "{name: staging, url: 'https://example.com/production'}",
             &[],
         ),
-        (BOTH, "{name: production, deployment: false}", &[]),
+        (BOTH, "{name: production, deployment: false}", &[DEVELOP]),
         (BOTH, "staging", &[]),
         (BOTH, "non-production", &[]),
         (BOTH, "product", &[]),

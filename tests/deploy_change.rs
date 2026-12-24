@@ -140,3 +140,35 @@ fn a_way_that_the_files_do_not_tell_is_named_one_time_and_does_not_block() -> Fi
     repo.edit(WORKFLOW, |text| text.replace("./deploy.sh", "./ship.sh"))?;
     assert_said(&repo, &[], Outcome::Success)
 }
+
+#[test]
+fn a_trigger_that_lets_fewer_branches_deploy_keeps_the_old_way() -> Fine {
+    let mut repo = ready("deploy-fewer")?;
+    put(
+        &repo,
+        WORKFLOW,
+        &RELEASE.replace("push:\n    branches: [main]", "push:"),
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        WORKFLOW,
+        &RELEASE.replace("[main]", "[main, develop]"),
+    )?;
+    assert_said(&repo, &[OLD], Outcome::Success)
+}
+
+#[test]
+fn a_changed_pipeline_names_what_it_takes_in_from_elsewhere() -> Fine {
+    let mut repo = ready("deploy-elsewhere")?;
+    let pipeline =
+        "include:\n  - project: group/ci\n    file: a.yml\nship:\n  script: ./deploy.sh\n";
+    put(&repo, "notes.yml", "a: 1\n")?;
+    commit(&mut repo)?;
+    put(&repo, ".gitlab-ci.yml", pipeline)?;
+    let note = "own-rules: .gitlab-ci.yml: its deploys are judged without `group/ci`, which this check does not read";
+    assert_said(&repo, &[note], Outcome::Success)?;
+    commit(&mut repo)?;
+    repo.edit("notes.yml", |text| text.replace('1', "2"))?;
+    assert_said(&repo, &[], Outcome::Success)
+}
