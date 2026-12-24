@@ -395,6 +395,42 @@ fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
 }
 
 #[test]
+fn the_interpreter_of_a_virtual_environment_is_in_the_key_and_no_other_link_out_is() -> Fine {
+    let repo = ready("store-interpreter")?;
+    change(&repo)?;
+    let outside = repo.root.with_file_name("outside");
+    write(&outside, "python3", "one")?;
+    write(&repo.root, ".git/info/exclude", ".venv\n")?;
+    let bin = repo.root.join(".venv/bin");
+    fs::create_dir_all(&bin)?;
+    let link = |target: &str, name: &str| std::os::unix::fs::symlink(target, bin.join(name));
+    link("../../../outside/python3", "python3")?;
+    link("python3", "python")?;
+    let refused = |repo: &Repo, name: &str| -> Fine {
+        let out = repo.run("verify")?;
+        let line = format!("R2: the link .venv/bin/{name} points outside the project");
+        assert_eq!(out.status.code(), Some(1), "{}", say(&out));
+        assert!(say(&out).contains(&line), "{}", say(&out));
+        Ok(())
+    };
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1), "{}", say(&out));
+    write(&repo.root, ".venv/pyvenv.cfg", "home = /usr/bin\n")?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    assert!(passed(&repo)?.contains("result store: hit"));
+    write(&outside, "python3", "two")?;
+    assert!(passed(&repo)?.contains("miss, stored"));
+    link("../../../outside/python3", "tool")?;
+    refused(&repo, "tool")?;
+    fs::remove_file(bin.join("tool"))?;
+    link("../../../outside", "python-folder")?;
+    let out = repo.run("verify")?;
+    assert_eq!(out.status.code(), Some(1), "{}", say(&out));
+    assert!(say(&out).contains("is not a regular file"), "{}", say(&out));
+    Ok(())
+}
+
+#[test]
 fn a_sibling_edit_in_the_same_repository_cannot_reuse_a_pass() -> Fine {
     let repo = nested_project("store-sibling")?;
     passed(&repo)?;

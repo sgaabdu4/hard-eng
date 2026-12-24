@@ -383,6 +383,15 @@ fn in_parallel(
     })
 }
 
+/// Each Python virtual environment links its interpreter from outside. The size and the times of that file name it.
+fn is_interpreter(folder: &Path, name: &str) -> bool {
+    name.starts_with("python")
+        && folder.ends_with("bin")
+        && folder.parent().is_some_and(|environment| {
+            fs::symlink_metadata(environment.join("pyvenv.cfg")).is_ok_and(|m| m.is_file())
+        })
+}
+
 fn walk(
     root: &Path,
     prefix: &Path,
@@ -430,20 +439,22 @@ fn walk(
             let target = entry.path().canonicalize().map_err(|_| {
                 Repair::Link.refuse(format!("{rule}: the link {path} points at nothing"))
             })?;
-            let inside = target
-                .strip_prefix(root)
-                .ok()
-                .filter(|target| crate::plain::is_inside(target))
-                .ok_or_else(|| {
-                    Repair::Link.refuse(format!(
-                        "{rule}: the link {path} points outside the project"
-                    ))
-                })?;
-            format!(
-                "link {:?} {:?}",
-                text_of(&fs::read_link(entry.path()).map_err(error)?)?,
-                inside
-            )
+            let link = fs::read_link(entry.path()).map_err(error)?;
+            let link = text_of(&link)?;
+            if is_interpreter(&root.join(dir), &name) && !target.starts_with(root) {
+                format!("interpreter {link:?} {target:?} {:?}", Stat::read(&target)?)
+            } else {
+                let inside = target
+                    .strip_prefix(root)
+                    .ok()
+                    .filter(|target| crate::plain::is_inside(target))
+                    .ok_or_else(|| {
+                        Repair::Link.refuse(format!(
+                            "{rule}: the link {path} points outside the project"
+                        ))
+                    })?;
+                format!("link {link:?} {inside:?}")
+            }
         } else if kind.is_file() {
             String::new()
         } else {
