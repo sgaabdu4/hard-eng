@@ -3,6 +3,7 @@ mod mockup;
 mod state;
 
 use crate::approval::{self, Heard};
+use crate::blocked_write;
 use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
@@ -176,8 +177,9 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
             )
         });
     Some(format!(
-        "Hard Eng: the base branch {base}.{}",
-        open.unwrap_or_default()
+        "Hard Eng: the base branch {base}.{}{}",
+        open.unwrap_or_default(),
+        blocked_write::start_line(&root).unwrap_or_default()
     ))
 }
 

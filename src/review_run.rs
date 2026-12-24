@@ -9,6 +9,7 @@ use part::{MOST_SHOWN, Part, part};
 use stored::{Elsewhere, Held};
 use written::{without, written};
 
+use crate::blocked_write;
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::hidden_errors;
@@ -644,6 +645,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             let mut left_out = left_out;
             match stored::elsewhere(&change)? {
                 Elsewhere::Clean(held) if !is_open => {
+                    noted(blocked_write::answered(&change.top, &change.branch));
                     let left_out = change.left_out(&record.lives, record.lives.len());
                     return Ok((told_held(&held, &change, &left_out), true));
                 }
@@ -652,6 +654,10 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             }
             let own = written(&change, args)?;
             let text = brief(&change, &objects, life.as_ref(), ended, &left_out, &own)?;
+            let Change {
+                top, branch, head, ..
+            } = &change;
+            noted(blocked_write::asked(top, branch, head, &change.start));
             Ok((text, true))
         }
         Act::Reply(file) => {
@@ -705,6 +711,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             let answer = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
+            noted(blocked_write::answered(&change.top, &change.branch));
             Ok(answer)
         }
         Act::Decline { point, reason } => {
@@ -736,6 +743,13 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             shelf.save(record)?;
             Ok(answer)
         }
+    }
+}
+
+/// The note on an open review is only told, so a fault of it does not stop the review.
+fn noted(done: Result<(), String>) {
+    if let Err(why) = done {
+        eprintln!("hard-eng: {why}");
     }
 }
 

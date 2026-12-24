@@ -2,28 +2,18 @@ use crate::blocked::{Blocked, Cause, Kind, Left, Next, Saved};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: hard-eng blocked <record file>";
-
 /// Exit 1: the run is blocked. Exit 2: nothing is known about it.
-pub(crate) fn command(words: &[&str]) -> ExitCode {
-    let [file] = words else {
-        return refused(USAGE);
-    };
-    if file.starts_with('-') {
-        return refused(USAGE);
-    }
-    match read(Path::new(file)) {
+pub(crate) fn command(file: &Path) -> ExitCode {
+    match read(file) {
         Ok(saved) => {
             print!("{}", tell(&saved));
             ExitCode::FAILURE
         }
-        Err(problem) => refused(&format!("hard-eng: {problem}")),
+        Err(problem) => {
+            eprintln!("hard-eng: {problem}");
+            ExitCode::from(2)
+        }
     }
-}
-
-fn refused(text: &str) -> ExitCode {
-    eprintln!("{text}");
-    ExitCode::from(2)
 }
 
 fn read(file: &Path) -> Result<Saved, String> {
@@ -32,15 +22,40 @@ fn read(file: &Path) -> Result<Saved, String> {
     Blocked::from_json(&text).map_err(|problems| format!("{name}: {problems}"))
 }
 
+/// What is told of one stop.
+pub(crate) struct Told<'a> {
+    pub causes: &'a [Cause],
+    pub done: Vec<&'a str>,
+    pub free: Vec<&'a str>,
+    pub waits: Vec<&'a str>,
+    pub next: &'a [Next],
+    /// The commands of the free jobs, when they are known.
+    pub commands: Option<&'a str>,
+}
+
 pub fn tell(saved: &Saved) -> String {
     let facts = saved.facts();
-    let mut lines: Vec<String> = facts.causes.iter().map(cause).collect();
-    let done = facts.done.iter().map(|done| done.job.as_str());
-    lines.extend(listed("done", done));
-    lines.extend(listed("can run now", left(&facts.left, false)));
-    lines.extend(listed("waits", left(&facts.left, true)));
-    let next = saved.own_next();
-    lines.extend(next.iter().map(|next| format!("next: {}", step(*next))));
+    lines(&Told {
+        causes: &facts.causes,
+        done: facts.done.iter().map(|done| done.job.as_str()).collect(),
+        free: left(&facts.left, false).collect(),
+        waits: left(&facts.left, true).collect(),
+        next: &saved.own_next(),
+        commands: None,
+    })
+}
+
+pub(crate) fn lines(told: &Told<'_>) -> String {
+    let causes = told.causes.iter().map(cause_words);
+    let mut lines: Vec<String> = causes.map(|cause| format!("blocked: {cause}")).collect();
+    lines.extend(listed("done", told.done.iter().copied()));
+    lines.extend(listed("can run now", told.free.iter().copied()));
+    lines.extend(listed("waits", told.waits.iter().copied()));
+    lines.extend(told.next.iter().map(|next| {
+        let commands = told.commands.filter(|_| *next == Next::DoLeftWork);
+        let commands = commands.map_or_else(String::new, |found| format!(": {found}"));
+        format!("next: {}{commands}", step(*next))
+    }));
     lines.into_iter().map(|line| line + "\n").collect()
 }
 
@@ -50,19 +65,19 @@ fn left(left: &[Left], needs_blocked: bool) -> impl Iterator<Item = &str> {
         .map(|left| left.job.as_str())
 }
 
-fn listed<'a>(name: &str, jobs: impl Iterator<Item = &'a str>) -> Option<String> {
+pub(crate) fn listed<'a>(name: &str, jobs: impl Iterator<Item = &'a str>) -> Option<String> {
     let jobs: Vec<&str> = jobs.collect();
     (!jobs.is_empty()).then(|| format!("{name}: {}", jobs.join(", ")))
 }
 
-fn cause(cause: &Cause) -> String {
+pub(crate) fn cause_words(cause: &Cause) -> String {
     match cause {
-        Cause::RunnerStopped { job } => format!("blocked: {job}: its runner stopped"),
+        Cause::RunnerStopped { job } => format!("{job}: its runner stopped"),
         Cause::Model {
             job,
             provider,
             kind,
-        } => format!("blocked: {job}: provider {provider} {}", why(*kind)),
+        } => format!("{job}: provider {provider} {}", why(*kind)),
     }
 }
 
