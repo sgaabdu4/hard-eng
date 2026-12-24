@@ -42,7 +42,16 @@ NOT_BY_REQUEST = {
     "release",
     "repository_dispatch",
 }
-CALLER = "*"
+CALLER_EVENTS = {
+    "pull_request",
+    "pull_request_target",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "issue_comment",
+    "merge_group",
+    "workflow_run",
+    "any other event",
+}
 PRODUCTION_NAMES = {"production", "prod", "prd", "live"}
 ANY = "a push to any branch"
 ITEMS = "-"
@@ -274,9 +283,11 @@ def pushed_branches(triggers: Node | None, release: str) -> tuple[list[str], set
 
 
 def request_starts(triggers: Node | None) -> set[str]:
-    """Each event of the workflow that a pull request can start, such as a review or a merge queue; a called workflow has the event name of its caller, which no test here can name."""
+    """Each event of the workflow that a pull request can start, such as a review or a merge queue; a called workflow has the event name of its caller, so each of those counts."""
     events = set(listed(triggers) or keys(triggers)) - NOT_BY_REQUEST
-    return {CALLER if e == "workflow_call" else e for e in events}
+    if "workflow_call" in events:
+        return events - {"workflow_call"} | CALLER_EVENTS
+    return events
 
 
 def findings(name: str, job_id: str, ways: list[str], release: str) -> list[str]:
