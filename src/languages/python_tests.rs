@@ -1,5 +1,5 @@
 use super::python::{MANIFEST, is_source, lowest, projects};
-use super::python_types::{install_step, installed, is_input, is_workspace, lists, needs_packages};
+use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
 use super::{Told, answer_of, is_generated, is_in_pack, text_of};
 use crate::booking::{self, Booking};
 use crate::git::{self, Added, Change};
@@ -113,7 +113,7 @@ fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
     let Some(rest) = Path::new(path).strip_prefix(&project.folder).ok() else {
         return false;
     };
-    if is_input(path) {
+    if is_input(root, path) {
         return true;
     }
     let is_package = |folder: &Path| {
@@ -126,15 +126,22 @@ fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
 fn reached(loaded: &Loaded) -> Vec<Project> {
     let root = &loaded.root;
     let all = all_projects(loaded);
-    let is_joined = is_workspace(root);
     let is_reached = |one: &Project| {
         let mut paths = loaded.changes.iter().map(|change| change.path.as_str());
         paths.any(|path| can_reach(root, one, path))
     };
-    if is_joined && all.iter().any(is_reached) {
-        return all;
-    }
-    all.into_iter().filter(is_reached).collect()
+    let joined: BTreeSet<String> = all
+        .iter()
+        .filter(|one| is_reached(one))
+        .filter_map(|one| workspace(root, &one.folder))
+        .collect();
+    let is_joined = |one: &Project| {
+        !joined.is_empty()
+            && workspace(root, &one.folder).is_some_and(|folder| joined.contains(&folder))
+    };
+    all.into_iter()
+        .filter(|one| is_reached(one) || is_joined(one))
+        .collect()
 }
 
 fn nearest<'a>(folders: &[&'a str], path: &str) -> Option<&'a str> {

@@ -1,6 +1,7 @@
 //! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
 
 mod python;
+mod python_names;
 mod python_tests;
 mod python_types;
 pub(crate) use python_types::hosted_installs;
@@ -142,7 +143,7 @@ const KINDS: [Kind; 6] = [
         job: jobs::PY_TYPES,
         reach: Reach::Whole,
         tools: &[python_types::TOOL],
-        is_wanted: |_, path| python_types::is_input(path),
+        is_wanted: python_types::is_input,
         known: |_, _| None,
         start: python_types::judge,
     },

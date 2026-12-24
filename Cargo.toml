@@ -25,6 +25,7 @@ unwrap_used = "deny"
 ast-grep-config = "0.51.4"
 ast-grep-core = "0.51.4"
 ast-grep-language = { version = "0.51.4", default-features = false, features = ["tree-sitter-dart", "tree-sitter-bash", "tree-sitter-json", "tree-sitter-html", "tree-sitter-css", "tree-sitter-yaml", "tree-sitter-rust", "tree-sitter-swift", "tree-sitter-javascript", "tree-sitter-python", "tree-sitter-typescript"] }
+configparser = "3.3.1"
 fancy-regex = "0.21.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }

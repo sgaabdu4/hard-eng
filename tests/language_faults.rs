@@ -1,0 +1,278 @@
+//! `check` on the usual text of Python, shell and workflow projects: what must stop and what must not.
+
+mod command;
+mod language_repo;
+mod scratch;
+mod support;
+
+use language_repo::{Repo, has, project, run, said};
+use std::error::Error;
+use std::fs;
+use support::write;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const OWN: &str = "[project]\nname = \"a\"\nversion = \"1\"\nrequires-python = \">=3.12\"\ndependencies = [\"paint\"]\n";
+const SITE: &str = ".venv/lib/python3.12/site-packages";
+
+/// The answer for one changed file, which is gone again afterwards.
+fn of_file(repo: &Repo, file: &str, text: &str) -> Result<(bool, String), Box<dyn Error>> {
+    write(&repo.root, file, text)?;
+    let out = run(repo, "check")?;
+    fs::remove_file(repo.root.join(file))?;
+    let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+    Ok((out.status.success(), heard))
+}
+
+fn stops(repo: &Repo, file: &str, text: &str, wanted: &str) -> Tested {
+    let (passed, heard) = of_file(repo, file, text)?;
+    assert!(
+        !passed && heard.contains(wanted),
+        "{file}: no {wanted}: {heard}"
+    );
+    Ok(())
+}
+
+fn passes(repo: &Repo, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+    let (passed, heard) = of_file(repo, file, text)?;
+    assert!(passed, "{file}: {text}: {heard}");
+    Ok(heard)
+}
+
+fn with_packages(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = project(name, &[(".gitignore", ".venv\n"), ("pyproject.toml", OWN)])?;
+    write(&repo.root, ".venv/pyvenv.cfg", "version_info = 3.12\n")?;
+    write(&repo.root, &format!("{SITE}/paint/py.typed"), "")?;
+    Ok(repo)
+}
+
+#[test]
+fn a_parent_class_that_is_generic_in_its_stub_only_needs_no_brackets() -> Tested {
+    let repo = with_packages("faults-stub")?;
+    let generic = "from typing import Generic, TypeVar\n\nM = TypeVar(\"M\")\n\nclass Admin(Generic[M]): ...\n";
+    let init = format!("{SITE}/paint/__init__.py");
+    write(&repo.root, &init, "class Admin:\n    pass\n")?;
+    write(&repo.root, &format!("{init}i"), generic)?;
+    let missing = "implicit-any-type-argument";
+    for text in [
+        "from paint import Admin\n\n\nclass Orders(Admin):\n    extra = 0\n",
+        "import paint\n\n\nclass Orders(paint.Admin):\n    extra = 0\n",
+        "from paint import Admin as Base\n\n\nclass Orders(Base):\n    extra = 0\n",
+    ] {
+        passes(&repo, "app.py", text)?;
+    }
+    let list = "class Names(list):\n    extra = 0\n";
+    stops(&repo, "app.py", list, missing)?;
+    let used = "from paint import Admin\n\n\ndef show(one: Admin) -> None:\n    print(one)\n";
+    stops(&repo, "app.py", used, missing)?;
+    fs::remove_file(repo.root.join(format!("{init}i")))?;
+    write(&repo.root, &init, generic)?;
+    let own = "from paint import Admin\n\n\nclass Orders(Admin):\n    extra = 0\n";
+    stops(&repo, "app.py", own, missing)
+}
+
+#[test]
+fn django_without_its_stubs_gets_the_package_named_that_brings_them() -> Tested {
+    let repo = with_packages("faults-django")?;
+    write(&repo.root, &format!("{SITE}/django/__init__.py"), "")?;
+    let wrong = "SIZE: int = \"\"\n";
+    let step = "Next step: add django-stubs";
+    stops(&repo, "app.py", wrong, step)?;
+    assert!(!passes(&repo, "app.py", "SIZE = 1\n")?.contains(step));
+    write(&repo.root, &format!("{SITE}/django-stubs/__init__.pyi"), "")?;
+    assert!(!of_file(&repo, "app.py", wrong)?.1.contains(step));
+    Ok(())
+}
+
+#[test]
+fn the_usual_text_of_django_and_fastapi_has_no_lint_finding() -> Tested {
+    let repo = with_packages("faults-usual")?;
+    let api = "from typing import Any\n\ndef Depends(one: object) -> Any: ...\n";
+    write(&repo.root, &format!("{SITE}/fastapi/__init__.py"), api)?;
+    write(&repo.root, &format!("{SITE}/fastapi/py.typed"), "")?;
+    let class =
+        "class Session:\n    pass\n\n\ndef session() -> Session:\n    return Session()\n\n\n";
+    passes(
+        &repo,
+        "app.py",
+        "class Admin:\n    shown = [\"name\", \"made\"]\n",
+    )?;
+    let open = "from typing import Any\n\n\ndef told(*args: Any, **kwargs: Any) -> None:\n    print(args, kwargs)\n";
+    passes(&repo, "app.py", open)?;
+    let read = "def read(db: Session = Depends(session)) -> None:\n    print(db)\n";
+    passes(
+        &repo,
+        "app.py",
+        &format!("from fastapi import Depends\n\n\n{class}{read}"),
+    )?;
+    let any = "from typing import Any\n\n\ndef told(one: Any) -> None:\n    print(one)\n";
+    stops(&repo, "app.py", any, "ANN401")?;
+    let call = format!("{class}{}", read.replace("Depends(session)", "session()"));
+    stops(&repo, "app.py", &call, "B008")
+}
+
+#[test]
+fn a_python_with_no_override_is_not_asked_for_it() -> Tested {
+    let repo = project("faults-override", &[])?;
+    let class = "class Counter(threading.Thread):\n    def run(self) -> None:\n        print(1)\n";
+    let text = format!("import threading\n\n\n{class}");
+    let named = |version: &str| {
+        format!("[project]\nname = \"a\"\nversion = \"1\"\nrequires-python = \">={version}\"\n")
+    };
+    write(&repo.root, "pyproject.toml", &named("3.11"))?;
+    passes(&repo, "app.py", &text)?;
+    write(&repo.root, "pyproject.toml", &named("3.12"))?;
+    stops(&repo, "app.py", &text, "missing-override-decorator")
+}
+
+#[test]
+fn a_module_that_only_the_type_checker_has_is_no_installed_one() -> Tested {
+    let repo = with_packages("faults-extensions")?;
+    let wanted = "app.py:1 missing-import: typing_extensions is not among the installed packages";
+    let import = "from typing_extensions import TypedDict\n\nprint(TypedDict)\n";
+    stops(&repo, "app.py", import, wanted)?;
+    let guarded = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from typing_extensions import Buffer\n\n\ndef size(one: \"Buffer\") -> int:\n    return len(memoryview(one))\n";
+    assert!(
+        !of_file(&repo, "app.py", guarded)?
+            .1
+            .contains("missing-import")
+    );
+    write(&repo.root, &format!("{SITE}/typing_extensions.py"), "")?;
+    assert!(
+        !of_file(&repo, "app.py", import)?
+            .1
+            .contains("missing-import")
+    );
+    Ok(())
+}
+
+#[test]
+fn setuptools_is_known_in_the_file_that_builds_a_package_only() -> Tested {
+    let repo = project("faults-setup", &[])?;
+    let text = "from setuptools import setup\n\nsetup(name=\"shop\", version=\"1\")\n";
+    passes(&repo, "setup.py", text)?;
+    stops(&repo, "build.py", text, "build.py:1 missing-import")?;
+    let other = "from setuptool import setup\n\nsetup(name=\"shop\", version=\"1\")\n";
+    stops(&repo, "setup.py", other, "setup.py:1 missing-import")
+}
+
+#[test]
+fn a_python_file_is_judged_by_its_types_under_each_name() -> Tested {
+    let repo = project("faults-names", &[])?;
+    let wrong = "SIZE: int = \"\"\n";
+    write(&repo.root, "ok.py", "SIZE = 1\n")?;
+    for file in [
+        "api/[slug].py",
+        "tools/venv/x.py",
+        "venv/x.py",
+        "a/__pycache__/x.py",
+        "a*b?.py",
+        "APP.PY",
+        "tool.pyw",
+    ] {
+        stops(&repo, file, wrong, &format!("{file}:1 bad-assignment"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_member_of_a_workspace_in_a_folder_is_judged_with_the_others() -> Tested {
+    let member = |name: &str| format!("[project]\nname = \"{name}\"\nversion = \"1\"\n");
+    let (one, two) = (member("one"), member("two"));
+    let source = "def double(size: int) -> int:\n    return size * 2\n";
+    let repo = project(
+        "faults-workspace",
+        &[
+            (".gitignore", ".venv\n"),
+            (
+                "python/pyproject.toml",
+                "[tool.uv.workspace]\nmembers = [\"libs/*\"]\n",
+            ),
+            ("python/libs/one/pyproject.toml", &one),
+            ("python/libs/two/pyproject.toml", &two),
+            ("other/pyproject.toml", &member("other")),
+            ("other/old.py", "SIZE: int = \"\"\n"),
+            ("python/libs/one/src/one/__init__.py", source),
+            (
+                "python/libs/two/src/two/__init__.py",
+                "from one import double\n\nWIDE: int = double(4)\n",
+            ),
+        ],
+    )?;
+    write(
+        &repo.root,
+        "python/.venv/pyvenv.cfg",
+        "version_info = 3.12\n",
+    )?;
+    let link = repo.root.join("python/libs/one/src");
+    write(
+        &repo.root,
+        &format!("python/{SITE}/_one.pth"),
+        link.to_str().ok_or("text")?,
+    )?;
+    write(
+        &repo.root,
+        "python/libs/one/src/one/__init__.py",
+        &source.replace("int", "str"),
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["two/__init__.py:3 bad-argument-type"]);
+    assert!(!heard.contains("other/"), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn a_stub_beside_its_own_source_is_a_finding() -> Tested {
+    let repo = project(
+        "faults-hidden",
+        &[
+            ("m.py", "def size() -> int:\n    return 1\n"),
+            ("m.pyi", "def size() -> int: ...\n"),
+            ("user.py", "from m import size\n\nprint(size() + 1)\n"),
+        ],
+    )?;
+    passes(&repo, "other.py", "SIZE = 1\n")?;
+    write(&repo.root, "m.py", "def length() -> int:\n    return 1\n")?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["m.pyi:1 stub-beside-source: this stub hides m.py"],
+    );
+    fs::remove_file(repo.root.join("m.pyi"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["user.py:1 missing-module-attribute"],
+    );
+    Ok(())
+}
+
+#[test]
+fn each_file_that_names_the_python_of_a_project_counts() -> Tested {
+    let newer = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n";
+    let repo = project("faults-version", &[])?;
+    let unknown = "no file names the lowest Python of the project root";
+    has(&passes(&repo, "app.py", newer)?, &[unknown]);
+    for (file, text) in [
+        (
+            "setup.cfg",
+            "[metadata]\nname = a\n[options]\ninstall_requires =\n    one\n    two\npython_requires = >=3.8\n",
+        ),
+        ("ruff.toml", "target-version = \"py38\"\n"),
+        (".ruff.toml", "target-version = \"py38\"\n"),
+        (".tool-versions", "nodejs 22.1.0\npython 3.8.20 3.9.1\n"),
+        ("backend/setup.cfg", "[options]\npython_requires = >=3.8\n"),
+    ] {
+        write(&repo.root, file, text)?;
+        let app = file
+            .rsplit_once('/')
+            .map_or("app.py".to_owned(), |(folder, _)| {
+                format!("{folder}/app.py")
+            });
+        let (passed, heard) = of_file(&repo, &app, newer)?;
+        assert!(!passed && !heard.contains(unknown), "{file}: {heard}");
+        fs::remove_file(repo.root.join(file))?;
+    }
+    write(&repo.root, ".tool-versions", "nodejs 22.1.0\n")?;
+    fs::remove_dir_all(repo.data.join("hard-eng/tools/pyrefly"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
