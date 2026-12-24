@@ -5,7 +5,7 @@ use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, io};
 use crate::{booking, jobs, tools, unjudged};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -311,6 +311,34 @@ impl Inputs<'_> {
         inputs.extend(self.outer(&top, &packages)?);
         Ok(sha256_hex(format!("{inputs:?}").as_bytes()))
     }
+}
+
+/// The folders outside the repository that the packages use, each with a digest of its content or the reason that it has none.
+pub(crate) fn outside_state(packages: &[PathBuf], store: Option<&Store>) -> Vec<String> {
+    let mut found = BTreeMap::new();
+    let mut unread = Vec::new();
+    for package in packages {
+        let top = git::repository(package).map_err(|why| why.0);
+        match top.and_then(|top| Packages::read(package, &top)) {
+            Err(why) => unread.push(why),
+            Ok(list) => {
+                for dir in list.outside() {
+                    found.entry(dir.clone()).or_insert_with(|| {
+                        let is_store = store.is_some_and(|store| store.stats(dir).starts_with(dir));
+                        if is_store {
+                            return "it holds the result store".to_owned();
+                        }
+                        let unread = |link: &Path| list.tool_link(link, package);
+                        let digest = Disk::directory(dir, store, &unread, |_, _| Ok(()));
+                        digest.unwrap_or_else(|why| why.0)
+                    });
+                }
+            }
+        }
+    }
+    let found = found.iter();
+    let found = found.map(|(dir, state)| format!("{} {state}", git::shown(dir)));
+    found.chain(unread).collect()
 }
 
 /// What the tests of `package` read outside the repository.
