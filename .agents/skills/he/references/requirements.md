@@ -130,7 +130,7 @@ Proof: check
 
 ## HE-REAL-APP-PREVIEW
 
-A proposed change to a screen that exists is shown as before and after captures of the real app, rendered in an isolated checkout, never as a hand-made mock. One exception: a [free redesign mockup](../../he-plan/references/ux.md), when the person asked for a redesign in their own words. In Claude Code, a hook notes this on every Artifact page call and refuses a page with a false quote. Codex has no Artifact tool.
+A proposed change to an existing screen = before and after captures of the real app from an isolated checkout, never a hand-made mock. Exception: a [free redesign mockup](../../he-plan/references/ux.md) that the person asked for in their own words. In Claude Code a hook notes this on each Artifact page call and refuses a false quote; Codex has no such tool.
 
 Proof: check
 
