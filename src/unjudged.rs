@@ -198,6 +198,17 @@ fn places(kind: &str, files: &[&str]) -> Option<String> {
     Some(format!("{} {kind} {word}, first {first}", files.len()))
 }
 
+/// Programs of the older Hard Eng, which came with it and are no code of the project.
+const OLDER: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
+
+fn is_older_hard_eng(changes: &[Change], path: &str) -> bool {
+    let is_one = |change: &Change| {
+        let name = change.path.strip_prefix(".hooks/");
+        name.is_some_and(|name| OLDER.contains(&name))
+    };
+    path.starts_with(".hooks/") && changes.iter().any(is_one)
+}
+
 /// One line for each language and each package. The text before the first comma stays the same while the cause does.
 pub(crate) fn lines(
     changes: &[Change],
@@ -209,7 +220,9 @@ pub(crate) fn lines(
         changes
             .iter()
             .map(|change| change.path.as_str())
-            .filter(|path| !has_modules_folder(path) && is_one(path))
+            .filter(|path| {
+                !has_modules_folder(path) && is_one(path) && !is_older_hard_eng(changes, path)
+            })
             .collect()
     };
     let mut lines = Vec::new();
