@@ -5548,6 +5548,11 @@ fn a_list_that_is_not_read_an_empty_list_and_a_list_with_jobs_are_three_states_o
             want.replace("covered", "run"),
             "{case}, with a gap"
         );
+        assert_eq!(
+            Parts::of(&listed, same_tree, &[], &[]).to_string(),
+            want.replace("covered", "run"),
+            "{case}, with no verdict"
+        );
     }
 }
 
