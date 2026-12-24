@@ -262,7 +262,10 @@ fn append(object: &CstObject, key: &str, entries: &[String]) -> Result<(), Strin
             }
         }
         None => {
-            object.append(key, CstInputValue::Array(values.collect()));
+            let held = object.append(key, CstInputValue::Array(values.collect()));
+            if let Some(list) = held.array_value().filter(|_| key == "files") {
+                list.ensure_multiline();
+            }
         }
     }
     Ok(())
