@@ -214,6 +214,7 @@ fn only_a_page_that_stands_still_is_measured() {
     for (result, found) in [
         ("still", Ok(())),
         ("moving", Err(Unread::PageIsMoving)),
+        ("loading", Err(Unread::PageIsLoading)),
         ("", Err(Unread::AnswerForm)),
     ] {
         assert_eq!(is_still(&told(&json!({ "result": result }))), found);

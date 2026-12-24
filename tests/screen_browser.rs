@@ -485,12 +485,13 @@ fn a_page_that_ends_somewhere_else_or_shows_nothing_is_never_a_pass() -> Fine {
         &head,
         &["--route", "/a", "--route", "/b", "--route", "/c"],
     )?;
-    let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool()?, None) else {
+    let told = run(&plan, &tool()?, None);
+    let Err(Stopped::NotMeasured(missed) | Stopped::AlsoNew(missed, _)) = told else {
         return Err("a pass".into());
     };
     let causes: Vec<_> = missed
         .iter()
-        .map(|one| (one.route.as_str(), one.why))
+        .map(|one| (one.route.as_str(), one.why.clone()))
         .collect();
     let expected = [
         ("/a", Why::Unread(Unread::PageMoved)),
@@ -521,7 +522,7 @@ fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
         (
             "/dead-counter",
             html(&format!(
-                "<p id=p>x</p><script>p.textContent=Math.random()</script>{BUTTON}"
+                "<p id=p>x</p><script>p.textContent=crypto.randomUUID()</script>{BUTTON}"
             )),
         ),
     ]);
@@ -537,13 +538,16 @@ fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
     }
     for (route, why) in [
         ("/dead", Why::SameAsPlain),
-        ("/dead-counter", Why::Unstable),
+        (
+            "/dead-counter",
+            Why::Unstable(vec!["body > p:nth-child(2)".into()]),
+        ),
     ] {
         let (plan, _) = state(route, "#b")?;
         let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool, None) else {
             return Err(format!("{route}: a dead button is a state").into());
         };
-        let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
+        let causes: Vec<Why> = missed.iter().map(|one| one.why.clone()).collect();
         assert_eq!(causes, vec![why], "{route}");
     }
     let keys = |route| {
@@ -760,5 +764,58 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
         let text = told()?;
         assert!(text.contains(wanted), "{text}");
     }
+    Ok(())
+}
+
+/// #1457, #1435, #1480: each opening of a page is a new browser with the same random values.
+#[test]
+fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> Fine {
+    let random = format!(
+        "{BUTTON}<p id=p>x</p><p id=q hidden>shown</p><script>p.textContent=Math.random();p.style.width=Math.random()*200+'px';b.onclick=()=>{{q.hidden=false}}</script>"
+    );
+    let memory = format!(
+        "{BUTTON}<p id=q hidden>shown</p><script>b.onclick=()=>{{q.hidden=false}};if(localStorage.seen||document.cookie)document.body.append('again');localStorage.seen=1;document.cookie='seen=1'</script>"
+    );
+    let pages = BTreeMap::from([("/random", html(&random)), ("/memory", html(&memory))]);
+    let (base, head) = (serve(pages.clone())?, serve(pages)?);
+    let step = ["--state", "open", "--click", "#b"];
+    let words = [
+        &["--route", "/random"],
+        &step[..],
+        &["--route", "/memory"],
+        &step,
+    ]
+    .concat();
+    let plan = plan(&base, &head, &[&words[..], &["--width", "800"]].concat())?;
+    let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
+    assert_eq!((told.measured, told.changed), (16, vec![]));
+    Ok(())
+}
+
+/// #1438
+#[test]
+fn a_page_that_never_stops_changing_is_no_capture() -> Fine {
+    let busy =
+        "<p id=p>0</p><script>setInterval(()=>{p.textContent=1+Number(p.textContent)},1)</script>";
+    let rows = [("/busy", "<p>a</p>".to_owned(), busy.to_owned())];
+    let told = compared(&rows).err().ok_or("a pass")?.to_string();
+    assert!(told.contains("PageChanges"), "{told}");
+    Ok(())
+}
+
+/// #1046: a move of one pixel is a change, and an equal page is none.
+#[test]
+fn a_move_of_any_size_is_told_and_an_equal_page_is_not() -> Fine {
+    let moved = |pixels| format!("<div style='margin-left:{pixels}px'><p>a</p></div>");
+    let rows = [
+        ("/same", moved(0), moved(0)),
+        ("/one", moved(0), moved(1)),
+        ("/four", moved(0), moved(4)),
+        ("/far", moved(0), moved(64)),
+    ];
+    let told = compared(&rows)?;
+    let changed: Vec<&str> = told.changed.iter().map(|place| place.0.as_str()).collect();
+    assert_eq!(changed, ["/far", "/four", "/one"]);
+    assert!(!told.judged.blocks());
     Ok(())
 }
