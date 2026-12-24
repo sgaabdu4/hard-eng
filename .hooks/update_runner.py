@@ -124,9 +124,8 @@ def revision_at(root: Path, ref: str) -> str | None:
 
 def shipping_base(root: Path) -> str | None:
     try:
-        base = json.loads((root / "hard-eng.gates.json").read_text())["shipping"][
-            "base"
-        ]
+        gates = json.loads((root / "hard-eng.gates.json").read_text())
+        base = gates["shipping"]["base"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return base if isinstance(base, str) else None
