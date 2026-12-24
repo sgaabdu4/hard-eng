@@ -178,17 +178,11 @@ def test_two_commits_of_this_tool_share_the_record_of_the_standard_case(
     setup = tool_setup.yaml_python
 
     def run_as(revision: str) -> list[str]:
-        monkeypatch.setattr(
-            tool_setup,
-            "yaml_python",
-            lambda *words: [
-                sys.executable,
-                "-c",
-                OTHER_CHECKOUT,
-                revision,
-                *setup(*words),
-            ],
-        )
+        def other_setup(*words: str) -> list[str]:
+            run = [sys.executable, "-c", OTHER_CHECKOUT, revision]
+            return [*run, *setup(*words)]
+
+        monkeypatch.setattr(tool_setup, "yaml_python", other_setup)
         words = ["--source", str(runs.source), "--base", runs.base, "--head", runs.head]
         entries = ["--entry", "session", "--entry", "guard"]
         assert hook_work.main([*words, *OPTIONS, *entries]) == 0
