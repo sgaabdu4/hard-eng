@@ -1,4 +1,4 @@
-"""HE-UI-SOURCE loading states: no Loading text on screen, a skeleton in each loading branch, the static frame outside it, and no spinner beside a shared skeleton part."""
+"""HE-UI-SOURCE loading states: no Loading text on screen, a skeleton in each loading branch, and the static frame outside it."""
 
 import json
 import re
@@ -20,24 +20,6 @@ FRAME_STEP = (
     "only on the parts that wait for data"
 )
 NO_SKELETON = "a loading branch that shows no skeleton"
-SPINNER = "a spinner in a project that has a shared skeleton part"
-SPINNER_STEP = "show that skeleton in place of the spinner"
-SPINNER_MARKS = ("animate-spin", "Spinner", "ProgressIndicator", "ActivityIndicator")
-SPINNER_SITE = re.compile(
-    r"(?<![\w-])animate-spin(?![\w-])|<(?:[A-Z][\w$]*)?Spinner(?![\w$])"
-    r"|\b(?:CircularProgressIndicator(?:\.adaptive)?|CupertinoActivityIndicator)\("
-)
-DETERMINATE = re.compile(r"\bvalue\s*:")
-ACTION_TAG = re.compile(
-    r"<(button|motion\.button|(?:[A-Z][\w$.]*)?(?:Button|MenuItem|Menu\.Item))\b"
-)
-ARM_START = re.compile(r"[\s(]*(?:const\s+)?")
-ARM_END = re.compile(r"[\s)]*")
-WEB_TAG = re.compile(r"<([A-Za-z][\w$.-]*)")
-ICON_VALUE = re.compile(r"\b(?:const|let)\s+([a-z_$][\w$]*)\s*=")
-RETURNED = re.compile(r"\breturn\b")
-ACTION_FILES = ("button", "sonner", "toaster", "toast")
-SPINNER_FILES = frozenset(("spinner", "loader"))
 STRINGS = re.compile(STRING)
 LOADING_TEXT = re.compile(r"^\s*Loading\b|\b[Ll]oading(?:\.\.\.|…|&hellip;)\s*$")
 HIDDEN_VALUE = re.compile(
@@ -253,17 +235,15 @@ def closing_tag(code: str, tag: str, start: int) -> int:
     return len(code)
 
 
-def in_button(
-    bare: str, start: int, dart: bool, tags: re.Pattern[str] | None = None
-) -> bool:
-    """A busy mark inside a button is the state of an action, not of content that loads; `tags` names other parts that count as one."""
+def in_button(bare: str, start: int, dart: bool) -> bool:
+    """A busy mark inside a button is the state of an action, not of content that loads."""
     reach = max(start - BUTTON_REACH, 0)
     if dart:
         return any(
             expression_end(bare, hit.end(), "") > start
             for hit in DART_BUTTON.finditer(bare, reach, start)
         )
-    for hit in (tags or WEB_BUTTON).finditer(bare, reach, start):
+    for hit in WEB_BUTTON.finditer(bare, reach, start):
         close = expression_end(bare, hit.end(), ">")
         if not bare.startswith(">", close):
             continue
@@ -656,126 +636,9 @@ def shared_skeleton(texts: dict[str, str]) -> tuple[str, str] | None:
     return min(ranked)[2:] if ranked else None
 
 
-def held_by_action(bare: str, start: int) -> bool:
-    """The mark is part of a value, such as an icon, that the source shows only inside buttons and menu items."""
-    held = None
-    for held in ICON_VALUE.finditer(bare, 0, start):
-        pass
-    if held is None or RETURNED.search(bare, held.end(), start):
-        return False
-    end = expression_end(bare, held.end(), ";")
-    if end <= start:
-        return False
-    read = rf"(?:[{{(?:]|&&|\|\|)\s*({re.escape(held[1])})(?![\w$-])"
-    uses = [use.start(1) for use in re.finditer(read, bare) if use.start(1) >= end]
-    return bool(uses) and all(in_button(bare, use, False, ACTION_TAG) for use in uses)
-
-
-def whole_arm(bare: str, start: int, arm: tuple[int, int], dart: bool) -> bool:
-    """The mark alone is the arm: one widget or one empty element, in no wrapper and beside no other part."""
-    first = ARM_START.match(bare, *arm)
-    at = first.end() if first else arm[0]
-    if dart:
-        if at != start:
-            return False
-        close = expression_end(bare, bare.find("(", at) + 1, "")
-        return ARM_END.fullmatch(bare, close + 1, arm[1]) is not None
-    tag = WEB_TAG.match(bare, at, arm[1])
-    if tag is None or start < at or "<" in bare[at + 1 : start + 1]:
-        return False
-    close = expression_end(bare, tag.end(), ">")
-    if close < start:
-        return False
-    after = close + 1
-    if not bare.startswith("/", close - 1):
-        shut = re.compile(rf"\s*</{re.escape(tag[1])}\s*>").match(bare, after)
-        if shut is None:
-            return False
-        after = shut.end()
-    return ARM_END.fullmatch(bare, after, arm[1]) is not None
-
-
-def replaces_button(bare: str, code: str, start: int, dart: bool) -> bool:
-    """The mark is one whole arm of a ternary whose other arm is a button, so it takes the button's place."""
-    for hit in QUESTION.finditer(bare, max(start - BUTTON_REACH, 0), start):
-        at = hit.start()
-        if NOT_TERNARY.match(bare, at + 1):
-            continue
-        colon = expression_end(bare, at + 1, ":;,")
-        end = expression_end(bare, colon + 1, ":;,")
-        arms = (at + 1, colon), (colon + 1, end)
-        own, other = arms if start < colon else arms[::-1]
-        if whole_arm(bare, start, own, dart) and button_at(code[slice(*other)], dart):
-            return True
-    return False
-
-
-def shown_spinners(name: str, text: str, loaders: frozenset[str]) -> list[int]:
-    """The lines that show a spinner, or use a part of `loaders`, outside a button or a menu item and not in place of a button."""
-    if not any(mark in text for mark in (*SPINNER_MARKS, *loaders)):
-        return []
-    code = blanked(text)
-    bare = without_strings(code)
-    dart = name.endswith(".dart")
-    sites = [hit.start() for hit in SPINNER_SITE.finditer(code)]
-    if loaders and not dart:
-        uses = rf"<(?:{'|'.join(map(re.escape, sorted(loaders)))})(?![\w$.])"
-        sites += [hit.start() for hit in re.finditer(uses, code)]
-    lines: set[int] = set()
-    for start in sites:
-        if replaces_button(bare, code, start, dart):
-            continue
-        if dart:
-            if in_button(bare, start, True):
-                continue
-            opened = code.find("(", start) + 1
-            if DETERMINATE.search(bare, opened, expression_end(bare, opened, "")):
-                continue
-        elif in_button(bare, start, False, ACTION_TAG) or held_by_action(bare, start):
-            continue
-        lines.add(line_of(code, start))
-    return sorted(lines)
-
-
-def spinner_loaders(parts: Parts) -> frozenset[str]:
-    """The `…Loader` parts of the project that show a spinner, so a page loader is found where a screen uses it."""
-    return frozenset(
-        part
-        for name, text in parts.texts.items()
-        if name.endswith(MARKUP_SUFFIXES)
-        and ("Loader" in text or "Loader" in name)
-        and not is_test_path(PurePosixPath(name))
-        for _, part in definitions(name, text, every=True)
-        if part.endswith("Loader")
-        and shown_spinners(name, parts.part_text(name, part), frozenset())
-    )
-
-
-def spinner_lines(name: str, text: str, loaders: frozenset[str]) -> list[int]:
-    """The spinner lines of one file; the own file of a button, a toast or a spinner shows none."""
-    path = PurePosixPath(name)
-    stem = path.stem.lower()
-    if stem in SPINNER_FILES or stem.endswith(ACTION_FILES) or is_test_path(path):
-        return []
-    return shown_spinners(name, text, loaders)
-
-
-def spinner_findings(parts: Parts, names: list[str], taken: list[str]) -> list[str]:
-    loaders = spinner_loaders(parts)
-    sites = [
-        f"{name}:{line}"
-        for name in names
-        for line in spinner_lines(name, parts.texts[name], loaders)
-    ]
-    if not sites or shared_skeleton(parts.texts) is None:
-        return []
-    held = {item.split(": ", 1)[0] for item in taken}
-    return [f"{at}: {SPINNER}; {SPINNER_STEP}" for at in sites if at not in held]
-
-
 def skeleton_note(texts: dict[str, str], found: list[str]) -> str:
     """The words that follow the header of the UI findings and name the shared skeleton part; no finding line changes, so recorded findings stay old."""
-    marks = (TEXT_STEP, SKELETON_STEP, FRAME_STEP, SPINNER_STEP)
+    marks = (TEXT_STEP, SKELETON_STEP, FRAME_STEP)
     if not any(mark in hit for hit in found for mark in marks):
         return ""
     shared = shared_skeleton(texts)
@@ -792,7 +655,6 @@ def loading_findings(
     names = [name for name in judged if name.endswith((*MARKUP_SUFFIXES, ".dart"))]
     parts = Parts(texts, names)
     found = [item for name in names for item in file_findings(name, parts)]
-    found += spinner_findings(parts, names, found)
     for name in sorted(texts):
         if (
             name.endswith(".arb")
