@@ -493,6 +493,12 @@ fn an_address_in_two_parts_and_an_import_with_a_longer_path_count() -> Tested {
                 "responses.create",
             ),
             (
+                "src/deno.ts",
+                "import OpenAI from \"https://esm.sh/openai?target=deno\";\nexport const a = () => c.responses.create(request);\n",
+                2,
+                "responses.create",
+            ),
+            (
                 "src/b.ts",
                 "const ai = await import(\"openai\");\nexport const a = () => c.responses.create(request);\n",
                 2,
@@ -541,6 +547,9 @@ fn a_long_text_that_is_no_prose_is_no_prompt_and_joined_texts_are_one() -> Teste
     let pattern =
         "january|february|march|april|may|june|july|august|september|october|november|december";
     lab.commit(&[("app/a.py", &format!("{start}MONTH = \"{pattern}\"\n"))])?;
+    assert_eq!(lab.places()?, Vec::<String>::new());
+    let label = "It is a text of nine words but short.";
+    lab.commit(&[("app/a.py", &format!("{start}LABEL = \"{label}\"\n"))])?;
     assert_eq!(lab.places()?, Vec::<String>::new());
     let joined = "RULES = (\n    \"Answer the question of the customer \"\n    \"in one short line and never name \"\n    \"a price that is not in the list.\"\n)\n";
     lab.commit(&[("app/a.py", &format!("{start}{joined}"))])?;
