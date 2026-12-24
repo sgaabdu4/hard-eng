@@ -214,3 +214,130 @@ fn a_deploy_after_the_close_of_a_request_that_each_open_one_starts_now_is_new() 
     let old = "own-rules: 2 old findings on lines that this change does not touch";
     assert_said(&repo, &[found, told, old], Outcome::Failure)
 }
+
+const CLAUDE_LIST: &str = ".mcp.json";
+const CODEX_LIST: &str = ".codex/config.toml";
+const ANTIGRAVITY_LIST: &str = ".agents/mcp_config.json";
+const BROKEN: &str = "server-list-broken: a client cannot start with this list. Repair the entry that the line below the findings names";
+const DIFFER: &str = "server-lists-differ: the clients of this project get other servers. Write the entry in each list, or keep it switched off there";
+
+#[test]
+fn a_server_list_that_codex_cannot_load_blocks() -> Fine {
+    let mut repo = ready("server-list-broken")?;
+    put(
+        &repo,
+        CODEX_LIST,
+        "[mcp_servers.old]\nurl = \"https://a.example/mcp\"\n",
+    )?;
+    commit(&mut repo)?;
+    let both = "[mcp_servers.old]\nurl = \"https://a.example/mcp\"\n\n[mcp_servers.new]\nurl = \"https://b.example/mcp\"\ncommand = \"npx\"\n";
+    put(&repo, CODEX_LIST, both)?;
+    let found = format!(".codex/config.toml:4 {BROKEN} (own-rules)");
+    let told = "own-rules: .codex/config.toml: the server `new` has both `url` and `command`, and Codex refuses the whole file";
+    assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    put(&repo, CODEX_LIST, "[mcp_servers.old\n")?;
+    let found = format!(".codex/config.toml:1 {BROKEN} (own-rules)");
+    let told = "own-rules: .codex/config.toml: it does not parse";
+    assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    put(&repo, CODEX_LIST, both)?;
+    commit(&mut repo)?;
+    repo.append(CODEX_LIST, "\n[mcp_servers.third]\ncommand = \"npx\"\n")?;
+    assert_said(&repo, &[OLD], Outcome::Success)
+}
+
+#[test]
+fn a_server_that_one_client_gets_and_another_does_not_blocks() -> Fine {
+    let mut repo = ready("server-lists-differ")?;
+    let claude = "{\n  \"mcpServers\": {\n    \"docs\": { \"type\": \"http\", \"url\": \"https://docs.example/mcp\" }\n  }\n}\n";
+    put(&repo, CLAUDE_LIST, claude)?;
+    put(
+        &repo,
+        CODEX_LIST,
+        "[mcp_servers.docs]\nurl = \"https://docs.example/mcp/\"\n",
+    )?;
+    put(
+        &repo,
+        ANTIGRAVITY_LIST,
+        "{\n  \"mcpServers\": {\n    \"docs\": { \"serverUrl\": \"https://docs.example/mcp\" }\n  }\n}\n",
+    )?;
+    commit(&mut repo)?;
+    put(&repo, "settings/a.yml", "a: 1\n")?;
+    assert_said(&repo, &[], Outcome::Success)?;
+
+    let more = claude.replace(
+        " }\n  }\n}",
+        " },\n    \"db\": { \"command\": \"npx\", \"args\": [\"-y\", \"@shop/db-mcp@1.2.0\"], \"env\": { \"KEY\": \"${SECRET}\" } }\n  }\n}",
+    );
+    put(&repo, CLAUDE_LIST, &more)?;
+    let found = format!(".mcp.json:4 {DIFFER} (own-rules)");
+    assert_said(
+        &repo,
+        &[
+            &found,
+            "own-rules: .mcp.json: the server `db` is missing in .agents/mcp_config.json",
+            "own-rules: .mcp.json: the server `db` is missing in .codex/config.toml",
+        ],
+        Outcome::Failure,
+    )?;
+
+    put(
+        &repo,
+        CODEX_LIST,
+        "[mcp_servers.docs]\nurl = \"https://other.example/mcp\"\n\n[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"-y\", \"@shop/db-mcp@1.1.0\"]\n",
+    )?;
+    put(
+        &repo,
+        ANTIGRAVITY_LIST,
+        "{\n  \"mcpServers\": {\n    \"docs\": { \"serverUrl\": \"https://docs.example/mcp\" },\n    \"db\": { \"command\": \"npx\", \"disabled\": true }\n  }\n}\n",
+    )?;
+    let (db, docs) = (
+        format!(".codex/config.toml:4 {DIFFER} (own-rules)"),
+        format!(".codex/config.toml:1 {DIFFER} (own-rules)"),
+    );
+    assert_said(
+        &repo,
+        &[
+            &docs,
+            &db,
+            "own-rules: .codex/config.toml: the server `db` has @shop/db-mcp@1.1.0, and .mcp.json has @shop/db-mcp@1.2.0",
+            "own-rules: .codex/config.toml: the server `docs` goes to another address than in .mcp.json",
+        ],
+        Outcome::Failure,
+    )?;
+    put(
+        &repo,
+        CODEX_LIST,
+        "[mcp_servers.docs]\nurl = \"https://docs.example/mcp\"\n\n[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"@shop/db-mcp@1.2.0\"]\n",
+    )?;
+    assert_said(&repo, &[], Outcome::Success)
+}
+
+#[test]
+fn a_server_that_only_one_client_can_use_and_a_project_with_one_list_pass() -> Fine {
+    let mut repo = ready("server-lists-alone")?;
+    put(
+        &repo,
+        CLAUDE_LIST,
+        "{\"mcpServers\": {\"a\": {\"command\": \"npx\"}}}\n",
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        CLAUDE_LIST,
+        "{\"mcpServers\": {\"a\": {\"command\": \"npx\"}, \"b\": {\"command\": \"uvx\"}}}\n",
+    )?;
+    assert_said(&repo, &[], Outcome::Success)?;
+    put(
+        &repo,
+        CLAUDE_LIST,
+        "{\"mcpServers\": {\"a\": {\"command\": \"npx\"}, \"b\": {\"type\": \"sse\", \"url\": \"https://a.example/sse\"}}}\n",
+    )?;
+    put(
+        &repo,
+        CODEX_LIST,
+        "model = \"x\"\n\n[mcp_servers.a]\ncommand = \"npx\"\nenabled = false\n",
+    )?;
+    assert_said(&repo, &[], Outcome::Success)?;
+    put(&repo, CODEX_LIST, "model = \"x\"\n")?;
+    assert_said(&repo, &[], Outcome::Success)
+}

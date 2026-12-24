@@ -7,6 +7,7 @@ use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::self_start;
+use crate::server_lists;
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +74,9 @@ pub(crate) struct Run<'a> {
 }
 
 pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
-    !has_modules_folder(path) && !foreign::is_foreign(root, path) && rules::reading(path).is_some()
+    !has_modules_folder(path)
+        && !foreign::is_foreign(root, path)
+        && (rules::reading(path).is_some() || server_lists::is_list(path))
 }
 
 fn ruled<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
@@ -419,6 +422,7 @@ struct Judged {
     not_judged: BTreeMap<&'static str, BTreeSet<String>>,
     deploys: Weighed,
     self_starts: self_start::Weighed,
+    servers: server_lists::Weighed,
 }
 
 impl Judged {
@@ -514,6 +518,7 @@ impl Judged {
         }
         notes.extend(self.deploys.notes());
         notes.extend(self.self_starts.notes());
+        notes.extend(self.servers.notes());
         if self.old > 0 {
             let word = if self.old == 1 { "finding" } else { "findings" };
             notes.push(format!(
@@ -641,6 +646,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
+    let servers = server_lists::weigh(run.root, run.base, run.changes)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     let Scanned { found, partial } = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
@@ -712,6 +718,11 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&found.file, found.line, self_start::RULE);
     }
     judged.self_starts = starts;
+    judged.old += servers.old;
+    for found in &servers.new {
+        judged.block(&found.file, found.line, found.rule);
+    }
+    judged.servers = servers;
     local_backend::judge(
         run.root,
         run.changes,
