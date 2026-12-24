@@ -1743,6 +1743,42 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
 }
 
 #[test]
+fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Tested {
+    let project = Project::new("plan-which-rule")?;
+    let with = |rule: &str| {
+        criteria(&[format!(
+            r#"{{"id":"ruled","text":"It holds","proof":{{"kind":"rule","rule":"{rule}"}}}}"#
+        )])
+    };
+    for rule in ["python-dead-code-ast", "production-deploy-by-branch"] {
+        project.commit(&[(CRITERIA, &with(rule))])?;
+        project.plan("plan")?.says(0, &["in form"]);
+        project.plan("verify")?.says(
+            1,
+            &[&format!(
+                "names the rule {rule}, which no check reads, because the project holds no file for it"
+            )],
+        );
+    }
+    let deploy = "on:\n  push:\n    branches: [main]\njobs:\n  ship: { runs-on: ubuntu-latest, steps: [{ run: ./deploy.sh }] }\n";
+    project.commit(&[
+        (".github/workflows/deploy.yml", deploy),
+        ("tool.py", "print(1)\n"),
+    ])?;
+    for rule in [
+        "python-dead-code-ast",
+        "production-deploy-by-branch",
+        "production-deploy-by-request",
+        "deploy-runs-mix",
+        "deploy-repeats",
+    ] {
+        project.commit(&[(CRITERIA, &with(rule))])?;
+        project.plan("verify")?.says(0, &["verified 1 rows"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
     let project = Project::new("plan-unread-rule")?;
     for rule in ["ui-atomic-layers", "ui-typed-values"] {
