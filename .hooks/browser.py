@@ -230,8 +230,6 @@ const unread = (root) => [...root.querySelectorAll("*")].reduce((count, element)
 }, 0);
 return unread(document);
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
-
-
 DOCUMENT_STATE = "[document.contentType, window.hardEngMasked === true]"
 RESTORE_MOVED = "window.hardEngMoved.splice(0).forEach(([element, style]) => style === null ? element.removeAttribute('style') : (element.style.cssText = style));"
 AFTER_CAPTURE = (
@@ -602,11 +600,13 @@ def shoot_page(
 ) -> Path:
     """Measure the open page, hide personal data, draw rings and keep an image with its record; a capture adds the held page's blank flag and own findings, and the frame findings. `after_shot` reads the page as the picture shows it, before the fold probe taps it, and an error there keeps no image."""
     from browser_notes import measure_start, noted_steps, pointer_held, session_actions
+    from browser_states import refuse_other_build
     from ui_measure import write_record
 
     folder = output_folder(root)
     check_session_image(tool, root, session)
     require_readable_document(tool, folder, session)
+    refuse_other_build(tool, root, session)
     held_pointer = pointer_held(folder, session)
     if not held_pointer:
         require(run_tool(tool, folder, session, "mouse", "move", "-1", "-1"))

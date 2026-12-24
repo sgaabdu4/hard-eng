@@ -960,7 +960,7 @@ def write_record(
     unmoved: bool = False,
 ) -> Path:
     from browser_notes import loaded_address, opened_route
-    from capture_fresh import engine_pins
+    from capture_inputs import recorded_inputs
     from route_privacy import capture_location
 
     saved_route, route_redacted = capture_location(route)
@@ -971,7 +971,7 @@ def write_record(
         "findings": findings,
         "route": saved_route,
         **checkout_state(root),
-        "engine": engine_pins(),
+        **recorded_inputs(root),
     }
     if ring_boxes:
         payload["ring_boxes"] = list(ring_boxes)
