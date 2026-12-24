@@ -266,6 +266,44 @@ OLD_DART: Gate = {
 }
 
 
+def record_after_update(
+    runner: ModuleType,
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    old: Gate,
+    new: list[Gate],
+    before: Record,
+) -> Record:
+    """The record of an installed project after an update changes its shared gate `old` to `new`; the update PR check accepts it."""
+    gates = root / "hard-eng.gates.json"
+    gates.write_text(json.dumps({"packages": [], "shared": [old]}))
+    git(root, "config", "user.name", "Fixture")
+    git(root, "config", "user.email", "fixture@example.invalid")
+    (root / ".hooks").mkdir()
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
+    (root / ".hooks/tool_setup.py").write_text("TOOL_VERSIONS: dict[str, str] = {}\n")
+    (root / DEBT_FILE).write_text(before.text())
+    base = commit(root, "an older release recorded the scan text")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "switch", "-qc", UPDATE_BRANCH)
+    (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
+    gates.write_text(json.dumps({"packages": [], "shared": new}))
+    (root / DEBT_FILE).write_text(Record(before.gates, {}, None, "main").text())
+    commit(root, "Update Hard Eng")
+    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
+    monkeypatch.setattr(update, "verified_revision", answers(True))
+    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
+    assert runner.adopt(update=True) == 0
+    record = debt.load_record(root)
+    assert record is not None
+    git(root, "add", "--", DEBT_FILE)
+    git(root, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
+    with monkeypatch.context() as judge:
+        judge.setenv("GITHUB_ACTIONS", "true")
+        assert runner.adopt(judged=base) == 0
+    return record
+
+
 @pytest.mark.parametrize(
     ("old", "tool", "raw", "found"),
     [
@@ -305,41 +343,17 @@ def test_an_update_moves_a_raw_line_record_to_the_report_lines_and_ci_accepts_it
     for name in ("lib/domain/use.dart", "lib/ui/page.dart"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("void main() {}\n")
-    gates = tmp_path / "hard-eng.gates.json"
-    gates.write_text(json.dumps({"packages": [], "shared": [old]}))
-    git(tmp_path, "config", "user.name", "Fixture")
-    git(tmp_path, "config", "user.email", "fixture@example.invalid")
-    (tmp_path / ".hooks").mkdir()
-    (tmp_path / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-    (tmp_path / ".hooks/tool_setup.py").write_text(
-        "TOOL_VERSIONS: dict[str, str] = {}\n"
-    )
     key = "./lint:boundaries"
     before = Record({key: Counter(raw)}, {})
-    (tmp_path / DEBT_FILE).write_text(before.text())
-    base = commit(tmp_path, "an older release recorded the scan text")
-    git(tmp_path, "branch", "-f", "main", "HEAD")
-    git(tmp_path, "switch", "-qc", UPDATE_BRANCH)
-    (tmp_path / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
     language = "dart" if tool == "dart-decimate" else "javascript"
     updated: Group = {"path": ".", "language": language, "checks": [{**old}]}
     strict_scanner_flags(updated)
     adapt_boundaries(updated)
-    gates.write_text(json.dumps({"packages": [], "shared": updated["checks"]}))
-    (tmp_path / DEBT_FILE).write_text(Record(before.gates, {}, None, "main").text())
-    commit(tmp_path, "Update Hard Eng")
-    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
-    monkeypatch.setattr(update, "verified_revision", answers(True))
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
-    assert runner.adopt(update=True) == 0
-    record = debt.load_record(tmp_path)
-    assert record is not None
+    record = record_after_update(
+        runner, tmp_path, monkeypatch, old, updated["checks"], before
+    )
     assert record.gates == {key: Counter({found: 1})}
     assert record.schedules == [(2, 0), (1, 0)]
-    git(tmp_path, "add", "--", DEBT_FILE)
-    git(tmp_path, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert runner.adopt(judged=base) == 0
 
 
 def test_update_gives_a_shared_direct_fallow_gate_its_native_report(

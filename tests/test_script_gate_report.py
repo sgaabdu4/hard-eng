@@ -5,24 +5,18 @@ from collections import Counter
 from pathlib import Path
 from types import ModuleType
 
-import debt
 import gate_config
 import pytest
-import update
 from comments import validate_suppressions
-from conftest import commit, git
+from conftest import commit
 from debt import Record
-from gate_config import DEBT_FILE, SOURCE_FILE, Gate, GateConfig
+from gate_config import DEBT_FILE, Gate, GateConfig
 from gate_schedule import STATIC_RUN
 from reports import quick_groups
-from test_basic_mode import no_provisioning
 from test_comments import switch_root
-from test_debt_schedule import made_up_release
-from test_debt_update import answers
 from test_key_literals import KEY as PROVIDER_KEY
-from test_native_reports import FIXTURES, fake_tool
+from test_native_reports import FIXTURES, fake_tool, record_after_update
 from test_setup import repository
-from update_runner import UPDATE_BRANCH
 
 SCRIPT = "fallow --only dead-code,health --max-file-size 0 --fail-on-issues"
 REPORT = "coverage/fallow-lint-boundaries.json"
@@ -72,40 +66,14 @@ def test_an_update_moves_a_script_gate_text_record_to_the_report_lines(
     }
     tools = tmp_path_factory.mktemp("tools")
     fake_tool(tools, monkeypatch, "fallow", FIXTURES / "fallow/combined-unused-type", 1)
-    gates = tmp_path / "hard-eng.gates.json"
-    gates.write_text(json.dumps({"packages": [], "shared": [GATE]}))
     (tmp_path / "package.json").write_text(
         json.dumps({"scripts": {"lint:boundaries": SCRIPT}})
     )
-    git(tmp_path, "config", "user.name", "Fixture")
-    git(tmp_path, "config", "user.email", "fixture@example.invalid")
-    (tmp_path / ".hooks").mkdir()
-    (tmp_path / SOURCE_FILE).write_text(json.dumps({"revision": "a" * 40}))
-    (tmp_path / ".hooks/tool_setup.py").write_text(
-        "TOOL_VERSIONS: dict[str, str] = {}\n"
-    )
-    before = Record({KEY: Counter(TEXT_RECORD)}, {})
-    (tmp_path / DEBT_FILE).write_text(before.text())
-    base = commit(tmp_path, "an older release recorded the scan text")
-    git(tmp_path, "branch", "-f", "main", "HEAD")
-    git(tmp_path, "switch", "-qc", UPDATE_BRANCH)
-    (tmp_path / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
-    gates.write_text(json.dumps({"packages": [], "shared": [updated]}))
-    (tmp_path / DEBT_FILE).write_text(Record(before.gates, {}, None, "main").text())
-    commit(tmp_path, "Update Hard Eng")
-    made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
-    monkeypatch.setattr(update, "verified_revision", answers(True))
-    monkeypatch.setattr(runner, "provision_tools", no_provisioning)
     # One gate stands for the project, so no package group is asked of its manifest.
     monkeypatch.setattr(gate_config, "package_manifests", lambda *_: set[object]())
-    assert runner.adopt(update=True) == 0
-    record = debt.load_record(tmp_path)
-    assert record is not None
+    before = Record({KEY: Counter(TEXT_RECORD)}, {})
+    record = record_after_update(runner, tmp_path, monkeypatch, GATE, [updated], before)
     assert record.gates == {KEY: Counter({FOUND: 1})}
-    git(tmp_path, "add", "--", DEBT_FILE)
-    git(tmp_path, "commit", "-q", "--amend", "--no-edit", "--only", "--", DEBT_FILE)
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    assert runner.adopt(judged=base) == 0
 
 
 RUN = ["bun", "run", "scan"]
