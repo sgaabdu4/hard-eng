@@ -585,7 +585,7 @@ def repair_checkout(root: Path, previous: str) -> tuple[str, frozenset[str]]:
 
     import hook_chain
     import update
-    from ci_setup import GATES_FILE, without_workflow_gates
+    from gates_layout import GATES_FILE, without_workflow_gates
 
     hook_chain.install_worktree_hook(root)
     needs_hook = update.pre_push_missing(root) or hook_chain.foreign_hook(
