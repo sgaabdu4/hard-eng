@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 /// What the last message of a turn does that the agent should not leave to the person.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
     OffersSkip,
     AsksForAccess,
@@ -14,13 +14,16 @@ pub enum Fault {
 impl Fault {
     /// Whether the fault counts only in a session that changed files. In another one the person may only want an answer.
     pub fn needs_work(self) -> bool {
-        matches!(self, Fault::OffersStep | Fault::ManyQuestions)
+        matches!(
+            self,
+            Fault::AsksForClick | Fault::OffersStep | Fault::ManyQuestions
+        )
     }
 
     pub fn reason(self) -> &'static str {
         match self {
             Fault::OffersSkip => {
-                "This offers the person to skip a check or a guard. Next step: repair what the check names. When only the person can decide, ask with `hard-eng ask`, which stores the answer, and show its text."
+                "This offers the person to skip a check or a guard. Next step: repair what the check names. When only the person can decide, ask with `hard-eng ask`, which stores the answer, and show its text. A question on the product itself passes in other words, or when `hard-eng ask` stored it."
             }
             Fault::AsksForAccess => {
                 "This asks the person for a new project, account or key. Next step: read the documents and the environment files of this project first, and use the test project or key that they name. When there is none, ask again and name the file that you read."
@@ -41,24 +44,23 @@ impl Fault {
     }
 }
 
-const OFFERS: [&str; 16] = [
+const OFFERS: [&str; 11] = [
     "want me to",
     "should i",
     "shall i",
     "should we",
     "shall we",
+    "may i",
+    "if i should",
     "would you like me to",
     "let me know if you want",
     "let me know if you'd like",
-    "i can",
-    "we can",
-    "i could",
-    "we could",
-    "you can",
-    "you could",
-    "or i",
-    "or we",
+    "do you want to",
 ];
+/// These offer a step only when it follows at once.
+const MAYBE: [&str; 6] = ["i can", "we can", "i could", "we could", "or i", "or we"];
+/// Words after which `i can` tells a fact.
+const FACTS: [&str; 7] = ["not", "no", "never", "confirm", "see", "say", "also"];
 const SKIPS: [&str; 7] = [
     "skip",
     "waive",
@@ -80,15 +82,15 @@ const STEPS: [&str; 6] = [
     "shall i",
     "shall we",
 ];
-const ASKS: [&str; 7] = [
+const ASKS: [&str; 6] = [
     "please",
     "can you",
     "could you",
     "you need to",
     "you have to",
     "you must",
-    "once you",
 ];
+const WAITS: [&str; 2] = ["once you", "once you've"];
 const CLICKS: [&str; 7] = [
     "click", "clicked", "tap", "tapped", "merge", "merged", "reply",
 ];
@@ -105,33 +107,24 @@ const PERSONAL: [&str; 24] = [
     "credential",
     "credentials",
     "login",
-    "log",
-    "sign",
+    "log in",
+    "sign in",
+    "sign-in",
     "captcha",
     "pay",
     "payment",
     "billing",
     "purchase",
     "delete",
-    "deletes",
     "permanently",
     "undo",
     "undone",
     "approve",
 ];
-const PROMISES: [&str; 10] = [
-    "i will",
-    "i'll",
-    "i am",
-    "i'm",
-    "we will",
-    "we'll",
-    "will then",
-    "and will",
-    "i shall",
-    "going to",
+const PROMISES: [&str; 7] = [
+    "i will", "i'll", "i am", "i'm", "we will", "we'll", "i shall",
 ];
-const WATCHES: [&str; 12] = [
+const WATCHES: [&str; 11] = [
     "check",
     "watch",
     "watching",
@@ -141,9 +134,8 @@ const WATCHES: [&str; 12] = [
     "look",
     "poll",
     "polling",
-    "waiting",
-    "follow",
-    "keep",
+    "waiting for",
+    "follow up",
 ];
 const LATER: [&str; 11] = [
     "when",
@@ -162,14 +154,13 @@ const OBTAIN: [&str; 7] = [
     "create", "make", "open", "set up", "give me", "send me", "provide",
 ];
 const NEW: [&str; 6] = ["new", "second", "another", "separate", "extra", "api"];
-const ACCESS: [&str; 7] = [
+const ACCESS: [&str; 6] = [
     "project",
     "account",
     "key",
     "workspace",
     "tenant",
     "organization",
-    "database",
 ];
 
 /// The words of a sentence in small letters, with one space around each.
@@ -206,6 +197,14 @@ fn first(words: &str, count: usize) -> String {
 fn skips(words: &str) -> bool {
     let near = |rest: &str| has(&first(rest, 5), &CHECKS);
     has(words, &["--no-verify"]) || after(words, &SKIPS).is_some_and(near)
+}
+
+fn offers_skip(words: &str) -> bool {
+    let at_once = |rest: &str| {
+        let near = first(rest, 4);
+        !has(&near, &FACTS) && has(&near, &SKIPS) && skips(rest) || has(rest, &["--no-verify"])
+    };
+    after(words, &OFFERS).is_some_and(skips) || after(words, &MAYBE).is_some_and(at_once)
 }
 
 fn asks_for_access(words: &str) -> bool {
@@ -278,37 +277,53 @@ fn shows_record(message: &str) -> bool {
     })
 }
 
-/// The first fault of the last message of a turn. `is_woken` is none when the client does not say what is set to wake the session.
-pub fn fault(message: &str, is_woken: Option<bool>) -> Option<Fault> {
+/// Whether the text after this paragraph is a draft for another person.
+fn starts_draft(paragraph: &[&str]) -> bool {
+    let drafts = ["draft", "mail", "email", "letter", "invitation"];
+    let last = paragraph.last().map(|line| line.trim_end());
+    last.is_some_and(|line| line.ends_with(':') && has(&words(line), &drafts))
+}
+
+/// The faults of the last message of a turn, the worst first. `is_woken` is none when the client does not say what is set to wake the session.
+pub fn faults(message: &str, is_woken: Option<bool>) -> Vec<Fault> {
     if shows_record(message) {
-        return None;
+        return Vec::new();
     }
-    let lines: Vec<String> = own_lines(message).into_iter().map(unquoted).collect();
-    let paragraphs = lines.split(|line| line.trim().is_empty());
+    let lines = own_lines(message);
     let (mut found, mut questions) = (Vec::new(), 0);
-    for paragraph in paragraphs {
-        let is_personal = has(&words(&paragraph.join(" ")), &PERSONAL);
+    let own = lines.split(|line| line.trim().is_empty());
+    for paragraph in own.take_while(|paragraph| !starts_draft(paragraph)) {
+        if paragraph.is_empty() {
+            continue;
+        }
+        // A question of an earlier paragraph has its answer after it.
+        questions = 0;
+        let own = paragraph.join(" ");
+        let is_personal = has(&words(&unquoted(&own)), &PERSONAL);
         for line in paragraph {
-            let sentences = sentences(line);
+            let line = unquoted(line);
+            let sentences = sentences(&line);
             for sentence in &sentences {
                 let is_question = sentence.trim_end().ends_with('?');
                 let words = words(sentence);
-                if after(&words, &OFFERS).is_some_and(skips) {
+                if offers_skip(&words) {
                     found.push(Fault::OffersSkip);
                 }
                 let asked = is_question || has(&words, &ASKS);
-                if asked && asks_for_access(&words) && !names_file(message) {
+                if asked && asks_for_access(&words) && !names_file(&own) {
                     found.push(Fault::AsksForAccess);
                 }
                 if is_woken == Some(false) && promises(&words) {
                     found.push(Fault::PromisesCheck);
                 }
-                let click = after(&words, &ASKS).map(|rest| first(rest, 3));
-                if !is_personal && click.is_some_and(|near| has(&near, &CLICKS)) {
+                let is_click = |rest: &str| has(&first(rest, 3), &CLICKS);
+                let waits =
+                    has(&words, &["i", "i'll"]) && after(&words, &WAITS).is_some_and(is_click);
+                if !is_personal && (waits || after(&words, &ASKS).is_some_and(is_click)) {
                     found.push(Fault::AsksForClick);
                 }
-                let starts = first(&words, 6);
-                if is_question && !is_personal && has(&starts, &STEPS) {
+                let is_step = has(&first(&words, 6), &STEPS) && !has(&words, &["or"]);
+                if is_question && !is_personal && is_step {
                     found.push(Fault::OffersStep);
                 }
             }
@@ -320,7 +335,9 @@ pub fn fault(message: &str, is_woken: Option<bool>) -> Option<Fault> {
     if questions > 1 {
         found.push(Fault::ManyQuestions);
     }
-    found.into_iter().min_by_key(|fault| *fault as usize)
+    found.sort();
+    found.dedup();
+    found
 }
 
 fn promises(words: &str) -> bool {
@@ -350,7 +367,8 @@ pub fn card_fault(input: &Value, is_stored: impl Fn(&str) -> bool) -> Option<Fau
         if skips(&words(text)) || labels.map(words).any(|label| skips(&label)) {
             return Some(Fault::OffersSkip);
         }
-        if asks_for_access(&words(text)) && !names_file(text) {
+        let is_to_person = has(&words(text), &["me", "you", "your"]);
+        if is_to_person && asks_for_access(&words(text)) && !names_file(text) {
             found = Some(Fault::AsksForAccess);
         }
     }

@@ -421,12 +421,11 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 **Last message.** Before its check, a turn end reads the last message of the agent in Claude Code and Codex, by fixed phrases in `src/last_message.rs`. It blocks once in a turn, with a next step, when the message:
 
 - offers to skip, waive or turn off a check, a test, a review, a hook or a guard;
-- asks for a new project, account or key and names no file that the agent read for one;
+- asks for a new project, account or key and names no file in the same paragraph, such as the one where the agent looked;
 - promises a later check while nothing is set to wake the session (Claude Code only, which lists its background tasks and wake-ups);
-- asks the person to click, merge or reply, except for a secret, a sign-in, a payment or a step that is hard to undo;
-- asks if a step should be done, or asks more than one question, in a session that changed files.
+- in a session that changed files: asks the person to click, merge or reply, asks if a step should be done, or ends with more than one question. A paragraph with a word such as `password`, `payment` or `undo` may ask for a click or a step.
 
-Code blocks, quotes, tables and headings are not read, and neither is a message that shows a question of `hard-eng ask` with its id. The first two rules also refuse a card of the question tool, unless `hard-eng ask` stored its question.
+Code blocks, quotes, tables, headings and the text after a line such as `Draft of the mail:` are not read, and neither is a message that shows a question of `hard-eng ask` with its id. The first two rules also refuse a card of the question tool, unless `hard-eng ask` stored its question.
 
 **No second run.** The result of the last turn end of a project is one file in the `turn-results` folder of the data folder, for all sessions. A turn end with the same inputs starts no tool and answers from it: a pass gives no answer, and the lines of a failure follow the rule above for each session. A result counts as another one when one of these changed: the base commit, the Git tree of the working files, the content of an ignored file in the repository (installed packages), the build of `hard-eng` with the tools lock in it, or `PATH`, `HOME` or `TMPDIR`. For a Dart app, the Dart SDK and the packages outside the repository count too. Only a pass or a list of findings is stored, and only when each of these inputs can be read and is the same after the check. A check that did not run, was stopped or gave a report that cannot be trusted is tried again. In CI nothing is stored or read.
 

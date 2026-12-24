@@ -15,7 +15,7 @@ use event::{Client, Event, Kind, Reply, Said, Words};
 use serde_json::Value;
 use state::{Last, Slot, Subject};
 use std::fs;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -116,27 +116,42 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
+/// The first fault of the last message that holds in this session.
 fn said_fault(event: &Event, said: &Said) -> Option<Fault> {
-    let fault = last_message::fault(&said.message, said.is_woken)?;
-    let root = project(event).ok()?;
-    if fault.needs_work() {
-        let tree = git::TreeHasher::new(&root).hash().ok()?;
-        return (Slot::start(&event.session).read()? != tree).then_some(fault);
+    let faults = last_message::faults(&said.message, said.is_woken);
+    if faults.is_empty() {
+        return None;
     }
-    // The tools of a cloud session that wake it are not in the lists of the client.
-    let is_woken = || {
-        let text = said.transcript.as_ref();
-        let text = text.and_then(|path| fs::read_to_string(path).ok());
-        let text = text.unwrap_or_default();
-        [
-            "subscribe_pr_activity\"",
-            "send_later\"",
-            "create_trigger\"",
-        ]
-        .iter()
-        .any(|tool| text.contains(tool))
+    let root = project(event).ok()?;
+    let has_work = || {
+        let tree = git::TreeHasher::new(&root).hash().ok();
+        tree.is_some() && Slot::start(&event.session).read() != tree
     };
-    (fault != Fault::PromisesCheck || !is_woken()).then_some(fault)
+    faults.into_iter().find(|fault| {
+        if fault.needs_work() {
+            has_work()
+        } else {
+            *fault != Fault::PromisesCheck || !is_woken(said.transcript.as_deref())
+        }
+    })
+}
+
+/// Whether the session called a tool of a cloud session that wakes it. The client does not list these.
+fn is_woken(transcript: Option<&Path>) -> bool {
+    let tools = [
+        "subscribe_pr_activity\"",
+        "send_later\"",
+        "create_trigger\"",
+    ];
+    let Some(file) = transcript.and_then(|path| fs::File::open(path).ok()) else {
+        return false;
+    };
+    let lines = BufReader::new(file).split(b'\n').map_while(Result::ok);
+    lines.into_iter().any(|line| {
+        str::from_utf8(&line).is_ok_and(|line| {
+            line.contains("\"tool_use\"") && tools.iter().any(|tool| line.contains(tool))
+        })
+    })
 }
 
 fn session_start(event: &Event, is_new: bool) -> Option<String> {

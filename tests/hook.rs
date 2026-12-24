@@ -1809,7 +1809,7 @@ fn a_promised_check_needs_something_that_wakes_the_session() -> Tested {
     let transcript = scratch("hook-promise-said")?.join("said.jsonl");
     fs::write(
         &transcript,
-        r#"{"name":"mcp__cloud__subscribe_pr_activity"}"#,
+        "\u{e9}\n{\"type\":\"tool_use\",\"name\":\"mcp__cloud__subscribe_pr_activity\"}",
     )?;
     let mut watched = promise;
     watched["transcript_path"] = json!(transcript);
