@@ -1,5 +1,6 @@
 use crate::booking::Hashing;
 use crate::forms;
+use crate::project::Project;
 use crate::private::PrivateFolder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -597,13 +598,18 @@ struct Entry {
 }
 
 fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
+    let entries = compared_entries(root, &[base])?;
+    Ok(entries.into_iter().map(|(entry, _)| entry).collect())
+}
+
+/// With no side it compares the staged state with the working tree.
+fn compared_entries(root: &Path, sides: &[&str]) -> Result<Vec<(Entry, String)>, GitError> {
     let out = git(
         root,
-        &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], &[base, "--"]].concat(),
+        &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], sides, &["--"]].concat(),
         None,
     )?;
-    let entries = parse_entries(split_nul(&out)?)?;
-    Ok(entries.into_iter().map(|(entry, _)| entry).collect())
+    parse_entries(split_nul(&out)?)
 }
 
 /// Each entry with the object that the second side holds. `Entry` cannot hold it, because its debug text is part of the change identity.
@@ -2557,7 +2563,11 @@ pub(crate) fn commits(
     Ok(utf8(&out)?.lines().filter_map(commit).collect())
 }
 
-/// A file as a commit of the branch wrote it, when HEAD does not hold it in that state.
+/// Stands for the commit of a text that is only staged.
+pub(crate) const STAGED: &str = "0000000000000000000000000000000000000000";
+
+/// A file as a commit of the branch wrote it or as it is staged, when the working tree does not
+/// hold it in that state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Passed {
     /// It starts at `root`.
@@ -2651,17 +2661,65 @@ fn refuse_cut(root: &Path, base: &str, range: &[String]) -> Result<(), GitError>
     Ok(())
 }
 
-/// What the commits after `base` wrote and a later one changed again: a push sends it too, and no
-/// comparison of two trees shows it. The oldest commit names a state that several hold. A merge
-/// counts for the files that it made itself. What a shared branch of the remote holds is left out:
-/// nobody may write it again.
-pub(crate) fn passed(
-    root: &Path,
-    base: &str,
-    named: Option<&str>,
-) -> Result<Vec<Passed>, GitError> {
+/// What the commits after `base` wrote, or what is staged, and the working tree does not hold: a
+/// push sends it too, and no comparison with the files shows it. The oldest commit names a state
+/// that several hold. A merge counts for the files that it made itself. What a shared branch of the
+/// remote holds is left out: nobody may write it again. `has_commits`: HEAD is not `base`.
+pub(crate) fn passed(root: &Path, base: &str, has_commits: bool) -> Result<Vec<Passed>, GitError> {
+    let (staged, commits) = std::thread::scope(|scope| {
+        let commits = has_commits.then(|| scope.spawn(|| of_commits(root, base)));
+        let staged = only_staged(root);
+        (staged, commits.map_or_else(|| Ok(Vec::new()), joined))
+    });
+    let mut found = commits?;
+    for one in staged? {
+        let is_known = |other: &Passed| other.path == one.path && other.after == one.after;
+        if !found.iter().any(is_known) {
+            found.push(one);
+        }
+    }
+    if !found.is_empty() {
+        // What the base holds is sent already, also under another name.
+        let base = objects(root, base)?;
+        let sent: BTreeSet<&str> = base.values().map(String::as_str).collect();
+        found.retain(|one| !sent.contains(one.after.as_str()));
+    }
+    Ok(found)
+}
+
+/// The staged texts that neither HEAD nor the working tree holds.
+fn only_staged(root: &Path) -> Result<Vec<Passed>, GitError> {
+    let staged = compared_entries(root, &["--cached", "HEAD"])?;
+    if staged.is_empty() {
+        return Ok(Vec::new());
+    }
+    let edited: BTreeSet<String> = compared_entries(root, &[])?
+        .into_iter()
+        .map(|(entry, _)| entry.path)
+        .collect();
+    let has_text = |entry: &Entry| entry.dst_mode.starts_with("100") && entry.status != 'U';
+    Ok(staged
+        .into_iter()
+        .filter(|(entry, _)| has_text(entry) && edited.contains(&entry.path))
+        .map(|(entry, after)| Passed {
+            path: entry.path,
+            commit: STAGED.to_owned(),
+            before: vec![entry.src_sha],
+            after,
+        })
+        .collect())
+}
+
+/// Git writes zeros where a side has no object.
+fn is_no_object(id: &str) -> bool {
+    id.bytes().all(|digit| digit == b'0')
+}
+
+fn of_commits(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
+    // The settings of the change itself count for nothing here, or it could excuse itself.
+    let named = Project::base_branch_at(root, base);
     let mut range = vec![format!("{base}..HEAD")];
-    range.extend(shared_branches(root, named)?);
+    range.extend(shared_branches(root, named.as_deref())?);
     refuse_cut(root, base, &range)?;
     let mut args = vec![
         "log",
@@ -2684,18 +2742,18 @@ pub(crate) fn passed(
     }
     let prefix = prefix(root)?;
     let head = objects(root, "HEAD")?;
-    // What the base holds is sent already, also under another name.
-    let base = objects(root, base)?;
-    let sent: BTreeSet<&str> = base.values().map(String::as_str).collect();
+    let edited: BTreeSet<String> = raw_entries(root, "HEAD")?
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
     let mut seen = BTreeSet::new();
     found.retain_mut(|one| {
         let Some(path) = one.path.strip_prefix(&prefix) else {
             return false;
         };
         one.path = path.to_owned();
-        head.get(&one.path) != Some(&one.after)
-            && !sent.contains(one.after.as_str())
-            && seen.insert((one.path.clone(), one.after.clone()))
+        let is_here = head.get(&one.path) == Some(&one.after) && !edited.contains(&one.path);
+        !is_here && seen.insert((one.path.clone(), one.after.clone()))
     });
     Ok(found)
 }
@@ -2739,7 +2797,8 @@ pub(crate) struct Earlier {
     pub(crate) path: String,
     pub(crate) commit: String,
     pub(crate) content: Vec<u8>,
-    /// The lines that this commit added and that neither the base nor HEAD holds in the same file.
+    /// The lines that this commit added and that neither the base nor the working tree holds in the
+    /// same file.
     /// `None`: the content has no lines.
     pub(crate) lines: Option<BTreeSet<u32>>,
 }
@@ -2752,18 +2811,13 @@ pub(crate) fn earlier(
     if passed.is_empty() {
         return Ok(Vec::new());
     }
-    let sides = [objects(root, base)?, objects(root, "HEAD")?];
+    let old = objects(root, base)?;
     let mut ids = BTreeSet::new();
     for one in passed {
         ids.insert(one.after.as_str());
-        ids.extend(
-            sides
-                .iter()
-                .filter_map(|side| side.get(&one.path))
-                .map(String::as_str),
-        );
+        ids.extend(old.get(&one.path).map(String::as_str));
         let before = one.before.iter().map(String::as_str);
-        ids.extend(before.filter(|id| id.contains(|digit| digit != '0')));
+        ids.extend(before.filter(|id| !is_no_object(id)));
     }
     let ids: Vec<&str> = ids.into_iter().collect();
     let contents: BTreeMap<&str, Vec<u8>> = ids.iter().copied().zip(blobs(root, &ids)?).collect();
@@ -2773,8 +2827,11 @@ pub(crate) fn earlier(
     };
     let added = |one: &Passed| {
         let after = text(&one.after)?;
-        let known = sides.iter().filter_map(|side| text(side.get(&one.path)?));
-        let known: BTreeSet<&str> = known.flat_map(str::lines).collect();
+        let here = read_project_file(root, &one.path).unwrap_or_default();
+        let here = str::from_utf8(&here).unwrap_or_default();
+        let base = old.get(&one.path).and_then(|id| text(id));
+        let known = base.unwrap_or_default().lines().chain(here.lines());
+        let known: BTreeSet<&str> = known.collect();
         let mut lines: BTreeSet<u32> = (1..)
             .zip(after.lines())
             .filter(|(_, line)| !known.contains(line))

@@ -211,7 +211,7 @@ fn whole(after: &str) -> &str {
     whole.trim_end_matches([',', ';'])
 }
 
-fn offset(line: &str, column: u32) -> Option<usize> {
+pub(crate) fn offset(line: &str, column: u32) -> Option<usize> {
     let mut at = 1;
     for (offset, one) in line.char_indices() {
         if at == column {

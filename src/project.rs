@@ -1,3 +1,4 @@
+use crate::git;
 use crate::graph::{self, ONE_PACKAGE, Pick};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -87,7 +88,7 @@ impl fmt::Display for ProjectError {
 impl std::error::Error for ProjectError {}
 
 fn text(root: &Path) -> Result<String, ProjectError> {
-    let bytes = crate::git::read_project_file(root, FILE).ok_or_else(|| {
+    let bytes = git::read_project_file(root, FILE).ok_or_else(|| {
         ProjectError(format!(
             "{FILE} is missing, is not a regular file, or cannot be read"
         ))
@@ -136,6 +137,14 @@ impl Project {
             return Ok(None);
         }
         Project::partial(&text(root)?).map(Some)
+    }
+
+    /// The branch that the file of a commit names. A file that cannot be read there names none.
+    pub(crate) fn base_branch_at(root: &Path, commit: &str) -> Option<String> {
+        let bytes = git::blob_at(root, commit, FILE).ok()?;
+        Project::partial(str::from_utf8(&bytes).ok()?)
+            .ok()?
+            .base_branch
     }
 
     /// A file that may leave out its deploy map.
