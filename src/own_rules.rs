@@ -1,6 +1,7 @@
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
+use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
@@ -58,6 +59,7 @@ pub(crate) struct Run<'a> {
     pub(crate) tree: &'a str,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
+    pub(crate) reformatted: &'a Reformatted<'a>,
     pub(crate) texts: BTreeMap<String, Texts>,
 }
 
@@ -596,6 +598,30 @@ fn read(
     Ok([texts, bases])
 }
 
+/// Where only the format changed a line of a blamed file, that line is not fresh. The findings of
+/// its formatted base are the old ones too.
+fn reformat(
+    run: &Run<'_>,
+    engine: &Engine,
+    blamed: &BTreeSet<&str>,
+    fresh: &mut Fresh,
+) -> Result<BTreeMap<Group, BTreeSet<u32>>, CheckError> {
+    let Some(narrowed) = run.reformatted.narrowed(run.added, blamed)? else {
+        return Ok(BTreeMap::new());
+    };
+    let mut real = Fresh::of(&narrowed.added);
+    let mut tidy = Sources::new();
+    for (file, sides) in narrowed.files {
+        let lines = real
+            .0
+            .remove(&file)
+            .unwrap_or_else(|| Some(BTreeSet::new()));
+        fresh.0.insert(file.clone(), lines);
+        tidy.insert(file, sides.tidy.clone());
+    }
+    Ok(grouped(scan(engine, &tidy)?.found, &tidy))
+}
+
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
@@ -637,9 +663,18 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     bases.retain(|path, text| asked.contains(path) && !outgrows(path, text));
     let before = scan(&engine, &bases)?;
     let held = grouped(before.found, &bases);
-    judged.weigh(groups, &fresh, |file, rule, text| {
+    let count = |held: &BTreeMap<Group, BTreeSet<u32>>, file: &str, rule: &str, text: &str| {
         let group = (from(file), rule.to_owned(), text.to_owned());
         held.get(&group).map_or(0, BTreeSet::len)
+    };
+    let mut trial = Judged::default();
+    trial.weigh(groups.clone(), &fresh, |file, rule, text| {
+        count(&held, file, rule, text)
+    });
+    let blamed = trial.findings.iter().map(|(file, ..)| file.as_str());
+    let tidy_held = reformat(&run, &engine, &blamed.collect(), &mut fresh)?;
+    judged.weigh(groups, &fresh, |file, rule, text| {
+        count(&held, file, rule, text).max(count(&tidy_held, file, rule, text))
     });
     judged.unread(&partial, &texts, &fresh, |file| {
         let base = from(file);

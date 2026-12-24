@@ -9,6 +9,7 @@ use crate::own_format::Split;
 use crate::own_rules;
 use crate::react_use;
 use crate::record::{Evidence, Writer};
+use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules;
 use crate::store::{Lookup, Store};
@@ -16,6 +17,7 @@ use crate::supply::Answer;
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
+use crate::whole::some;
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, identity, io, os, unique, write_record,
 };
@@ -71,6 +73,7 @@ struct Context<'a> {
     tree: String,
     dir: PathBuf,
     bun: &'a work::Tool,
+    reformatted: Reformatted<'a>,
     pin: String,
     changes: Vec<Change>,
     lintable: Vec<String>,
@@ -129,7 +132,9 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
     let dir = work::absolute(&asked.options.records)?.join(&asked.tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
+    let bun = &asked.options.tools.bun;
     Ok(Context {
+        reformatted: Reformatted::new(&loaded.root, &loaded.base, bun),
         disk: std::cell::OnceCell::new(),
         judged: std::cell::OnceCell::new(),
         store: asked.store,
@@ -139,7 +144,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         base: loaded.base,
         tree: asked.tree,
         dir,
-        bun: &asked.options.tools.bun,
+        bun,
         pin: pinned("bun")?,
         changes: loaded.changes,
         lintable: asked.lintable,
@@ -352,7 +357,7 @@ pub(crate) fn run_checks(
                     _ => None,
                 };
                 found.map(|(job, said)| {
-                    notes = said;
+                    notes.extend(said);
                     job
                 })
             }
@@ -371,8 +376,9 @@ pub(crate) fn run_checks(
                     tree: &context.tree,
                     changes: &context.changes,
                     added: &added,
+                    reformatted: &context.reformatted,
                 })?;
-                notes = said;
+                notes.extend(said);
                 job
             }
             None if name != jobs::TYPES && context.lintable.is_empty() => {
@@ -408,6 +414,9 @@ pub(crate) fn run_checks(
         if let Some(entry) = &saved {
             job.inputs.clone_from(&entry.named.key);
         }
+        if name == jobs::LINT {
+            notes.extend(format_only_note(&job.evidence));
+        }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
@@ -418,30 +427,32 @@ pub(crate) fn run_checks(
         finished.push((job, hit, saved));
     }
     let secrets_key = own_key(&context, jobs::SECRETS);
-    let answers = crate::supply::run(&crate::supply::Run {
-        root: &context.root,
-        dir: &context.dir,
-        base: &context.base,
-        added: &added,
-        store: store.as_ref(),
-        key: secrets_key.clone(),
-        is_same: &|| {
-            refusal.is_none() && hasher.hash().is_ok_and(|now| now == context.tree) && {
-                let own = std::slice::from_ref(&context.dir);
-                key::Disk::read(&context.root, context.has_package, context.store, own).is_ok_and(
-                    |disk| {
-                        let (tree, base) = (&context.tree, &context.base);
-                        let now = diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk);
-                        secrets_key.as_ref() == Some(&now)
-                    },
-                )
-            }
+    let answers = crate::supply::run(
+        &crate::supply::Run {
+            root: &context.root,
+            dir: &context.dir,
+            base: &context.base,
+            added: &added,
+            store: store.as_ref(),
+            key: secrets_key.clone(),
+            is_same: &|| {
+                refusal.is_none() && hasher.hash().is_ok_and(|now| now == context.tree) && {
+                    let own = std::slice::from_ref(&context.dir);
+                    key::Disk::read(&context.root, context.has_package, context.store, own)
+                        .is_ok_and(|disk| {
+                            let (tree, base) = (&context.tree, &context.base);
+                            let now = diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk);
+                            secrets_key.as_ref() == Some(&now)
+                        })
+                }
+            },
+            changes: &context.changes,
+            expected: &expected,
+            named_root: &options.root,
+            is_turn_end: options.tools.is_turn_end,
         },
-        changes: &context.changes,
-        expected: &expected,
-        named_root: &options.root,
-        is_turn_end: options.tools.is_turn_end,
-    });
+        &context.reformatted,
+    );
     if answers.is_err() && refusal.is_none() {
         context.save_finished(&finished);
     }
@@ -978,7 +989,10 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     }
     let evidence = context.dir.join(LINT_REPORT);
     let format = Format::BunLint(context.lintable.len());
-    let kept = react_use::without_wrong_react(&context.root, &run.stdout);
+    let mut kept = react_use::without_wrong_react(&context.root, &run.stdout);
+    if let Some(own) = without_format_only(context, kept.as_ref().unwrap_or(&run.stdout))? {
+        kept = Some(own);
+    }
     fs::write(&evidence, kept.as_ref().unwrap_or(&run.stdout)).map_err(io)?;
     let mut outcome = report::read(&format, run.code, &evidence);
     if kept.is_some() && run.code == Some(1) && !matches!(outcome, Outcome::Findings { .. }) {
@@ -1000,6 +1014,50 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
         ),
         evidence,
     })
+}
+
+const FORMAT_ONLY: &str = "format_only";
+
+/// The lint judges a whole file, so it leaves out each file that has no change but the format. The
+/// report counts them, so a stored answer says it too.
+fn without_format_only(
+    context: &Context<'_>,
+    report: &[u8],
+) -> Result<Option<Vec<u8>>, CheckError> {
+    let Ok(mut report) = serde_json::from_slice::<serde_json::Value>(report) else {
+        return Ok(None);
+    };
+    let Some(findings) = report["diagnostics"].as_array_mut() else {
+        return Ok(None);
+    };
+    let named: BTreeSet<&str> = findings
+        .iter()
+        .filter_map(|finding| finding["filename"].as_str())
+        .collect();
+    let mut left = context.reformatted.sides(&named)?;
+    left.retain(|_, sides| sides.is_format_only());
+    if left.is_empty() {
+        return Ok(None);
+    }
+    let before = findings.len();
+    findings.retain(|finding| {
+        let file = finding["filename"].as_str();
+        !file.is_some_and(|file| left.contains_key(file))
+    });
+    let dropped = before - findings.len();
+    report[FORMAT_ONLY] = serde_json::json!({ "files": left.len(), "findings": dropped });
+    Ok(serde_json::to_vec(&report).ok())
+}
+
+fn format_only_note(evidence: &Path) -> Option<String> {
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
+    let count = |name: &str| report.get(FORMAT_ONLY)?.get(name)?.as_u64();
+    Some(format!(
+        "{}: {} with no change but the format, {} left out",
+        jobs::LINT,
+        some(count("files")?, "file"),
+        some(count("findings")?, "finding")
+    ))
 }
 
 fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe> {
@@ -1211,6 +1269,10 @@ fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> 
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
+    let switched = all.lines.iter().filter(|line| is_switch_off(&line.text));
+    let switched: BTreeSet<&str> = switched.map(|line| line.path.as_str()).collect();
+    let narrowed = context.reformatted.narrowed(all, &switched)?;
+    let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
     let is_judged = |path: &str| work::is_own_source(&context.root, path);
     let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
     let is_written_by_a_tool = |path: &&str| {
