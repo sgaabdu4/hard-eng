@@ -58,7 +58,7 @@ MOST_ITEMS = 10_000
 
 UNKNOWN = ast.Constant(None)
 
-type Bound = dict[str, list[ast.expr]]
+Bound = dict[str, list[ast.expr]]
 
 
 def only_works_on_text(command: str) -> bool:
