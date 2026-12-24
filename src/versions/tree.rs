@@ -1,4 +1,5 @@
-use super::{actions, packages, unread};
+use super::tools::Source;
+use super::{actions, packages, tools, unread};
 use crate::git;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -7,6 +8,7 @@ use std::path::Path;
 pub(super) enum Kind {
     Package,
     Action,
+    Tool,
 }
 
 impl Kind {
@@ -14,6 +16,7 @@ impl Kind {
         match self {
             Kind::Package => "package",
             Kind::Action => "action",
+            Kind::Tool => "tool",
         }
     }
 }
@@ -29,6 +32,8 @@ pub(super) enum From {
     },
     /// An action of a repository of the host, pinned to this commit.
     Host { commit: String },
+    /// A tool of `tools.lock.json`.
+    Tool(Vec<Source>),
 }
 
 /// One version in use, with the file that names it.
@@ -114,6 +119,7 @@ impl<'a> Tree<'a> {
         let mut found = Found::default();
         packages::read(self, &mut found);
         actions::read(self, &mut found);
+        tools::read(self, &mut found);
         unread::read(self, &mut found);
         found
     }

@@ -6,6 +6,7 @@ mod refresh;
 pub mod rule;
 pub mod store;
 mod tell;
+mod tools;
 mod tree;
 mod unread;
 
