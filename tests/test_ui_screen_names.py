@@ -205,8 +205,17 @@ ALIASED = '{"compilerOptions": {"paths": {"#kit/*": ["src/components/*"]}}}\n'
             {name: CARD for name in SCREENS[:1]} | {"src/router.tsx": ROUTER},
             f"/a, shows ./{SCREENS[0]} and ./src/router.tsx",
         ),
+        (
+            {
+                "src/styles/tokens.css": ":root { --name: Old; }\n",
+                "mockups/orders.scss": "main { content: 'Old'; }\n",
+                "src/auth/sign-in.ts": 'export const label = "Old";\n',
+                ORDERS_PAGE: page(),
+            },
+            "/orders",
+        ),
     ],
-    ids=["lib", "tsconfig", "no-screens", "dot-slash"],
+    ids=["lib", "tsconfig", "no-screens", "dot-slash", "styles-and-helpers"],
 )
 def test_files_that_need_no_pair_of_their_own_stay_accepted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str], text: str
@@ -273,3 +282,13 @@ def test_a_page_in_doubt_or_on_the_surface_line_is_not_refused(
     surface: str,
 ) -> None:
     assert visual_refusal(tmp_path, monkeypatch, files, surface) is None
+
+
+def test_a_script_file_that_draws_a_screen_is_still_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {"src/views/Panel.js": CARD, ORDERS_PAGE: page()}
+    pair = ("o", "/orders", "/orders")
+    problem = judged(tmp_path, monkeypatch, files, (pair,))
+    assert problem is not None
+    assert "src/views/Panel.js: its route cannot be read" in problem
