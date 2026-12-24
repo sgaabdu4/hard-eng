@@ -11,7 +11,7 @@ from test_local_ui_proof import clear_ci
 from test_shipping import _fixture as fixture
 from test_ui_quality import NO_UX, WIDTHS, sha_of
 
-LAYOUT = "export default ({ children }) => <body>Old{children}</body>;\n"
+LAYOUT = 'import "./globals.css";\nexport default ({ children }) => <body>Old{children}</body>;\n'
 CARD = "export const Card = () => <p>Old</p>;\n"
 
 
@@ -30,6 +30,7 @@ APP = {
     "src/screens/Spare.tsx": CARD,
     "src/router.tsx": 'import { Spare } from "./screens/Spare";\n' + CARD,
     "src/menu.tsx": CARD,
+    "app/globals.css": "main { content: 'Old'; }\n",
 }
 
 
@@ -153,6 +154,7 @@ def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
         "src/screens/Invoices.tsx": CARD,
         "src/parts/row.tsx": CARD,
         "src/parts/menu.tsx": CARD,
+        "src/parts/side panel.tsx": CARD,
     }
     edited = tuple(name for name in files if name != "src/router.tsx")
     no_names = (("orders", "/orders", "/orders"),)
@@ -164,7 +166,7 @@ def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
         assert f"{name}: its route cannot be read" in problem
     assert "end the text of a pair with the path of the file that it shows" in problem
 
-    both = "/orders, shows src/screens/Orders.tsx, src/screens/Invoices.tsx and src/parts/menu.tsx"
+    both = "/orders, shows src/screens/Orders.tsx, src/screens/Invoices.tsx, src/parts/side panel.tsx and src/parts/menu.tsx"
     problem = refusal(
         unchanged_branch(
             tmp_path / "both", monkeypatch, edited, (("o", "/orders", both),), files
@@ -192,9 +194,16 @@ def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
         (("src/card.tsx", "src/list.tsx"), ORDERS),
         (("src/card.tsx", "app/orders/page.tsx"), ORDERS),
         (("src/card.tsx", "app/layout.tsx"), INVOICES),
+        (("app/globals.css", "src/list.tsx"), INVOICES),
         (("app/layout.tsx", "app/docs/[[...slug]]/page.tsx"), ("d", "/docs/a/b", "d")),
     ],
-    ids=["two-parts", "a-part-and-its-page", "a-layout", "an-optional-part"],
+    ids=[
+        "two-parts",
+        "a-part-and-its-page",
+        "a-layout",
+        "a-stylesheet",
+        "an-optional-part",
+    ],
 )
 def test_one_pair_is_enough_for_a_part_that_screens_share(
     tmp_path: Path,
