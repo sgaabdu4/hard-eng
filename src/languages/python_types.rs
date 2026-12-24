@@ -247,12 +247,7 @@ fn named_paths(root: &Path, owner: &str) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The settings as TOML. Each value here has the same form in JSON. The imports start in `sources`, which is the project or a copy of it.
-fn settings(
-    root: &Path,
-    owner: &str,
-    sources: &Path,
-    is_from_root: bool,
-) -> Result<String, String> {
+fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> {
     let packages = installed(root, owner);
     if packages.is_none()
         && let Some(why) = needs_packages(root, owner)
@@ -263,9 +258,6 @@ fn settings(
     let mut search = named_paths(root, owner)?;
     search.push(own.join("src"));
     search.push(own);
-    if is_from_root {
-        search.push(root.to_owned());
-    }
     let (packages, linked) =
         packages.map_or_else(Default::default, |found| (found.packages, found.linked));
     search.extend(linked);
@@ -361,7 +353,6 @@ fn judged(run: &Run<'_>, changed: &[String]) -> Vec<Judged> {
 struct Start<'a> {
     owner: &'a str,
     sources: &'a [String],
-    is_from_root: bool,
     settings: PathBuf,
 }
 
@@ -372,7 +363,7 @@ fn errors(
     folder: &Path,
     start: &Start<'_>,
 ) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
-    let text = match settings(run.root, start.owner, folder, start.is_from_root) {
+    let text = match settings(run.root, start.owner, folder) {
         Ok(text) => text,
         Err(why) => return Ok(Err(why)),
     };
@@ -565,7 +556,6 @@ fn leave_old(
     };
     let start = Start {
         owner: now.owner,
-        is_from_root: now.is_from_root,
         sources: &far.into_iter().collect::<Vec<_>>(),
         settings: run.dir.join("py-types-before.toml"),
     };
@@ -655,7 +645,6 @@ pub(super) fn judge(
         let start = Start {
             owner: &owner,
             sources: &sources,
-            is_from_root: one.is_from_root,
             settings: run.dir.join(format!("py-types-{number}.toml")),
         };
         let (mut found, raw) = match errors(run, tools, run.root, &start)? {

@@ -1212,9 +1212,17 @@ fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() 
     let test = "from services.api.main import price\n\n\ndef test_price() -> None:\n    assert price(2) == 4\n";
     let own = "import start\n\n\ndef test_start() -> None:\n    assert start.SIZE == 2\n";
     let util = "def double(one: int) -> int:\n    return one * 2\n";
+    let page =
+        "from services.web.page import WIDE\n\n\ndef test_page() -> None:\n    assert WIDE\n";
     let files = [
         ("common/util.py", util),
         ("deploy.py", "SIZE = 1\n"),
+        ("services/web/requirements.txt", "# none\n"),
+        (
+            "services/web/page.py",
+            "from common.util import double\n\nWIDE = double(2)\n",
+        ),
+        ("services/web/test_page.py", page),
         ("services/api/requirements.txt", "# none\n"),
         ("services/api/main.py", main),
         ("services/api/test_main.py", test),
@@ -1250,10 +1258,12 @@ fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() 
         "from services.api.main import price\n\n\ndef test_other() -> None:\n    assert price\n";
     has(&verify(&repo, 0)?, &["(2 jobs)"]);
     write(&repo.root, "services/api/test_zero.py", new)?;
+    let heard = verify(&repo, 1)?;
     has(
-        &verify(&repo, 1)?,
+        &heard,
         &["services/api/test_main.py:4 removed-test: test_price"],
     );
+    assert_eq!(heard.matches("removed-test").count(), 1, "{heard}");
     Ok(())
 }
 
