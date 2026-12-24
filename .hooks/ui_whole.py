@@ -19,6 +19,7 @@ from ui_library import (
     base_element_hits,
     box_findings,
     index_findings,
+    listed_exports,
     part_findings,
     read_index,
     read_index_layers,
@@ -698,7 +699,6 @@ HOLDER = re.compile(
     r"""^(?:(export\s+)?const\s+(\w+)\s*(?::[^=\n]+)?=\s*(?:(?:cn|clsx|classNames|twMerge)\(([^)]*)\)|\{((?:(?!^export\b).)*?)(?:\}(?:\s*as\s+const)?\s*;?\s*$|^\})|((["'`])(?:\\.|(?!\6)[^\\])*\6))|export\s+default\s+((["'`])(?:\\.|(?!\8)[^\\])*\8))""",
     re.MULTILINE | re.DOTALL,
 )
-EXPORT_LIST = re.compile(r"^export\s*\{([^}]*)\}(?!\s*from\b)", re.MULTILINE)
 IMPORT_CLAUSE = re.compile(
     r"""^[ \t]*import\s+(?!type\b)([^'";]+?)\s*\bfrom\s*(['"])([^'"]+)\2""",
     re.MULTILINE,
@@ -769,12 +769,7 @@ def library_class_exports(
     for name, text in texts.items():
         if name.endswith(SCRIPT_SUFFIXES) and inside(name, library):
             listed = {
-                local.strip(): (alias or local).strip()
-                for hit in EXPORT_LIST.finditer(text)
-                for local, _, alias in (
-                    item.partition(" as ") for item in hit[1].split(",")
-                )
-                if local.strip() and (alias or local).strip() != "default"
+                local: own for local, own in listed_exports(text) if own != "default"
             }
             held = {
                 "default" if hit[2] is None else hit[2] if hit[1] else listed[hit[2]]
