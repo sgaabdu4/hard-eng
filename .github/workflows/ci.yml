@@ -235,6 +235,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Keep only the built packages for the next run
-        if: steps.cache.outputs.cache-hit != 'true'
+        # Never a skipped step: the stage reader refuses a job with one.
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
         working-directory: ${{ env.CARGO_TARGET_DIR }}
-        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
+        run: test "$CACHE_HIT" = true || rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
