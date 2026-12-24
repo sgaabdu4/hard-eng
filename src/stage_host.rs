@@ -547,16 +547,31 @@ fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The merge of an earlier release is a commit that the base branch lacks. When its files are those of the newest commit
+/// that both have, the head holds all of it.
+fn brings_nothing(root: &Path, before: &str, head: &str, shared: &str) -> bool {
+    git::merge_base(root, before, head).is_ok_and(|found| found == shared)
+        && git::tree_of(root, shared)
+            .is_ok_and(|files| git::tree_of(root, before).is_ok_and(|own| own == files))
+}
+
 fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<(), &'static str> {
     let compared = host
         .compare(ask.repo, ask.before, head)
         .map_err(|_| COMPARE_UNREAD)?;
     let base = compared.base_commit.as_ref().ok_or("compare.base_commit")?;
     holds(base.sha == ask.before, "compare.base_commit.sha")?;
-    holds(
-        compared.merge_base_commit.sha == ask.before,
-        "compare.merge_base_commit.sha",
-    )?;
+    let shared = &compared.merge_base_commit.sha;
+    if *shared != ask.before {
+        holds(
+            brings_nothing(ask.root, ask.before, head, shared),
+            "compare.merge_base_commit.sha",
+        )?;
+        return holds(
+            compared.status.as_deref() == Some("diverged"),
+            "compare.status",
+        );
+    }
     holds(compared.behind_by == 0, "compare.behind_by")?;
     holds(
         compared.status.as_deref() == Some("ahead"),
