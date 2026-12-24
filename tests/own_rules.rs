@@ -313,7 +313,7 @@ fn a_broken_typescript_part_is_named_and_left_to_the_jobs_that_judge_the_file() 
 }
 
 #[test]
-fn a_changed_file_that_is_no_utf8_text_or_no_regular_file_blocks_by_name() -> Fine {
+fn a_changed_file_that_is_no_utf8_text_blocks_and_a_link_is_named() -> Fine {
     let mut repo = ready("own-unread-file")?;
     put(&repo, "tools/latin.py", b"NAME = '\xe9'\n")?;
     commit(&mut repo)?;
@@ -323,7 +323,7 @@ fn a_changed_file_that_is_no_utf8_text_or_no_regular_file_blocks_by_name() -> Fi
         &repo,
         &[
             at("tools/latin.py", 1, "unread-file"),
-            at("tools/link.py", 1, "unread-file"),
+            "own-rules: tools/link.py is no regular file and was not read".to_owned(),
         ],
         false,
     )

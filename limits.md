@@ -183,6 +183,7 @@
 - A finding whose first line is untouched stays old when another of its lines is edited, as long as the base file has the same finding at the same first line text. An old finding that moves to an added line blocks.
 - A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. With more than 1,000 new or removed files, Git pairs only those with equal content, and the findings of the others are new.
 - Some rules end a line at a form feed, U+2028 and other characters that Git keeps inside a line. In a file with one of these, every finding is new.
+- A comma after the last item of a JSON file is a part that the engine cannot read. So an added one blocks, also in a `tsconfig.json`, where the compiler accepts it.
 - An edit can make an untouched line unreadable, for example when it removes a closing bracket. Outside JavaScript and TypeScript this is printed and does not block.
 - When `verify` stops early or cannot read its inputs, and the change has no JavaScript or TypeScript file, its end line does not name `own-rules`. `check`, `jobs` and `decide` still expect it.
 - A change of only `.md` or `.txt` files gets no `own-rules` job. It still gets the type and test jobs, and every deploy unit when no package owns the file. A test can read any file by its path or list a folder, which leaves no import, and a deploy unit in `hard-eng.json` states a folder and not the files that it ships. So the program cannot tell that nothing reads the file.

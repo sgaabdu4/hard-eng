@@ -218,9 +218,16 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     let mut texts = Texts::new();
     for path in ruled(run.changes) {
-        match source(run.root, path)? {
-            Some(text) => drop(texts.insert(path.to_owned(), text)),
-            None => judged.block(path, 1, "unread-file"),
+        if !git::is_project_file(run.root, path) {
+            judged.notes.push(format!(
+                "own-rules: {path} is no regular file and was not read"
+            ));
+            continue;
+        }
+        let bytes = fs::read(run.root.join(path)).map_err(io)?;
+        match String::from_utf8(bytes) {
+            Ok(text) => drop(texts.insert(path.to_owned(), text)),
+            Err(_) => judged.block(path, 1, "unread-file"),
         }
     }
     let (found, partial) = scan(&engine, &texts)?;
@@ -289,14 +296,6 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         "rules_not_read": NOT_READ.map(|rule| json!({ "rule": rule, "why": NOT_READ_WHY })),
     });
     Ok((written(run, &body)?, judged.notes))
-}
-
-fn source(root: &Path, path: &str) -> Result<Option<String>, CheckError> {
-    if !git::is_project_file(root, path) {
-        return Ok(None);
-    }
-    let bytes = fs::read(root.join(path)).map_err(io)?;
-    Ok(String::from_utf8(bytes).ok())
 }
 
 fn base_text(run: &Run<'_>, path: &str) -> Result<Option<String>, CheckError> {
