@@ -53,6 +53,19 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The gate runs on Linux only. These tests read the processes of the system that they run on.
+  mac-tests:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Limits, processes, pack and fetch on a Mac
+        run: cargo test --locked --lib --test release
+
   clean-machine:
     needs: pack
     if: ${{ !cancelled() }}
@@ -87,7 +100,7 @@ jobs:
         run: release/try.sh "$RUNNER_TEMP/tools/hard-eng" tests/fixtures/ts-workspace
 
   draft:
-    needs: [pack, clean-machine]
+    needs: [pack, mac-tests, clean-machine]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
