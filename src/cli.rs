@@ -216,20 +216,27 @@ struct JobArgs {
     records: Option<PathBuf>,
 }
 
+/// The word after a flag. Another flag is no value.
+pub(crate) fn value_of<'a>(rest: &mut std::slice::Iter<'_, &'a str>) -> Option<&'a str> {
+    rest.next()
+        .copied()
+        .filter(|value| !value.starts_with("--"))
+}
+
 fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
     let mut root = None;
     let mut base = None;
     let mut records = None;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
-        let value = rest.next()?;
+        let value = value_of(&mut rest)?;
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,
             "--records" if allow_records => &mut records,
             _ => return None,
         };
-        if slot.replace((*value).to_owned()).is_some() {
+        if slot.replace(value.to_owned()).is_some() {
             return None;
         }
     }
@@ -434,7 +441,7 @@ pub(crate) fn parse_decide(words: &[&str], command: &str) -> Result<decide::Conf
     let mut wait = None;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
-        let value = *rest.next().ok_or_else(|| format!("{flag} has no value"))?;
+        let value = value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
         let slot = match *flag {
             "--repo" => &mut repo,
             "--pr" => &mut pull,

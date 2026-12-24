@@ -926,7 +926,7 @@ fn flags<'a>(words: &[&'a str]) -> Option<Flags<'a>> {
             "--keep" => &mut keep,
             _ => return None,
         };
-        if slot.replace(*rest.next()?).is_some() {
+        if slot.replace(crate::cli::value_of(&mut rest)?).is_some() {
             return None;
         }
     }

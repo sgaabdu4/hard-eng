@@ -97,7 +97,11 @@ fn parse(words: &[&str]) -> Option<Args> {
             "--reason" => &mut reason,
             _ => return None,
         };
-        if slot.replace((*rest.next()?).to_owned()).is_some() {
+        let value = match *flag {
+            "--reason" => rest.next().copied()?,
+            _ => crate::cli::value_of(&mut rest)?,
+        };
+        if slot.replace(value.to_owned()).is_some() {
             return None;
         }
     }

@@ -1115,6 +1115,10 @@ impl RunLedger {
         options: &crate::check::Options,
         error: CheckError,
     ) -> Result<Summary, CheckError> {
+        let error = match crate::unwritable::told(&options.root, &options.records) {
+            Some(why) => CheckError(format!("{error}\n{why}")),
+            None => error,
+        };
         if self.expected.is_empty() {
             return Err(error);
         }
