@@ -2234,37 +2234,41 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn files_below(folder: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            found.extend(files_below(&entry.path())?);
+        } else {
+            found.push(entry.path());
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 fn archived(records: &Path) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
-    for folder in std::fs::read_dir(records)? {
-        let folder = folder?;
-        let tree = folder
-            .file_name()
-            .into_string()
-            .map_err(|_| "a record folder name")?;
-        for file in std::fs::read_dir(folder.path())? {
-            let file = file?;
-            let name = file
-                .file_name()
-                .into_string()
-                .map_err(|_| "a record name")?;
-            if name.ends_with(".json") {
-                writer.start_file(format!("{tree}/{name}"), options)?;
-                writer.write_all(&std::fs::read(file.path())?)?;
-            }
+    for file in files_below(records)? {
+        let name = file.strip_prefix(records)?.to_str().ok_or("a name")?;
+        if name.ends_with(".json") || name.ends_with("/lcov.info") {
+            writer.start_file(name, options)?;
+            writer.write_all(&std::fs::read(&file)?)?;
         }
     }
     Ok(writer.finish()?.into_inner())
 }
 
-#[test]
-fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree()
--> Result<(), Box<dyn Error>> {
-    let lock = hard_eng::tools::embedded_lock()?;
-    let platform = hard_eng::tools::platform().ok_or("this platform has no pinned tools")?;
-    let pin = hard_eng::tools::pin(&lock, "bun", platform)?.content_sha256;
-    let top = scratch::scratch("stage-run-key-real")?;
+struct Request {
+    repo: Repo,
+    project: PathBuf,
+    world: World,
+}
+
+fn request_run(name: &str) -> Result<Request, Box<dyn Error>> {
+    let top = scratch::scratch(name)?;
     let project = top.join("ws");
     copy_tree(Path::new(FIXTURE), &project)?;
     git(&top, &["init", "-q", "-b", BRANCH])?;
@@ -2273,43 +2277,70 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         &top,
         &[
             (".github/workflows/ci.yml", "name: ci\n"),
+            (".gitignore", "/target\n"),
             ("tools.lock.json", "{}\n"),
         ],
         "before",
     )?;
     let text = project.join("packages/shared/src/text.ts");
-    let mut source = std::fs::read_to_string(&text)?;
-    source.push_str("\nexport const stageKey = 1;\n");
+    let source = std::fs::read_to_string(&text)? + "\nexport const stageKey = 1;\n";
     let head = commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
     let tree = git(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
     let pushed = git(&top, &["commit-tree", &tree, "-p", &before, "-m", "pushed"])?;
-    let records = scratch::scratch("stage-run-key-real-records")?;
-    let out = command::program()?
-        .args(["check", "--base", &before, "--root"])
-        .arg(&project)
-        .arg("--records")
-        .arg(&records)
-        .env("CI", "true")
-        .env("GITHUB_ACTIONS", "true")
-        .env(
-            "GITHUB_WORKFLOW_REF",
-            format!("{REPO}/.github/workflows/ci.yml@refs/heads/{BRANCH}"),
-        )
-        .env("GITHUB_RUN_ID", "200")
-        .env("GITHUB_RUN_ATTEMPT", "1")
-        .env("GITHUB_SHA", &head)
-        .output()?;
-    assert!(out.status.success(), "{}", out.stderr.escape_ascii());
+    let mut archives = Vec::new();
+    for part in ["check", "verify"] {
+        let records = scratch::scratch(&format!("{name}-{part}"))?;
+        let out = command::program()?
+            .args([part, "--base", &before, "--root"])
+            .arg(&project)
+            .arg("--records")
+            .arg(&records)
+            .env("CI", "true")
+            .env("GITHUB_ACTIONS", "true")
+            .env(
+                "GITHUB_WORKFLOW_REF",
+                format!("{REPO}/.github/workflows/ci.yml@refs/heads/{BRANCH}"),
+            )
+            .env("GITHUB_RUN_ID", "200")
+            .env("GITHUB_RUN_ATTEMPT", "1")
+            .env("GITHUB_SHA", &head)
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{part}: {}",
+            out.stderr.escape_ascii()
+        );
+        archives.push(archived(&records)?);
+    }
     let repo = Repo {
-        root: top.clone(),
-        before: before.clone(),
-        head: head.clone(),
-        pushed: pushed.clone(),
+        root: top,
+        before,
+        head,
+        pushed,
         forced: String::new(),
         tree,
     };
-    let mut world = covering_world(&repo, &head, &[])?;
-    world.blob = Some(archived(&records)?);
+    let mut world = covering_world(&repo, &repo.head, &[])?;
+    world.verify = archives.pop();
+    world.blob = archives.pop();
+    Ok(Request {
+        repo,
+        project,
+        world,
+    })
+}
+
+#[test]
+fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree()
+-> Result<(), Box<dyn Error>> {
+    let lock = hard_eng::tools::embedded_lock()?;
+    let platform = hard_eng::tools::platform().ok_or("this platform has no pinned tools")?;
+    let pin = hard_eng::tools::pin(&lock, "bun", platform)?.content_sha256;
+    let Request {
+        repo,
+        project,
+        world,
+    } = request_run("stage-run-key-real")?;
     let asked = Cell::new(0);
     let owner = |project: &Path, before: &str| {
         asked.set(asked.get() + 1);
@@ -2327,7 +2358,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
     let (lines, _) = reported_with(
         &repo,
         world,
-        &push_of(&repo, &pushed, Some(&before))?,
+        &push_of(&repo, &repo.pushed, Some(&repo.before))?,
         Some(jobs.to_vec()),
         &project,
         Owners {
@@ -2341,7 +2372,8 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         .collect();
     assert_eq!(key_lines(&lines), want, "{lines:#?}");
     assert_eq!(asked.get(), 1);
-    let unhashed = hard_eng::check::keys(&project, &before, &PathBuf::from("/absent/bun").into())?;
+    let unhashed =
+        hard_eng::check::keys(&project, &repo.before, &PathBuf::from("/absent/bun").into())?;
     let hashed: Vec<(&str, bool)> = unhashed
         .jobs
         .iter()
@@ -4302,17 +4334,28 @@ fn stage_binary(
     dir: &Path,
     keep: &str,
 ) -> Result<(Option<i32>, String, String), Box<dyn Error>> {
+    let program = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), dir);
+    stage_program(program, repo, &repo.root.join("proj"), world, dir, keep)
+}
+
+fn stage_program(
+    mut command: std::process::Command,
+    repo: &Repo,
+    project: &Path,
+    world: World,
+    dir: &Path,
+    keep: &str,
+) -> Result<(Option<i32>, String, String), Box<dyn Error>> {
     let fake = serve_world(world)?;
     let event = dir.join("event.json");
     std::fs::write(
         &event,
         json!({"before": repo.before, "after": repo.pushed}).to_string(),
     )?;
-    let project = repo.root.join("proj");
-    let mut command = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), dir);
     command
+        .current_dir(dir)
         .args(["stage", "--root"])
-        .arg(&project)
+        .arg(project)
         .args([
             "--base",
             &repo.before,
@@ -4412,5 +4455,40 @@ fn a_push_through_the_binary_keeps_one_row_for_each_call_and_stops_at_the_byte_c
         std::fs::read_to_string(dir.join("keep-large/index.tsv"))?,
         format!("0001\t/repos/owner/name/commits/{pushed}/pulls?per_page=100\tover-cap\t-\t-\n")
     );
+    Ok(())
+}
+
+#[test]
+fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_with_a_build_folder_in_the_checkout()
+-> Result<(), Box<dyn Error>> {
+    let Request {
+        repo,
+        project,
+        world,
+    } = request_run("stage-run-key-program")?;
+    let dir = scratch::scratch("stage-run-key-program-files")?;
+    let printed = |keep: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        let program = command::program()?;
+        let (code, out, err) = stage_program(program, &repo, &project, world.clone(), &dir, keep)?;
+        assert_eq!(code, Some(0), "{err}");
+        Ok(key_lines(
+            &out.lines().map(str::to_owned).collect::<Vec<_>>(),
+        ))
+    };
+    let said = |word: &str| {
+        [
+            "js-format",
+            "js-lint",
+            "switch-offs-added",
+            "js-types",
+            "js-test",
+            "changed-lines-covered",
+        ]
+        .map(|job| format!("key {job}: key equal: {word}"))
+    };
+    assert_eq!(printed("first")?, said("yes"));
+    std::fs::create_dir_all(repo.root.join("target/debug"))?;
+    std::fs::write(repo.root.join("target/debug/program"), "built")?;
+    assert_eq!(printed("second")?, said("no, other inputs"));
     Ok(())
 }
