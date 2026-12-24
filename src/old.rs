@@ -2,6 +2,7 @@
 //! request must clear.
 
 mod first;
+mod others;
 mod renew;
 mod set;
 
@@ -11,6 +12,7 @@ use crate::pin;
 use crate::version_only::{self, Answer};
 use crate::whole::some;
 use crate::work::{CheckError, io};
+use others::Others;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -833,14 +835,20 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             &format!("The next request that owes must clear {must}"),
         )
     });
+    let others = if kind.owes() && !is_paid {
+        Others::read(root, (&base, &tip), of_base.as_ref())
+    } else {
+        Others::default()
+    };
+    lines.extend(others.told(now, &estimate));
     let is_due = |rule: &str| {
         let row = estimate.rows.get(rule);
         row.is_some_and(|row| row.is_err() || must_go(row) > 0)
     };
-    let mut told = now.told(is_due);
-    told.extend(now.told(|rule| !is_due(rule)));
+    let mut told = now.told_beside(&others.taken, is_due);
+    told.extend(now.told_beside(&others.taken, |rule| !is_due(rule)));
     if !told.is_empty() {
-        lines.push("the findings that count, those of a rule that owes first:".into());
+        lines.push(others.head(now));
         lines.extend(cut(told));
     }
     lines.push(if !kind.owes() && is_kept {

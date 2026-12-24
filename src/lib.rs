@@ -71,6 +71,7 @@ mod old;
 pub mod origin;
 pub mod owed;
 mod own_format;
+mod own_git;
 mod own_rules;
 pub mod packages;
 mod pin;

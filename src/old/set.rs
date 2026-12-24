@@ -1,3 +1,4 @@
+use super::others::Taken;
 use crate::git;
 use crate::store::{Lookup, Store};
 use crate::tools::{self, sha256_hex};
@@ -18,21 +19,21 @@ pub(crate) struct Place {
 /// What stays the same when a file moves: the rule, and a digest of the trimmed line or of the file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Key {
-    rule: String,
+pub(super) struct Key {
+    pub(super) rule: String,
     line: Option<String>,
     file: Option<String>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Held {
-    count: u64,
-    places: BTreeMap<Place, u64>,
+pub(super) struct Held {
+    pub(super) count: u64,
+    pub(super) places: BTreeMap<Place, u64>,
 }
 
 /// The findings of one finished run over a whole project.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Set(BTreeMap<Key, Held>);
+pub(crate) struct Set(pub(super) BTreeMap<Key, Held>);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,25 +118,53 @@ impl Set {
 
     /// One text for each finding, in the order of the files.
     pub(crate) fn told(&self, is_wanted: impl Fn(&str) -> bool) -> Vec<String> {
-        let mut placed: BTreeSet<(&str, Option<u32>, &str, u64)> = BTreeSet::new();
-        let mut lines = Vec::new();
+        self.told_beside(&Taken::default(), is_wanted)
+    }
+
+    /// The same with the findings that another branch cleared behind the free ones.
+    pub(super) fn told_beside(
+        &self,
+        taken: &Taken,
+        is_wanted: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mut placed: BTreeSet<(bool, &str, Option<u32>, &str, u64)> = BTreeSet::new();
+        let mut lines: [Vec<String>; 2] = Default::default();
         for (key, held) in self.0.iter().filter(|(key, _)| is_wanted(&key.rule)) {
+            let taken = taken.of(key, held);
             let mut left = held.count;
             for (place, count) in &held.places {
                 left = left.saturating_sub(*count);
+                let gone = taken.places.get(place).copied().unwrap_or(0);
                 for one in 0..*count {
-                    placed.insert((&place.file, place.line, &key.rule, one));
+                    let is_taken = one >= count.saturating_sub(gone);
+                    placed.insert((is_taken, &place.file, place.line, &key.rule, one));
                 }
             }
-            lines.extend((0..left).map(|_| format!("{} with no place", key.rule)));
+            let free = left.saturating_sub(taken.without_place);
+            let [frees, takens] = &mut lines;
+            for (list, count) in [(frees, free), (takens, left - free)] {
+                list.extend((0..count).map(|_| format!("{} with no place", key.rule)));
+            }
         }
-        let placed = placed.into_iter().map(|(file, line, rule, _)| match line {
-            Some(line) => format!("{file}:{line} {rule}"),
-            None => format!("{file} {rule}"),
-        });
-        // A file name can hold a line feed and an escape character.
-        let told = placed.chain(lines);
-        told.map(|line| crate::plain::one_line(&line)).collect()
+        let [frees, takens] = lines;
+        let told = |is_taken: bool, lines: Vec<String>| {
+            let placed = placed
+                .iter()
+                .filter(move |(taken, ..)| *taken == is_taken)
+                .map(|(_, file, line, rule, _)| match line {
+                    Some(line) => format!("{file}:{line} {rule}"),
+                    None => format!("{file} {rule}"),
+                });
+            // A file name can hold a line feed and an escape character.
+            let end = if is_taken { " (taken)" } else { "" };
+            placed
+                .chain(lines)
+                .map(move |line| crate::plain::one_line(&line) + end)
+                .collect::<Vec<_>>()
+        };
+        let mut all = told(false, frees);
+        all.extend(told(true, takens));
+        all
     }
 
     fn bytes(&self) -> Result<Vec<u8>, CheckError> {
