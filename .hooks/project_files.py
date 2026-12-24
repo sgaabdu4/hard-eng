@@ -834,6 +834,9 @@ SIZED_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts")
 SIZED_SUFFIXES += (".cts", ".dart", ".sh", ".bash")
 
 
+DISK_TEMPORARY = Path("/var/tmp")
+
+
 def temporary_root() -> Path:
     """Biome skips its React rules for files below a hidden folder, so avoid one."""
     import tempfile

@@ -193,11 +193,9 @@ def stopped_note(code: int, cap: int | None = None) -> str:
         label = f"{signal.Signals(sig).name} (signal {sig})"
     except ValueError:
         label = f"signal {sig}"
-    note = f"\nThis gate was ended by {label} (exit {code})."
-    if cap is None:
-        return note
-    workers = "worker" if cap == 1 else "workers"
-    return f"{note} The gate ran with at most {cap} pytest {workers}, as the available memory allowed."
+    from gate_memory import memory_note
+
+    return f"\nThis gate was ended by {label} (exit {code}).{memory_note(cap)}"
 
 
 def judge_scanner_log(scanner: str | None, log: TextIO, code: int) -> None:

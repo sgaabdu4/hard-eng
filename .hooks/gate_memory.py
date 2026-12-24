@@ -40,6 +40,21 @@ def worker_cap(memory: int) -> int:
     return max(1, memory // booking(TEST_WORKER_BYTES))
 
 
+def memory_note(cap: int | None) -> str:
+    """What the note of a signalled gate says about memory: the worker cap that it ran with, and its sampled peak."""
+    note = ""
+    if cap is not None:
+        workers = "worker" if cap == 1 else "workers"
+        note = f" The gate ran with at most {cap} pytest {workers}, as the available memory allowed."
+    key = getattr(process_group.TRACKING, "key", None)
+    peak = None if key is None else SAMPLER.peak(key)
+    if peak:
+        note += (
+            f" The largest memory sampled for this gate was {-(-peak // MIB):,} MiB."
+        )
+    return note
+
+
 def measurable(proc: Path = PROC) -> bool:
     return (proc / "self" / "stat").is_file()
 
