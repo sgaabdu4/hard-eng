@@ -11,10 +11,10 @@
 13 trial
 12 stage_run
 12 verify
+12 dart_store
 9 plan
 7 merge
 7 apps
-7 dart_store
 6 decide
 5 batch
 5 batch_git
