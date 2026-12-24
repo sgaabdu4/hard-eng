@@ -22,7 +22,7 @@ Deliverables: None
 - #1513, comment, "the measured family and the screens family are still joined with \"or\"": In scope — ship names the measured problems and the drift together
 - #1513, comment, "One problem prints as before, byte for byte": In scope — one problem keeps its text
 - #1513, comment, "Not measured: Hook work for the pre-push entry" (#1526): In scope — the hook work of the Stop and pre-push entries is measured
-- #1513, body, the route groups, the capture set, the families and the smaller places: N/A — part 1 did them (PR #1528), and this plan takes what the comment left open
+- #1513, body, the route groups, the capture set, the families and the smaller places: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); nothing is left to do here, because part 1 did them (PR #1528) and this plan takes what the comment left open
 - #1465, "`check` skips plan proof on a release head, as `ship` and CI do, and prints why": In scope — a local check of a release head skips the three kinds of local plan proof and says why
 - #1465, Reproduction, "A release branch that joins several merged feature PRs": In scope — a release branch with merge commits and no own work needs no local plan proof
 - #1465, Reproduction, `check --full` with no `--base`: In scope — a check with no `--base` measures from the shipping base

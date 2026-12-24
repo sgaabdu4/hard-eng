@@ -474,12 +474,12 @@ def _plan_state(
         )
     others = [route for found in plan_routes.values() for route in found]
     if unchanged or others:
-        from ui_screens import pages_problem, screens_problem
+        from ui_screens import Judged, pages_problem, screens_problem
 
-        judged = root, evidence, unchanged, active, visible, others
+        judged = Judged(root, evidence, unchanged, active, visible, others)
         problems += [
             *(screens_problem(*judged) if unchanged else []),
-            *pages_problem(*judged),
+            *pages_problem(judged),
         ]
     return unchanged, plan_routes, problems
 
