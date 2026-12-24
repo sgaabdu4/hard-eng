@@ -1,5 +1,7 @@
 """The start files that a `hook-work` run puts on `PYTHONPATH`: each is written as `sitecustomize.py` into its own folder and chains to the one it hides."""
 
+import os
+import shutil
 from pathlib import Path
 
 _CHAIN = """def _chain():
@@ -174,6 +176,85 @@ if b"HOOK_WORK_OUT" in _posix.environ:
 """
 )
 
+
+def timed_environment(
+    env: dict[str, str], timer: Path, out: Path, roots: tuple[str, ...]
+) -> dict[str, str]:
+    """A timed run's environment: the timer writes into the empty folder `out` the CPU of each process whose script lies in one of `roots`."""
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir()
+    path = [str(timer), *filter(None, [env.get("PYTHONPATH")])]
+    return {
+        **env,
+        "PYTHONPATH": os.pathsep.join(path),
+        "HOOK_WORK_CPU": str(out),
+        "HOOK_WORK_ROOTS": os.pathsep.join(roots),
+    }
+
+
+def hook_cpu(out: Path) -> float | None:
+    """The CPU in ms of the hook's own processes in one timed run, or None when none wrote it."""
+    written = [path.read_text() for path in out.iterdir()]
+    used = [float(text) for text in written if text]
+    return sum(used) if used else None
+
+
+TIMER = (
+    """import sys
+
+
+"""
+    + _CHAIN
+    + """
+
+
+def _own(script, roots):
+    for root in roots:
+        if script.startswith(root + "/"):
+            folder = script.rsplit("/", 1)[0]
+            while folder != root:
+                if _posix.access(folder + "/pyvenv.cfg", 0):
+                    return False
+                folder = folder.rsplit("/", 1)[0]
+            return True
+    return False
+
+
+def _write():
+    used = time.process_time()
+    script = sys.argv[0] if sys.argv else ""
+    if script in ("", "-c", "-m"):
+        return
+    script = os.path.realpath(os.path.join(_start, script))
+    if os.path.isfile(script) and _own(script, _roots):
+        with open(f"{_out}/{os.getpid()}", "w") as out:
+            out.write(repr(used * 1000))
+
+
+def _writing(replace):
+    def run(*args):
+        _write()
+        return replace(*args)
+
+    return run
+
+
+_chain()
+_posix = sys.modules["posix"]
+if b"HOOK_WORK_CPU" in _posix.environ:
+    import atexit
+    import os
+    import time
+
+    _start = os.getcwd()
+    _out = os.environ["HOOK_WORK_CPU"]
+    _roots = os.environ["HOOK_WORK_ROOTS"].split(os.pathsep)
+    os.execv = _writing(os.execv)
+    os.execve = _writing(os.execve)
+    atexit.register(_write)
+"""
+)
+
 RECORDER = (
     """import sys
 
@@ -202,6 +283,10 @@ if b"HOOK_WORK_REPLAY" in _posix.environ and hasattr(sys, "monitoring"):
 
 def write_start_files(scratch: Path, counter: str) -> None:
     """Each start file as the `sitecustomize.py` of its own folder in `scratch`."""
-    for folder, text in {"counter": counter, "recorder": RECORDER}.items():
+    for folder, text in {
+        "counter": counter,
+        "timer": TIMER,
+        "recorder": RECORDER,
+    }.items():
         (scratch / folder).mkdir()
         (scratch / folder / "sitecustomize.py").write_text(text)

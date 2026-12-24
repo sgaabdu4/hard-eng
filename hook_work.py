@@ -51,12 +51,17 @@ from hook_work_case import (
     stored_seconds,
     wait_for_processes,
 )
-from hook_work_probes import COUNTER, write_start_files
+from hook_work_probes import COUNTER, hook_cpu, timed_environment, write_start_files
 from hook_work_replay import Target, changed_functions, form_times, record_run
 from hook_work_rules import (
+    Bests,
     Calls,
     FunctionTime,
     SideRuns,
+    Timings,
+    control_band,
+    cpu_lines,
+    inside_band,
     more_lines,
     print_equal_code,
     steady_net,
@@ -140,6 +145,7 @@ class Once(NamedTuple):
     ending: str
     opened: OpenCounts | None = None
     functions: Calls | None = None
+    hook: float | None = None
 
 
 def session_payload(clone: Path) -> str:
@@ -362,6 +368,10 @@ class Clone(NamedTuple):
         counter = self.counter if count else None
         env = environment(self.home or self.path, counter, counts)
         env["CLAUDE_PROJECT_DIR"] = str(self.path)
+        used = self.scratch / f"{self.path.name}-cpu"
+        if not count:
+            roots = (str(self.path), env["TMPDIR"])
+            env = timed_environment(env, self.scratch / "timer", used, roots)
         done = run_hook(self.command(), self.path, self.entry.stdin(self.path), env)
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
@@ -387,6 +397,7 @@ class Clone(NamedTuple):
             ending_of(done.returncode, done.stdout, done.stderr),
             opened,
             functions,
+            None if count else hook_cpu(used),
         )
 
 
@@ -397,12 +408,6 @@ SOURCE = Path(__file__).resolve().parent
 ENDED_RUN = re.compile(r"hook-work-(\d+)-[a-z0-9_]{8}")
 Runs = list[dict[str, int | str | bool]]
 Counted = dict[str, Runs]
-Bests = list[dict[str, float]]
-
-
-class Timings(NamedTuple):
-    bests: Bests
-    band: float
 
 
 class Measured(NamedTuple):
@@ -420,15 +425,6 @@ class Measured(NamedTuple):
 def turn(turns: int) -> tuple[str, ...]:
     shift = turns % len(SIDES)
     return SIDES[shift:] + SIDES[:shift]
-
-
-def control_band(readings: list[float], samples: int) -> float:
-    ordered = sorted(readings)
-    return ordered[-samples] - ordered[0]
-
-
-def inside_band(timing: Timings) -> bool:
-    return all(best["head"] - best["base"] <= timing.band for best in timing.bests)
 
 
 def values(counted: Counted, side: str, name: str) -> list[int]:
@@ -693,8 +689,10 @@ def measure(
         return form
     bests: Bests = []
     control_readings: list[float] = []
+    hooks: list[dict[str, list[float | None]]] = []
     for _ in range(repeats):
         best = dict.fromkeys(SIDES, float("inf"))
+        hooks.append({side: [] for side in SIDES})
         for sample in range(samples):
             for side in turn(sample):
                 done = clones[side].once(count=False)
@@ -707,9 +705,10 @@ def measure(
                 if side != "head":
                     control_readings.append(done.cpu)
                 best[side] = min(best[side], done.cpu)
+                hooks[-1][side].append(done.hook)
         bests.append(best)
     band = control_band(control_readings, samples)
-    return form._replace(timing=Timings(bests, band))
+    return form._replace(timing=Timings(bests, band, tuple(hooks)))
 
 
 def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
@@ -753,18 +752,6 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
     if paths:
         lines.extend(["  file opens by path:", *paths])
     return lines
-
-
-def cpu_lines(name: str, timing: Timings | None) -> list[str]:
-    if timing is None:
-        return []
-    return [
-        *(
-            f"  {name} run {number}: base {best['base']:.1f} head {best['head']:.1f} control {best['control']:.1f} (head - base {best['head'] - best['base']:+.1f}, control - base {best['control'] - best['base']:+.1f})"
-            for number, best in enumerate(timing.bests, 1)
-        ),
-        f"  {name} CPU band: {timing.band:.3f} ms",
-    ]
 
 
 def timed_samples(chosen: int | None, name: str) -> int:
@@ -922,11 +909,14 @@ def entry_times(
     return form_times(changed, forms)
 
 
-def entry_report(name: str, done: Measured, timed: list[FunctionTime]) -> list[str]:
+def entry_report(
+    name: str, done: Measured, timed: list[FunctionTime], chosen: int | None
+) -> list[str]:
     """One entry's verdict line and the lines under it."""
     said = verdict(name, *done[:2], done.timed, done.linked)
     forms = [form.counted for form in (done, done.linked) if form]
-    return [said, *more_lines(name, said, forms, timed)]
+    samples = timed_samples(chosen, name)
+    return [said, *more_lines(name, said, forms, timed, done.timing, samples)]
 
 
 @stops_exit()
@@ -986,7 +976,11 @@ def main(argv: list[str]) -> int:
         print("\n".join(cpu_lines(name, measured[name].timing)))
     print()
     for name in names:
-        print("\n".join(entry_report(name, measured[name], times.get(name, []))))
+        print(
+            "\n".join(
+                entry_report(name, measured[name], times.get(name, []), args.samples)
+            )
+        )
     return 0
 
 
