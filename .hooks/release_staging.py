@@ -3,7 +3,8 @@
 import re
 from collections.abc import Callable
 
-from release_deploys import VALUE, Node, cut_points, staging, unwrapped
+from release_deploys import VALUE, Node, staging
+from release_expressions import cut_points, unwrapped
 
 GLOB_MARKS = set("*?[+!")
 COMPARISON = re.compile(r"\s*([A-Za-z_][\w.-]*)\s*(==|!=)\s*'((?:[^']|'')*)'\s*")

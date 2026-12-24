@@ -2,6 +2,14 @@
 
 from pathlib import Path
 
+from release_expressions import (
+    cut_points,
+    outside_negations,
+    push_value,
+    split_top,
+    unwrapped,
+)
+
 RELEASE_HEADER = (
     "CI production deploy: only the release merge deploys to production, and a request into "
     "the release branch starts no staging deploy. Gate each production job on "
@@ -62,6 +70,13 @@ NOT_BY_REQUEST = {
     "release",
     "repository_dispatch",
 }
+REF_NEVER_RELEASE = (
+    "push",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "merge_group",
+)
 CALLER_EVENTS = {
     "pull_request",
     "pull_request_target",
@@ -243,53 +258,6 @@ def staging(node: Node | None) -> bool:
     return bool({"staging", "preview"}.intersection(environment_words(node)))
 
 
-def cut_points(text: str, joint: str, marks: str = "'\"") -> list[int] | None:
-    """Where `joint` stands outside quotes and brackets; None when a quote or bracket does not close."""
-    depth, quote = 0, ""
-    found: list[int] = []
-    for at, c in enumerate(text):
-        if quote:
-            quote = "" if c == quote else quote
-        elif c in marks:
-            quote = c
-        elif c in "()[]":
-            depth += 1 if c in "([" else -1
-            if depth < 0:
-                return None
-        elif (
-            depth == 0
-            and text.startswith(joint, at)
-            and (not found or at >= found[-1] + len(joint))
-        ):
-            found.append(at)
-    return None if depth or quote else found
-
-
-def unwrapped(arm: str) -> str:
-    """An arm without the brackets that open at its start and close at its end."""
-    while arm.startswith("("):
-        depth = 0
-        for at, c in enumerate(arm):
-            depth += 1 if c == "(" else -1 if c == ")" else 0
-            if depth == 0:
-                break
-        if depth or at != len(arm) - 1:
-            return arm
-        arm = arm[1:-1].strip()
-    return arm
-
-
-def split_top(text: str, joint: str) -> list[str]:
-    """The parts that `joint` joins at the top level, each without the brackets around the whole of it; the whole text when a quote or bracket does not close."""
-    text = unwrapped(text.strip())
-    cuts = cut_points(text, joint) or []
-    starts = [0, *(at + len(joint) for at in cuts)]
-    return [
-        unwrapped(text[a:b].strip())
-        for a, b in zip(starts, [*cuts, len(text)], strict=True)
-    ]
-
-
 def truth(condition: str, event: str) -> bool | None:
     """True or False when the condition is that in each run that `event` starts, as its event tests, literals and payload tests decide it; None when the reader cannot tell."""
     for joint, decides in (("||", True), ("&&", False)):
@@ -359,8 +327,12 @@ def event_test(test: str, event: str) -> bool | None:
     if call == "contains" and second == "github.event_name":
         listed_names = first.removeprefix("fromJSON('[").removesuffix("]')")
         if listed_names != first:
-            return f"'{event}'" in listed_names.replace('"', "'").split(",")
-        return event in first[1:-1] if first[:1] == first[-1:] == "'" else None
+            return f"'{event}'" in listed_names.replace('"', "'").replace(
+                " ", ""
+            ).casefold().split(",")
+        return (
+            event in first[1:-1].casefold() if first[:1] == first[-1:] == "'" else None
+        )
     if first != "github.event_name" or second[:1] != "'" or second[-1:] != "'":
         return None
     part = second[1:-1].casefold()
@@ -398,6 +370,16 @@ def either(results: list[list[str] | None]) -> list[str] | None:
     if ways:
         return list(dict.fromkeys(ways))
     return [] if [] in results else UNREADABLE
+
+
+def turns_event(part: str) -> bool:
+    """Whether a negated part tests the event and no branch or status, so it sets no branch limit on a run that it lets start."""
+    return (
+        negates(part)
+        and "event_name" in part
+        and "ref" not in part
+        and "()" not in part
+    )
 
 
 def negates(condition: str) -> bool:
@@ -447,7 +429,11 @@ def judged(
         if truth(text, event) is False:
             return []
         parts = split_top(text, "&&") if len(split_top(text, "||")) == 1 else [text]
-        open_parts = [part for part in parts if truth(part, event) is not True]
+        open_parts = [
+            part
+            for part in parts
+            if truth(part, event) is not True and not (arm and turns_event(part))
+        ]
         if not open_parts:
             return None
         if len(open_parts) < len(parts):
@@ -618,28 +604,18 @@ def runs_after_a_skip(condition: str) -> bool:
     )
 
 
-def outside_negations(text: str) -> str:
-    """The text without its `!( ... )` groups, as an event test inside one no longer rules a pull request out."""
-    text = " ".join(text.split()).replace("! (", "!(")
-    start = text.find("!(")
-    while start >= 0:
-        depth, quoted, end = 0, False, start + 1
-        for end in range(start + 1, len(text)):
-            quoted ^= text[end] == "'"
-            depth += 0 if quoted else {"(": 1, ")": -1}.get(text[end], 0)
-            if depth == 0:
-                break
-        text = text[:start] + text[end + 1 :]
-        start = text.find("!(", start)
-    return text
-
-
 def alternatives(text: str) -> list[tuple[str, str]]:
     """Each `||` alternative of an expression, as the tests that pick it and the name it gives; brackets around a whole alternative come off before the cut."""
     arms = split_top(text, "||")
     if len(arms) > 1:
         return [found for arm in arms for found in alternatives(arm)]
     *tests, name = split_top(arms[0], "&&")
+    if tests and len(split_top(name, "||")) > 1:
+        held = " && ".join(bracketed(test) for test in tests)
+        return [
+            (f"{held} && {bracketed(test)}" if test else held, given)
+            for test, given in alternatives(name)
+        ]
     joined = " && ".join(f"({test})" for test in tests) if len(tests) > 1 else ""
     return [(joined or "".join(tests), name)]
 
@@ -673,7 +649,11 @@ def chosen(
         return None, []
     whole = value.startswith("${{") and value.endswith("}}") and value.count("${{") == 1
     body = value[3:-2] if whole else value.partition("${{")[2].partition("}}")[0]
-    if not (whole and len(named or {}) == 1) and event != "push":
+    exact = whole and len(named or {}) == 1
+    ref_known = event in REF_NEVER_RELEASE
+    if exact and event == "push" and not_production(push_value(body)):
+        return [], []
+    if not exact and event != "push":
         event = ""
     limits: list[list[str] | None] = []
     earlier: list[tuple[str, str]] = []
@@ -694,7 +674,16 @@ def chosen(
                 reachable = True
         earlier.append((test, name))
     picks = either(limits) if limits else UNREADABLE
-    return picks if reachable else [], skips
+    return picks if reachable else [], skips if event or ref_known else []
+
+
+def not_production(value: str | bool | None) -> bool:
+    """Whether the value of the whole expression is known and is a name, not a production one."""
+    return (
+        isinstance(value, str)
+        and names_production(f"'{value}'") is False
+        and bool(value)
+    )
 
 
 def compared(name: str) -> bool:
@@ -707,6 +696,8 @@ def picked_away(condition: str, release: str, event: str) -> list[str]:
     text = condition.replace("${{", " ")
     if event not in ("", "push") and truth(text, event) is True:
         return [ANY]
+    if event not in ("", *REF_NEVER_RELEASE):
+        return []
     for one in split_top(text, "||"):
         parts = split_top(one, "&&")
         if event:
@@ -724,7 +715,11 @@ def picked_before(
     earlier: list[tuple[str, str]], default: bool, release: str, event: str
 ) -> list[str]:
     """The ways that an earlier alternative gives another name, so the production alternative is not reached. Before a production name with no test, all that stands before the last `&&` decides; an alternative that gives `''` never does."""
-    kept = [(test, name) for test, name in earlier if name.strip("'\"")]
+    kept = [
+        (test, name)
+        for test, name in earlier
+        if name.strip("'\"") and (not test or names_production(name) is not None)
+    ]
     skips: list[str] = []
     if default:
         text = " || ".join(
