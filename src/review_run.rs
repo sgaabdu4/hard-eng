@@ -840,6 +840,9 @@ fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
     }
 }
 
+/// From this round with a must-fix point on, the person chooses how the work goes on.
+const ASKED_FROM: usize = 3;
+
 /// The answer for a HEAD that has only documents beside what a clean round read.
 fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> String {
     let mut out = format!(
@@ -913,6 +916,15 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
     let clean = is_read && decided.step == Step::Clean;
     if clean {
         out.push_str(left_out);
+    }
+    let found = life.history.blocked_rounds();
+    if found >= ASKED_FROM && decided.step != Step::Clean {
+        line(
+            &mut out,
+            &format!(
+                "{found} rounds found a must-fix point. Start no new round before the person has chosen: show the open points and ask whether to ship the clean part and move the rest to a new branch, to take the failing part out, or to go on. A choice that the person already made counts."
+            ),
+        );
     }
     line(&mut out, &format!("Next step: {next}"));
     Ok((out, clean))

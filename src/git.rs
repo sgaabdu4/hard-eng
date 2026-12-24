@@ -949,6 +949,22 @@ pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> 
     Ok(found.collect())
 }
 
+/// The links of a commit from the top of the repository, each with its target as it is written.
+pub(crate) fn link_targets(top: &Path, rev: &str) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+    let listing = split_nul(&git(top, &["ls-tree", "-r", "-z", rev], None)?)?;
+    let links: Vec<(&str, &str)> = listing
+        .iter()
+        .filter_map(|record| {
+            let (meta, path) = record.split_once('\t')?;
+            Some((meta.strip_prefix("120000 blob ")?, path))
+        })
+        .collect();
+    let ids: Vec<&str> = links.iter().map(|(id, _)| *id).collect();
+    let targets = blobs(top, &ids)?;
+    let names = links.into_iter().map(|(_, path)| path.to_owned());
+    Ok(names.zip(targets).collect())
+}
+
 /// By path, the object of each file at a commit.
 pub(crate) fn objects_at(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
     let out = git(root, &["ls-tree", "-r", "-z", "--full-tree", rev], None)?;

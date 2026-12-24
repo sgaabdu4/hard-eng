@@ -990,9 +990,19 @@ fn an_ignored_log_that_grows_during_the_check_stops_nothing_and_stores_nothing()
         "{again}"
     );
     fs::remove_dir_all(&repo.records)?;
-    // An ignored source file is read by the type job.
+    // An ignored source file counts when the type job read it.
+    let built = repo.root.join("logs/server/page.js");
     repo.append(INVOICE, "\nexport const last = 1;\n")?;
-    let source = run("export const a = 1;\n", &repo.root.join("logs/a.ts"))?;
+    let unread = run("module.exports = 1;\n", &built)?;
+    assert!(unread.contains(", 0 failed"), "{unread}");
+    let made = repo.root.join("packages/app-one/src/made.ts");
+    ws::git(&repo.root, &["config", "core.excludesFile", ""])?;
+    repo.append(".git/info/exclude", "made.ts\n")?;
+    put(&made, "export const made = 1;\n")?;
+    repo.edit(INVOICE, |text| {
+        format!("import {{ made }} from \"./made\";\n{text}\nconsole.log(made);\n")
+    })?;
+    let source = run("export const made = 2;\n", &made)?;
     assert!(source.contains("a file changed during the run"), "{source}");
     Ok(())
 }

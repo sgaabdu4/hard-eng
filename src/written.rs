@@ -36,6 +36,12 @@ const TOOL_CACHES: [&str; 3] = [".cache", ".vite", ".vite-temp"];
 
 /// An input by its own path: a source file, a settings file or an installed file.
 fn is_input(path: &str) -> bool {
+    is_input_of(path, None)
+}
+
+/// The same, where the only job that reads ignored source files named each file that it read.
+fn is_input_of(path: &str, read: Option<&BTreeSet<String>>) -> bool {
+    let is_read = read.is_none_or(|read| read.contains(path));
     let path = path.to_ascii_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
     let is_setting = !name.ends_with(".tsbuildinfo")
@@ -45,11 +51,12 @@ fn is_input(path: &str) -> bool {
         || ["package.json", "bunfig.toml", ".npmrc"].contains(&name);
     let mut parts = path.split('/').skip_while(|part| *part != "node_modules");
     let is_cache = parts.nth(1).is_some_and(|part| TOOL_CACHES.contains(&part));
-    is_setting || tsc::is_source(&path) || has_modules_folder(&path) && !is_cache
+    is_setting || is_read && tsc::is_source(&path) || has_modules_folder(&path) && !is_cache
 }
 
 pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool) -> Moved {
-    judge_these(top, before, after, before.differences(after), may_be_output)
+    let changed = before.differences(after);
+    judge_these(top, (before, after), changed, None, may_be_output)
 }
 
 /// What `check` makes of two readings with the same Git tree, one before its first job and one after the last.
@@ -62,8 +69,14 @@ pub(crate) enum Look {
     Changed,
 }
 
-pub(crate) fn look(top: &Path, before: &Disk, after: &Disk) -> Look {
-    let judged = |changed| judge_these(top, before, after, changed, true);
+/// `read` holds the files that the type job read. Without it each source file counts as read.
+pub(crate) fn look(
+    top: &Path,
+    before: &Disk,
+    after: &Disk,
+    read: Option<&BTreeSet<String>>,
+) -> Look {
+    let judged = |changed| judge_these(top, (before, after), changed, read, true);
     let rewritten = before.rewritten(after);
     if !rewritten.is_empty() && matches!(judged(rewritten), Moved::Input(_)) {
         return Look::Back;
@@ -81,9 +94,9 @@ pub(crate) fn look(top: &Path, before: &Disk, after: &Disk) -> Look {
 
 fn judge_these(
     top: &Path,
-    before: &Disk,
-    after: &Disk,
+    (before, after): (&Disk, &Disk),
     changed: Vec<(String, bool)>,
+    source_read: Option<&BTreeSet<String>>,
     may_be_output: bool,
 ) -> Moved {
     let ignored = git::ignored(top, &changed);
@@ -130,7 +143,7 @@ fn judge_these(
                 .any(|folder| Path::new(path).starts_with(folder))
     };
     let is_output = |path: &str, is_folder: bool| {
-        if is_input(path) || is_read(path) {
+        if is_input_of(path, source_read) || is_read(path) {
             return false;
         }
         let below = format!("{path}/");

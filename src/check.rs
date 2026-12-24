@@ -873,7 +873,13 @@ fn attempt(
         .iter()
         .any(|(_, hit, entry)| !hit && entry.is_some())
     {
-        match context.look_again()? {
+        let types = finished.iter().find(|(job, ..)| job.name == jobs::TYPES);
+        let read = match types {
+            Some((_, false, _)) => context.read_by(&compiled),
+            // A stored result and a change with no types read no file now.
+            _ => Some(BTreeSet::new()),
+        };
+        match context.look_again(read.as_ref())? {
             Look::Back if may_start_early => {
                 ledger.begin_again();
                 return attempt(options, by, store, ledger, false);
@@ -1125,10 +1131,8 @@ impl Context<'_> {
         }
     }
 
-    fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
-        if job.name != jobs::TYPES {
-            return fs::read(&job.evidence).ok();
-        }
+    /// The files that the type job read, from the top of the repository, or none when it named none.
+    fn read_by(&self, compiled: &BTreeSet<String>) -> Option<BTreeSet<String>> {
         let mut files = BTreeSet::new();
         let top = git::repository(&self.root).ok()?;
         for file in compiled {
@@ -1138,9 +1142,14 @@ impl Context<'_> {
             }
             files.insert(key::input(&top, Path::new(file))?);
         }
-        if files.is_empty() {
-            return None;
+        (!files.is_empty()).then_some(files)
+    }
+
+    fn saved_report(&self, job: &Job, compiled: &BTreeSet<String>) -> Option<Vec<u8>> {
+        if job.name != jobs::TYPES {
+            return fs::read(&job.evidence).ok();
         }
+        let files = self.read_by(compiled)?;
         serde_json::to_vec(&TypeReport {
             files,
             report: fs::read_to_string(&job.evidence).ok()?,
@@ -1209,12 +1218,12 @@ impl Context<'_> {
     }
 
     /// Reads the files again. When only files moved that no job reads, the first reading stays.
-    fn look_again(&mut self) -> Result<Look, CheckError> {
+    fn look_again(&mut self, read: Option<&BTreeSet<String>>) -> Result<Look, CheckError> {
         let Some(Ok(before)) = self.disk.take() else {
             return Ok(Look::Changed);
         };
         let look = match self.disk() {
-            Ok(after) => written::look(&git::repository(&self.root)?, &before, after),
+            Ok(after) => written::look(&git::repository(&self.root)?, &before, after, read),
             Err(_) => Look::Changed,
         };
         if matches!(look, Look::Beside(_)) {
