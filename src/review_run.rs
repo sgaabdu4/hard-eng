@@ -1,3 +1,4 @@
+use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::record::decimal;
 use crate::review::{
@@ -7,6 +8,7 @@ use crate::review_lines::{RoundLines, round_lines};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write as _};
@@ -104,6 +106,8 @@ struct Change {
     head: String,
     base: String,
     start: String,
+    /// The command that shows the state of the review, also after the next commit of the branch.
+    again: String,
 }
 
 impl Change {
@@ -134,9 +138,19 @@ impl Change {
                 "fetch the base branch, and give its commit as --base.",
             );
         };
+        let is_fixed =
+            forms::is_object_id(&args.base) || git::names_another_ref(&top, &args.base, &branch)?;
+        let fixed = |id: &str| {
+            if is_fixed {
+                args.base.clone()
+            } else {
+                id.to_owned()
+            }
+        };
         let (why, next) = match git::merge_base(&top, &base, &head) {
             Ok(start) => {
                 return Ok(Change {
+                    again: again(args, &fixed(&start)),
                     top,
                     branch,
                     head,
@@ -151,8 +165,9 @@ impl Change {
             Err(MergeBaseError::Several) => (
                 "have more than one merge base",
                 format!(
-                    "run `git merge {}` in the project folder, and then the same command again.",
-                    shell_word(Path::new(&args.base))
+                    "run `git merge {}` in the project folder, and then `{}`.",
+                    shell_word(Path::new(&fixed(&base))),
+                    again(args, &fixed(&base))
                 ),
             ),
             Err(MergeBaseError::BadCommit) => (
@@ -221,7 +236,10 @@ impl Change {
                 "the working tree has changes that are in no commit, and the reviewer reads commits: {}",
                 names.join(", ")
             ),
-            "commit these files or remove them, and then run the same command again.",
+            &format!(
+                "commit these files or remove them, and then run `{}`.",
+                self.again
+            ),
         )
     }
 
@@ -236,6 +254,20 @@ impl Change {
             }
         }
         oldest.ok_or(why)
+    }
+
+    /// What a clean result says of an open point in rounds that HEAD holds and that it does not use.
+    fn left_out(&self, lives: &[Life], used: usize) -> Option<String> {
+        let mut others = lives.iter().enumerate().filter(|(place, _)| *place != used);
+        others.find_map(|(_, life)| {
+            let read = &life.rounds.last()?.head;
+            let outside = git::commits_outside(&self.top, &self.head, &[read]).ok()?;
+            (life.is_open() && !outside.contains(read)).then(|| {
+                format!(
+                    "HEAD holds the last read head {read} of other rounds that have an open must-fix point, and this result does not count them. If that change has not landed, check --base."
+                )
+            })
+        })
     }
 
     /// The rounds of a life count while HEAD holds the newest read head, or while the branch pointed
@@ -342,6 +374,12 @@ impl Life {
             .map(|round| round.head.as_str())
             .collect();
         round_lines(&change.top, &change.base, &heads).ok()
+    }
+
+    fn is_open(&self) -> bool {
+        let files = BTreeMap::new();
+        let history = self.history.clone();
+        decide(&Loop { history, files }).is_ok_and(|decided| decided.step != Step::Clean)
     }
 
     fn decided(&self, change: &Change) -> Result<(Decision, RoundLines), Refusal> {
@@ -456,16 +494,17 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     }
     change.refuse_empty()?;
     let shelf = Shelf::open(&change)?;
-    let again = again(args);
-    let mut record = shelf.load(&change.branch, &again)?;
+    let again = &change.again;
+    let mut record = shelf.load(&change.branch, again)?;
     let (place, ended) = match change.current(&record.lives) {
         Ok(place) => (place, None),
         Err(ended) => (record.lives.len(), ended),
     };
     let life = record.lives.get(place).cloned();
+    let left_out = change.left_out(&record.lives, place);
     match &args.act {
         Act::Show => match &life {
-            Some(life) if life.has_read(&change) => decision(life, &change, &again),
+            Some(life) if life.has_read(&change) => decision(life, &change, left_out.as_deref()),
             _ => Ok((brief(args, &change, &objects, life.as_ref(), ended)?, false)),
         },
         Act::Reply(file) => {
@@ -501,7 +540,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 base: change.base.clone(),
                 start: change.start.clone(),
             });
-            let answer = decision(&life, &change, &again)?;
+            let answer = decision(&life, &change, left_out.as_deref())?;
             record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
@@ -530,7 +569,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     ),
                 );
             }
-            let answer = decision(&life, &change, &again)?;
+            let answer = decision(&life, &change, left_out.as_deref())?;
             record.keep(place, life);
             shelf.save(record)?;
             Ok(answer)
@@ -552,13 +591,9 @@ fn bad_reply<T>(file: &Path, why: &str) -> Result<T, Refusal> {
     )
 }
 
-/// The command that shows the state of the review, with the flags as given.
-fn again(args: &Args) -> String {
-    format!(
-        "hard-eng review --base {}{}",
-        shell_word(Path::new(&args.base)),
-        root_flag(args)
-    )
+fn again(args: &Args, base: &str) -> String {
+    let base = shell_word(Path::new(base));
+    format!("hard-eng review --base {base}{}", root_flag(args))
 }
 
 fn root_flag(args: &Args) -> String {
@@ -566,7 +601,12 @@ fn root_flag(args: &Args) -> String {
     root.map_or_else(String::new, |root| format!(" --root {}", shell_word(root)))
 }
 
-fn decision(life: &Life, change: &Change, again: &str) -> Result<(String, bool), Refusal> {
+fn decision(
+    life: &Life,
+    change: &Change,
+    left_out: Option<&str>,
+) -> Result<(String, bool), Refusal> {
+    let again = &change.again;
     let (decided, lines) = life.decided(change)?;
     let is_read = life.has_read(change);
     let decline = format!("decline a wrong one with `{again} --decline <point> --reason <text>`");
@@ -616,8 +656,12 @@ fn decision(life: &Life, change: &Change, again: &str) -> Result<(String, bool),
     }
     told_declines(&mut out, &life.history);
     told_origins(&mut out, &decided, &lines);
+    let clean = is_read && decided.step == Step::Clean;
+    if let Some(words) = left_out.filter(|_| clean) {
+        line(&mut out, words);
+    }
     line(&mut out, &format!("Next step: {next}"));
-    Ok((out, is_read && decided.step == Step::Clean))
+    Ok((out, clean))
 }
 
 fn told_origins(out: &mut String, decided: &Decision, lines: &RoundLines) {

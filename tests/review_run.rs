@@ -147,6 +147,19 @@ impl Lab {
         self.review_on(base, &["--reply", file])
     }
 
+    /// Starts the first review command that an output prints, as a person would.
+    fn follow(&self, said: &Said) -> Result<Said, Box<dyn Error>> {
+        let text = format!("{}{}", said.out, said.err);
+        let printed = text
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .find_map(|part| part.strip_prefix("hard-eng "))
+            .ok_or_else(|| format!("no command in {said:?}"))?;
+        let words = printed.split(' ').map(|word| word.trim_matches('\''));
+        self.start(&words.collect::<Vec<_>>())
+    }
+
     fn stored(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = vec![];
         for folder in fs::read_dir(self.data.join("hard-eng/reviews"))? {
@@ -705,6 +718,113 @@ fn a_round_with_another_base_loses_no_stored_round() -> Tested {
 }
 
 #[test]
+fn a_printed_command_keeps_its_diff_start_after_the_next_commit() -> Tested {
+    let point = "\nPoint 1 (must fix) a.txt:1\n";
+    for (place, base) in [
+        "ORIG_HEAD",
+        "other/base",
+        "HEAD~1",
+        "@^",
+        "work~1",
+        "@{1}",
+        "HEAD^{/base.txt}",
+        "@{-1}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lab = Lab::new(&format!("review-moving-{place}"))?;
+        let id = lab.git(&["rev-parse", "main"])?;
+        let command = format!("`hard-eng review --base {id}`");
+        lab.git(&["update-ref", "ORIG_HEAD", "main"])?;
+        lab.git(&["update-ref", "refs/other/base", "main"])?;
+        let steps = [
+            lab.reply_on(base, &must_fix("a.txt"))?,
+            lab.review_on(base, &["--decline", "9", "--reason", "Old."])?,
+            lab.hand_in(base, &NONE.replace('{', "{\"diff\":\"old\","))?,
+            {
+                write(&lab.root, "base.txt", "one\n")?;
+                lab.review_on(base, &[])?
+            },
+        ];
+        lab.commit("base.txt", "one\n")?;
+        for said in steps {
+            let text = format!("{}{}", said.out, said.err);
+            assert!(text.contains(&command), "{base}: {said:?}");
+            let brief = lab.follow(&said)?;
+            brief.is_brief(2);
+            assert!(brief.out.contains(point), "{base}: {brief:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_printed_command_keeps_the_name_of_another_branch_or_a_tag() -> Tested {
+    let lab = Lab::new("review-named")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("c.txt", "c\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    let id = lab.git(&["rev-parse", "main"])?;
+    lab.git(&["tag", "v1", "main"])?;
+    lab.git(&["update-ref", "refs/remotes/origin/main", "main"])?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("b.txt", "b\n")?;
+    let step = |base: &str| lab.review_on(base, &["--decline", "1", "--reason", "Old."]);
+    for base in [
+        "main",
+        "heads/main",
+        "refs/heads/main",
+        "v1",
+        "origin/main",
+        &id,
+    ] {
+        step(base)?.refuses(&format!("`hard-eng review --base {base}`"));
+    }
+    write(&lab.root, "b.txt", "more\n")?;
+    let own = lab.review_on("work", &[])?;
+    own.refuses(&format!("`hard-eng review --base {}`", lab.head()?));
+    lab.commit("b.txt", "more\n")?;
+    lab.follow(&own)?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn a_clean_result_tells_of_an_open_point_that_its_base_left_out() -> Tested {
+    let lab = Lab::new("review-aside")?;
+    let words = "of other rounds that have an open must-fix point";
+    let read = lab.head()?;
+    lab.reply_on("HEAD~1", &must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let said = lab.reply_on("HEAD~1", &must_fix("a.txt"))?;
+    said.is(1, "repair");
+    assert!(!said.out.contains(words), "{said:?}");
+    let said = lab.review_on("HEAD~1", &["--decline", "1", "--reason", "Old."])?;
+    said.is(0, "clean");
+    assert!(said.out.contains(&format!("{read} {words}")), "{said:?}");
+    assert_eq!(lab.review_on("HEAD~1", &[])?.out, said.out);
+    lab.review(&["--decline", "1", "--reason", "The base has it too."])?
+        .is(1, "new round needed");
+    let said = lab.review_on("HEAD~1", &[])?;
+    said.is(0, "clean");
+    assert!(!said.out.contains(words), "{said:?}");
+    let lab = Lab::new("review-repaired")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(!said.out.contains(words), "{said:?}");
+    let lab = Lab::new("review-no-aside")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["reset", "-q", "--hard", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(!said.out.contains(words), "{said:?}");
+    Ok(())
+}
+
+#[test]
 fn a_rebased_branch_goes_on_with_its_oldest_rounds() -> Tested {
     let lab = Lab::new("review-oldest")?;
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
@@ -916,11 +1036,16 @@ fn each_cause_with_no_diff_has_a_step_that_ends_it() -> Tested {
     crossed.git(&["switch", "-q", "work"])?;
     crossed.git(&["merge", "-q", "-m", "join", &side])?;
     crossed.commit("d.txt", "d\n")?;
+    let moving = crossed.review_on("other~0", &[])?;
+    let id = crossed.git(&["rev-parse", "other"])?;
+    moving.refuses(&format!("`git merge {id}`"));
+    moving.refuses(&format!("`hard-eng review --base {id}`"));
     let said = crossed.review_on("other", &[])?;
     said.refuses("have more than one merge base");
     assert!(said.err.contains("`git merge other`"), "{said:?}");
     crossed.git(&["merge", "-q", "-m", "join", "other"])?;
-    crossed.review_on("other", &[])?.is_brief(1);
+    crossed.follow(&said)?.is_brief(1);
+    crossed.follow(&moving)?.is_brief(1);
 
     lab.commit("b.txt", "b\n")?;
     lab.commit("c.txt", "c\n")?;
