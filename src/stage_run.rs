@@ -20,6 +20,7 @@ const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
 const COVERED: &str = "covered";
 const RUN: &str = "run";
+const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
 const KNOWN: [&str; 8] = [
@@ -423,12 +424,13 @@ impl fmt::Display for Parts {
     }
 }
 
+fn of_part<'a>(names: &[&'a str], part: &str) -> Vec<&'a str> {
+    let own = |name: &&str| jobs::host_job(name) == Some(part);
+    names.iter().copied().filter(own).collect()
+}
+
 fn covered(names: &[&str], part: &str, verdicts: &[Verdict], gaps: &[Gap]) -> bool {
-    let own: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|name| jobs::host_job(name) == Some(part))
-        .collect();
+    let own = of_part(names, part);
     let gap = gaps.iter().any(|gap| {
         let job = gap.job.as_deref();
         job.is_none_or(|job| own.contains(&job))
@@ -497,21 +499,29 @@ fn probe(
     place: &Place,
     pushed_tree: Option<&str>,
     lines: &mut Vec<String>,
-) {
+) -> bool {
     let repo = push.repo();
+    let mut fresh = false;
     if let Some(before) = push.before() {
         lines.push(match host.compare(repo, before, head) {
-            Ok(compared) => format!(
-                "compare of before and the request head: status {}, merge base is before: {}",
-                status_word(compared.status.as_deref()),
-                yes(compared.merge_base_commit.sha == before)
-            ),
+            Ok(compared) => {
+                let on_before = compared.merge_base_commit.sha == before;
+                fresh = on_before && compared.behind_by == 0;
+                format!(
+                    "compare of before and the request head: status {}, merge base is before: {}",
+                    status_word(compared.status.as_deref()),
+                    yes(on_before)
+                )
+            }
             Err(_) => "compare of before and the request head: not read".to_owned(),
         });
     }
     let runs = match host.runs(repo, head) {
         Ok(runs) => runs,
-        Err(error) => return lines.push(unread("runs of the request head", &error)),
+        Err(error) => {
+            lines.push(unread("runs of the request head", &error));
+            return false;
+        }
     };
     let ours: Vec<&Run> = runs
         .iter()
@@ -519,14 +529,16 @@ fn probe(
         .collect();
     lines.push(format!("runs of the request head: {}", ours.len()));
     lines.extend(ours.iter().map(|run| run_line(run, place.top, pushed_tree)));
-    if let Some(newest) = ours.iter().max_by_key(|run| run.id) {
-        let asked = format!("jobs of run {} attempt {}", newest.id, newest.run_attempt);
-        lines.push(match host.jobs(repo, newest.id, newest.run_attempt) {
-            Ok(found) => format!("{asked}: {}", found.len()),
-            Err(error) => unread(&asked, &error),
-        });
-        archives(host, repo, newest, lines);
-    }
+    let Some(newest) = ours.iter().max_by_key(|run| run.id) else {
+        return false;
+    };
+    let asked = format!("jobs of run {} attempt {}", newest.id, newest.run_attempt);
+    lines.push(match host.jobs(repo, newest.id, newest.run_attempt) {
+        Ok(found) => format!("{asked}: {}", found.len()),
+        Err(error) => unread(&asked, &error),
+    });
+    archives(host, repo, newest, lines);
+    fresh && newest.conclusion.as_deref() == Some("success")
 }
 
 /// Who computes the keys of the jobs of each host job, for a project and a base.
@@ -603,12 +615,40 @@ pub fn report(
     listed: Option<Vec<&'static str>>,
     owners: Owners,
 ) -> (Vec<String>, Parts) {
-    let (mut lines, mut parts) = judged(push, place, host, listed, owners);
+    let Judged {
+        mut lines,
+        mut parts,
+        hoped,
+    } = judged(push, place, host, listed, owners);
     if let Some(stop) = host.stopped() {
         lines.push(format!("stage: refused, {}", stop.word()));
         parts = Parts::default();
     }
+    for (part, hoped, covered) in [
+        (jobs::CHECK_HOST, hoped.check, parts.check),
+        (jobs::VERIFY_HOST, hoped.verify, parts.verify),
+    ] {
+        if hoped && !covered {
+            lines.push(format!("proof: {part} is not covered, {UNPROVED}"));
+        }
+    }
     (lines, parts)
+}
+
+#[derive(Default)]
+struct Judged {
+    lines: Vec<String>,
+    parts: Parts,
+    hoped: Parts,
+}
+
+impl Judged {
+    fn none(lines: Vec<String>) -> Judged {
+        Judged {
+            lines,
+            ..Judged::default()
+        }
+    }
 }
 
 fn judged(
@@ -617,7 +657,7 @@ fn judged(
     host: &Host,
     listed: Option<Vec<&'static str>>,
     owners: Owners,
-) -> (Vec<String>, Parts) {
+) -> Judged {
     let mut lines = vec!["stage: base-push".to_owned()];
     let held = match push.before() {
         None => {
@@ -639,16 +679,16 @@ fn judged(
         None => "pushed tree: not read".to_owned(),
     });
     let head = request_head(host, push, &mut lines);
-    if let Some(head) = &head {
-        probe(host, push, head, place, pushed_tree.as_deref(), &mut lines);
-    }
+    let passed = head
+        .as_ref()
+        .is_some_and(|head| probe(host, push, head, place, pushed_tree.as_deref(), &mut lines));
     let (Some(before), Some(tree)) = (push.before(), &pushed_tree) else {
         lines.push("jobs: not judged".to_owned());
-        return (lines, Parts::default());
+        return Judged::none(lines);
     };
     let Some(names) = listed else {
         lines.push("jobs: not read".to_owned());
-        return (lines, Parts::default());
+        return Judged::none(lines);
     };
     let scope = git::prefix(place.project).and_then(|prefix| {
         let paths = git::changed_between(place.top, before, push.after(), &prefix)?;
@@ -656,7 +696,7 @@ fn judged(
     });
     let Ok((prefix, scope)) = scope else {
         lines.push("jobs: not judged, the changed files are not read".to_owned());
-        return (lines, Parts::default());
+        return Judged::none(lines);
     };
     lines.push(format!("jobs: {}", names.len()));
     let mut specs = Vec::new();
@@ -736,7 +776,15 @@ fn judged(
             gap.fact
         )
     }));
-    (lines, Parts::of(&names, &verdicts, &gathered.gaps))
+    let hope = |part| held && passed && !of_part(&names, part).is_empty();
+    Judged {
+        lines,
+        parts: Parts::of(&names, &verdicts, &gathered.gaps),
+        hoped: Parts {
+            check: hope(jobs::CHECK_HOST),
+            verify: hope(jobs::VERIFY_HOST),
+        },
+    }
 }
 
 struct Flags<'a> {
