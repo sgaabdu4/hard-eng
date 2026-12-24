@@ -1,24 +1,33 @@
 # One run owns staging, a store release starts only from main, and PR text has a sentence measure (#1665, #1204, #1122)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
-`check` finds a staging deploy that no one run owns until its test ends. It finds a `codemagic.yaml` store release that another branch than the release branch starts. `pr-text` refuses a PR body with a long sentence or paragraph. Non-goals: a live staging service, a live schema comparison, Fastlane, settings on the web of a CI service, commit messages, the Stop message and a word list.
+`check` finds a staging deploy that no one run owns until its test ends, and staging deploys of one project that hold different groups. It finds a `codemagic.yaml` store release that another branch than the release branch starts. `pr-text` refuses a PR body with a long sentence or paragraph. Non-goals: a live staging service, a live schema comparison, Fastlane, settings on the web of a CI service, commit messages, the Stop message and a word list.
 Journeys: N/A — no person uses a screen or a message here; an agent reads the findings.
 
 ## Sources + coverage
 
 Sources: issue #1665, read in full; issue #1204, read in full; issue #1122, read in full; the triage notes of the three issues, read in full.
-Reviewer: Pending
+Reviewer: a fresh reader ran inputs and found eleven faults (old projects could not record the lines, shared groups and stage order let two runs deploy, right set-ups and pull request lines were refused, promotion, tags and labels passed); each has a failing test and a repair
 Deliverables: None
 
 - #1665 suggestion 1, one run owns staging from its deploy to the end of its smoke test: In scope — a GitHub staging deploy with no group that holds from its deploy to its test is a finding
 - #1665 suggestion 1, the same on GitLab: In scope — a GitLab staging deploy and each job after it share one `resource_group` with no `interruptible: true`, or it is a finding
 - #1665 suggestion 1, the smoke test checks the deployed revision: In scope — The release flow text says that one run owns staging and that the test first compares the served revision with its own commit
-- #1665 suggestion 2, evidence from another deployment is refused by name: In scope — The release flow text says that one run owns staging and that the test first compares the served revision with its own commit
+- #1665 suggestion 2, evidence from another deployment is refused by name (guidance only, no check reads the test): In scope — The release flow text says that one run owns staging and that the test first compares the served revision with its own commit
 - #1665 suggestion 1, the live schema, and suggestion 3, recovery of a state that a cancel left: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); no file of the project shows these, so the text states the limit
-- #1665 acceptance, two staging pipelines cannot test each other's deployment: In scope — a right set-up of staging ownership gives no finding
+- #1665 acceptance, a pull request run cannot cancel a deploy: In scope — a pull request run in the same group cannot cancel the running deploy
+- #1665 acceptance, two workflows or two branches cannot deploy at once: In scope — every staging deploy of the project holds one group for each branch that deploys
+- #1665 acceptance, a later GitLab stage cannot lose staging: In scope — a GitLab job of a later stage with no `needs` is a test of the deploy
+- #1665 acceptance, right set-ups stay free: In scope — a right set-up of staging ownership gives no finding
+- A project keeps what it always had: In scope — an update records the old staging owner lines, and a new job or a changed job line is refused
+- When the rules run: In scope — staging lines need the release flow and a CI job that names production, and store lines need a `codemagic.yaml` that names a store
+- #1204 check 2, tags and labelled pull requests: In scope — a `tag` or `pull_request_labeled` event that starts a store release is a finding
+- #1204 check 2, a promotion to production: In scope — a `release_promotion` to the production track is a store release unless `promote_as_draft` is true
+- #1204 check 2, a guarded workflow: In scope — a `when.condition` that is exactly the release branch test stops the other ways
+- #1122, lines that GitHub shows apart: In scope — a PR body line with its own lead starts its own paragraph, and issue lists and image text are not prose
 - #1204 rule 1 and check 1, a store release with `shipping.base` on the default branch: In scope — a `codemagic.yaml` store release from main with `shipping.base` on main gives the steps to move to `develop`
 - #1204 rule 1, a test track on `develop`: In scope — a store test track on `develop` gives no finding
 - #1204 check 2, a store release from a branch other than main: In scope — a `codemagic.yaml` store release that a push to another branch than main starts is a finding
@@ -32,7 +41,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `staging_hits` in `.hooks/release_staging.py` judges the staging jobs; `workflow_kinds` in `.hooks/whole_project.py` calls the release check; `body_problems` in `.hooks/pr_text.py` holds the PR body rules; `measure_line` in `.hooks/text_walls.py` counts words and sentences.
+Owners: `staging_hits` in `.hooks/release_staging.py` judges the request jobs; `owner_hits` in `.hooks/release_owner.py` judges the staging owner across the files; `workflow_kinds` in `.hooks/whole_project.py` calls the release check; `body_problems` in `.hooks/pr_text.py` holds the PR body rules; `measure_line` in `.hooks/text_walls.py` counts words and sentences.
 Same cause: N/A — three new measures, no bug fix of an earlier change.
 Single source: the sentence count stays in `measure_line`, and the limits 20 and 4 live in the new `.hooks/pr_size.py`. The count moved to `.hooks/sentence_measure.py`, which `text_walls.py` and `pr_size.py` both import, so a PR text check loads no plan module. The words staging and production stay in `environment_words`. Searched `.hooks/` for `codemagic`: only the list of host configs in `env_config.py` names it.
 
@@ -43,10 +52,12 @@ Handoff: Approval
 Authority: Autonomous — "Smallest correct fix." (the coordinator's brief).
 
 - Decision: GitHub holds a job group only while that job runs. So a deploy with a later test needs the group on the workflow. A single job may hold it itself.
-- Decision: `cancel-in-progress` passes when absent or `false`, or as one of three exact forms that are false on a push to `develop`.
+- Decision: the staging owner lines have their own header, `CI staging owner`, which an update can record. Each line starts with the file and the job line.
+- Decision: a release line stays never recorded, as before.
+- Decision: `cancel-in-progress` passes when absent or `false`, or as one of three exact forms that are false on a push to `develop`. With a pull request event, the group must also differ for that run.
 - Decision: a group that names the run or the commit is new for each run, so it does not pass.
-- Decision: a `preview` environment and a job that only a pull request starts are not judged, as each request has its own preview.
-- Decision: a store release is `submit_to_app_store: true`, or a Google Play `track: production` that is no draft. TestFlight and other tracks are test tracks.
+- Decision: a `preview` environment, a job that only a pull request starts, and a production job with the jobs after it are not judged.
+- Decision: a store release is `submit_to_app_store: true`, or a Google Play `track: production` or promotion to it that is no draft. TestFlight and other tracks are test tracks.
 - Decision: the sentence measure skips list items, as the issue says.
 
 ## Acceptance + steps
@@ -54,6 +65,15 @@ Authority: Autonomous — "Smallest correct fix." (the coordinator's brief).
 - [x] Logic: a GitHub staging deploy with no group that holds from its deploy to its test is a finding → `tests/test_release_staging_owner.py::test_a_github_staging_deploy_that_no_run_owns_is_a_finding`
 - [x] Logic: a GitLab staging deploy and each job after it share one `resource_group` with no `interruptible: true`, or it is a finding → `tests/test_release_staging_owner.py::test_a_gitlab_staging_deploy_that_no_run_owns_is_a_finding`
 - [x] Logic: a right set-up of staging ownership gives no finding → `tests/test_release_staging_owner.py::test_a_right_set_up_of_staging_ownership_passes`
+- [x] Logic: a pull request run in the same group cannot cancel the running deploy → `tests/test_release_staging_owner.py::test_a_pull_request_run_that_shares_the_group_can_cancel_the_deploy`
+- [x] Logic: every staging deploy of the project holds one group for each branch that deploys → `tests/test_release_staging_owner.py::test_two_workflows_with_different_groups_name_each_file`
+- [x] Logic: a GitLab job of a later stage with no `needs` is a test of the deploy → `tests/test_release_staging_owner.py::test_a_later_stage_job_with_no_needs_runs_after_the_deploy`
+- [x] Logic: an update records the old staging owner lines, and a new job or a changed job line is refused → `tests/test_release_staging_owner.py::test_an_update_records_the_old_lines_and_new_ones_are_refused`
+- [x] Logic: staging lines need the release flow and a CI job that names production, and store lines need a `codemagic.yaml` that names a store → `tests/test_release_staging.py::test_the_staging_lines_print_under_the_production_header`
+- [x] Logic: a `tag` or `pull_request_labeled` event that starts a store release is a finding → `tests/test_store_release.py::test_a_store_release_from_another_branch_is_a_finding`
+- [x] Logic: a `release_promotion` to the production track is a store release unless `promote_as_draft` is true → `tests/test_store_release.py::test_a_right_store_set_up_passes`
+- [x] Logic: a `when.condition` that is exactly the release branch test stops the other ways → `tests/test_store_release.py::test_a_guarded_release_with_the_release_branch_as_base_names_the_move`
+- [x] Logic: a PR body line with its own lead starts its own paragraph, and issue lists and image text are not prose → `tests/test_pr_sentences.py::test_lines_that_github_shows_apart_are_not_one_sentence`
 - [x] The release flow text says that one run owns staging and that the test first compares the served revision with its own commit → N/A — text
 - [x] Logic: a `codemagic.yaml` store release that a push to another branch than main starts is a finding → `tests/test_store_release.py::test_a_store_release_from_another_branch_is_a_finding`
 - [x] Logic: a `codemagic.yaml` store release from main with `shipping.base` on main gives the steps to move to `develop` → `tests/test_store_release.py::test_a_store_release_with_the_release_branch_as_base_names_the_move`
@@ -71,9 +91,11 @@ Execution: One builder. Order: this plan, the failing tests, the change, the gui
 ## Risks + recovery
 
 - A project with its test in the deploy job and a later job that only reports must still move the group to the workflow.
-- On GitLab a shared `resource_group` is free between two jobs. Only the process mode `oldest_first`, set on GitLab, closes that gap.
-- A test in another workflow, a test with no `needs` in a later GitLab stage and a reusable workflow are not judged.
-- The staging check runs only where the release check runs: a CI file names production and `shipping.base` is not the release branch.
+- On GitLab a shared `resource_group` is free between two jobs. Only the process mode `oldest_first`, set through the GitLab API, closes that gap. `check` cannot read it.
+- A recorded line stays old when only the lines below its job line change.
+- A `workflow_dispatch` or scheduled run on the same group can still cancel a deploy. A GitLab `resource_group` that names the branch is not judged.
+- A test in another workflow and a reusable workflow are not judged.
+- The staging rules run only where a CI file names production and `shipping.base` is not the release branch.
 - A PR body that passed before can fail on its next edit.
 - Recovery: revert the change commit.
 
@@ -83,14 +105,17 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On the tests commit, 25 of 67 tests of the three new test files failed; after the change all 67 pass. The other 42 expect no finding.
-Test files of the changed functions: 1291 tests passed in one run and 1642 in a second one. Two tests fail there and also fail without the change: `test_a_reftable_clone_still_names_its_default_branch` needs a newer Git, and `test_a_guarded_retry_starts_no_smudge_filter_program` fails alone on the starting commit.
-Changed old tests: the shared `hits` helper drops the staging owner lines, which have their own test file. One old test gives its workflow a group. The long filler text of the PR body tests is now list items.
-Gates: `check --quick` and `check --static` pass each gate; the plan check waits for the second reader.
-Hook work: `hook_work.py` found one more import on pre-push, so the release module now loads only when a CI file or `codemagic.yaml` asks for it. After that, the pre-push counts equal the base. The other entries did not rise.
-New findings: the 5 public workflow files of this repository have no staging job and no `codemagic.yaml` exists, so 0. In the release test files, 202 of 254 staging fixture calls give the new staging finding; those small fixtures set no group. No `codemagic.yaml` fixture gives a finding.
-PR bodies: the sentence measure refuses 2 of 16 waiting bodies, one sentence each, of 27 and 37 words. With list items measured it would refuse 14 of 16.
-Not checked: GitHub, GitLab and Codemagic were not run with these files; the agent case on the rule text; the review through `challenge`; the full test shards.
+Result: Passed
+Evidence: On the first tests commit, 25 of 67 tests of the three new test files failed. On the second tests commit, 42 of 97 tests of those files failed, and 93 of 123 in `tests/test_release_staging.py`, which again reads all release lines. After the change all 97 pass.
+Test files that name a changed module: 6,165 of 6,168 tests passed. Three fail, also without the change: `test_a_reftable_clone_still_names_its_default_branch` needs a newer Git, `test_a_guarded_retry_starts_no_smudge_filter_program` and `test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message`. After the last type and copy repairs, the release test files ran again: 1,159 of 1,160 passed, with only the Git failure.
+Changed old tests: one old test gives its workflow a group. The long filler text of the PR body tests is now list items. The wrapped sentence test wraps at a longer first line.
+Gates: `check --quick` and `check --static` pass. `check --shard rest` fails only `source-freshness`, with HTTP 403.
+Hook work: against `0bf0b17eb`, each entry has no more counts than the base, and CPU stays inside the control band.
+Project count: on 4 local clones, one project gets 2 new staging owner lines, as its group cancels a running staging deploy. No project gets a new release or store line.
+Not checked: GitHub, GitLab and Codemagic were not run with these files; the agent case on the rule text; the review through `challenge`.
 E2E: N/A — no user journey changes; the findings come from local files and local text.
 Real service: N/A — no outside service is called.
+Retro: N/A — the reader's findings are repaired here with a failing test each; no new rule or ADR follows.
+
+Delivery target: Merge
+Delivery: Pending — required remote proof.
