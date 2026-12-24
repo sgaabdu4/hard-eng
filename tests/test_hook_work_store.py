@@ -12,6 +12,7 @@ from test_hook_work import (
     case_repository,
     command_line,
     hooks_repository,
+    quiet_calls,
     run_command,
     verdicts,
     write_hooks,
@@ -48,8 +49,7 @@ class Repeated:
         self.capsys = capsys
         self.log = tmp_path / "fake.log"
         monkeypatch.setenv("FAKE_LOG", str(self.log))
-        # These small runs differ by 7 calls under load, which would rightly count base again.
-        monkeypatch.setattr(hook_work, "CALL_SHARE", 100, raising=False)
+        quiet_calls(monkeypatch)
 
     def run(self, *words: str) -> tuple[int, str, list[str]]:
         """The hook runs of base, the counts verdict and the output of one run."""

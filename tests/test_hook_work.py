@@ -376,6 +376,19 @@ def test_the_control_names_a_temp_path_without_changing_counts(
     assert count_table(lines, "session") == count_table(bare, "session")
 
 
+def quiet_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These small runs differ by some calls under load, which would rightly count again; one call in 100 is noise here."""
+    real = hook_work.noise
+
+    def noise(counted: hook_work.Counted, name: str) -> int:
+        spread = real(counted, name)
+        if name != "calls":
+            return spread
+        return spread + min(hook_work.values(counted, "base", name)) // 100
+
+    monkeypatch.setattr(hook_work, "noise", noise)
+
+
 def counts_answer(head: dict[str, int], base: dict[str, int] | None = None) -> str:
     """`yes` or `no`: the counts verdict for a head of these counts against a base and a control of ten each, or of `base`."""
     counts = base or dict.fromkeys(hook_work.COUNTS, 10)

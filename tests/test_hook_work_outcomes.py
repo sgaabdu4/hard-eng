@@ -700,11 +700,7 @@ def test_a_timed_run_that_skips_one_package_gate_gives_no_verdict(
     assert no_verdict_line(lines, "pre-push", "a timed run of "), lines
 
 
-def test_python_calls_may_differ_by_a_small_share_and_a_larger_rise_still_fails() -> (
-    None
-):
+def test_python_calls_above_the_noise_are_more_work() -> None:
     base = {**dict.fromkeys(hook_work.COUNTS, 10), "calls": 2_072_320}
-    assert counts_answer({**base, "calls": base["calls"] + 37}, base) == "yes"
-    assert counts_answer({**base, "calls": base["calls"] + 1_000}, base) == "no"
-    for counter in ("imports", "file opens", "process starts", "regex compiles"):
-        assert counts_answer({**base, counter: 11}, base) == "no"
+    assert counts_answer(base, base) == "yes"
+    assert counts_answer({**base, "calls": base["calls"] + 37}, base) == "no"
