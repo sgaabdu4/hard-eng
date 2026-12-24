@@ -10,6 +10,7 @@ mod move_actions;
 mod move_packages;
 mod moves;
 mod packages;
+mod program;
 mod refresh;
 pub mod rule;
 pub mod store;
