@@ -370,6 +370,34 @@ fn a_removed_test_of_a_text_file_that_changed_is_named_in_a_pass() -> Fine {
     Ok(())
 }
 
+/// From its old folder the test finds no package any more, so nothing can judge it.
+#[test]
+fn a_test_that_goes_while_its_package_moves_is_named_in_a_pass() -> Fine {
+    let mut repo = ready("rules-package-moved")?;
+    let old = "packages/consumer";
+    let extra = "import { expect, test } from \"bun:test\";\nimport * as one from \"@fixture/app-one\";\nimport * as summary from \"./summary\";\n\ntest(\"both\", () => {\n  expect(one).toBeDefined();\n  expect(summary).toBeDefined();\n});\n";
+    write(&repo.root, &format!("{old}/src/both.test.ts"), extra)?;
+    repo.append(
+        &format!("{old}/src/summary.test.ts"),
+        "\nimport \"./index\";\n",
+    )?;
+    commit(&mut repo)?;
+    locks::commit_matching_lock(&mut repo)?;
+    fs::remove_file(repo.root.join(old).join("src/both.test.ts"))?;
+    fs::rename(repo.root.join(old), repo.root.join("packages/buyer"))?;
+    repo.edit("bun.lock", |text| {
+        text.replace("packages/consumer", "packages/buyer")
+    })?;
+    let out = repo.run("verify")?;
+    assert!(
+        said(&out).contains(&format!("{old}/src/both.test.ts:5 both")),
+        "{}",
+        said(&out)
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    Ok(())
+}
+
 #[test]
 fn a_package_leaves_with_its_tests_and_cannot_move_without_them() -> Fine {
     let (mut repo, _) = decided("rules-package-gone")?;

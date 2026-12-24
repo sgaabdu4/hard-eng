@@ -158,6 +158,8 @@ struct Judge<'a> {
     beside: Over,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
+    /// The old places of the code files that moved.
+    moved: Paths,
     dropped: Dropped,
     /// The cases that the change writes or changes.
     written: Written,
@@ -192,9 +194,9 @@ impl<'a> Judge<'a> {
                 );
             }
         }
-        for (old, new) in moved {
-            if let Some(shim) = shim(&old, &new, bench.text(&new).as_deref()) {
-                beside.insert(old, shim.into_bytes());
+        for (old, new) in &moved {
+            if let Some(shim) = shim(old, new, bench.text(new).as_deref()) {
+                beside.insert(old.clone(), shim.into_bytes());
             }
         }
         Ok(Judge {
@@ -206,6 +208,7 @@ impl<'a> Judge<'a> {
             beside,
             findings: BTreeMap::new(),
             clean: BTreeMap::new(),
+            moved: moved.into_keys().collect(),
             dropped,
             written: Written::new(),
             broken: Vec::new(),
@@ -282,6 +285,8 @@ impl<'a> Judge<'a> {
                     for case in &wanted.cases {
                         self.find(case, "its test file of the base gives no result against the new code, although no code that it imports changed");
                     }
+                } else if self.is_of_moved_code(file) {
+                    self.tell(&wanted.cases);
                 }
                 continue;
             }
@@ -362,6 +367,13 @@ impl<'a> Judge<'a> {
         let tests = Paths::from([wanted.file.clone()]);
         self.bench
             .over(&over, || self.bench.run(&tests, Limit::UNKNOWN, false))
+    }
+
+    /// Also when an import of the file cannot be read and some code moved.
+    fn is_of_moved_code(&self, file: &str) -> bool {
+        let used = self.base.sources(Paths::from([file.to_owned()]));
+        let is_unread = !used.is_disjoint(&self.base.unknown);
+        !used.is_disjoint(&self.moved) || is_unread && !self.moved.is_empty()
     }
 
     fn imports_are_gone(&self, file: &str) -> Result<bool, CheckError> {
