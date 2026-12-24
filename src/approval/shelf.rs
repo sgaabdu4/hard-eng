@@ -1,4 +1,4 @@
-use super::question::{Kind, Question};
+use super::question::Question;
 use super::reader::Verdict;
 use crate::git;
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -13,29 +13,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const LARGEST: u64 = 64 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum By {
-    Person,
-    /// The program, by the standing answer or its end.
-    Rule,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Reply {
     pub id: String,
-    pub act: String,
-    pub scope: String,
     pub digest: String,
     pub verdict: Verdict,
-    /// The exact words of the person, or none for an answer by rule.
+    /// The exact words of the person.
     pub words: String,
     /// Milliseconds since 1970.
     pub at: u64,
     pub host: String,
     pub session: String,
-    pub by: By,
 }
 
 /// A question with the time from which an answer to it counts.
@@ -51,17 +40,6 @@ pub(super) enum State {
     /// A later question on the same act and scope took its place.
     Replaced,
     Answered(Reply),
-}
-
-impl State {
-    /// Whether a bare number or a yes can still answer the question.
-    pub(super) fn is_open(&self) -> bool {
-        match self {
-            State::Open => true,
-            State::Replaced => false,
-            State::Answered(reply) => reply.verdict == Verdict::Unclear,
-        }
-    }
 }
 
 pub(super) fn now() -> u64 {
@@ -122,7 +100,7 @@ pub(super) struct Shelf {
     names: Vec<String>,
 }
 
-/// The questions that one session asked.
+/// The questions that one session has printed since the last message of the person.
 pub(super) struct Session(PathBuf);
 
 impl Session {
@@ -136,21 +114,20 @@ impl Session {
         write(&self.0, &format!("{}.{id}", shelf.project), "")
     }
 
-    /// Each question that is still open, with its shelf.
-    pub(super) fn open(&self) -> Result<Vec<(Shelf, Asked)>, String> {
+    /// Takes out each question that is still open, with its shelf.
+    pub(super) fn close(&self) -> Result<Vec<(Shelf, Asked)>, String> {
         let mut open = Vec::new();
         for name in names(&self.0)? {
             let Some((project, id)) = name.split_once('.').filter(|(first, _)| !first.is_empty())
             else {
                 continue;
             };
+            fs::remove_file(self.0.join(&name)).ok();
             let shelf = Shelf::named(project)?;
-            let asked = shelf.asked(id)?;
-            match asked {
-                Some(asked) if shelf.state(&asked)?.is_open() => open.push((shelf, asked)),
-                _ => {
-                    fs::remove_file(self.0.join(&name)).ok();
-                }
+            if let Some(asked) = shelf.asked(id)?
+                && matches!(shelf.state(&asked)?, State::Open)
+            {
+                open.push((shelf, asked));
             }
         }
         Ok(open)
@@ -241,20 +218,11 @@ impl Shelf {
             let Some(reply) = self.load::<Reply>(name)? else {
                 continue;
             };
-            let is_whole = match (reply.by, reply.verdict) {
-                (_, Verdict::Option(number)) if question.option(number).is_none() => false,
-                (By::Person, _) | (By::Rule, Verdict::Refusal) => true,
-                (By::Rule, Verdict::Option(number)) => {
-                    question.kind == Kind::Choice && number == question.recommended
-                }
-                (By::Rule, Verdict::Unclear) => false,
-            };
-            if !is_whole {
+            if matches!(reply.verdict, Verdict::Option(number) if question.option(number).is_none())
+            {
                 return Err(self.damaged(name, "the question has no such answer"));
             }
-            if (&reply.digest, &reply.act, &reply.scope)
-                == (&digest, &question.act, &question.scope)
-            {
+            if reply.digest == digest {
                 replies.push(reply);
             }
         }

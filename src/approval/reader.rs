@@ -11,10 +11,12 @@ use std::path::Path;
 pub(super) enum Verdict {
     Option(usize),
     Refusal,
-    Unclear,
 }
 
-const AGREE: [&str; 25] = [
+const AGREE: [&str; 28] = [
+    "sure",
+    "yes thanks",
+    "yes thank you",
     "yes",
     "y",
     "yep",
@@ -41,6 +43,9 @@ const AGREE: [&str; 25] = [
     "agreed",
     "i agree",
 ];
+
+/// Phrases that can also mean agreement with a recommended no.
+const LOOSE: [&str; 5] = ["ok", "okay", "agreed", "i agree", "yes i agree"];
 
 const REFUSE: [&str; 20] = [
     "no",
@@ -79,36 +84,34 @@ pub(super) fn agrees(plain: &str) -> bool {
     AGREE.contains(&plain)
 }
 
-/// The number that stands alone, such as `2`, `2)` or `option 2`.
+/// The number that stands alone, such as `2`, `2)`, `#2` or `option 2`.
 pub(super) fn number(plain: &str) -> Option<usize> {
-    let text = plain.strip_prefix("option ").unwrap_or(plain);
+    let text = plain.strip_suffix(" please").unwrap_or(plain);
+    let text = text.strip_prefix("option ").unwrap_or(text);
+    let text = text.strip_prefix('#').unwrap_or(text);
     let text = text.strip_suffix(')').unwrap_or(text);
     let is_number = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
     is_number.then(|| text.parse().ok()).flatten()
 }
 
-pub(super) fn read(question: &Question, words: &str) -> Verdict {
+/// The answer, or none when the words are not clearly one.
+pub(super) fn read(question: &Question, words: &str) -> Option<Verdict> {
     let words = plain(words);
     let mut options = question.options.iter();
     if let Some(at) = options.position(|option| plain(&option.label) == words) {
-        return Verdict::Option(at + 1);
+        return Some(Verdict::Option(at + 1));
     }
     if let Some(number) = number(&words) {
-        return match question.option(number) {
-            Some(_) => Verdict::Option(number),
-            None => Verdict::Unclear,
-        };
+        return question.option(number).map(|_| Verdict::Option(number));
     }
     if agrees(&words) {
-        return Verdict::Option(match question.kind {
-            Kind::Act => 1,
-            Kind::Choice => question.recommended,
-        });
+        return match question.kind {
+            Kind::Choice => Some(Verdict::Option(question.recommended)),
+            Kind::Act if question.recommended != 1 && LOOSE.contains(&&*words) => None,
+            Kind::Act => Some(Verdict::Option(1)),
+        };
     }
-    if REFUSE.contains(&&*words) {
-        return Verdict::Refusal;
-    }
-    Verdict::Unclear
+    REFUSE.contains(&&*words).then_some(Verdict::Refusal)
 }
 
 /// The id of a question at the start of the words, with the words after it.
