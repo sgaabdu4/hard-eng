@@ -1061,15 +1061,26 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         let line = format!("{first} changed during the run, and verify reads it");
         assert!(said.contains(&line), "{place}: {said}");
     }
-    put(&repo.root, "local/a/v.txt", "a")?;
-    put(&repo.root, "local/b/v.txt", "b")?;
-    std::os::unix::fs::symlink("local/a", repo.root.join("gen"))?;
-    let turn = "import { expect, test } from \"bun:test\";\nimport { symlinkSync, unlinkSync } from \"node:fs\";\n\ntest(\"turns a link\", () => {\n  unlinkSync(\"gen\");\n  symlinkSync(\"local/b\", \"gen\");\n  expect(1).toBe(1);\n});\n";
-    put(&repo.root, file, turn)?;
-    let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
-    let said = text(&out.stdout) + &text(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("gen changed during the run"), "{said}");
+    put(&repo.root, "local/base.json", "{}")?;
+    put(&repo.root, "out/package.json", "{}")?;
+    put(&repo.root, "local/a/v.ts", "export const v = 1;\n")?;
+    put(&repo.root, "local/b/v.ts", "export const v = 2;\n")?;
+    for (folder, link, code, line) in [
+        ("local", "gen", 1, "gen changed during the run"),
+        ("out", "out/latest", 0, ", first out/"),
+    ] {
+        put(&repo.root, "out/a/o.json", "1")?;
+        put(&repo.root, "out/b/o.json", "2")?;
+        std::os::unix::fs::symlink(repo.root.join(folder).join("a"), repo.root.join(link))?;
+        let turn = format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ symlinkSync, unlinkSync }} from \"node:fs\";\n\ntest(\"turns a link\", () => {{\n  unlinkSync(\"{link}\");\n  symlinkSync(`${{process.cwd()}}/{folder}/b`, \"{link}\");\n  expect(1).toBe(1);\n}});\n"
+        );
+        put(&repo.root, file, &turn)?;
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{link}: {said}");
+        assert!(said.contains(line), "{link}: {said}");
+    }
     Ok(())
 }
 

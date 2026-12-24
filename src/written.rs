@@ -52,12 +52,10 @@ pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool
     let changed = before.differences(after);
     let ignored = git::ignored(top, &changed);
     let mut read: Vec<PathBuf> = Vec::new();
-    let mut linked: BTreeSet<&str> = BTreeSet::new();
     let mut installed: BTreeSet<(String, bool)> = BTreeSet::new();
     for disk in [before, after] {
         let (settings, links) = disk.named();
         let links: Vec<&str> = links.collect();
-        linked.extend(&links);
         for link in links.iter().filter(|link| has_modules_folder(link)) {
             let target = top.join(link).canonicalize().ok();
             let inside = target
@@ -67,7 +65,10 @@ pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool
                 let folder = format!("{folder}/");
                 changed.iter().any(|(path, _)| path.starts_with(&folder))
             };
-            if let Some(folder) = inside.and_then(Path::to_str).filter(|folder| below(folder)) {
+            if let Some(folder) = inside
+                .and_then(Path::to_str)
+                .filter(|folder| below(folder) && !has_modules_folder(folder))
+            {
                 installed.insert((folder.to_owned(), true));
             }
         }
@@ -84,7 +85,9 @@ pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool
     let installed: Vec<(String, bool)> = installed.into_iter().collect();
     let installed = git::ignored(top, &installed);
     let is_read = |path: &str| {
-        linked.contains(path)
+        [before, after]
+            .iter()
+            .any(|disk| disk.is_link_to(path, is_input))
             || read.binary_search(&top.join(path)).is_ok()
             || installed
                 .iter()

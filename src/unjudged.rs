@@ -232,11 +232,12 @@ pub(crate) fn lines(
         .collect();
     let mut lines = Vec::new();
     let shown = places("changed", &older);
-    lines.extend(shown.map(|shown| format!("{START}{NO_JOB}: the older Hard Eng, {shown}")));
     let judged = |files: &[&str]| {
         let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(path));
         if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
     };
+    let what = judged(&older);
+    lines.extend(shown.map(|shown| format!("{START}{what}: the older Hard Eng, {shown}")));
     for (name, endings) in LANGUAGES {
         if is_dart_app && name == "Dart" {
             continue;
