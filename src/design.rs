@@ -721,9 +721,15 @@ impl Judged {
                 message: Some(message(&delta, &standing)),
             });
             if !matches!(standing, Standing::No(_)) {
+                let (change, exists) = match delta.what {
+                    RULES => (
+                        format!("change of {RULES_FILE}"),
+                        "a value that it already holds",
+                    ),
+                    _ => (said(&delta), "a part and a variant that exist"),
+                };
                 asks.push(format!(
-                    "ask the person for the {}, or take it back:\nhard-eng ask <<'ASK'\n{}\nASK",
-                    said(&delta),
+                    "take the {change} back when the task does not need it, or use {exists}. Only when neither is enough, ask the person:\nhard-eng ask <<'ASK'\n{}\nASK",
                     record(&delta, branch.as_deref(), &words(&delta).0)
                 ));
             }
