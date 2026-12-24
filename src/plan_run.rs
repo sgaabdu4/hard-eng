@@ -9,6 +9,7 @@ use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::rules::Engine;
+use crate::service;
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
 use crate::work::{CheckError, Summary, Tool, has_modules_folder};
@@ -91,7 +92,7 @@ fn names_a_rule(text: &str) -> bool {
 /// The newest commits of the default branch and of the base branch of the project that HEAD holds and the
 /// base lacks. What they hold has passed its own request, so a release or a join does not prove it again.
 /// The project file of the base names the branch, so a change cannot name one for itself.
-fn landed_elsewhere(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+pub(crate) fn landed_elsewhere(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
     let head = git::resolve(root, "HEAD")?;
     let project = git::file_at(root, base, "hard-eng.json")?
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -287,6 +288,7 @@ impl Verifying<'_> {
             let mut faults = Vec::new();
             match row {
                 RowResult::Ready(ready) => {
+                    waits.extend(service::waiting(&self.trees.head, ready.proof()));
                     if let Some(test) = test_of(ready.proof()) {
                         if is_test_file(&test.file) {
                             waits.extend(self.test_fault(test));
@@ -368,7 +370,7 @@ impl Verifying<'_> {
         lines.extend(not_run);
         lines.push(if passed {
             format!(
-                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression names a test or a rule that is there; hard-eng verify and hard-eng check run them{but}.",
+                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression and service names a test or a rule that is there; hard-eng verify and hard-eng check run them{but}.",
                 reading.rows().len(),
                 self.file
             )
@@ -433,6 +435,11 @@ impl Verifying<'_> {
                     .map(|fault| format!("{name}: {fault}")),
             );
         }
+        let landed: Vec<String> = self.landings.iter().map(|one| one.commit.clone()).collect();
+        let (faults, proved) =
+            service::lines(self.root, &landed, self.base, self.file, self.text, reading)?;
+        judged.faults.extend(faults);
+        judged.settled.extend(proved);
         if regressions.is_empty() {
             return Ok(judged);
         }
@@ -712,7 +719,7 @@ fn test_of(proof: &Proof) -> Option<&NamedTest> {
     match proof {
         Proof::Test(test) | Proof::Journey(test) | Proof::Pin(test) => Some(test),
         Proof::Regression { test, .. } => Some(test),
-        Proof::Rule { .. } => None,
+        Proof::Rule { .. } | Proof::Service { .. } => None,
     }
 }
 

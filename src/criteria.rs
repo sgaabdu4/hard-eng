@@ -1,3 +1,6 @@
+#[path = "service_form.rs"]
+mod service_form;
+
 use crate::forms::{self, ToldFault};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,6 +81,21 @@ pub enum Proof {
         rule: String,
     },
     Pin(NamedTest),
+    /// A call of a real service that only a run can prove. The `input` of a tool stays in the row.
+    Service {
+        service: String,
+        environment: String,
+        call: ServiceCall,
+        due: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServiceCall {
+    /// A script of the project that Bun runs.
+    Script(String),
+    /// The name of an MCP tool that the agent client calls.
+    Tool(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +174,13 @@ pub enum Reason {
     NotRuleId,
     UnknownRule(String),
     NotPlainPath,
+    Production,
+    NotDate,
+    NotScript,
+    NotMcpTool,
+    ScriptAndTool,
+    NoScriptOrTool,
+    InputWithoutTool,
     NotInBase(String),
     NotInHead(String),
     NotInEitherTree(String),
@@ -364,6 +389,7 @@ enum Kind {
     Regression,
     Rule,
     Pin,
+    Service,
 }
 
 impl Kind {
@@ -377,6 +403,7 @@ impl Kind {
             "regression" => Ok(Kind::Regression),
             "rule" => Ok(Kind::Rule),
             "pin" => Ok(Kind::Pin),
+            "service" => Ok(Kind::Service),
             "" => Err(Reason::Empty),
             _ => Err(Reason::UnsupportedKind),
         }
@@ -393,6 +420,7 @@ impl Kind {
                 "proof.same_cause",
             ],
             Kind::Rule => &["proof.kind", "proof.rule"],
+            Kind::Service => &service_form::REQUIRED,
         }
     }
 }
@@ -585,6 +613,9 @@ impl<'a> Walk<'a> {
             );
             return None;
         };
+        if kind == Kind::Service {
+            return self.service(entries);
+        }
         let (mut file, mut name, mut rule) = (None, None, None);
         let (mut fixes, mut same_cause) = (Vec::new(), None);
         self.fields(
@@ -603,6 +634,7 @@ impl<'a> Walk<'a> {
         );
         let test = file.zip(name).map(|(file, name)| NamedTest { file, name });
         Some(match kind {
+            Kind::Service => return None,
             Kind::Test => Proof::Test(test?),
             Kind::Journey => Proof::Journey(test?),
             Kind::Pin => Proof::Pin(test?),

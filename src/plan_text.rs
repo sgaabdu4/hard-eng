@@ -41,7 +41,7 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
             "is not text and not a list. Next step: list the other places of the same cause, or write the search that found none.".into()
         }
         Reason::UnsupportedKind => {
-            "is not a known kind. Next step: use test, journey, regression, rule or pin.".into()
+            "is not a known kind. Next step: use test, journey, regression, rule, pin or service.".into()
         }
         Reason::SharedId { first_row } => format!(
             "is also the ID of row {}. Next step: give each row an ID of its own.",
@@ -66,6 +66,25 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
         },
         Reason::NotPlainPath => {
             "is not a plain path. Next step: write the path from the project root, with / between its parts, no . or .. part, and each special byte as %XX.".into()
+        }
+        Reason::Production => {
+            "means production, and no proof runs there. Next step: name the test or staging environment that the run uses.".into()
+        }
+        Reason::NotDate => "is not a date. Next step: write it as YYYY-MM-DD.".into(),
+        Reason::NotScript => {
+            "is not a JavaScript or TypeScript file, which Bun runs. Next step: name a file that ends in .ts, .tsx, .js, .jsx, .mts, .cts, .mjs or .cjs.".into()
+        }
+        Reason::NotMcpTool => {
+            "is not the name of an MCP tool. Next step: write it as the client names it, mcp__<server>__<tool>.".into()
+        }
+        Reason::ScriptAndTool => {
+            "has proof.script and proof.tool, and one run proves a row. Next step: keep one of the two.".into()
+        }
+        Reason::NoScriptOrTool => {
+            "names no run: proof.script or proof.tool is needed. Next step: add the script that calls the service, or the MCP tool.".into()
+        }
+        Reason::InputWithoutTool => {
+            "goes only with proof.tool. Next step: remove it, or name the tool in place of the script.".into()
         }
         Reason::NotInBase(path) => format!(
             "names {path}, which the base does not hold, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."

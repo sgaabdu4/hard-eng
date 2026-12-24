@@ -116,7 +116,7 @@ impl Service {
             for mut stream in listener.incoming().map_while(Result::ok) {
                 let mut request = [0; 4096];
                 let length = stream.read(&mut request).unwrap_or_default();
-                let text = String::from_utf8_lossy(&request[..length]);
+                let text = String::from_utf8(request[..length].to_vec()).unwrap_or_default();
                 let target = text.split_whitespace().nth(1).unwrap_or_default();
                 if let Ok(mut seen) = seen.lock() {
                     seen.push(target.to_owned());
@@ -611,7 +611,10 @@ fn a_due_date_changes_only_the_words_and_check_asks_for_no_record() -> Tested {
         with(script_row("later"), "due", json!("2999-01-10")),
         with(script_row("late"), "due", json!("2000-01-10")),
     ];
-    let project = Project::new("service-due", &rows)?;
+    // The scripts are in the base, so that the check judges only the criteria file.
+    let project = Project::at_base("service-due", &[(SCRIPT, RUNS), (LIB, CALLS)])?;
+    let pretty = format!("{:#}\n", serde_json::from_str::<Value>(&criteria(&rows))?);
+    project.commit(&[(CRITERIA, &pretty)])?;
     project.plan("plan")?.says(0, &["is in form"]);
     let refused = project.verify()?;
     refused.says(
