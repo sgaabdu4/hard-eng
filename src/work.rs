@@ -1,6 +1,6 @@
 use crate::bunfig;
 use crate::foreign;
-use crate::git::{self, Change};
+use crate::git::{self, Change, Passed};
 use crate::graph::{self, Cause, Pick};
 use crate::languages;
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
@@ -151,6 +151,8 @@ pub struct Summary {
 
 pub struct Loaded {
     pub diff_identity: String,
+    /// What the commits of the branch wrote and changed again.
+    pub(crate) passed: Vec<Passed>,
     pub root: PathBuf,
     /// The commit that a record names.
     pub asked_base: String,
@@ -174,6 +176,11 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// A branch can send text that no file holds any more.
+    pub(crate) fn is_unchanged(&self) -> bool {
+        self.changes.is_empty() && self.passed.is_empty()
+    }
+
     pub(crate) fn text(&self, file: &str) -> Option<String> {
         git::read_project_file(&self.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
     }
@@ -200,7 +207,9 @@ impl Loaded {
     pub(crate) fn has_types(&self) -> bool {
         let picked = self.pick.packages();
         let is_judged = |package: &&str| self.untyped.iter().all(|one| one.package != **package);
-        self.has_package && (picked.is_empty() || self.is_emptied() || picked.iter().any(is_judged))
+        self.has_package
+            && !self.changes.is_empty()
+            && (picked.is_empty() || self.is_emptied() || picked.iter().any(is_judged))
     }
 
     /// A test start in the root or in a package folder reads no other `bunfig.toml`.
@@ -253,8 +262,14 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let git::Compared {
         asked: asked_base,
         from: base,
+        has_commits,
     } = git::compared(&root, base)?;
-    let working = git::Working::read(&root, &base)?;
+    let (working, passed) = std::thread::scope(|scope| {
+        let passed = has_commits.then(|| scope.spawn(|| git::passed(&root, &base)));
+        let working = git::Working::read(&root, &base);
+        (working, passed.map_or_else(|| Ok(Vec::new()), git::joined))
+    });
+    let (working, passed) = (working?, passed?);
     let (changes, diff_identity) = working.changes();
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
@@ -275,6 +290,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         return Ok(Loaded {
             tool_configs: BTreeSet::new(),
             diff_identity,
+            passed,
             root,
             asked_base,
             base,
@@ -318,6 +334,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     Ok(Loaded {
         tool_configs,
         diff_identity,
+        passed,
         root,
         asked_base,
         base,

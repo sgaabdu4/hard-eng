@@ -885,7 +885,8 @@ fn dart_key(
     job: &str,
     disk: &key::Disk,
 ) -> Result<String, CheckError> {
-    let key = crate::check::diff_key(job, tree, &loaded.base, &loaded.diff_identity, disk);
+    let diff = (loaded.diff_identity.as_str(), loaded.passed.as_slice());
+    let key = crate::check::diff_key(job, tree, &loaded.base, diff, disk);
     crate::check::dart_key(&key, &loaded.root, None)
 }
 

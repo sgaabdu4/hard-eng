@@ -200,6 +200,99 @@ fn an_old_secret_on_a_line_that_the_change_does_not_touch_passes() -> Fine {
     Ok(())
 }
 
+fn commit(repo: &Repo, path: &str, text: Option<&str>) -> Result<String, Box<dyn Error>> {
+    let file = repo.root.join(path);
+    match text {
+        Some(text) => fs::write(&file, text)?,
+        None => fs::remove_file(&file)?,
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", path])?;
+    git(&repo.root, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_secret_that_one_commit_adds_and_a_later_one_removes_blocks() -> Fine {
+    let repo = project("supply-secret-between")?;
+    let added = commit(&repo, "notes.txt", Some(&format!("a\n{PLANTED}\n")))?;
+    commit(&repo, "notes.txt", Some("a\nb\n"))?;
+    let line = format!(
+        "notes.txt:2 test.planted in commit {}",
+        added.get(..12).ok_or("short")?
+    );
+    has(&check(&repo)?, false, &[&line]);
+    // The branch now ends in the tree of its base, so no file changed.
+    commit(&repo, "notes.txt", None)?;
+    has(&check(&repo)?, false, &[&line]);
+    forget_records(&repo)?;
+    let again = check(&repo)?;
+    has(&again, false, &[&line]);
+    assert!(!started(&again, "secrets"), "{}", said(&again));
+    assert!(!said(&again).contains(MARK), "{}", said(&again));
+    Ok(())
+}
+
+#[test]
+fn an_equal_tree_with_other_commits_gets_its_own_answer() -> Fine {
+    let repo = project("supply-secret-other-way")?;
+    let start = git(&repo.root, &["rev-parse", "HEAD"])?;
+    commit(&repo, "notes.txt", Some("a\n"))?;
+    has(&check(&repo)?, true, &[]);
+    git(&repo.root, &["reset", "-q", "--hard", &start])?;
+    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    commit(&repo, "notes.txt", Some("a\n"))?;
+    has(
+        &check(&repo)?,
+        false,
+        &["notes.txt:1 test.planted in commit"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_takes_all_its_changes_back_is_read_and_passes() -> Fine {
+    let repo = project("supply-taken-back")?;
+    commit(&repo, "notes.txt", Some("a\n"))?;
+    commit(&repo, "notes.txt", None)?;
+    has(&check(&repo)?, true, &[]);
+    assert_eq!(result_of(&repo, "secrets")?, Some(Outcome::Success));
+    assert!(repo.run_with_env("verify", &[])?.status.success());
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_a_merge_made_and_a_later_commit_removes_blocks() -> Fine {
+    let repo = project("supply-secret-merge")?;
+    let ours = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let side = commit(&repo, "side.txt", Some("a\n"))?;
+    git(&repo.root, &["reset", "-q", "--hard", &ours])?;
+    commit(&repo, "own.txt", Some("a\n"))?;
+    git(&repo.root, &["merge", "-q", "--no-commit", &side])?;
+    let merge = commit(&repo, "own.txt", Some(&format!("{PLANTED}\n")))?;
+    commit(&repo, "own.txt", Some("b\n"))?;
+    let line = format!(
+        "own.txt:1 test.planted in commit {}",
+        merge.get(..12).ok_or("short")?
+    );
+    has(&check(&repo)?, false, &[&line]);
+    Ok(())
+}
+
+#[test]
+fn a_secret_of_the_base_or_of_another_branch_is_no_finding_of_this_one() -> Fine {
+    let mut repo = project("supply-secret-elsewhere")?;
+    let start = git(&repo.root, &["rev-parse", "HEAD"])?;
+    commit(&repo, "other.txt", Some(&format!("{PLANTED}\n")))?;
+    git(&repo.root, &["update-ref", "refs/private/other", "HEAD"])?;
+    git(&repo.root, &["reset", "-q", "--hard", &start])?;
+    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\nb\n")))?;
+    commit(&repo, "notes.txt", Some("c\n"))?;
+    has(&check(&repo)?, true, &[]);
+    Ok(())
+}
+
 #[test]
 fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
     let repo = project("supply-no-tool")?;

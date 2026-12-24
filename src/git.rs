@@ -515,6 +515,8 @@ pub struct Compared {
     /// a change of the branch that the asked commit lacks also differs from it, so this can only
     /// select more.
     pub from: String,
+    /// There are commits after `from`. None come after the empty tree.
+    pub(crate) has_commits: bool,
 }
 
 /// A branch that is behind is not judged on what only the other branch changed. The empty tree
@@ -526,6 +528,7 @@ pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
         return Ok(Compared {
             asked: from.clone(),
             from,
+            has_commits: false,
         });
     }
     let one = format!("{rev}^{{commit}}");
@@ -541,13 +544,19 @@ pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
     }
     let mut lines = utf8(&output.stdout)?.lines();
     let asked = lines.next().unwrap_or_default().to_owned();
+    let head = lines.next().unwrap_or_default();
     let shared: Vec<&str> = lines.filter_map(|line| line.strip_prefix('^')).collect();
     let from = match shared.as_slice() {
         [] => return Err(GitError(no_shared_commit(root, rev)?)),
         [one] => (*one).to_owned(),
         _ => asked.clone(),
     };
-    Ok(Compared { asked, from })
+    let has_commits = from != head;
+    Ok(Compared {
+        asked,
+        from,
+        has_commits,
+    })
 }
 
 fn no_shared_commit(root: &Path, rev: &str) -> Result<String, GitError> {
@@ -2546,6 +2555,173 @@ pub(crate) fn commits(
         ids.next().map(|id| (id, ids.collect()))
     };
     Ok(utf8(&out)?.lines().filter_map(commit).collect())
+}
+
+/// A file as a commit of the branch wrote it, when HEAD does not hold it in that state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Passed {
+    /// It starts at `root`.
+    pub(crate) path: String,
+    pub(crate) commit: String,
+    /// The file in each parent of the commit.
+    before: Vec<String>,
+    after: String,
+}
+
+/// The objects of the files under `root`.
+fn objects(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, GitError> {
+    let out = git(root, &["ls-tree", "-r", "-z", commit], None)?;
+    let object = |row: &String| {
+        let (meta, path) = row.split_once('\t')?;
+        Some((path.to_owned(), meta.rsplit(' ').next()?.to_owned()))
+    };
+    Ok(split_nul(&out)?.iter().filter_map(object).collect())
+}
+
+/// What the commits after `base` wrote and a later one changed again: a push sends it too, and no
+/// comparison of two trees shows it. The oldest commit names a state that several hold. A merge
+/// counts for the files that it made itself.
+pub(crate) fn passed(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
+    let range = format!("{base}..HEAD");
+    let args = [
+        "log",
+        "-z",
+        "-c",
+        "--raw",
+        "--reverse",
+        "--topo-order",
+        "--no-renames",
+        "--no-abbrev",
+        "--format=%H",
+        "--end-of-options",
+        &range,
+        "--",
+    ];
+    let mut found = passed_rows(&split_nul(&git(root, &args, None)?)?)?;
+    if found.is_empty() {
+        return Ok(found);
+    }
+    let prefix = prefix(root)?;
+    let head = objects(root, "HEAD")?;
+    let mut seen = BTreeSet::new();
+    found.retain_mut(|one| {
+        let Some(path) = one.path.strip_prefix(&prefix) else {
+            return false;
+        };
+        one.path = path.to_owned();
+        head.get(&one.path) != Some(&one.after)
+            && seen.insert((one.path.clone(), one.after.clone()))
+    });
+    Ok(found)
+}
+
+/// A row starts with one colon for each parent, then has the modes and the objects of the parents,
+/// each followed by those of the commit.
+fn passed_rows(words: &[String]) -> Result<Vec<Passed>, GitError> {
+    let mut found = Vec::new();
+    let mut commit = "";
+    let mut words = words.iter().map(|word| word.trim_start_matches('\n'));
+    while let Some(word) = words.next() {
+        let fields = word.trim_start_matches(':');
+        let parents = word.len() - fields.len();
+        if parents == 0 {
+            commit = word;
+            continue;
+        }
+        let fields: Vec<&str> = fields.split(' ').collect();
+        let (Some(path), true) = (words.next(), fields.len() == 2 * parents + 3) else {
+            return Err(GitError(format!(
+                "git log printed a record that cannot be read: {word}"
+            )));
+        };
+        let (modes, objects) = fields.split_at(parents + 1);
+        // A link or a submodule holds no file content of its own.
+        if modes.last().is_some_and(|mode| mode.starts_with("100"))
+            && let Some((after, before)) = objects.get(..=parents).and_then(<[&str]>::split_last)
+        {
+            found.push(Passed {
+                path: path.to_owned(),
+                commit: commit.to_owned(),
+                before: before.iter().map(|&id| id.to_owned()).collect(),
+                after: (*after).to_owned(),
+            });
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) struct Earlier {
+    pub(crate) path: String,
+    pub(crate) commit: String,
+    pub(crate) content: Vec<u8>,
+    /// The lines that this commit added and that neither the base nor HEAD holds in the same file.
+    /// `None`: the content has no lines.
+    pub(crate) lines: Option<BTreeSet<u32>>,
+}
+
+pub(crate) fn earlier(
+    root: &Path,
+    base: &str,
+    passed: &[Passed],
+) -> Result<Vec<Earlier>, GitError> {
+    if passed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sides = [objects(root, base)?, objects(root, "HEAD")?];
+    // What the base holds is sent already.
+    let new: Vec<&Passed> = passed
+        .iter()
+        .filter(|one| sides[0].get(&one.path) != Some(&one.after))
+        .collect();
+    let mut ids = BTreeSet::new();
+    for one in &new {
+        ids.insert(one.after.as_str());
+        ids.extend(
+            sides
+                .iter()
+                .filter_map(|side| side.get(&one.path))
+                .map(String::as_str),
+        );
+        let before = one.before.iter().map(String::as_str);
+        ids.extend(before.filter(|id| id.contains(|digit| digit != '0')));
+    }
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let contents: BTreeMap<&str, Vec<u8>> = ids.iter().copied().zip(blobs(root, &ids)?).collect();
+    let text = |id: &str| {
+        let text = str::from_utf8(contents.get(id)?).ok()?;
+        (!text.contains('\0')).then_some(text)
+    };
+    let added = |one: &Passed| {
+        let after = text(&one.after)?;
+        let known = sides.iter().filter_map(|side| text(side.get(&one.path)?));
+        let known: BTreeSet<&str> = known.flat_map(str::lines).collect();
+        let mut lines: BTreeSet<u32> = (1..)
+            .zip(after.lines())
+            .filter(|(_, line)| !known.contains(line))
+            .map(|(number, _)| number)
+            .collect();
+        for before in &one.before {
+            let inserted = inserted_lines(text(before).unwrap_or_default(), after);
+            lines.retain(|line| inserted.contains(line));
+        }
+        Some(lines)
+    };
+    let mut found = Vec::new();
+    for one in new {
+        let lines = added(one);
+        if lines.as_ref().is_none_or(|lines| !lines.is_empty()) {
+            found.push(Earlier {
+                path: one.path.clone(),
+                commit: one.commit.clone(),
+                content: contents
+                    .get(one.after.as_str())
+                    .cloned()
+                    .unwrap_or_default(),
+                lines,
+            });
+        }
+    }
+    Ok(found)
 }
 
 /// `path` starts at `root`.
