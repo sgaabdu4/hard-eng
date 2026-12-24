@@ -303,6 +303,8 @@ struct Affected {
     package: Option<Named>,
     #[serde(default)]
     ranges: Vec<Range>,
+    #[serde(default)]
+    versions: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -313,23 +315,21 @@ struct Range {
     events: Vec<BTreeMap<String, Value>>,
 }
 
-fn ranges_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Range> {
-    vulnerability
-        .affected
-        .iter()
-        .filter(|affected| {
-            let package = affected.package.as_ref();
-            package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
-        })
-        .flat_map(|affected| &affected.ranges)
-        .collect()
+fn affected_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Affected> {
+    let affected = vulnerability.affected.iter().filter(|affected| {
+        let package = affected.package.as_ref();
+        package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
+    });
+    affected.collect()
 }
 
 /// A range of commits says the same as the one of versions beside it, in words that no version has.
-fn repaired(version: &str, ranges: &[&Range]) -> Option<String> {
+fn repaired(version: &str, affected: &[&Affected], ranges: &[&Range]) -> Option<String> {
     let ranges = ranges.iter().filter(|range| range.kind != "GIT");
     let events: Vec<&Events> = ranges.map(|range| range.events.as_slice()).collect();
-    repair::release(version, &events)
+    let faulty = affected.iter().flat_map(|affected| &affected.versions);
+    let faulty: Vec<&str> = faulty.map(String::as_str).collect();
+    repair::release(version, &events, &faulty)
 }
 
 fn states_a_fix(ranges: &[&Range]) -> bool {
@@ -404,14 +404,15 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
             ecosystem,
         } = scanned.package;
         for vulnerability in &scanned.vulnerabilities {
-            let ranges = ranges_of(vulnerability, &name);
+            let affected = affected_of(vulnerability, &name);
+            let ranges: Vec<&Range> = affected.iter().flat_map(|one| &one.ranges).collect();
             found.insert(Advisory {
                 package: name.clone(),
                 version: version.clone(),
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
                 fixed: states_a_fix(&ranges),
-                release: repaired(&version, &ranges),
+                release: repaired(&version, &affected, &ranges),
                 malware: can_be_malware(vulnerability),
             });
         }

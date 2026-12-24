@@ -1,8 +1,10 @@
 use crate::analyzer;
+use crate::git;
 use crate::jobs;
 use crate::key::{self, Disk};
 use crate::origin;
 use crate::owed;
+use crate::project::Project;
 use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -218,7 +220,7 @@ impl Subject<'_> {
                 return None;
             }
         }
-        Some(self.named(disk.digest(), dart))
+        self.named(disk.digest(), dart)
     }
 
     /// What the analyzer reads for each Dart package, or none when it cannot all be named or in CI.
@@ -242,12 +244,18 @@ impl Subject<'_> {
         roots.into_iter().map(key).collect()
     }
 
-    fn named(&self, digest: &str, dart: &[String]) -> String {
+    fn named(&self, digest: &str, dart: &[String]) -> Option<String> {
         let kept = KEPT_ENV.map(std::env::var_os);
         let build = env!("PROGRAM_BUILD");
         let list = crate::supply::list_word();
-        let parts = (build, self.base, self.tree, digest, kept, list, dart);
-        sha256_hex(format!("{parts:?}").as_bytes())
+        // Two branches can end in one tree, and the secrets job reads how they came there.
+        let named = Project::base_branch(self.root).ok()?;
+        let passed = git::passed(self.root, self.base, named.as_deref()).ok()?;
+        let parts = (
+            (build, self.base, self.tree, digest),
+            (kept, list, dart, passed),
+        );
+        Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 
     /// The names of the test jobs that have no passed record for these files and this base, and the line for the person.
