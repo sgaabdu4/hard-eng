@@ -198,10 +198,7 @@ impl<'t> Walk<'t> {
             outer,
             choice: None,
         });
-        if !matches!(
-            kind,
-            Kind::Step { .. } | Kind::Lazy | Kind::Label | Kind::Late
-        ) {
+        if !matches!(kind, Kind::Step { .. } | Kind::Lazy | Kind::Label) {
             self.reach.crowd.entry(row).or_default().push(index);
         }
         Owner::Region(index)
@@ -411,7 +408,8 @@ impl<'t> Walk<'t> {
                 let value = variable.child_by_field_name("value").filter(|_| !constant);
                 let own = match (value, class) {
                     (Some(value), _) if shared && !is_silent(value) => {
-                        self.function(row, Owner::Nothing)
+                        let read = self.function(row, Owner::Nothing);
+                        self.region(row, Kind::Function, read)
                     }
                     (Some(value), Some(index)) if !shared => self.instance(value, index, row, late),
                     _ => Owner::Nothing,
