@@ -5,7 +5,7 @@ use crate::git::{self, Change};
 use crate::report::Location;
 use crate::work::CheckError;
 use ast_grep_language::SupportLang;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use tree_sitter::Node;
 
@@ -39,7 +39,8 @@ impl Owned {
             own.find(|(_, name, _)| wanted(name))
                 .map(|(_, name, file)| format!("{name} ({file})"))
         };
-        let is_dialog = |name: &str| name.contains("Dialog") || name.contains("Modal");
+        // `DialogButton` and `DialogActions` hold no dialog.
+        let is_dialog = |name: &str| name.ends_with("Dialog") || name.ends_with("Modal");
         let is_frame = |name: &str| {
             let ends = ["Scaffold", "PageFrame", "PageShell", "PageLayout"];
             ends.iter().any(|end| name.ends_with(end)) || name == "AppShell"
@@ -52,14 +53,22 @@ impl Owned {
     }
 }
 
-/// The lines of the tag and of the role of each dialog that a file draws from plain elements.
-fn web_dialogs(path: &str, source: &str) -> Vec<Vec<u32>> {
+/// A dialog or a frame that a file draws itself.
+struct Drawn {
+    line: u32,
+    /// The words of its tag or its name, so that an old one is known again on another line.
+    words: String,
+}
+
+/// The dialogs that a file draws from plain elements.
+fn web_dialogs(path: &str, source: &str) -> Vec<Drawn> {
     let markup = MARKUP.contains(&ending(path));
     let language = if markup {
         Some(grammar(SupportLang::Html))
     } else {
         script(path)
     };
+    let language = language.filter(|_| source.contains("dialog"));
     let Some(tree) = language.and_then(|language| parse(source, &language)) else {
         return Vec::new();
     };
@@ -71,44 +80,96 @@ fn web_dialogs(path: &str, source: &str) -> Vec<Vec<u32>> {
             "jsx_attribute",
         )
     };
-    let is_tag = |node: &Node<'_>| kinds.contains(&node.kind());
-    let tags = nodes(tree.root_node()).into_iter().filter(is_tag);
-    tags.filter_map(|tag| {
-        let name = text(source, tag.named_child(0)?);
+    let is_dialog = |tag: &Node<'_>| {
+        let Some(name) = tag.named_child(0).map(|name| text(source, name)) else {
+            return false;
+        };
         if name == "dialog" {
-            return Some(vec![line(tag)]);
+            return true;
         }
         if !name.starts_with(|c: char| c.is_ascii_lowercase()) || name.contains('.') {
-            return None;
+            return false;
         }
         let mut cursor = tag.walk();
-        let mut own = tag.named_children(&mut cursor);
-        let role = own.find(|child| {
-            let set = text(source, *child).split_once('=');
+        tag.named_children(&mut cursor).any(|child| {
+            let set = text(source, child).split_once('=');
             child.kind() == attribute
                 && set.is_some_and(|(name, value)| {
                     let value = value.trim().trim_matches(['"', '\'', '{', '}', ' ']);
                     name.trim() == "role" && matches!(value, "dialog" | "alertdialog")
                 })
-        })?;
-        Some(vec![line(tag), line(role)])
-    })
-    .collect()
+        })
+    };
+    let tags = nodes(tree.root_node()).into_iter();
+    tags.filter(|node| kinds.contains(&node.kind()) && is_dialog(node))
+        .map(|tag| Drawn {
+            line: line(tag),
+            words: folded(text(source, tag)),
+        })
+        .collect()
 }
 
-/// The widgets of these names that a file builds, with their line.
-fn dart_calls(source: &str, names: &[&str]) -> Vec<u32> {
+fn folded(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The widgets of these names that a file builds, also with one of the named constructors.
+fn dart_calls(source: &str, names: &[&str], constructors: &[&str]) -> Vec<Drawn> {
+    if !names.iter().any(|name| source.contains(name)) {
+        return Vec::new();
+    }
     let Some(tree) = parse(source, &tree_sitter_dart::LANGUAGE.into()) else {
         return Vec::new();
     };
-    let found = nodes(tree.root_node()).into_iter().filter(|node| {
+    let is_built = |node: &Node<'_>| {
         let after = source.get(node.end_byte()..).unwrap_or_default();
+        let after = after.trim_start();
+        let named = after.strip_prefix('.').and_then(|rest| {
+            let own = constructors.iter();
+            own.filter_map(|name| rest.strip_prefix(name)).next()
+        });
+        named.unwrap_or(after).trim_start().starts_with('(')
+    };
+    // A class can declare a constructor with one of these names, and a pattern only reads an object.
+    let is_told = |node: &Node<'_>| {
+        std::iter::successors(node.parent(), Node::parent)
+            .take(2)
+            .any(|outer| outer.kind().contains("signature") || outer.kind().contains("pattern"))
+    };
+    let found = nodes(tree.root_node()).into_iter().filter(|node| {
         node.child_count() == 0
             && matches!(node.kind(), "identifier" | "type_identifier")
             && names.contains(&text(source, *node))
-            && after.trim_start().starts_with('(')
+            && is_built(node)
+            && !is_told(node)
     });
-    found.map(line).collect()
+    found
+        .map(|node| Drawn {
+            line: line(node),
+            words: text(source, node).to_owned(),
+        })
+        .collect()
+}
+
+/// The parts of one kind that a file has more of than at the base, those with new words first.
+fn more(now: Vec<Drawn>, before: &[Drawn]) -> Vec<Drawn> {
+    let count = now.len().saturating_sub(before.len());
+    let mut old: BTreeMap<&str, usize> = BTreeMap::new();
+    for one in before {
+        *old.entry(&one.words).or_default() += 1;
+    }
+    let (known, mut new): (Vec<_>, Vec<_>) =
+        now.into_iter()
+            .partition(|one| match old.get_mut(one.words.as_str()) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    true
+                }
+                _ => false,
+            });
+    new.extend(known.into_iter().rev());
+    new.truncate(count);
+    new
 }
 
 /// What the change adds outside the library although the library holds a part for it.
@@ -136,42 +197,80 @@ pub(crate) fn judge(
         };
         is_wanted && !is_inside(path) && !parts::is_aside(path)
     };
-    let mut added: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-    for one in git::added_lines_matching(root, base, changes, is_judged)?.lines {
-        added.entry(one.path).or_default().insert(one.line);
-    }
-    let mut found = Vec::new();
-    for (path, lines) in &added {
-        let Some(source) = read(path) else {
-            continue;
+    let drawn = |path: &str, source: &str| -> [Vec<Drawn>; 2] {
+        if !is_dart(path) {
+            return [web_dialogs(path, source), Vec::new()];
+        }
+        let calls = |part: &Option<String>, names: &[&str], constructors: &[&str]| {
+            let part = part.as_ref();
+            part.map_or(Vec::new(), |_| dart_calls(source, names, constructors))
         };
-        let mut find = |all: Vec<Vec<u32>>, rule: &str, what: &str, part: &Option<String>| {
-            let Some(part) = part else { return };
-            let new = all
-                .iter()
-                .filter(|own| own.iter().any(|at| lines.contains(at)));
-            found.extend(new.map(|own| Location {
-                file: path.clone(),
-                line: own.first().copied(),
-                rule: Some(rule.to_owned()),
-                message: Some(format!(
-                    "{what} outside the library. Use {part}, or give that part the kind that this page needs"
-                )),
-            }));
-        };
-        if is_dart(path) {
-            let calls = |names: &[&str]| {
-                let calls = dart_calls(&source, names).into_iter();
-                calls.map(|at| vec![at]).collect()
-            };
-            let frames = calls(&FLUTTER_FRAMES);
-            find(frames, FRAME_RULE, "a page frame", &owned.dart_frame);
-            let dialogs = calls(&FLUTTER_DIALOGS);
-            find(dialogs, DIALOG_RULE, "a dialog", &owned.dart_dialog);
-        } else {
-            let dialogs = web_dialogs(path, &source);
-            find(dialogs, DIALOG_RULE, "a dialog", &owned.web_dialog);
+        [
+            calls(
+                &owned.dart_dialog,
+                &FLUTTER_DIALOGS,
+                &["adaptive", "fullscreen"],
+            ),
+            calls(&owned.dart_frame, &FLUTTER_FRAMES, &[]),
+        ]
+    };
+    let judged = changes.iter().filter(|change| is_judged(&change.path));
+    let judged: Vec<&Change> = judged.collect();
+    let mut now = Vec::new();
+    for change in judged.iter().filter(|change| !change.deleted) {
+        if let Some(source) = read(&change.path) {
+            now.push((change.path.as_str(), drawn(&change.path, &source)));
         }
     }
+    if now.iter().all(|(_, kinds)| kinds.iter().all(Vec::is_empty)) {
+        return Ok(Vec::new());
+    }
+    let paths: Vec<String> = judged.iter().map(|change| change.path.clone()).collect();
+    let mut before = BTreeMap::new();
+    for (path, bytes) in git::texts_at(root, base, &paths)? {
+        let source = String::from_utf8(bytes).unwrap_or_default();
+        before.insert(path.clone(), drawn(&path, &source));
+    }
+    // What a changed file lost can stand in another file now. Each language has its own.
+    let mut lost: BTreeMap<(bool, usize), usize> = BTreeMap::new();
+    for (path, kinds) in &before {
+        let own = now.iter().find(|(own, _)| own == path);
+        for (kind, old) in kinds.iter().enumerate() {
+            let left = own
+                .and_then(|(_, kinds)| kinds.get(kind))
+                .map_or(0, Vec::len);
+            *lost.entry((is_dart(path), kind)).or_default() += old.len().saturating_sub(left);
+        }
+    }
+    let mut found = Vec::new();
+    for (path, kinds) in now {
+        let parts = if is_dart(path) {
+            [&owned.dart_dialog, &owned.dart_frame]
+        } else {
+            [&owned.web_dialog, &None]
+        };
+        let rules = [(DIALOG_RULE, "a dialog"), (FRAME_RULE, "a page frame")];
+        for (kind, ((own, part), (rule, what))) in
+            kinds.into_iter().zip(parts).zip(rules).enumerate()
+        {
+            let old = before.get(path).and_then(|kinds| kinds.get(kind));
+            let moved = lost.entry((is_dart(path), kind)).or_default();
+            for one in more(own, old.map_or(&[], Vec::as_slice)) {
+                if *moved > 0 {
+                    *moved -= 1;
+                } else if let Some(part) = part {
+                    found.push(Location {
+                        file: path.to_owned(),
+                        line: Some(one.line),
+                        rule: Some(rule.to_owned()),
+                        message: Some(format!(
+                            "{what} outside the library. Use {part}, or give that part the kind that this page needs"
+                        )),
+                    });
+                }
+            }
+        }
+    }
+    found.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     Ok(found)
 }

@@ -135,3 +135,89 @@ fn a_flutter_page_uses_the_frame_and_the_dialog_of_the_library() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn an_old_dialog_or_frame_that_moves_or_changes_is_not_new() -> Fine {
+    let one = view("    <div role=\"dialog\" className=\"a\">old</div>\n");
+    let two =
+        "class SalePage {\n  build() {\n    return Scaffold(\n      body: x,\n    );\n  }\n}\n";
+    let [web, dart] = ["view.tsx", "lib/sale.dart"].map(|name| format!("{APP}/{name}"));
+    let files = [
+        ("packages/shared/src/ui/dialog.tsx", DIALOG),
+        ("packages/shared/src/ui/app_scaffold.dart", FRAME),
+        (web.as_str(), one.as_str()),
+        (dart.as_str(), two),
+    ];
+    let repo = based("design-own-old", &folders(), &files)?;
+    let quiet = |files: &[(&str, &str)]| -> Fine {
+        for (path, text) in files {
+            put(&repo, path, text)?;
+        }
+        let ran = check(&repo)?;
+        assert_eq!(ran.found(), Vec::<String>::new(), "{files:?} {}", ran.said);
+        Ok(())
+    };
+    quiet(&[
+        (&web, &one.replace("\"a\"", "\"b\"")),
+        (&dart, &two.replace("Scaffold(", "const Scaffold(")),
+    ])?;
+    let wrapped = "    <main>\n      <div role=\"dialog\" className=\"a\">old</div>\n    </main>\n";
+    let popped = two.replace(
+        "Scaffold(\n      body: x,\n    )",
+        "PopScope(child: Scaffold(body: x))",
+    );
+    quiet(&[(&web, &view(wrapped)), (&dart, &popped)])?;
+
+    // Beside the old one, only the new one is told, wherever the old one stands now.
+    let both = view(
+        "    <main>\n      <div role=\"dialog\">new</div>\n      <div role=\"dialog\" className=\"a\">old</div>\n    </main>\n",
+    );
+    put(&repo, &web, &both)?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), [format!("{web}:4 own-dialog")], "{}", ran.said);
+
+    // The old ones move to other files.
+    put(&repo, &web, &view("    <p>a</p>\n"))?;
+    std::fs::remove_file(repo.root.join(&dart))?;
+    let [new_web, new_dart] =
+        ["next/view.tsx", "lib/next/sale.dart"].map(|name| format!("{APP}/{name}"));
+    quiet(&[(&new_web, &one), (&new_dart, two)])?;
+    // A frame that went away gives no place for a dialog in another language.
+    put(&repo, &web, &one)?;
+    std::fs::remove_file(repo.root.join(&new_dart))?;
+    let ran = check(&repo)?;
+    let told = [format!("{new_web}:3 own-dialog")];
+    assert_eq!(ran.found(), told, "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn only_a_part_that_is_a_dialog_or_a_frame_stands_for_one() -> Fine {
+    let button = "export function DialogButton() {\n  return null;\n}\n";
+    let row = "class DialogActions extends StatelessWidget {}\n";
+    let files = [
+        ("packages/shared/src/ui/dialog.tsx", button),
+        ("packages/shared/src/ui/dialog_actions.dart", row),
+    ];
+    let repo = based("design-own-part", &folders(), &files)?;
+    let page = view("    <dialog open>a</dialog>\n");
+    put(&repo, &format!("{APP}/view.tsx"), &page)?;
+    let sale = format!("{APP}/lib/sale.dart");
+    put(&repo, &sale, &screen("AlertDialog(title: x)"))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+
+    let modal = "class SheetModal extends StatelessWidget {}\n";
+    let files = [("packages/shared/src/ui/sheet_modal.dart", modal)];
+    let repo = based("design-own-modal", &folders(), &files)?;
+    let own = "class SimpleDialog {\n  SimpleDialog(this.a);\n  const SimpleDialog.adaptive(this.a);\n  final int a;\n}\nbool f(Object w) => switch (w) { AlertDialog() => true, _ => false };\n";
+    put(&repo, &sale, own)?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    let calls = "[\n      AlertDialog.adaptive(title: x),\n      const Dialog.fullscreen(child: x),\n      m.AlertDialog(title: x),\n    ]";
+    put(&repo, &sale, &screen(calls))?;
+    let ran = check(&repo)?;
+    let told = [4, 5, 6].map(|line| format!("{sale}:{line} own-dialog"));
+    assert_eq!(ran.found(), told, "{}", ran.said);
+    Ok(())
+}
