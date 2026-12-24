@@ -80,15 +80,13 @@ pub(super) fn differs(manifest: &Object, held: &Object) -> Option<&'static str> 
 
 /// The same for the tables that Bun takes from the package file at the root. It reads
 /// `resolutions` only when there are no `overrides`, and `$name` is the range of that dependency.
+/// A catalog in `workspaces`, also an empty one, hides each catalog at the top.
 pub(super) fn root_differs(manifest: &Object, lock: &Object) -> Option<&'static str> {
-    let given = |name: &str| {
-        let above = table(manifest, name);
-        if above.is_empty() {
-            table(&table(manifest, "workspaces"), name)
-        } else {
-            above
-        }
-    };
+    let spaces = table(manifest, "workspaces");
+    let has_own = ["catalog", "catalogs"]
+        .iter()
+        .any(|name| spaces.contains_key(*name));
+    let given = |name: &str| table(if has_own { &spaces } else { manifest }, name);
     let mut forced = table(manifest, "overrides");
     if forced.is_empty() {
         forced = table(manifest, "resolutions");
