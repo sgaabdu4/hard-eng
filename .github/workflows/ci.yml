@@ -117,7 +117,7 @@ jobs:
   stage:
     if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 16
     continue-on-error: true
     permissions:
       contents: read
@@ -132,6 +132,20 @@ jobs:
       - name: Install the pinned toolchain
         timeout-minutes: 2
         run: rustup toolchain install
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 1
+        with:
+          path: |
+            ~/.cargo/registry
+            /home/runner/target
+          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Install the pinned tools
+        timeout-minutes: 4
+        run: cargo run --locked -- tools install
+      - name: Install the project's locked packages without lifecycle scripts
+        timeout-minutes: 1
+        working-directory: tests/fixtures/ts-workspace
+        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Print the stage list
         timeout-minutes: 5
         env:
