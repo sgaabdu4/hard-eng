@@ -9,7 +9,9 @@ from gate_config import JsonObject
 PAGE_ACTIONS = {"publish", "quickstart"}
 QUOTE = re.compile(r'<!--\s*redesign:\s*"(.*?)"\s*-->', re.DOTALL)
 YES = re.compile(
-    r"yes\b|(?:yeah|yep|sure|ok(?:ay)?|please do|go ahead)\b(?!.*\b(?:no|not|don't|nope)\b)"
+    r"(?:yes|yeah|yep|sure|ok(?:ay)?|please do|go ahead)"
+    r"(?:[\s,.!]+(?:yes|please|sure|do|go ahead|why not|no problem|no rush|thanks|thank you|\(recommended\)))*"
+    r"[\s.!]*"
 )
 COMMAND = re.compile(r"\s*<command-.*?<command-args>(.*)</command-args>", re.DOTALL)
 MIN_WORDS = 3
@@ -92,7 +94,7 @@ def person_typed(quote: str, data: bytes) -> bool:
     words = plain(quote)
     if words.rstrip(".!") == "yes":
         return any(
-            QUESTION.lower() in asked and YES.match(answer)
+            QUESTION.lower() in asked and YES.fullmatch(plain(answer))
             for asked, answer in answer_pairs(data)
         )
     if len(words.split()) < MIN_WORDS and len(SPACELESS.findall(words)) < MIN_SIGNS:
