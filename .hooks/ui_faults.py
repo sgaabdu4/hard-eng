@@ -73,16 +73,90 @@ for (const row of els) {
   if (above >= below - 0.5 || (block !== undefined && below < block - 0.5)) report({ rule: "action-row-gap", at: gist(row), above: px1(above), below: px1(below), block: block ?? null });
 }
 const GROUPS = CONTROLS + ",[role=group],[role=radiogroup],[role=toolbar],[role=tablist],[role=menu],[role=menubar],[role=listbox]";
-const drawsSide = (el, side) => {
-  const s = info.get(el).s, w = parseFloat(s[`border${side}Width`]) || 0;
+const draws = (s, side) => {
+  const w = parseFloat(s[`border${side}Width`]) || 0;
   return s.boxShadow !== "none" || /gradient|url\(/.test(s.backgroundImage) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && opaque(s.backgroundColor)) || (w >= 1 && s[`border${side}Style`] !== "none" && opaque(s[`border${side}Color`]));
 };
+const drawsSide = (el, side) => draws(info.get(el).s, side);
+const TABLES = "table,[role=table],[role=grid],[role=treegrid]";
+const PARTS = "caption,colgroup,thead,tbody,tfoot,tr,td,th,[role=rowgroup],[role=row],[role=cell],[role=gridcell]";
+const ofOneTable = (a, b) => a.matches(PARTS) && b.matches(PARTS) && !!a.closest(TABLES) && a.closest(TABLES) === b.closest(TABLES);
+const VALUE_FIELDS = "input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=image],[type=hidden]),select,textarea";
 const TEXT_EDGED = "button,a[href],[role=button],[role=link]";
 const generated = (el) => ["::before", "::after"].some((p) => !/^(none|normal)$/.test(getComputedStyle(el, p).content));
+const drawnPseudos = (el, side) => ["::before", "::after"].map((p) => getComputedStyle(el, p)).filter((s) => !/^(none|normal)$/.test(s.content) && s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && draws(s, side));
+const paintsEdge = (el, side) => drawnPseudos(el, side).some((s) => /^(absolute|fixed)$/.test(s.position) && parseFloat(s[side.toLowerCase()]) <= 0.5);
+const pen = document.createElement("canvas").getContext("2d");
+const inkHeight = (s) => {
+  pen.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+  const m = pen.measureText("x");
+  return m.fontBoundingBoxAscent + m.fontBoundingBoxDescent;
+};
+const rowsShown = (el, width) => el.matches("select") ? el.options.length : (el.value || el.placeholder).split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(pen.measureText(line).width / width)), 0) * !!(el.value || el.placeholder);
+const valueLine = (el, side) => {
+  if (drawsSide(el, side)) return null;
+  const { s, b } = info.get(el);
+  const inset = (edge) => parseFloat(s[`border${edge}Width`]) + parseFloat(s[`padding${edge}`]);
+  const top = b.top + inset("Top"), bottom = b.bottom - inset("Bottom"), ink = inkHeight(s);
+  if (el.matches("textarea,select[multiple]")) {
+    const rows = rowsShown(el, b.width - inset("Left") - inset("Right")), line = parseFloat(s.lineHeight) || ink, half = Math.max(0, line - ink) / 2;
+    return rows ? [{ top: top + half, bottom: Math.min(bottom, top + rows * line - half) }] : [];
+  }
+  if (el.matches("input:not([type=file],[type=date],[type=time],[type=datetime-local],[type=month],[type=week],[type=button],[type=submit],[type=reset])") && !el.value && !el.placeholder) return [];
+  if (el.matches("input[type=file]")) {
+    const button = getComputedStyle(el, "::file-selector-button");
+    const height = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"].reduce((sum, k) => sum + parseFloat(button[k]), ink);
+    return [{ top, bottom: Math.min(bottom, top + height) }];
+  }
+  const spare = Math.max(0, bottom - top - ink) / 2;
+  return [{ top: top + spare, bottom: bottom - spare }];
+};
+const painted = (c, el) => {
+  while (c !== el && getComputedStyle(c).display === "contents") c = c.parentElement;
+  if (!c.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+  for (; c !== el; c = c.parentElement) {
+    const s = getComputedStyle(c), r = c.getBoundingClientRect();
+    // Text for screen readers only is clipped to nothing.
+    if (s.clip !== "auto" || /inset\((50|100)%/.test(s.clipPath) || (s.overflow !== "visible" && s.display !== "contents" && (r.width <= 1 || r.height <= 1))) return false;
+  }
+  return true;
+};
+// A rect without the part that a box between its element and the control cuts off.
+const uncut = (r, c, el) => {
+  let { left, right, top, bottom } = r;
+  for (; c !== el; c = c.parentElement) {
+    const s = getComputedStyle(c);
+    if (s.overflow === "visible" || /^(inline|contents)$/.test(s.display)) continue;
+    const b = c.getBoundingClientRect();
+    left = Math.max(left, b.left); right = Math.min(right, b.right); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+  }
+  return { left, right, top, bottom, width: right - left, height: bottom - top };
+};
+// The text, icons and drawn parts of a control that draws no edge, kept inside its box.
+const content = (el, side) => {
+  const rects = [], range = document.createRange(), b = info.get(el).b;
+  for (const n of textNodes(el)) {
+    if (!n.nodeValue.trim() || !painted(n.parentElement, el)) continue;
+    range.selectNodeContents(n);
+    rects.push(...[...range.getClientRects()].map((r) => uncut(r, n.parentElement, el)));
+  }
+  for (const c of el.querySelectorAll("*")) {
+    if (c.parentElement.closest("svg") || !painted(c, el)) continue;
+    if (c.matches("img,svg,video,canvas,input,select,textarea,hr") || (info.has(c) && drawsSide(c, side)) || (generated(c) && !c.textContent.trim())) rects.push(uncut(c.getBoundingClientRect(), c.parentElement, el));
+  }
+  // A button that shows only a drawn ::before or ::after holds it in the middle of its content box.
+  if (!rects.length) for (const s of drawnPseudos(el, side)) {
+    const own = info.get(el).s, inset = (edge) => parseFloat(own[`border${edge}Width`]) + parseFloat(own[`padding${edge}`]);
+    const top = b.top + inset("Top"), bottom = b.bottom - inset("Bottom"), spare = Math.max(0, bottom - top - (parseFloat(s.height) || 0)) / 2;
+    if (!/^(absolute|fixed)$/.test(s.position) && parseFloat(s.height) > 0) rects.push({ left: b.left, right: b.right, width: b.right - b.left, height: bottom - top - 2 * spare, top: top + spare, bottom: bottom - spare });
+  }
+  return rects.filter((r) => r.width > 0.5 && r.height > 0.5 && r.right > b.left && r.left < b.right && r.bottom > b.top && r.top < b.bottom)
+    .map((r) => ({ top: Math.max(r.top, b.top), bottom: Math.min(r.bottom, b.bottom) }));
+};
 const textLines = (el, side) => {
-  if (!el.matches(TEXT_EDGED) || drawsSide(el, side) || el.children.length || generated(el)) return null;
-  const lines = lineBoxes(ownText(el));
-  return lines.length ? lines : null;
+  if (el.matches(VALUE_FIELDS)) return valueLine(el, side);
+  if (!el.matches(TEXT_EDGED) || drawsSide(el, side) || paintsEdge(el, side)) return null;
+  return content(el, side);
 };
 const hard = (el, side) => el.matches(CONTROLS + ",img,svg,video,canvas,hr") || (box.has(el) && drawsSide(el, side));
 const inkEdge = (el, bottom) => {
@@ -93,6 +167,7 @@ const inkEdge = (el, bottom) => {
     const holder = n === el ? null : n.parentElement.closest(CONTROLS);
     if (el.contains(holder) && info.has(holder)) continue;
     const lines = n.matches(CONTROLS) ? textLines(n, side) : null, firm = !!lines || hard(n, side);
+    if (lines && !lines.length) continue;
     if (!firm && !hasText(n)) continue;
     const v = lines ? (bottom ? Math.max(...lines.map((r) => r.bottom)) : Math.min(...lines.map((r) => r.top))) : bottom ? info.get(n).b.bottom : info.get(n).b.top;
     if (!edge || (bottom ? v > edge.v + 0.5 : v < edge.v - 0.5) || (Math.abs(v - edge.v) <= 0.5 && firm && !edge.firm)) edge = { v, firm, el: n };
@@ -105,7 +180,7 @@ const bandWide = (el) => info.get(el).b.width >= document.documentElement.client
 for (const b of els) {
   const a = sibling(b, "previousElementSibling");
   if (!a || !stacked(b) || info.get(b).s.display.startsWith("inline") || info.get(a).s.display.startsWith("inline") || preview(b) || b.parentElement.closest(GROUPS)) continue;
-  if (a.matches("label,legend") || b.matches("label,legend") || (a.tagName === b.tagName && a.className === b.className && square(a) && square(b))) continue;
+  if (ofOneTable(a, b) || a.matches("label,legend") || b.matches("label,legend") || (a.tagName === b.tagName && a.className === b.className && square(a) && square(b))) continue;
   const ab = info.get(a).b, bb = info.get(b).b;
   if (Math.min(ab.right, bb.right) - Math.max(ab.left, bb.left) <= 1 || bb.top < ab.bottom - 0.5) continue;
   const up = inkEdge(a, true), down = inkEdge(b, false);
