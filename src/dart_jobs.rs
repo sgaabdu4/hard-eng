@@ -81,6 +81,8 @@ pub(crate) struct Scope {
     /// Changed files that the settings of the analyzer leave out.
     left_out: BTreeSet<String>,
     data: BTreeSet<String>,
+    /// Tests in a folder that counts as data.
+    data_tests: BTreeSet<String>,
     generated: BTreeSet<String>,
     /// The changed files that name the packages.
     manifests: BTreeSet<String>,
@@ -109,6 +111,11 @@ fn is_below(dir: &str, path: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// Dart starts each test in it and reads no manifest there, so one in it makes neither a package nor data.
+fn is_test_folder(dir: &str) -> bool {
+    ["test", "tests"].contains(&name(dir))
+}
+
 /// The package folders, and those that hold data of a test.
 fn folders<'a>(files: impl Iterator<Item = &'a String>) -> (BTreeSet<String>, BTreeSet<String>) {
     files
@@ -116,12 +123,17 @@ fn folders<'a>(files: impl Iterator<Item = &'a String>) -> (BTreeSet<String>, BT
             name(file) == PUBSPEC && !has_modules_folder(file) && !has_dot_folder("", file)
         })
         .map(|file| folder(file).to_owned())
+        .filter(|dir| !is_test_folder(dir))
         .partition(|dir| !dir.split('/').any(|part| DATA.contains(&part)))
 }
 
 fn owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a String> {
     graph::owner(packages.iter(), file)
         .filter(|dir| !has_dot_folder(dir, file) && !has_modules_folder(file))
+}
+
+fn is_in(dirs: &BTreeSet<String>, file: &str) -> bool {
+    dirs.iter().any(|dir| is_below(dir, file))
 }
 
 fn is_dart(file: &str) -> bool {
@@ -231,7 +243,7 @@ pub(crate) fn is_owned(packages: &BTreeSet<String>, file: &str) -> bool {
 impl Scope {
     pub(crate) fn of(files: &Files<'_>) -> Result<Scope, CheckError> {
         let (packages, data) = folders(files.listed.iter());
-        let (before, _) = folders(files.base.iter());
+        let (before, data_before) = folders(files.base.iter());
         refuse_orphans(files, &packages, &before)?;
         if packages.is_empty() {
             return Ok(Scope::default());
@@ -281,11 +293,11 @@ impl Scope {
                 && is_below(&graph::join(dir, "integration_test"), file);
             if on_device {
                 scope.elsewhere.insert(file.clone());
-            } else if test_owner(packages, file).is_some()
-                && !scope.is_data(file)
-                && git::is_project_file(files.root, file)
+            } else if test_owner(packages, file).is_some() && git::is_project_file(files.root, file)
             {
-                if text(file).is_some_and(|text| needs_browser(&text)) {
+                if scope.is_data(file) {
+                    scope.data_tests.insert(file.clone());
+                } else if text(file).is_some_and(|text| needs_browser(&text)) {
                     scope.elsewhere.insert(file.clone());
                 } else {
                     let tests = scope.tests.entry(dir.clone()).or_default();
@@ -306,12 +318,14 @@ impl Scope {
         }
         let has_test = |dir: &String| {
             let now = files.listed.iter();
-            now.filter_map(|file| test_owner(packages, file))
+            now.filter(|file| !scope.is_data(file))
+                .filter_map(|file| test_owner(packages, file))
                 .any(|one| one == dir)
         };
         let had_test: BTreeSet<&String> = files
             .base
             .iter()
+            .filter(|file| !is_in(&data_before, file))
             .filter_map(|file| test_owner(&before, file))
             .collect();
         scope.vanished = scope
@@ -324,7 +338,7 @@ impl Scope {
     }
 
     fn is_data(&self, file: &str) -> bool {
-        self.data.iter().any(|dir| is_below(dir, file))
+        is_in(&self.data, file)
     }
 
     /// Whether a Dart job reads this file.
@@ -377,9 +391,15 @@ impl Scope {
             &self.elsewhere,
             changes,
         );
+        let data = crate::unjudged::left(
+            "these Dart tests lie below test/ in a package of their own, which counts as data",
+            &self.data_tests,
+            changes,
+        );
+        let tests = tests.into_iter().chain(data);
         let sources = crate::unjudged::browser_only(&self.browser);
         let left_out = crate::unjudged::left_out(&self.left_out);
-        tests.into_iter().chain(sources).chain(left_out).collect()
+        tests.chain(sources).chain(left_out).collect()
     }
 }
 

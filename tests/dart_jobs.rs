@@ -390,6 +390,33 @@ fn a_dart_package_that_loses_its_tests_or_its_manifest_stops() -> Fine {
 }
 
 #[test]
+fn a_manifest_in_the_test_folder_hides_no_test() -> Fine {
+    let edits = [("test/pubspec.yaml", "name: harness\n")];
+    let project = Project::new("dart-jobs-harness", APP, &edits)?;
+    project.tests("project", "test/a_test.dart", false, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("test failed: adds"), "{said}");
+    assert_eq!(project.starts()?, ["test project"]);
+    let inner = [
+        ("pubspec.yaml", "name: own\n"),
+        ("test/a_test.dart", TEST),
+        ("test/unit/b_test.dart", TEST),
+    ];
+    let edits = [("test/unit/pubspec.yaml", "name: harness\n")];
+    let project = Project::new("dart-jobs-harness-inner", &inner, &edits)?;
+    project.tests("project", "test/a_test.dart", true, "")?;
+    let said = project.run("verify", 0)?;
+    assert!(
+        said.contains("not judged by tests: these Dart tests lie below test/ in a package of their own, which counts as data, 1 test file, first test/unit/b_test.dart"),
+        "{said}"
+    );
+    fs::remove_file(project.root.join("test/a_test.dart"))?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("had test files at the base"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_dart_test_for_a_device_or_a_browser_is_named_and_not_missed() -> Fine {
     let edits = [
         ("lib/a.dart", CODE),
