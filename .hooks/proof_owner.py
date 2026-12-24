@@ -16,7 +16,7 @@ import run_recap
 from branch_cache import branch_blobs
 from change_size import judged_point
 from check_scope import _transitive_deps
-from dependency_graph import failed_locks, service_grants
+from dependency_graph import failed_locks, inside, service_grants
 from gate_cache import (
     UNNAMED as UNREADABLE,
 )
@@ -830,13 +830,24 @@ def _quick_proofs(root: Path, stage: str, since: float | None) -> list[str]:
     return [*faults, *problems]
 
 
-def _installed(
-    root: Path, groups: list[Group], group: Group, broken: set[str]
-) -> bool:
-    """Each lockfile gate that the group and the groups it depends on use passed in this run, and no install or code generation of them failed or did not run."""
+def _above(group: Group, other: Group) -> bool:
+    """Whether Node, which looks for packages in each folder above, can read the other group's install from this one."""
+    return (
+        group.get("language") == "javascript"
+        and other.get("language") in {"javascript", "deno", None}
+        and inside(group, other)
+        and any(gate.get("role") in INSTALL_ROLES for gate in other["checks"])
+    )
+
+
+def _installed(root: Path, groups: list[Group], group: Group, broken: set[str]) -> bool:
+    """Each lockfile gate that the group, the groups it depends on and the Node packages above it use passed in this run, and no install or code generation of them failed or did not run."""
     needed = _transitive_deps(groups, group)
+    if not needed <= {each["path"] for each in groups}:
+        return False
     owned = {id(gate): install_key(own) for own in groups for gate in own["checks"]}
-    for each in [group, *(g for g in groups if g["path"] in needed)]:
+    others = [g for g in groups if g["path"] in needed or _above(group, g)]
+    for each in [group, *others]:
         key = install_key(each)
         grants = service_grants(root, each).get("lockfiles", [])
         uses = [owned.get(id(gate), "") for gate in grants]
