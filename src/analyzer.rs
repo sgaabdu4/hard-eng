@@ -347,7 +347,7 @@ pub(crate) fn run(
 ) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     git::refuse_hidden(&root)?;
-    let base = git::resolve(&root, &options.base)?;
+    let git::Compared { asked, from: base } = git::compared(&root, &options.base)?;
     let changes = git::changes(&root, &base)?;
     if changes.is_empty() {
         return Ok(Summary {
@@ -360,7 +360,7 @@ pub(crate) fn run(
     }
     work::refuse_replaced_package(&root, &base)?;
     ledger.plan(
-        &base,
+        &asked,
         vec![jobs::Expected {
             workflow: jobs::WORKFLOW.into(),
             job: jobs::ANALYZE.into(),
@@ -450,7 +450,7 @@ pub(crate) fn run(
         writer,
         dir: &dir,
         tree: &tree,
-        base: &base,
+        base: &asked,
         changes: &changes,
     };
     let record = if hit {

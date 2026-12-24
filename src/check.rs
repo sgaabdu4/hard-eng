@@ -63,6 +63,7 @@ struct Context<'a> {
     store: Option<&'a Store>,
     writer: Writer,
     root: PathBuf,
+    asked_base: String,
     base: String,
     tree: String,
     dir: PathBuf,
@@ -165,13 +166,14 @@ fn run_checks(
         loaded.has_types(),
         &loaded.changes,
     );
-    ledger.plan(&loaded.base, expected);
+    ledger.plan(&loaded.asked_base, expected);
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let is_emptied = loaded.is_emptied();
     let has_types = loaded.has_types();
     let unjudged = loaded.unjudged();
     let work::Loaded {
         root,
+        asked_base,
         base,
         changes,
         pick,
@@ -191,6 +193,7 @@ fn run_checks(
         store: store.as_ref(),
         writer,
         root,
+        asked_base,
         base,
         tree,
         dir,
@@ -608,7 +611,7 @@ impl Context<'_> {
             writer: &self.writer,
             dir: &self.dir,
             tree: &self.tree,
-            base: &self.base,
+            base: &self.asked_base,
             changes: &self.changes,
         }
     }
@@ -906,7 +909,7 @@ pub(crate) fn prior(
     let owner = Owner {
         loaded,
         tree: stamp.tree,
-        base: stamp.base,
+        base: &loaded.base,
         inside: stamp.dir.starts_with(&loaded.root),
         disk,
         judged,
