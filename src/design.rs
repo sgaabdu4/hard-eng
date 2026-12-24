@@ -484,6 +484,41 @@ fn library_now(
     Ok((deltas(config, &before, &head), head))
 }
 
+/// What `hard-eng decide` still needs from the person: the CI run that it reads holds no answer.
+pub(crate) fn unsettled(
+    root: &Path,
+    base: &str,
+    head: &str,
+    branch: Option<&str>,
+) -> Result<Vec<String>, CheckError> {
+    let fault = |why: String| CheckError(format!("{FILE}: {why}"));
+    let after = screens_in(git::file_at(root, head, FILE)?).map_err(fault)?;
+    let before = screens_in(git::file_at(root, base, FILE)?).unwrap_or_default();
+    let config = Config {
+        base: before.unwrap_or_default(),
+        head: after.unwrap_or_default(),
+        note: None,
+    };
+    if is_empty(&config.base) && is_empty(&config.head) {
+        return Ok(Vec::new());
+    }
+    let library = |rev: &str, folders: &[String]| {
+        let files = texts_at(root, rev, folders)?;
+        Ok::<_, CheckError>(Library::read(folders, &files, &|path| {
+            read_at(root, rev, path)
+        }))
+    };
+    let before = library(base, &config.base.library)?;
+    let after = library(head, &config.head.library)?;
+    let mut owed = Vec::new();
+    for delta in deltas(&config, &before, &after) {
+        if !matches!(standing(root, &delta, branch)?, Standing::Yes) {
+            owed.push(format!("the {} {}", delta.what, delta.subject));
+        }
+    }
+    Ok(owed)
+}
+
 pub(crate) struct Run<'a> {
     pub root: &'a Path,
     pub dir: &'a Path,

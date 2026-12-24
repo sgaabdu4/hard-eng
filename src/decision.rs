@@ -73,6 +73,7 @@ pub enum Reason {
     ReviewOutdated { read: String, next: String },
     ReviewOpen { points: usize, next: String },
     ReviewUnreadable { file: String, next: String },
+    DesignUnapproved { what: String, next: String },
     ProofMissing { file: String, next: String },
     ProofFailed { file: String, why: String },
 }
@@ -113,6 +114,7 @@ impl Reason {
             Reason::ReviewOutdated { .. } => "review-outdated",
             Reason::ReviewOpen { .. } => "review-open",
             Reason::ReviewUnreadable { .. } => "review-unreadable",
+            Reason::DesignUnapproved { .. } => "design-yes-missing",
             Reason::ProofMissing { .. } => "proof-missing",
             Reason::ProofFailed { .. } => "proof-failed",
         }
@@ -157,6 +159,7 @@ impl Reason {
             Reason::ReviewOutdated { read, next } => format!("the last review read the commit {read}, and the head commit has another tree or base. Next step: {next}"),
             Reason::ReviewOpen { points, next } => format!("the review of the head commit has {points} open must-fix point{}. Next step: {next}", if *points == 1 { "" } else { "s" }),
             Reason::ReviewUnreadable { file, next } => format!("the stored review {file} is damaged, so no stored review counts. Next step: {next}"),
+            Reason::DesignUnapproved { what, next } => format!("{what} of the design library needs a yes of the person, and this machine holds none. Next step: {next}"),
             Reason::ProofMissing { file, next } => format!("no stored run proves the regression rows of {file} for the tree and the base of this pull request. Next step: {next}"),
             Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),
         }

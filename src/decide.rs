@@ -62,7 +62,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     if !changed_workflows.is_empty() {
         return Ok(early(
             Reason::WorkflowChanged(changed_workflows),
-            settle(&config.root, &base, &head)?,
+            settle(&config.root, &base, &head, first.head.branch.as_deref())?,
             &head,
             &base,
         ));
@@ -70,7 +70,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let expected = expected_jobs(config, &head, &base)?;
 
     if expected.is_empty() {
-        let settled = settle(&config.root, &base, &head)?;
+        let settled = settle(&config.root, &base, &head, first.head.branch.as_deref())?;
         let last = host.pull(&config.repo, config.pull)?;
         let facts = Facts {
             repo: &config.repo,
@@ -114,7 +114,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
         }
         _ => BTreeMap::new(),
     };
-    let settled = settle(&config.root, &base, &head)?;
+    let settled = settle(&config.root, &base, &head, first.head.branch.as_deref())?;
     let last = host.pull(&config.repo, config.pull)?;
     let facts = Facts {
         repo: &config.repo,
