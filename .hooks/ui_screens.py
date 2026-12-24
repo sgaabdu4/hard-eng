@@ -78,6 +78,17 @@ class Shown(NamedTuple):
     words: set[str]
 
 
+class Judged(NamedTuple):
+    """What the two checks of changed screens read: the checkout, the folder of its captures, the unchanged plans, the texts of all plans, the changed screen files and the routes of the other plans."""
+
+    root: Path
+    evidence: Path
+    unchanged: Sequence[tuple[str, str, list[str]]]
+    plans: Mapping[str, str]
+    visible: list[str]
+    routes: Sequence[str]
+
+
 class ProjectScreens(NamedTuple):
     """What a checkout says about its changed screen files: all its files, the route of each page file, the changed files that are a screen by name or that a router imports, and the files that import each part."""
 
@@ -252,6 +263,7 @@ def _shown(
         stems[1] if (stems := pair_stems(evidence, pair)[0]) else pair.after: pair
         for pair in pairs
     }
+    changed = set(project.changed)
     for pair in captures.values():
         addresses = _addresses(evidence, pair)
         words = _named_words(pair.text, project.changed)
@@ -270,7 +282,7 @@ def _shown(
         first = [word for word in words if word in loose]
         within = {name for name in loose if _named(name, parts)}
         beside = {word for word in parts if word.endswith(IMPORTER_SUFFIXES)}
-        if screens or beside & project.files - set(project.changed):
+        if screens or beside & project.files - changed:
             screens |= within
         elif first or len(within) == 1:
             screens = {first[0]} if first else within
@@ -393,15 +405,9 @@ def screens_problem(
     ]
 
 
-def pages_problem(
-    root: Path,
-    evidence: Path,
-    unchanged: Sequence[tuple[str, str, list[str]]],
-    plans: Mapping[str, str],
-    visible: list[str],
-    routes: Sequence[str],
-) -> Problems:
+def pages_problem(judged: Judged) -> Problems:
     """One problem for each changed page file at a fixed address that no Surface route and no capture shows. Nothing is refused when an address is in doubt: a route with a `[name]` part, a page that only sends the visitor on, or as many pages as the plan has Surface routes with no page file, since each can open one of them. The files of the project are listed only before a refusal."""
+    root, evidence, unchanged, plans, visible, routes = judged
     names = {name for name, _, _ in unchanged}
     others = set(_judged_files(names, plans, visible)) if names else set()
     pages = {
