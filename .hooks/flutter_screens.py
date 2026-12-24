@@ -359,12 +359,13 @@ def screen_files(root: Path, names: list[str]) -> list[str]:
 
 
 def guideline_problem(root: Path, visible: list[str]) -> str | None:
-    """Each changed Flutter screen file with widget code has a widget test that imports it by its package path and checks the four accessibility guidelines."""
+    """Each changed Flutter screen file with widget code has a widget test that imports it by its package path and checks the four accessibility guidelines; every screen and guideline that lacks it is named."""
     from generated_marks import package_name
     from native_ui import is_dart_visible
     from ui_atomic import DART_IMPORT
 
     packages = flutter_packages(root)
+    problems: list[str] = []
     for screen in screen_files(root, visible):
         if not screen.endswith(".dart") or not is_dart_visible(
             (root / screen).read_text(errors="replace")
@@ -382,8 +383,17 @@ def guideline_problem(root: Path, visible: list[str]) -> str | None:
             and package in {uri for _, uri in DART_IMPORT.findall(text)}
         ]
         if not covering:
-            return f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
-        for guideline in GUIDELINES:
-            if not any(guideline in text for text in covering):
-                return f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
-    return None
+            problems.append(
+                f"the Flutter screen {screen} changed, but no widget test imports it and calls meetsGuideline; add one"
+            )
+            continue
+        problems += [
+            f"the widget test for {screen} does not check {guideline}; add it with meetsGuideline"
+            for guideline in GUIDELINES
+            if not any(guideline in text for text in covering)
+        ]
+    if not problems:
+        return None
+    from ui_proof import Problem, problem_text
+
+    return problem_text("the Flutter screens", [Problem("", p) for p in problems])
