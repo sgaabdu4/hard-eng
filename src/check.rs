@@ -1,5 +1,6 @@
 use crate::booking::{self, Booking};
 use crate::covered;
+use crate::dead_code;
 use crate::design;
 use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
@@ -514,6 +515,7 @@ fn attempt(
     let diff_identity = loaded.diff_identity.clone();
     let commits = loaded.passed.clone();
     let dart = loaded.dart.clone();
+    let base_files = loaded.base_files.clone();
     let asked = Asked {
         options,
         writer: writer.clone(),
@@ -769,9 +771,30 @@ fn attempt(
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
+    let dead_key = own_key(&context, jobs::DEAD_CODE);
+    let is_dead_code_due = expected.iter().any(|item| item.job == jobs::DEAD_CODE);
+    let dead_code = is_dead_code_due.then(|| {
+        dead_code::run(&dead_code::Run {
+            root: &context.root,
+            dir: &context.dir,
+            base: &context.base,
+            tree: &context.tree,
+            changes: &context.changes,
+            packages: &context.head_packages,
+            listed: &context.listed,
+            base_files: &base_files,
+            store: store.as_ref(),
+            key: dead_key.clone(),
+            installed: context.disk().as_ref().ok().map(key::Disk::digest),
+        })
+    });
+    let dead_code = dead_code.transpose();
+    if dead_code.is_err() && refusal.is_none() {
+        context.save_finished(&finished);
+    }
     let (mut others, kept) = others?;
     languages::without_format_only(&mut others, &context.reformatted)?;
-    for answer in answers?.into_iter().chain(others) {
+    for answer in answers?.into_iter().chain(others).chain(dead_code?) {
         is_tree_checked = false;
         match answer {
             Answer::Done { job, hit, note } => {
@@ -822,6 +845,7 @@ fn attempt(
         first_rules_key.filter(|key| own_key(&context, jobs::OWN_RULES).as_ref() == Some(key));
     let secrets_key =
         secrets_key.filter(|key| own_key(&context, jobs::SECRETS).as_ref() == Some(key));
+    let dead_key = dead_key.filter(|key| own_key(&context, jobs::DEAD_CODE).as_ref() == Some(key));
     if rules_key.is_none()
         && finished
             .iter()
@@ -835,6 +859,13 @@ fn attempt(
             .any(|(job, hit, _)| *hit && job.name == jobs::SECRETS)
     {
         return Ok(changed(jobs::SECRETS, ledger));
+    }
+    if dead_key.is_none()
+        && finished
+            .iter()
+            .any(|(job, hit, _)| *hit && job.name == jobs::DEAD_CODE)
+    {
+        return Ok(changed(jobs::DEAD_CODE, ledger));
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.and(refusal).map(key::Unnamed::store_note);
@@ -874,6 +905,7 @@ fn attempt(
             let own = match job.name {
                 jobs::OWN_RULES => &rules_key,
                 jobs::SECRETS => &secrets_key,
+                jobs::DEAD_CODE => &dead_key,
                 _ => &None,
             };
             if let (Some(store), Some(key), None) = (store, own, refusal)
@@ -1674,7 +1706,13 @@ impl Owner<'_> {
             crate::supply::has_new_text(changes, &self.loaded.passed).then_some(jobs::SECRETS);
         let packages = crate::supply::has_package_file(changes).then_some(jobs::PACKAGES);
         let others = languages::wanted(&self.loaded.root, changes);
-        secrets.into_iter().chain(packages).chain(others)
+        let has_dead_code = self.loaded.has_package && dead_code::reads(changes);
+        let dead_code = has_dead_code.then_some(jobs::DEAD_CODE);
+        secrets
+            .into_iter()
+            .chain(packages)
+            .chain(others)
+            .chain(dead_code)
     }
 
     fn job_key(

@@ -19,6 +19,7 @@ pub mod dart_cover;
 pub mod dart_format;
 mod dart_jobs;
 pub mod dart_test;
+mod dead_code;
 pub mod debt;
 pub mod decide;
 pub mod decision;
