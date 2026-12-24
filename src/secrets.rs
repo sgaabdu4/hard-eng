@@ -12,6 +12,8 @@ use std::path::Path;
 use zip::ZipArchive;
 
 const FOUND_EXIT: i32 = 200;
+/// The scanner whose rules `WINDOWS` names.
+const VERSION: &str = "2.23.0";
 const AUDIT: &str = "kingfisher.repository-audit.v1";
 const REPORT: &str = "report.sarif";
 const UNPACKED_BYTES: u64 = 1 << 30;
@@ -40,6 +42,46 @@ const FLAGS: [&str; 13] = [
     "--output=report.sarif",
 ];
 
+// Each rule that looks for a second part some lines away, with that number of lines. The scanner
+// names only the line of the first part, and the part that it does not name can be the secret.
+const WINDOWS: [(&str, u32); 35] = [
+    ("betterleaks.adobe-client-secret", 5),
+    ("betterleaks.alibaba-secret-key", 5),
+    ("betterleaks.alibaba-sts-access-key-secret", 10),
+    ("betterleaks.auth0-client-secret.1", 10),
+    ("betterleaks.aws-access-token", 5),
+    ("betterleaks.aws-session-token", 5),
+    ("betterleaks.azure-ad-client-secret", 8),
+    ("betterleaks.azure-storage-account-key", 8),
+    ("betterleaks.browserstack-access-key.1", 5),
+    ("betterleaks.cloudflare-api-key.2", 5),
+    ("betterleaks.contentful-delivery-api-token", 5),
+    ("betterleaks.cypress-record-key", 5),
+    ("betterleaks.dropbox-api-token", 5),
+    ("betterleaks.exoscale-api-key", 5),
+    ("betterleaks.github-app-client-secret", 5),
+    ("betterleaks.github-legacy-oauth-client-secret", 5),
+    ("betterleaks.langfuse-secret-key.1", 5),
+    ("betterleaks.miro-client-secret", 5),
+    ("betterleaks.mux-access-token-secret.1", 5),
+    ("betterleaks.ovh-application-secret", 20),
+    ("betterleaks.paypal-client-secret.1", 5),
+    ("betterleaks.polymarket-api-key", 20),
+    ("betterleaks.razorpay-key-secret.1", 5),
+    ("betterleaks.salesforce-access-token.1", 30),
+    ("betterleaks.snowflake-programmatic-access-token.1", 30),
+    ("betterleaks.tableau-personal-access-token.1", 20),
+    ("betterleaks.upstash-redis-rest-token.1", 5),
+    ("betterleaks.upstash-vector-rest-token.1", 5),
+    ("betterleaks.wiz-client-secret.1", 5),
+    ("betterleaks.zoho-client-secret.1", 5),
+    ("betterleaks.zoom-client-secret", 5),
+    ("kingfisher.azure-openai.api-key", 5),
+    ("kingfisher.browser-use.api-key", 5),
+    ("kingfisher.higgsfield.split", 2),
+    ("kingfisher.modal-token-secret", 3),
+];
+
 /// One copy that the scanner reads. The copy at place `i` of a list is `n/<i>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
@@ -58,8 +100,20 @@ struct Report {
 
 #[derive(Deserialize)]
 struct Run {
+    tool: Tool,
     results: Vec<Finding>,
     properties: Properties,
+}
+
+#[derive(Deserialize)]
+struct Tool {
+    driver: Driver,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Driver {
+    semantic_version: String,
 }
 
 #[derive(Deserialize)]
@@ -91,6 +145,8 @@ struct Artifact {
 #[serde(rename_all = "camelCase")]
 struct Region {
     start_line: u32,
+    #[serde(default)]
+    start_column: u32,
     end_line: u32,
 }
 
@@ -171,14 +227,19 @@ fn judged(text: &str, exit: Option<i32>, files: &[File]) -> Result<Places, Strin
     let [run] = report.runs.as_slice() else {
         return Err("the secret scanner report does not hold one run".into());
     };
+    if run.tool.driver.semantic_version != VERSION {
+        return Err(format!(
+            "the secret scanner is not version {VERSION}, whose rules the program knows"
+        ));
+    }
     if (code == FOUND_EXIT) == run.results.is_empty() {
         return Err("the exit code of the secret scanner and its report disagree".into());
     }
-    proved(&run.properties.repository_audit, run.results.len(), files)?;
+    proved(&run.properties.repository_audit, &run.results, files)?;
     places(&run.results, files)
 }
 
-fn proved(audit: &Audit, results: usize, files: &[File]) -> Result<(), String> {
+fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
     if audit.schema != AUDIT {
         return Err("the secret scanner report has an unknown audit form".into());
     }
@@ -197,8 +258,15 @@ fn proved(audit: &Audit, results: usize, files: &[File]) -> Result<(), String> {
     {
         return Err("the secret scan did not complete".into());
     }
-    if folders.iter().map(|one| one.stats.findings).sum::<usize>() != results {
-        return Err("the secret scanner report does not hold its own count of findings".into());
+    // The count can be higher: it holds the parts that the scanner does not report by themselves.
+    for folder in folders {
+        let name = folder.repository.rsplit('/').next().unwrap_or_default();
+        let start = format!("./{name}/");
+        let named = results.iter().flat_map(|finding| &finding.locations);
+        let named = named.filter(|place| place.uri().starts_with(&start));
+        if folder.stats.findings < named.count() {
+            return Err("the secret scanner report does not hold its own count of findings".into());
+        }
     }
     let copies = folders
         .iter()
@@ -219,38 +287,68 @@ fn proved(audit: &Audit, results: usize, files: &[File]) -> Result<(), String> {
     Ok(())
 }
 
+impl Place {
+    fn uri(&self) -> &str {
+        &self.physical_location.artifact_location.uri
+    }
+
+    /// The file, whether the changed lines are out of this copy, and the first and last line.
+    fn read<'a>(&self, files: &'a [File]) -> Option<(&'a File, bool, (u32, u32))> {
+        let uri = self.uri();
+        let (folder, name) = uri.strip_prefix("./").unwrap_or(uri).split_once('/')?;
+        // A numbered copy starts with one line end that the file does not have.
+        let (file, ahead) = match folder {
+            "n" | "m" => (name.parse().ok().and_then(|at: usize| files.get(at)), 1),
+            "p" | "q" => (files.iter().find(|file| file.path == name), 0),
+            _ => return None,
+        };
+        let region = &self.physical_location.region;
+        let start = region.start_line.saturating_sub(ahead);
+        let end = region.end_line.saturating_sub(ahead).max(start);
+        Some((file?, matches!(folder, "m" | "q"), (start, end)))
+    }
+}
+
 fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
-    let unknown = || "the secret scanner names a file that it was not given".to_owned();
-    let mut places = Places::new();
+    let mut before = BTreeSet::new();
+    let mut now = Vec::new();
     for finding in results {
         for place in &finding.locations {
-            let Physical {
-                artifact_location,
-                region,
-            } = &place.physical_location;
-            let uri = artifact_location.uri.as_str();
-            let uri = uri.strip_prefix("./").unwrap_or(uri);
-            // A copy under `n` starts with one line end that the file does not have.
-            let (file, ahead) = match uri.split_once('/') {
-                Some(("n", number)) => (number.parse().ok().and_then(|at: usize| files.get(at)), 1),
-                Some(("p", path)) => (files.iter().find(|file| file.path == path), 0),
-                _ => (None, 0),
-            };
-            let file = file.ok_or_else(unknown)?;
-            let start = region.start_line.saturating_sub(ahead);
-            let end = region.end_line.saturating_sub(ahead).max(start);
-            let line = match &file.added {
-                // The scanner gives line 0 where it counts no lines.
-                Some(added) if start > 0 => {
-                    match added.iter().find(|line| (start..=end).contains(line)) {
-                        Some(line) => Some(*line),
-                        None => continue,
-                    }
-                }
-                _ => None,
-            };
-            places.insert((file.path.clone(), line, finding.rule_id.clone()));
+            let (file, is_before, lines) = place
+                .read(files)
+                .ok_or("the secret scanner names a file that it was not given")?;
+            let at = (
+                &file.path,
+                lines,
+                place.physical_location.region.start_column,
+            );
+            if is_before {
+                before.insert(at);
+            } else {
+                now.push((file, finding.rule_id.as_str(), at));
+            }
         }
+    }
+    let mut places = Places::new();
+    for (file, rule, at) in now {
+        let (_, (start, end), _) = at;
+        let line = match &file.added {
+            // The scanner gives line 0 where it counts no lines.
+            Some(added) if start > 0 => {
+                let window = WINDOWS.iter().find(|(name, _)| *name == rule);
+                let window = window.map_or(0, |(_, lines)| *lines);
+                let near = start.saturating_sub(window)..=end.saturating_add(window);
+                if let Some(line) = added.range(start..=end).next() {
+                    Some(*line)
+                } else if added.range(near).next().is_some() || !before.contains(&at) {
+                    Some(start)
+                } else {
+                    continue;
+                }
+            }
+            _ => None,
+        };
+        places.insert((file.path.clone(), line, rule.to_owned()));
     }
     Ok(places)
 }
@@ -268,8 +366,10 @@ fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String>
     }
     let mut args = work::os(&FLAGS);
     args.push(OsString::from("./n"));
-    if temp.path().join("p").is_dir() {
-        args.push(OsString::from("./p"));
+    for name in ["p", "m", "q"] {
+        if temp.path().join(name).is_dir() {
+            args.push(OsString::from(format!("./{name}")));
+        }
     }
     // The error output of the scanner can hold the secret, so it is never repeated.
     let run = work::tool_command(scanner, temp.path())
@@ -281,6 +381,8 @@ fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String>
 }
 
 /// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed.
+/// `m/<i>` and `q/<path>` are the same without the text of the changed lines: a finding that they
+/// do not have is new, also on a line that did not change.
 fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, String> {
     let mut lines: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in &added.lines {
@@ -313,7 +415,12 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
                 write(folder, &format!("p/{path}"), &text)?;
             }
             let copy = read_as_is(&text);
-            write(folder, &format!("n/{}", files.len()), &copy)?;
+            let number = files.len();
+            write(folder, &format!("n/{number}"), &copy)?;
+            if let Some(old) = lines.as_ref().and_then(|lines| without(&text, lines)) {
+                write(folder, &format!("m/{number}"), &read_as_is(&old))?;
+                write(folder, &format!("q/{path}"), &old)?;
+            }
             files.push(File {
                 path: path.to_owned(),
                 size: copy.len() as u64,
@@ -397,6 +504,19 @@ fn unicode(bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
         Ok(text) if odd.is_empty() => Ok(text.into_bytes()),
         _ => Err(WRONG),
     }
+}
+
+// `None` when every line with text changed.
+fn without(text: &[u8], changed: &BTreeSet<u32>) -> Option<Vec<u8>> {
+    let mut old = Vec::new();
+    for (number, line) in (1..).zip(text.split_inclusive(|byte| *byte == b'\n')) {
+        if !changed.contains(&number) {
+            old.extend_from_slice(line);
+        } else if line.ends_with(b"\n") {
+            old.push(b'\n');
+        }
+    }
+    old.iter().any(|byte| *byte != b'\n').then_some(old)
 }
 
 // The scanner skips or decodes a file by its first bytes and by an even length.

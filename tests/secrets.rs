@@ -143,15 +143,17 @@ fn a_file_with_no_line_information_keeps_every_finding() {
 
 #[test]
 fn a_finding_of_only_one_of_the_two_copies_counts() -> Result<(), Box<dyn Error>> {
-    for copy in ["./n/", "./p/"] {
-        let one = report(|report| keep(report, |uri| uri.starts_with(copy)))?;
+    for copy in [["./n/", "./m/"], ["./p/", "./q/"]] {
+        let one = report(|report| {
+            keep(report, |uri| copy.iter().any(|copy| uri.starts_with(copy)));
+        })?;
         assert_eq!(
             read(&one, Some(200), &files(&[3], &[4])),
             found(vec![
                 at("src/app.ts", Some(3), PAT),
                 at("src/key.pem", Some(4), KEY),
             ]),
-            "{copy}"
+            "{copy:?}"
         );
     }
     Ok(())
@@ -282,9 +284,15 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
     not_proved("", Some(0), &all, "expected SARIF");
     not_proved(&clean.replace('}', ""), Some(0), &all, "expected SARIF");
     type Change = fn(&mut Value);
-    let changes: [(Change, &str); 11] = [
+    let changes: [(Change, &str); 12] = [
         (|report| report["version"] = json!("2.0.0"), "version"),
         (|report| report["runs"] = json!([]), "one run"),
+        (
+            |report| {
+                report["runs"][0]["tool"]["driver"]["semanticVersion"] = json!("2.24.0");
+            },
+            "not version 2.23.0",
+        ),
         (
             |report| audit(report)["schema"] = json!("kingfisher.repository-audit.v2"),
             "audit",
@@ -332,6 +340,7 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
         let other = report(|report| {
             report["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
                 ["uri"] = json!(unknown);
+            count(report);
         })?;
         not_proved(&other, Some(200), &all, "not given");
     }
@@ -388,6 +397,7 @@ fn answer(findings: &[(&str, u32)], copies: &[u64]) -> String {
         })
     };
     json!({ "version": "2.1.0", "runs": [{
+        "tool": { "driver": { "semanticVersion": "2.23.0" } },
         "results": results,
         "properties": { "repository_audit": {
             "schema": "kingfisher.repository-audit.v1",
@@ -487,6 +497,8 @@ fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags
             "--output=report.sarif",
             "./n",
             "./p",
+            "./m",
+            "./q",
         ]
     );
 
