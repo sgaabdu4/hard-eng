@@ -319,6 +319,15 @@ def _has_conftest_hook(conftests: set[Path]) -> bool:
     )
 
 
+def reporting_bases(directory: Path, names: list[str]) -> list[Path]:
+    """The folders that pytest can report these files from, nearest first: the package folder or one above it."""
+    return [
+        base
+        for base in (directory, *directory.parents)
+        if all((base / name).is_file() for name in names)
+    ]
+
+
 def discovered_files(
     root: Path, group: Group, command: list[str]
 ) -> tuple[Path, dict[str, int]] | None:
