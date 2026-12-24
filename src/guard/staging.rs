@@ -127,13 +127,15 @@ fn everything(
     let (arguments, _) = scan(words, git::form(subcommand)?, false);
     let mut takes = None;
     let mut paths = Vec::new();
+    let mut left_out = None;
     for argument in &arguments {
         let name = match argument {
             Argument::Operand(path) => {
-                let is_left_out = [":!", ":^", ":(exclude"]
-                    .iter()
-                    .any(|start| path.text.starts_with(start));
-                paths.extend((!is_left_out).then_some(path));
+                if is_left_out(&path.text) {
+                    left_out = Some(path);
+                } else {
+                    paths.push(path);
+                }
                 continue;
             }
             Argument::Flag(name) | Argument::Value(name, _) => &**name,
@@ -171,7 +173,9 @@ fn everything(
             takes = Some(name);
         }
     }
+    // Git takes the whole folder when each path is one to leave out.
     let every = paths.iter().find(|path| is_everything(path, is_whole));
+    let every = every.or(left_out.as_ref().filter(|_| paths.is_empty()));
     let every = every.map(|path| {
         if path.is_known() {
             &*path.text
@@ -194,6 +198,20 @@ fn everything(
     Some(Refusal::Named(format!(
         "`git {subcommand} {what}` takes every change in the folder, also the files of another agent. {step}"
     )))
+}
+
+/// Git reads the signs after the colon up to the first other one, and the words in brackets.
+fn is_left_out(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(':') else {
+        return false;
+    };
+    if let Some(words) = rest.strip_prefix('(') {
+        let words = words.split_once(')').map_or("", |(words, _)| words);
+        return words.split(',').any(|word| word.trim() == "exclude");
+    }
+    rest.chars()
+        .take_while(|sign| ['!', '^', '/'].contains(sign))
+        .any(|sign| sign != '/')
 }
 
 /// A path that names the whole folder or the whole repository.
