@@ -236,5 +236,7 @@ mod tsc;
 mod verify;
 #[path = "../version_only.rs"]
 mod version_only;
+#[path = "../versions.rs"]
+mod versions;
 #[path = "../whole.rs"]
 mod whole;
