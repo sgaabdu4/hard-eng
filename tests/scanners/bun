@@ -7,4 +7,5 @@ case "$version" in
 9*) at=$(date -u +%Y-%m-%dT%H:%M:%SZ) ;;
 *) at=2018-04-09T01:10:45.796Z ;;
 esac
-printf '{"name":"%s","version":"%s","dist":{"integrity":"sha512-%s"},"time":{"%s":"%s"}}' "$name" "$version" "$id" "$version" "$at"
+integrity=$(sed -n "s|.*\[\"$id\".*\"\(sha512-[^\"]*\)\"\].*|\1|p" bun.lock)
+printf '{"name":"%s","version":"%s","dist":{"integrity":"%s"},"time":{"%s":"%s"}}' "$name" "$version" "$integrity" "$version" "$at"

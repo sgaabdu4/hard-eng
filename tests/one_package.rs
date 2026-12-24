@@ -328,6 +328,12 @@ fn to_workspaces(name: &str, base_manifest: Option<&str>) -> Result<Repo, Box<dy
 fn a_change_to_workspaces_judges_every_package() -> Tested {
     let repo = to_workspaces("one-package-widened", Some(MANIFEST))?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let refreshed = ws::program()?
+        .args(["packages", "refresh", "--base", &repo.base])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    assert!(refreshed.status.success(), "{}", text(&refreshed.stderr));
     assert!(said(&repo, "check", 0)?.contains("4 packages"));
     assert!(said(&repo, "verify", 0)?.contains("4 packages"));
     repo.edit("tsconfig.base.json", |text| text.replace("[\"bun\"]", "[]"))?;

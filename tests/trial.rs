@@ -196,6 +196,7 @@ impl Machine {
         command
             .env("PATH", format!("{}:{path}", path_text(programs)?))
             .env("XDG_DATA_HOME", self.data())
+            .env(command::SCANNERS.0, command::SCANNERS.1)
             .env("HOME", self.home())
             .env("TMPDIR", std::env::temp_dir())
             .env_remove("XDG_CONFIG_HOME");
