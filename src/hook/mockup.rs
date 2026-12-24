@@ -1,0 +1,387 @@
+//! A proposed change of a screen is shown from the real app. A free mockup needs the person's own words.
+
+use super::event::Reply;
+use crate::approval;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+
+const MOST_PAGE: u64 = 16 * 1024 * 1024;
+const MIN_WORDS: usize = 3;
+const MIN_SIGNS: usize = 6;
+const QUESTION: &str = "Do you want a free redesign mockup?";
+
+const RULE: &str = "Hard Eng: if this page shows a proposed change to a screen that the app of this project already has, do not publish a hand-made mock. Build the change in the real app in a separate checkout, capture it before and after with the browser or device tools of the project, and show those captures in the conversation. One exception: the person asked, in their own words, for a redesign, a new look or design ideas to choose from. Then a free mockup may use other components, colours and layout. Put this line in the page with the person's exact words: `<!-- redesign: \"their words\" -->`. Code checks that the person typed them, and your own view that a change is a redesign does not count. For anything else, carry on.";
+const FREE: &str = "Hard Eng: the person typed these words, so this mockup may use other components, colours and layout. Put the word Mockup in its title and keep its file out of the source of the app. It settles the direction only. Build the direction that the person picks with the real components and tokens of the app, under each rule of the project, and show before and after captures of the real app.";
+
+pub(super) fn reply(input: &Value, cwd: &Path, transcript: Option<&Path>) -> Option<Reply> {
+    let action = input["action"].as_str().unwrap_or("publish");
+    if !["publish", "quickstart"].contains(&action) {
+        return None;
+    }
+    let rule = |more: String| Some(Reply::Context("PreToolUse", format!("{RULE}{more}")));
+    let Some(named) = input["file_path"].as_str().filter(|path| !path.is_empty()) else {
+        return rule(String::new());
+    };
+    let page = match page(&cwd.join(named)) {
+        Ok(page) => page,
+        Err(why) => {
+            return rule(format!(
+                " The page {named:?} could not be read ({why}), so no redesign line in it counts."
+            ));
+        }
+    };
+    let quote = match claim(&page) {
+        Claim::Words(quote) => quote,
+        Claim::None => return rule(String::new()),
+        Claim::OtherForm => {
+            return rule(
+                " The page holds a redesign comment in another form, so it does not count.".into(),
+            );
+        }
+    };
+    Some(match proved(quote, transcript) {
+        Ok(()) => Reply::Context("PreToolUse", FREE.into()),
+        Err(why) => Reply::Deny(format!(
+            "Hard Eng refused this page: it says that the person asked for a redesign, but {why}. Next step: quote {MIN_WORDS} or more of the person's exact words that ask for it. If there are none, ask \"{QUESTION}\" and quote the answer \"yes\". Or remove the redesign line, make the change in the real app and show before and after captures."
+        )),
+    })
+}
+
+fn opened(path: &Path) -> Result<File, String> {
+    let found = fs::metadata(path).map_err(|error| error.to_string())?;
+    if !found.is_file() {
+        return Err("it is not a plain file".into());
+    }
+    File::open(path).map_err(|error| error.to_string())
+}
+
+fn page(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    let read = opened(path)?.take(MOST_PAGE + 1).read_to_end(&mut bytes);
+    if read.map_err(|error| error.to_string())? as u64 > MOST_PAGE {
+        return Err(format!("it has more than {MOST_PAGE} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "it is not UTF-8 text".into())
+}
+
+enum Claim<'p> {
+    None,
+    OtherForm,
+    Words(&'p str),
+}
+
+/// The first comment of the form `<!-- redesign: "words" -->`.
+fn claim(page: &str) -> Claim<'_> {
+    let mut found = Claim::None;
+    for part in page.split("<!--").skip(1) {
+        let (body, is_closed) = match part.split_once("-->") {
+            Some((body, _)) => (body.trim(), true),
+            None => (part.trim(), false),
+        };
+        let mark = "redesign:";
+        let is_marked = body
+            .get(..mark.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(mark));
+        let Some(rest) = body.get(mark.len()..).filter(|_| is_marked) else {
+            continue;
+        };
+        let quoted = rest.trim().strip_prefix('"');
+        match quoted.and_then(|rest| rest.strip_suffix('"')) {
+            Some(words) if is_closed => return Claim::Words(words),
+            _ => found = Claim::OtherForm,
+        }
+    }
+    found
+}
+
+/// Words with no difference in case, spaces or curly signs.
+fn folded(text: &str) -> String {
+    let straight: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{2018}' | '\u{2019}' => '\'',
+            '\u{201c}' | '\u{201d}' => '"',
+            '\u{2013}' | '\u{2014}' => '-',
+            c => c,
+        })
+        .collect();
+    let words: Vec<&str> = straight.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+/// A sign of a script that writes no space between words.
+fn is_spaceless(c: char) -> bool {
+    matches!(c, '\u{e00}'..='\u{eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}' | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
+}
+
+/// Whether the message holds the words, with no part of a longer word at an end.
+fn holds(message: &str, words: &str) -> bool {
+    let joins = |edge: Option<char>, beside: Option<char>| {
+        edge.is_some_and(|c| c.is_alphanumeric() && !is_spaceless(c))
+            && beside.is_some_and(char::is_alphanumeric)
+    };
+    message.match_indices(words).any(|(at, _)| {
+        let before = message.get(..at).and_then(|text| text.chars().next_back());
+        let after = message.get(at + words.len()..);
+        !joins(words.chars().next(), before)
+            && !joins(
+                words.chars().next_back(),
+                after.and_then(|text| text.chars().next()),
+            )
+    })
+}
+
+fn is_yes(answer: &str) -> bool {
+    let answer = approval::plain(answer);
+    let mut words = answer.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    approval::agrees(&answer)
+        || words.next() == Some("yes")
+            && !words.any(|word| ["no", "not", "nope", "don't"].contains(&word))
+}
+
+/// Whether the text asks `QUESTION` and nothing else.
+fn asks(text: &str) -> bool {
+    text.matches('?').count() == 1 && folded(text).contains(&folded(QUESTION))
+}
+
+fn proved(quote: &str, transcript: Option<&Path>) -> Result<(), String> {
+    let decoded = quick_xml::escape::unescape(quote).map_or_else(|_| quote.into(), String::from);
+    let forms: Vec<String> = [quote, decoded.as_str()]
+        .iter()
+        .map(|form| {
+            folded(form)
+                .trim_end_matches(['.', '!', '?', ' '])
+                .to_owned()
+        })
+        .collect();
+    let is_answer_yes = forms.iter().any(|form| form == "yes");
+    let is_enough = |form: &String| {
+        let words = form.split_whitespace();
+        let words = words.filter(|word| word.chars().any(char::is_alphanumeric));
+        words.count() >= MIN_WORDS || form.chars().filter(|c| is_spaceless(*c)).count() >= MIN_SIGNS
+    };
+    let forms: Vec<&String> = forms.iter().filter(|form| is_enough(form)).collect();
+    if !is_answer_yes && forms.is_empty() {
+        return Err(format!(
+            "{quote:?} is too short to show what the person asked for"
+        ));
+    }
+    let record = transcript
+        .ok_or_else(|| "the client names no record of this session".to_owned())
+        .and_then(Record::read)
+        .map_err(|why| {
+            format!("the record of this session cannot be read, so nothing shows who typed the words: {why}")
+        })?;
+    if is_answer_yes {
+        return record.agreed.then_some(()).ok_or_else(|| {
+            format!("the person did not answer yes to \"{QUESTION}\" in this session")
+        });
+    }
+    let is_said = record
+        .said
+        .iter()
+        .any(|message| forms.iter().any(|form| holds(message, form)));
+    is_said.then_some(()).ok_or_else(|| {
+        format!("no message of the person in this session holds the words {quote:?}")
+    })
+}
+
+/// Tags that a client puts at the start of a row of its own in the session record.
+const LOG_TAGS: [&str; 16] = [
+    "bash-input",
+    "bash-stdout",
+    "bash-stderr",
+    "bash-exit-code",
+    "local-command-stdout",
+    "local-command-stderr",
+    "local-command-caveat",
+    "command-name",
+    "command-message",
+    "command-args",
+    "ide_selection",
+    "ide_opened_file",
+    "terminal",
+    "browser",
+    "browser_instruction",
+    "user-prompt-submit-hook",
+];
+
+/// How a harness opens a message that it wrote in the place of the person.
+const RELAYED: [&str; 4] = [
+    "[t3 code: the agent in t3 thread",
+    "[t3 code: this message came through t3 code's tools",
+    "[t3 code: scheduled task",
+    "delegated task node:delegated-task:",
+];
+
+/// The text without the reminders that a client puts into a message.
+fn without_reminders(text: &str) -> String {
+    let mut parts = text.split("<system-reminder>");
+    let mut kept = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        if let Some((_, after)) = part.split_once("</system-reminder>") {
+            kept.push_str(after);
+        }
+    }
+    kept
+}
+
+fn is_client(text: &str) -> bool {
+    let start = text.trim_start();
+    let tag = start.strip_prefix('<').unwrap_or_default();
+    let tag = tag.split(|c: char| c.is_whitespace() || c == '>').next();
+    let start = start.to_lowercase();
+    approval::is_notice(text)
+        || tag.is_some_and(|tag| LOG_TAGS.contains(&tag))
+        || RELAYED.iter().any(|words| start.starts_with(words))
+}
+
+/// The words after a slash command that the person typed.
+fn command_words(text: &str) -> Option<&str> {
+    let text = text.trim_start().strip_prefix("<command-")?;
+    let (_, words) = text.split_once("<command-args>")?;
+    let (words, _) = words.rsplit_once("</command-args>")?;
+    Some(words)
+}
+
+/// Whether the client marks the row as one that the person did not type.
+fn is_of_the_client(row: &Value) -> bool {
+    let marks = [
+        "isMeta",
+        "isSidechain",
+        "isCompactSummary",
+        "isVisibleInTranscriptOnly",
+    ];
+    let origin = &row["origin"];
+    marks.iter().any(|mark| row[*mark] == true)
+        || !row["planContent"].is_null()
+        || !row["sourceToolUseID"].is_null()
+        || !origin.is_null() && origin["kind"] != "human"
+}
+
+/// What the person typed and answered, by the session record of Claude Code.
+#[derive(Default)]
+struct Record {
+    said: Vec<String>,
+    /// The person said yes to `QUESTION`.
+    agreed: bool,
+    prompts: Vec<String>,
+    /// The questions of each call of the question tool.
+    asked: HashMap<String, Vec<String>>,
+    /// The id and the text of the last message of the agent, until the person writes.
+    last: Option<(String, String)>,
+}
+
+impl Record {
+    fn read(path: &Path) -> Result<Record, String> {
+        let mut record = Record::default();
+        for line in BufReader::new(opened(path)?).split(b'\n') {
+            let line = line.map_err(|error| error.to_string())?;
+            if let Ok(row) = serde_json::from_slice::<Value>(&line) {
+                record.row(&row);
+            }
+        }
+        Ok(record)
+    }
+
+    fn row(&mut self, row: &Value) {
+        let content = &row["message"]["content"];
+        match row["type"].as_str() {
+            Some("assistant") => self.agent(row),
+            Some("user") if !is_of_the_client(row) => {
+                let parts = content.as_array().into_iter().flatten();
+                let mut results = parts
+                    .filter(|part| part["type"] == "tool_result")
+                    .peekable();
+                if results.peek().is_none() {
+                    self.person(content);
+                } else {
+                    results.for_each(|result| self.answered(row, result));
+                }
+            }
+            Some("attachment") if !is_of_the_client(row) => {
+                let queued = &row["attachment"];
+                if queued["type"] == "queued_command"
+                    && queued["commandMode"] == "prompt"
+                    && !is_of_the_client(queued)
+                {
+                    self.person(&queued["prompt"]);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn agent(&mut self, row: &Value) {
+        self.prompts
+            .extend(approval::prompts(row).map(|prompt| prompt.trim().to_owned()));
+        if row["isSidechain"] == true {
+            return;
+        }
+        let id = row["message"]["id"].as_str().unwrap_or_default();
+        let parts = row["message"]["content"].as_array().into_iter().flatten();
+        for part in parts {
+            if part["type"] == "tool_use" && part["name"] == "AskUserQuestion" {
+                let questions = part["input"]["questions"].as_array().into_iter().flatten();
+                let questions = questions.filter_map(|own| own["question"].as_str());
+                let call = part["id"].as_str().unwrap_or_default();
+                self.asked
+                    .insert(call.into(), questions.map(str::to_owned).collect());
+            }
+            let Some(text) = part["text"].as_str().filter(|_| part["type"] == "text") else {
+                continue;
+            };
+            match &mut self.last {
+                Some((last, said)) if !id.is_empty() && last == id => {
+                    said.push(' ');
+                    said.push_str(text);
+                }
+                _ => self.last = Some((id.into(), text.into())),
+            }
+        }
+    }
+
+    /// One message: its text, or its blocks of text.
+    fn person(&mut self, content: &Value) {
+        let parts = content.as_array().into_iter().flatten();
+        let parts = parts.filter_map(|part| part["text"].as_str());
+        let parts: Vec<&str> = content.as_str().into_iter().chain(parts).collect();
+        let command = parts.first().and_then(|first| command_words(first));
+        let text = match command {
+            Some(words) => words.to_owned(),
+            None => {
+                let own = parts.into_iter().filter(|part| !is_client(part));
+                own.collect::<Vec<_>>().join(" ")
+            }
+        };
+        let text = without_reminders(&text);
+        let text = text.trim();
+        let is_prompt = |prompt: &String| {
+            prompt == text || command.is_some() && prompt.starts_with('/') && prompt.ends_with(text)
+        };
+        if text.is_empty() || is_client(text) || self.prompts.iter().any(is_prompt) {
+            return;
+        }
+        let asked = self.last.take();
+        self.agreed |= asked.is_some_and(|(_, question)| asks(&question)) && is_yes(text);
+        self.said.push(folded(text));
+    }
+
+    fn answered(&mut self, row: &Value, result: &Value) {
+        let call = result["tool_use_id"].as_str().unwrap_or_default();
+        let Some(questions) = self.asked.get(call) else {
+            return;
+        };
+        let answers = row["toolUseResult"]["answers"].as_object();
+        for (question, answer) in answers.into_iter().flatten() {
+            let Some(answer) = answer.as_str().filter(|_| questions.contains(question)) else {
+                continue;
+            };
+            self.agreed |= asks(question) && is_yes(answer);
+            self.said.push(folded(answer));
+        }
+    }
+}
