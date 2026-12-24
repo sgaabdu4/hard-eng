@@ -15,6 +15,8 @@ GEOMETRY_RULES = (
         "off-scale-radius": "Design system",
         "nested-radius": "Design system",
         "radius-mix": "Design system",
+        "flush-content": "Spacing",
+        "tab-bar-edge": "Alignment",
     }
     | SPACING_RULES
     | ALIGNMENT_RULES
@@ -326,6 +328,8 @@ for (const group of repeated) {
 
 def geometry_script(scale: dict[str, list[float]]) -> str:
     """The geometry rules of a page: the shared element pass, then each rule family."""
+    from ui_flush import flush_script
+
     wanted = {
         group: scale.get(group, [])
         for group in (
@@ -345,4 +349,5 @@ def geometry_script(scale: dict[str, list[float]]) -> str:
         + motion_script()
         + sprawl_script()
         + faults_script()
+        + flush_script()
     )
