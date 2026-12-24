@@ -616,6 +616,40 @@ fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
 }
 
 #[test]
+fn a_mockup_that_the_person_asked_for_can_be_published_again_from_a_later_session() -> Tested {
+    let folder = scratch::scratch("mockup-again")?;
+    let [one, other] = ["one", "other"].map(|name| folder.join(name));
+    for project in [&one, &other] {
+        fs::create_dir_all(project)?;
+        git(project, &["init", "-q"])?;
+    }
+    let later = [typed("Make the button in the mockup bigger.")];
+    assert!(is_refused(&published(&one, QUOTE, &later)?));
+    assert!(is_free(&published(&one, QUOTE, &[typed(ASKED)])?));
+    assert!(is_free(&published(&one, QUOTE, &later)?));
+    // Other words, another file and another project have no such yes.
+    assert!(is_refused(&published(&one, "a whole new look", &later)?));
+    assert!(is_refused(&published(&other, QUOTE, &later)?));
+    let session = log(&one, &later)?;
+    let line = format!("<title>Mockup</title><!-- redesign: \"{QUOTE}\" -->");
+    write(&one, "second.html", &line)?;
+    let input = json!({ "file_path": one.join("second.html") });
+    let second = hook(&one, &event(&one, "Artifact", input, Some(&session)))?;
+    assert!(is_refused(&second), "{second:?}");
+
+    // A yes stands for a page of the same title.
+    let agreed = published(&one, "yes", &chat(QUESTION, "yes"))?;
+    assert!(is_free(&agreed), "{agreed:?}");
+    assert!(is_free(&published(&one, "yes", &later)?));
+    let line = "<title>Basket</title>\n<!-- redesign: \"yes\" -->";
+    write(&one, "mock.html", line)?;
+    let input = json!({ "file_path": one.join("mock.html") });
+    let basket = hook(&one, &event(&one, "Artifact", input, Some(&session)))?;
+    assert!(is_refused(&basket), "{basket:?}");
+    Ok(())
+}
+
+#[test]
 fn a_claim_that_no_record_of_the_session_can_prove_is_refused() -> Tested {
     let dir = scratch::scratch("mockup-no-log")?;
     let file = page(&dir, &format!("<!-- redesign: \"{QUOTE}\" -->"))?;
