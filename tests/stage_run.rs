@@ -10,7 +10,9 @@ use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use hard_eng::stage::{Class, identity};
 use hard_eng::stage_host::job_spec;
-use hard_eng::stage_run::{Event, Fault, Owners, Place, Push, event, known_jobs, report, run};
+use hard_eng::stage_run::{
+    Event, Fault, Owners, Place, Push, class_of, event, known_jobs, report, run,
+};
 use hard_eng::verify::Reports;
 use hard_eng::work::Tool;
 use serde_json::{Value, json};
@@ -2588,6 +2590,24 @@ fn only_the_known_jobs_are_named() {
         names.insert(1, other.to_owned());
         assert_eq!(known_jobs(&names), None, "{other:?}");
     }
+}
+
+#[test]
+fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_job_is_a_tree_job() {
+    let classes = [
+        ("js-format", Class::Tree),
+        ("js-lint", Class::Tree),
+        ("switch-offs-added", Class::Diff),
+        ("js-types", Class::Tree),
+        ("dart-analyze", Class::Tree),
+        ("js-test", Class::Diff),
+        ("changed-lines-covered", Class::Diff),
+    ];
+    for (job, class) in classes {
+        assert_eq!(class_of(job), Some(class), "{job}");
+        assert!(known_jobs(&[job.to_owned()]).is_some(), "{job}");
+    }
+    assert_eq!(class_of("gate"), None);
 }
 
 #[test]
