@@ -315,9 +315,20 @@ fn without_moved(
     added: &git::Added,
     blamed: &BTreeSet<&str>,
 ) -> Result<Option<git::Added>, CheckError> {
-    let olds = git::moved_texts(&loaded.root, &loaded.base, &loaded.changes, blamed)?;
+    let moved = |wanted| git::moved_texts(&loaded.root, &loaded.base, &loaded.changes, wanted);
+    let olds = moved(blamed)?;
     if olds.is_empty() {
         return Ok(None);
+    }
+    // The old place can have had a test, so a test that went away with the move takes nothing off.
+    let is_test = |change: &&git::Change| crate::verify::is_test_file(&change.path);
+    let tests = loaded.changes.iter().filter(is_test);
+    let (gone, left): (Vec<_>, Vec<_>) = tests.partition(|change| change.deleted);
+    if !gone.is_empty() {
+        let left = left.iter().map(|change| change.path.as_str()).collect();
+        if moved(&left)?.len() < gone.len() {
+            return Ok(None);
+        }
     }
     let new: BTreeMap<&str, BTreeSet<u32>> = olds
         .iter()
@@ -505,7 +516,15 @@ fn judge(
             Outcome::Invalid(why)
         }
         Ok(listed) => {
-            let mut probe = |file: &str| has_no_code(lease, bun, &loaded.root, file);
+            let mut known: BTreeMap<String, bool> = BTreeMap::new();
+            let mut probe = |file: &str| {
+                if let Some(found) = known.get(file) {
+                    return Ok(*found);
+                }
+                let found = has_no_code(lease, bun, &loaded.root, file)?;
+                known.insert(file.to_owned(), found);
+                Ok(found)
+            };
             let mut findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
             let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
             let mut added = added;

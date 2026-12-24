@@ -2830,6 +2830,20 @@ fn a_worktree_inside_the_repository_is_judged_when_it_has_its_own_packages()
     repo.append(clock, "// import(\"ghost/part\")\n")?;
     answer(&repo, 1, lacked)?;
     put(&inner, clock, &held)?;
+    let kept = "node_modules/.bun/helper@1.0.0/node_modules/helper/package.json";
+    put(&inner, kept, "{ \"dependencies\": { \"ghost\": \"*\" } }\n")?;
+    answer(&repo, 1, lacked)?;
+    fs::remove_file(inner.join(kept))?;
+    let above = main
+        .root
+        .parent()
+        .ok_or("a folder above")?
+        .join("node_modules");
+    fs::create_dir(&above)?;
+    answer(&repo, 0, "0 failed")?;
+    fs::create_dir(above.join("one"))?;
+    answer(&repo, 1, "node_modules lies above the project root")?;
+    fs::remove_dir_all(&above)?;
     fs::write(main.root.join("jsconfig.json"), "{}\n")?;
     answer(&repo, 1, "jsconfig.json lies above the project root")
 }
@@ -2854,7 +2868,55 @@ fn a_renamed_file_owes_a_test_only_for_its_changed_lines() -> Result<(), Box<dyn
     put(&repo.root, &format!("{folder}/raw.mts"), OLD)?;
     answer(&repo, 0, "0 failed")?;
     put(&repo.root, &plain, OLD)?;
-    answer(&repo, 1, "no test loads this file")
+    answer(&repo, 1, "no test loads this file")?;
+    fs::remove_file(repo.root.join(&plain))?;
+    let words = |name: &str| format!("packages/app-two/src/{name}");
+    put(
+        &repo.root,
+        &words("index.ts"),
+        "export { Counter } from \"./counter\";\n",
+    )?;
+    git(&repo.root, &["mv", &words("words.ts"), &words("text.ts")])?;
+    git(
+        &repo.root,
+        &["mv", &words("words.test.ts"), &words("text.test.ts")],
+    )?;
+    let test = fs::read_to_string(repo.root.join(words("text.test.ts")))?;
+    put(
+        &repo.root,
+        &words("text.test.ts"),
+        &test.replace("./words", "./text"),
+    )?;
+    answer(&repo, 0, "0 failed")?;
+    fs::remove_file(repo.root.join(words("text.test.ts")))?;
+    answer(&repo, 1, "text.ts:1 no test loads this file")
+}
+
+#[test]
+fn a_file_with_few_old_lines_or_beside_its_old_place_did_not_move() -> Result<(), Box<dyn Error>> {
+    let lines = |names: &[&str]| -> String {
+        let line = |name: &&str| format!("export const {name} = 1;\n");
+        names.iter().map(line).collect()
+    };
+    let mut repo = ready("verify-not-moved")?;
+    let path = |name: &str| format!("packages/shared/src/{name}.ts");
+    put(&repo.root, &path("one"), &lines(&["a", "b", "c"]))?;
+    put(&repo.root, &path("two"), "")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_file(repo.root.join(path("one")))?;
+    put(&repo.root, &path("few"), &lines(&["a", "d", "e"]))?;
+    answer(&repo, 1, "few.ts:1 no test loads this file")?;
+    put(&repo.root, &path("few"), &lines(&["a", "b", "e"]))?;
+    answer(&repo, 1, "few.ts:3 no test loads this file")?;
+    fs::remove_file(repo.root.join(path("few")))?;
+    put(&repo.root, &path("two"), &lines(&["a", "b", "c"]))?;
+    answer(&repo, 1, "two.ts:1 no test loads this file")?;
+    put(&repo.root, &path("two"), "")?;
+    put(&repo.root, &path("three"), &lines(&["a", "b", "c"]))?;
+    put(&repo.root, &path("four"), &lines(&["a", "b", "c"]))?;
+    answer(&repo, 1, ".ts:1 no test loads this file")
 }
 
 #[test]
@@ -2874,6 +2936,11 @@ fn a_file_that_only_passes_names_on_owes_no_test() -> Result<(), Box<dyn Error>>
         ),
         ("\"use client\";\n\nexport * from \"./words\";\n", true),
         ("\"use other\";\nexport * from \"./words\";\n", false),
+        (
+            "type One = 1;\nexport * from \"./words\";\nexport type Kind = One | 2;\nexport interface Held {\n  kind: Kind;\n}\n",
+            true,
+        ),
+        ("import \"./counter\";\nexport * from \"./words\";\n", false),
         ("import \"./words\";\n", false),
         ("export default 1;\n", false),
         (

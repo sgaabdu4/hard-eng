@@ -271,7 +271,7 @@ fn is_directive(source: &str, node: Node<'_>) -> bool {
     matches!(text, "use client" | "use server" | "use strict")
 }
 
-/// Whether a script holds nothing but exports of names that it imports, so it has no behaviour of its own.
+/// Whether a script holds nothing but types and exports of names that it imports, so it has no behaviour of its own.
 pub(crate) fn passes_names_on(file: &str, source: &str) -> bool {
     let mut parser = Parser::new();
     if parser.set_language(&script_grammar(file)).is_err() {
@@ -285,16 +285,21 @@ pub(crate) fn passes_names_on(file: &str, source: &str) -> bool {
         let mut cursor = node.walk();
         node.children(&mut cursor).any(|child| child.kind() == kind)
     };
+    let types = ["type_alias_declaration", "interface_declaration"];
+    let is_type = |node: Node<'_>| types.contains(&node.kind());
     let mut exports = false;
     let is_plain = root
         .children(&mut root.walk())
         .all(|node| match node.kind() {
             "comment" => true,
+            _ if is_type(node) => true,
             "import_statement" => has(node, "import_clause"),
             "expression_statement" => is_directive(source, node),
             "export_statement" => {
                 exports = true;
-                node.child_by_field_name("source").is_some() || has(node, "export_clause")
+                node.child_by_field_name("source").is_some()
+                    || has(node, "export_clause")
+                    || node.child_by_field_name("declaration").is_some_and(is_type)
             }
             _ => false,
         });
