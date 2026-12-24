@@ -36,16 +36,23 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     };
     match ran {
         Err(error) => seen.stopped.push(error.to_string()),
-        Ok(told)
-            if !told.passed
-                && ledger
-                    .outcomes
+        Ok(told) => {
+            let is_owed = |line: &&String| {
+                ledger
+                    .not_run
                     .iter()
-                    .all(|(_, told)| *told == Outcome::Pass) =>
-        {
-            seen.stopped.extend(told.lines.into_iter().take(1));
+                    .any(|job| line.starts_with(&format!("{job}: not run, ")))
+            };
+            seen.stopped
+                .extend(told.lines.iter().filter(is_owed).cloned());
+            let is_clean = ledger
+                .outcomes
+                .iter()
+                .all(|(_, told)| *told == Outcome::Pass);
+            if !told.passed && is_clean && seen.stopped.is_empty() {
+                seen.stopped.extend(told.lines.into_iter().take(1));
+            }
         }
-        Ok(_) => {}
     }
     fs::create_dir_all(&dir).map_err(io)?;
     let has_rules = ledger

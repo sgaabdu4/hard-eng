@@ -31,6 +31,9 @@ pub(crate) struct Run<'a> {
     pub(crate) store: Option<&'a Store>,
     /// The key of the record of the secrets job, when it can be named.
     pub(crate) key: Option<String>,
+    /// The project still has the state that the key names, so an answer can be stored.
+    pub(crate) is_same: &'a dyn Fn() -> bool,
+    pub(crate) changes: &'a [Change],
     pub(crate) expected: &'a [jobs::Expected],
     pub(crate) options: &'a crate::check::Options,
 }
@@ -240,7 +243,15 @@ fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
                 })
                 .collect();
             let report = json!({ "files": files, "findings": findings }).to_string();
-            placed(run, name, SECRETS_REPORT, report.as_bytes())?
+            let job = placed(run, name, SECRETS_REPORT, report.as_bytes())?;
+            // Stored at once, so a turn end that is cut during the next scan does not lose it.
+            if let (Some(store), Some(key)) = (run.store, &run.key)
+                && !matches!(job.outcome, Outcome::Invalid(_))
+                && (run.is_same)()
+            {
+                let _ = store.save_report(key, report.as_bytes());
+            }
+            job
         }
     };
     Ok(Ok(Answer::Done { job, hit, note }))
@@ -273,10 +284,15 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         },
         Err(why) => return refuse(why),
     };
-    // A lock that Git ignores is in no change, so the base is asked each time.
-    let base_text = match packages::base_lock(run.root, run.base) {
-        Ok(text) => text.unwrap_or_default(),
-        Err(why) => return refuse(why),
+    // A lock that Git ignores is in no change, so the base is asked each time. A change with no
+    // package file brings no package, and only a newer fault list is the reason for this job.
+    let base_text = if has_package_file(run.changes) {
+        match packages::base_lock(run.root, run.base) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(why) => return refuse(why),
+        }
+    } else {
+        text.clone()
     };
     // With no readable base every package counts as new.
     let (base_text, base) = match known(&base_text) {
