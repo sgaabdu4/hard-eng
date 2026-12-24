@@ -765,7 +765,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
     })
 }
 
-/// The new faults that no missing screen can explain: the base shows the same screen without them.
+/// The new faults that stay new whatever the missing screens show.
 fn known_faults(base: &Taken, head: Taken) -> Vec<String> {
     let both = |facts: &&CaptureFacts| {
         let place = (facts.route.clone(), facts.state.clone(), facts.width);
@@ -782,20 +782,8 @@ fn known_faults(base: &Taken, head: Taken) -> Vec<String> {
         .new_findings()
         .iter()
         .filter(|new| matches!(new.cause, Cause::CleanAtBase | Cause::WorseThanBase))
-        .filter(|new| is_shown_at(&facts.base, new))
         .map(|new| new_line(new, |key| head.ways.get(key)))
         .collect()
-}
-
-/// The base shows the element on the same screen, so the cause does not come from another page.
-fn is_shown_at(base: &[CaptureFacts], new: &New) -> bool {
-    let seen = &new.seen;
-    base.iter().any(|facts| {
-        (&facts.route, &facts.state, facts.width) == (&seen.route, &seen.state, seen.width)
-            && facts.measured.get(&seen.finding.part).is_some_and(|part| {
-                element_of(&seen.finding).is_none_or(|element| part.elements.contains(element))
-            })
-    })
 }
 
 const FOLDER_START: &str = "hs-";
