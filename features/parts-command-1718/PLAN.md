@@ -36,12 +36,12 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ### Table 1, the points of a part
 
-The words of the job are compared without small words such as `a` and `the`, and without the endings `s`, `es`, `ed` and `ing`. A closed table in the code ties job words to part names, for example `confirm`, `delete` and `remove` to the confirm dialog.
+The words of the job are compared without small words such as `a` and `the`, and without endings such as `s`, `es`, `ed` and `ing`. A closed table in the code ties job words to part names, for example `confirm`, `delete` and `remove` to the confirm dialog.
 
 | Fact | Points |
 | --- | --- |
-| the table ties a job word to a part that has the name of a fixed part, such as `ConfirmDialog` | 12 |
-| the table ties a job word to the last word of the part name, such as `Dialog` | 8 |
+| the table ties a job word to a part that has the name of a fixed part, such as `ConfirmDialog` | 30 |
+| the table ties a job word to the last word of the part name, such as `Dialog` | 20 or a little less: the names of one row of the table have an order |
 | a job word is in the part name | 3 for each |
 | a job word is in the use line | 2 for each |
 | a job word is a variant | 1 for each |
@@ -58,7 +58,7 @@ A part with 0 points is not printed. Equal points go by name. At most 8 parts ar
 | parts | none | one line that says so; then the templates | 0 |
 | no template | any | the parts; then one line that says so | 0 |
 
-A template is always printed, because each page needs one. The one that fits best comes first.
+The templates are always printed, because each page needs one. The one that fits best comes first. At most 8 are printed, and one line gives the number that is left out.
 
 ## Acceptance + steps
 
@@ -66,6 +66,8 @@ A template is always printed, because each page needs one. The one that fits bes
 - [ ] Logic: Each kind of job gives its fixed part first → `tests/test_ui_parts.py::test_each_job_gives_its_part_first`
 - [ ] Logic: The output holds the parts best first and the templates, with the use line, the variants and the file → `tests/test_ui_parts.py::test_the_output_holds_each_fact`
 - [ ] Logic: Each other case of the output table prints its own line → `tests/test_ui_parts.py::test_each_other_case_has_its_line`
+- [ ] Logic: A part that the list does not hold yet is found → `tests/test_ui_parts.py::test_a_part_that_the_list_does_not_hold_yet_is_found`
+- [ ] Logic: Small words and endings change nothing → `tests/test_ui_parts.py::test_small_words_and_endings_change_nothing`
 - [ ] Logic: The command runs with no network and no model → `tests/test_ui_parts.py::test_the_command_runs_from_the_command_line`
 - [ ] Logic: The planning skill names the command → N/A — rule text in `.agents/skills/he-plan/SKILL.md`; read the diff.
 
