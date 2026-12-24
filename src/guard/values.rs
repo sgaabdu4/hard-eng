@@ -195,10 +195,17 @@ impl Reading {
                 let is_set = sure.is_some_and(|sure| range.contains(&sure));
                 range.contains(&at) && (there.is_some() || !is_set)
             };
-            let mut loops = self.loops.iter().filter(|range| range.contains(&one.at));
-            loops.any(again) || self.functions.iter().any(|(range, _)| again(range))
+            let mut loops = self.loops.iter().map(|one| &one.range);
+            loops.any(|range| range.contains(&one.at) && again(range))
+                || self.functions.iter().any(|(range, _)| again(range))
         };
         (sure.is_some(), named.filter(counts).collect())
+    }
+
+    /// The words in the text that can give a variable its value at a place.
+    pub(super) fn sources(&self, name: &str, at: usize) -> Vec<&Word> {
+        let given = self.given(name, at).1.into_iter();
+        given.flat_map(|one| &one.values).collect()
     }
 
     /// The argument of the function that is all that a variable can hold at a place.
