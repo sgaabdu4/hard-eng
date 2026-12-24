@@ -13,7 +13,8 @@ use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::record::decimal;
 use crate::review::{
-    Answer, Decision, Decline, Entry, FileState, Finding, History, Kind, Loop, Point, Step, decide,
+    Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
+    Point, Step, decide,
 };
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
 use crate::store::Store;
@@ -31,6 +32,8 @@ use std::process::ExitCode;
 const FORMAT: u32 = 1;
 /// A read-only session of a client can refuse a Git option that it does not know, so only these stand in a brief.
 const DIFF: &str = "git diff --no-ext-diff --no-renames --diff-algorithm=myers";
+const UNSHOWN: &str =
+    "When Git shows no lines of a file, as for one that it takes as binary, read the file itself.";
 const EXAMPLE_FINDING: &str = r#"{"place":{"file":"src/price.ts","line":12},"other_places":[{"file":"src/cart.ts"}],"kind":"must_fix","claim":"The total leaves out the tax.","trigger":"A cart with one taxed item.","remedy":"Add the tax before the total is rounded."}"#;
 
 struct Args {
@@ -668,8 +671,10 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     ),
                 );
             }
+            let points: Vec<Option<NonZeroU32>> =
+                reply.findings().iter().map(Finding::point).collect();
             if let Err(fault) = life.history.add(Entry::Read(reply)) {
-                return bad_reply(file, &fault.to_string());
+                return bad_reply(file, &at_finding(&fault, &points));
             }
             life.rounds.push(Round {
                 head: change.head.clone(),
@@ -724,6 +729,21 @@ fn read_answer(file: &Path) -> Result<Answer, Refusal> {
             }
             bad_reply(file, &faults.join("; "))
         }),
+    }
+}
+
+/// The fault with the number of the finding that names the point, when the fault is about a point.
+fn at_finding(fault: &ReplyFault, points: &[Option<NonZeroU32>]) -> String {
+    let (ReplyFault::UnknownPoint(point)
+    | ReplyFault::DeclinedPoint(point)
+    | ReplyFault::ClosedPoint(point)
+    | ReplyFault::PointNamedTwice(point)) = fault
+    else {
+        return fault.to_string();
+    };
+    match points.iter().rposition(|given| *given == Some(*point)) {
+        Some(at) => format!("finding {} names point {point}: {fault}", at + 1),
+        None => fault.to_string(),
     }
 }
 
@@ -1062,81 +1082,149 @@ Write a file name from the top folder as in the list of changed files. In a name
         };
         line(&mut out, &format!("  {path}{note}"));
     }
-    let (what, shown) = match part {
+    let (what, from, patch) = match part {
         Part::New { from, patch, .. } => (
             format!(
-                "The rounds before this one read the rest of {diff}. `{DIFF} {start} {head}` shows the whole diff.\nThe diff of the new lines, {from}..{head}"
+                "The rounds before this one read the rest of {diff}. `{DIFF} {start} {head}` shows the whole diff. {UNSHOWN}\nThe diff of the new lines, {from}..{head}"
             ),
+            from,
             patch,
         ),
         Part::Whole { .. } => (
             format!("The whole diff, {diff}"),
+            start.clone(),
             objects.patch(start, head)?,
         ),
     };
-    let shown = without(shown, own);
-    if shown.len() > MOST_SHOWN {
-        told_large(&mut out, change, shown.len(), own)?;
-    } else {
-        let _ = write!(
-            out,
-            "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n",
-            shown.len()
-        );
-        for bytes in shown.split_inclusive(|byte| *byte == b'\n') {
-            let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
-            line(&mut out, &data_of_bytes(bytes));
-        }
-    }
-    let _ = write!(
-        out,
+    let patch = without(patch, own);
+    let last = format!(
         "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`.\n"
     );
+    let here = format!(
+        "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n{}",
+        patch.len(),
+        escaped(&patch)
+    );
+    let room = MOST_SHOWN.saturating_sub(out.len() + last.len());
+    if here.len() <= room {
+        out.push_str(&here);
+    } else {
+        out.push_str(&told_large(change, &what, &from, patch.len(), own, room)?);
+    }
+    out.push_str(&last);
     Ok(out)
 }
 
-/// A reviewer reads a large change file by file, so that no client cuts it.
+/// The patch as a brief holds it.
+fn escaped(patch: &[u8]) -> String {
+    let mut out = String::new();
+    for bytes in patch.split_inclusive(|byte| *byte == b'\n') {
+        let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+        line(&mut out, &data_of_bytes(bytes));
+    }
+    out
+}
+
+/// A reviewer reads a large change by Git commands, so that no client cuts it.
 fn told_large(
-    out: &mut String,
     change: &Change,
+    what: &str,
+    from: &str,
     bytes: usize,
     own: &[String],
-) -> Result<(), Refusal> {
-    let Change { start, head, .. } = change;
-    let _ = write!(
-        out,
-        "\nThe whole diff, {}, has {bytes} bytes and is too large for one brief, so it does not stand here. Read each file with its command, from the top folder of the repository, and do not leave one out. When Git shows no lines of a file, as for one that it takes as binary, read the file itself.\n\n",
-        change.diff()
-    );
-    let mut paths = git::paths_between(&change.top, start, head)?;
+    room: usize,
+) -> Result<String, Refusal> {
+    let head = &change.head;
+    let mut paths = git::paths_between(&change.top, from, head)?;
     paths.retain(|path| !own.contains(path));
+    let range = format!("{from} {head}");
+    let told = |unit: &str, commands: String| {
+        format!(
+            "\n{what}, has {bytes} bytes and is too large for one brief, so it does not stand here. Read each {unit} with its command, from the top folder of the repository, and do not leave one out. {UNSHOWN}\n\n{commands}\nFor the session that wrote the change: a change of this size gets a weak review. When it has parts that can land alone, give each part a branch and a review of its own.\n"
+        )
+    };
+    let files = told("file", file_commands(&range, &paths));
+    if files.len() <= room {
+        return Ok(files);
+    }
+    // A command for each folder names no file a second time.
+    Ok(told("folder", folder_commands(&range, &paths, own)))
+}
+
+fn file_commands(range: &str, paths: &[String]) -> String {
+    let mut out = String::new();
     for path in paths {
-        let Some(name) = git::name_of(&path) else {
-            line(
-                out,
+        match git::name_of(path) {
+            Some(name) => command_line(&mut out, range, &[format!(":(top,literal){name}")]),
+            None => line(
+                &mut out,
                 &format!("  {path} (the name is not UTF-8: find the file in its folder)"),
+            ),
+        }
+    }
+    out
+}
+
+/// One command for the files that stand in a folder itself, so that no file is shown two times.
+fn folder_commands(range: &str, paths: &[String], own: &[String]) -> String {
+    let folder_of = |path: &str| path.trim_end_matches(|c| c != '/').to_owned();
+    let folders: BTreeSet<String> = paths.iter().map(|path| folder_of(path)).collect();
+    let mut out = String::new();
+    for folder in folders {
+        let Some(name) = git::name_of(&folder) else {
+            line(
+                &mut out,
+                &format!("  {folder} (the name is not UTF-8: read each file that it holds)"),
             );
             continue;
         };
-        let place = shell_word(Path::new(&format!(":(top,literal){name}")));
-        line(out, &format!("  `{DIFF} {start} {head} -- {place}`"));
+        let mut glob = String::from(":(top,glob)");
+        for c in name.chars() {
+            if matches!(c, '*' | '?' | '[' | '\\') {
+                glob.push('\\');
+            }
+            glob.push(c);
+        }
+        glob.push('*');
+        let mut places = vec![glob];
+        let written = own.iter().filter(|path| folder_of(path) == folder);
+        places.extend(
+            written
+                .filter_map(|path| git::name_of(path))
+                .map(|name| format!(":(top,exclude,literal){name}")),
+        );
+        command_line(&mut out, range, &places);
     }
-    out.push_str("\nFor the session that wrote the change: a change of this size gets a weak review. When it has parts that can land alone, give each part a branch and a review of its own.\n");
-    Ok(())
+    out
+}
+
+fn command_line(out: &mut String, range: &str, places: &[String]) {
+    let words: Vec<String> = places
+        .iter()
+        .map(|place| shell_word(Path::new(place)))
+        .collect();
+    line(out, &format!("  `{DIFF} {range} -- {}`", words.join(" ")));
 }
 
 fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refusal> {
     let (decided, _) = life.decided(change)?;
     let left = life.left_since(change)?;
-    let is_asked = |point: &&Point| {
-        let finding = &point.finding;
-        let mut places = std::iter::once(finding.place()).chain(finding.other_places());
-        point.open && places.any(|place| !left.contains(place.file()))
-    };
-    let open: Vec<&Point> = decided.points.iter().filter(is_asked).collect();
+    let open: Vec<&Point> = decided.points.iter().filter(|point| point.open).collect();
     if !open.is_empty() {
         out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired.\n");
-        open.iter().for_each(|point| told_point(out, point));
+        for point in &open {
+            told_point(out, point);
+            let finding = &point.finding;
+            let mut places = std::iter::once(finding.place()).chain(finding.other_places());
+            // A rename or a half repair takes the file out and leaves the fault.
+            if places.all(|place| left.contains(place.file())) {
+                told(
+                    out,
+                    "note",
+                    "its file is no longer in the change: report it again only when the fault now stands in another file",
+                );
+            }
+        }
         out.push('\n');
     }
     if !life.history.declines().is_empty() {
