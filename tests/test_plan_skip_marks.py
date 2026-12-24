@@ -4,27 +4,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-import agent_hooks
 import pytest
 import turn_text
 from conftest import SOURCE, commit
 from gate_config import JsonObject
-from test_turn_text import claude_log, said
+from test_turn_text import claude_log, new_plan_line_reason, said
 
 HELD = "come from the person's messages"
-
-
-def stop_reason(repository: Path, line: str) -> str:
-    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
-    plan = repository / "features/demo/PLAN.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# Demo\n")
-    commit(repository, "plan")
-    log = claude_log(repository.parent / "session.jsonl", said("Go on."))
-    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
-    assert agent_hooks.record_session(repository, payload)
-    plan.write_text(f"# Demo\n{line}\n")
-    return str(agent_hooks.completion(repository, payload).get("reason", ""))
 
 
 @pytest.mark.parametrize(
@@ -47,7 +33,7 @@ def stop_reason(repository: Path, line: str) -> str:
     ],
 )
 def test_a_line_that_only_names_the_mark_passes(repository: Path, line: str) -> None:
-    assert HELD not in stop_reason(repository, line)
+    assert HELD not in new_plan_line_reason(repository, line)
 
 
 @pytest.mark.parametrize(
@@ -79,7 +65,7 @@ def test_a_line_that_only_names_the_mark_passes(repository: Path, line: str) -> 
     ],
 )
 def test_a_real_skip_is_still_held(repository: Path, line: str) -> None:
-    assert HELD in stop_reason(repository, line)
+    assert HELD in new_plan_line_reason(repository, line)
 
 
 LOADED = """
