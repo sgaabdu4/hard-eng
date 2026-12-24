@@ -169,3 +169,163 @@ def test_the_calls_of_before_keep_their_result_for_each_class(name: str) -> None
     assert cypress(f"cy.get('{name}');") == [
         finding("cypress/e2e/rows.cy.js", 2, label)
     ]
+
+
+WDIO_IMPORTS = (
+    'import { $, $$ } from "@wdio/globals";',
+    'import { remote } from "webdriverio";',
+    "const { browser } = require('@wdio/globals');",
+    'const wdio = await import("webdriverio");',
+)
+
+
+def wdio(line: str, head: str = WDIO_IMPORTS[0]) -> list[str]:
+    return _hits(
+        "tests/e2e/rows.e2e.ts",
+        f'{head}\nit("row", async () => {{\n  {line}\n}});\n',
+    )
+
+
+@pytest.mark.parametrize("head", WDIO_IMPORTS)
+@pytest.mark.parametrize(
+    "call",
+    [
+        f"await $('{NTH}').click();",
+        f"await $$(`{NTH}`);",
+        f"const rows = [...$$('{NTH}')];",
+        f"await $<boolean>('{NTH}');",
+    ],
+)
+def test_a_bare_dollar_of_webdriverio_fails_with_a_position(
+    head: str, call: str
+) -> None:
+    assert wdio(call, head) == [finding("tests/e2e/rows.e2e.ts", 3, "nth-child")]
+    assert wdio(call.replace(NTH, ".name"), head) == []
+
+
+def test_a_bare_dollar_of_webdriverio_reads_an_indexed_xpath() -> None:
+    assert wdio("await $('//tr[2]');") == [
+        finding("tests/e2e/rows.e2e.ts", 3, "indexed XPath")
+    ]
+    assert wdio("await $('//tr[@id]');") == []
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        'import { test } from "@playwright/test";',
+        'import $ from "jquery";',
+        'import { expect } from "expect-webdriverio";',
+        'import type { Config } from "@wdio/types";',
+        'import type { Browser } from "webdriverio";',
+        'import type Wdio from "webdriverio";',
+        'import { type Browser, type Element as Row } from "webdriverio";',
+        'export type { Browser } from "webdriverio";',
+        'import  type  { Browser } from "webdriverio";',
+        'import { type Browser /* one */ } from "webdriverio";',
+        'import {} from "webdriverio";',
+        'import "webdriverio";',
+        'setup(require("webdriverio"));',
+        'let one: import("webdriverio").Browser;',
+        'type Wdio = typeof import("webdriverio");',
+        '/// <reference types="@wdio/globals/types" />',
+        "// import { $ } from '@wdio/globals';",
+        "const note = \"import { $ } from '@wdio/globals'\";",
+        "const note = `require('webdriverio')`;",
+    ],
+)
+def test_a_bare_dollar_with_no_webdriverio_import_passes(head: str) -> None:
+    assert wdio(f"$('{NTH}').addClass('on');", head) == []
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        'import $ from "jquery";',
+        'import * as $ from "jquery";',
+        'import { load as $ } from "cheerio";',
+        "const $ = cheerio.load(html);",
+        "let $ = require('jquery');",
+        "const { $ } = helpers;",
+        "function $(name) { return document.querySelector(name); }",
+        "rows.each(($) => $('tr'));",
+        "$.ajax('/x');",
+        "const $$ = window.$$;",
+        'import "jquery";',
+        "declare const list: JQuery;",
+        "await browser.execute(hideRows, 1);",
+        "await browser.addInitScript(hideRows);",
+    ],
+)
+def test_a_dollar_that_the_file_binds_itself_is_not_read_as_webdriverio(
+    bound: str,
+) -> None:
+    head = 'import { remote } from "webdriverio";'
+    assert wdio(f"$('{NTH}').addClass('on');", f"{head} {bound}") == []
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        'import { browser, $, $$ } from "@wdio/globals";',
+        'import { $ as $, type Browser } from "@wdio/globals";',
+        "const { $, $$ } = require('@wdio/globals');",
+        "const { $ } = await import('@wdio/globals');",
+        'import type { Browser } from "webdriverio"; import { $ } from "@wdio/globals";',
+        'import { remote } from "webdriverio"; const cost = `$${sum}`; const end = /x$/;',
+        'import wdio, { type Browser } from "webdriverio";',
+    ],
+)
+def test_a_dollar_of_webdriverio_itself_is_read(head: str) -> None:
+    assert wdio(f"await $('{NTH}').click();", head) == [
+        finding("tests/e2e/rows.e2e.ts", 3, "nth-child")
+    ]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        'const $ = require("jquery"), { remote } = require("webdriverio");',
+        'const { remote } = require("webdriverio"), $ = require("cheerio");',
+        'import $ from "./rows"; import "webdriverio";',
+        'import $ from "./rows"; await import("webdriverio");',
+        'import $ from "./rows"; setup(require("webdriverio"));',
+        'import $ from "./rows"; import { remote } from "webdriverio";',
+    ],
+)
+def test_a_dollar_bound_beside_a_webdriverio_import_is_not_read(head: str) -> None:
+    assert wdio(f"$('{NTH}').addClass('on');", head) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "browser.execute",
+        "browser.executeAsync",
+        "browser.execute<void, []>",
+        "browser?.execute?.",
+        "browser.execute<string, [(row: string) => void]>",
+        "browser.addInitScript",
+        "page.evaluate",
+    ],
+)
+def test_a_dollar_in_a_script_of_the_page_is_not_read_as_webdriverio(call: str) -> None:
+    script = f"await {call}(() => {{ $('{NTH}').hide(); }})"
+    assert wdio(f"{script};") == []
+    assert wdio(f"{script}; await $('{NTH}').click();") == [
+        finding("tests/e2e/rows.e2e.ts", 3, "nth-child")
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"await run(\"echo $('{NTH}')\");",
+        f"// $('{NTH}')",
+        f"await element.$('{NTH}');",
+        f"const text = `${{'{NTH}'}}`;",
+        f"my$('{NTH}');",
+    ],
+)
+def test_a_dollar_that_is_no_bare_call_passes_beside_webdriverio(line: str) -> None:
+    assert wdio(line) == []
