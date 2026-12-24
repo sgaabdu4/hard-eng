@@ -212,26 +212,28 @@ impl Held<'_> {
     fn with(&self, line: &str, mark: &str) -> Result<Option<String>, InstallError> {
         let mut lines: Vec<&str> = self.text.split_inclusive('\n').collect();
         let plain = |held: &str| held.trim_end_matches(['\n', '\r']).to_owned();
-        if let Some(at) = lines.iter().position(|held| plain(held) == line) {
-            if lines.iter().take(at).all(|held| reads_no_refs(held)) {
-                return Ok(None);
-            }
-            return Err(InstallError::new(
-                format!(
-                    "{} calls hard-eng below other commands, which can end the hook or read the pushed refs first.",
-                    self.name
-                ),
-                format!("move that line of {} up to the second line", self.name),
-            ));
-        }
         let new = format!("{line}\n");
-        let outdated = lines.iter().position(|held| {
+        let called = lines.iter().position(|held| {
             let held = plain(held);
-            held.starts_with(OURS) && held.ends_with(mark)
+            held == line || (held.starts_with(OURS) && held.ends_with(mark))
         });
-        if let Some(held) = outdated.and_then(|at| lines.get_mut(at)) {
-            *held = &new;
-            return Ok(Some(lines.concat()));
+        if let Some(at) = called {
+            if !lines.iter().take(at).all(|held| reads_no_refs(held)) {
+                return Err(InstallError::new(
+                    format!(
+                        "{} calls hard-eng below other commands, which can end the hook or read the pushed refs first.",
+                        self.name
+                    ),
+                    format!("move that line of {} up to the second line", self.name),
+                ));
+            }
+            return Ok(match lines.get_mut(at) {
+                Some(held) if plain(held) != line => {
+                    *held = &new;
+                    Some(lines.concat())
+                }
+                _ => None,
+            });
         }
         let first = lines.first().copied().unwrap_or_default();
         if !self.husky && first.starts_with("#!") && !is_shell(first) {
