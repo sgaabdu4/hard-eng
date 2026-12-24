@@ -1,6 +1,6 @@
 //! The design library of a project: its parts need the person's yes, and its pages use its templates.
 
-use crate::approval::{self, Answer, Given};
+use crate::approval::{self, Answer, Approved, Given};
 use crate::design_imports::Tree;
 use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_parts::{self as parts, Lang};
@@ -21,6 +21,8 @@ const RULES_FILE: &str = "DESIGN.md";
 const PART_RULE: &str = "design-part";
 const TEXT_RULE: &str = "design-rules";
 const PAGE_RULE: &str = "page-template";
+const PART_ACT: &str = "design-part:";
+const RULES_ACT: &str = "design-rules:";
 const NAMED: usize = 8;
 
 /// The screen folders at the base and at the head.
@@ -30,13 +32,13 @@ pub(crate) struct Config {
     note: Option<String>,
 }
 
-fn screens_in(bytes: Option<Vec<u8>>) -> Result<Option<Screens>, String> {
+fn project_in(bytes: Option<Vec<u8>>) -> Result<Option<Project>, String> {
     let Some(bytes) = bytes else {
         return Ok(None);
     };
     let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_owned())?;
     let project = Project::partial(&text).map_err(|why| why.to_string())?;
-    Ok(project.screens)
+    Ok(Some(project))
 }
 
 fn is_empty(screens: &Screens) -> bool {
@@ -53,12 +55,14 @@ pub(crate) fn config(
     let head = head.unwrap_or_default();
     let mut note = None;
     let before = if changes.iter().any(|change| change.path == FILE) {
-        let read = screens_in(git::file_at(root, base, FILE)?);
-        read.unwrap_or_else(|why| {
+        let read = project_in(git::file_at(root, base, FILE)?);
+        let project = read.unwrap_or_else(|why| {
             note = Some(format!("{FILE} of the base cannot be read: {why}"));
             None
-        })
-        .unwrap_or_default()
+        });
+        project
+            .and_then(|project| project.screens)
+            .unwrap_or_default()
     } else {
         head.clone()
     };
@@ -213,6 +217,7 @@ impl Library {
 }
 
 /// One thing of the library that needs the person's yes.
+#[derive(Clone)]
 struct Delta {
     /// The part, or the folder.
     subject: String,
@@ -227,6 +232,7 @@ struct Delta {
 }
 
 /// An existing part, as a finding and a question name it.
+#[derive(Clone)]
 struct Nearest {
     name: String,
     file: String,
@@ -477,20 +483,20 @@ enum Standing {
 fn act(delta: &Delta) -> String {
     if delta.what == RULES {
         let digest = delta.more.get(..12).unwrap_or(&delta.more);
-        return format!("design-rules:{digest}");
+        return format!("{RULES_ACT}{digest}");
     }
-    let act = format!("design-part:{}", delta.subject);
+    let act = format!("{PART_ACT}{}", delta.subject);
     if act.chars().count() <= 200 {
         return act;
     }
-    format!("design-part:{}", crate::tools::sha256_hex(act.as_bytes()))
+    format!("{PART_ACT}{}", crate::tools::sha256_hex(act.as_bytes()))
 }
 
 fn standing(root: &Path, delta: &Delta, branch: Option<&str>) -> Result<Standing, CheckError> {
     let scope = scope(branch, &delta.folder);
     let answer = approval::find(root, &act(delta), &scope).map_err(CheckError)?;
     Ok(match answer {
-        Answer::Yes(given) if is_own(delta, branch, &given)? => Standing::Yes,
+        Answer::Yes(given) if is_own(delta, &scope, &given)? => Standing::Yes,
         Answer::Yes(_) => Standing::NotAsked,
         Answer::No(given) | Answer::Chosen(given) => Standing::No(given.id),
         Answer::Open(id) => Standing::Open(id),
@@ -499,13 +505,96 @@ fn standing(root: &Path, delta: &Delta, branch: Option<&str>) -> Result<Standing
 }
 
 /// Whether the person answered the question of this delta. The file and the closest part can be others by now, and no other word can.
-fn is_own(delta: &Delta, branch: Option<&str>, given: &Given) -> Result<bool, CheckError> {
+fn is_own(delta: &Delta, scope: &str, given: &Given) -> Result<bool, CheckError> {
     let (question, ..) = words(delta);
     let start = question
         .split_once('(')
         .map_or(question.as_str(), |(start, _)| start);
-    let id = approval::id_of(&record(delta, branch, &given.question)).map_err(CheckError)?;
+    let id = approval::id_of(&record(delta, scope, &given.question)).map_err(CheckError)?;
     Ok(given.question.starts_with(start) && id == given.id)
+}
+
+/// The changes that the integration branch took in between the base and the head. A task that starts from this branch has none, and a release has them all.
+fn landed(
+    root: &Path,
+    base: &str,
+    head: &str,
+    integration: Option<String>,
+) -> Result<Vec<Delta>, CheckError> {
+    let integration = match integration {
+        Some(branch) => Some(branch),
+        None => git::origin_default(root)?,
+    };
+    let point = integration.and_then(|branch| {
+        let tip = git::resolve(root, &format!("refs/remotes/origin/{branch}")).ok()?;
+        git::merge_base(root, &tip, head).ok()
+    });
+    match point {
+        Some(point) if point != base => between(root, base, &point),
+        _ => Ok(Vec::new()),
+    }
+}
+
+/// Whether the answers of other branches hold a yes to this change. The variants of a part can come from more than one task.
+fn is_approved(delta: &Delta, answers: &[Approved]) -> Result<bool, CheckError> {
+    let whole = act(delta);
+    let mut open: BTreeSet<&str> = delta.subject.split_whitespace().skip(1).collect();
+    for Approved {
+        act: own,
+        scope,
+        given,
+    } in answers
+    {
+        if *own == whole && is_own(delta, scope, given)? {
+            return Ok(true);
+        }
+        let mut part = delta.clone();
+        if let Some(subject) = own.strip_prefix(PART_ACT) {
+            subject.clone_into(&mut part.subject);
+        }
+        let mut words = part.subject.split_whitespace();
+        if delta.what == VARIANT
+            && words.next() == delta.subject.split_whitespace().next()
+            && is_own(&part, scope, given)?
+        {
+            for word in words {
+                open.remove(word);
+            }
+        }
+    }
+    Ok(delta.what == VARIANT && open.is_empty())
+}
+
+/// What the person said to each change. The yes of a task also counts in a release, for a change that landed as the person saw it.
+fn standings(
+    root: &Path,
+    deltas: Vec<Delta>,
+    branch: Option<&str>,
+    landed: impl FnOnce() -> Result<Vec<Delta>, CheckError>,
+) -> Result<Vec<(Delta, Standing)>, CheckError> {
+    let mut all = Vec::new();
+    for delta in deltas {
+        let standing = standing(root, &delta, branch)?;
+        all.push((delta, standing));
+    }
+    let is_open = |standing: &Standing| matches!(standing, Standing::NotAsked | Standing::Open(_));
+    if !all.iter().any(|(_, standing)| is_open(standing)) {
+        return Ok(all);
+    }
+    let landed = landed()?;
+    if landed.is_empty() {
+        return Ok(all);
+    }
+    let wanted = |act: &str| act.starts_with(PART_ACT) || act.starts_with(RULES_ACT);
+    let answers = approval::approved(root, &wanted).map_err(CheckError)?;
+    for (delta, standing) in &mut all {
+        let is_same =
+            |old: &Delta| (old.what, &old.file, act(old)) == (delta.what, &delta.file, act(delta));
+        if is_open(standing) && landed.iter().any(is_same) && is_approved(delta, &answers)? {
+            *standing = Standing::Yes;
+        }
+    }
+    Ok(all)
 }
 
 /// The question on one delta, and what a yes and a no do.
@@ -550,11 +639,11 @@ fn words(delta: &Delta) -> (String, &'static str, &'static str) {
 }
 
 /// The record of `hard-eng ask` for one delta.
-fn record(delta: &Delta, branch: Option<&str>, question: &str) -> String {
+fn record(delta: &Delta, scope: &str, question: &str) -> String {
     let (_, yes, no) = words(delta);
     json!({
         "act": act(delta),
-        "scope": scope(branch, &delta.folder),
+        "scope": scope,
         "question": question,
         "options": [
             {"label": "Yes", "consequence": yes},
@@ -612,19 +701,16 @@ fn library_now(
     Ok((deltas, head))
 }
 
-/// What `hard-eng decide` still needs from the person: the CI run that it reads holds no answer.
-pub(crate) fn unsettled(
-    root: &Path,
-    base: &str,
-    head: &str,
-    branch: Option<&str>,
-) -> Result<Vec<String>, CheckError> {
-    let fault = |why: String| CheckError(format!("{FILE}: {why}"));
-    let after = screens_in(git::file_at(root, head, FILE)?).map_err(fault)?;
-    let before = screens_in(git::file_at(root, base, FILE)?).unwrap_or_default();
+fn project_at(root: &Path, rev: &str) -> Result<Option<Project>, CheckError> {
+    project_in(git::file_at(root, rev, FILE)?).map_err(|why| CheckError(format!("{FILE}: {why}")))
+}
+
+/// The changes of the library from one commit to a later one.
+fn between(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError> {
+    let screens = |project: Option<Project>| project.and_then(|project| project.screens);
     let config = Config {
-        base: before.unwrap_or_default(),
-        head: after.unwrap_or_default(),
+        base: screens(project_at(root, base).ok().flatten()).unwrap_or_default(),
+        head: screens(project_at(root, head)?).unwrap_or_default(),
         note: None,
     };
     if is_empty(&config.base) && is_empty(&config.head) {
@@ -638,16 +724,30 @@ pub(crate) fn unsettled(
     };
     let before = library(base, &config.base.library)?;
     let after = library(head, &config.head.library)?;
-    let mut owed = Vec::new();
     let [rules, new] = [base, head].map(|rev| read_at(root, rev, RULES_FILE));
     let mut deltas = deltas(&config, &before, &after);
     deltas.extend(new_rules(rules, new));
-    for delta in deltas {
-        if !matches!(standing(root, &delta, branch)?, Standing::Yes) {
-            owed.push(format!("the {} {}", delta.what, delta.subject));
-        }
-    }
-    Ok(owed)
+    Ok(deltas)
+}
+
+/// What `hard-eng decide` still needs from the person: the CI run that it reads holds no answer.
+pub(crate) fn unsettled(
+    root: &Path,
+    base: &str,
+    head: &str,
+    branch: Option<&str>,
+) -> Result<Vec<String>, CheckError> {
+    let landed = || {
+        let named = project_at(root, head)?.and_then(|project| project.base_branch);
+        landed(root, base, head, named)
+    };
+    let all = standings(root, between(root, base, head)?, branch, landed)?;
+    let owed = all
+        .iter()
+        .filter(|(_, standing)| !matches!(standing, Standing::Yes));
+    Ok(owed
+        .map(|(delta, _)| format!("the {} {}", delta.what, delta.subject))
+        .collect())
 }
 
 /// Both lists, each folder one time.
@@ -704,8 +804,12 @@ impl Judged {
         }
         let branch = git::branch(run.root)?;
         let mut asks = Vec::new();
-        for delta in deltas {
-            let standing = standing(run.root, &delta, branch.as_deref())?;
+        let landed = || {
+            let named =
+                Project::base_branch(run.root).map_err(|why| CheckError(why.to_string()))?;
+            landed(run.root, run.base, &git::resolve(run.root, "HEAD")?, named)
+        };
+        for (delta, standing) in standings(run.root, deltas, branch.as_deref(), landed)? {
             if matches!(standing, Standing::Yes) {
                 continue;
             }
@@ -730,7 +834,7 @@ impl Judged {
                 };
                 asks.push(format!(
                     "take the {change} back when the task does not need it, or use {exists}. Only when neither is enough, ask the person:\nhard-eng ask <<'ASK'\n{}\nASK",
-                    record(&delta, branch.as_deref(), &words(&delta).0)
+                    record(&delta, &scope(branch.as_deref(), &delta.folder), &words(&delta).0)
                 ));
             }
         }

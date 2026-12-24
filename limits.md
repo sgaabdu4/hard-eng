@@ -249,6 +249,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - Not judged: utility classes such as those of Tailwind, `styled(Part)` and other styles in scripts, a `style` that is not written out (named), the `sx` and theme settings of a UI kit, `<style>` blocks of Vue, Svelte and Astro, SCSS and Less (named), rules for a tag such as `button`, a theme of Flutter or SwiftUI, and React Native packages.
 - Width, height, margin and position pass, because a page sets them to place a part. Parts made to place others, such as `Box`, `Stack` and `Grid`, take any style.
 - A class that the project also puts on an element of its own is named and not judged.
+- A release finds the yes of a task only when `base_branch` in `hard-eng.json`, or the default branch without it, is the branch that the tasks land on, and when `origin` holds that branch here. When two tasks change `DESIGN.md` side by side, the joined text is one that nobody saw, so the release asks for it.
 - `composes` in a module sheet is not followed, so the paint of a class that comes in this way is not seen.
 - Inside the library folders no style is judged.
 - Two rules of the issue are not built. "One part, one look" needs the project to say what its looks are, and no setting does. "No layer of paint as a method" cannot be told from a dark theme by the text of the rules: both are many rules under one switch at the root. A new paint rule outside the library for a class of a part is a finding under either one.
