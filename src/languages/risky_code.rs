@@ -5,7 +5,7 @@ use crate::store::Lookup;
 use crate::tools::sha256_hex;
 use crate::verify::is_test_file;
 use crate::work::{CheckError, io, path_args};
-use ast_grep_core::AstGrep;
+use ast_grep_core::{AstGrep, Node};
 use ast_grep_language::SupportLang;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -78,7 +78,11 @@ const DROPPED: &str = "Duplicated rule id";
 const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
 const LONGEST: usize = 300;
 /// For one rule and one file, in seconds.
-const TIME_LIMIT: &str = "--timeout=60";
+const TIME_LIMIT: &str = "--timeout=120";
+/// The time of a rule that follows a value from one function into another one grows with the square of the functions.
+const LONG: usize = 100_000;
+const FOLLOWS: &str = "taint_intrafile: true";
+const STAYS: &str = "taint_intrafile: false";
 
 struct Group {
     has: fn(&Path, &str) -> bool,
@@ -225,6 +229,7 @@ struct Answer {
     found: BTreeSet<(u32, String, String)>,
     /// The lines that could not be read.
     unread: BTreeSet<u64>,
+    is_long: bool,
 }
 
 impl Answer {
@@ -246,8 +251,12 @@ fn key(root: &Path, path: &str) -> Option<String> {
     let content = sha256_hex(&git::read_project_file(root, path)?);
     let build = env!("PROGRAM_BUILD");
     Some(sha256_hex(
-        format!("risky code 2\n{build}\n{content}\n{path}").as_bytes(),
+        format!("risky code 3\n{build}\n{content}\n{path}").as_bytes(),
     ))
+}
+
+fn is_long(root: &Path, path: &str) -> bool {
+    text_of(root, path).is_some_and(|text| text.len() > LONG)
 }
 
 fn stored(run: &Run<'_>, path: &str) -> Option<Answer> {
@@ -281,17 +290,30 @@ fn told(answers: &BTreeMap<String, Answer>) -> Told {
             .map(move |line| format!("{file}:{line}"))
     });
     let unread: Vec<String> = unread.collect();
-    let note = (!unread.is_empty()).then(|| {
-        let named: Vec<&str> = unread.iter().take(NAMED).map(String::as_str).collect();
-        let more = match unread.len().saturating_sub(NAMED) {
+    let long = answers.iter().filter(|(_, answer)| answer.is_long);
+    let long: Vec<String> = long.map(|(file, _)| file.clone()).collect();
+    let named = |all: &[String]| {
+        let named: Vec<&str> = all.iter().take(NAMED).map(String::as_str).collect();
+        let more = match all.len().saturating_sub(NAMED) {
             0 => String::new(),
             more => format!(" and {more} more"),
         };
-        format!(
-            "{SCANNER} could not read the code at {}{more}",
-            named.join(", ")
-        )
-    });
+        format!("{}{more}", named.join(", "))
+    };
+    let mut notes = Vec::new();
+    if !unread.is_empty() {
+        notes.push(format!(
+            "{SCANNER} could not read the code at {}",
+            named(&unread)
+        ));
+    }
+    if !long.is_empty() {
+        notes.push(format!(
+            "too long to follow a value from one function into another, so each function is judged alone: {}",
+            named(&long)
+        ));
+    }
+    let note = (!notes.is_empty()).then(|| notes.join("\n"));
     Told {
         findings: findings.collect(),
         reports: vec![json!({ "unread": unread })],
@@ -319,13 +341,17 @@ pub(super) fn judge(
     let mut new = BTreeMap::new();
     for group in &GROUPS {
         let own = left.iter().filter(|path| (group.has)(run.root, path));
-        let own: Vec<String> = own.cloned().collect();
-        if own.is_empty() {
-            continue;
-        }
-        match scan(run, &own, group, tools)? {
-            Ok(found) => new.extend(found),
-            Err(why) => return Ok(Told::fault(why)),
+        let is_long = |path: &&String| group.own.is_some() && is_long(run.root, path);
+        let (long, short): (Vec<&String>, Vec<&String>) = own.partition(is_long);
+        for (own, is_long) in [(short, false), (long, true)] {
+            if own.is_empty() {
+                continue;
+            }
+            let own: Vec<String> = own.into_iter().cloned().collect();
+            match scan(run, &own, group, is_long, tools)? {
+                Ok(found) => new.extend(found),
+                Err(why) => return Ok(Told::fault(why)),
+            }
         }
     }
     let mut kept = Vec::new();
@@ -390,17 +416,61 @@ fn names_no_secret(code: &str) -> bool {
         SECRETS.iter().any(|word| {
             text.match_indices(word).any(|(at, _)| {
                 let after = text.get(at + word.len()..).unwrap_or_default();
-                let next = after.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
-                next.starts_with("%s") || after.contains(" is %s") || after.contains("=%s")
+                let owner = after
+                    .strip_prefix(" for %s")
+                    .or(after.strip_prefix(" of %s"));
+                let value = owner.unwrap_or(after);
+                let value = value.strip_prefix(" is ").unwrap_or(value);
+                let next = value.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
+                next.starts_with("%s")
             })
         })
     };
+    let is_inside = |one: &Node<'_, _>| {
+        let calls = one.ancestors().filter(|one| one.kind() == "call");
+        one.ancestors().any(|one| one.kind() == "subscript") || calls.count() > 1
+    };
     let tree = AstGrep::new(code.trim(), SupportLang::Python);
-    let has_value = tree
-        .root()
-        .dfs()
-        .any(|one| one.kind() == "identifier" && is_secret(&one.text()));
+    let has_value = tree.root().dfs().any(|one| {
+        let text = one.text();
+        let names = match one.kind().as_ref() {
+            "identifier" => true,
+            "string" => !text.contains(' ') && is_inside(&one),
+            _ => false,
+        };
+        names && is_secret(&text)
+    });
     !has_value && !shows(code)
+}
+
+/// These write a text so that HTML shows its signs.
+const ESCAPES: [&str; 6] = [
+    "encode",
+    "encodeURIComponent",
+    "escape",
+    "escapeHTML",
+    "escapeHtml",
+    "sanitize",
+];
+
+/// The code is one text of HTML, and each value in it is escaped.
+fn is_escaped_html(code: &str) -> bool {
+    let tree = AstGrep::new(code.trim(), SupportLang::TypeScript);
+    let root = tree.root();
+    let is_escaped = |one: &Node<'_, _>| {
+        let call = one.children().find(|part| part.is_named());
+        call.and_then(|call| call.field("function"))
+            .is_some_and(|name| {
+                let name = name.text();
+                ESCAPES.contains(&name.rsplit('.').next().unwrap_or_default())
+            })
+    };
+    let mut values = root
+        .dfs()
+        .filter(|one| one.kind() == "template_substitution")
+        .peekable();
+    let is_joined = |one: Node<'_, _>| one.kind() == "binary_expression";
+    values.peek().is_some() && values.all(|one| is_escaped(&one)) && !root.dfs().any(is_joined)
 }
 
 /// The code shows by itself that it does no harm, in a way that the packs do not know.
@@ -414,6 +484,7 @@ fn is_right(rule: &str, one: &Extra) -> bool {
     rule.contains(".insecure-hash-") && code.contains("usedforsecurity=False")
         || rule.ends_with(".insecure-file-permissions") && is_owner_only() == Some(true)
         || rule.ends_with(".react-dangerouslysetinnerhtml") && is_escaped_json(&code)
+        || rule.ends_with(".raw-html-format") && is_escaped_html(&one.lines)
         || rule.ends_with(".python-logger-credential-disclosure") && names_no_secret(&one.lines)
 }
 
@@ -427,6 +498,7 @@ fn scan(
     run: &Run<'_>,
     files: &[String],
     group: &Group,
+    is_long: bool,
     tools: &Tools<'_, '_>,
 ) -> Result<Result<BTreeMap<String, Answer>, String>, CheckError> {
     let rules = tools.program(RULES)?.with_file_name("");
@@ -448,6 +520,11 @@ fn scan(
     }
     if let Some((name, text)) = group.own {
         let own = run.dir.join(name);
+        let text = if is_long {
+            text.replace(FOLLOWS, STAYS)
+        } else {
+            text.to_owned()
+        };
         fs::write(&own, text).map_err(io)?;
         command.arg("--config").arg(own);
     }
@@ -472,7 +549,13 @@ fn scan(
     };
     let mut answers: BTreeMap<String, Answer> = files
         .iter()
-        .map(|path| (path.clone(), Answer::default()))
+        .map(|path| {
+            let answer = Answer {
+                is_long,
+                ..Answer::default()
+            };
+            (path.clone(), answer)
+        })
         .collect();
     let unknown = |path: &str| format!("{SCANNER} named {path}, which it was not given");
     for fault in &found.errors {
@@ -513,19 +596,53 @@ fn scan(
     Ok(Ok(answers))
 }
 
-/// The files with a `node:` import, each beside its copy without that word. No line moves.
+/// The scanner loses the value of `const { id } = body as { id: string }`, and follows it through `as any`.
+fn plain_casts(path: &str, text: &str) -> Option<String> {
+    let language = match ending(path) {
+        "ts" | "mts" | "cts" => SupportLang::TypeScript,
+        "tsx" => SupportLang::Tsx,
+        _ => return None,
+    };
+    let is_cast = |kind: &str| ["as_expression", "satisfies_expression"].contains(&kind);
+    let tree = AstGrep::new(text, language);
+    let root = tree.root();
+    let casts = root.dfs().filter(|one| is_cast(&one.kind()));
+    let types = casts.filter_map(|cast| cast.children().last());
+    let mut types: Vec<_> = types
+        .filter(|one| one.kind() == "object_type")
+        .map(|one| one.range())
+        .collect();
+    types.sort_by_key(|range| range.start);
+    let mut plain = String::new();
+    let mut at = 0;
+    for range in &types {
+        let Some(kept) = text.get(at..range.start) else {
+            continue;
+        };
+        plain.push_str(kept);
+        plain.push_str("any");
+        let lines = text.get(range.clone())?.matches('\n').count();
+        plain.push_str(&"\n".repeat(lines));
+        at = range.end;
+    }
+    plain.push_str(text.get(at..)?);
+    (at > 0).then_some(plain)
+}
+
+/// The files that the scanner reads wrongly, each beside a copy with the same lines.
 fn copies(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, String>, CheckError> {
     let mut made = BTreeMap::new();
     for path in files.iter().filter(|path| SCRIPTS.contains(&ending(path))) {
         let Some(text) = text_of(run.root, path) else {
             continue;
         };
-        if !NODE.iter().any(|(name, _)| text.contains(name)) {
+        let mut plain = plain_casts(path, &text).unwrap_or_else(|| text.clone());
+        for (name, short) in NODE {
+            plain = plain.replace(name, short);
+        }
+        if plain == text {
             continue;
         }
-        let plain = NODE
-            .iter()
-            .fold(text, |text, (name, plain)| text.replace(name, plain));
         let copy = run.dir.join(COPIES).join(path);
         if let Some(folder) = copy.parent() {
             fs::create_dir_all(folder).map_err(io)?;

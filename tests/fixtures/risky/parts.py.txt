@@ -1,0 +1,163 @@
+"""Shop."""
+import stripe
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from shop.store import find_link
+app = FastAPI()
+@app.get("/go")
+def go(to: str) -> RedirectResponse:
+    """Go."""
+    return RedirectResponse(to)  # request-in-redirect
+@app.get("/users")
+def users(name: str) -> RedirectResponse:
+    """Go."""
+    return RedirectResponse(f"/x/{name}")
+@app.get("/s/{code}")
+def short(code: str) -> RedirectResponse:
+    """Follow a short link."""
+    link = find_link(code)
+    if link is None:
+        raise HTTPException(404)
+    return RedirectResponse(link.url)
+@app.post("/items/{slug}")
+def save(slug: str, request: Request) -> RedirectResponse:
+    """Save."""
+    return RedirectResponse(request.url_for("show", slug=slug), status_code=303)
+@app.post("/pay")
+def pay(price: str) -> RedirectResponse:
+    """Pay."""
+    made = stripe.checkout.Session.create(line_items=[{"price": price, "quantity": 1}], mode="payment")
+    return RedirectResponse(made.url, status_code=303)
+"""Shop."""
+import stripe
+from flask import Flask, redirect, request, url_for
+from werkzeug.wrappers import Response
+from shop.links import safe_target
+app = Flask(__name__)
+@app.post("/create-checkout-session")
+def pay() -> Response:
+    """Pay."""
+    made = stripe.checkout.Session.create(customer_email=request.form["email"], mode="payment")
+    return redirect(made.url, code=303)
+@app.post("/login")
+def login() -> Response:
+    """Log in."""
+    return redirect(safe_target(request.args.get("next")))
+@app.post("/search")
+def search() -> Response:
+    """Search."""
+    target = "/search"
+    target += "?q=" + request.form["q"]
+    return redirect(target)
+"""Go."""
+from flask import Flask, redirect, request
+from werkzeug.wrappers import Response
+app = Flask(__name__)
+@app.get("/a")
+def plain() -> Response:
+    """Go."""
+    target = request.args.get("next")
+    return redirect(target)  # request-in-redirect
+@app.get("/b")
+def fixed() -> Response:
+    """Go."""
+    return redirect(f"/x/{request.args['id']}")
+@app.get("/c")
+def typed() -> Response:
+    """Go."""
+    target = request.args.get("next")
+    if isinstance(target, str):
+        return redirect(target)  # request-in-redirect
+    return redirect("/")
+@app.get("/d")
+def given() -> Response:
+    """Go."""
+    target = request.args.get("next")
+    if target not in (None, ""):
+        return redirect(target)  # request-in-redirect
+    return redirect("/")
+@app.get("/e")
+def based() -> Response:
+    """Go."""
+    base_url = request.args.get("base_url")
+    return redirect(f"{base_url}/x")  # request-in-redirect
+"""Pages."""
+from html import escape
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse, Response
+app = FastAPI()
+@app.get("/a")
+def one(name: str) -> HTMLResponse:
+    """Page."""
+    return HTMLResponse(f"<p>{name}</p>")  # request-in-page
+@app.get("/b")
+def two(name: str) -> HTMLResponse:
+    """Page."""
+    return HTMLResponse(f"<p>{escape(name)}</p>")
+@app.get("/c", response_class=HTMLResponse)
+def three(name: str) -> str:
+    """Page."""
+    return f"<p>{name}</p>"  # request-in-page
+@app.get("/d")
+def four(name: str) -> Response:
+    """Page."""
+    return Response(content=f"<p>{name}</p>", media_type="text/html")  # request-in-page
+from urllib.parse import urljoin, urlsplit
+from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse, HTMLResponse
+from flask import redirect, request, url_for, flask_x
+def a():
+    return redirect(request.args.get("next").strip())  # request-in-redirect
+def b():
+    return redirect(urljoin(HOST, request.args["next"]))  # request-in-redirect
+def c():
+    return redirect("{}/x".format(request.args["next"]))  # request-in-redirect
+def d():
+    return redirect("https://" + request.args["next"])  # tainted-url-host
+def e():
+    return redirect(f"https://{request.args['next']}/x")  # tainted-url-host
+def f():
+    return redirect(f"{BASE}/x/{request.args['next']}")
+def g():
+    n = request.args.get("next")
+    if not n or urlsplit(n).netloc != "":
+        n = url_for("index")
+    return redirect(n)
+def h():
+    n = request.args.get("next") or "/"
+    return redirect(n)  # request-in-redirect
+def i():
+    n = request.args.get("next")
+    if not is_safe_url(n):
+        abort(400)
+    return redirect(n)
+def j():
+    n = request.args.get("next")
+    if n not in ALLOWED:
+        abort(400)
+    return redirect(n)
+def k():
+    n = request.args.get("next")
+    check_target(n)
+    return redirect(n)
+def l():
+    n = request.args.get("next")
+    print(n)
+    return redirect(n)  # request-in-redirect
+app = FastAPI()
+@app.get("/x")
+async def m(request: Request):
+    n = (await request.json())["next"]
+    return RedirectResponse(url=n)  # request-in-redirect
+@app.get("/y", response_class=HTMLResponse)
+async def n(name: str):
+    return "<p>" + name.strip() + "</p>"  # request-in-page
+@app.get("/y")
+async def o(name: str):
+    return "<p>" + name.strip() + "</p>"
+@app.get("/z", response_class=HTMLResponse)
+async def p(name: str):
+    return templates.TemplateResponse("a.html", {"name": name})
+@app.get("/z")
+async def q(name: str):
+    return HTMLResponse("<p>" + name.upper() + "</p>")  # request-in-page

@@ -1,0 +1,225 @@
+const endpoint = "https://api.example.com";
+export async function show(req, res) {
+  const { id } = req.params;
+  await fetch(`https://api.example.com/x/${id}`);
+  await fetch(req.query.url); // request-in-address
+  await fetch(`${endpoint}/x/${id}`);
+  await fetch(`https://${process.env.API_HOST}/x/${id}`);
+  await fetch(`http://localhost:${PORT}/x/${id}`);
+  await fetch(`${process.env["API"]}/x/${id}`);
+  await fetch(`${import.meta.env.VITE_API}/x/${id}`);
+  await fetch(`https://api.example.com?q=${id}`);
+}
+export async function search(req, res) {
+  let url = "https://api.example.com/x";
+  if (req.query.q) url += `?q=${encodeURI(req.query.q)}`;
+  url += `&page=${req.query.page}`;
+  await fetch(url);
+}
+export async function find(req, res) {
+  const url = new URL("https://api.example.com/x");
+  url.searchParams.set("q", req.query.q);
+  await fetch(url);
+}
+import axios from "axios";
+import got from "got";
+export async function send(req, res) {
+  await axios.post("https://api.example.com/x", req.body);
+  await axios({ method: "get", url: req.query.url }); // request-in-address
+  await axios({ method: "post", url: "https://api.example.com/x", data: req.body });
+  await axios.request({ url: "https://api.example.com/x", params: { q: req.query.q } });
+  await axios({ url: `https://api.example.com/x/${req.params.id}` });
+  await got({ url: "https://api.example.com/x", json: req.body });
+}
+export async function POST(request: Request) {
+  const { endpoint, baseUrl, apiUrl } = await request.json();
+  await fetch(`${endpoint}/v1/models`); // request-in-address
+  await fetch(`https://api.example.com/${endpoint}`);
+  await fetch(`${baseUrl}/v1/models`); // request-in-address
+  await fetch(apiUrl + "/v1/models"); // request-in-address
+}
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const origin = searchParams.get("origin");
+  const site = searchParams.get("site") ?? "";
+  await fetch(`${origin}/feed.xml`); // request-in-address
+  await fetch(new URL("/favicon.ico", site)); // request-in-address
+}
+app.get("/a", async (req, res) => {
+  const { query } = req;
+  await fetch(req.query.url); // request-in-address
+  await fetch(query.url); // request-in-address
+  await db.query(`SELECT a FROM t WHERE b = '${query.id}'`); // request-in-query
+  await fetch(req.headers["x-target"]); // request-in-address
+});
+app.get("/b", async ({ query }, res) => {
+  await fetch(query.url); // request-in-address
+});
+router.get("/c", async (ctx) => {
+  await fetch(ctx.query.url); // request-in-address
+  await db.query(`SELECT a FROM t WHERE b = '${ctx.query.id}'`); // request-in-query
+});
+export const handler = async (event) => {
+  await fetch(event.queryStringParameters.url); // request-in-address
+};
+import { exec } from "node:child_process";
+export async function named(req: Request, res: Response) {
+  const { id } = req.body as Body;
+  await db.query(`SELECT a FROM t WHERE b = '${id}'`); // request-in-query
+}
+export async function inline(req: Request, res: Response) {
+  const { id } = req.body as {
+    id: string;
+  };
+  await db.query(`SELECT a FROM t WHERE b = '${id}'`); // request-in-query
+  exec(`ls ${id}`); // request-in-shell
+}
+export async function route(request: FastifyRequest, reply: FastifyReply) {
+  const { id } = request.params as {
+    id: string;
+  };
+  await db.query(`SELECT a FROM t WHERE b = '${id}'`); // request-in-query
+}
+export async function POST(request: Request) {
+  const { url } = (await request.json()) as {
+    url: string;
+  };
+  await fetch(url); // request-in-address
+}
+app.post("/a", async ({ body }, res) => {
+  await db.query(`SELECT a FROM t WHERE b = '${body.id}'`); // request-in-query
+});
+app.post("/b", async ({ body }: Request, res: Response) => {
+  await db.query(`SELECT a FROM t WHERE b = '${body.id}'`); // request-in-query
+});
+export async function show({ query }: Request, res: Response) {
+  await db.query(`SELECT a FROM t WHERE b = '${query.id}'`); // request-in-query
+}
+export async function PUT(_request: Request, { params: { id } }: { params: { id: string } }) {
+  await db.query(`SELECT a FROM t WHERE b = '${id}'`); // request-in-query
+}
+app.get("/a", (req, res) => {
+  const name = req.query.name;
+  res.send(name); // request-in-page
+  res.send({ name });
+});
+app.get("/b", (req, res) => {
+  const { name } = req.query;
+  res.send(name); // request-in-page
+});
+app.get("/c", (req, res) => {
+  const { name } = req.params;
+  res.send(`Hello ${name}`); // request-in-page
+});
+app.get("/d", (req, res) => {
+  res.write(req.query.name); // request-in-page
+});
+app.put("/courses/:id", (req, res) => {
+  const course = courses.find((one) => one.id === Number(req.params.id));
+  course.name = req.body.name;
+  res.send(course);
+});
+app.get("/todos/:id", (req, res) => {
+  const todo = todos[req.params.id];
+  if (!todo) return res.sendStatus(404);
+  res.send(todo);
+});
+app.post("/count", (req, res) => {
+  res.send(`Got ${req.body.items.length} items`);
+});
+app.post("/new", (req, res) => {
+  const course = { id: 1, name: req.body.name };
+  res.send(course);
+  res.send(req.query.name); // request-in-page
+});
+export async function list(req, res) {
+  await pool.query(`SELECT a FROM t WHERE b = '${req.query.id}'`); // request-in-query
+  await pool.query(`SELECT a FROM t LIMIT ${Number(req.query.limit)}`);
+  const offset = (req.query.page - 1) * 10;
+  await pool.query(`SELECT a FROM t LIMIT 10 OFFSET ${offset}`);
+  const since = new Date(req.query.since).toISOString();
+  await pool.query(`SELECT a FROM t WHERE c > '${since}'`);
+  const keys = Object.keys(req.body).filter((key) => COLUMNS.has(key));
+  await pool.query(`UPDATE t SET ${keys.map((key, i) => `${key} = $${i + 1}`).join(", ")}`, [1]);
+  res.status(404).json({ error: `select a product from ${req.query.shop} first` });
+}
+export async function plain(req) {
+  const { url } = req.body;
+  await fetch(url); // request-in-address
+}
+export async function listed(req) {
+  const { url } = req.body;
+  if (!HOSTS.has(new URL(url).host)) return;
+  await fetch(url);
+}
+export async function started(req) {
+  const { url } = req.body;
+  if (!url.startsWith("https://cdn.example.com/")) return;
+  await fetch(url);
+}
+export async function matched(req) {
+  const { url } = req.body;
+  if (!/^https:\/\/cdn\.example\.com\//.test(url)) return;
+  await fetch(url);
+}
+export async function some(req) {
+  const { url } = req.body;
+  if (!HOSTS.some((host) => new URL(url).host === host)) return;
+  await fetch(url);
+}
+export async function thrown(req) {
+  const { url } = req.body;
+  assertPublicUrl(url);
+  await fetch(url);
+}
+import axios from "axios";
+export async function a(req: any, res: any) { const t = req.query.h; await fetch(`https://${t}/x`) } // request-in-address
+export async function b(req: any, res: any) { await fetch(`https://${HOST}${req.query.h}/x`) } // request-in-address
+export async function c(req: any, res: any) { await fetch(`${PROTO}://${req.query.h}/x`) } // request-in-address
+export async function d(req: any, res: any) { await fetch("https://" + req.query.h) } // request-in-address
+export async function e(req: any, res: any) { await fetch(PROTO + "://" + req.query.h + "/x") } // request-in-address
+export async function f(req: any, res: any) { await fetch(`https://api.example.com${req.query.h}`) } // request-in-address
+export async function g(req: any, res: any) { const u = new URL(req.query.u); await fetch(u) } // request-in-address
+export async function h(req: any, res: any) { const u = new URL(req.query.u, "https://a.example.com"); await fetch(u) } // request-in-address
+export async function i(req: any, res: any) { const o = { url: req.body.url, method: "get" }; await axios(o) } // request-in-address
+export async function j(req: any, res: any) { await axios({ url: "/x", baseURL: req.body.url }) } // request-in-address
+export async function k(req: any, res: any) { const u = req.query.u; if (u.startsWith("http")) await fetch(u) } // request-in-address
+export async function l(req: any, res: any) { const u = req.query.u; if (!/^https/.test(u)) return; await fetch(u) } // request-in-address
+export async function m(req: any, res: any) { const u = req.query.u; log(u); await fetch(u) } // request-in-address
+export async function n(req: any, res: any) { let u = ""; u += req.query.u; await fetch(u) }
+export async function o(req: any, res: any) { const u = req.query.u; if (!/^https:\/\/cdn\.example\.com\//.test(u)) return; await fetch(req.query.other) } // request-in-address
+export async function p(req: any, res: any) { await fetch(`https://${req.query.a}:${PORT}/x`) } // request-in-address
+export async function p2(req: any, res: any) { const id = req.query.a; const u = `${id}`; await fetch(u) } // request-in-address
+export async function p3({ query }: Request, res: Response) { await fetch(query.a) } // request-in-address
+export async function p4(req: any, res: any) { await fetch("" + req.query.a) } // request-in-address
+export async function p5(req: any, res: any) { const u = new URL("https://a.example.com"); u.host = req.query.a; await fetch(u) } // request-in-address
+import axios from "axios";
+export async function a(req: any, res: any) { await fetch(`http://${HOST}:${PORT}/x/${req.query.h}`) }
+export async function b(req: any, res: any) { await fetch(API + "/x/" + req.query.h + "/y") }
+export async function c(req: any, res: any) { await fetch("https://api.example.com/x?" + new URLSearchParams(req.query)) }
+export async function d(req: any, res: any) { const u = new URL(`/x/${req.query.h}`, process.env.API); await fetch(u) }
+export async function e(req: any, res: any) { const o = { method: "post", url: "https://api.example.com/x", data: req.body }; await axios(o) }
+export async function f(req: any, res: any) { const u = new URL("/x", API); u.search = req.query.h; await fetch(u.toString()) }
+export async function g(req: any, res: any) { await axios.get(`${this.base}/x`, { params: req.query }) }
+export async function h(req: any, res: any) { const u = await find(req.query.id); await fetch(u.address) }
+export async function i(req: any, res: any) { await axios.get("https://api.example.com/x", { headers: { a: req.headers.authorization } }) }
+export async function j(req: any, res: any) { const u = new URL("https://a.example.com/x"); u.searchParams.append("a", req.query.a); u.pathname = req.query.b; await fetch(u.href) }
+export async function k(req: any, res: any) { const q = new URLSearchParams(); q.set("a", req.query.a); await fetch(`${API}/x?${q}`) }
+export async function l(req: any, res: any) { const t = await post(req.body.x); await fetch(getUrl(t)) }
+export async function m(req: any, res: any) { res.send(req.body); }
+export async function n(req: any, res: any) { const { a, b } = req.body; res.send({ a, b }); }
+export async function o(req: any, res: any) { const u = `${API}/x`; const r = await fetch(u, { method: "POST", body: JSON.stringify(req.body) }); res.send(await r.json()); }
+export async function p(req: any, res: any) { const u = API + (req.query.a ? "/x" : "/y"); await fetch(u) }
+app.get("/a", (req, res) => { const n = req.query.n; res.setHeader("Content-Type", "text/csv"); res.end(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.set("content-type", "text/csv"); res.send(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.header("Content-Type", "text/csv"); res.status(200).send(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.type("csv"); res.send(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.contentType("txt"); res.send(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.attachment("a.csv"); res.write(`a,${n}`); res.end(); });
+app.get("/a", (req, res) => { const n = req.query.n; res.set({ "Content-Type": "text/csv" }); res.send(`a,${n}`); });
+app.get("/a", (req, res) => { const n = req.query.n; res.setHeader("Content-Type", "text/html"); res.end(`a,${n}`); }); // request-in-page
+app.get("/a", (req, res) => { const n = req.query.n; res.setHeader("X-A", "text/csv"); res.end(`a,${n}`); }); // request-in-page
+app.get("/a", (req, res) => { const n = req.query.n; res.type("html"); res.send(`a,${n}`); }); // request-in-page
+app.get("/a", (req, res) => { const n = req.query.n; res.writeHead(200); res.end(`a,${n}`); }); // request-in-page
+app.get("/a", (req, res) => { const n = req.query.n; res.set("Content-Type", kind); res.end(`a,${n}`); }); // request-in-page
