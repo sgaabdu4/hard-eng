@@ -379,9 +379,7 @@ impl<'t, 'n> Reader<'t, 'n> {
             "for_statement" if self.is_python => listed(node),
             "for_statement" => {
                 let head = field(node, "initializer");
-                condition()
-                    .filter(|it| it.kind() != "empty_statement")
-                    .map_or(Rounds::Endless, |it| self.tried(it, head, DEPTH))
+                condition().map_or(Rounds::Endless, |it| self.tried(it, head, DEPTH))
             }
             "list_comprehension"
             | "set_comprehension"
