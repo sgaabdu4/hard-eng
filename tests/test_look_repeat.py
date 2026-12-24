@@ -73,7 +73,7 @@ NEAR = [
     ("Design system", REMOVED, REMOVED.replace("card padding", "Card Padding")),
     ("Craft", CENTRED, CENTRED.replace("centred", "not centred")),
     ("Craft", CENTRED, CENTRED.replace("on its own", "")),
-    ("Craft", CORNERS, CORNERS.replace("Chip", "Save")),
+    ("Craft", CORNERS, f"{CORNERS} here"),
     ("Craft", CENTRED, f"{CENTRED}; {CORNERS}"),
     ("Craft", CENTRED, f"Text is 14px: {CENTRED}"),
 ]
