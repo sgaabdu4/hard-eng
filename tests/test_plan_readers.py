@@ -4,7 +4,7 @@ from pathlib import Path
 
 import change_size
 import pytest
-from conftest import commit, git, plan_document, ready_plan
+from conftest import commit, draft_plan, git, plan_document, ready_plan
 from test_plan_parent import with_parent, write
 
 PLAN = "features/effort/PLAN.md"
@@ -273,3 +273,36 @@ def test_a_brace_word_that_starts_with_a_group_is_refused() -> None:
     problem = brace_problem("{x}:src/components/", files)
     assert "`{x}:src/components/`" in problem and "names no changed file" in problem
     assert "brace form" not in brace_problem("{x}:src/other/", files)
+
+
+LISTED = "Blockers: Two decisions wait.\n1. Keep the old name?\n2. Drop the export?"
+
+
+def draft_plans(root: Path) -> str:
+    base = git(root, "rev-parse", "HEAD")
+    text = draft_plan(plan_document(), "Clarification", "None")
+    write(root, PLAN, text.replace("Blockers: None", LISTED))
+    write(root, "features/second/PLAN.md", draft_plan(plan_document(), "Later", "x"))
+    commit(root, "two draft plans")
+    return base
+
+
+def test_a_draft_check_prints_the_problems_and_passes(
+    repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = draft_plans(repository)
+    assert change_size.judged_stage(repository, base, "Draft", quick=False) == "Draft"
+    shown = capsys.readouterr().out
+    assert f"{PLAN}: waiting for:" in shown
+    assert "features/second/PLAN.md: Handoff must be Clarification or Approval" in shown
+
+
+def test_the_draft_notice_shows_each_blocker(repository: Path) -> None:
+    import plans
+
+    draft_plans(repository)
+    notice = plans.planning_feedback(repository, {PLAN})[0]
+    assert (
+        f"{PLAN}: waiting for: Two decisions wait. 1. Keep the old name? "
+        "2. Drop the export?"
+    ) in notice
