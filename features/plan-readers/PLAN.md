@@ -10,7 +10,7 @@ Journeys: N/A — a command-line check; no user-facing screen or channel changes
 ## Sources + coverage
 
 Sources: the eight issues with their comments and batch notes, read in full; the builder brief and the shared builder rules, read in full.
-Reviewer: N/A — the builder runs no second agent under the builder rules; the coordinator owns review.
+Reviewer: Owed, not run here — the builder rules say "Start no subagent", so no second reader read this plan; the coordinator runs one in its review of the branch.
 Deliverables: None
 
 - #1758 one reader of plan text turns a bad byte into one finding with the plan path: In scope — A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete
