@@ -3,7 +3,7 @@ A workspace is a root package.json whose workspaces field finds a package, or wi
 No `hard-eng` on the PATH? Type `.he/hard-eng`.
 
 - `hard-eng install`: writes this block and hooks.
-- `hard-eng check --base <commit>`: in a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules. In a Dart app: dart analyze. Else: rules.
+- `hard-eng check --base <commit>`: in a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules, dead code. In a Dart app: dart analyze. Else: rules.
 - `hard-eng verify --base <commit>`: in a workspace with installed packages: tests the reached packages.
 - `hard-eng format --base <commit>`: in a workspace: formats changed JS/TS.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges a criteria file. Moments: plan, verify (with regression tests).
