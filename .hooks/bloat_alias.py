@@ -1,4 +1,4 @@
-"""Where an `@/` or `~/` import points."""
+"""Where an import by an alias points."""
 
 import posixpath
 from pathlib import Path, PurePosixPath
@@ -16,6 +16,7 @@ class AtAliases:
         self.tsconfigs: set[str] = set()
         self.packages: set[str] = set()
         self.cache: dict[tuple[str, str], tuple[str, ...]] = {}
+        self.read: dict[str, tuple[dict[str, object], str]] = {}
         self.listed = False
 
     def _list(self) -> None:
@@ -32,18 +33,47 @@ class AtAliases:
             if name.name == "package.json"
         }
 
-    def prefixes(self, rel: str, head: str) -> tuple[str, ...]:
+    def _package(self, rel: str) -> str | None:
         if not self.listed:
             self._list()
         parent = PurePosixPath(rel).parent
         for folder in (parent, *parent.parents):
             key = "" if (name := folder.as_posix()) == "." else name
             if key in self.packages:
-                found = self.cache.get((key, head))
-                if found is None:
-                    found = self.cache[(key, head)] = self._prefixes(key, head)
-                return found
-        return REPO_PREFIXES
+                return key
+        return None
+
+    def prefixes(self, rel: str, head: str) -> tuple[str, ...]:
+        key = self._package(rel)
+        if key is None:
+            return REPO_PREFIXES
+        found = self.cache.get((key, head))
+        if found is None:
+            found = self.cache[(key, head)] = self._prefixes(key, head)
+        return found
+
+    def paths(self, rel: str, spec: str) -> list[str]:
+        """The paths that an import can name by the tsconfig `paths` of its package, or by the `$lib` folder of SvelteKit; empty for any other import."""
+        key = self._package(rel) or ""
+        found = []
+        if spec.startswith("$lib/"):
+            found.append(posixpath.join(key, "src", spec[1:]))
+        entries, folder = self._entries(key)
+        for pattern, targets in entries.items():
+            head, star, tail = pattern.partition("*")
+            if star:
+                fits = spec.startswith(head) and spec.endswith(tail)
+            else:
+                fits = spec == head
+            if not head or not fits or not isinstance(targets, list):
+                continue
+            part = spec[len(head) : len(spec) - len(tail)]
+            found += [
+                posixpath.normpath(posixpath.join(folder, target.replace("*", part)))
+                for target in targets
+                if isinstance(target, str)
+            ]
+        return found
 
     def _config(self, name: str) -> dict[str, object]:
         from untrusted_input import jsonc_config
@@ -81,18 +111,27 @@ class AtAliases:
                 base_dir = posixpath.normpath(posixpath.join(folder, url))
         return paths, paths_dir, base_dir
 
+    def _entries(self, key: str) -> tuple[dict[str, object], str]:
+        """The tsconfig `paths` of a package and the folder that they start from, read once."""
+        if key not in self.read:
+            paths: dict[str, object] = {}
+            folder = key
+            if key in self.tsconfigs:
+                name = f"{key}/tsconfig.json".removeprefix("/")
+                paths, paths_dir, base_dir = self._effective(name, (name,))
+                folder = paths_dir if base_dir is None else base_dir
+            self.read[key] = paths, folder
+        return self.read[key]
+
     def _prefixes(self, key: str, head: str) -> tuple[str, ...]:
         mapped: list[str] = []
-        if key in self.tsconfigs:
-            name = f"{key}/tsconfig.json".removeprefix("/")
-            paths, paths_dir, base_dir = self._effective(name, (name,))
-            targets = paths.get(f"{head}*")
-            for target in targets if isinstance(targets, list) else []:
-                if isinstance(target, str):
-                    root = paths_dir if base_dir is None else base_dir
-                    joined = posixpath.normpath(
-                        posixpath.join(root, target.removesuffix("*"))
-                    )
-                    mapped.append("" if joined == "." else f"{joined}/")
+        paths, folder = self._entries(key)
+        targets = paths.get(f"{head}*")
+        for target in targets if isinstance(targets, list) else []:
+            if isinstance(target, str):
+                joined = posixpath.normpath(
+                    posixpath.join(folder, target.removesuffix("*"))
+                )
+                mapped.append("" if joined == "." else f"{joined}/")
         own = (f"{key}/src/", f"{key}/") if key else REPO_PREFIXES
         return tuple(dict.fromkeys((*mapped, *own, *REPO_PREFIXES)))
