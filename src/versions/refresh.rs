@@ -4,7 +4,7 @@ use super::store::{self, Copy};
 use super::tell::Said;
 use super::tools::{self, Source};
 use super::tree::{From, Held, Tree};
-use super::{actions, packages};
+use super::{actions, bun, packages};
 use crate::cli;
 use crate::git;
 use crate::host::Host;
@@ -134,7 +134,9 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
     let next = AtomicUsize::new(0);
     let work = || {
         let mut answers = Names::new();
-        while let Some((key, held)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+        while let Some((key, held)) = all.get(next.fetch_add(1, Ordering::Relaxed))
+            && !bun::is_interrupted()
+        {
             answers.insert((*key).clone(), one(held).map_err(|why| cut(&why)));
         }
         answers
@@ -146,6 +148,9 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
         let mut names = Names::new();
         for asker in askers {
             names.extend(asker.join().map_err(|_| "a request stopped")?);
+        }
+        if bun::is_interrupted() {
+            return Err("interrupted, so nothing is stored".to_owned());
         }
         Ok(names)
     })

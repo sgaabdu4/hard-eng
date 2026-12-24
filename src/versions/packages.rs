@@ -1,4 +1,5 @@
 //! The packages of `package.json` and `bun.lock`, and what the registry says about one.
+use super::bun::{self, QUESTION};
 use super::rule::{Known, order};
 use super::tree::{Found, From, Held, Kind, Tree};
 use crate::packages::{tool, unix_seconds};
@@ -174,7 +175,7 @@ fn answer(name: &str, report: &str) -> Result<Known, String> {
 /// `registry` is the one that Bun asks. The public one does not get the name of a package that
 /// the lock takes from another place.
 pub(super) fn ask(
-    bun: &Path,
+    program: &Path,
     folder: &Path,
     (name, elsewhere): (&str, Option<&str>),
     registry: &Result<String, String>,
@@ -191,9 +192,7 @@ pub(super) fn ask(
     if name.starts_with('-') {
         return Err("its name starts like a flag".into());
     }
-    let run = tool(bun, folder, &os(&question(name)))
-        .output()
-        .map_err(|error| format!("Bun cannot start: {}", error.kind()))?;
+    let run = bun::run(tool(program, folder, &os(&question(name))), QUESTION)?;
     if !run.status.success() {
         let said = String::from_utf8(run.stderr).unwrap_or_default();
         return Err(format!("the registry gave no answer: {}", cause(&said)));
