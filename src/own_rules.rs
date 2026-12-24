@@ -240,7 +240,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut sources = Texts::new();
     let moved = moved(run, &named)?;
     for (path, from) in &moved {
-        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path)) {
+        if let (Some(before), Some(now)) = (base_text(run, from), texts.get(path)) {
             let lines = git::inserted_lines(&before, now);
             fresh.0.insert(path.clone(), Some(lines));
             sources.insert(from.clone(), before);
@@ -258,7 +258,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         let base_path = from(file);
         if !sources.contains_key(&base_path)
             && lines.iter().any(|line| !fresh.has(file, *line))
-            && let Some(before) = base_text(run, &base_path)?
+            && let Some(before) = base_text(run, &base_path)
         {
             sources.insert(base_path, before);
         }
@@ -295,9 +295,10 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     Ok((written(run, &body)?, judged.notes))
 }
 
-fn base_text(run: &Run<'_>, path: &str) -> Result<Option<String>, CheckError> {
-    let bytes = git::blob_at(run.root, run.base, path)?;
-    Ok(String::from_utf8(bytes).ok())
+/// A base file that cannot be read holds no finding, so each finding of its file is new.
+fn base_text(run: &Run<'_>, path: &str) -> Option<String> {
+    let bytes = git::blob_at(run.root, run.base, path).ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
