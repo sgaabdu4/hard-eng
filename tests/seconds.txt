@@ -38,6 +38,7 @@
 5 dart_jobs
 5 dart_store
 5 languages
+5 language_faults
 5 question_card
 5 supply
 5 whole

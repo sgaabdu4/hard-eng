@@ -1,5 +1,7 @@
-use super::python::{MANIFEST, PINNED, is_source, lowest, manifest, projects};
-use super::{Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, report, text_of};
+use super::python::{MANIFEST, is_source, lowest, manifest, names_version, projects};
+use super::{
+    Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python_names, report, text_of,
+};
 use crate::git;
 use crate::graph::join;
 use crate::private::PrivateFolder;
@@ -23,7 +25,7 @@ const INSTALLS: [(&str, &str); 3] = [
     ),
     (
         "requirements.txt",
-        "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
+        "python3 -m venv .venv && echo '*' > .venv/.gitignore && .venv/bin/pip install -r requirements.txt",
     ),
 ];
 
@@ -32,13 +34,18 @@ const PACKAGE_LISTS: [&str; 5] = ["txt", "in", "cfg", "toml", "lock"];
 /// A link with such an ending leads to no module.
 const TEXTS: [&str; 6] = ["md", "txt", "json", "yml", "yaml", "toml"];
 
-const INSTALL_OWN: &str = "python3 -m venv .venv && .venv/bin/pip install -e .";
+/// The first Python 3 whose `typing` has `override`.
+const OVERRIDE_SINCE: u32 = 12;
+
+const INSTALL_OWN: &str =
+    "python3 -m venv .venv && echo '*' > .venv/.gitignore && .venv/bin/pip install -e .";
 
 /// These files change what the types of a project are.
-pub(super) fn is_input(path: &str) -> bool {
+pub(super) fn is_input(root: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     is_source(path)
-        || [MANIFEST, PINNED, OWN_SETTINGS].contains(&name)
+        || name == OWN_SETTINGS
+        || names_version(root, path)
         || INSTALLS.iter().any(|(list, _)| *list == name)
 }
 
@@ -48,11 +55,12 @@ struct Report {
 }
 
 #[derive(Deserialize)]
-struct Found {
-    path: String,
-    line: u32,
-    name: String,
-    concise_description: String,
+pub(super) struct Found {
+    pub(super) path: String,
+    pub(super) line: u32,
+    pub(super) column: u32,
+    pub(super) name: String,
+    pub(super) concise_description: String,
     severity: String,
 }
 
@@ -251,16 +259,22 @@ fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> 
         ("enable-fallback-search-path", json!(true)),
         ("search-path", json!(search)),
         ("site-package-path", json!(packages)),
+        // Without both of these it passes over `venv` and `__pycache__` with no word.
+        ("project-excludes", json!([])),
+        ("disable-project-excludes-heuristics", json!(true)),
     ];
-    let version = version.map(|version| ("python-version", json!(format!("3.{version}"))));
-    let lines = settings.into_iter().chain(version);
-    Ok(lines
+    let named = version.map(|version| ("python-version", json!(format!("3.{version}"))));
+    let lines = settings.into_iter().chain(named);
+    let lines: String = lines
         .map(|(key, value)| format!("{key} = {value}\n"))
-        .collect())
+        .collect();
+    let has_override = version.is_none_or(|version| version >= OVERRIDE_SINCE);
+    let errors = format!("[errors]\nmissing-override-decorator = {has_override}\n");
+    Ok(lines + &errors)
 }
 
-pub(super) fn is_workspace(root: &Path) -> bool {
-    text_of(root, MANIFEST)
+fn is_workspace(root: &Path, folder: &str) -> bool {
+    text_of(root, &join(folder, MANIFEST))
         .and_then(|text| text.parse::<toml::Table>().ok())
         .is_some_and(|table| {
             let uv = table.get("tool").and_then(|tool| tool.get("uv"));
@@ -268,15 +282,27 @@ pub(super) fn is_workspace(root: &Path) -> bool {
         })
 }
 
-/// The projects of the changed files. In a workspace of uv each member can import each other one.
+/// The folder of the workspace of uv that a project belongs to. Each member can import each other one.
+pub(super) fn workspace(root: &Path, owner: &str) -> Option<String> {
+    let mut above = Path::new(owner).ancestors().filter_map(Path::to_str);
+    above
+        .find(|folder| is_workspace(root, folder))
+        .map(str::to_owned)
+}
+
+/// The projects of the changed files, and each other member of their workspaces.
 fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
     let root = run.root;
     let all = run.files(|path| is_source(path) && !has_modules_folder(path) && !is_in_pack(path));
     let reached = projects(root, changed);
-    let is_workspace = is_workspace(root);
+    let joined: BTreeSet<String> = reached
+        .keys()
+        .filter_map(|owner| workspace(root, owner))
+        .collect();
+    let is_joined = |owner: &str| workspace(root, owner).is_some_and(|one| joined.contains(&one));
     let found = projects(root, &all).into_iter();
     found
-        .filter(|(owner, _)| is_workspace || reached.contains_key(owner))
+        .filter(|(owner, _)| reached.contains_key(owner) || is_joined(owner))
         .collect()
 }
 
@@ -304,24 +330,42 @@ fn errors(
         .args(work::os(&[
             "check",
             "--output-format=json",
-            "--summary=none",
+            "--summary=full",
             "--progress-bar=no",
         ]))
         .arg(format!("--threads={}", tools.lease.workers))
         .arg("--config")
         .arg(&start.settings)
-        .args(path_args(start.sources));
+        .args(path_args(
+            &start
+                .sources
+                .iter()
+                .map(|path| plain(path))
+                .collect::<Vec<_>>(),
+        ));
     let output = tools.output(TOOL, command)?;
     let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
         Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
+    let judged = count(&crate::check::escaped_output(&output.stderr));
+    if judged != Some(start.sources.len()) {
+        return Ok(Err(format!(
+            "{TOOL} judged {} of {} files",
+            judged.unwrap_or_default(),
+            start.sources.len()
+        )));
+    }
     // An import that is found from the folder of the file is a warning of Pyrefly and right in Python.
-    let errors = found
-        .errors
+    let mut errors = found.errors;
+    errors.retain(|one| one.severity == "error");
+    if let Err(why) = agrees(TOOL, &output, errors.len()) {
+        return Ok(Err(why));
+    }
+    let packages = installed(run.root, start.owner).map_or_else(Vec::new, |found| found.packages);
+    errors.retain(|one| !python_names::is_left_out(folder, &packages, one));
+    let mut errors: Vec<Location> = errors
         .into_iter()
-        .filter(|one| one.severity == "error");
-    let errors: Vec<Location> = errors
         .map(|one| Location {
             file: one.path,
             line: Some(one.line),
@@ -329,14 +373,39 @@ fn errors(
             message: Some(one.concise_description),
         })
         .collect();
-    Ok(agrees(TOOL, &output, errors.len()).map(|()| (errors, raw)))
+    errors.extend(python_names::not_installed(
+        folder,
+        &packages,
+        start.sources,
+    ));
+    Ok(Ok((errors, raw)))
+}
+
+/// Pyrefly reads a path as a pattern.
+fn plain(path: &str) -> String {
+    let mut text = String::new();
+    for one in path.chars() {
+        match one {
+            '[' | ']' | '*' | '?' => text.extend(['[', one, ']']),
+            _ => text.push(one),
+        }
+    }
+    text
+}
+
+/// The first number of the line ` INFO 1,234 modules (66 dependent modules); ...`.
+fn count(said: &str) -> Option<usize> {
+    said.lines().find_map(|line| {
+        let (number, _) = line.trim().strip_prefix("INFO ")?.split_once(" module")?;
+        number.replace(',', "").parse().ok()
+    })
 }
 
 /// The file can name the packages of a project, by its own name or its ending.
-fn names_packages(path: &str) -> bool {
+fn names_packages(root: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
-    is_input(path) && !is_source(path)
+    is_input(root, path) && !is_source(path)
         || name == "setup.py"
         || name.starts_with("Pipfile")
         || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending))
@@ -355,7 +424,7 @@ fn can_be_module(link: &str) -> bool {
 fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     let changed = || run.changes.iter().map(|change| &change.path);
     let is_link = |path: &&String| run.root.join(path).is_symlink();
-    if changed().any(|path| names_packages(path))
+    if changed().any(|path| names_packages(run.root, path))
         || run
             .listed
             .iter()
@@ -440,6 +509,43 @@ fn note(old: &[Location]) -> Option<String> {
     })
 }
 
+/// Python starts the source, and Pyrefly reads the stub beside it, so the stub hides each change of the source.
+fn hidden(run: &Run<'_>, sources: &[String]) -> Vec<Location> {
+    let is_changed = |path: &str| run.changes.iter().any(|one| one.path == path);
+    let pairs = sources.iter().filter_map(|stub| {
+        let source = stub
+            .strip_suffix('i')
+            .filter(|path| path.ends_with(".py"))?;
+        let is_pair = git::is_project_file(run.root, source);
+        (is_pair && (is_changed(stub) || is_changed(source))).then_some((stub, source))
+    });
+    pairs
+        .map(|(stub, source)| Location {
+            file: stub.clone(),
+            line: Some(1),
+            rule: Some("stub-beside-source".to_owned()),
+            message: Some(format!(
+                "this stub hides {source} from the types of the files that import it. Write the types into {source} and delete the stub"
+            )),
+        })
+        .collect()
+}
+
+/// What the project can add, so that its types are judged better.
+fn untold(root: &Path, owner: &str, found: &[Location]) -> Vec<String> {
+    let place = crate::graph::shown(owner);
+    let packages = installed(root, owner).map_or_else(Vec::new, |found| found.packages);
+    let holds = |name: &str| packages.iter().any(|folder| folder.join(name).is_dir());
+    let has_no_stubs = !found.is_empty() && holds("django") && !holds("django-stubs");
+    let django = has_no_stubs.then(|| {
+        format!("Django has no types of its own in {place}. Next step: add django-stubs to its development packages")
+    });
+    let version = matches!(lowest(root, owner), Ok(None)).then(|| {
+        format!("no file names the lowest Python of {place}. Next step: add requires-python to pyproject.toml")
+    });
+    django.into_iter().chain(version).collect()
+}
+
 pub(super) fn judge(
     run: &Run<'_>,
     files: &Files,
@@ -447,6 +553,7 @@ pub(super) fn judge(
 ) -> Result<Told, CheckError> {
     let mut told = Told::default();
     let mut old = Vec::new();
+    let mut notes = BTreeSet::new();
     for (number, (owner, mut sources)) in judged(run, &files.judged).into_iter().enumerate() {
         sources.retain(|path| !is_generated(run.root, path));
         if sources.is_empty() {
@@ -462,9 +569,13 @@ pub(super) fn judge(
             Err(why) => return Ok(Told::fault(why)),
         };
         old.extend(leave_old(run, tools, &owner, &mut found)?);
+        found.extend(hidden(run, &sources));
+        notes.extend(untold(run.root, &owner, &found));
         told.findings.extend(found);
         told.reports.push(raw);
     }
-    told.note = note(&old);
+    notes.extend(note(&old));
+    let notes: Vec<String> = notes.into_iter().collect();
+    told.note = (!notes.is_empty()).then(|| notes.join("; "));
     Ok(told)
 }

@@ -5,15 +5,20 @@ use crate::work::{self, CheckError, TempFolder, io, path_args};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 pub(super) const TOOL: &str = "ruff";
+const SOURCES: [&str; 3] = ["py", "pyi", "pyw"];
 const SETTINGS: &str = include_str!("python-settings.toml");
 pub(super) const MANIFEST: &str = "pyproject.toml";
 const PACKAGES: &str = "requirements.txt";
 pub(super) const PINNED: &str = ".python-version";
+const OLDER_MANIFEST: &str = "setup.cfg";
+const LINT_SETTINGS: [&str; 2] = ["ruff.toml", ".ruff.toml"];
+/// The pins of asdf and mise, one tool in a line.
+const TOOL_PINS: &str = ".tool-versions";
 pub(super) const IMPORT_ORDER: &str = "I001";
 /// Tools whose settings belong to a project: they install it, build it or say where its imports start.
 const OWNERS: [&str; 8] = [
@@ -29,7 +34,17 @@ const OWNERS: [&str; 8] = [
 const SORT_IMPORTS: [&str; 4] = ["check", "--fix-only", "--ignore-noqa", "--select=I001"];
 
 pub(super) fn is_source(path: &str) -> bool {
-    path.ends_with(".py") || path.ends_with(".pyi")
+    let ending = Path::new(path).extension().and_then(OsStr::to_str);
+    ending.is_some_and(|ending| SOURCES.iter().any(|one| ending.eq_ignore_ascii_case(one)))
+}
+
+/// The file can name the lowest Python of a project.
+pub(super) fn names_version(root: &Path, path: &str) -> bool {
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let is_pins = name == TOOL_PINS;
+    [MANIFEST, PINNED, OLDER_MANIFEST].contains(&name)
+        || LINT_SETTINGS.contains(&name)
+        || is_pins && of_tool_pins(root, folder).is_some()
 }
 
 /// The settings of Ruff for the lowest Python of a project. Without one its own default counts.
@@ -51,8 +66,11 @@ fn at<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
 
 /// The `pyproject.toml` of a folder.
 pub(super) fn manifest(root: &Path, folder: &str) -> Result<Option<toml::Table>, String> {
-    let file = crate::graph::join(folder, MANIFEST);
-    let Some(text) = text_of(root, &file) else {
+    table_of(root, &crate::graph::join(folder, MANIFEST))
+}
+
+fn table_of(root: &Path, file: &str) -> Result<Option<toml::Table>, String> {
+    let Some(text) = text_of(root, file) else {
         return Ok(None);
     };
     text.parse()
@@ -60,29 +78,68 @@ pub(super) fn manifest(root: &Path, folder: &str) -> Result<Option<toml::Table>,
         .map_err(|error: toml::de::Error| format!("{file} is not TOML: {}", error.message()))
 }
 
-/// The lowest version that the `pyproject.toml` of a folder names. The inner `None` is a range without a lowest one.
+/// The lowest version that the settings of a folder name. The inner `None` is a range without a lowest one.
 fn named_in(root: &Path, folder: &str) -> Result<Option<Option<u32>>, String> {
-    let Some(table) = manifest(root, folder)? else {
-        return Ok(None);
-    };
+    let table = manifest(root, folder)?.unwrap_or_default();
     let text = |path: &[&str]| at(&table, path).and_then(toml::Value::as_str);
     let asked = text(&["project", "requires-python"])
         .or_else(|| text(&["tool", "poetry", "dependencies", "python"]));
     if let Some(asked) = asked {
         return python_version::of_range(asked).map(Some);
     }
-    let target = text(&["tool", "ruff", "target-version"]);
-    target.map(python_version::of_target).transpose()
+    if let Some(asked) = of_older_manifest(root, folder)? {
+        return python_version::of_range(&asked).map(Some);
+    }
+    if let Some(target) = text(&["tool", "ruff", "target-version"]) {
+        return python_version::of_target(target).map(Some);
+    }
+    for name in LINT_SETTINGS {
+        let table = table_of(root, &crate::graph::join(folder, name))?.unwrap_or_default();
+        let target = table.get("target-version").and_then(toml::Value::as_str);
+        if let Some(target) = target {
+            return python_version::of_target(target).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+fn of_older_manifest(root: &Path, folder: &str) -> Result<Option<String>, String> {
+    let file = crate::graph::join(folder, OLDER_MANIFEST);
+    let Some(text) = text_of(root, &file) else {
+        return Ok(None);
+    };
+    let mut settings = configparser::ini::Ini::new();
+    settings.set_multiline(true);
+    settings
+        .read(text)
+        .map_err(|error| format!("{file} cannot be read: {error}"))?;
+    let asked = settings.get("options", "python_requires");
+    Ok(asked.filter(|asked| !asked.trim().is_empty()))
+}
+
+/// A line can hold more than one version, and the first one counts. A word such as `system` names none.
+fn of_tool_pins(root: &Path, folder: &str) -> Option<String> {
+    let text = text_of(root, &crate::graph::join(folder, TOOL_PINS))?;
+    text.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        let is_python = words.next() == Some("python");
+        let is_version = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit());
+        let version = words.next().filter(is_version)?;
+        is_python.then(|| version.to_owned())
+    })
 }
 
 fn pinned_in(root: &Path, folder: &str) -> Option<Result<Option<u32>, String>> {
-    let text = text_of(root, &crate::graph::join(folder, PINNED))?;
-    let mut lines = text.lines().map(str::trim);
-    let version = lines.find(|line| line.starts_with(|c: char| c.is_ascii_digit()))?;
-    Some(python_version::of_range(version))
+    let own = text_of(root, &crate::graph::join(folder, PINNED)).and_then(|text| {
+        let mut lines = text.lines().map(str::trim);
+        let version = lines.find(|line| line.starts_with(|c: char| c.is_ascii_digit()))?;
+        Some(version.to_owned())
+    });
+    let version = own.or_else(|| of_tool_pins(root, folder))?;
+    Some(python_version::of_range(&version))
 }
 
-/// A `pyproject.toml` on the way up wins over each `.python-version`, which names the version of one machine.
+/// The settings of a project on the way up win over each pin, such as `.python-version`, which names the version of one machine.
 pub(super) fn lowest(root: &Path, folder: &str) -> Result<Option<u32>, String> {
     for folder in above(folder) {
         if let Some(found) = named_in(root, folder)? {
@@ -104,9 +161,10 @@ fn is_project(root: &Path, folder: &str) -> bool {
             .iter()
             .any(|key| table.contains_key(*key))
             || OWNERS.iter().any(of_tool)
-            || at(&table, &["tool", "ruff", "target-version"]).is_some()
     });
     has_owner
+        || !matches!(named_in(root, folder), Ok(None))
+        || of_tool_pins(root, folder).is_some()
         || git::is_project_file(root, &crate::graph::join(folder, PINNED))
         || has_own_packages(root, folder)
 }

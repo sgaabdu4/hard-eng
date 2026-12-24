@@ -16,6 +16,25 @@ extend-select = [
     "S701", "S702", "S704",
 ]
 
+# A list in the body of a class is the form of Django and of its add-ons.
+ignore = ["RUF012"]
+
+[tool.ruff.lint.flake8-annotations]
+allow-star-arg-any = true
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Body",
+    "fastapi.Cookie",
+    "fastapi.Depends",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Header",
+    "fastapi.Path",
+    "fastapi.Query",
+    "fastapi.Security",
+]
+
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
