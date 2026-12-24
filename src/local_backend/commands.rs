@@ -1,13 +1,31 @@
 //! Which backend a shell text starts, followed through the scripts of the repository.
 use crate::git;
 use crate::guard;
-use crate::stack::find::{joined, split, upward};
-use serde_json::Value;
+use crate::stack::find::joined;
 use std::collections::BTreeSet;
 use std::path::Path;
 
 const DEPTH: u32 = 8;
-const PACKAGE: &str = "package.json";
+/// Programs that take each of their words as one shell command.
+const TEXT_RUNNERS: [&str; 2] = ["concurrently", "start-server-and-test"];
+/// Programs that run the program after `--`.
+const DASH_RUNNERS: [&str; 4] = ["doppler", "dotenv", "dotenvx", "infisical"];
+/// Test runners whose config files can start a backend themselves.
+const TEST_RUNNERS: [(&str, &[&str]); 2] = [
+    (
+        "playwright",
+        &[
+            "playwright.config.js",
+            "playwright.config.mjs",
+            "playwright.config.ts",
+        ],
+    ),
+    (
+        "vitest",
+        &["vitest.config.js", "vitest.config.mjs", "vitest.config.ts"],
+    ),
+];
+const SCRIPT_FILES: [&str; 6] = [".cjs", ".cts", ".js", ".mjs", ".mts", ".ts"];
 const SHELLS: [&str; 6] = [".", "bash", "dash", "sh", "source", "zsh"];
 const RUNTIMES: [&str; 6] = ["deno", "node", "python", "python3", "ts-node", "tsx"];
 const TASK_RUNNERS: [(&str, &str); 4] = [
@@ -49,14 +67,13 @@ const COMPOSE_VALUES: [&str; 10] = [
     "-f",
     "-p",
 ];
-const FOLDER_FLAGS: [&str; 4] = ["--cwd", "--dir", "--prefix", "-C"];
-const WORKSPACE_FLAGS: [&str; 4] = ["--filter", "--workspace", "-F", "-w"];
-const EVERY_WORKSPACE: [&str; 3] = ["--recursive", "--workspaces", "-r"];
 
 #[derive(Default)]
 pub(crate) struct Started {
     pub supabase: bool,
     pub appwrite: bool,
+    /// The pipeline file and each file that it includes.
+    pub pipeline: BTreeSet<String>,
     /// Files that can start a backend in a way that is not read.
     pub unknown: BTreeSet<String>,
 }
@@ -95,7 +112,7 @@ fn operand(words: &[String], with_values: &[&str]) -> Option<usize> {
     None
 }
 
-fn from_operand<'w>(words: &'w [String], with_values: &[&str]) -> &'w [String] {
+pub(super) fn from_operand<'w>(words: &'w [String], with_values: &[&str]) -> &'w [String] {
     let at = operand(words, with_values);
     at.and_then(|at| words.get(at..)).unwrap_or_default()
 }
@@ -117,7 +134,7 @@ fn is_shell(path: &str, text: &str) -> bool {
 
 pub(crate) struct Shell<'a> {
     top: &'a Path,
-    files: &'a [String],
+    pub(super) files: &'a [String],
     pub started: Started,
     seen: BTreeSet<(Option<String>, String)>,
 }
@@ -132,11 +149,11 @@ impl<'a> Shell<'a> {
         }
     }
 
-    fn unknown(&mut self, file: &str) {
+    pub(super) fn unknown(&mut self, file: &str) {
         self.started.unknown.insert(file.to_owned());
     }
 
-    fn read(&self, path: &str) -> Option<String> {
+    pub(super) fn read(&self, path: &str) -> Option<String> {
         String::from_utf8(git::read_project_file(self.top, path)?).ok()
     }
 
@@ -154,7 +171,13 @@ impl<'a> Shell<'a> {
         }
     }
 
-    fn program(&mut self, words: &[String], dir: &mut Option<String>, file: &str, depth: u32) {
+    pub(super) fn program(
+        &mut self,
+        words: &[String],
+        dir: &mut Option<String>,
+        file: &str,
+        depth: u32,
+    ) {
         let Some((first, rest)) = words.split_first() else {
             return;
         };
@@ -170,11 +193,36 @@ impl<'a> Shell<'a> {
             "bunx" | "npx" => {
                 self.program(from_operand(rest, &["--package", "-p"]), dir, file, depth);
             }
-            "mise" if matches!(verb, "exec" | "x") => {
-                let at = rest.iter().position(|word| word == "--");
-                let after = at.and_then(|at| rest.get(at + 1..));
-                self.program(after.unwrap_or_default(), dir, file, depth);
+            "mise" if matches!(verb, "exec" | "x") => self.after_dashes(rest, dir, file, depth),
+            name if DASH_RUNNERS.contains(&name) => self.after_dashes(rest, dir, file, depth),
+            "cross-env" | "xvfb-run" => {
+                let after = from_operand(rest, &["-n", "-s", "--server-args", "--server-num"]);
+                let after: Vec<String> = after
+                    .iter()
+                    .skip_while(|word| word.contains('='))
+                    .cloned()
+                    .collect();
+                self.program(&after, dir, file, depth);
             }
+            name if TEXT_RUNNERS.contains(&name) => {
+                for text in rest.iter().filter(|word| !word.starts_with('-')) {
+                    // A word alone can be the name of a script of the package.
+                    if text.contains(' ') {
+                        self.run(text, dir.clone(), file, depth + 1);
+                    } else {
+                        let words = ["bun".to_owned(), "run".to_owned(), text.clone()];
+                        self.package("bun", &words[1..], dir, file, depth + 1);
+                    }
+                }
+            }
+            "turbo" => {
+                let tasks = rest.iter().take_while(|word| *word != "--");
+                for task in tasks.filter(|word| !word.starts_with('-') && *word != "run") {
+                    let words = ["--recursive".to_owned(), "run".to_owned(), task.clone()];
+                    self.package("pnpm", &words, dir, file, depth + 1);
+                }
+            }
+            "nx" | "lerna" => self.unknown(file),
             "hard-eng" if verb == "stack" => {
                 let mut own = rest.iter().take_while(|word| *word != "--");
                 if !own.any(|word| word == "--stop") {
@@ -212,8 +260,32 @@ impl<'a> Shell<'a> {
                     self.file(path, dir, depth);
                 }
             }
-            _ if first.contains('/') => self.file(first, dir, depth),
+            name if TEST_RUNNERS.iter().any(|(runner, _)| *runner == name) => {
+                self.configs(name, dir);
+            }
+            _ if first.contains('/') || SCRIPT_FILES.iter().any(|end| first.ends_with(end)) => {
+                self.file(first, dir, depth);
+            }
             _ => {}
+        }
+    }
+
+    fn after_dashes(&mut self, words: &[String], dir: &mut Option<String>, file: &str, depth: u32) {
+        let at = words.iter().position(|word| word == "--");
+        let after = at.and_then(|at| words.get(at + 1..));
+        self.program(after.unwrap_or_default(), dir, file, depth);
+    }
+
+    fn configs(&mut self, runner: &str, dir: &Option<String>) {
+        let found = TEST_RUNNERS.iter().find(|(name, _)| *name == runner);
+        let (Some((_, configs)), Some(dir)) = (found, dir) else {
+            return;
+        };
+        for config in *configs {
+            let path = joined(dir, config);
+            if let Some(text) = self.read(&path) {
+                self.mention(&path, &text);
+            }
         }
     }
 
@@ -253,109 +325,6 @@ impl<'a> Shell<'a> {
         let path = joined(dir, file);
         if let Some(text) = self.read(&path) {
             self.mention(&path, &text);
-        }
-    }
-
-    /// The `package.json` files that a script call can mean, with their folders.
-    fn manifests(&self, folder: Option<&str>) -> Vec<(String, Value)> {
-        let found: Vec<String> = match folder {
-            Some(folder) => upward(folder)
-                .map(|at| joined(at, PACKAGE))
-                .find(|path| self.files.contains(path))
-                .into_iter()
-                .collect(),
-            None => self
-                .files
-                .iter()
-                .filter(|path| split(path).1 == PACKAGE)
-                .cloned()
-                .collect(),
-        };
-        found
-            .iter()
-            .filter_map(|path| {
-                let manifest = serde_json::from_str(&self.read(path)?).ok()?;
-                Some((split(path).0.to_owned(), manifest))
-            })
-            .collect()
-    }
-
-    fn package(
-        &mut self,
-        tool: &str,
-        words: &[String],
-        dir: &mut Option<String>,
-        file: &str,
-        depth: u32,
-    ) {
-        let mut folder = dir.clone();
-        let mut is_every = false;
-        let mut operands = Vec::new();
-        let mut at = 0;
-        while let Some(word) = words.get(at) {
-            if word == "--" {
-                break;
-            }
-            let (flag, value) = match word.split_once('=') {
-                Some((flag, value)) => (flag, Some(value)),
-                None => (word.as_str(), None),
-            };
-            let takes_value = FOLDER_FLAGS.contains(&flag) || WORKSPACE_FLAGS.contains(&flag);
-            if FOLDER_FLAGS.contains(&flag) {
-                let to = value.or_else(|| words.get(at + 1).map(String::as_str));
-                folder = folder.and_then(|folder| join(&folder, to?));
-            }
-            is_every |= WORKSPACE_FLAGS.contains(&flag) || EVERY_WORKSPACE.contains(&flag);
-            if !word.starts_with('-') {
-                operands.push(at);
-            }
-            at += if takes_value && value.is_none() { 2 } else { 1 };
-        }
-        let mut operands = operands.into_iter();
-        let Some(mut at) = operands.next() else {
-            return;
-        };
-        let mut name = words.get(at).map_or("", String::as_str);
-        if matches!(name, "x" | "dlx" | "exec") {
-            let after = words.get(at + 1..).unwrap_or_default();
-            let after = after.iter().skip_while(|word| *word == "--");
-            let after: Vec<String> = after.cloned().collect();
-            return self.program(from_operand(&after, &[]), &mut folder, file, depth);
-        }
-        if name == "workspace" {
-            is_every = true;
-            operands.next();
-        }
-        if matches!(name, "run" | "run-script" | "workspace") {
-            let Some(next) = operands.next() else { return };
-            at = next;
-            name = words.get(at).map_or("", String::as_str);
-        } else if tool == "npm" && !matches!(name, "restart" | "start" | "stop" | "t" | "test")
-            || tool == "bun" && name == "test"
-        {
-            return;
-        }
-        if name == "t" {
-            name = "test";
-        }
-        if folder.is_none() && !is_every {
-            return self.unknown(file);
-        }
-        let folder = folder.filter(|_| !is_every);
-        let mut is_script = false;
-        for (at, manifest) in self.manifests(folder.as_deref()) {
-            let script = |name: &str| manifest.get("scripts")?.get(name)?.as_str();
-            let Some(body) = script(name) else { continue };
-            is_script = true;
-            let path = joined(&at, PACKAGE);
-            if let Some(before) = script(&format!("pre{name}")) {
-                self.run(before, Some(at.clone()), &path, depth + 1);
-            }
-            self.run(body, Some(at.clone()), &path, depth + 1);
-        }
-        // With no script of that name these tools run a program of the packages.
-        if !is_script {
-            self.program(words.get(at..).unwrap_or_default(), dir, file, depth);
         }
     }
 }

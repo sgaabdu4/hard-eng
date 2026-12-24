@@ -121,6 +121,7 @@ impl Reader<'_> {
         let Some(file) = parsed(self.top, path) else {
             return self.unknown(path);
         };
+        self.shell.started.pipeline.insert(path.to_owned());
         let include = file.get("include").cloned();
         let entries = match include {
             Some(Value::Sequence(entries)) => entries,

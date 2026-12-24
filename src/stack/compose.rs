@@ -235,7 +235,7 @@ pub(crate) fn faults(files: &[(String, String)]) -> Result<Faults, String> {
                     out.add(
                         path,
                         line,
-                        format!("the {what} name: {}", name.value),
+                        format!("{what} name: {}", name.value),
                         format!("write name: {PROJECT}_{key} or remove the line, and give that value to each setting and label that names {}", name.value),
                     );
                 }

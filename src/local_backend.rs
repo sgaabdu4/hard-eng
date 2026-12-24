@@ -1,6 +1,7 @@
 //! The rules `no-local-backend` and `compose-fixed-name`. They read files and start nothing.
 mod ci;
 mod commands;
+mod scripts;
 
 use crate::git::{self, Change};
 use crate::stack::compose;
@@ -138,6 +139,7 @@ impl Judging<'_> {
         }
         let is_touched = self.changes.iter().any(|change| {
             ci::is_ci_file(&change.path)
+                || started.pipeline.contains(&change.path)
                 || find::split(&change.path).1 == "package.json"
                 || backend.files().contains(&&*change.path)
         });
