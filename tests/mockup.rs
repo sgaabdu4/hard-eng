@@ -561,3 +561,84 @@ fn a_redesign_comment_in_another_form_gets_the_rule_and_is_named() -> Tested {
     assert!(is_free(&reply), "{reply:?}");
     Ok(())
 }
+
+fn git(root: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), root)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+/// The findings of `check` on a change whose two files start with this comment.
+fn judged(name: &str, comment: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git(&root, &["init", "-q"])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "base"])?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    let code =
+        "// @ts-ignore\nexport const size = 8;\nexport const seen = new Array(size).fill(false);\n";
+    write(&root, "app/orders.ts", &format!("/* {comment} */\n{code}"))?;
+    let markup = format!("{comment}\n<script>\n{code}</script>\n");
+    write(&root, "app/orders.html", &markup)?;
+    let out = program()?
+        .args(["check", "--base", &base])
+        .current_dir(&root)
+        .output()?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let findings = said.lines().filter(|line| line.contains("app/orders."));
+    Ok(findings.map(str::to_owned).collect())
+}
+
+#[test]
+fn a_redesign_line_changes_no_finding_on_product_code() -> Tested {
+    let claimed = judged(
+        "mockup-code-claim",
+        &format!("<!-- redesign: \"{QUOTE}\" -->"),
+    )?;
+    let plain = judged(
+        "mockup-code-plain",
+        "<!-- a comment on the orders screen -->",
+    )?;
+    assert_eq!(claimed, plain);
+    for rule in ["(switch-offs-added)", "(own-rules)"] {
+        assert!(
+            claimed.iter().any(|line| line.ends_with(rule)),
+            "{claimed:?}"
+        );
+    }
+    Ok(())
+}
+
+fn naming(folder: &Path, word: &[u8], found: &mut Vec<PathBuf>) -> Tested {
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            naming(&path, word, found)?;
+        } else if fs::read(&path)?
+            .windows(word.len())
+            .any(|part| part == word)
+        {
+            found.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_page_hook_knows_the_redesign_line() -> Tested {
+    let top = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for folder in ["src", "rules"] {
+        naming(&top.join(folder), b"redesign", &mut found)?;
+    }
+    assert_eq!(found, [top.join("src/hook/mockup.rs")]);
+    Ok(())
+}
