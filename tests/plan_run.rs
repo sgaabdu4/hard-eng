@@ -1318,3 +1318,18 @@ fn a_test_name_that_a_template_makes_is_refused_with_the_form_to_use() -> Tested
     );
     Ok(())
 }
+
+#[test]
+fn a_plan_in_form_tells_the_limits_for_code_before_it_is_written() -> Tested {
+    let project = Project::new("plan-limits")?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    let limits = "over 20 branches (cyclomatic) or over 15 cognitive points";
+    project
+        .plan("plan")?
+        .says(0, &[limits, "a risk score of 30 or more"]);
+    project.plan("verify")?.lacks(&["cognitive"]);
+    let rule = r#"{"id":"ruled","text":"The rule holds","proof":{"kind":"rule","rule":"hard-eng.no-such-rule"}}"#;
+    project.commit(&[(CRITERIA, &criteria(&[rule.to_owned()]))])?;
+    project.plan("plan")?.lacks(&["cognitive"]);
+    Ok(())
+}

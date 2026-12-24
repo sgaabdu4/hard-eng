@@ -441,3 +441,35 @@ fn a_folder_of_a_skill_stops_no_run_and_another_dot_folder_still_does() -> Fine 
     }
     Ok(())
 }
+
+#[test]
+fn a_function_at_a_limit_passes_and_one_over_it_is_named() -> Fine {
+    let cases = |name: &str, branches: usize| {
+        let lines: String = (1..branches)
+            .map(|at| format!("    case {at}: return {};\n", at * 7))
+            .collect();
+        format!(
+            "export function {name}(a: number): number {{\n  switch (a) {{\n{lines}  }}\n  return a;\n}}\n"
+        )
+    };
+    let steps = |name: &str, points: usize| {
+        let lines: String = (0..points)
+            .map(|at| format!("  if (a === {at}) a += {};\n", at * 3))
+            .collect();
+        format!("export function {name}(a: number): number {{\n{lines}  return a;\n}}\n")
+    };
+    let index = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/index.ts"))?;
+    let used = "export { cases } from \"./cases\";\nexport { steps } from \"./steps\";\n";
+    let of = |branches, points| -> Result<Named, Box<dyn Error>> {
+        Project::new(&[
+            ("packages/shared/src/cases.ts", &cases("cases", branches)),
+            ("packages/shared/src/steps.ts", &steps("steps", points)),
+            ("packages/shared/src/index.ts", &format!("{index}{used}")),
+        ])?
+        .named()
+    };
+    assert_eq!(of(20, 15)?.len(), 0);
+    let over = of(21, 16)?;
+    assert_eq!(over.len(), 2, "{over:?}");
+    Ok(())
+}
