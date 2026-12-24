@@ -1,4 +1,4 @@
-use crate::forms::is_name;
+use crate::forms::{is_digest, is_name};
 use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print};
 use crate::tools::sha256_hex;
 use serde::Deserialize;
@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 pub const AUDIT_TAGS: &str = "wcag2aa,wcag22aa";
-const SCRIPT: &str = include_str!("screen_page.js");
+pub(crate) const PAGE_SCRIPT: &str = include_str!("screen_page.js");
+/// Waits for the fonts and ends or stops each animation, so that two captures of one page are the same.
+pub(crate) const SETTLE_SCRIPT: &str = include_str!("screen_settle.js");
 const CONTRAST_RULE: &str = "color-contrast";
 const TOUCH_RULE: &str = "target-size";
 /// The part of each console error: the browser does not tell the script of each one.
@@ -145,7 +147,7 @@ impl Audit {
     /// The page script, with the addresses of the elements that it must name.
     pub fn script(&self) -> String {
         let targets: Vec<&Vec<Value>> = self.0.iter().map(|(target, _)| target).collect();
-        SCRIPT.replace("TARGETS", &serde_json::json!(targets).to_string())
+        PAGE_SCRIPT.replace("TARGETS", &serde_json::json!(targets).to_string())
     }
 }
 
@@ -217,6 +219,7 @@ struct PageData {
     path: String,
     width: u32,
     is_blank: bool,
+    look: String,
     parts: BTreeMap<String, PartData>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
@@ -299,7 +302,15 @@ pub struct Answers<'a> {
 pub struct Asked<'a> {
     pub origin: &'a str,
     pub route: &'a str,
+    pub state: Option<&'a str>,
     pub width: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Capture {
+    pub facts: CaptureFacts,
+    /// The digest of all that the page shows, its own content included.
+    pub look: String,
 }
 
 /// Every reason why the page cannot be measured comes in one answer.
@@ -307,7 +318,7 @@ pub fn capture(
     asked: &Asked<'_>,
     audit: Audit,
     answers: &Answers<'_>,
-) -> Result<CaptureFacts, Vec<Unread>> {
+) -> Result<Capture, Vec<Unread>> {
     let page = data::<EvalData>(answers.page).and_then(|told| {
         serde_json::from_str::<PageData>(&told.result).map_err(|_| Unread::AnswerForm)
     });
@@ -320,6 +331,10 @@ pub fn capture(
         }
     };
     let mut unread = BTreeSet::from_iter(visit_faults(asked, &page));
+    let look = page.look;
+    if !is_digest(&look) {
+        unread.insert(Unread::AnswerForm);
+    }
     let mut measured: BTreeMap<String, Part> = page
         .parts
         .into_iter()
@@ -373,13 +388,14 @@ pub fn capture(
     if !unread.is_empty() {
         return Err(unread.into_iter().collect());
     }
-    Ok(CaptureFacts {
+    let facts = CaptureFacts {
         route: asked.route.into(),
-        state: None,
+        state: asked.state.map(String::from),
         width: asked.width,
         measured,
         findings,
-    })
+    };
+    Ok(Capture { facts, look })
 }
 
 /// A page that is not there is the only fault: the rest of the answer is about another page.

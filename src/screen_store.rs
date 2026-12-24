@@ -1,0 +1,132 @@
+use crate::forms::is_digest;
+use crate::screen::CaptureFacts;
+use crate::screen_page::{AUDIT_TAGS, Capture, PAGE_SCRIPT, SETTLE_SCRIPT};
+use crate::screen_state::Step;
+use crate::store::{Lookup, Store};
+use crate::tools::sha256_hex;
+use serde::{Deserialize, Serialize};
+
+const FORMAT: &str = "hard-eng-screen 1";
+
+pub struct Sources {
+    /// The digest of all that the app is built from and serves: files, settings and data. The same for `head`.
+    pub base: String,
+    pub head: String,
+    pub tool: String,
+    pub browser: String,
+}
+
+/// The captures of earlier runs. The caller answers for each source: no part of this module can prove what an address serves.
+pub struct Kept<'a> {
+    store: &'a Store,
+    sources: Sources,
+}
+
+impl<'a> Kept<'a> {
+    pub fn new(store: &'a Store, sources: Sources) -> Option<Self> {
+        let all = [
+            &sources.base,
+            &sources.head,
+            &sources.tool,
+            &sources.browser,
+        ];
+        all.iter()
+            .all(|digest| is_digest(digest))
+            .then_some(Self { store, sources })
+    }
+
+    pub(crate) fn of(&self, app: crate::screen_run::App) -> KeptApp<'_> {
+        KeptApp {
+            store: self.store,
+            sources: &self.sources,
+            app: match app {
+                crate::screen_run::App::Base => &self.sources.base,
+                crate::screen_run::App::Head => &self.sources.head,
+            },
+        }
+    }
+}
+
+pub(crate) struct KeptApp<'a> {
+    store: &'a Store,
+    sources: &'a Sources,
+    app: &'a str,
+}
+
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub route: &'a str,
+    pub state: Option<(&'a str, &'a [Step])>,
+    pub width: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    format: String,
+    look: String,
+    facts: CaptureFacts,
+}
+
+impl KeptApp<'_> {
+    fn key(&self, shown: &Shown<'_>) -> String {
+        let mut text = String::new();
+        let mut line = |words: &[&str]| {
+            for word in words {
+                text.push_str(&format!("{word:?} "));
+            }
+            text.push('\n');
+        };
+        line(&[FORMAT]);
+        line(&["system", std::env::consts::OS, std::env::consts::ARCH]);
+        line(&["app", self.app]);
+        line(&["tool", &self.sources.tool]);
+        line(&["browser", &self.sources.browser]);
+        line(&["audit", AUDIT_TAGS]);
+        line(&[
+            "scripts",
+            &sha256_hex(SETTLE_SCRIPT.as_bytes()),
+            &sha256_hex(PAGE_SCRIPT.as_bytes()),
+        ]);
+        line(&["height", crate::screen_run::PAGE_HEIGHT]);
+        line(&["width", &shown.width.to_string()]);
+        line(&["route", shown.route]);
+        if let Some((name, steps)) = shown.state {
+            line(&["state", name]);
+            for step in steps {
+                line(&step.words());
+            }
+        }
+        sha256_hex(text.as_bytes())
+    }
+
+    /// An entry that is not there, is damaged or is of another screen is a miss.
+    pub(crate) fn read(&self, shown: &Shown<'_>) -> Option<Capture> {
+        let Lookup::Report(bytes) = self.store.lookup(&self.key(shown)) else {
+            return None;
+        };
+        let record: Record = serde_json::from_slice(&bytes).ok()?;
+        let facts = record.facts;
+        let is_asked = record.format == FORMAT
+            && is_digest(&record.look)
+            && facts.route == shown.route
+            && facts.state.as_deref() == shown.state.map(|(name, _)| name)
+            && facts.width == shown.width;
+        is_asked.then_some(Capture {
+            facts,
+            look: record.look,
+        })
+    }
+
+    /// A capture that cannot be stored is taken again by the next run.
+    pub(crate) fn save(&self, shown: &Shown<'_>, capture: &Capture) {
+        let record = Record {
+            format: FORMAT.into(),
+            look: capture.look.clone(),
+            facts: capture.facts.clone(),
+        };
+        if let Ok(bytes) = serde_json::to_vec(&record) {
+            let _ = self.store.save_report(&self.key(shown), &bytes);
+        }
+    }
+}
