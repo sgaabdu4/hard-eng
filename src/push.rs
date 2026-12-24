@@ -7,11 +7,10 @@ use crate::private::PrivateFolder;
 use crate::record::Record;
 use crate::report::{Location, Outcome};
 use crate::small_change::{are_documents, package_folders};
-use crate::store::Store;
 use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Summary, io};
-use crate::{analyzer, check, cli, covered, forms, owed, plain, verify};
+use crate::{check, cli, covered, forms, owed, plain, verify};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -460,11 +459,7 @@ impl Push<'_> {
             expected,
             keys,
             causes,
-        } = if analyzer::app(&self.full) {
-            self.dart(&options, &base.id, &tree, &dir)?
-        } else {
-            self.workspace(&options, &tree, &dir)?
-        };
+        } = self.workspace(&options, &tree, &dir)?;
         if expected.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
@@ -533,27 +528,6 @@ impl Push<'_> {
             found.insert(item.job.clone(), record);
         }
         found
-    }
-
-    fn dart(
-        &self,
-        options: &check::Options,
-        base: &str,
-        tree: &str,
-        dir: &Path,
-    ) -> Result<Judging, CheckError> {
-        let expected = jobs::at(&self.full, base)?;
-        let mut keys = BTreeMap::new();
-        if let Some(store) = &options.tools.store {
-            let store = Store::new(work::absolute(store)?);
-            let key = analyzer::failure_key(&self.full, base, tree, &store, dir, false);
-            keys.insert(jobs::ANALYZE.to_owned(), key);
-        }
-        Ok(Judging {
-            expected,
-            keys,
-            causes: BTreeSet::new(),
-        })
     }
 
     fn workspace(

@@ -432,12 +432,7 @@ impl Dart<'_> {
         let mut done = Vec::new();
         for (mut job, is_hit) in ran {
             job.inputs = match &disk {
-                Ok(disk) => {
-                    let (tree, base) = (stamp.tree, &loaded.base);
-                    let key =
-                        crate::check::diff_key(job.name, tree, base, &loaded.diff_identity, disk);
-                    crate::check::dart_key(&key, &loaded.root, None).ok()
-                }
+                Ok(disk) => dart_key(loaded, stamp.tree, job.name, disk).ok(),
                 Err(_) => None,
             }
             .unwrap_or_else(|| identity(&loaded.root, job.name, &[], &[]));
@@ -740,6 +735,14 @@ pub type Reports = BTreeMap<usize, Vec<u8>>;
 pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let hasher = TreeHasher::new(&loaded.root);
+    let dart = dart_keys(options, &loaded, &hasher)?;
+    if !loaded.has_package && !dart.is_empty() {
+        return Ok(Keys {
+            tree: hasher.hash()?,
+            jobs: dart,
+            refused: None,
+        });
+    }
     let refused = if loaded.changes.is_empty() {
         Some("no file changed, so verify writes no record")
     } else if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
@@ -787,9 +790,49 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
         jobs: BTreeMap::from([
             (jobs::TEST.to_owned(), test),
             (jobs::COVERED.to_owned(), coverage),
-        ]),
+        ])
+        .into_iter()
+        .chain(dart)
+        .collect(),
         refused: None,
     })
+}
+
+/// The keys of the Dart jobs that this change asks of `verify`, as their records hold them.
+fn dart_keys(
+    options: &Options,
+    loaded: &work::Loaded,
+    hasher: &TreeHasher,
+) -> Result<BTreeMap<String, Result<String, String>>, CheckError> {
+    let dart = &loaded.dart;
+    let added = dart.source(&loaded.root, &loaded.base, &loaded.changes)?;
+    let wanted = [
+        (jobs::DART_TEST, dart.has_tests()),
+        (jobs::DART_COVERED, dart.has_source(&added)),
+    ];
+    let wanted: Vec<&str> = wanted.iter().filter(|one| one.1).map(|one| one.0).collect();
+    if wanted.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let tree = hasher.hash()?;
+    let left_out = left_out(options, &work::absolute(&options.records)?);
+    let disk = key::Disk::read(&loaded.root, loaded.has_package, None, &left_out);
+    let key = |name: &str| {
+        let disk = disk.as_ref().map_err(|cause| cause.0.clone())?;
+        dart_key(loaded, &tree, name, disk).map_err(|error| error.0)
+    };
+    let named = wanted.into_iter().map(|name| (name.to_owned(), key(name)));
+    Ok(named.collect())
+}
+
+fn dart_key(
+    loaded: &work::Loaded,
+    tree: &str,
+    job: &str,
+    disk: &key::Disk,
+) -> Result<String, CheckError> {
+    let key = crate::check::diff_key(job, tree, &loaded.base, &loaded.diff_identity, disk);
+    crate::check::dart_key(&key, &loaded.root, None)
 }
 
 fn coverage_of(
