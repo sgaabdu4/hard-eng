@@ -269,8 +269,10 @@ def _after_write(
             # another picture under this name, as on a merged branch, is not the After
             if row[3] == blob:
                 return commit, int(at), False
-        elif _picture_blob(root, f"{commit}^", after) != blob:
-            return commit, int(at), False
+        else:
+            parents = _git(root, "rev-parse", f"{commit}^@").split()
+            if all(_picture_blob(root, one, after) != blob for one in parents):
+                return commit, int(at), False
     return "", 0, mode_only
 
 
