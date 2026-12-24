@@ -14,8 +14,9 @@ mod wait;
 use options::{Argument, Form};
 pub(crate) use shell::is_pair;
 use shell::{Call, RUN_TIME, Word};
-use staging::Staging;
+use staging::{Staging, Starter};
 use std::cell::OnceCell;
+use std::collections::HashSet;
 
 /// Why a command is refused, with the step to take.
 enum Refusal {
@@ -52,8 +53,12 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
     let mut staging = Staging::default();
-    let mut texts = vec![(command.to_owned(), false)];
-    while let Some((text, is_temporary)) = texts.pop() {
+    let mut texts = vec![(command.to_owned(), false, Starter::Shell)];
+    let mut seen = HashSet::new();
+    while let Some((text, is_temporary, starter)) = texts.pop() {
+        if !seen.insert((text.clone(), is_temporary, starter)) {
+            continue;
+        }
         staging.is_temporary = is_temporary;
         let reading = match shell::read(&text) {
             Ok(reading) => reading,
@@ -62,36 +67,52 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        texts.extend(reading.quoted.iter().map(|text| (text.clone(), false)));
+        texts.extend(
+            reading
+                .quoted
+                .iter()
+                .map(|text| (text.clone(), false, starter)),
+        );
         for call in &reading.calls {
-            let carried = carried::tails(&reading, call);
+            let carried = match carried::tails(&reading, call) {
+                Ok(carried) => carried,
+                Err(refusal) => return Some(refusal.text()),
+            };
             let mut started = std::iter::once(call).chain(&carried);
             if let Some(refusal) = started.find_map(|call| kill::judge(&reading, call)) {
                 return Some(refusal.text());
             }
+            let piped = reading.piped(call.at);
             for mut made in values::calls(&reading, call, &mut left) {
                 if let Some(refusal) = record::judge(&made) {
                     return Some(refusal.text());
                 }
-                staging.see(&reading, call, &made, false);
-                made.piped = reading.piped(call.at);
-                let mut inner = Vec::new();
-                let carried = carried::tails(&reading, &made);
+                staging.see(&reading, call, &made, starter);
+                made.piped.clone_from(&piped);
+                let (mut inner, mut inner_carried) = (Vec::new(), Vec::new());
+                let carried = match carried::tails(&reading, &made) {
+                    Ok(carried) => carried,
+                    Err(refusal) => return Some(refusal.text()),
+                };
                 for carried in &carried {
-                    staging.see(&reading, call, carried, true);
+                    staging.see(&reading, call, carried, Starter::Carried);
                 }
                 let mut found = judge(made, base, &mut inner);
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
-                    found = found.or_else(|| judge(carried, base, &mut inner).filter(is_read));
+                    found =
+                        found.or_else(|| judge(carried, base, &mut inner_carried).filter(is_read));
                 }
                 match found {
                     Some(Refusal::Merge(_)) if !(place.is_project)() => {}
                     Some(refusal) => return Some(refusal.text()),
                     None => {}
                 }
-                let inner = inner.into_iter();
-                texts.extend(inner.map(|text| (text, staging.is_temporary)));
+                let is_temporary = staging.is_temporary;
+                let inner = inner.into_iter().map(|text| (text, is_temporary, starter));
+                let carried = inner_carried.into_iter();
+                let carried = carried.map(|text| (text, is_temporary, Starter::CarriedShell));
+                texts.extend(inner.chain(carried));
             }
         }
         let mut most = values::MOST;
@@ -162,22 +183,15 @@ fn judge(
     let words = call.words.get(1..).unwrap_or_default();
     let name = program(&first.text);
     let is_fed = call.input.is_empty();
-    let input = if is_fed { &call.piped } else { &call.input };
+    let takes_text = ["gh", "glab"].contains(&name) || name.contains(RUN_TIME);
+    let piped = (is_fed && takes_text).then(|| call.piped.concat());
+    let input = piped.as_ref().unwrap_or(&call.input);
     let found = match name {
         "git" => return git::judge(words, overridden, base),
         "gh" => host::judge("gh", words, input, base),
         "glab" => host::judge("glab", words, input, base),
         _ if SHELLS.contains(&name) => {
-            let piped = if is_fed {
-                piped_texts(input)
-            } else {
-                Vec::new()
-            };
-            let given = piped
-                .iter()
-                .map(std::slice::from_ref)
-                .chain([&call.input[..]]);
-            texts.extend(given.filter_map(|input| shell_text(words, input)));
+            texts.extend(shell_texts(words, &call));
             None
         }
         "eval" => {
@@ -205,6 +219,20 @@ fn judge(
     found.or_else(|| overridden.then(|| git::override_refusal("")))
 }
 
+/// The texts that a shell can run: its own, or each that a pipe can give it.
+fn shell_texts(words: &[Word], call: &Call) -> Vec<String> {
+    let own = shell_text(words, &call.input);
+    // With `-n` a shell only reads the text, and a later `+n` starts it again.
+    let is_check = words.iter().any(|word| word.text == "-n")
+        && !words.iter().any(|word| word.text.starts_with('+'));
+    if own.is_some() || !call.input.is_empty() || is_check {
+        return own.into_iter().collect();
+    }
+    let takes = shell_text(words, &[Word::default()]).is_some();
+    let piped = call.piped.iter().filter(|_| takes);
+    piped.flat_map(|words| piped_texts(words)).collect()
+}
+
 fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
     let form = Form {
         values: "oO",
@@ -221,21 +249,19 @@ fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
     if has("-c") {
         return operand.map(|word| word.text.clone());
     }
-    if operand.is_none() || has("-s") {
+    let is_input = |word: &Word| ["-", "/dev/stdin"].contains(&&*word.text);
+    if operand.is_none_or(is_input) || has("-s") {
         return input.last().map(|word| word.text.clone());
     }
     None
 }
 
 /// What `echo` or `printf` can give a shell: its words as one line, and each word alone.
-fn piped_texts(words: &[Word]) -> Vec<Word> {
-    let texts: Vec<String> = words
-        .iter()
-        .map(|word| word.text.replace("\\n", "\n"))
-        .collect();
+fn piped_texts(words: &[Word]) -> Vec<String> {
+    let texts = words.iter().map(|word| word.text.replace("\\n", "\n"));
+    let texts: Vec<String> = texts.collect();
     let line = (texts.len() > 1).then(|| texts.join(" "));
-    let texts = texts.into_iter().chain(line);
-    texts.map(|text| Word::plain(&text)).collect()
+    texts.into_iter().chain(line).collect()
 }
 
 struct Wrapper {

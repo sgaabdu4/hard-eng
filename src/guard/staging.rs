@@ -12,6 +12,15 @@ const TEMPORARY: [&str; 7] = [
     "${TMPDIR",
 ];
 
+/// What starts a call.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Starter {
+    Shell,
+    /// A shell that another program carries: it can run elsewhere, so it never shows that the text makes the repository.
+    CarriedShell,
+    Carried,
+}
+
 /// What one command text stages without naming it.
 #[derive(Default)]
 pub(super) struct Staging {
@@ -27,17 +36,22 @@ impl Staging {
     }
 
     /// Takes the calls in the order of the text, each with the call that it was made from.
-    /// One that another program carries never shows that the text makes the repository.
-    pub(super) fn see(&mut self, reading: &Reading, from: &Call, made: &Call, is_carried: bool) {
+    pub(super) fn see(&mut self, reading: &Reading, from: &Call, made: &Call, by: Starter) {
         let mut call = made.clone();
         unwrap(&mut call, &mut Vec::new());
+        // The shell moves only by a `cd` of its own, not by one that a program starts.
+        let is_alone = call.words.len() == made.words.len()
+            || made
+                .words
+                .first()
+                .is_some_and(|word| ["command", "time"].contains(&&*word.text));
         let Some((first, words)) = call.words.split_first() else {
             return;
         };
         let mut words_from = from.words.iter();
         let is_made = words_from.any(|word| holds_temporary(reading, word, from.at, 0));
         match program(&first.text) {
-            "cd" | "pushd" => {
+            "cd" | "pushd" if by != Starter::Carried && is_alone => {
                 let folder = words.iter().find(|word| !word.text.starts_with('-'));
                 let is_below = folder.is_some_and(|word| {
                     !word.text.starts_with(['/', '~', RUN_TIME]) && !word.text.is_empty()
@@ -64,7 +78,7 @@ impl Staging {
                 let makes = matches!(subcommand, "init" | "clone")
                     || subcommand == "worktree"
                         && rest.first().is_some_and(|word| word.text == "add");
-                self.is_own |= makes && !is_carried;
+                self.is_own |= makes && by == Starter::Shell;
                 if !(self.is_temporary || is_elsewhere || is_apart) && self.found.is_none() {
                     self.found = everything(subcommand, rest);
                 }

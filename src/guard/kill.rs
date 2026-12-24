@@ -170,8 +170,9 @@ fn fed_by(reading: &Reading, words: &[Word], at: usize) -> Option<Pick> {
         search(calls.filter(|call| before.contains(&call.at)))
     };
     let is_open = words.iter().any(|word| word.text.contains(RUN_TIME));
-    let mut pipes = reading.pipes.iter().filter(|_| is_open);
-    pipes.find_map(|(before, part)| from(before).filter(|_| part.contains(&at)))
+    let pipes = reading.pipes.iter().filter(|_| is_open);
+    let mut pipes = pipes.filter(|(_, part)| part.contains(&at));
+    pipes.find_map(|(before, _)| from(before))
 }
 
 fn search<'c>(calls: impl Iterator<Item = &'c Call>) -> Option<Pick> {

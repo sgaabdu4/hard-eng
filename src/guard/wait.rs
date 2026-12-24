@@ -1,6 +1,7 @@
 use super::shell::{self, CLOCK, Call, Loop, RUN_TIME, Reading, Rounds, Word, is_clock};
 use super::values;
-use super::{Refusal, SHELLS, fed, program, shell_text, unwrap};
+use super::{Refusal, SHELLS, fed, program, shell_texts, unwrap};
+use std::collections::{HashMap, HashSet};
 
 /// The seconds from which one `sleep` is long, and those that a loop may wait.
 const LONG: f64 = 30.0;
@@ -13,6 +14,8 @@ pub(super) const UNKNOWN_SECONDS: f64 = 5.0;
 pub(super) fn refusal(command: &str) -> Option<Refusal> {
     let mut left = values::MOST;
     let mut texts = vec![(command.to_owned(), 1.0)];
+    let mut read = HashMap::new();
+    let mut seen = HashSet::new();
     while let Some((text, times)) = texts.pop() {
         let Ok(reading) = shell::read(&text) else {
             continue;
@@ -27,6 +30,7 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                 around.fold(times, |times, rounds| times * rounds)
             };
             let (mut count, mut total) = (0.0, 0.0);
+            let piped = reading.piped(call.at);
             for (listed, call) in each {
                 let mut longest = None;
                 for mut made in values::calls(&reading, &call, &mut left) {
@@ -37,16 +41,24 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                     if limit.is_some_and(|most| most < LONG) {
                         continue;
                     }
+                    made.piped.clone_from(&piped);
                     inner.extend(started(&made));
-                    let mut waits = fed::waits(&made).into_iter();
+                    let program = fed::text(&made);
+                    let waits = program.map_or(&[][..], |(language, text)| {
+                        let waits = read.entry((language, text));
+                        waits.or_insert_with_key(|(language, text)| fed::waits(*language, text))
+                    });
+                    let mut waits = waits.iter();
                     if let Some(refusal) = waits.find_map(|wait| {
                         let rounds = wait.rounds * listed * times(wait.seconds);
                         long_program(rounds, rounds * wait.seconds)
                     }) {
                         return Some(refusal);
                     }
+                    let times = times(UNKNOWN_SECONDS);
                     let inner = inner.into_iter();
-                    texts.extend(inner.map(|text| (text, times(UNKNOWN_SECONDS))));
+                    let inner = inner.filter(|text| seen.insert((text.clone(), times.to_bits())));
+                    texts.extend(inner.map(|text| (text, times)));
                     if let Some(slept) = slept(&reading, &made) {
                         let slept = slept.unwrap_or(UNKNOWN_SECONDS);
                         longest = Some(slept.max(longest.unwrap_or(0.0)));
@@ -123,15 +135,17 @@ fn each_round<'r>(reading: &'r Reading, call: &Call) -> (Vec<(f64, Call)>, Vec<&
 }
 
 /// The text that a shell or `eval` runs.
-fn started(call: &Call) -> Option<String> {
-    let (first, words) = call.words.split_first()?;
+fn started(call: &Call) -> Vec<String> {
+    let Some((first, words)) = call.words.split_first() else {
+        return Vec::new();
+    };
     match program(&first.text) {
         "eval" => {
             let words: Vec<&str> = words.iter().map(|word| &*word.text).collect();
-            Some(words.join(" "))
+            vec![words.join(" ")]
         }
-        name if SHELLS.contains(&name) => shell_text(words, &call.input),
-        _ => None,
+        name if SHELLS.contains(&name) => shell_texts(words, call),
+        _ => Vec::new(),
     }
 }
 
