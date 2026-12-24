@@ -627,12 +627,11 @@ fn a_package_can_lose_its_last_tests_only_with_the_code_that_they_test()
         text(&gone.stdout),
         text(&gone.stderr)
     );
-    put(
-        &folder,
-        "deep/old.ts",
-        "export const old = (): number => 1;\n",
-    )?;
-    assert_eq!(repo.run("verify")?.status.code(), Some(1));
+    for place in ["deep/old.ts", ".claude/skills/one/old.ts"] {
+        put(&folder, place, "export const old = (): number => 1;\n")?;
+        assert_eq!(repo.run("verify")?.status.code(), Some(1), "{place}");
+        fs::remove_file(folder.join(place))?;
+    }
     Ok(())
 }
 
