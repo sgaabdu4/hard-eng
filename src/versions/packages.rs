@@ -202,8 +202,11 @@ pub(super) fn ask(
 
 /// The first words of Bun without an address, because that can hold a password.
 fn cause(said: &str) -> &str {
-    let line = said.lines().map(str::trim).find(|line| !line.is_empty());
-    let words = line.unwrap_or("Bun said nothing");
+    let mut lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.clone().find(|line| !line.starts_with("warn"));
+    let words = first
+        .or_else(|| lines.next_back())
+        .unwrap_or("Bun said nothing");
     let words = words.split_once("http").map_or(words, |(words, _)| words);
     words.trim_end_matches([' ', ':', '"', '\''])
 }
