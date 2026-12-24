@@ -4071,6 +4071,8 @@ fn base_workflow() -> Value {
         json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
     let tools =
         json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
+    let bun =
+        json!({"name": "Install the pinned Bun", "run": "cargo run --locked -- tools install bun"});
     let download = json!({
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
@@ -4134,7 +4136,7 @@ fn base_workflow() -> Value {
                     checkout.clone(),
                     toolchain.clone(),
                     cache("tests"),
-                    tools.clone(),
+                    bun,
                     {
                         "name": "Install the fixture's locked packages",
                         "working-directory": "tests/fixtures/ts-workspace",
@@ -4364,6 +4366,30 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
                 "name": "Install the project's locked packages without lifecycle scripts",
                 "working-directory": "tests/fixtures/ts-workspace",
                 "run": BUN_INSTALL
+            },
+            {
+                "name": "Name the day",
+                "id": "day",
+                "run": "echo \"day=$(date -u +%F)\" >> \"$GITHUB_OUTPUT\""
+            },
+            {
+                "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                "with": {
+                    "path": "~/.local/share/hard-eng/advisories",
+                    "key": "advisories-${{ runner.os }}-${{ steps.day.outputs.day }}"
+                }
+            },
+            {
+                "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                "with": {
+                    "path": "~/.cache/kingfisher",
+                    "key": "secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}"
+                }
+            },
+            {
+                "name": "Fetch the fault list and release times that check needs",
+                "env": {"COMMAND": "${{ github.job }}"},
+                "run": "test \"$COMMAND\" != check || cargo run --locked --quiet -- packages refresh --base \"$BASE_SHA\" --root \"$PROJECT\""
             },
             {
                 "name": "Run the command",
@@ -4654,7 +4680,7 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_
                 {
                     "name": "Install the pinned tools",
                     "timeout-minutes": 4,
-                    "run": "cargo run --locked -- tools install"
+                    "run": "cargo run --locked -- tools install bun"
                 },
                 {
                     "name": "Install the project's locked packages without lifecycle scripts",
