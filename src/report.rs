@@ -533,23 +533,28 @@ fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String
     Ok(Some((severity == "error", location)))
 }
 
+/// A count as the checker prints it: `999`, or `1,000` in groups of three.
+fn count(text: &str) -> Option<usize> {
+    let is_number = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit());
+    if let Some((first, rest)) = text.split_once(',')
+        && (first.len() > 3
+            || first.starts_with('0')
+            || !is_number(first)
+            || !rest
+                .split(',')
+                .all(|group| group.len() == 3 && is_number(group)))
+    {
+        return None;
+    }
+    let digits = text.replace(',', "");
+    is_number(&digits).then(|| digits.parse().ok())?
+}
+
 fn file_count(text: &str) -> Option<usize> {
     if text == "1 file" {
         return Some(1);
     }
-    let raw = text.strip_suffix(" files")?;
-    if let Some((first, rest)) = raw.split_once(',')
-        && (first.is_empty()
-            || first.len() > 3
-            || first.starts_with('0')
-            || !first.bytes().all(|c| c.is_ascii_digit())
-            || !rest
-                .split(',')
-                .all(|group| group.len() == 3 && group.bytes().all(|c| c.is_ascii_digit())))
-    {
-        return None;
-    }
-    raw.replace(',', "").parse().ok().filter(|n: &usize| *n > 1)
+    count(text.strip_suffix(" files")?).filter(|n| *n > 1)
 }
 
 fn check_summary(line: &str, errors: usize) -> bool {
@@ -574,11 +579,13 @@ fn check_summary(line: &str, errors: usize) -> bool {
         let Some((found, checked)) = summary.split_once(", checked ") else {
             return false;
         };
-        let label = if errors == 1 { "error" } else { "errors" };
+        let label = if errors == 1 { " error" } else { " errors" };
         let (prefix, files) = found
             .split_once(" in ")
             .map_or((found, None), |(a, b)| (a, Some(b)));
-        if prefix != format!("Found {errors} {label}")
+        let told = prefix.strip_prefix("Found ");
+        let told = told.and_then(|told| count(told.strip_suffix(label)?));
+        if told != Some(errors)
             || files.is_some_and(|names| file_count(names).is_none_or(|n| n > errors))
         {
             return false;
@@ -589,16 +596,15 @@ fn check_summary(line: &str, errors: usize) -> bool {
 }
 
 fn file_summary(line: &str) -> bool {
-    let Some((count, place)) = line.trim_start().split_once("  ") else {
+    let Some((errors, place)) = line.trim_start().split_once("  ") else {
         return false;
     };
     let Some((file, number)) = place.rsplit_once(':') else {
         return false;
     };
     !file.is_empty()
-        && [count, number]
-            .iter()
-            .all(|n| n.parse::<usize>().is_ok_and(|v| v > 0))
+        && count(errors).is_some_and(|n| n > 0)
+        && number.parse::<usize>().is_ok_and(|n| n > 0)
 }
 
 /// Bun writes one of these above the summary when an error names something of Bun. Beside each stands the repair.

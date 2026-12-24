@@ -229,6 +229,7 @@ fn widen(
     };
     let folder = folder_of(settings);
     let files = held_by_root_dir(settings, &layers, files, lines);
+    let (files, types) = with_types(compiler.root(), package, settings, files, &layers, lines);
     let files = files.as_slice();
     let is_set = |key: &str| layers.iter().any(|(_, layer)| layer.contains_key(key));
     let whole = match own.get("include") {
@@ -269,7 +270,12 @@ fn widen(
             .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
     };
     let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
-    let types = missing_types(compiler.root(), package, files, &layers);
+    let gained = Gained {
+        include: !include.is_empty(),
+        files: !listed.is_empty(),
+        types: !types.is_empty(),
+    };
+    keep_heirs(compiler, settings, &gained, changes, lines)?;
     let new = in_object(&text, |object| {
         append(object, "include", &include)?;
         append(object, "files", &listed)?;
@@ -301,20 +307,132 @@ fn widen(
     Ok(())
 }
 
+struct Gained {
+    include: bool,
+    files: bool,
+    types: bool,
+}
+
+/// Writes what a settings file took from `settings` into the file itself, so it does not take the new entries too.
+fn keep_heirs(
+    compiler: &Compiler<'_>,
+    settings: &str,
+    gained: &Gained,
+    changes: &mut Changes,
+    lines: &mut Vec<String>,
+) -> Result<(), CheckError> {
+    const OWN_FOLDER: &str = "${configDir}";
+    let root = compiler.root();
+    let files = git::tree_files(root, ".").map_err(|error| CheckError(error.to_string()))?;
+    for heir in files.iter().filter(|file| tsc::is_settings(file)) {
+        let Ok(layers) = tsc::layers(root, heir) else {
+            continue;
+        };
+        if layers.get(1).is_none_or(|(file, _)| file != settings) {
+            continue;
+        }
+        let folder = folder_of(heir);
+        let taken = |key: &str| {
+            let (at, file, value) = layers.iter().enumerate().find_map(|(at, (file, layer))| {
+                Some((at, file.as_str(), layer.get(key)?.as_array()?))
+            })?;
+            let base = folder_of(file);
+            let rebased = value.iter().filter_map(Value::as_str).filter_map(|entry| {
+                if entry.starts_with(OWN_FOLDER) {
+                    return Some(entry.to_owned());
+                }
+                let path = covered::project_path(base, entry)?;
+                Some(from_folder(folder, &path))
+            });
+            Some((at, rebased.collect::<Vec<_>>()))
+        };
+        let (include, listed) = (taken("include"), taken("files"));
+        let is_open = include.is_none() && listed.is_none();
+        let mut kept: Vec<(&str, Vec<String>)> = Vec::new();
+        if gained.include && include.as_ref().is_none_or(|(at, _)| *at > 0) {
+            let old = include.map(|(_, entries)| entries);
+            kept.push((
+                "include",
+                old.unwrap_or_else(|| match is_open {
+                    true => vec![EVERY.to_owned()],
+                    false => Vec::new(),
+                }),
+            ));
+        }
+        if gained.files && listed.as_ref().is_none_or(|(at, _)| *at > 0) {
+            kept.push((
+                "files",
+                listed.map(|(_, entries)| entries).unwrap_or_default(),
+            ));
+        }
+        let types = layers.iter().enumerate().find_map(|(at, (_, layer))| {
+            let list = layer.get("compilerOptions")?.get("types")?.as_array()?;
+            let names = list.iter().filter_map(Value::as_str).map(str::to_owned);
+            Some((at, names.collect::<Vec<_>>()))
+        });
+        let types = types.filter(|(at, _)| gained.types && *at > 0);
+        if kept.is_empty() && types.is_none() {
+            continue;
+        }
+        let cannot = |why: String| CheckError(format!("{heir} cannot be changed: {why}"));
+        let held = match changes.get(heir) {
+            Some(change) => change.new.clone(),
+            None => git::read_project_file(root, heir)
+                .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
+        };
+        let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
+        let new = in_object(&text, |object| {
+            for (key, entries) in &kept {
+                set_if_absent(object, key, entries);
+            }
+            if let Some((_, names)) = &types {
+                let options = object.object_value_or_create("compilerOptions");
+                let options = options.ok_or("its compilerOptions is no object")?;
+                set_if_absent(&options, "types", names);
+            }
+            Ok(())
+        })
+        .map_err(cannot)?;
+        lines.push(format!(
+            "{heir}: holds its own list of files now, because it extends {settings}"
+        ));
+        changes
+            .entry(heir.clone())
+            .or_insert_with(|| Change {
+                old: Some(text.into_bytes()),
+                new: Vec::new(),
+            })
+            .new = new.into_bytes();
+    }
+    Ok(())
+}
+
+fn set_if_absent(object: &CstObject, key: &str, entries: &[String]) {
+    if object.get(key).is_none() {
+        let values = entries.iter().cloned().map(CstInputValue::String);
+        object.append(key, CstInputValue::Array(values.collect()));
+    }
+}
+
 fn append(object: &CstObject, key: &str, entries: &[String]) -> Result<(), String> {
     if entries.is_empty() {
         return Ok(());
     }
-    let values = entries.iter().cloned().map(CstInputValue::String);
     match object.get(key) {
         Some(held) => {
             let list = held.array_value();
             let list = list.ok_or_else(|| format!("its {key} is no list"))?;
-            for value in values {
-                list.append(value);
+            let old: BTreeSet<String> = list
+                .elements()
+                .iter()
+                .filter_map(|one| one.as_string_lit()?.decoded_value().ok())
+                .collect();
+            for entry in entries.iter().filter(|entry| !old.contains(*entry)) {
+                list.append(CstInputValue::String(entry.clone()));
             }
         }
         None => {
+            let values = entries.iter().cloned().map(CstInputValue::String);
             let held = object.append(key, CstInputValue::Array(values.collect()));
             if let Some(list) = held.array_value().filter(|_| key == "files") {
                 list.ensure_multiline();
@@ -337,13 +455,23 @@ fn installed_types(root: &Path, package: &str) -> Vec<&'static str> {
     TYPES.into_iter().filter(is_there).collect()
 }
 
-/// The types of Bun, when an added file needs them, they are installed and the settings do not name them.
-fn missing_types(
+/// The types of the Workers runtime declare the same globals as the types of Bun.
+fn is_of_workers(name: &str) -> bool {
+    ["workers-types", "worker-configuration"]
+        .iter()
+        .any(|part| name.contains(part))
+}
+
+/// The files that the settings can take, and the types of Bun when one of them needs these, they are
+/// installed and the settings do not name them.
+fn with_types<'a>(
     root: &Path,
     package: &Package,
-    files: &[&String],
+    settings: &str,
+    files: Vec<&'a String>,
     layers: &[tsc::Layer],
-) -> Vec<String> {
+    lines: &mut Vec<String>,
+) -> (Vec<&'a String>, Vec<String>) {
     const BUN: &str = "bun";
     let starts = |quote: char| [format!("{quote}bun:"), format!("{quote}bun{quote}")];
     let words = [starts('"'), starts('\'')].concat();
@@ -361,17 +489,35 @@ fn missing_types(
     if names
         .iter()
         .any(|name| [BUN, "*", "bun-types"].contains(&name.as_str()))
-        || !installed_types(root, &package.name).contains(&BUN)
-        || !files.iter().any(needs_bun)
     {
-        return Vec::new();
+        return (files, Vec::new());
+    }
+    let is_written = |file: &&String| {
+        let name = file.rsplit('/').next();
+        name == Some("worker-configuration.d.ts")
+    };
+    let of_workers = names.iter().find(|name| is_of_workers(name));
+    let of_workers = of_workers.or_else(|| package.sources.iter().find(is_written));
+    if let Some(of_workers) = of_workers {
+        let (of_bun, others): (Vec<&String>, Vec<&String>) = files.into_iter().partition(needs_bun);
+        if !of_bun.is_empty() {
+            let of_bun: Vec<String> = of_bun.into_iter().cloned().collect();
+            lines.push(format!(
+                "{settings}: it reads the types of the Workers runtime ({of_workers}), and these files need the types of Bun. Both declare the same globals, so setup added none of the files: {}. Next step: split {settings} in three. Move what it holds to tsconfig.src.json. Write a tsconfig.json for these files in their folder that extends that one, with \"types\": [\"bun\"] and an \"include\" of the folder and of the sources that they import. Give both \"composite\": true, \"noEmit\": false and \"emitDeclarationOnly\": true. Leave {settings} with \"files\": [] and \"references\" to the two.",
+                named(&of_bun)
+            ));
+        }
+        return (others, Vec::new());
+    }
+    if !installed_types(root, &package.name).contains(&BUN) || !files.iter().any(needs_bun) {
+        return (files, Vec::new());
     }
     // An own list hides the inherited one, so its names come along.
     if at == 0 {
         names.clear();
     }
     names.push(BUN.to_owned());
-    names
+    (files, names)
 }
 
 /// Why setup writes no settings file for this package, when it must not.

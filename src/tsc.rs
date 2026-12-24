@@ -29,6 +29,12 @@ pub fn is_source(path: &str) -> bool {
         .is_some_and(|(_, extension)| SOURCE_EXTENSIONS.contains(&extension))
 }
 
+/// Whether the name is one of a settings file of the compiler.
+pub(crate) fn is_settings(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    (name.starts_with("tsconfig") || name.starts_with("jsconfig")) && name.ends_with(".json")
+}
+
 fn first_entry<'a>(root: &Path, paths: &[&'a str]) -> Result<Option<&'a str>, String> {
     for path in paths {
         match std::fs::symlink_metadata(root.join(path)) {
