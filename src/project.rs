@@ -95,6 +95,11 @@ fn text(root: &Path) -> Result<String, ProjectError> {
     String::from_utf8(bytes).map_err(|_| ProjectError(format!("{FILE} is not valid UTF-8")))
 }
 
+/// The base branch that this text of the project file names, when the file is valid.
+pub(crate) fn named_base(text: &str) -> Option<String> {
+    Project::partial(text).ok()?.base_branch
+}
+
 /// The rules of `git check-ref-format` for a branch.
 fn is_branch(name: &str) -> bool {
     let part = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");

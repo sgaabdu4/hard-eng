@@ -23,6 +23,8 @@ pub mod decide;
 pub mod decision;
 pub mod delicate;
 mod delivered;
+mod deploy_change;
+pub mod deploy_start;
 mod design;
 mod design_find;
 mod design_imports;

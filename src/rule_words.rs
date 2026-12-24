@@ -62,6 +62,14 @@ const RULES: &[(&str, &str)] = &[
         "the test finds an element by its position. Find it by role, label or test id",
     ),
     (
+        "production-deploy-by-branch",
+        "a push to a work branch deploys to production. Let the job run only on the release branch",
+    ),
+    (
+        "production-deploy-by-request",
+        "a pull request deploys to production before its merge. Let the job run only on a push to the release branch",
+    ),
+    (
         "python-dead-code-ast",
         "this module holds no code that runs. Remove it, or add the code that belongs in it",
     ),
