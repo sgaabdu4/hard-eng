@@ -835,3 +835,16 @@ fn a_package_that_the_types_job_refuses_leaves_nothing_stored() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn a_project_with_no_installed_package_leaves_nothing_stored() -> Fine {
+    let repo = repo("old-no-install", false)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let said = whole_with(&repo, &[])?;
+    let line = "stopped: Digest refused (nothing is installed). Install the project packages.";
+    assert!(said.has(line), "{}", said.text);
+    let refused = old(&repo, &["start"])?;
+    assert_eq!(refused.code, Some(1), "{}", refused.text);
+    assert!(!repo.root.join(FILE).exists());
+    Ok(())
+}
