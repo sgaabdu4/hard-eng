@@ -258,3 +258,25 @@ fn a_told_verdict_opens_no_connection_and_a_refresh_does() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn a_tag_that_could_change_the_address_is_not_sent() -> Fine {
+    let fake = serve(host)?;
+    let own = hard_eng::host::Host::new(fake.address(), true, "test-token".into());
+    for tag in [
+        "",
+        "../../../late/git/ref/tags/v1.0.0",
+        "v1.0.0?x=1",
+        "v1.0.0#x",
+        "v1 .0",
+    ] {
+        let error = own.tag_commit("o/young", tag).err().ok_or("it was sent")?;
+        assert!(error.0.contains("does not send"), "{tag}: {error:?}");
+    }
+    assert!(fake.targets().is_empty());
+    assert_eq!(
+        own.tag_commit("o/young", "v1.0.0")?.as_deref(),
+        Some(IN_USE)
+    );
+    Ok(())
+}
