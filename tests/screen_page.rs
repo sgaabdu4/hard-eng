@@ -33,7 +33,7 @@ fn page(change: impl Fn(&mut Value)) -> String {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
         },
-        "places": [], "overflow": [], "objects": [],
+        "places": [], "overflow": [], "objects": [], "refused": [],
     });
     change(&mut page);
     told(&json!({"origin": ORIGIN, "result": page.to_string()}))
@@ -572,5 +572,49 @@ fn a_wide_object_in_an_error_is_read_in_a_short_time() -> Result<(), Vec<Unread>
     )?;
     assert_eq!(found.findings.len(), 1);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    Ok(())
+}
+
+#[test]
+fn a_file_that_the_page_refuses_is_told_once_for_each_address_and_each_place()
+-> Result<(), Vec<Unread>> {
+    let asked = Asked {
+        origin: ORIGIN,
+        route: "/a",
+        path: "/a",
+        state: None,
+        width: 390,
+    };
+    let count = |refused: Value| -> Result<usize, Vec<Unread>> {
+        let page = page(|page| page["refused"] = refused.clone());
+        let lost = json!({"method": "GET", "url": format!("{ORIGIN}/lost.js"), "resourceType": "Script", "mimeType": null, "status": 404, "error": null});
+        let answers = Answers {
+            page: &page,
+            console: &console(&[]),
+            errors: &errors(&[]),
+            requests: &requests(&[lost]),
+        };
+        let audit = Audit::read(&report(&[], &[])).map_err(|why| vec![why])?;
+        Ok(capture(&asked, audit, &answers)?.facts.findings.len())
+    };
+    let one = |kind: &str, address: &str| json!({"kind": kind, "address": address});
+    let file = format!("{ORIGIN}/a.js");
+    assert_eq!(count(json!([]))?, 1);
+    assert_eq!(
+        count(json!([one("script", &format!("{ORIGIN}/lost.js?v=1"))]))?,
+        1
+    );
+    assert_eq!(
+        count(json!([one("script", &file), one("script", &file)]))?,
+        2
+    );
+    assert_eq!(
+        count(json!([one("script", "inline"), one("script", "inline")]))?,
+        3
+    );
+    assert_eq!(
+        count(json!([one("other", "inline")])),
+        Err(vec![Unread::AnswerForm])
+    );
     Ok(())
 }

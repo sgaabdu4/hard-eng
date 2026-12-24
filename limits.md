@@ -224,6 +224,17 @@
 - A file that a tool wrote is not judged. The words of a tool count only at the start of a comment line, after a closed list of lead-ins such as `This file was`. A person who writes such a line has the file skipped too. A tool with another header line, and a header below a first statement such as `"use strict"`, leaves the file judged. The job prints the count and the first name, and the evidence file has every name.
 - A change of only `.md` or `.txt` files gets no `own-rules` job. It still gets the type and test jobs, and every deploy unit when no package owns the file. A test can read any file by its path or list a folder, which leaves no import, and a deploy unit in `hard-eng.json` states a folder and not the files that it ships. So the program cannot tell that nothing reads the file.
 
+## Screen limits
+
+- An animation that never comes to rest is held at one moment. A page that a script keeps changing is refused only when two captures of it are compared: both apps have a digest, or the page is a state of the head.
+- After Ctrl-C or a kill, the browser can stay for about 2 minutes. The folder `hs-*` in the folder for temporary files stays, and a run that starts more than 24 hours later removes it.
+- A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
+- An error text or object that holds a time, an id or a port is new in each run.
+- The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
+- Of an object in an error, the first 2,000 parts and 10,000 characters count.
+- A WebSocket that fails and a worker script that is missing are not told.
+- Code that the page makes from a text, and that its policy refuses, is told only by the error that the page itself shows.
+
 ## Merge limits
 
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.

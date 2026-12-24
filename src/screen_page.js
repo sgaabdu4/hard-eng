@@ -230,6 +230,7 @@
     parts: partFacts,
     places: targets.map(place),
     overflow,
-    objects: window[Symbol.for("hard-eng")] ?? [],
+    objects: window[Symbol.for("hard-eng")]?.objects ?? [],
+    refused: window[Symbol.for("hard-eng")]?.refused ?? [],
   });
 })(TARGETS)

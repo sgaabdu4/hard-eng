@@ -265,6 +265,16 @@ struct PageData {
     overflow: Vec<OverflowData>,
     /// The content of each object that was thrown or logged as an error.
     objects: Vec<String>,
+    /// Each script, style and image that the page did not use, although it got it.
+    refused: Vec<RefusedData>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RefusedData {
+    kind: String,
+    /// `inline` for the text of the page itself.
+    address: String,
 }
 
 #[derive(Deserialize)]
@@ -412,7 +422,9 @@ pub fn capture(
         }
     };
     errors.extend(page.objects.iter().map(|text| error(text, asked.origin)));
-    errors.extend(requests);
+    let (requests, told) = requests;
+    let refused = refused(asked.origin, &page.refused, &told).map_err(|why| vec![why])?;
+    errors.extend(requests.into_iter().chain(refused));
     let mut unread = BTreeSet::from_iter(visit_faults(asked, &page));
     let look = page.look;
     if !is_digest(&look) {
@@ -538,8 +550,9 @@ fn error(text: &str, origin: &str) -> Fault {
 }
 
 /// Each different request of the page that failed. The page itself ends a request without a status, so that is no fault.
-fn requests(origin: &str, answer: &str) -> Result<BTreeSet<Fault>, Unread> {
+fn requests(origin: &str, answer: &str) -> Result<(BTreeSet<Fault>, BTreeSet<String>), Unread> {
     let told: RequestsData = data(answer)?;
+    let mut addresses = BTreeSet::new();
     let failed = told.requests.into_iter().filter_map(|request| {
         let kind = match request.resource_type.as_str() {
             "Script" => RequestKind::Script,
@@ -561,16 +574,61 @@ fn requests(origin: &str, answer: &str) -> Result<BTreeSet<Fault>, Unread> {
         if status < 400 && !is_page && !is_lost {
             return None;
         }
-        let address = request.url.replace(origin, "");
-        let address = address.split(['?', '#']).next().unwrap_or_default();
+        let address = short_address(&request.url, origin);
         let text = format!("{} {address} {kind:?} {status}", request.method);
+        addresses.insert(address);
         Some(Fault::FailedRequest {
             digest: sha256_hex(text.as_bytes()),
             kind,
             status,
         })
     });
-    Ok(failed.collect())
+    let failed = failed.collect();
+    Ok((failed, addresses))
+}
+
+/// The address without the one of the app and without a query.
+fn short_address(address: &str, origin: &str) -> String {
+    let address = address.replace(origin, "");
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    address.to_owned()
+}
+
+/// A file counts once, and not when its request failed already. Each text of the page itself counts.
+fn refused(
+    origin: &str,
+    all: &[RefusedData],
+    told: &BTreeSet<String>,
+) -> Result<BTreeSet<Fault>, Unread> {
+    let mut texts: BTreeMap<RequestKind, usize> = BTreeMap::new();
+    let mut found = BTreeSet::new();
+    for one in all {
+        let kind = match one.kind.as_str() {
+            "script" => RequestKind::Script,
+            "stylesheet" => RequestKind::Stylesheet,
+            "image" => RequestKind::Image,
+            "font" => RequestKind::Font,
+            "data" => RequestKind::Data,
+            _ => return Err(Unread::AnswerForm),
+        };
+        let place = match one.address.split_once(':') {
+            None => {
+                let count = texts.entry(kind).or_default();
+                *count += 1;
+                format!("{} {count}", one.address)
+            }
+            Some(("http" | "https", _)) => short_address(&one.address, origin),
+            Some((other, _)) => other.to_owned(),
+        };
+        if !told.contains(&place) {
+            found.insert(Fault::FailedRequest {
+                digest: sha256_hex(format!("refused {place} {kind:?}").as_bytes()),
+                kind,
+                status: 0,
+            });
+        }
+    }
+    Ok(found)
 }
 
 /// The error without the address of the app, without stack lines and without places in a file, as these differ between two builds.
@@ -625,7 +683,11 @@ fn ends_with_file(text: &str) -> bool {
         "tsx", "vue",
     ];
     let is_edge = |c: char| c.is_whitespace() || "()\"'`/".contains(c);
-    let word = text.rsplit(is_edge).next().unwrap_or_default();
+    // No file name is longer, and a long line with no space would be read again at each of its marks.
+    const LONGEST: usize = 256;
+    let end = text.chars().rev().take(LONGEST);
+    let word: Vec<char> = end.take_while(|c| !is_edge(*c)).collect();
+    let word: String = word.into_iter().rev().collect();
     let word = word.split(['?', '#']).next().unwrap_or_default();
     word.rsplit_once('.')
         .is_some_and(|(name, end)| !name.is_empty() && ENDINGS.contains(&end))

@@ -9,7 +9,7 @@ use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "hard-eng-screen 3";
+const FORMAT: &str = "hard-eng-screen 4";
 
 pub struct Sources {
     /// The digest of all that the app is built from and serves: files, settings and data. The same for `head`.
@@ -77,7 +77,8 @@ struct Record {
 }
 
 impl KeptApp<'_> {
-    fn key(&self, shown: &Shown<'_>) -> String {
+    /// A state whose click is not proved to do something has a key of its own.
+    fn key(&self, shown: &Shown<'_>, is_proved: bool) -> String {
         let mut text = String::new();
         let mut line = |words: &[&str]| {
             for word in words {
@@ -103,7 +104,11 @@ impl KeptApp<'_> {
         line(&["width", &shown.width.to_string()]);
         line(&["route", shown.route]);
         if let Some((name, steps)) = shown.state {
-            line(&["state", name]);
+            line(&[
+                "state",
+                name,
+                if is_proved { "proved" } else { "not proved" },
+            ]);
             for step in steps {
                 line(&step.words());
             }
@@ -112,8 +117,16 @@ impl KeptApp<'_> {
     }
 
     /// An entry that is not there, is damaged or is of another screen is a miss.
-    pub(crate) fn read(&self, shown: &Shown<'_>) -> Option<Capture> {
-        let Lookup::Report(bytes) = self.store.lookup(&self.key(shown)) else {
+    pub(crate) fn read(&self, shown: &Shown<'_>, is_proved: bool) -> Option<Capture> {
+        let found = self.entry(shown, true);
+        if is_proved {
+            return found;
+        }
+        found.or_else(|| self.entry(shown, false))
+    }
+
+    fn entry(&self, shown: &Shown<'_>, is_proved: bool) -> Option<Capture> {
+        let Lookup::Report(bytes) = self.store.lookup(&self.key(shown, is_proved)) else {
             return None;
         };
         let record: Record = serde_json::from_slice(&bytes).ok()?;
@@ -134,7 +147,7 @@ impl KeptApp<'_> {
     }
 
     /// A capture that cannot be stored is taken again by the next run.
-    pub(crate) fn save(&self, shown: &Shown<'_>, capture: &Capture) {
+    pub(crate) fn save(&self, shown: &Shown<'_>, is_proved: bool, capture: &Capture) {
         let record = Record {
             format: FORMAT.into(),
             look: capture.look.clone(),
@@ -143,7 +156,7 @@ impl KeptApp<'_> {
             facts: capture.facts.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {
-            let _ = self.store.save_report(&self.key(shown), &bytes);
+            let _ = self.store.save_report(&self.key(shown, is_proved), &bytes);
         }
     }
 }
