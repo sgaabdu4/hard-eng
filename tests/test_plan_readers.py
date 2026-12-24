@@ -411,3 +411,61 @@ def test_regression_logic_is_a_logic_row(
         assert regressions(sections)
     write(tmp_path, "tests/test_tax.py", "from x import WidgetTester\n")
     assert journey_row_errors(path, content)
+
+
+JOB_HEADER = "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+JOB_PROOF = "Observe the configured command exit"
+NEEDS_JOBS = (
+    "a plan with a screen change needs a table headed "
+    "`| Role | Job on the screen | Proof row |` with one row for each job of each "
+    "user role; Proof row holds exact words of the Acceptance + steps line that "
+    "proves the job"
+)
+
+
+@pytest.mark.parametrize(
+    ("table", "problem"),
+    [
+        ("", NEEDS_JOBS),
+        (JOB_HEADER, NEEDS_JOBS),
+        (f"```\n{JOB_HEADER}| A | b | {JOB_PROOF} |\n```\n", NEEDS_JOBS),
+        (f"{JOB_HEADER}| Visitor | Read it |  |\n", "Visitor | Read it |"),
+        (f"{JOB_HEADER}| Visitor |  | {JOB_PROOF} |\n", "| Visitor |"),
+        (f"{JOB_HEADER}|  | Read it | {JOB_PROOF} |\n", "| Read it"),
+        (f"{JOB_HEADER}| Visitor | Read it | words of no row |\n", "words of no row"),
+        (f"{JOB_HEADER}| Visitor | Read it | {JOB_PROOF} |\n", None),
+        (f"{JOB_HEADER}| Visitor | Read it | `{JOB_PROOF}` |\n", None),
+    ],
+)
+def test_a_screen_plan_needs_each_role_job_and_proof_row(
+    tmp_path: Path, visual_plan: str, table: str, problem: str | None
+) -> None:
+    import plans
+
+    path = tmp_path / "PLAN.md"
+    ready = ready_plan(visual_plan).replace(
+        "## Sources + coverage", f"{table}## Sources + coverage"
+    )
+    path.write_text(ready)
+    assert plans.validate_plan(path, changed=False) == "Ready"
+    path.write_text(ready.replace("Status: Ready", "Status: Draft"))
+    assert plans.validate_plan(path) == "Draft"
+    path.write_text(ready)
+    if problem is None:
+        assert plans.validate_plan(path) == "Ready"
+        return
+    with pytest.raises(ValueError) as error:
+        plans.validate_plan(path)
+    assert str(error.value) == (
+        problem
+        if problem == NEEDS_JOBS
+        else "a role and job row needs a role, a job and exact words of an "
+        f"Acceptance + steps line: {table.splitlines()[-1]}"
+    )
+
+
+def test_the_template_holds_the_role_job_table() -> None:
+    template = Path(__file__).resolve().parents[1] / (
+        ".agents/skills/he-plan/templates/PLAN.md"
+    )
+    assert JOB_HEADER in template.read_text()
