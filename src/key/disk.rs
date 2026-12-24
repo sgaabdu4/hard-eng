@@ -397,9 +397,14 @@ pub(super) struct Scope<'a> {
 }
 
 enum Nested {
-    /// Another working tree of the same repository.
+    /// Another working tree of the same repository, where no tool looks for files by itself.
     Checkout,
     Repository,
+}
+
+fn is_in_dot_folder(path: &Path) -> bool {
+    path.iter()
+        .any(|name| name.as_encoded_bytes().starts_with(b"."))
 }
 
 impl<'a> Scope<'a> {
@@ -426,7 +431,8 @@ impl<'a> Scope<'a> {
             .strip_prefix("gitdir: ")?
             .trim_end_matches(['\n', '\r']);
         let place = git.parent()?.join(place).canonicalize().ok();
-        let is_linked = place.as_deref().and_then(Path::parent) == Some(checkouts);
+        let is_linked = place.as_deref().and_then(Path::parent) == Some(checkouts)
+            && is_in_dot_folder(git.parent()?.strip_prefix(self.root).ok()?);
         Some(if is_linked {
             Nested::Checkout
         } else {
