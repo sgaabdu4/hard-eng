@@ -70,11 +70,25 @@ fn requirements(version: &str, hash: &str) -> String {
 
 type Lock = fn(&str, &str) -> String;
 
+/// The file, its package, the good and the bad hashes, and the start of the reason.
+type Row<'a> = (
+    &'static str,
+    &'static str,
+    Lock,
+    &'a [String],
+    &'a [String],
+    String,
+);
+
+fn part(text: &str, of: std::ops::Range<usize>) -> &str {
+    text.get(of).unwrap_or_default()
+}
+
 #[test]
 fn a_hash_has_the_word_and_the_length_of_its_lock() {
-    let hex = full("«a1»");
+    let hex = full("«kl»");
     let upper = hex.to_uppercase();
-    let (short, long) = (&hex[1..], format!("{hex}a"));
+    let (short, long) = (part(&hex, 1..64), format!("{hex}a"));
     let of_uv = |digest: &str| format!("sha256:{digest}");
     let base = full("sha512-‹a1›");
     let digest = base.trim_start_matches("sha512-");
@@ -95,7 +109,7 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
         of_uv(&hex.to_uppercase()),
         of_uv(&format!("{hex}{hex}")),
         format!("sha512:{hex}"),
-        format!("md5:{}", &hex[..32]),
+        format!("md5:{}", part(&hex, 0..32)),
         format!("sha0:{hex}"),
     ];
     let none_npm = [
@@ -105,7 +119,7 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
         "sha0-zzz".into(),
         digest.into(),
         format!("sha256-{digest}"),
-        format!("sha512-{}", &digest[4..]),
+        format!("sha512-{}", part(digest, 4..88)),
         format!("sha512-{}", digest.replace('=', "A")),
         // The last sign holds bits that no byte takes, so this is another text of the same hash.
         base.replace("A==", "B=="),
@@ -126,7 +140,7 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
     ];
     let good_uv = [
         of_uv(&hex),
-        format!("sha384:{hex}{}", &hex[..32]),
+        format!("sha384:{hex}{}", part(&hex, 0..32)),
         format!("sha512:{hex}{hex}"),
     ];
     let good_npm = [
@@ -141,7 +155,7 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
     let known = "has no known form of";
     let bun_form =
         "changes the entry a, which is no package of the standard registry in the known form";
-    let rows: [(&str, &str, Lock, &[String], &[String], String); 7] = [
+    let rows: [Row<'_>; 7] = [
         (
             "Cargo.lock",
             "a",
@@ -208,8 +222,11 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
             assert_eq!(judged(hash), Ok(wanted), "{path} {hash}");
         }
         for hash in none {
-            let got = judged(hash).expect_err(&format!("{path} {hash:?}"));
-            assert!(got.starts_with(&format!("{path} {why}")), "{hash:?}: {got}");
+            let got = judged(hash);
+            let is_no = got
+                .as_ref()
+                .is_err_and(|got| got.starts_with(&format!("{path} {why}")));
+            assert!(is_no, "{hash:?}: {got:?}");
         }
     }
 }

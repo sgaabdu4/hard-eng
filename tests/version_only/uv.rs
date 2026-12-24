@@ -226,7 +226,7 @@ fn another_change_of_a_python_lock_is_a_no() {
         ),
         no(
             "a version whose hash stays",
-            &FLASK[..3],
+            &[&FLASK[..3], &[(LOCKED, "36/flask-3.0.0", "36/flask-3.1.0")]].concat(),
             "py/uv.lock has the hash of another version for flask@3.1.0",
         ),
         no(

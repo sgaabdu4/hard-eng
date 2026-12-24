@@ -1,3 +1,4 @@
+use super::hash::is_of_python;
 use super::number::{Version, rises};
 use super::tables::Moved;
 use std::collections::BTreeSet;
@@ -51,10 +52,7 @@ pub(super) fn is_package(text: &str) -> bool {
 
 fn hash(word: &str) -> Option<&str> {
     let hash = word.strip_prefix("--hash=")?;
-    let (kind, digest) = hash.split_once(':')?;
-    let is_known = matches!(kind, "sha256" | "sha384" | "sha512");
-    let is_hex = !digest.is_empty() && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
-    (is_known && is_hex).then_some(hash)
+    is_of_python(hash).then_some(hash)
 }
 
 fn pin(line: &str) -> Option<Pin<'_>> {
@@ -117,7 +115,18 @@ fn moved(was: &Pin<'_>, is: &Pin<'_>) -> Result<Option<Moved>, String> {
     Ok(Some((name.into(), was.version.into(), is.version.into())))
 }
 
+/// pip starts a new line at some of them, and this program does not.
+fn has_control(text: &str) -> bool {
+    let is_stray = |sign: char| {
+        sign.is_control() && !matches!(sign, '\n' | '\t') || matches!(sign, '\u{2028}' | '\u{2029}')
+    };
+    text.replace("\r\n", "\n").contains(is_stray)
+}
+
 pub(super) fn moves(before: &str, after: &str) -> Result<Vec<Moved>, String> {
+    if has_control(before) || has_control(after) {
+        return Err("holds a control character".into());
+    }
     let (old, new) = (joined(before), joined(after));
     if old.len() != new.len() {
         return Err("adds or removes a line".into());

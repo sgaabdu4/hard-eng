@@ -1,4 +1,5 @@
 use super::graph_lock::{self, Edge, Node};
+use super::hash::{is_of_npm, is_sha256};
 use super::number::{SIGNS, fits, locked, rises, same_range};
 use super::tables::{Moved, fields, objects};
 use crate::plain::Object;
@@ -186,13 +187,19 @@ impl<'a> Lock<'a> {
             }
         }
         let hash = rest.get("integrity").and_then(Value::as_str);
+        let is_hash = if registry == "jsr:" {
+            is_sha256
+        } else {
+            is_of_npm
+        };
         let known = ["integrity", "bin", "scripts", "os", "cpu", "optionalPeers"];
         Some(Node {
             name: format!("{registry}{name}"),
             version: without_peers(version).to_owned(),
             source: registry.to_owned(),
             is_published: true,
-            is_known: hash.is_some() && rest.keys().all(|name| known.contains(&name.as_str())),
+            is_known: hash.is_some_and(is_hash)
+                && rest.keys().all(|name| known.contains(&name.as_str())),
             hashes: hash.map(str::to_owned).into_iter().collect(),
             hosts: BTreeSet::new(),
             rest,

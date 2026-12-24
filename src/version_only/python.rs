@@ -1,4 +1,5 @@
 use super::graph_lock::{self, Edge, Node};
+use super::hash::is_of_python;
 use super::number::rises;
 use super::requirements::is_package;
 use super::tables::{Moved, fields, objects};
@@ -91,6 +92,52 @@ fn host(file: &Value) -> Option<String> {
     Some(host.to_owned())
 }
 
+/// A name as Python compares it: case and the kind of a separator do not count.
+fn plain_name(text: &str) -> String {
+    let parts = text.split(['-', '_', '.']).filter(|part| !part.is_empty());
+    parts.collect::<Vec<_>>().join("-").to_ascii_lowercase()
+}
+
+/// A version as Python compares it: no zeros in front of a number, and none as the last parts.
+fn plain_version(text: &str) -> (Vec<String>, String) {
+    let (version, local) = text.split_once('+').unwrap_or((text, ""));
+    let mut parts: Vec<String> = version
+        .split('.')
+        .map(|part| match part.trim_start_matches('0') {
+            "" => "0".to_owned(),
+            rest => rest.to_owned(),
+        })
+        .collect();
+    while parts.last().is_some_and(|part| part == "0") {
+        parts.pop();
+    }
+    (parts, plain_name(local))
+}
+
+/// If the file name of the address is that of this package and version.
+fn is_named(file: &Value, name: &str, version: &str) -> bool {
+    let read = || {
+        let address = file.get("url")?.as_str()?;
+        let (address, _) = address.split_once(['?', '#']).unwrap_or((address, ""));
+        let held = address.rsplit('/').next()?.replace("%2B", "+");
+        let (own, held) = if let Some(wheel) = held.strip_suffix(".whl") {
+            let parts: Vec<&str> = wheel.split('-').collect();
+            let (5 | 6, [own, held, ..]) = (parts.len(), parts.as_slice()) else {
+                return None;
+            };
+            ((*own).to_owned(), (*held).to_owned())
+        } else {
+            let mut ends = [".tar.gz", ".zip", ".tar.bz2", ".tar.xz", ".tgz"].iter();
+            let source = ends.find_map(|end| held.strip_suffix(end))?;
+            let (own, held) = source.rsplit_once('-')?;
+            (own.to_owned(), held.to_owned())
+        };
+        let is_package = plain_name(&own) == plain_name(name);
+        Some(is_package && plain_version(&held) == plain_version(version))
+    };
+    read() == Some(true)
+}
+
 fn node(value: &Value) -> Option<Node> {
     let mut rest = value.as_object()?.clone();
     let mut text = |name: &str| rest.remove(name)?.as_str().map(str::to_owned);
@@ -123,13 +170,20 @@ fn node(value: &Value) -> Option<Node> {
         .map(|file| file.get("hash")?.as_str().map(str::to_owned));
     let hashes: Option<Vec<String>> = hashes.collect();
     let hosts: Option<BTreeSet<String>> = files.iter().map(|file| host(file)).collect();
+    let are_named = files.iter().all(|file| is_named(file, &name, &version));
+    let are_hashed = hashes.iter().flatten().all(|hash| is_of_python(hash));
     let has_known = rest.keys().all(|name| name == "sdist" || name == "wheels");
     Some(Node {
         name,
         version,
         source: source.to_string(),
         is_published,
-        is_known: has_known && !files.is_empty() && hashes.is_some() && hosts.is_some(),
+        is_known: has_known
+            && !files.is_empty()
+            && are_named
+            && hashes.is_some()
+            && are_hashed
+            && hosts.is_some(),
         hashes: hashes.unwrap_or_default(),
         hosts: hosts.unwrap_or_default(),
         rest,
