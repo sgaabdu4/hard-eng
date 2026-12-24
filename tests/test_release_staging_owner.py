@@ -1,9 +1,14 @@
 """One run owns staging from its deploy to the end of its smoke test, in a GitHub workflow and a GitLab pipeline (#1665)."""
 
+import json
+from collections import Counter
 from pathlib import Path
 
+import debt
+import debt_rules
 import pytest
-from release_deploys import release_hits
+import whole_project
+from conftest import git
 from release_fixture import (
     NEVER_ON_MAIN,
     PIPELINE,
@@ -17,7 +22,13 @@ released = pytest.fixture(released_root)
 
 PUSH = "  push:\n    branches: [develop]\n"
 OWNED = "concurrency: staging\n"
-OWNS = "no one run owns staging"
+HEADER = "CI staging owner"
+PROD = ".github/workflows/prod.yml"
+PRODUCTION = (
+    "on:\n  push:\n    branches: [main]\njobs:\n  web:\n"
+    "    runs-on: ubuntu-latest\n    environment: production\n"
+)
+OTHER = ".github/workflows/other.yml"
 
 
 def workflow(
@@ -51,8 +62,32 @@ def pipeline(deploy: str = "", after: str = "", head: str = "") -> str:
     )
 
 
+def kinds(root: Path, files: dict[str, str]) -> list[tuple[str, list[str]]]:
+    texts = {PROD: PRODUCTION, **files, "hard-eng.gates.json": gates()}
+    return [
+        (header, hits)
+        for header, hits in whole_project.workflow_kinds(root, texts, set())
+        if header.startswith("CI ")
+    ]
+
+
+def owned(root: Path, files: dict[str, str]) -> list[str]:
+    return [
+        hit
+        for header, hits in kinds(root, files)
+        if header.split(":")[0] == HEADER
+        for hit in hits
+    ]
+
+
 def found(root: Path, name: str, text: str) -> list[str]:
-    return [hit for hit in release_hits(root, {name: text}, gates()) if OWNS in hit]
+    return owned(root, {name: text})
+
+
+def place(name: str, text: str, job: str = "deploy") -> str:
+    lines = text.split("\n")
+    head = f"  {job}:" if name != PIPELINE else f"{job}:"
+    return f"{name}:{lines.index(head) + 1}: "
 
 
 ON_DEPLOY = "    concurrency: staging\n"
@@ -95,7 +130,9 @@ def test_a_github_staging_deploy_that_no_run_owns_is_a_finding(
 ) -> None:
     lines = found(released, WORKFLOW, text)
     assert len(lines) == 1
-    assert lines[0].startswith(f"{WORKFLOW}: job `deploy` deploys to staging")
+    assert lines[0].startswith(
+        place(WORKFLOW, text) + "job `deploy` deploys to staging"
+    )
     assert "compare the served revision with its own commit" in lines[0]
 
 
@@ -130,8 +167,11 @@ def test_a_gitlab_staging_deploy_that_no_run_owns_is_a_finding(
 ) -> None:
     lines = found(released, PIPELINE, text)
     assert len(lines) == 1
-    assert lines[0].startswith(f"{PIPELINE}: job `deploy` deploys to staging")
+    assert lines[0].startswith(
+        place(PIPELINE, text) + "job `deploy` deploys to staging"
+    )
     assert "`resource_group`" in lines[0]
+    assert "`oldest_first`" in lines[0]
 
 
 @pytest.mark.parametrize(
@@ -198,3 +238,174 @@ def test_a_right_set_up_of_staging_ownership_passes(
     released: Path, name: str, text: str
 ) -> None:
     assert found(released, name, text) == []
+
+
+BOTH = PUSH + "  pull_request:\n    branches: [develop]\n"
+TARGET = PUSH + "  pull_request_target:\n    branches: [develop]\n"
+TWO = "  push:\n    branches: [develop, release]\n"
+ONLY_DEVELOP = "    if: github.ref == 'refs/heads/develop'\n"
+CANCELS = [
+    "${{ github.event_name == 'pull_request' }}",
+    "${{ github.event_name != 'push' }}",
+    "${{ github.ref != 'refs/heads/develop' }}",
+]
+
+
+@pytest.mark.parametrize("cancel", CANCELS, ids=["request", "not-push", "not-develop"])
+def test_a_pull_request_run_that_shares_the_group_can_cancel_the_deploy(
+    released: Path, cancel: str
+) -> None:
+    shared = workflow(top=mapping(cancel=cancel), on=BOTH)
+    assert len(found(released, WORKFLOW, shared)) == 1
+    for group in (
+        "staging-${{ github.ref }}",
+        "staging-${{ github.head_ref || github.ref }}",
+        "staging-${{ github.event.pull_request.number || github.ref }}",
+    ):
+        apart = workflow(top=mapping(group, cancel), on=BOTH)
+        assert found(released, WORKFLOW, apart) == []
+
+
+def test_a_target_event_run_has_the_ref_of_the_base_branch(released: Path) -> None:
+    cancel = CANCELS[1]
+    text = workflow(
+        top=mapping("staging-${{ github.ref }}", cancel),
+        on=TARGET,
+    )
+    assert len(found(released, WORKFLOW, text)) == 1
+    apart = workflow(
+        top=mapping("staging-${{ github.head_ref || github.ref }}", cancel), on=TARGET
+    )
+    assert found(released, WORKFLOW, apart) == []
+
+
+def test_two_workflows_with_different_groups_name_each_file(released: Path) -> None:
+    files = {
+        WORKFLOW: workflow(top="concurrency: a\n"),
+        OTHER: workflow(top="concurrency: b\n"),
+    }
+    lines = owned(released, files)
+    assert len(lines) == 2
+    for line in lines:
+        assert f"`{WORKFLOW}` job `deploy` holds `a`" in line
+        assert f"`{OTHER}` job `deploy` holds `b`" in line
+    same = {WORKFLOW: workflow(top=OWNED), OTHER: workflow(top=OWNED)}
+    assert owned(released, same) == []
+    named = "concurrency: staging-${{ github.workflow }}\n"
+    own = {WORKFLOW: workflow(top=named), OTHER: workflow(top=named)}
+    assert len(owned(released, own)) == 2
+
+
+def test_a_group_of_the_ref_does_not_own_staging_for_two_branches(
+    released: Path,
+) -> None:
+    top = mapping("staging-${{ github.ref }}")
+    [line] = found(released, WORKFLOW, workflow(top=top, on=TWO))
+    assert "one group with no branch name" in line
+    one = workflow(top=top, job=ONLY_DEVELOP, on=TWO)
+    assert found(released, WORKFLOW, one) == []
+    assert found(released, WORKFLOW, workflow(top=OWNED, on=TWO)) == []
+
+
+STAGES = "stages: [ship, check, live]\n"
+HELD = "  resource_group: s\n"
+
+
+def staged_pipeline(test: str = "", more: str = "") -> str:
+    return (
+        f"{STAGES}deploy:\n  stage: ship\n  environment: staging\n{HELD}"
+        f"  script: ./deploy.sh\njourneys:\n  stage: check\n{test}"
+        f"  script: ./journeys.sh\n{more}"
+    )
+
+
+def test_a_later_stage_job_with_no_needs_runs_after_the_deploy(
+    released: Path,
+) -> None:
+    [line] = found(released, PIPELINE, staged_pipeline())
+    assert "`journeys` ends" in line
+    assert found(released, PIPELINE, staged_pipeline(HELD)) == []
+    assert found(released, PIPELINE, staged_pipeline("  needs: []\n")) == []
+
+
+def test_a_production_job_is_not_a_test_of_staging(released: Path) -> None:
+    production = (
+        "web:\n  stage: live\n  environment: production\n"
+        "  resource_group: production\n  script: ./deploy.sh\n"
+    )
+    after = "smoke:\n  stage: live\n  needs: [web]\n  script: ./smoke.sh\n"
+    assert found(released, PIPELINE, staged_pipeline(HELD, production + after)) == []
+    needs = (
+        "  web:\n    needs: deploy\n    runs-on: ubuntu-latest\n"
+        "    environment: production\n"
+    )
+    text = workflow(job=ON_DEPLOY, extra=needs)
+    assert found(released, WORKFLOW, text) == []
+
+
+def test_a_job_of_requests_alone_is_not_judged(released: Path) -> None:
+    base = workflow(on=BOTH, job="    if: github.base_ref == 'develop'\n")
+    assert found(released, WORKFLOW, base) == []
+    rules = (
+        '  rules:\n    - if: $CI_PIPELINE_SOURCE == "merge_request_event"\n'
+        "    - when: never\n"
+    )
+    deploy = f"deploy:\n  environment: staging\n  script: ./deploy.sh\n{rules}"
+    assert found(released, PIPELINE, deploy) == []
+    assert found(released, PIPELINE, staged_pipeline(rules)) == []
+
+
+def recorded(
+    root: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
+) -> list[tuple[str, list[str]]]:
+    """Record the findings of `files` as an update does."""
+
+    def whole(*_: object) -> list[tuple[str, list[str]]]:
+        return kinds(root, files)
+
+    monkeypatch.setattr(whole_project, "whole_kinds", whole)
+    rules = debt_rules.rule_lines(root, None)
+    gate_lines: dict[str, int] = {}
+    record = {"version": 1, "gates": gate_lines, "rules": rules}
+    (root / debt.DEBT_FILE).write_text(json.dumps(record))
+    assert rules[HEADER].total() == len(owned(root, files))
+    return whole()
+
+
+def test_an_update_records_the_old_lines_and_new_ones_are_refused(
+    released: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(released, "init", "-q")
+    old = {WORKFLOW: workflow()}
+    now = recorded(released, monkeypatch, old)
+    assert all(
+        hits == []
+        for _, hits in debt_rules.recorded_rules(released, now, {}, None, None)
+    )
+    new = kinds(released, {**old, OTHER: workflow()})
+    left = debt_rules.recorded_rules(released, new, {}, None, None)
+    assert Counter(len(hits) for _, hits in left if hits) == {1: 1}
+    number = int(place(WORKFLOW, old[WORKFLOW]).split(":")[1])
+    added = {WORKFLOW: [(number, "  deploy:")]}
+    edited = debt_rules.recorded_rules(
+        released, now, added, None, None, check_fixed=False
+    )
+    assert [hits for _, hits in edited if hits] == [owned(released, old)]
+
+
+def test_an_environment_expression_names_the_branch_that_deploys_staging(
+    released: Path,
+) -> None:
+    both = "  push:\n    branches: [develop, main]\n"
+    top = mapping("staging-${{ github.ref }}")
+    for chosen in (
+        "${{ github.ref == 'refs/heads/develop' && 'staging' || 'production' }}",
+        "${{ github.ref_name == 'main' && 'production' || 'staging' }}",
+    ):
+        text = workflow(top=top, on=both, environment=f'"{chosen}"')
+        assert found(released, WORKFLOW, text) == []
+        smoke = workflow(
+            job=ON_DEPLOY, on=both, environment=f'"{chosen}"', extra=journeys()
+        )
+        [line] = found(released, WORKFLOW, smoke)
+        assert "`journeys` ends" in line
