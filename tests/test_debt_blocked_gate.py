@@ -260,16 +260,16 @@ def test_the_check_names_the_failed_tests_gate_where_adopt_would_change_nothing(
 def test_a_record_that_lacks_the_preview_lines_gets_them_from_the_printed_command(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    project = Project(runner, tmp_path, monkeypatch)
+    project = Project(runner, tmp_path, monkeypatch, held=[COMPLEX])
     base = project.update("b")
-    (tmp_path / DEBT_FILE).unlink()
+    lacking = Record({KEY: Counter([COMPLEX])}, {}, [(1, 0)])
+    (tmp_path / DEBT_FILE).write_text(lacking.text())
     project.amend()
     refused = project.refusal(base)
     assert (
         "lacks 2 it finds; run `python3 .hooks/hard-eng.py adopt --update`" in refused
     )
-    (tmp_path / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
-    assert project.adopt() == DEAD
+    assert project.adopt() == sorted([*DEAD, COMPLEX])
     project.amend()
     assert project.refusal(base) == TESTS_LINE
 
