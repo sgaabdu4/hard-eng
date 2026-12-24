@@ -49,6 +49,7 @@ pub mod fallow;
 mod fault_index;
 mod first_scan;
 mod flutter_version;
+mod fold;
 mod foreign;
 pub mod forms;
 pub mod git;

@@ -25,7 +25,7 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 /// and the finding of a project with no local backend names `stack`.
 /// `branch-rules` and `pipeline` are for a host, a refused push names `fold`, and the guard names `request write`.
 /// The turn end names `learn` itself.
-pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
+pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | fold --base <commit> [--preview] [--max <count>] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -80,6 +80,7 @@ fn command(args: &[String]) -> ExitCode {
             eprintln!("usage: hard-eng {}", usage_of("pipeline"));
             ExitCode::from(2)
         }
+        ["fold", rest @ ..] => crate::fold::command(rest),
         ["tidy", rest @ ..] => crate::tidy::command(rest),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
