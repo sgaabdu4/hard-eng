@@ -652,6 +652,7 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
 
 #[derive(Default)]
 struct Suite {
+    name: String,
     root: bool,
     tests: usize,
     declared_failures: Option<usize>,
@@ -665,6 +666,8 @@ struct Suite {
 
 #[derive(Default)]
 struct Case {
+    /// The names of the suites around it, below the one of the file.
+    groups: Vec<String>,
     name: String,
     file: Option<String>,
     line: Option<u32>,
@@ -731,6 +734,7 @@ impl JunitState {
                     return Err("a suite has no tests count".into());
                 }
                 self.suites.push(Suite {
+                    name: attrs.get("name").cloned().unwrap_or_default(),
                     root,
                     declared_tests: declared,
                     declared_failures: count_attribute(&attrs, "failures")?,
@@ -744,7 +748,9 @@ impl JunitState {
                     return Err("a test case is outside a suite".into());
                 }
                 let attrs = attributes(start)?;
+                let around = self.suites.iter().filter(|suite| !suite.root).skip(1);
                 self.case = Some(Case {
+                    groups: around.map(|suite| suite.name.clone()).collect(),
                     name: attrs
                         .get("name")
                         .filter(|name| !name.trim().is_empty())
@@ -843,6 +849,17 @@ pub enum CaseEnd {
 
 /// Each case of the report with its name, in the order of the report.
 pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
+    let named = |case: GroupedCase| (case.title, case.end);
+    Ok(grouped_cases(text)?.into_iter().map(named).collect())
+}
+
+pub(crate) struct GroupedCase {
+    pub(crate) groups: Vec<String>,
+    pub(crate) title: String,
+    pub(crate) end: CaseEnd,
+}
+
+pub(crate) fn grouped_cases(text: &str) -> Result<Vec<GroupedCase>, String> {
     let end = |case: &Case| match case {
         Case { errored: true, .. } => CaseEnd::Failed(None),
         Case { failed: true, .. } => CaseEnd::Failed(case.kind.clone()),
@@ -851,7 +868,11 @@ pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
     };
     let named = |case: Case| {
         let end = end(&case);
-        (case.name, end)
+        GroupedCase {
+            groups: case.groups,
+            title: case.name,
+            end,
+        }
     };
     Ok(read_junit(text)?.into_iter().map(named).collect())
 }
