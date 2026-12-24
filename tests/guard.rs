@@ -1447,6 +1447,7 @@ fn without_an_answer_of_git_only_the_two_usual_base_branches_are_guarded() -> Te
         ("git push --force origin main", true, true),
         ("git push --force-with-lease origin feature", false, false),
         ("git push origin develop", false, false),
+        ("gh pr merge 5", true, true),
     ];
     for (command, answered, silent) in rows {
         for (env, refused) in [
