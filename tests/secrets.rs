@@ -899,6 +899,37 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
 }
 
 #[test]
+fn a_zip_file_that_holds_more_than_its_entries_is_named() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-zip-more")?;
+    let zip = zipped(&[("one.env", b"a = 1\n"), ("two.env", b"b = 1\n")])?;
+    let gz = gzipped(b"a = 1\n")?;
+    let mut same_name = zip.clone();
+    while let Some(at) = same_name.windows(7).position(|name| name == b"two.env") {
+        same_name.splice(at..at + 7, *b"one.env");
+    }
+    for (name, content, why) in [
+        (
+            "behind.zip",
+            [zip.as_slice(), &gz].concat(),
+            "behind its end",
+        ),
+        (
+            "behind.run",
+            [BEFORE, zip.as_slice(), b"\n"].concat(),
+            "behind its end",
+        ),
+        ("same.zip", same_name, "two members with one name"),
+    ] {
+        project.write(name, &content)?;
+        let outcome = project.scan(&added(&[], &[name]));
+        says(&outcome, name);
+        says(&outcome, why);
+    }
+    assert!(project.given("args").is_err(), "the scanner started");
+    Ok(())
+}
+
+#[test]
 fn a_marked_utf16_file_is_read_as_its_text() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-utf16")?;
     let text = "a = 1\n";
