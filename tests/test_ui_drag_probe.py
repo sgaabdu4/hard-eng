@@ -63,7 +63,9 @@ def good_log() -> Log:
         "grabbed": [40.0, 220.0],
         "changes": 0,
         "native": False,
-        "order": [3, 7, 7],
+        "order": [0, 1, 1],
+        "markers": [],
+        "grown": [0, 0],
     }
 
 
@@ -191,13 +193,13 @@ def test_an_item_under_a_sticky_header_does_not_cover_it() -> None:
 
 def test_a_drop_that_leaves_the_item_in_place_is_a_fault() -> None:
     log = good_log()
-    log["order"] = [3, 3, 7]
+    log["order"] = [0, 0, 1]
     assert [item for item in drag_faults(log) if "old place" in item]
 
 
 def test_a_drop_one_slot_off_the_target_is_a_fault() -> None:
     log = good_log()
-    log["order"] = [3, 6, 7]
+    log["order"] = [0, 1, 0]
     assert [item for item in drag_faults(log) if "not the target" in item]
 
 
