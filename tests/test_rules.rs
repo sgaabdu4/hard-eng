@@ -243,6 +243,16 @@ fn a_changed_complex_function_with_too_few_tests_is_named_and_an_untouched_one_i
     Ok(())
 }
 
+/// The other lines of the function are not tested, but no line of the change is its own.
+#[test]
+fn a_complex_function_of_which_only_the_format_changed_is_not_judged() -> Fine {
+    let mut repo = complex("rules-risk-format", &[1])?;
+    repo.edit(STEPS, |text| text.replacen("  if (", "    if   (", 1))?;
+    commit(&mut repo)?;
+    repo.edit(STEPS, |_| steps())?;
+    passes(&repo)
+}
+
 #[test]
 fn a_changed_complex_function_that_its_tests_run_whole_passes() -> Fine {
     let repo = complex("rules-risk-tested", &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10])?;

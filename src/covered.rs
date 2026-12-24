@@ -205,6 +205,19 @@ pub(crate) fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError
     from_added(loaded, &owed_added(loaded)?)
 }
 
+/// The changed lines without those that only the format changed. `None`: no file of `files` got the format.
+pub(crate) fn without_format(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    files: &BTreeSet<&str>,
+) -> Result<Option<Vec<Changed>>, CheckError> {
+    let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
+    match reformatted.narrowed(&owed_added(loaded)?, files)? {
+        Some(narrowed) => Ok(Some(from_added(loaded, &narrowed.added)?)),
+        None => Ok(None),
+    }
+}
+
 fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, CheckError> {
     let packages = loaded.pick.packages();
     let mut found: BTreeMap<String, Changed> = BTreeMap::new();

@@ -14,7 +14,7 @@ use crate::supply;
 use crate::test_calls;
 use crate::tools::{self, sha256_hex};
 use crate::verify;
-use crate::work::{CheckError, Job, Loaded, identity, io};
+use crate::work::{self, CheckError, Job, Loaded, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -64,6 +64,7 @@ pub(crate) struct Inputs<'a> {
     pub(crate) is_stored: bool,
     /// The changed lines, when the job for them already read them.
     pub(crate) changed: Option<&'a [Changed]>,
+    pub(crate) bun: &'a work::Tool,
 }
 
 pub(crate) enum Answer {
@@ -265,17 +266,26 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         for file in &judged {
             cover.entry(file.clone()).or_default();
         }
-        let keep = |file: &str, first: u32, last: u32| match touched.get(file) {
-            Some(Some(lines)) => lines.range(first..=last).next().is_some(),
-            Some(None) => true,
-            None => false,
-        };
         let units = loaded.pick.packages();
-        let scored = booking::run(&loaded.root, jobs::TEST_RULES, units, |lease| {
-            risk::run(&program, &loaded.root, &judged, &cover, keep, |command| {
-                lease.output(command)
+        let score = |touched: &Touched| {
+            let keep = |file: &str, first: u32, last: u32| match touched.get(file) {
+                Some(Some(lines)) => lines.range(first..=last).next().is_some(),
+                Some(None) => true,
+                None => false,
+            };
+            booking::run(&loaded.root, jobs::TEST_RULES, units.clone(), |lease| {
+                risk::run(&program, &loaded.root, &judged, &cover, keep, |command| {
+                    lease.output(command)
+                })
             })
-        })?;
+        };
+        let mut scored = score(&touched)?;
+        if let Outcome::Findings { locations, .. } = &scored {
+            let named = locations.iter().map(|place| place.file.as_str()).collect();
+            if let Some(changed) = covered::without_format(loaded, inputs.bun, &named)? {
+                scored = score(&touched_files(loaded, &changed))?;
+            }
+        }
         match scored {
             Outcome::Pass => {}
             Outcome::Findings { locations, .. } => findings.extend(locations),
