@@ -1006,6 +1006,116 @@ fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine
 }
 
 #[test]
+fn a_settings_file_that_extends_a_widened_one_keeps_its_own_files() -> Fine {
+    let own = "\"extends\": \"../tsconfig.json\"";
+    for (name, include, heir, wanted) in [
+        (
+            "own",
+            ",\n  \"include\": [\"src\"]",
+            ",\n  \"include\": [\"*.ts\"]",
+            ["[\"*.ts\"]", "[]"],
+        ),
+        (
+            "taken",
+            ",\n  \"include\": [\"src\", \"e2e\"]",
+            "",
+            ["[\"../src\",\"../e2e\"]", "[]"],
+        ),
+        ("open", "", "", ["[\"**/*\"]", "[]"]),
+    ] {
+        let held = settings(&format!(
+            "\"extends\": \"../../tsconfig.base.json\"{include}"
+        ));
+        let repo = widening(
+            &format!("setup-heir-{name}"),
+            &[
+                ("tsconfig.json", &held),
+                ("e2e/tsconfig.json", &format!("{{ {own}{heir} }}\n")),
+                ("e2e/page.ts", ONE),
+                (".tools/one.ts", ONE),
+                ("tools/two.ts", ONE),
+                ("tools/three.ts", ONE),
+            ],
+        )?;
+        let (_, said) = setup(&repo)?;
+        let base = parsed(&repo, "tsconfig.json")?.to_string();
+        assert!(base.contains(".tools/one.ts"), "{name}: {base} {said}");
+        let now = parsed(&repo, "e2e/tsconfig.json")?;
+        let lists = [&now["include"], &now["files"]].map(|list| list.to_string());
+        assert_eq!(lists, wanted, "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_of_bun_stays_out_of_a_list_with_the_types_of_another_runtime() -> Fine {
+    const TESTED: &str = "import { expect, test } from \"bun:test\";\ntest(\"one is one\", () => {\n  expect(1).toBe(1);\n});\n";
+    for (name, types) in [
+        ("package", "@cloudflare/workers-types"),
+        ("file", "./worker-configuration.d.ts"),
+    ] {
+        let held = settings(&format!(
+            "\"extends\": \"../../tsconfig.base.json\",\n  \"compilerOptions\": {{ \"types\": [\"{types}\"] }},\n  \"include\": [\"src\"]"
+        ));
+        let mut repo = widening(
+            &format!("setup-widen-workers-{name}"),
+            &[
+                ("tsconfig.json", &held),
+                ("worker-configuration.d.ts", "declare const HELD: string;\n"),
+                ("tests/a.test.ts", TESTED),
+                ("tests/b.ts", ONE),
+            ],
+        )?;
+        for test in ["clock", "list", "money", "text"] {
+            let path = format!("{SHARED_DIR}/src/{test}.test.ts");
+            fs::remove_file(repo.root.join(path))?;
+        }
+        commit(&mut repo)?;
+        types_of_node(&repo)?;
+        let types_folder = repo.root.join("node_modules/@cloudflare/workers-types");
+        fs::create_dir_all(&types_folder)?;
+        fs::write(
+            types_folder.join("index.d.ts"),
+            "declare const HELD: string;\n",
+        )?;
+        let (code, said) = setup(&repo)?;
+        assert_eq!(code, Some(1), "{name}: {said}");
+        let now = parsed(&repo, "tsconfig.json")?;
+        assert_eq!(now["compilerOptions"]["types"], serde_json::json!([types]));
+        let files = now["files"].to_string();
+        assert!(files.contains("tests/b.ts"), "{name}: {files}");
+        assert!(!files.contains("a.test.ts"), "{name}: {files}");
+        assert!(
+            said.contains("Next step: split packages/shared/tsconfig.json in three"),
+            "{name}: {said}"
+        );
+        // The step, done as it is told.
+        const EMIT: &str = "\"composite\": true, \"noEmit\": false, \"emitDeclarationOnly\": true";
+        let shared = repo.root.join(SHARED_DIR);
+        let text = fs::read_to_string(shared.join("tsconfig.json"))?;
+        let own = text.replacen("\"types\"", &format!("{EMIT}, \"types\""), 1);
+        support::write(&shared, "tsconfig.src.json", &own)?;
+        let bun = format!(
+            "{{ \"extends\": \"../tsconfig.src.json\", \"compilerOptions\": {{ \"types\": [\"bun\"], {EMIT} }}, \"files\": [], \"include\": [\".\", \"../src\"] }}\n"
+        );
+        support::write(&shared, "tests/tsconfig.json", &bun)?;
+        let split = "{ \"extends\": \"../../tsconfig.base.json\", \"files\": [], \"references\": [{ \"path\": \"./tsconfig.src.json\" }, { \"path\": \"./tests\" }] }\n";
+        support::write(&shared, "tsconfig.json", split)?;
+        support::write(
+            &shared,
+            "tests/a.test.ts",
+            &format!(
+                "import {{ addDays }} from \"../src/clock\";\n{TESTED}\ntest(\"day\", () => {{\n  expect(addDays).toBeDefined();\n}});\n"
+            ),
+        )?;
+        commit(&mut repo)?;
+        let (code, said) = setup(&repo)?;
+        assert_eq!(code, Some(0), "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_place_that_git_ignores_or_that_holds_a_link_gets_no_new_settings_file() -> Fine {
     let mut repo = widening("setup-covered-place", &[])?;
     fs::remove_file(repo.root.join(SHARED))?;

@@ -802,6 +802,35 @@ fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error
 }
 
 #[test]
+fn tsc_counts_of_a_thousand_and_more_are_read() -> Result<(), Box<dyn Error>> {
+    let error = |line: usize| format!("src/b.ts({line},1): error TS2352: A mistake.\n");
+    let errors: String = (1..=1001).map(error).collect();
+    let text = |found: &str| {
+        format!("{errors}Found {found} errors in 1 file, checked 1,227 files [2.03s]\n")
+    };
+    let read = outcome(
+        "tsc-thousand",
+        &Format::BunCheck,
+        Some(1),
+        Some(&text("1,001")),
+    )?;
+    assert!(
+        matches!(read, Outcome::Findings { count: 1001, .. }),
+        "{read:?}"
+    );
+    for found in ["1,002", "1,0,01", "01,001"] {
+        let read = outcome(
+            "tsc-thousand",
+            &Format::BunCheck,
+            Some(1),
+            Some(&text(found)),
+        )?;
+        assert!(matches!(read, Outcome::Invalid(_)), "{found}: {read:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn tsc_same_error_from_two_runs_counts_once() -> Result<(), Box<dyn Error>> {
     let one = "packages/lib/src/b.ts(4,10): error TS2352: Conversion may be a mistake.\n";
     let text = format!("{one}Found 1 error in 1 file, checked 1 file [0.03s]\n").repeat(2);

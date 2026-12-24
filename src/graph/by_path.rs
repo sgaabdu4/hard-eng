@@ -24,11 +24,6 @@ fn folder_of(file: &str) -> &str {
     file.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-fn is_settings(file: &str) -> bool {
-    let name = file.rsplit('/').next().unwrap_or(file);
-    (name.starts_with("tsconfig") || name.starts_with("jsconfig")) && name.ends_with(".json")
-}
-
 /// The nearest package folder that holds the path.
 fn holder<'a>(dirs: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
     let mut folder = path;
@@ -183,7 +178,7 @@ pub(crate) fn by_path(
     };
     let place = |file: &'_ str| holder(&dirs, file).map(str::to_owned);
     let mut held: BTreeMap<String, Vec<Rc<Aliases>>> = BTreeMap::new();
-    for file in files.iter().filter(|file| is_settings(file)) {
+    for file in files.iter().filter(|file| tsc::is_settings(file)) {
         if let Some(aliases) = settings.aliases(file) {
             let dir = place(file).unwrap_or_else(|| folder_of(file).to_owned());
             held.entry(dir).or_default().push(aliases);
@@ -201,7 +196,7 @@ pub(crate) fn by_path(
         lists.cloned().collect::<Vec<_>>()
     };
     let is_read = |file: &&String| {
-        tsc::is_source(file) || is_settings(file) || file.ends_with("package.json")
+        tsc::is_source(file) || tsc::is_settings(file) || file.ends_with("package.json")
     };
     let mut own: HashMap<String, Vec<Rc<Aliases>>> = HashMap::new();
     // A file that no package owns stands for itself, so a path through it still leads on.
