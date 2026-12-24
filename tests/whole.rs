@@ -1,4 +1,5 @@
 mod faults;
+mod missing;
 mod scratch;
 mod ws;
 
@@ -238,7 +239,7 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
     );
     assert_eq!(
         told.report["jobs"],
-        serde_json::json!(["dart-analyze", "own-rules"])
+        serde_json::json!(["dart-analyze", "own-rules", "missing"])
     );
     assert_eq!(told.report["counts"]["own-rules silent-drops"], 1);
     let is_analyzed =
