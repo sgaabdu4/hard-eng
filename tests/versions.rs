@@ -1,5 +1,7 @@
 #[path = "versions/actions.rs"]
 mod actions;
+#[path = "versions/age.rs"]
+mod age;
 #[path = "versions/back.rs"]
 mod back;
 #[path = "versions/copy.rs"]
