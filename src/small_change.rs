@@ -4,16 +4,17 @@ use std::collections::BTreeSet;
 
 const MOST_FILES: usize = 3;
 const MOST_LINES: usize = 20;
-const PROTECTED_FOLDERS: &str = ".agents .claude .codex .cursor .gemini .githooks .github .gitlab .hooks .husky \
-    environments migrations";
-const PROTECTED_NAMES: &str = ".gitattributes .gitignore .gitlab-ci.yml .gitmodules .mcp.json agents.md \
-    agents.override.md analysis_options.yaml appwrite.config.json appwrite.json bun.lock \
-    bun.lockb bunfig.toml cargo.lock cargo.toml claude.local.md claude.md deno.json \
-    deno.jsonc deno.lock design.md gemini.md go.mod go.sum hard-eng.gates.json hard-eng.json \
-    jsconfig.json package-lock.json package.json pnpm-lock.yaml pnpm-workspace.yaml \
-    poetry.lock pubspec.lock pubspec.yaml pyproject.toml schema.prisma skill.md \
-    tsconfig.json uv.lock yarn.lock";
-const TEST_FOLDERS: &str = "__snapshots__ __tests__ e2e integration_test spec test tests";
+/// A file of another kind, such as settings, a lock file or a script, always gets a review.
+const SOURCES: &str = "c cc cjs cpp cs css dart go h html java js jsx kt less md mjs php py rb rs scss \
+    svelte swift ts tsx vue";
+const PROTECTED_FOLDERS: &str = "ci drizzle environments migrations scripts";
+const PROTECTED_NAMES: &str = "build.rs gruntfile.js gulpfile.js schema.rb setup.py";
+/// Markdown that agents or the program itself read as instructions.
+const INSTRUCTIONS: &str =
+    "agents.md agents.override.md claude.local.md claude.md design.md gemini.md skill.md";
+const INSTRUCTION_FOLDERS: &str = "agents commands instructions prompts rules skills steering text";
+const TEST_FOLDERS: &str = "__fixtures__ __snapshots__ __tests__ cypress e2e fixtures integration_test spec \
+    test testdata tests";
 
 fn holds(list: &str, name: &str) -> bool {
     list.split(' ').any(|one| one == name)
@@ -23,25 +24,34 @@ fn is_protected(path: &str) -> bool {
     let path = path.to_lowercase();
     let mut parts: Vec<&str> = path.split('/').collect();
     let name = parts.pop().unwrap_or_default();
-    holds(PROTECTED_NAMES, name)
-        || name.starts_with(".env")
-        || name.starts_with("tsconfig.")
-        || name.starts_with("requirements") && name.ends_with(".txt")
-        || name.ends_with(".sql")
-        || path.ends_with("supabase/config.toml")
-        || parts.iter().any(|folder| holds(PROTECTED_FOLDERS, folder))
+    let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+    let has = |list| parts.iter().any(|folder| holds(list, folder));
+    !holds(SOURCES, kind)
+        || path.split('/').any(|part| part.starts_with('.'))
+        || name.contains(".config.")
+        || holds(PROTECTED_NAMES, name)
+        || has(PROTECTED_FOLDERS)
+        || kind == "md" && (holds(INSTRUCTIONS, name) || has(INSTRUCTION_FOLDERS))
 }
 
 fn is_test(path: &str) -> bool {
+    let own = path.rsplit('/').next().unwrap_or_default();
+    let own = own.rsplit_once('.').map_or(own, |(stem, _)| stem);
     let lower = path.to_lowercase();
     let mut parts: Vec<&str> = lower.split('/').collect();
     let name = parts.pop().unwrap_or_default();
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let ends = ["_test", "_spec", ".cy"];
     is_test_file(&lower)
-        || stem.ends_with("_test")
+        || ends.iter().any(|end| stem.ends_with(end))
+        || own.ends_with("Test")
+        || own.ends_with("Tests")
         || stem.starts_with("test_")
-        || name.ends_with(".snap")
-        || parts.iter().any(|folder| holds(TEST_FOLDERS, folder))
+        || stem == "conftest"
+        || stem == "spec_helper"
+        || parts
+            .iter()
+            .any(|folder| holds(TEST_FOLDERS, folder) || folder.ends_with(".tests"))
 }
 
 /// A site can be built from the Markdown inside a package.

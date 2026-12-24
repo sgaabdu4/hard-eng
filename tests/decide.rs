@@ -1505,6 +1505,12 @@ fn a_small_change_with_an_open_must_fix_point_is_refused() -> Result<(), Box<dyn
     judged(&case)?.allows("Review: not needed for a small change (1 files, 4 lines).");
     case.review(&MUST_FIX.replace("more.ts", "money.ts"))?;
     judged(&case)?.line("review-open: ")?;
+    let case = case.with_commit(&["--allow-empty", "-m", "nothing repaired"])?;
+    judged(&case)?.line("review-open: ")?;
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    case.repo.append("packages/shared/src/money.ts", "\n")?;
+    let case = case.with_commit(&["-m", "one blank line"])?;
+    judged(&case)?.line("review-outdated: ")?;
     Ok(())
 }
 
@@ -1532,12 +1538,12 @@ fn a_stored_review_that_cannot_be_read_is_named_and_counts_as_none() -> Result<(
     let other = hard_eng::git::path_text(&other)?;
     for (file, body) in [(other, text(bytes)), (name, damaged)] {
         fs::write(data.join(file), body)?;
-        let answer = ask_env(&case, &fake, &[], &env)?;
-        let line = answer.line("review-unreadable: ")?;
-        assert!(line.contains(file), "{line}");
-        case.follow(line)?;
-        assert!(!data.join(file).exists());
     }
+    let answer = ask_env(&case, &fake, &[], &env)?;
+    let line = answer.line("review-unreadable: ")?;
+    assert!(line.contains(name) && line.contains(other), "{line}");
+    case.follow(line)?;
+    assert!(!data.join(name).exists() && !data.join(other).exists());
     ask_env(&case, &fake, &[], &env)?.line("review-missing: ")?;
     Ok(())
 }
@@ -1885,6 +1891,43 @@ fn the_printed_command_names_the_working_tree_that_stands_at_the_head() -> Resul
         let told = case.follow(line)?;
         assert!(told.contains(wanted), "{told}");
     }
+    Ok(())
+}
+
+#[test]
+fn the_printed_commands_work_when_a_branch_name_is_taken_or_its_folder_is_gone()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-names-taken")?;
+    let root = &case.repo.root;
+    let wanted = format!("Review brief: round 1 of {}", case.head);
+    let own = format!("review-{}", case.head);
+    git(root, &["branch", &own, &case.repo.base])?;
+    let brief = case.follow(judged(&case)?.line("review-missing: ")?)?;
+    assert!(brief.contains(&wanted), "{brief}");
+    case.review(MUST_FIX)?;
+    let gone = root.with_file_name("gone");
+    let folder = hard_eng::git::path_text(&gone)?;
+    let branch = format!("reviewed-{}", case.head);
+    git(root, &["worktree", "add", "-q", folder, &branch])?;
+    fs::remove_dir_all(&gone)?;
+    git(root, &["branch", "-D", &format!("{own}-2")]).ok();
+    let told = case.follow(judged(&case)?.line("review-open: ")?)?;
+    assert!(told.contains("Point 1 (must fix)"), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_submodule_does_not_stop_the_decision() -> Result<(), Box<dyn Error>> {
+    let case = case_from(repo("decide-submodule", false)?, "", |repo| {
+        let link = format!("160000,{},vendor/sub", "1".repeat(40));
+        git(&repo.root, &["update-index", "--add", "--cacheinfo", &link])?;
+        Ok(fs::create_dir_all(repo.root.join("vendor/sub"))?)
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    judged(&case)?.line("review-missing: ")?;
     Ok(())
 }
 

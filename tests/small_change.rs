@@ -52,27 +52,45 @@ fn a_file_that_is_added_deleted_renamed_linked_or_binary_makes_a_change_not_smal
 }
 
 #[test]
-fn a_protected_path_is_never_small() {
+fn only_a_plain_source_file_or_document_can_be_small() {
     for path in [
         "package.json",
         "packages/a/package.json",
         "app/pubspec.yaml",
         "bun.lock",
         "hard-eng.json",
+        "features/total/criteria.json",
         "AGENTS.md",
         "docs/Claude.md",
         "tsconfig.build.json",
         ".env.staging",
         "requirements-dev.txt",
         "db/seed.sql",
+        "db/schema.rb",
         "supabase/config.toml",
+        "firestore.rules",
+        "infra/main.tf",
+        "Dockerfile",
+        "Makefile",
+        "gate.sh",
+        "build.rs",
+        "scripts/deploy.ts",
+        "svc/eslint.config.js",
+        "svc/.eslintrc.js",
+        ".circleci/run.py",
         ".github/actions/a.yml",
         "a/.claude/rules/b.md",
         "db/migrations/1.ts",
     ] {
         assert_eq!(judged(&[edit(path, 1, 0)]), None, "{path}");
     }
-    for path in ["src/package.ts", "src/github/a.ts", "requirements.md"] {
+    for path in [
+        "src/package.ts",
+        "src/hooks/use-total.ts",
+        "src/commands/run.rs",
+        "README.md",
+        "lib/a.dart",
+    ] {
         assert!(judged(&[edit(path, 1, 0)]).is_some(), "{path}");
     }
 }
@@ -85,11 +103,19 @@ fn a_test_may_gain_lines_and_lose_none() {
         "test_a.py",
         "tests/help.ts",
         "e2e/walk.ts",
-        "a.snap",
+        "a_spec.rb",
+        "spec_helper.rb",
+        "src/FooTest.java",
+        "src/FooTests.swift",
+        "Foo.Tests/x.cs",
+        "cypress/a.cy.ts",
+        "conftest.py",
+        "testdata/x.go",
     ] {
         assert!(judged(&[edit(path, 2, 0)]).is_some(), "{path}");
         assert_eq!(judged(&[edit(path, 2, 1)]), None, "{path}");
     }
+    assert!(judged(&[edit("src/contest.ts", 2, 1)]).is_some());
 }
 
 #[test]
@@ -108,6 +134,9 @@ fn documents_need_no_review_whatever_their_number_and_size() {
     for other in [
         edit("a.ts", 1, 0),
         edit("AGENTS.md", 1, 0),
+        edit("skills/x/ref.md", 60, 0),
+        edit(".windsurf/rules/a.md", 60, 0),
+        edit("text/block.md", 60, 0),
         edit("packages/site/post.md", 30, 0),
         link,
     ] {
