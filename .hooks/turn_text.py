@@ -206,6 +206,10 @@ def completion_notice(agent: str | None, output: str) -> JsonObject:
 def passed_notice(
     building: bool, notice: str, agent: str | None, output: str
 ) -> JsonObject:
+    from plans import SMALL_SIZE
+
+    if SMALL_SIZE in output:
+        return {"systemMessage": small_pass(output)}
     if building:
         return {
             "systemMessage": "Hard Eng: build in progress; checks pass at Ready. "

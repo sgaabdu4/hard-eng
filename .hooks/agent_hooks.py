@@ -889,7 +889,7 @@ def checked_changes(
     again: "Again | None",
 ) -> JsonObject:
     """Run the check on the session's changes; a split keeps Semgrep's taint analysis bounded."""
-    from plans import SMALL_SIZE, build_in_progress
+    from plans import build_in_progress
     from process_group import covering_minutes, lock_and_pass, lock_time, passed_note
     from turn_text import (
         failed_block,
@@ -898,7 +898,6 @@ def checked_changes(
         passed_notice,
         run_looks,
         show_decisions,
-        small_pass,
     )
 
     base, current, changed, notice, tip = scope
@@ -928,8 +927,6 @@ def checked_changes(
         returncode, output = result
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
-    if SMALL_SIZE in output:
-        building, notice = False, small_pass(output)
     decisions = show_decisions(root, changed, state)
     if returncode == 0:
         if state is not None and not state.exists():
