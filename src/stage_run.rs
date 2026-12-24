@@ -7,15 +7,19 @@ use crate::jobs;
 use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Stage, Verdict, plan};
-use crate::stage_host::{Ask, gather, job_spec};
+use crate::stage_host::{Ask, Gap, gather, job_spec};
 use crate::verify::Reports;
 use std::cell::OnceCell;
+use std::fmt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
 const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
+const COVERED: &str = "covered";
+const RUN: &str = "run";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
 const KNOWN: [&str; 8] = [
@@ -389,6 +393,54 @@ fn verdict_line(verdict: &Verdict) -> String {
     }
 }
 
+/// Which host jobs of the workflow need not start, because each of their jobs is covered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub check: bool,
+    pub verify: bool,
+}
+
+impl Parts {
+    pub fn of(names: &[&str], verdicts: &[Verdict], gaps: &[Gap]) -> Parts {
+        Parts {
+            check: covered(names, jobs::CHECK_HOST, verdicts, gaps),
+            verify: covered(names, jobs::VERIFY_HOST, verdicts, gaps),
+        }
+    }
+}
+
+impl fmt::Display for Parts {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let word = |covered| if covered { COVERED } else { RUN };
+        write!(
+            out,
+            "{} {}, {} {}",
+            jobs::CHECK_HOST,
+            word(self.check),
+            jobs::VERIFY_HOST,
+            word(self.verify)
+        )
+    }
+}
+
+fn covered(names: &[&str], part: &str, verdicts: &[Verdict], gaps: &[Gap]) -> bool {
+    let own: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| jobs::host_job(name) == Some(part))
+        .collect();
+    let gap = gaps.iter().any(|gap| {
+        let job = gap.job.as_deref();
+        job.is_none_or(|job| own.contains(&job))
+    });
+    let held = |name: &&str| {
+        verdicts
+            .iter()
+            .any(|verdict| matches!(verdict, Verdict::Covered { job, .. } if job == name))
+    };
+    !own.is_empty() && !gap && own.iter().all(held)
+}
+
 pub fn limits() -> Limits {
     Limits::new(Duration::from_secs(120), 10, 64 * 1024 * 1024)
 }
@@ -550,12 +602,13 @@ pub fn report(
     host: &Host,
     listed: Option<Vec<&'static str>>,
     owners: Owners,
-) -> Vec<String> {
-    let mut lines = judged(push, place, host, listed, owners);
+) -> (Vec<String>, Parts) {
+    let (mut lines, mut parts) = judged(push, place, host, listed, owners);
     if let Some(stop) = host.stopped() {
         lines.push(format!("stage: refused, {}", stop.word()));
+        parts = Parts::default();
     }
-    lines
+    (lines, parts)
 }
 
 fn judged(
@@ -564,7 +617,7 @@ fn judged(
     host: &Host,
     listed: Option<Vec<&'static str>>,
     owners: Owners,
-) -> Vec<String> {
+) -> (Vec<String>, Parts) {
     let mut lines = vec!["stage: base-push".to_owned()];
     let held = match push.before() {
         None => {
@@ -591,11 +644,11 @@ fn judged(
     }
     let (Some(before), Some(tree)) = (push.before(), &pushed_tree) else {
         lines.push("jobs: not judged".to_owned());
-        return lines;
+        return (lines, Parts::default());
     };
     let Some(names) = listed else {
         lines.push("jobs: not read".to_owned());
-        return lines;
+        return (lines, Parts::default());
     };
     let scope = git::prefix(place.project).and_then(|prefix| {
         let paths = git::changed_between(place.top, before, push.after(), &prefix)?;
@@ -603,7 +656,7 @@ fn judged(
     });
     let Ok((prefix, scope)) = scope else {
         lines.push("jobs: not judged, the changed files are not read".to_owned());
-        return lines;
+        return (lines, Parts::default());
     };
     lines.push(format!("jobs: {}", names.len()));
     let mut specs = Vec::new();
@@ -668,11 +721,8 @@ fn judged(
         base: before.to_owned(),
         source_holds_base: held,
     };
-    lines.extend(
-        plan(&now, &specs, &gathered.priors)
-            .iter()
-            .map(verdict_line),
-    );
+    let verdicts = plan(&now, &specs, &gathered.priors);
+    lines.extend(verdicts.iter().map(verdict_line));
     lines.extend(
         names
             .iter()
@@ -686,7 +736,7 @@ fn judged(
             gap.fact
         )
     }));
-    lines
+    (lines, Parts::of(&names, &verdicts, &gathered.gaps))
 }
 
 struct Flags<'a> {
@@ -719,29 +769,53 @@ fn flags<'a>(words: &[&'a str]) -> Option<Flags<'a>> {
     })
 }
 
+/// The step output first says run for both parts, so a stop at any later place lets both start.
+fn starts(output: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> bool {
+    let text = format!("{}={RUN}\n{}={RUN}\n", jobs::CHECK_HOST, jobs::VERIFY_HOST);
+    output.is_some_and(|path| append(path, &text))
+}
+
+fn written(parts: Parts, output: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> Parts {
+    let write =
+        |part: &str| output.is_some_and(|path| append(path, &format!("{part}={COVERED}\n")));
+    Parts {
+        check: parts.check && write(jobs::CHECK_HOST),
+        verify: parts.verify && write(jobs::VERIFY_HOST),
+    }
+}
+
 pub fn run(
     words: &[&str],
     get: &dyn Fn(&str) -> Option<String>,
     read: &dyn Fn(&Path) -> Option<Vec<u8>>,
+    append: &dyn Fn(&Path, &str) -> bool,
     connect: &dyn Fn() -> Result<Host, String>,
     owners: Owners,
 ) -> (Vec<String>, u8) {
     let Some(flags) = flags(words) else {
         return (vec![USAGE.to_owned()], 2);
     };
-    let (mut lines, code) = match event(get, read, flags.base_branch, flags.base) {
+    let output = get("GITHUB_OUTPUT").map(PathBuf::from);
+    let output = output.as_deref();
+    let actions = get("GITHUB_ACTIONS").as_deref() == Some("true");
+    let open = actions && starts(output, append);
+    let (mut lines, parts) = match event(get, read, flags.base_branch, flags.base) {
         Err(faults) => (
             faults
                 .iter()
                 .map(|fault| format!("stage: refused, {} is not valid", fault.word()))
                 .collect(),
-            0,
+            Parts::default(),
         ),
-        Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], 0),
+        Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], Parts::default()),
         Ok(Event::Push(push)) => pushed(&push, &flags, connect, owners),
     };
-    lines.push("parts: check run, verify run".to_owned());
-    (lines, code)
+    let shown = written(parts, output.filter(|_| open), append);
+    if actions && (!open || shown != parts) {
+        lines.push("stage: the step output is not written".to_owned());
+    }
+    lines.push(format!("parts: {shown}"));
+    (lines, 0)
 }
 
 fn empty_or_missing(dir: &Path) -> bool {
@@ -756,12 +830,13 @@ fn pushed(
     flags: &Flags,
     connect: &dyn Fn() -> Result<Host, String>,
     owners: Owners,
-) -> (Vec<String>, u8) {
+) -> (Vec<String>, Parts) {
+    let none = Parts::default();
     let project = Path::new(flags.root);
     let Ok(top) = git::repository(project) else {
         return (
             vec!["stage: refused, the project is not in a repository".to_owned()],
-            0,
+            none,
         );
     };
     if let Some(dir) = flags.keep
@@ -769,11 +844,11 @@ fn pushed(
     {
         return (
             vec!["stage: refused, the keep folder is not empty".to_owned()],
-            0,
+            none,
         );
     }
     let Ok(host) = connect() else {
-        return (vec!["stage: refused, no host connection".to_owned()], 0);
+        return (vec!["stage: refused, no host connection".to_owned()], none);
     };
     let host = host.limited(limits());
     let host = match flags.keep {
@@ -785,11 +860,11 @@ fn pushed(
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
     let place = Place { top: &top, project };
-    let mut lines = report(push, &place, &host, listed, owners);
+    let (mut lines, parts) = report(push, &place, &host, listed, owners);
     if let Some((kept, faults)) = host.kept() {
         lines.push(format!("kept: {kept} replies, {faults} not kept"));
     }
-    (lines, 0)
+    (lines, parts)
 }
 
 pub fn command(
@@ -799,7 +874,15 @@ pub fn command(
 ) -> ExitCode {
     let get = |name: &str| std::env::var(name).ok();
     let read = |path: &Path| std::fs::read(path).ok();
-    let (lines, code) = run(words, &get, &read, &connect, owners);
+    let append = |path: &Path, text: &str| {
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path);
+        file.and_then(|mut file| file.write_all(text.as_bytes()))
+            .is_ok()
+    };
+    let (lines, code) = run(words, &get, &read, &append, &connect, owners);
     for line in &lines {
         if code == 0 {
             println!("{line}");
