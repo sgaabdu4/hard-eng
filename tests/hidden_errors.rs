@@ -87,10 +87,12 @@ impl Lab {
 
     /// Records a round with no finding for HEAD.
     fn read_clean(&self) -> Tested {
-        let start = self.git(&["merge-base", "main", "HEAD"])?;
-        let head = self.git(&["rev-parse", "HEAD"])?;
+        let brief = self.brief()?.text;
+        let (_, rest) = brief
+            .split_once("With no defect, reply ")
+            .ok_or("no form")?;
+        let (reply, _) = rest.split_once(". `diff` is").ok_or("no end of the form")?;
         let file = self.top.join("reply.json");
-        let reply = format!("{{\"diff\":\"{start}..{head}\",\"findings\":[]}}");
         fs::write(&file, reply)?;
         let said = self.review(&["--reply", hard_eng::git::path_text(&file)?])?;
         assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
@@ -482,6 +484,25 @@ fn a_later_round_asks_only_about_the_lines_of_its_own_diff() -> Tested {
     lab.read_clean()?;
     lab.commit(&[("src/app.py", "value = 3\n")])?;
     assert!(lab.brief()?.places.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_later_round_after_a_rebase_asks_only_about_its_new_lines() -> Tested {
+    let lab = Lab::new("hidden-rebase", &[])?;
+    let base = lab.git(&["rev-parse", "HEAD"])?;
+    lab.git(&["branch", "side"])?;
+    lab.commit(&[("src/old.ts", ROW), ("src/more.txt", "a longer text\n")])?;
+    assert_eq!(lab.brief()?.places, ["src/old.ts:5"]);
+    lab.read_clean()?;
+    lab.git(&["checkout", "-q", "side"])?;
+    lab.commit(&[("base.txt", "of the base\n")])?;
+    lab.git(&["checkout", "-q", "-"])?;
+    lab.git(&["rebase", "-q", "--onto", "side", base.trim()])?;
+    lab.commit(&[("src/new.ts", ROW)])?;
+    let later = lab.brief()?;
+    assert!(later.text.contains("HEAD does not hold the last read head"));
+    assert_eq!(later.places, ["src/new.ts:5"]);
     Ok(())
 }
 
