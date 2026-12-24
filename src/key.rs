@@ -144,13 +144,39 @@ impl Named {
         self.fault.as_ref()
     }
 
-    pub(crate) fn change(&self, hit: bool) -> Option<String> {
+    /// Why this run of the job is no hit: the first file, else the first other input that is not the one of the job's last run.
+    pub(crate) fn change(
+        &self,
+        hit: bool,
+        store: &Store,
+        root: &Path,
+        job: &str,
+    ) -> Option<String> {
+        let place = store.inputs(root, job);
+        let last = fs::read_to_string(&place).ok();
+        if last.as_ref() != Some(&self.beside_disk) {
+            let _ = Store::save_stats(&place, self.beside_disk.as_bytes());
+        }
         if hit {
             return None;
         }
-        self.changed
-            .as_ref()
-            .map(|path| format!("result store: miss (S2: {path})"))
+        let why = match (&self.changed, last) {
+            (Some(path), _) => format!("S2: {path}"),
+            (None, None) => format!("no earlier run of {job}"),
+            (None, Some(last)) => {
+                let mut before = last.lines();
+                let other = self
+                    .beside_disk
+                    .lines()
+                    .map(|now| (now.trim(), before.next().map_or("nothing", str::trim)))
+                    .find(|(now, was)| now != was);
+                match other {
+                    Some((now, was)) => format!("now {now}, before {was}"),
+                    None => "a file of the repository, or the last run did not pass".to_owned(),
+                }
+            }
+        };
+        Some(format!("result store: miss ({why})"))
     }
 }
 
@@ -362,8 +388,8 @@ pub(crate) fn check(
     let mut text = Text::default();
     text.line(&[FORMAT, "job", job, "rules", "1", rules]);
     tool_header(&mut text, inputs.bun, flags, &[]);
-    text.line(&["tree", inputs.tree]);
     text.line(&["base", inputs.base]);
+    text.line(&["tree", inputs.tree]);
     text.disk(inputs.disk);
     check_settings(inputs, &mut text).map_err(Unnamed::in_settings)?;
     Ok(text.finish(BTreeSet::new()))

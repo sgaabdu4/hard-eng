@@ -430,7 +430,7 @@ fn verify_changed(
         refusal.as_ref(),
     );
     let change = match (&reuse.store, &reuse.named) {
-        (Some(_), Some(Ok(named))) => named.change(reuse.hit),
+        (Some(store), Some(Ok(named))) => named.change(reuse.hit, store, &loaded.root, jobs::TEST),
         _ => None,
     };
     let refused = refusal
