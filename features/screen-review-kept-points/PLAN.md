@@ -10,24 +10,24 @@ Journeys: N/A — command results and records only; no screen or channel journey
 ## Sources + coverage
 
 Sources: issue #1733, read in full; issue #1571 with its comment, read in full; issue #1565, read in full; issue #1059 with its comment, read in full; issue #1582 with its two comments, read in full; batch notes of 23 Dec 2026, read in full; shared builder rules, read in full.
-Reviewer: N/A — the rules allow no subagent; each claim of the notes was checked against the code or reproduced.
+Reviewer: Owed, not run here — the builder rules say "Start no subagent", so no second reader read this plan; the coordinator runs one in its review of the branch.
 Deliverables: None
 
 - #1733: In scope — `ship ready` and `look --dispute` stop on a stored name that no capture has
-- #1571 point 1, the design reason of a continued finding: In scope — A repeated point keeps the quote that it was first counted for
-- #1571 point 2, removed design words: In scope — A part repeated as shown passes the item and cite checks
-- #1571 point 3, a claim that a later read can measure: In scope — A part repeated as shown passes the item and cite checks
-- #1571 point 4, a quote of another picture's line: In scope — The refusal names the picture that the quoted line was offered for
-- #1571 comment, a quote without its item: In scope — A joined line drops a quote when its Fail line keeps no item
-- #1565: In scope — A full read of a picture read before counts a new item that quotes an added or changed design line
+- #1571 point 1, the design reason of a continued finding: In scope — a repeated point keeps the quote that it was first counted for
+- #1571 point 2, removed design words: In scope — a part repeated as shown passes the item and cite checks
+- #1571 point 3, a claim that a later read can measure: In scope — a part repeated as shown passes the item and cite checks
+- #1571 point 4, a quote of another picture's line: In scope — the refusal names the picture that the quoted line was offered for
+- #1571 comment, a quote without its item: In scope — a joined line drops a quote when its Fail line keeps no item
+- #1565: In scope — a full read of a picture read before counts a new item that quotes an added or changed design line
 - #1059 comment point 1, one plan in `look`: In scope — `look` takes `--plan` more than once
 - #1059 comment point 3, one refusal per run: In scope — `ship ready` lists the refusals of the pull request in one run
 - #1059 comment point 2, the status and target of each changed plan: In scope — The required check already refuses a changed plan that is not Complete
 - #1059 comment point 2, the deferred real run of a second plan at the delivered stage: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1059 stated fault, the added plan: In scope — the stated fault is done on the base (`4ca175416`)
 - #1582 points 4 and 5 and three shorter sentences: In scope — `look.md` states the two exceptions and the three shorter sentences
-- #1582 points 1 to 3: In scope — done on the base (PR 1731)
-- #1582 and #1565 reading cases: Later — coordinator — Authority: "No, test with Claude only" (owner, 24 Dec 2026)
+- #1582 points 1 to 3: In scope — #1582 points 1 to 3 need no change
+- #1582 and #1565 reading cases: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1531: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 
 ## Repository context
@@ -74,14 +74,14 @@ Several plans: the first `--plan` gives the scope, the Rules lines and the plan 
 
 ## Acceptance + steps
 
-- [ ] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has
+- [ ] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has; fixes `.hooks/look_records.py`, `.hooks/look_passes.py`, `.hooks/look_dispute.py`
 - [ ] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
-- [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks
+- [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
 - [ ] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
-- [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for
-- [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item
+- [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
+- [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
 - [ ] Logic: the refusal names the picture that the quoted line was offered for → `tests/test_look_repeat.py::test_a_refused_quote_of_another_picture_names_that_picture`
-- [ ] Regression: a design rule added on the branch did not count in a full read (#1565) → `tests/test_look_full_delta.py::test_a_full_read_counts_a_quoted_new_item`; a full read of a picture read before counts a new item that quotes an added or changed design line
+- [ ] Regression: a design rule added on the branch did not count in a full read (#1565) → `tests/test_look_full_delta.py::test_a_full_read_counts_a_quoted_new_item`; a full read of a picture read before counts a new item that quotes an added or changed design line; fixes `.hooks/look_ends.py`, `.hooks/look_pictures.py`, `.hooks/look.py`, `.hooks/look_repair.py`, `.hooks/look_answer.py`
 - [ ] Logic: a full read never counts less than a delta read, over generated design changes → `tests/test_look_full_delta.py::test_a_full_read_never_counts_less_than_a_delta_read`
 - [ ] Logic: `look` takes `--plan` more than once, and a dispute cites a Decision line of the second plan → `tests/test_look_plans.py::test_a_dispute_cites_a_decision_of_the_second_plan`
 - [ ] Logic: `ship ready` lists the refusals of the pull request in one run → `tests/test_ship_ready_problems.py::test_ready_lists_each_refusal_in_one_run`
