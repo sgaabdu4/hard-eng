@@ -147,6 +147,13 @@ fn as_the_person(program: &Path, root: &Path) -> Command {
     command
 }
 
+/// The Git of the person for the repository of `root`, which also takes no lock that only saves time.
+pub(crate) fn plain_command(root: &Path) -> Result<Command, GitError> {
+    let mut command = person_git(&trusted_git(root)?, root);
+    command.env("GIT_OPTIONAL_LOCKS", "0");
+    Ok(command)
+}
+
 /// Git's own answer about the repository of `root`, with the settings that decide if Git trusts it.
 fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitError> {
     let mut command = person_git(program, root);
@@ -2449,7 +2456,12 @@ pub(crate) fn staged(root: &Path) -> Result<Vec<String>, GitError> {
 pub(crate) fn in_progress(root: &Path) -> Result<Option<&'static str>, GitError> {
     let out = git(root, &["rev-parse", "--absolute-git-dir"], None)?;
     let folder = Path::new(OsStr::from_bytes(out.strip_suffix(b"\n").unwrap_or(&out)));
-    Ok([
+    Ok(half_done_in(folder))
+}
+
+/// The work that waits for its end in the Git folder of one working tree.
+pub(crate) fn half_done_in(folder: &Path) -> Option<&'static str> {
+    [
         ("rebase-merge", "a rebase"),
         ("rebase-apply", "a rebase"),
         ("MERGE_HEAD", "a merge"),
@@ -2459,7 +2471,7 @@ pub(crate) fn in_progress(root: &Path) -> Result<Option<&'static str>, GitError>
         ("BISECT_LOG", "a bisect"),
     ]
     .into_iter()
-    .find_map(|(file, work)| folder.join(file).exists().then_some(work)))
+    .find_map(|(file, work)| folder.join(file).exists().then_some(work))
 }
 
 /// The branch that HEAD names, or none for a detached HEAD.

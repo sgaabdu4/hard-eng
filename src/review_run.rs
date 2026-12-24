@@ -515,6 +515,17 @@ fn shelf_folder(root: &Path) -> Result<PathBuf, Refusal> {
         .join(sha256_hex(common.as_os_str().as_encoded_bytes())))
 }
 
+/// Whether a review of `branch` runs now.
+pub(crate) fn is_reviewing(root: &Path, branch: &str) -> Result<bool, String> {
+    let folder = shelf_folder(root).map_err(|refusal| refusal.0)?;
+    let lock = folder.join(format!("{}.lock", sha256_hex(branch.as_bytes())));
+    match fs::File::open(lock) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("the review lock cannot be read: {error}")),
+        Ok(file) => Ok(matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))),
+    }
+}
+
 /// The stored rounds of one branch of one repository. The lock ends with this value.
 struct Shelf {
     file: PathBuf,
