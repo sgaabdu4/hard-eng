@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from command_words import direct
+from command_words import PACKAGE_COMMANDS, direct
 from fallow_report import (
     add_fallow_report,
     narrowing,
@@ -18,11 +18,12 @@ from project_setup import (
 
 
 def bun_run(command: list[str]) -> list[str] | None:
-    """`bun <script>` and `bun run <script>` as `bun run <script>`, the one form that `--static` reads; None for any other command, also with a flag before the script name."""
-    words = command[2:] if command[1:2] == ["run"] else command[1:]
+    """`bun <script>` and `bun run <script>` as `bun run <script>`, the one form that `--static` reads; None for any other command, also with a flag before the script name or a command of Bun itself, such as `bun test`."""
+    ran = command[1:2] == ["run"]
+    words = command[2 if ran else 1 :]
     if command[:1] != ["bun"] or not words or words[0].startswith("-"):
         return None
-    return None if native_fallow_command(command) else ["bun", "run", *words]
+    return ["bun", "run", *words] if ran or words[0] not in PACKAGE_COMMANDS else None
 
 
 def script_fallow(command: list[str], directory: Path) -> list[str] | None:
