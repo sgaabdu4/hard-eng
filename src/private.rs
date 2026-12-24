@@ -13,6 +13,13 @@ pub(crate) struct PrivateFolder {
 
 impl PrivateFolder {
     pub(crate) fn create(parent: &Path, prefix: &str) -> io::Result<PrivateFolder> {
+        let made = Self::create_beside(parent, prefix)?;
+        remove_abandoned(parent, prefix, made._lock.metadata()?.uid());
+        Ok(made)
+    }
+
+    /// Leaves the folders of killed runs where they are.
+    pub(crate) fn create_beside(parent: &Path, prefix: &str) -> io::Result<PrivateFolder> {
         fs::create_dir_all(parent)?;
         for _ in 0..100 {
             let path = parent.join(name(prefix, std::process::id(), crate::work::unique()));
@@ -20,9 +27,9 @@ impl PrivateFolder {
             if let Ok(folder) = File::open(&path)
                 && let Some(lock) = locked(folder, &path)
             {
-                remove_abandoned(parent, prefix, lock.metadata()?.uid());
                 return Ok(PrivateFolder { path, _lock: lock });
             }
+            let _ = fs::remove_dir(&path);
         }
         Err(io::Error::other("no temporary folder can be locked"))
     }
@@ -39,7 +46,7 @@ impl Drop for PrivateFolder {
 }
 
 // Another start can take the folder for an abandoned one before the lock holds.
-fn locked(folder: File, path: &Path) -> Option<File> {
+pub(crate) fn locked(folder: File, path: &Path) -> Option<File> {
     (folder.try_lock().is_ok() && is_at(&folder, path)).then_some(folder)
 }
 
@@ -54,13 +61,17 @@ fn name(prefix: &str, run: u32, id: u128) -> String {
 }
 
 fn is_name(found: &str, prefix: &str) -> bool {
-    let rest = found.strip_prefix(prefix).unwrap_or_default();
-    let mut parts = rest.split('-').skip(1);
-    let run = parts.next().and_then(|run| run.parse().ok());
-    let id = parts.next().and_then(|id| id.parse().ok());
+    parts(found).is_some_and(|(start, _)| start == prefix)
+}
+
+/// The prefix and the process ID in a whole name.
+pub(crate) fn parts(found: &str) -> Option<(&str, u32)> {
+    let mut words = found.rsplitn(3, '-');
+    let id: u128 = words.next()?.parse().ok()?;
+    let run = words.next()?.parse().ok()?;
+    let prefix = words.next()?;
     // The time stands above the lower 64 bits of an ID, so a short number such as a year is none.
-    run.zip(id)
-        .is_some_and(|(run, id): (u32, u128)| id >> 64 > 0 && found == name(prefix, run, id))
+    (id >> 64 > 0 && found == name(prefix, run, id)).then_some((prefix, run))
 }
 
 fn remove_abandoned(parent: &Path, prefix: &str, account: u32) {
