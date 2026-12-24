@@ -464,6 +464,29 @@ fn a_damaged_record_is_refused() -> Tested {
     Ok(())
 }
 
+/// Both changes hold a fresh record, and nobody measured the two together.
+#[test]
+fn two_measured_changes_of_one_feature_never_join_in_silence() -> Tested {
+    let lab = Lab::new("evals-join")?;
+    lab.git(&["checkout", "-q", "-b", "one"])?;
+    lab.change_prompt()?;
+    lab.measure(cases(9, &[]))?;
+    lab.judged()?.passes("reply");
+    lab.git(&["checkout", "-q", "-b", "two", &lab.base])?;
+    lab.put("src/reply/send.ts", "export const send = 2;\n")?;
+    lab.measure(cases(9, &[]))?;
+    lab.judged()?.passes("reply");
+    let joined = own_git(&lab.top).args(["merge", "-q", "one"]).output()?;
+    assert_eq!(joined.status.code(), Some(1), "{joined:?}");
+    lab.git(&["checkout", "-q", "--ours", "--", "."])?;
+    let ours = lab.root.join(RECORD);
+    let mut forged: Value = serde_json::from_str(&fs::read_to_string(&ours)?)?;
+    forged["on"]["files"][PROMPT] = json!(lab.git(&["hash-object", PROMPT])?);
+    lab.put(RECORD, &forged.to_string())?;
+    lab.judged()?.refuses("eval-unreadable", "digest");
+    Ok(())
+}
+
 #[test]
 fn marks_are_taken_only_for_the_files_that_they_measured() -> Tested {
     let lab = Lab::new("evals-marks")?;
