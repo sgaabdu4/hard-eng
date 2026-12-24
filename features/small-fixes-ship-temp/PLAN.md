@@ -1,6 +1,6 @@
 # Ship's false errors, temporary folders and pytest workers
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is in command line out
 ## Sources + coverage
 
 Sources: brief of the coordinator, read in full; triage groups 78 and 79, read in full; issue #1658 with its comment, read in full; issue #1596, read in full; issue #1458, read in full; issue #1496 with its two comments, read in full
-Reviewer: A second reader read only the sources and this plan, after the first build and before the repairs. It found these points, all repaired: no rows for four parts that #1496 leaves open, for the suggestion of #1458 that task cleanup removes folders, and for the prefix that made the 15 GB; a wrong status for the `live-change` folder; false sentences about the kinds of folder that go, about the names that match the pattern and about the fetches that run after a merge; and two rows whose cited ruling did not cover them.
+Reviewer: A second reader read only the sources and this plan, after the first build and before the repairs. It found these points, all repaired: no rows for four parts that #1496 leaves open, for the suggestion of #1458 that task cleanup removes folders, and for the prefix that made the 15 GB; a wrong status for the `live-change` folder; false sentences about the kinds of folder that go, about the names that match the pattern and about the fetches that run after a merge; and two rows whose cited ruling did not cover them. A last reader read the joined branch. It found that the refusal named an up-to-date rule as a cause for a branch that is up to date, and that the sweep could take a folder that a person named. Both are repaired and have a test row.
 Deliverables: None
 
 - #1658, a second fetch: In scope — a fetch that loses the race for the shared ref is started one more time, and the merge check goes on
@@ -107,6 +107,9 @@ Order of the words, as pytest joins them: settings file, `PYTEST_ADDOPTS`, comma
 - [x] Regression: an old folder of each name in the pattern goes, and a young, linked, locked, foreign or unknown one stays → `tests/test_temporary_sweep.py::test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds`; fix in `.hooks/tidy_guards.py` and `.hooks/stale_updates.py`
 - [x] Regression: the Git worktree entry of a swept red-proof tree goes from the repository that made it, also when a kill during the checkout left it locked → `tests/test_temporary_sweep.py::test_a_swept_red_proof_tree_leaves_no_worktree_entry`; fix in `.hooks/tidy_guards.py` and `.hooks/stale_updates.py`
 - [x] Regression: the code copy of the merge-time tidy counts as young from its start → `tests/test_worktree_background.py::test_the_code_copy_of_the_merge_time_tidy_is_young_for_the_sweep`; fix in `.hooks/ship_actions.py`
+- [x] Logic: the sweep keeps a Git checkout that a person made under a name of its own form → `tests/test_temporary_sweep.py::test_the_sweep_keeps_a_checkout_that_a_person_made_and_takes_the_debt_copy`
+- [x] Logic: the sweep keeps a folder that a person named with a word new to it, when its last part has only letters → `tests/test_temporary_sweep.py::test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds`
+- [x] Logic: with no outstanding review, a rule that needs the branch up to date is not named, from a ruleset or from a branch protection, because GitHub gives a branch that is behind another state → `tests/test_stacked_pull.py::test_a_block_with_no_outstanding_review_names_the_unmet_requirement`
 - [x] Regression: an automatic worker count that sits only in the settings file or only in `PYTEST_ADDOPTS` gets the cap → `tests/test_worker_cap_settings.py::test_an_automatic_count_outside_the_command_gets_the_cap`; fix in `.hooks/temp_budget.py`
 - [x] Logic: each command outside those two cases stays as on the base → `tests/test_worker_cap_settings.py::test_a_run_that_no_automatic_count_decides_keeps_the_command`, `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command`
 
@@ -118,6 +121,8 @@ Execution: One builder made the four fixes in the order #1658, #1596, #1458, #14
 
 ## Risks + recovery
 
+- Limit: about 6 of 100 left folders with one of the new words have only letters in their last part. The sweep leaves those.
+- Limit: the sweep keeps a Git checkout only when it is the matched folder itself. It removes one that a person put a level deeper in an old folder with exactly such a name, because a killed run leaves the same form.
 - Existing tests that call each changed function: `_fetch_remote_base` in `tests/test_shipping_delivered.py`; `bypass_problem` and `author_only_review_block` in `tests/test_review_bypass.py`, `tests/test_shipping.py`, `tests/test_update_pr.py` and `tests/test_ship_scope.py`; `sweep_temporary` in `tests/test_storage_hygiene.py` and, through its caller, `tests/test_update_race.py` and `tests/test_update_runner.py`; `capped_command` in `tests/test_temp_budget.py`; `start_tidy` in `tests/test_worktree_background.py`.
 - Existing words that stay: `tests/test_shipping.py` needs "required review" in the refusal when no review is required and all checks pass. The sentence says that the block is not a review, so it stays, with a note after it.
 - Deleting: the sweep removes whole folders. The table above is closed, and the live-change folder is named as kept in the test. A linked `tree` inside a red-proof folder is never given to Git.
@@ -132,7 +137,7 @@ N/A — no screen changes; only command line text and local cleanup.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: The lines marked "first build" ran before the repairs; the others ran after the last fix.
 
 - Replay of the eight `Regression:` tests on the trees before their fixes: 8 red, 0 bad, `order: None`.
@@ -145,11 +150,12 @@ Evidence: The lines marked "first build" ran before the repairs; the others ran 
 - First build, the lost race: git 2.43.0 with a second real fetch started between the read and the write of the ref.
 - First build, the worker count: 26 forms of settings compared with the real pytest-xdist 3.9.0 and pytest 9.2.0, 26 agree.
 - Format, lint, complexity, annotations, types, dead-code, duplicates and declarations: exit 0. `hot-paths`: 0 findings.
-- Not checked: the security scan, the rest shard, the cost comparison of the hooks, a live stacked pull request and a 12 GB machine.
+- Not checked: a live stacked pull request and a 12 GB machine.
+Joined run: this part was first checked together with three other parts, then cut out onto the newest `develop` alone. The checks of this branch are in its pull request.
 E2E: N/A — no app journey; the race runs with the real git, and the worker cap runs with the real pytest-xdist, in the tests named above.
 Real service: N/A — no call to an outside service is added or changed; the stack field was not seen on a live PR, because this build may not call GitHub.
 AI calls: N/A — none.
-Retro: Pending the end of the task.
+Retro: Escaped bugs on the base branch: a lost fetch race ended a merge that had landed → `tests/test_fetch_race.py::test_a_fetch_that_loses_the_ref_race_is_started_again`; a refusal named a review that nobody asked for → `tests/test_stacked_pull.py::test_a_block_with_no_outstanding_review_names_the_unmet_requirement`; old folders stayed → `tests/test_temporary_sweep.py::test_each_temporary_folder_of_the_hooks_has_a_name_that_the_sweep_knows`; a count in a settings file got no cap → `tests/test_worker_cap_settings.py::test_an_automatic_count_outside_the_command_gets_the_cap`. The second reader found that the sweep could take the code of a tidy that starts → `tests/test_worktree_background.py::test_the_code_copy_of_the_merge_time_tidy_is_young_for_the_sweep`. The longer name pattern cost more at a hook start → a step: run `hook_work.py` on the final head before the first review.
 
 Delivery target: Merge
-Delivery: Pending — the joined branch, its pull request and the checks of that pull request.
+Delivery: Pending — the pull request of this branch and its checks.
