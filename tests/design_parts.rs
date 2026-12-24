@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod scratch;
 mod screens;
 mod ws;
@@ -8,7 +9,6 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use ws::{Repo, git, text};
 
@@ -472,12 +472,8 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
     let mut repo = ws::repo("design-dart-app", false)?;
     let sdk = repo.root.with_file_name("sdk");
     screens::put(&repo, "../sdk/version", "3.14.1")?;
-    screens::put(
-        &repo,
-        "../sdk/bin/dart",
-        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
-    )?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let clean = "echo '{\"version\":1,\"diagnostics\":[]}'\n";
+    dart_sdk::dart(&sdk.join("bin/dart"), clean)?;
     let folder = sdk.join("bin");
     let bin = hard_eng::git::path_text(&folder)?;
     let path = format!("{bin}:/usr/bin:/bin");
@@ -496,6 +492,11 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
     let more = format!("{button}class PromoButton extends StatelessWidget {{}}\n");
     screens::put(&repo, "lib/ui/button.dart", &more)?;
 
+    let packages =
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#;
+    screens::put(&repo, ".dart_tool/package_config.json", packages)?;
+    screens::put(&repo, "../.git/info/exclude", ".dart_tool/\n")?;
+
     let out = repo.run_with_env("check", &[("PATH", &path)])?;
     let said = text(&out.stderr) + &text(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{said}");
@@ -504,7 +505,7 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
         "{said}"
     );
     assert!(
-        said.contains("1 passed here, 1 failed: design, 0 owed"),
+        said.contains("5 passed here, 1 failed: design, 1 owed: dart-lines-covered"),
         "{said}"
     );
     assert!(!said.contains("hard-eng check: pass"), "{said}");
