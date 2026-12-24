@@ -1,0 +1,376 @@
+//! The job `dead-code` through the real `check`, with the pinned Fallow.
+mod scratch;
+mod ws;
+
+use hard_eng::record::{Evidence, Outcome};
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::Output;
+use ws::{Repo, git, ready, text};
+
+type Fine = Result<(), Box<dyn Error>>;
+
+const JOB: &str = "dead-code";
+const MONEY: &str = "packages/shared/src/money.ts";
+const LIST: &str = "packages/shared/src/list.ts";
+const INDEX: &str = "packages/shared/src/index.ts";
+const LONELY: &str = "packages/shared/src/lonely.ts";
+
+struct Project {
+    repo: Repo,
+    tools: String,
+}
+
+impl Project {
+    fn new(name: &str) -> Result<Project, Box<dyn Error>> {
+        let repo = ready(name)?;
+        ws::link_verify_tools(&repo.xdg)?;
+        let folder = repo.records.with_file_name("scanners");
+        fs::create_dir_all(&folder)?;
+        for name in ["bun", "kingfisher", "osv-scanner"] {
+            symlink(
+                Path::new(ws::command::SCANNERS.1).join(name),
+                folder.join(name),
+            )?;
+        }
+        let version = hard_eng::fallow::VERSION;
+        let real = format!("hard-eng/tools/fallow/{version}/fallow");
+        symlink(repo.xdg.join(real), folder.join("fallow"))?;
+        let tools = hard_eng::git::path_text(&folder)?.to_owned();
+        Ok(Project { repo, tools })
+    }
+
+    fn write(&self, path: &str, text: &str) -> Fine {
+        let path = self.repo.root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        Ok(fs::write(path, text)?)
+    }
+
+    /// Makes the present files the base.
+    fn commit(&mut self) -> Fine {
+        git(&self.repo.root, &["add", "-A"])?;
+        git(&self.repo.root, &["commit", "-qm", "next base"])?;
+        self.repo.base = git(&self.repo.root, &["rev-parse", "HEAD"])?;
+        Ok(())
+    }
+
+    fn check(&self) -> Result<Output, Box<dyn Error>> {
+        let env = [
+            (ws::command::SCANNERS.0, self.tools.as_str()),
+            ("HARD_ENG_STATS", "1"),
+        ];
+        self.repo.run_with_env("check", &env)
+    }
+
+    /// The lines of the job, and whether its record is a success.
+    fn judged(&self) -> Result<(Vec<String>, bool), Box<dyn Error>> {
+        if self.repo.records.exists() {
+            fs::remove_dir_all(&self.repo.records)?;
+        }
+        let all = said(&self.check()?);
+        let records = self.repo.records(&[JOB])?;
+        let record = records.get(JOB).ok_or(format!("no record in:\n{all}"))?;
+        let end = format!("({JOB})");
+        let lines = all.lines().filter(|line| line.ends_with(&end));
+        Ok((
+            lines.map(str::to_owned).collect(),
+            record.result == Outcome::Success,
+        ))
+    }
+
+    fn passes(&self) -> Fine {
+        let (lines, passed) = self.judged()?;
+        assert!(passed && lines.is_empty(), "{lines:#?}");
+        Ok(())
+    }
+
+    /// Each start of a line must be there, and no other line.
+    fn names(&self, wanted: &[&str]) -> Fine {
+        let (lines, passed) = self.judged()?;
+        assert!(!passed);
+        for start in wanted {
+            assert!(
+                lines.iter().any(|line| line.starts_with(start)),
+                "no {start} in {lines:#?}"
+            );
+        }
+        assert_eq!(lines.len(), wanted.len(), "{lines:#?}");
+        Ok(())
+    }
+}
+
+fn said(out: &Output) -> String {
+    format!("{}{}", text(&out.stdout), text(&out.stderr))
+}
+
+fn started(out: &Output) -> bool {
+    said(out).contains(&format!("memory booking: starts, {JOB} project"))
+}
+
+/// A function of `steps` branches, each with its own numbers, so that two sizes are still a copy.
+fn long(name: &str, steps: usize) -> String {
+    let lines: String = (0..steps)
+        .map(|n| format!("  if (n > {n}) {{\n    total += {n} * n;\n  }}\n"))
+        .collect();
+    format!(
+        "export function {name}(n: number): number {{\n  let total = 0;\n{lines}  return total;\n}}\n"
+    )
+}
+
+fn used(names: &[&str]) -> Result<String, Box<dyn Error>> {
+    let index = fs::read_to_string(Path::new(ws::FIXTURE).join(INDEX))?;
+    let lines: String = names
+        .iter()
+        .map(|name| format!("export {{ {name} }} from \"./{name}\";\n"))
+        .collect();
+    Ok(index + &lines)
+}
+
+#[test]
+fn a_new_unused_export_is_named_with_its_line_and_a_used_one_passes() -> Fine {
+    let project = Project::new("dead-export")?;
+    project
+        .repo
+        .append(MONEY, "\nexport const cents = 100;\n")?;
+    let line = fs::read_to_string(project.repo.root.join(MONEY))?
+        .lines()
+        .count();
+    project.names(&[&format!(
+        "{MONEY}:{line} fallow/unused-export: Export 'cents' is never imported"
+    )])?;
+    project
+        .repo
+        .append(INDEX, "export { cents } from \"./money\";\n")?;
+    project.passes()
+}
+
+#[test]
+fn an_export_that_loses_its_last_use_is_named_in_the_file_that_did_not_change() -> Fine {
+    let mut project = Project::new("dead-lost-use")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.write(INDEX, &used(&["lonely"])?)?;
+    project.commit()?;
+    project.write(INDEX, &used(&[])?)?;
+    project.names(&[&format!("{LONELY}:1 fallow/unused-file")])
+}
+
+#[test]
+fn old_findings_do_not_block_a_change_and_are_counted() -> Fine {
+    let mut project = Project::new("dead-old")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project
+        .repo
+        .append(MONEY, "\nexport const cents = 100;\n")?;
+    project.commit()?;
+    project.repo.edit(MONEY, |text| {
+        format!("const one = 1;\n{text}\nexport const two = one + 1;\n")
+    })?;
+    project.names(&[&format!("{MONEY}:")])?;
+    let (lines, _) = project.judged()?;
+    assert!(lines[0].contains("Export 'two'"), "{lines:?}");
+    project
+        .repo
+        .edit(MONEY, |text| text.replace("export const two", "const two"))?;
+    let out = said(&project.check()?);
+    assert!(
+        out.contains("dead-code: 2 old findings, the base has them too"),
+        "{out}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_moved_file_keeps_its_old_findings() -> Fine {
+    let mut project = Project::new("dead-moved")?;
+    let text = long("lonely", 40);
+    project.write(LONELY, &text)?;
+    project.commit()?;
+    fs::remove_file(project.repo.root.join(LONELY))?;
+    project.write("packages/shared/src/deep/lonely.ts", &text)?;
+    project.passes()
+}
+
+#[test]
+fn a_second_copy_is_named_at_both_places_and_an_old_copy_passes() -> Fine {
+    let mut project = Project::new("dead-copy")?;
+    project.write("packages/shared/src/one.ts", &long("one", 8))?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.commit()?;
+    project.write("packages/shared/src/two.ts", &long("two", 8))?;
+    project.write(INDEX, &used(&["one", "two"])?)?;
+    project.names(&[
+        "packages/shared/src/one.ts:1 fallow/code-duplication: copied code",
+        "packages/shared/src/two.ts:1 fallow/code-duplication: copied code",
+    ])?;
+    project.commit()?;
+    let split = |text: String| text.replace("total += 4 * n;", "total += 4 * n + 1;");
+    project.repo.edit("packages/shared/src/one.ts", split)?;
+    project.passes()?;
+    project.write("packages/shared/src/three.ts", &long("three", 8))?;
+    project.write(INDEX, &used(&["one", "two", "three"])?)?;
+    let (lines, passed) = project.judged()?;
+    let is_new = |line: &String| line.starts_with("packages/shared/src/three.ts:");
+    assert!(!passed && lines.iter().all(is_new), "{lines:#?}");
+    Ok(())
+}
+
+#[test]
+fn an_old_complex_function_blocks_only_when_it_gets_more_complex() -> Fine {
+    let mut project = Project::new("dead-complex")?;
+    let one = "packages/shared/src/one.ts";
+    project.write(one, &long("one", 25))?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.commit()?;
+    project.repo.edit(one, |text| {
+        format!(
+            "const start = 0;\n{}",
+            text.replace("total = 0", "total = start")
+        )
+    })?;
+    project.passes()?;
+    project.repo.edit(one, |text| {
+        text.replace(
+            "  return total;",
+            "  if (n > 99) {\n    total += 99 * n;\n  }\n  return total;",
+        )
+    })?;
+    project.names(&[&format!("{one}:2 fallow/high-")])
+}
+
+#[test]
+fn a_new_complex_function_needs_no_test_result_to_be_named() -> Fine {
+    let project = Project::new("dead-complex-new")?;
+    project.write("packages/shared/src/one.ts", &long("one", 25))?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.write(
+        "packages/shared/src/one.test.ts",
+        "import { expect, test } from \"bun:test\";\nimport { one } from \"./one\";\n\ntest(\"one\", () => {\n  expect(one(0)).toBe(1);\n});\n",
+    )?;
+    project.names(&["packages/shared/src/one.ts:1 fallow/high-"])
+}
+
+#[test]
+fn copies_in_files_that_a_tool_wrote_are_no_finding() -> Fine {
+    let project = Project::new("dead-generated")?;
+    let header = "// This file was auto-generated by openapi-typescript.\n";
+    project.write(
+        "packages/shared/src/one.ts",
+        &format!("{header}{}", long("one", 8)),
+    )?;
+    project.write("packages/shared/src/two.ts", &long("two", 8))?;
+    project.write(
+        ".gitattributes",
+        "packages/shared/src/two.ts linguist-generated\n",
+    )?;
+    project.write(INDEX, &used(&["one", "two"])?)?;
+    project.passes()?;
+    project.write(".gitattributes", "")?;
+    project.names(&["packages/shared/src/two.ts:1 fallow/code-duplication"])
+}
+
+#[test]
+fn an_import_by_a_short_path_of_its_package_counts_as_a_use() -> Fine {
+    let project = Project::new("dead-paths")?;
+    project.repo.edit("packages/shared/tsconfig.json", |text| {
+        text.replacen(
+            "\"include\"",
+            "\"compilerOptions\": { \"paths\": { \"@/*\": [\"./src/*\"] } },\n  \"include\"",
+            1,
+        )
+    })?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project
+        .repo
+        .append(INDEX, "export { lonely } from \"@/lonely\";\n")?;
+    project.passes()?;
+    project.repo.edit("packages/shared/tsconfig.json", |text| {
+        text.replace("@/*", "~/*")
+    })?;
+    let (lines, passed) = project.judged()?;
+    let is_lost = |line: &String| line.starts_with(&format!("{LONELY}:1 fallow/unused-file"));
+    assert!(!passed && lines.iter().any(is_lost), "{lines:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_text_that_hides_a_finding_is_named_in_code_and_not_in_a_record() -> Fine {
+    let project = Project::new("dead-hidden")?;
+    let mark = ["fallow", "ignore-next-line"].join("-");
+    project.write(
+        "packages/shared/log.json",
+        &format!("{{ \"said\": \"{mark}\" }}\n"),
+    )?;
+    project.repo.append(
+        MONEY,
+        &format!("\n// {mark} unused-export\nexport const cents = 100;\n"),
+    )?;
+    let (lines, passed) = project.judged()?;
+    let is_mark = |line: &String| line.starts_with(MONEY) && line.contains("fallow-ignore");
+    assert!(
+        !passed && lines.len() == 1 && is_mark(&lines[0]),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_missing_fallow_is_owed_with_the_command() -> Fine {
+    let project = Project::new("dead-no-tool")?;
+    fs::remove_file(Path::new(&project.tools).join("fallow"))?;
+    project.repo.append(LIST, "\nexport const more = 1;\n")?;
+    let out = project.check()?;
+    let all = said(&out);
+    assert!(!out.status.success());
+    let step =
+        "dead-code: not run, fallow is not installed. Next step: run hard-eng tools install fallow";
+    assert!(all.contains(step), "{all}");
+    assert!(all.contains("dead-code (no-tool)"), "{all}");
+    assert!(!project.repo.records(&[JOB])?.contains_key(JOB));
+    Ok(())
+}
+
+#[test]
+fn the_same_state_starts_no_tool_again_and_a_changed_one_does() -> Fine {
+    let mut project = Project::new("dead-store")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.commit()?;
+    project
+        .repo
+        .append(MONEY, "\nconst cents = 100;\nconsole.info(cents);\n")?;
+    assert!(started(&project.check()?));
+    fs::remove_dir_all(&project.repo.records)?;
+    let again = project.check()?;
+    assert!(!started(&again), "{}", said(&again));
+    assert!(said(&again).contains("dead-code: 1 old finding, the base has it too"));
+    let records = project.repo.records(&[JOB])?;
+    let evidence = &records.get(JOB).ok_or("no record")?.evidence;
+    assert!(matches!(evidence, Evidence::StoreHit { .. }));
+    project.repo.append(MONEY, "\nexport const more = 1;\n")?;
+    assert!(started(&project.check()?));
+    Ok(())
+}
+
+#[test]
+fn a_change_of_words_alone_needs_no_run_and_no_checkout_is_left() -> Fine {
+    let mut project = Project::new("dead-words")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.commit()?;
+    project.write("NOTES.md", "words\n")?;
+    let out = project.repo.run("check")?;
+    assert!(!said(&out).contains(JOB), "{}", said(&out));
+    project
+        .repo
+        .append(MONEY, "\nexport const cents = 100;\n")?;
+    project.names(&[&format!("{MONEY}:")])?;
+    let trees = git(&project.repo.root, &["worktree", "list", "--porcelain"])?;
+    assert_eq!(trees.matches("worktree ").count(), 1, "{trees}");
+    assert!(
+        git(&project.repo.root, &["status", "--porcelain"])?
+            .lines()
+            .count()
+            == 2
+    );
+    Ok(())
+}
