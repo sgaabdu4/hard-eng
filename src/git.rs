@@ -2840,6 +2840,30 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// The bytes of each file at `rev`, in the same order, from one start of Git.
+pub(crate) fn blobs_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Git takes one name for each line.
+    if paths.iter().any(|path| path.contains('\n')) {
+        return paths.iter().map(|path| blob_at(root, rev, path)).collect();
+    }
+    let names = paths.iter().map(|path| format!("{rev}:./{path}\n"));
+    let args = ["cat-file", "--batch"];
+    let told = succeeded(&args, fed(root, &args, names.collect())?)?;
+    let mut rest = told.as_slice();
+    paths
+        .iter()
+        .map(|path| {
+            let id = rest.split(|byte| *byte == b' ').next();
+            id.and_then(|id| std::str::from_utf8(id).ok())
+                .and_then(|id| next_blob(&mut rest, id))
+                .ok_or_else(|| GitError(format!("git cat-file gave no blob for {rev}:{path}")))
+        })
+        .collect()
+}
+
 /// The newest commits up to `rev`, at most 50, that added or removed `word` in `path`, which starts at `root`.
 pub(crate) fn commits_with(
     root: &Path,

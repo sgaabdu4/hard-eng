@@ -590,7 +590,8 @@ fn verify_changed(
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
     let rules = match &ran {
-        Some(ran) if tested.outcome == Outcome::Pass => Some(reuse.rules(
+        // A refused digest refuses this job too, whatever it says.
+        Some(ran) if tested.outcome == Outcome::Pass && !reuse.is_refused() => Some(reuse.rules(
             loaded,
             &dir,
             &scope,
@@ -1089,6 +1090,13 @@ impl Reuse {
             job.inputs = key.to_owned();
         }
         Ok((job, false, required, Some(changed)))
+    }
+
+    fn is_refused(&self) -> bool {
+        match &self.disk {
+            Ok((_, judged)) => judged.fault().is_some(),
+            Err(_) => true,
+        }
     }
 
     fn rules(
