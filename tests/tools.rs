@@ -340,7 +340,7 @@ fn the_only_program_tools_are_the_pinned_bun_and_browser_releases() -> Result<()
     let lock = embedded_lock()?;
     assert_eq!(
         lock.tools.keys().collect::<Vec<_>>(),
-        ["agent-browser", "bun"]
+        ["agent-browser", "bun", "kingfisher", "osv-scanner"]
     );
     let browser = &lock.tools["agent-browser"];
     for (platform, package) in [
@@ -372,6 +372,108 @@ fn the_only_program_tools_are_the_pinned_bun_and_browser_releases() -> Result<()
         );
         assert_eq!(entry.root, format!("{archive}/"));
         assert_eq!(entry.binary, "bun");
+    }
+    Ok(())
+}
+
+/// The publishers' own records are `multiple.intoto.jsonl` and `osv-scanner_SHA256SUMS` of the releases.
+#[test]
+fn the_two_scanners_are_pinned_to_the_files_of_the_publishers_records() -> Result<(), Box<dyn Error>>
+{
+    let lock = embedded_lock()?;
+    for (name, version, platform, address, sha256) in [
+        (
+            "kingfisher",
+            "2.23.0",
+            "linux-x64",
+            "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-linux-x64.tgz",
+            "88cdd642b62d5a324b05bbdf0f66826c59a8eb2e6054bf5b6c3fa5da32652e0e",
+        ),
+        (
+            "kingfisher",
+            "2.23.0",
+            "darwin-arm64",
+            "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-darwin-arm64.tgz",
+            "e44a5d617feec2230042ec3feedd4565875a6f6110b81c601377d2ab150befbc",
+        ),
+        (
+            "osv-scanner",
+            "2.8.0",
+            "linux-x64",
+            "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64",
+            "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494",
+        ),
+        (
+            "osv-scanner",
+            "2.8.0",
+            "darwin-arm64",
+            "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_darwin_arm64",
+            "43dae2cfd45e3ccddeef50218a098a89b35e6f72aad500b94095cea58fad3ee8",
+        ),
+    ] {
+        let tool = lock.tools.get(name).ok_or(name)?;
+        let entry = tool.platforms.get(platform).ok_or(platform)?;
+        assert_eq!(
+            (
+                tool.version.as_str(),
+                entry.url.as_str(),
+                entry.sha256.as_str(),
+                entry.binary.as_str()
+            ),
+            (version, address, sha256, name)
+        );
+    }
+    Ok(())
+}
+
+const PROGRAM: &[u8] = b"#!/bin/sh\necho bare\n";
+
+fn bare_lock(url: &str, change: &str) -> Result<String, Box<dyn Error>> {
+    let entry = format!(
+        r#"{{"url": "{url}", "sha256": "{}", "root": "", "binary": "tool-bin", "content_sha256": "{}"{change}}}"#,
+        sha256_hex(PROGRAM),
+        single(PROGRAM)?
+    );
+    Ok(format!(
+        r#"{{"schema": 1, "tools": {{"tool": {{"version": "1.0.0", "platforms": {{"{PLATFORM}": {entry}}}}}}}}}"#
+    ))
+}
+
+#[test]
+fn a_bare_program_file_installs_only_when_the_lock_says_that_it_is_one()
+-> Result<(), Box<dyn Error>> {
+    let url = "https://downloads.example/tool_linux";
+    let root = scratch("tools-bare")?;
+    let source = root.join("tool_linux");
+    fs::write(&source, PROGRAM)?;
+    let fetch = FileSource {
+        files: BTreeMap::from([(url.to_owned(), source)]),
+        calls: Cell::new(0),
+    };
+    let lock = parse_lock(&bare_lock(url, r#", "bare": true"#)?)?;
+    let done = install(&lock, "tool", PLATFORM, &root.join("data"), &fetch)?;
+    assert_eq!(entries(&root.join("data/tools/tool/1.0.0"))?, ["tool-bin"]);
+    let said = std::process::Command::new(&done.path).output()?;
+    assert_eq!(said.stdout, b"bare\n");
+
+    let unsaid = parse_lock(&bare_lock(url, "")?)?;
+    let refused = install(&unsaid, "tool", PLATFORM, &root.join("other"), &fetch);
+    assert!(
+        matches!(refused, Err(ToolsError::BadLock(_))),
+        "{refused:?}"
+    );
+    assert_eq!(fetch.calls.get(), 1);
+    for (url, from, to) in [
+        ("https://downloads.example/tool.zip", "", ""),
+        ("https://downloads.example/tool.tgz", "", ""),
+        (url, r#""root": """#, r#""root": "pack/""#),
+        (url, "tool-bin", "bin/tool-bin"),
+    ] {
+        let text = bare_lock(url, r#", "bare": true"#)?.replace(from, to);
+        assert!(
+            matches!(parse_lock(&text), Err(ToolsError::BadLock(_))),
+            "{text}"
+        );
     }
     Ok(())
 }
