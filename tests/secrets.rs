@@ -32,6 +32,7 @@ const APP_COPY: u64 = 125;
 const KEY_COPY: u64 = 121;
 const PAT: &str = "betterleaks.github-pat";
 const KEY: &str = "betterleaks.private-key";
+const GENERIC: &str = "betterleaks.generic-api-key";
 
 fn read(report: &str, exit: Option<i32>, files: &[File]) -> Outcome {
     hard_eng::secrets::read(report, exit, files, Path::new("no-copies"))
@@ -504,6 +505,15 @@ impl Project {
         Ok(fs::read(self.root.join(".fake").join(path))?)
     }
 
+    fn args(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let args = String::from_utf8(self.given("args")?)?;
+        Ok(args.lines().map(str::to_owned).collect())
+    }
+
+    fn scans(&self) -> Result<usize, Box<dyn Error>> {
+        Ok(self.args()?.iter().filter(|arg| *arg == "scan").count())
+    }
+
     fn scan(&self, added: &Added) -> Outcome {
         self.scan_within(added, TIME_LIMIT)
     }
@@ -550,37 +560,137 @@ fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags
     assert_eq!(project.given("n/1")?, b"\none\ntwo\n");
     assert_eq!(project.given("p/src/app.ts")?, source);
     assert_eq!(project.given("p/bun.lock")?, b"{}\n");
-    let args = String::from_utf8(project.given("args")?)?;
-    assert_eq!(
-        args.lines().collect::<Vec<_>>(),
-        [
-            "scan",
-            "--no-validate",
-            "--no-update-check",
-            "--git-history=none",
-            "--no-ignore",
-            "--no-safe-list",
-            "--no-limits",
-            "--no-dedup",
-            "--no-extract-archives",
-            "--confidence=low",
-            "--redact",
-            "--format=sarif",
-            "--output=report.sarif",
-            "--rules-path=rules.yml",
-            "./n",
-            "./p",
-            "./m",
-            "./q",
-        ]
-    );
+    let flags = [
+        "scan",
+        "--no-validate",
+        "--no-update-check",
+        "--git-history=none",
+        "--no-ignore",
+        "--no-safe-list",
+        "--no-limits",
+        "--no-dedup",
+        "--no-extract-archives",
+        "--confidence=low",
+        "--redact",
+        "--format=sarif",
+    ];
+    let copies = ["./n", "./p", "./m", "./q"];
+    let list = ["rules", "list", "--format=json", "--no-update-check"];
+    let first = [
+        "--output=first.sarif",
+        "--load-builtins=false",
+        "--rules-path=first.yml",
+        "--rules-path=rules.yml",
+    ];
+    let started = [&list[..], &flags, &first, &copies].concat();
+    assert_eq!(project.args()?, started);
 
+    let full = ["--output=report.sarif", "--rules-path=rules.yml"];
+    let started = [&started, &started[..], &flags, &full, &copies].concat();
     project.answer("report.json", &answer(&[("./n/1", 3)], &sizes, 2))?;
     project.answer("report.exit", "200")?;
     assert_eq!(
         project.scan(&change),
         found(vec![at("src/app.ts", Some(2), PAT)])
     );
+    assert_eq!(project.args()?, started);
+    Ok(())
+}
+
+#[test]
+fn the_rules_with_their_filters_decide_about_a_candidate_of_the_first_scan()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-candidate")?;
+    project.write("src/app.ts", b"one\n")?;
+    let change = added(&[("src/app.ts", 1)], &[]);
+    let sizes = [copy_size(b"one\n")];
+    project.answer("first.json", &answer(&[("./n/0", 2)], &sizes, 1))?;
+    project.answer("first.exit", "200")?;
+    project.answer("report.json", &answer(&[], &sizes, 1))?;
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    assert_eq!(project.scans()?, 2);
+
+    fs::remove_file(project.root.join(".fake/report.json"))?;
+    says(&project.scan(&change), "expected SARIF");
+    Ok(())
+}
+
+#[test]
+fn a_first_scan_that_does_not_prove_what_it_read_is_no_pass() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-first-short")?;
+    project.write("src/app.ts", b"one\n")?;
+    let change = added(&[("src/app.ts", 1)], &[]);
+    project.answer("report.json", &answer(&[], &[copy_size(b"one\n")], 1))?;
+    project.answer("first.json", &answer(&[], &[2], 1))?;
+    says(&project.scan(&change), "read 2 of 5 bytes");
+    project.answer("first.json", "{}")?;
+    says(&project.scan(&change), "expected SARIF");
+    project.answer("first.exit", "1")?;
+    says(&project.scan(&change), "exit code 1");
+    Ok(())
+}
+
+#[test]
+fn an_old_line_that_can_hold_a_generic_key_starts_the_second_scan_only_near_a_change()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-generic")?;
+    let source = "line\n".repeat(100);
+    project.write("src/app.ts", source.as_bytes())?;
+    let sizes = [copy_size(source.as_bytes())];
+    project.answer("report.json", &answer(&[], &sizes, 1))?;
+    project.answer("first.exit", "200")?;
+    let mut before = 0;
+    // The number of a line in a copy is one higher than in the file.
+    for (rule, changed, places, is_second) in [
+        (GENERIC, 10, &[("./n/0", 51), ("./m/0", 51)][..], false),
+        (GENERIC, 50, &[("./n/0", 51), ("./m/0", 51)], true),
+        (GENERIC, 20, &[("./n/0", 51), ("./m/0", 51)], true),
+        (GENERIC, 19, &[("./n/0", 51), ("./m/0", 51)], false),
+        (GENERIC, 80, &[("./n/0", 51), ("./m/0", 51)], true),
+        (GENERIC, 10, &[("./n/0", 51)], true),
+        (PAT, 10, &[("./n/0", 51), ("./m/0", 51)], true),
+    ] {
+        let first = answer(places, &sizes, 1).replace(PAT, rule);
+        project.answer("first.json", &first)?;
+        let change = added(&[("src/app.ts", changed)], &[]);
+        assert_eq!(project.scan(&change), Outcome::Pass);
+        let now = project.scans()?;
+        assert_eq!(now - before, 1 + usize::from(is_second), "{rule} {changed}");
+        before = now;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_first_scan_has_the_pattern_of_each_rule_and_no_filter() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-first-rules")?;
+    project.write("src/app.ts", b"one\n")?;
+    let change = added(&[("src/app.ts", 1)], &[]);
+    project.answer("report.json", &answer(&[], &[copy_size(b"one\n")], 1))?;
+    let list = json!([
+        { "name": "One", "id": "a.one", "pattern": "(o+)", "confidence": "high", "examples": [], "visible": true },
+        { "name": "Two", "id": "a.two", "pattern": "(?i)two", "confidence": "low", "examples": [], "visible": false },
+        { "name": "Key", "id": GENERIC, "pattern": "key", "confidence": "low", "examples": [], "visible": true },
+    ]);
+    project.answer("rules.json", &list.to_string())?;
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    let rules: Value = serde_json::from_slice(&project.given("first.yml")?)?;
+    assert_eq!(
+        rules,
+        json!({ "rules": [
+            { "name": "a.one", "id": "a.one", "pattern": "(o+)", "confidence": "high", "visible": true, "min_entropy": -1.0 },
+            { "name": "a.two", "id": "a.two", "pattern": "(?i)two", "confidence": "low", "visible": false, "min_entropy": -1.0 },
+            { "name": GENERIC, "id": GENERIC, "pattern": "key", "confidence": "low", "visible": true, "min_entropy": 3.49 },
+        ] })
+    );
+
+    for list in ["[]", "{", r#"[{"id":"a","pattern":"b","confidence":"low","visible":true}]"#] {
+        project.answer("rules.json", list)?;
+        says(&project.scan(&change), "list of its rules");
+    }
+    project.answer("rules.json", &list.to_string())?;
+    project.answer("rules.exit", "1")?;
+    says(&project.scan(&change), "list of its rules");
     Ok(())
 }
 

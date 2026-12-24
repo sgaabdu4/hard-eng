@@ -7,6 +7,11 @@ if [ ! -d "$fake" ]; then
     name=elsewhere
 fi
 printf '%s\n' "$@" >> "$fake/args"
+if [ "$1" = rules ]; then
+    [ -f "$fake/rules.exit" ] && exit "$(cat "$fake/rules.exit")"
+    [ -f "$fake/rules.json" ] && exec cat "$fake/rules.json"
+    exec printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'
+fi
 printf '%s %s\n' "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-none}" "${HTTPS_PROXY-none}" >> "$fake/env"
 ls -ld . | cut -c 1-10 >> "$fake/mode"
 output=
@@ -16,6 +21,7 @@ for arg in "$@"; do
     --output=*)
         output=${arg#--output=}
         name=report
+        [ "$output" = first.sarif ] && [ -f "$fake/first.json" ] && name=first
         ;;
     --rules-path=*) cp "${arg#--rules-path=}" "$fake/" ;;
     ./n | ./p | ./m | ./q) cp -R "$arg" "$fake/" ;;
