@@ -232,10 +232,13 @@ impl Lab {
 
     fn answer(&self, findings: &Value) -> Result<Said, Box<dyn Error>> {
         let diff = format!("{}..{}", self.base()?, self.head()?);
+        // Another brief would change what is stored about the asked review.
+        let mark = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
+        let end: String = mark.chars().take(12).collect();
         let file = self.data.join("reply.json");
         fs::write(
             &file,
-            json!({ "diff": diff, "findings": findings }).to_string(),
+            json!({ "diff": diff, "end": end, "findings": findings }).to_string(),
         )?;
         let file = hard_eng::git::path_text(&file)?;
         self.start(&["review", "--base", "main", "--reply", file])
@@ -1034,7 +1037,12 @@ fn an_analyzer_project_has_its_own_job_and_proof() -> Tested {
     let home = lab.root.with_file_name("home");
     let sdk = home.join("flutter/bin/cache/dart-sdk");
     write(&sdk, "version", "3.14.2")?;
-    let clean = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
+    let clean = r#"#!/bin/sh
+case $2 in
+    format) printf '%s\n' '{"path":"lib/main.dart","source":"int run() => 1;\n"}' ;;
+    *) echo '{"version":1,"diagnostics":[]}' ;;
+esac
+"#;
     write(&sdk, "bin/dart", clean)?;
     fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
     let list = json!({ "configVersion": 2, "packages": [
@@ -1050,13 +1058,21 @@ fn an_analyzer_project_has_its_own_job_and_proof() -> Tested {
         ("PATH", format!("{bin}:{}", std::env::var("PATH")?)),
         ("HOME", hard_eng::git::shown(&home)),
     ];
-    lab.stop("review", "quota", Some("claude"))?
-        .holds(0, &["can run now: dart-analyze\n", "waits: review\n"]);
+    lab.stop("review", "quota", Some("claude"))?.holds(
+        0,
+        &["secrets, dart-analyze, dart-format, ", "waits: review\n"],
+    );
     lab.passes("check")?;
     lab.blocked(&[])?
-        .holds(1, &["done: dart-analyze\nwaits: review\n"]);
+        .holds(1, &["done: ", ", dart-analyze, dart-format\n"]);
     write(&lab.root, config, &list.to_string().replace("app", "other"))?;
-    lab.blocked(&[])?.holds(1, &["can run now: dart-analyze\n"]);
+    let told = lab.blocked(&[])?;
+    let line = told
+        .out
+        .lines()
+        .find(|line| line.starts_with("can run now: "));
+    let line = line.unwrap_or_default();
+    assert!(line.contains("dart-analyze"), "{told:?}");
     Ok(())
 }
 
