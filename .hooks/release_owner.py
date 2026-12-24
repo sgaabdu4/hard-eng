@@ -52,6 +52,7 @@ APART = re.compile(
 )
 OWN_REF = re.compile(r"github\.(?:ref|ref_name)\b")
 BY_BRANCH = re.compile(r"github\.(?:ref|ref_name|head_ref)\b")
+EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}")
 OF_A_REQUEST = re.compile(
     r"github\.event_name\s*==\s*'pull_request(?:_target)?'"
     r"|github\.(?:base_ref|event\.pull_request\.base\.ref)\s*==\s*'[^']+'"
@@ -145,14 +146,24 @@ def github_of_requests(job: dict[object, object]) -> bool:
     return any(OF_A_REQUEST.fullmatch(arm) for arm in arms)
 
 
+def of_one_run(group: str) -> bool:
+    """Whether a push run shares the group with no other run: a part of it names the run or the commit, and no ref comes in the same part."""
+    return any(
+        any(word in part for word in PER_RUN) and OWN_REF.search(part) is None
+        for part in EXPRESSION.findall(group)
+    )
+
+
 def cancels(concurrency: object, events: set[str]) -> bool:
     """Whether the text shows that a newer run can stop a push to `develop` that holds this group."""
     if not isinstance(concurrency, dict):
         return False
+    group = str(concurrency.get("group"))
+    if of_one_run(group):
+        return False
     cancel = concurrency.get("cancel-in-progress", False)
     if not isinstance(cancel, str) or cancel not in NO_CANCEL_ON_DEVELOP:
         return github_value(cancel or False, "develop", "push") is True
-    group = str(concurrency.get("group"))
     by_ref = OWN_REF.search(group) is not None and "github.base_ref" not in group
     return any(
         not (APART.search(group) or (by_ref and event == "pull_request"))
