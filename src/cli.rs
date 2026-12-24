@@ -38,8 +38,16 @@ fn command(args: &[String]) -> ExitCode {
         ["tools", "install", name] => tools_install(Some(name)),
         ["packages", "refresh", rest @ ..] => crate::refresh::command(rest),
         ["tools", "path", name] => finish(tools_path(name)),
-        ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
-        ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
+        ["check", rest @ ..] => {
+            crate::clean_store::after(run_job_command("check", rest, true, bun_tools, check::run))
+        }
+        ["verify", rest @ ..] => crate::clean_store::after(run_job_command(
+            "verify",
+            rest,
+            true,
+            bun_tools,
+            verify::run,
+        )),
         ["faults", rest @ ..] => {
             run_job_command("faults", rest, false, bun_tools, crate::planted_run::report)
         }

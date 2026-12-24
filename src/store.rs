@@ -63,7 +63,7 @@ struct Saved {
     lcov: Option<String>,
 }
 
-fn is_key(key: &str) -> bool {
+pub(crate) fn is_key(key: &str) -> bool {
     key.len() == 64
         && key
             .bytes()
@@ -125,13 +125,16 @@ impl Store {
             return Lookup::Miss;
         }
         let entry = self.dir.join(key);
-        match fs::symlink_metadata(&entry) {
-            Ok(found) if found.is_dir() => {}
+        let found = match fs::symlink_metadata(&entry) {
+            Ok(found) if found.is_dir() => found,
             Ok(_) => return Lookup::Damaged("the entry is not a folder".into()),
             Err(_) => return Lookup::Miss,
-        }
+        };
         match read_entry(&entry, key) {
-            Ok(hit) => hit,
+            Ok(hit) => {
+                crate::clean_store::used_result(&entry, &found);
+                hit
+            }
             Err(why) => Lookup::Damaged(why),
         }
     }

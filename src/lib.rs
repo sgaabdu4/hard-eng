@@ -12,6 +12,7 @@ mod bun_pin;
 pub mod bunfig;
 pub mod check;
 mod clean_run;
+mod clean_store;
 pub mod cli;
 mod conflict_markers;
 pub mod covered;
