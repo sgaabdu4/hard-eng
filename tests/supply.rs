@@ -162,6 +162,28 @@ fn a_new_secret_outside_every_package_blocks_and_its_text_is_nowhere() -> Fine {
 }
 
 #[test]
+fn stored_rules_of_the_first_scan_that_were_cut_are_made_again() -> Fine {
+    let repo = project("supply-first-rules")?;
+    let note = repo.root.join("notes.txt");
+    fs::write(&note, "a\n")?;
+    has(&check(&repo)?, true, &[]);
+    let mut kept = Vec::new();
+    files_below(&repo.xdg.join("hard-eng/secret-rules"), &mut kept)?;
+    let stored = kept.iter().find(|file| file.ends_with("first-rules"));
+    let stored = stored.ok_or("the rules are not stored")?;
+    let whole = fs::read_to_string(stored)?;
+    let cut = whole.replace("betterleaks.generic-api-key", "a.b");
+    assert_ne!(cut, whole);
+    for (at, broken) in [cut.as_str(), "", "{}"].into_iter().enumerate() {
+        fs::write(stored, broken)?;
+        fs::write(&note, format!("{at}\n"))?;
+        has(&check(&repo)?, true, &[]);
+        assert_eq!(fs::read_to_string(stored)?, whole);
+    }
+    Ok(())
+}
+
+#[test]
 fn an_old_secret_on_a_line_that_the_change_does_not_touch_passes() -> Fine {
     let mut repo = project("supply-secret-old")?;
     fs::write(repo.root.join("notes.txt"), format!("{PLANTED}\nb\n"))?;
