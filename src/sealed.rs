@@ -5,14 +5,15 @@ use crate::tools::sha256_hex;
 use std::fs;
 use std::path::Path;
 
-fn seal(source: &str, content: &[u8]) -> String {
-    let build = env!("PROGRAM_BUILD");
+const BUILD: &str = env!("PROGRAM_BUILD");
+
+fn seal(build: &str, source: &str, content: &[u8]) -> String {
     sha256_hex(&[format!("{build}\n{source}\n").as_bytes(), content].concat())
 }
 
 /// `source` names what the content was made from. A file that cannot be stored is made again.
 pub(crate) fn keep(file: &Path, source: &str, content: &[u8]) {
-    let text = [seal(source, content).as_bytes(), b"\n", content].concat();
+    let text = [seal(BUILD, source, content).as_bytes(), b"\n", content].concat();
     let _ = Store::save_stats(file, &text);
 }
 
@@ -20,5 +21,25 @@ pub(crate) fn kept(file: &Path, source: &str) -> Option<Vec<u8>> {
     let mut text = fs::read(file).ok()?;
     let end = text.iter().position(|byte| *byte == b'\n')?;
     let content = text.split_off(end + 1);
-    (text.strip_suffix(b"\n")? == seal(source, &content).as_bytes()).then_some(content)
+    (text.strip_suffix(b"\n")? == seal(BUILD, source, &content).as_bytes()).then_some(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::private::PrivateFolder;
+
+    #[test]
+    fn a_file_of_another_build_or_source_does_not_count() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let folder = PrivateFolder::create(&std::env::temp_dir(), "hard-eng-sealed-test")?;
+        let file = folder.path().join("file");
+        keep(&file, "list one", b"a\nb");
+        assert_eq!(kept(&file, "list one").as_deref(), Some(&b"a\nb"[..]));
+        assert_eq!(kept(&file, "list two"), None);
+        let other = seal("another build", "list one", b"a\nb");
+        fs::write(&file, format!("{other}\na\nb"))?;
+        assert_eq!(kept(&file, "list one"), None);
+        Ok(())
+    }
 }

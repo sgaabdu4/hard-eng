@@ -421,6 +421,8 @@ of() {
     report=${report#'{"results":[{"packages":['}
     # The real one lists the packages of the project too.
     own='{"package":{"name":"@fixture/shared","version":"workspace:packages/shared","ecosystem":"npm"}},'
+    [ -f "$HOME/unknown" ] && [ "$(unzip -Z1 "$list" | wc -l)" -lt 6 ] &&
+        own=$own'{"package":{"name":"read-in-another-way","version":"1.0.0","ecosystem":"npm"}},'
     [ "$1" = "$PWD" ] || own=
     printf '{"source":{"path":"%s/bun.lock"},"packages":[%s%s' "$1" "$own" "${report%']}'}"
 }
@@ -428,7 +430,7 @@ printf '{"results":['
 of "$PWD"
 case " $* " in *" --lockfile=probe/bun.lock "*) printf ,; of "$PWD/probe" ;; esac
 printf ']}'
-exit 1
+exit "$(cat "$HOME/code" 2>/dev/null || echo 1)"
 "#;
 
 #[test]
@@ -449,6 +451,7 @@ fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
         ("two.json", "left-pad", "1.3.0"),
         ("three.json", "lodash", "3.0.0"),
         ("four.json", "chalk", "4.0.0"),
+        ("five.json", "dep", "9.0.0"),
     ] {
         zip.start_file(file, zip::write::SimpleFileOptions::default())?;
         writeln!(
@@ -473,6 +476,7 @@ fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
     let found = repo.run_with_env("check", &env)?;
     has(&found, false, &["lodash@4.17.20: GHSA-lodash (HIGH)"]);
     assert!(!said(&found).contains("flatmap-stream"), "{}", said(&found));
+    assert_eq!(count(&repo, "packages", "old")?, 0);
     let parts = read()?;
     let parts: Vec<&str> = parts.lines().skip(1).collect();
     // The packages of the fixture have no record.
@@ -497,6 +501,35 @@ fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
     let part = "known.json one.json two.json three.json ";
     assert!(read()?.lines().any(|names| names == part));
     assert_eq!(fs::read(&index)?, whole);
+
+    // A code that says that the scan broke is no answer, whatever the report says.
+    lock(&repo, &[("chalk", "4.0.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    fs::write(home.join("code"), "127")?;
+    let broken = repo.run_with_env("check", &env)?;
+    has(&broken, false, &["scan failed with exit code 127"]);
+    fs::remove_file(home.join("code"))?;
+
+    // The scanner reads the lock in another way than the program: only the whole list can judge.
+    fs::write(home.join("unknown"), "")?;
+    let all = "known.json one.json two.json three.json four.json five.json ";
+    assert!(!read()?.lines().skip(1).any(|names| names == all));
+    has(&repo.run_with_env("check", &env)?, false, &["GHSA-chalk"]);
+    assert!(read()?.lines().skip(1).any(|names| names == all));
+    fs::remove_file(home.join("unknown"))?;
+
+    // A package from outside a registry is named by the scanner too.
+    repo.edit("bun.lock", |text| {
+        text.replacen(
+            "  \"packages\": {\n",
+            "  \"packages\": {\n    \"dep\": [\"dep@github:a/b#abc1234\", {}, \"a-b-abc1234\"],\n",
+            1,
+        )
+    })?;
+    let scans = read()?.lines().count();
+    repo.run_with_env("check", &env)?;
+    let last = read()?;
+    assert!(last.lines().skip(scans).any(|names| names == all), "{last}");
     Ok(())
 }
 

@@ -594,8 +594,15 @@ fn probe_in(folder: &Path) -> std::io::Result<()> {
 /// the scan found nothing for the known bad package, so it says nothing about the others.
 fn without_probe(mut run: Output) -> Result<Option<(Output, BTreeSet<String>)>, String> {
     let failed = |_| "the vulnerability scan wrote no report in the expected JSON form".to_owned();
-    if run.status.code() != Some(1) {
-        return Ok(None);
+    match run.status.code() {
+        Some(1) => {}
+        // The known bad package alone gives 1.
+        Some(0) => return Ok(None),
+        code => {
+            let code =
+                code.map_or_else(|| "no exit code".into(), |code| format!("exit code {code}"));
+            return Err(format!("the vulnerability scan failed with {code}"));
+        }
     }
     let mut report: Value = serde_json::from_slice(&run.stdout).map_err(failed)?;
     let sources = report.get_mut("results").and_then(Value::as_array_mut);
