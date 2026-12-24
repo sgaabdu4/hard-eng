@@ -667,7 +667,7 @@ def security_switch_offs(
     root: Path, added: dict[str, list[tuple[int, str]]]
 ) -> list[str]:
     names = sorted(name for name in added if not name.startswith(UNOWNED))
-    skipped = generated_sources(root, names)
+    skipped = generated_sources(root, names, record_in=names)
     found = [
         hit
         for name in names
@@ -913,7 +913,7 @@ def validate_suppressions(
             "Cannot verify suppression scope; fetch or supply a valid Git --base"
         ) from error
     names = scoped_names(added, removed)
-    skipped = generated_sources(root, names)
+    skipped = generated_sources(root, names, record_in={*added, *removed})
     lost, gained = assertion_balance(root, added, removed, skipped, point, gone)
     found = (
         [] if full else added_switch_offs(root, added, names, skipped, removed, point)

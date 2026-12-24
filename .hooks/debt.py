@@ -383,6 +383,22 @@ def parse(debt: object) -> Record:
     )
 
 
+def holds_record_only(path: Path) -> bool:
+    """The file is the debt record and nothing else: each field is one of the record's own with the value it keeps, and no key comes twice."""
+
+    def once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        if len(found := dict(pairs)) != len(pairs):
+            raise ValueError("a key comes twice")
+        return found
+
+    try:
+        data = json.loads(path.read_text(), object_pairs_hook=once)
+        kept: dict[str, object] = json.loads(parse(data).text())
+    except (OSError, ValueError):
+        return False
+    return cast("dict[str, object]", data).items() <= kept.items()
+
+
 def conflicted(root: Path) -> bool:
     path = root / DEBT_FILE
     return path.is_file() and any(
