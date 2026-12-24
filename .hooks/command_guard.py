@@ -415,6 +415,17 @@ def gate_skip_refusal(
 KILL_WHY = "killing by name can stop other agents' processes: stop only the PID or session you got when you started the process, never a PID that pgrep or ps found by name."
 STAGE_WHY = "stage named paths: `git add <paths>`."
 KILL_STEP = f"Kill refused: {KILL_WHY}"
+CHILD_STEP = (
+    "Kill refused, and no part of this command ran: the guard cannot tell that this "
+    "kill reaches only processes that you started. Send the kill as a command of its own, with "
+    "the PID that you got when you started the process, as a number above 1: `kill <PID>`, "
+    "or `pkill -P <PID>` for only its children, with at most one signal option, no other "
+    "argument and output only to `/dev/null`. To get the PID, end the start with "
+    "`& echo $!`. Beside other steps, the guard passes `pkill -P` only when each step is "
+    "plain; there the PID may also be `$$`, `$!` or one variable set only with `NAME=$!`, "
+    "never `$1` or `$PPID`. A PID that you found by a search is no proof. If you noted no "
+    "PID, or did not start the process, leave it running and tell the user."
+)
 STAGE_STEP = f"Staging refused: {STAGE_WHY}"
 COMMENT_STEP = "Comment refused: write the comment from a file: `--input <file>` or `-F body=@<file>`."
 LEADS = frozenset(
@@ -518,6 +529,23 @@ def fed_kill(segments: list[list[str]]) -> bool:
     )
 
 
+def named_kill(segments: list[list[str]]) -> bool:
+    return bool({lead_word(w) for w in segments} & KILLERS) or fed_kill(segments)
+
+
+def kill_refusal(command: str, segments: list[list[str]]) -> str | None:
+    """The refusal of a command that the kill rule stops, or None when it reaches only the children of one process. A fault in this reading keeps the refusal."""
+    try:
+        from child_kills import names_a_process, stops_only_children
+
+        if stops_only_children(command):
+            return None
+        named = any(names_a_process(words, lead_word(words)) for words in segments)
+    except (ImportError, LookupError, RuntimeError, ValueError):
+        return CHILD_STEP
+    return KILL_STEP if named else CHILD_STEP
+
+
 def shared_refusal(
     command: str, agy: bool, kills: bool, stages: bool, comments: bool
 ) -> dict[str, object] | None:
@@ -531,8 +559,8 @@ def shared_refusal(
             segments = shell_segments(command.replace("\\\n", ""))
     except ValueError:
         return None
-    if kills and ({lead_word(w) for w in segments} & KILLERS or fed_kill(segments)):
-        return deny(KILL_STEP, agy)
+    if kills and named_kill(segments) and (step := kill_refusal(command, segments)):
+        return deny(step, agy)
     if stages and any(lead_word(w) == "git" and blanket(w) for w in segments):
         return deny(STAGE_STEP, agy)
     if comments and any(lead_word(w) == "gh" and inline_body(w) for w in segments):
