@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 PAIR = re.compile(
     r"!\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — (\S.*?)(?=[;,. ]*!\[[^\]]*\]\([^)\s]+\) !\[|$)"
 )
+PAIR_LINE = re.compile(r"\s*(?:N/A — unchanged: )?!\[")
 
 
 class Pair(NamedTuple):
@@ -34,12 +35,14 @@ class Pair(NamedTuple):
 
 
 def unchanged_pairs(reference: str) -> list[Pair]:
-    """Each Before and After pair of the plan's unchanged line, with the text after its dash and the route that this text names."""
+    """Each Before and After pair of the plan's unchanged lines, with the text after its dash and the route that this text names; a later line may start with the pair itself."""
     from local_ui_proof import named_route
 
     return [
         Pair(found[1], found[2], found[3], named_route(found[3]))
-        for found in PAIR.finditer(reference.partition("\n")[0])
+        for line in reference.splitlines()
+        if PAIR_LINE.match(line)
+        for found in PAIR.finditer(line)
     ]
 
 
