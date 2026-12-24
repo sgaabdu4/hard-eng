@@ -1,0 +1,243 @@
+//! Runs the pinned Bun and Fallow on one small package, and compares each function with its tests.
+mod fallow_tool;
+
+use fallow_tool::{named, tool};
+use hard_eng::fallow::VERSION;
+use hard_eng::report::{Outcome, lcov_files};
+use hard_eng::risk::{Answers, Cover, read, run};
+use hard_eng::work::TempFolder;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::process::Command;
+
+type Fine = Result<(), Box<dyn Error>>;
+type Found = Vec<(Option<u32>, String)>;
+
+const SOURCE: &str = "src/[id].ts";
+
+/// A function of complexity 6, whose body starts on the line after `head`.
+fn body(end: &str) -> String {
+    let branches: String = (1..=5)
+        .map(|n| format!("  if (a === {n}) {{\n    return \"{n}\";\n  }}\n"))
+        .collect();
+    format!("{branches}  return \"0\";\n{end}\n")
+}
+
+fn judged() -> BTreeSet<String> {
+    BTreeSet::from([SOURCE.to_owned()])
+}
+
+/// The places that are named when the tests of a package with this source and test body run.
+fn places(source: &str, test: &str) -> Result<Found, Box<dyn Error>> {
+    let folder = TempFolder::create("risk-test")?;
+    let root = fs::canonicalize(folder.path())?;
+    // An install makes this folder in a package with no dependency too.
+    fs::create_dir(root.join("src"))?;
+    fs::create_dir(root.join("node_modules"))?;
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"one","private":true}"#,
+    )?;
+    fs::write(root.join(SOURCE), source)?;
+    let start = "import { expect, test } from \"bun:test\";\nimport * as all from \"./[id].ts\";\n";
+    let test = format!("{start}test(\"one\", () => {{\n  expect(all).toBeDefined();\n{test}}});\n");
+    fs::write(root.join("src/one.test.ts"), test)?;
+    let done = Command::new(tool("bun")?)
+        .current_dir(&root)
+        .args([
+            "test",
+            "--coverage",
+            "--coverage-reporter=lcov",
+            "--coverage-dir=cover",
+        ])
+        .output()?;
+    assert!(done.status.success(), "{}", done.stderr.escape_ascii());
+    let report = fs::read(root.join("cover/lcov.info"))?;
+    fs::remove_dir_all(root.join("cover"))?;
+    fs::create_dir(root.join("coverage"))?;
+    fs::write(root.join("coverage/coverage-final.json"), "{ an old map")?;
+    let mut cover = Cover::new();
+    for record in lcov_files(&root, [("", report.as_slice())], &judged())
+        .map_err(|error| format!("{error:?}"))?
+    {
+        cover.insert(record.file, record.lines.into_iter().collect());
+    }
+    let outcome = run(&tool("fallow")?, &root, &judged(), &cover, |mut command| {
+        command.output()
+    })?;
+    Ok(named(outcome)?
+        .into_iter()
+        .map(|(file, line, rule)| {
+            assert_eq!(file, SOURCE);
+            (line, rule)
+        })
+        .collect())
+}
+
+fn all_calls(name: &str) -> String {
+    (0..6)
+        .map(|n| format!("  expect(all.{name}({n})).toBe(\"{n}\");\n"))
+        .collect()
+}
+
+#[test]
+fn a_complex_function_needs_a_test_that_calls_it() -> Fine {
+    let source = format!("export function pick(a: number): string {{\n{}", body("}"));
+    assert_eq!(places(&source, &all_calls("pick"))?, []);
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    assert_eq!(places(&source, "")?, [(Some(1), none.to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn a_function_value_that_is_only_made_and_never_called_has_no_tested_line() -> Fine {
+    let source = format!(
+        "export const pick = (a: number): string => {{\n{}",
+        body("};")
+    );
+    assert_eq!(places(&source, &all_calls("pick"))?, []);
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    assert_eq!(places(&source, "")?, [(Some(1), none.to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn a_line_of_an_inner_function_does_not_count_for_the_outer_one() -> Fine {
+    let inner = format!(
+        "  const inner = (a: number): string => {{\n{}",
+        body("  };")
+    );
+    let source = format!("export function outer(): string {{\n{inner}  return typeof inner;\n}}\n");
+    let found = places(&source, "  expect(all.outer()).toBe(\"function\");\n")?;
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    assert_eq!(found, [(Some(2), none.to_owned())]);
+    Ok(())
+}
+
+#[test]
+fn a_complex_function_on_one_line_is_named_because_no_line_shows_its_call() -> Fine {
+    let one = "a === 1 ? \"1\" : a === 2 ? \"2\" : a === 3 ? \"3\" : a === 4 ? \"4\" : \"0\"";
+    let source = format!("export const pick = (a: number): string => ({one});\n");
+    let found = places(&source, "  expect(all.pick(1)).toBe(\"1\");\n")?;
+    let text =
+        "hard-eng.risk-not-measured (complexity 5 on one line: put the body on lines of its own)";
+    assert_eq!(found, [(Some(1), text.to_owned())]);
+    let simple = "export const pick = (a: number): string => (a === 1 ? \"1\" : \"0\");\n";
+    assert_eq!(places(simple, "")?, []);
+    Ok(())
+}
+
+struct Made {
+    listed: Value,
+    code: Option<i32>,
+    functions: Value,
+    cover: Cover,
+}
+
+fn made(complexity: u32, hits: &[(u32, u64)]) -> Made {
+    let function = json!({ "path": SOURCE, "line": 1, "line_count": 11, "cyclomatic": complexity });
+    Made {
+        listed: json!({ "files": [SOURCE] }),
+        code: Some(1),
+        functions: json!({
+            "kind": "health",
+            "version": VERSION,
+            "findings": [function],
+            "summary": { "files_analyzed": 1, "functions_analyzed": 1 },
+            "workspace_diagnostics": [],
+        }),
+        cover: Cover::from([(SOURCE.to_owned(), hits.iter().copied().collect())]),
+    }
+}
+
+impl Made {
+    fn read(&self) -> Outcome {
+        let (listed, functions) = (self.listed.to_string(), self.functions.to_string());
+        let answers = Answers {
+            listed: &listed,
+            code: self.code,
+            functions: &functions,
+        };
+        read(&answers, &judged(), &self.cover)
+    }
+}
+
+#[test]
+fn a_score_of_thirty_is_a_fault_and_one_just_below_is_none() -> Fine {
+    let lines = |tested: u32| -> Vec<(u32, u64)> {
+        (2..=11)
+            .map(|line| (line, u64::from(line < tested + 2)))
+            .collect()
+    };
+    for (complexity, tested, faults) in [
+        (5, 0, 1),
+        (4, 0, 0),
+        (5, 1, 0),
+        (10, 4, 1),
+        (10, 5, 0),
+        (29, 10, 0),
+        (30, 10, 1),
+        (u32::MAX, 10, 1),
+    ] {
+        let found = named(made(complexity, &lines(tested)).read())?;
+        assert_eq!(found.len(), faults, "{complexity} {tested}: {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_that_no_test_loads_has_no_tested_line() -> Fine {
+    let mut made = made(5, &[]);
+    made.cover = Cover::from([("src/other.ts".to_owned(), [(1, 1)].into())]);
+    let answers = (made.listed.to_string(), made.functions.to_string());
+    let both = BTreeSet::from([SOURCE.to_owned(), "src/other.ts".to_owned()]);
+    let answers = Answers {
+        listed: &answers.0,
+        code: made.code,
+        functions: &answers.1,
+    };
+    let found = named(read(&answers, &both, &made.cover))?;
+    let expected = [
+        (
+            Some(1),
+            "hard-eng.risk (complexity 5, tests run 0 of its 0 lines)",
+        ),
+        (None, "fallow/not-read"),
+    ];
+    let found: Vec<_> = found
+        .iter()
+        .map(|(_, line, rule)| (*line, rule.as_str()))
+        .collect();
+    assert_eq!(found, expected);
+    Ok(())
+}
+
+type Change = fn(&mut Made);
+
+#[test]
+fn a_list_that_is_not_whole_is_never_read_as_a_pass() {
+    assert_eq!(made(1, &[(2, 1)]).read(), Outcome::Pass);
+    let changes: [Change; 7] = [
+        |made| made.code = Some(2),
+        |made| made.code = None,
+        |made| made.functions["version"] = json!("3.59.0"),
+        |made| made.functions["summary"]["functions_analyzed"] = json!(2),
+        |made| made.functions["summary"]["files_analyzed"] = json!(2),
+        |made| {
+            made.functions["workspace_diagnostics"] =
+                json!([{ "path": SOURCE, "kind": "source-parse-failure" }]);
+        },
+        |made| made.cover = Cover::new(),
+    ];
+    for (number, change) in changes.iter().enumerate() {
+        let mut made = made(1, &[(2, 1)]);
+        change(&mut made);
+        let outcome = made.read();
+        assert!(
+            matches!(outcome, Outcome::Invalid(_)),
+            "{number}: {outcome:?}"
+        );
+    }
+}

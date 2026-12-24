@@ -1,15 +1,16 @@
 //! Runs the pinned Fallow on copies of the workspace fixture with one planted fault for each case.
+mod fallow_tool;
 mod support;
 
+use fallow_tool::{named, tool};
 use hard_eng::fallow::{Answers, VERSION, read, run};
 use hard_eng::report::Outcome;
-use hard_eng::tools;
 use hard_eng::work::TempFolder;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use support::write;
 
@@ -18,20 +19,6 @@ type Named = Vec<(String, Option<u32>, String)>;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const LONELY: &str = "packages/shared/src/lonely.ts";
-
-fn tool() -> Result<PathBuf, Box<dyn Error>> {
-    let data = match std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
-        Some(home) => PathBuf::from(home).join("hard-eng"),
-        None => tools::data_dir_from_env()?,
-    };
-    let platform = tools::platform().ok_or("no platform")?;
-    Ok(tools::binary_path(
-        &tools::embedded_lock()?,
-        "fallow",
-        platform,
-        &data,
-    )?)
-}
 
 struct Project {
     folder: TempFolder,
@@ -80,7 +67,7 @@ impl Project {
         let mut all = BTreeSet::new();
         sources(root, root, &mut all)?;
         Ok(run(
-            &tool()?,
+            &tool("fallow")?,
             root,
             &all,
             &self.generated,
@@ -90,20 +77,6 @@ impl Project {
 
     fn named(&self) -> Result<Named, Box<dyn Error>> {
         named(self.outcome()?)
-    }
-}
-
-fn named(outcome: Outcome) -> Result<Named, Box<dyn Error>> {
-    match outcome {
-        Outcome::Pass => Ok(Vec::new()),
-        Outcome::Findings { count, locations } => {
-            assert_eq!(count, locations.len());
-            let places = locations.into_iter();
-            Ok(places
-                .map(|one| (one.file, one.line, one.rule.unwrap_or_default()))
-                .collect())
-        }
-        Outcome::Invalid(why) => Err(why.into()),
     }
 }
 
