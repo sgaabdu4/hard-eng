@@ -125,6 +125,37 @@ class Once(NamedTuple):
     opened: OpenCounts | None = None
 
 
+# A signal that lands just before a wait does not break it, so the wait for a hook ends by itself.
+WAKE_SECONDS = 1.0
+
+
+def run_hook(
+    command: list[str], cwd: Path, data: str, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """A hook run with `data` on standard input; a stop that was asked for ends the wait and kills the hook."""
+    pipe = subprocess.PIPE
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdin=pipe,
+        stdout=pipe,
+        stderr=pipe,
+        text=True,
+        env=env,
+    ) as hook:
+        try:
+            unsent: str | None = data
+            while True:
+                try:
+                    said = hook.communicate(unsent, timeout=WAKE_SECONDS)
+                    break
+                except subprocess.TimeoutExpired:
+                    unsent = None
+        finally:
+            hook.kill()
+    return subprocess.CompletedProcess(command, hook.returncode, *said)
+
+
 def session_payload(clone: Path) -> str:
     return json.dumps(
         {
@@ -329,14 +360,11 @@ class Clone(NamedTuple):
     def start_session(self) -> None:
         """A real session start in the clone, at the base commit, before the change is applied; its folder is the state every run starts from."""
         words = (".hooks/hard-eng.py", "session", "claude")
-        done = subprocess.run(
+        done = run_hook(
             [sys.executable, str(self.path / words[0]), *words[1:]],
-            cwd=self.path,
-            input=session_payload(self.path),
-            text=True,
-            capture_output=True,
-            env=environment(self.path, None, self.scratch),
-            check=False,
+            self.path,
+            session_payload(self.path),
+            environment(self.path, None, self.scratch),
         )
         if done.returncode:
             raise ValueError(
@@ -355,15 +383,7 @@ class Clone(NamedTuple):
         counter = self.counter if count else None
         env = environment(self.home or self.path, counter, counts)
         env["CLAUDE_PROJECT_DIR"] = str(self.path)
-        done = subprocess.run(
-            self.command(),
-            cwd=self.path,
-            input=self.entry.stdin(self.path),
-            text=True,
-            capture_output=True,
-            env=env,
-            check=False,
-        )
+        done = run_hook(self.command(), self.path, self.entry.stdin(self.path), env)
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
         if count:
