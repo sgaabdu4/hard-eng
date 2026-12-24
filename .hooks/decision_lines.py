@@ -65,8 +65,9 @@ def names_said(names: Iterable[str], said: Iterable[str]) -> bool:
 def refuses(said: str, names: Iterable[str]) -> bool:
     """True when the words in normal form, outside the names, hold a word of refusal or an `n't`."""
     rest = f" {said} "
-    for name in names:
-        rest = rest.replace(f" {normal(name)} ", " | ")
+    # longest first: a short name must not break a longer name that holds it
+    for name in sorted(map(normal, names), key=lambda one: (-len(one), one)):
+        rest = rest.replace(f" {name} ", " | ")
     words = rest.split()
     return any(
         word in REFUSING or (word == "t" and before.endswith("n"))
