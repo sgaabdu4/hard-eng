@@ -1025,7 +1025,7 @@ fn wrong_words_print_the_usage_of_batch_and_ask_the_host_nothing() -> Tested {
 }
 
 #[test]
-fn a_joined_tree_that_needs_an_ignored_source_file_gets_its_copy_and_blames_no_member() -> Tested {
+fn a_failure_beside_ignored_source_files_names_them_and_none_of_them_hides_it() -> Tested {
     let sum = "import { zero } from \"./generated/zero\";\nexport const sum = (a: number, b: number): number => a + b + zero;\n";
     let project = Project::with(
         "batch-generated",
@@ -1034,17 +1034,35 @@ fn a_joined_tree_that_needs_an_ignored_source_file_gets_its_copy_and_blames_no_m
     let first = project.pull(7, &[(NEW_TEST, &five())])?;
     let second = project.pull(8, &[(SUM, &format!("{sum}export const none = 0;\n"))])?;
     let pulls = [first, second];
-    project
-        .batch(&pulls)?
-        .stops(&["base-fails: js-test and js-types over every package"]);
-    let table = "packages/sum/generated/zero.ts";
-    project.write(&[(table, "export const zero = 0;\n")])?;
-    project.batch(&pulls)?.stays(&[
-        "stays: pull requests 7, 8.",
-        &format!("copied: 1 file that Git ignores, {table}, as it is now in this working tree."),
+    let fails = "base-fails: js-test and js-types over every package";
+    let told = project.batch(&pulls)?;
+    told.stops(&[fails]);
+    told.lacks(&["ignored-files"]);
+    project.write(&[("packages/sum/generated/zero.ts", "export const zero = 0;\n")])?;
+    project.batch(&pulls)?.stops(&[
+        fails,
+        "ignored-files: this working tree holds 1 source file that Git ignores, packages/sum/generated/zero.ts, and the judged trees had none.",
     ]);
-    let broken = project.pull(9, &[(LONE_TEST, &lone_test("expect(1).toBe(2);"))])?;
-    let told = project.batch(&[pulls[0].clone(), broken])?;
-    told.stops(&["pull request 9: fails-alone: js-test"]);
+
+    let calc = "packages/lone/calc.ts";
+    let source = "export const twice = (a: number): number => a * 2;\n";
+    let test = "import { expect, test } from \"bun:test\";\nimport { twice } from \"./calc.js\";\ntest(\"is alone\", () => {\n  expect(twice(2)).toBe(4);\n});\n";
+    let project = Project::with(
+        "batch-old-output",
+        &[
+            (".gitignore", "node_modules\n*.js\n"),
+            (calc, source),
+            (LONE_TEST, test),
+        ],
+    )?;
+    let first = project.pull(7, &[(NEW_TEST, &five())])?;
+    let wrong = project.pull(8, &[(calc, &source.replace("* 2", "* 3"))])?;
+    project.write(&[(
+        "packages/lone/calc.js",
+        "export const twice = (a) => a * 2;\n",
+    )])?;
+    project
+        .batch(&[first, wrong])?
+        .stops(&["pull request 8: fails-alone: js-test", "ignored-files: "]);
     Ok(())
 }
