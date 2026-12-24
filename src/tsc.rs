@@ -328,6 +328,18 @@ pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
     problems
 }
 
+/// The setting that ends a problem of `judge`, and its value.
+pub(crate) fn repair(problem: &str) -> Option<(&'static str, bool)> {
+    let is_off = |name: &&&str| problem.strip_suffix(" is off") == Some(**name);
+    match problem {
+        "checkJs is not on" => Some(("checkJs", true)),
+        "noCheck is on" => Some(("noCheck", false)),
+        "strict is off" => Some(("strict", true)),
+        _ if problem.starts_with("strict is not set") => Some(("strict", true)),
+        _ => STRICT_FLAGS.iter().find(is_off).map(|name| (*name, true)),
+    }
+}
+
 pub fn left_out(root: &Path, listed: &str, sources: &[String]) -> Vec<String> {
     let canonical = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let known: BTreeSet<PathBuf> = listed

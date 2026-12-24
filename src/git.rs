@@ -2029,6 +2029,22 @@ pub(crate) fn has_lost_worktree(root: &Path) -> Result<bool, GitError> {
 }
 
 /// The branch that HEAD names, or none for a detached HEAD.
+/// One commit of these files as the person makes it, with the hooks of the project.
+pub(crate) fn commit_only(root: &Path, message: &str, paths: &[String]) -> Result<(), GitError> {
+    let mut command = Command::new(trusted_git(root)?);
+    command.current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+        command.env_remove(name);
+    }
+    let mut args = vec!["commit", "--quiet", "--message", message, "--only", "--"];
+    let paths: Vec<String> = paths
+        .iter()
+        .map(|path| format!(":(top,literal){path}"))
+        .collect();
+    args.extend(paths.iter().map(String::as_str));
+    finished(command, &args).map(drop)
+}
+
 pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
     let args = ["symbolic-ref", "--quiet", "HEAD"];
     let output = git_output(root, &args, None)?;

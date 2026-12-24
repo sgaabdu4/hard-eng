@@ -473,3 +473,12 @@
 - An app of Dart gets `dart-analyze` and the rules of this program only.
 - A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. No rule does that yet.
+
+## Limits of the setup
+
+- `setup` works for a project with JavaScript packages. It does nothing for a Dart app and gives an error there.
+- A package with no `tsconfig.json`, and a source file in no compile, are named and not repaired.
+- The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
+- Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding in a file stops the first change of that file.
+- When the format or the commit fails after the first write, the changed files stay in the project with no commit. The error names the cause.
+- `setup` does not write the line that pins the version of Hard Eng, the file `hard-eng.json` or the workflow of the host. So a project is not ready for its host after `setup` alone.

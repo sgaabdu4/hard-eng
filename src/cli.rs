@@ -19,7 +19,8 @@ use std::time::Duration;
 pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
 /// Commands for a whole project. The block for agents leaves them out, because no change needs them.
-const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>]";
+const WHOLE_USAGE: &str =
+    "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
@@ -35,7 +36,15 @@ pub fn run(args: &[String]) -> ExitCode {
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
         ["whole", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
-            run_job_command("whole", &words, true, Rc::clone, whole)
+            run_job_command("whole", &words, true, Rc::clone, |asked| {
+                apart(asked, "whole", crate::whole::run)
+            })
+        }
+        ["setup", rest @ ..] => {
+            let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
+            run_job_command("setup", &words, true, Rc::clone, |asked| {
+                apart(asked, "setup", crate::setup::run)
+            })
         }
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
@@ -296,11 +305,15 @@ fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
 }
 
 /// Its records have their own folder, because `check` writes the same names for the same files.
-fn whole(asked: &work::Options<Rc<Installed>>) -> Result<work::Summary, work::CheckError> {
-    crate::whole::run(&work::Options {
+fn apart(
+    asked: &work::Options<Rc<Installed>>,
+    folder: &str,
+    run: fn(&check::Options) -> Result<work::Summary, work::CheckError>,
+) -> Result<work::Summary, work::CheckError> {
+    run(&work::Options {
         root: asked.root.clone(),
         base: asked.base.clone(),
-        records: asked.records.join("whole"),
+        records: asked.records.join(folder),
         tools: verify::Tools {
             store: None,
             ..bun_tools(&asked.tools)
