@@ -12,7 +12,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, PoisonError};
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
@@ -1019,8 +1019,12 @@ pub fn describe(job: &Job) -> Vec<String> {
     }
 }
 
+/// The findings of the jobs that have ended, for a caller that can stop a run.
+pub(crate) type Found = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
 #[derive(Default)]
 pub(crate) struct RunLedger {
+    found: Found,
     base: String,
     expected: Vec<crate::jobs::Expected>,
     failed: std::collections::BTreeSet<&'static str>,
@@ -1033,6 +1037,13 @@ pub(crate) struct RunLedger {
 }
 
 impl RunLedger {
+    pub(crate) fn telling(found: Found) -> RunLedger {
+        RunLedger {
+            found,
+            ..RunLedger::default()
+        }
+    }
+
     pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
         self.base = base.into();
         self.expected = expected;
@@ -1056,6 +1067,17 @@ impl RunLedger {
         if *outcome != Outcome::Pass {
             self.failed.insert(name);
         }
+        let mut found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        match outcome {
+            Outcome::Pass => {}
+            Outcome::Invalid(why) => {
+                found.push(format!("{name}: the result cannot be trusted: {why}"))
+            }
+            Outcome::Findings { locations, .. } => {
+                found.extend(locations.iter().map(|place| finding_line(name, place)));
+            }
+        }
+        drop(found);
         self.outcomes.push((name, outcome.clone()));
     }
 
@@ -1067,9 +1089,17 @@ impl RunLedger {
         if self.expected.is_empty() {
             return Err(error);
         }
+        let mut lines = vec![format!("hard-eng: {error}")];
+        lines.extend(
+            self.found
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        );
+        lines.push(self.stopped_line(options));
         Ok(Summary {
             passed: false,
-            lines: vec![format!("hard-eng: {error}"), self.stopped_line(options)],
+            lines,
         })
     }
 

@@ -9,7 +9,7 @@ use crate::install::START;
 use crate::last_message;
 use crate::project::Project;
 use crate::tools::sha256_hex;
-use crate::work::Summary;
+use crate::work::{Found, Summary};
 use event::{Client, Event, Kind, Reply, Said, Words};
 use state::{Last, Slot, Subject};
 use std::fs;
@@ -23,7 +23,7 @@ use std::time::Duration;
 /// How long a turn end waits for its check.
 pub(crate) const LIMIT: Duration = Duration::from_secs(10);
 
-type Check = fn(PathBuf, String) -> Result<Summary, String>;
+type Check = fn(PathBuf, String, Found) -> Result<Summary, String>;
 
 pub fn command(check: Check) -> ExitCode {
     let mut text = String::new();
@@ -382,18 +382,21 @@ struct Failure {
     blocks: bool,
 }
 
-/// The project and the base of a running check, for the words on a stopped one.
+/// What a running check has told so far, for the words on a stopped one.
 #[derive(Clone, Default)]
-struct Progress(Arc<Mutex<(Option<PathBuf>, Option<String>)>>);
+struct Progress {
+    seen: Arc<Mutex<(Option<PathBuf>, Option<String>)>>,
+    found: Found,
+}
 
 impl Progress {
     fn note(&self, root: &Path, base: Option<&str>) {
-        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         *seen = (Some(root.to_owned()), base.map(str::to_owned));
     }
 
     fn command(&self) -> String {
-        let seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let base = seen.1.as_deref().unwrap_or("<commit>");
         let root = seen.0.as_ref().map(|root| git::shell_word(root));
         let root = root.map(|root| format!(" --root {root}"));
@@ -454,7 +457,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         base: &base,
         tree: &tree,
     };
-    let judged = subject.judged(|| check(root.clone(), base.clone()));
+    let judged = subject.judged(|| check(root.clone(), base.clone(), progress.found.clone()));
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
             let mut lines = state::unheard(&event.session, &summary.lines);
@@ -492,6 +495,18 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     })
 }
 
+fn unfinished(what: &str, found: &[String], command: &str) -> String {
+    if found.is_empty() {
+        return format!(
+            "hard-eng check {what}, so nothing is known about this turn end. This is not a pass. Next step: run `{command}`."
+        );
+    }
+    format!(
+        "hard-eng check {what}. This is not a pass. It had these findings by then:\n{}\nNext step: run `{command}`.",
+        found.join("\n")
+    )
+}
+
 /// Said once, so that work in another folder is not taken as checked.
 fn unchanged(session: &str, root: &Path) -> Option<Failure> {
     let told = Slot::unchanged(session);
@@ -523,6 +538,12 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
             return None;
         }
         Err(fault) => {
+            // Read before the stop, so that a stopped job adds no line.
+            let found = progress
+                .found
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
             booking::stop_tools(|| worker.is_finished());
             let what = match fault {
                 RecvTimeoutError::Timeout => {
@@ -530,10 +551,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
                 }
                 RecvTimeoutError::Disconnected => "ended with a fault of its own".into(),
             };
-            return Some(Reply::Tell(format!(
-                "hard-eng check {what}, so nothing is known about this turn end. This is not a pass. Next step: run `{}`.",
-                progress.command()
-            )));
+            return Some(Reply::Tell(unfinished(&what, &found, &progress.command())));
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
