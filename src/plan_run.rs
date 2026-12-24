@@ -456,12 +456,11 @@ impl Verifying<'_> {
                         plan_text::settled(&if is_same { Kept::Same } else { Kept::OtherText });
                     judged.settled.push(format!("{name}: {line}"));
                 }
-                Choice::Faulty(_) if self.names_another_test(facts) => {
-                    judged
-                        .faults
-                        .push(format!("{name}: {}", plan_text::OTHER_TEST));
-                }
                 Choice::Faulty(faults) => {
+                    if let Some(fault) = self.other_test(facts) {
+                        judged.faults.push(format!("{name}: {fault}"));
+                        continue;
+                    }
                     let landed = self.base_row(id).is_some();
                     let told = faults
                         .iter()
@@ -482,10 +481,16 @@ impl Verifying<'_> {
         (!row.fixes.is_empty()).then_some(row)
     }
 
-    /// A landed row with the same fixes and a test of another name. The head holds that test, or its own line says so.
-    fn names_another_test(&self, row: &Facts) -> bool {
-        let mut landed = self.landings.iter().filter_map(|one| one.rows.get(&row.id));
-        landed.any(|old| old.fixes == row.fixes && old.test.name != row.test.name)
+    /// The fault of a landed row with the same fixes and another test.
+    fn other_test(&self, row: &Facts) -> Option<&'static str> {
+        let landed = self.landings.iter().filter_map(|one| one.rows.get(&row.id));
+        let mut others = landed.filter(|old| old.fixes == row.fixes && old.test != row.test);
+        let is_copy = |old: &BaseRowFacts| self.stands(&old.test);
+        match others.next() {
+            Some(old) if is_copy(old) || others.any(is_copy) => Some(plan_text::OLD_TEST_STANDS),
+            Some(old) if old.test.name != row.test.name => Some(plan_text::OTHER_TEST),
+            _ => None,
+        }
     }
 
     /// `None`: no landing holds this row with this test. A test is the same one when only its title or its file is new.
@@ -496,6 +501,7 @@ impl Verifying<'_> {
         fixes: &[String],
     ) -> Result<Option<Kept>, CheckError> {
         let fixes: BTreeSet<String> = fixes.iter().cloned().collect();
+        let head = test_facts(test);
         let now = text_of(self.root, &test.file)
             .ok()
             .and_then(|source| test_calls::untitled(&test.file, &source, &test.name));
@@ -505,7 +511,10 @@ impl Verifying<'_> {
             };
             let then = self.untitled_at(commit, &old.test)?;
             let is_same = now.is_some() && then == now;
-            if old.test == test_facts(test) {
+            if old.test != head && self.stands(&old.test) {
+                continue;
+            }
+            if old.test == head {
                 if self.holds(commit, &old.test)? {
                     return Ok(Some(if is_same || now.is_none() {
                         Kept::Same
@@ -522,15 +531,25 @@ impl Verifying<'_> {
             } else if now.is_some() && !self.holds(commit, &old.test)? {
                 let title = test_calls::own_title(&old.test.name);
                 let file = git::name_of(&old.test.file).unwrap_or_default();
-                let left = git::last_change_of(self.root, commit, title, &file)?;
-                if let Some(left) = left
-                    && self.untitled_at(&format!("{left}^"), &old.test)? == now
-                {
-                    return Ok(Some(Kept::OtherTitle));
+                for change in git::commits_with(self.root, commit, title, &file)? {
+                    if let Some(last) = self.untitled_at(&format!("{change}^"), &old.test)? {
+                        if Some(last) == now {
+                            return Ok(Some(Kept::OtherTitle));
+                        }
+                        break;
+                    }
                 }
             }
         }
         Ok(None)
+    }
+
+    /// Whether the working tree, which is the head here, still has this test at its place.
+    fn stands(&self, test: &TestFacts) -> bool {
+        text_of(self.root, &test.file).is_ok_and(|source| {
+            test_calls::named(&test.file, &source, &test.name)
+                .is_ok_and(|calls| calls != Calls::None)
+        })
     }
 
     fn source_at(&self, commit: &str, file: &str) -> Result<Option<String>, CheckError> {

@@ -2541,19 +2541,19 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
-/// The newest commit up to `rev` that added or removed `word` in `path`, which starts at `root`.
-pub(crate) fn last_change_of(
+/// The newest commits up to `rev`, at most 50, that added or removed `word` in `path`, which starts at `root`.
+pub(crate) fn commits_with(
     root: &Path,
     rev: &str,
     word: &str,
     path: &str,
-) -> Result<Option<String>, GitError> {
+) -> Result<Vec<String>, GitError> {
     let find = format!("-S{word}");
     let path = format!("./{path}");
     let args = [
         "--literal-pathspecs",
         "log",
-        "-1",
+        "-50",
         "--no-show-signature",
         "--format=%H",
         "--no-renames",
@@ -2564,7 +2564,8 @@ pub(crate) fn last_change_of(
         &path,
     ];
     let out = git(root, &args, None)?;
-    Ok(Some(utf8(&out)?.trim().to_owned()).filter(|id| forms::is_object_id(id)))
+    let ids = utf8(&out)?.lines().filter(|id| forms::is_object_id(id));
+    Ok(ids.map(str::to_owned).collect())
 }
 
 /// `rev` is a commit ID, because Git before 2.45 takes no `--end-of-options` here.

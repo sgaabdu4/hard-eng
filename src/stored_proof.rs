@@ -187,8 +187,8 @@ fn says_the_same(before: &[u8], after: &[u8]) -> bool {
     read(before).is_some_and(|before| Some(before) == read(after))
 }
 
-/// Each criteria file that the change leaves as it is, with its first row whose test was there at `start` and is
-/// gone at `head`. A changed file is judged as a whole.
+/// Each criteria file whose content the change leaves as it is, with its first row whose test was there at `start` and is
+/// gone at `head`. A file with other content is judged as a whole.
 fn plans_with_a_gone_test(
     root: &Path,
     start: &str,
@@ -216,13 +216,19 @@ fn plans_with_a_gone_test(
     let mut sources = BTreeMap::new();
     for name in git::files_holding(root, head, tests.iter().copied())? {
         let plan = git::plain_path(name.as_bytes());
-        if !plan.ends_with(".json") || changed.contains(&plan) {
+        if !plan.ends_with(".json") {
             continue;
         }
         let Some(text) = source(head, &plan)?.filter(|text| is_criteria(&plan, text.as_bytes()))
         else {
             continue;
         };
+        if changed.contains(&plan)
+            && !source(start, &plan)?
+                .is_some_and(|before| says_the_same(before.as_bytes(), text.as_bytes()))
+        {
+            continue;
+        }
         for (at, row) in plan_run::rows_of(&text).iter().enumerate() {
             let (Some(file), Some(test)) =
                 (row["proof"]["file"].as_str(), row["proof"]["test"].as_str())

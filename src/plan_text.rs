@@ -114,6 +114,7 @@ pub(crate) fn test_as_fix(file: &str) -> String {
 
 pub(crate) const OWN_FAULT: &str = "no file of proof.fixes differs between the base and the head, so the fault came and went in this branch. Next step: use the kind test for this row, or give the right base.";
 
+pub(crate) const OLD_TEST_STANDS: &str = "the base holds this row with another test, and that test still stands, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
 pub(crate) const OTHER_TEST: &str = "the base holds this row with another test, and the two tests have different texts, so no run shows that this one catches the fault. Next step: give the test the text that it has at the base, or give this row the kind test.";
 
 pub(crate) fn not_utf8(file: &str) -> String {
