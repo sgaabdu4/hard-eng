@@ -1,6 +1,6 @@
 # A gate runs the tool that it names, and leaves nothing behind (#1422, #1383, #1404, #1412)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -114,8 +114,9 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: the four new test files pass. The tests for the started program, the package script, a missing Xcode, the project's own pin, the refusal in CI and the further forms of a missing program are in `tests/test_first_launch.py` and `tests/test_tool_copies.py`; they failed on the code before their fix. Each Regression row fails on the code before its fix. The focused files of the changed functions pass, except tests that also fail on the starting code. `check --static` passes. `check --quick` passes each gate and still stops at the commit order, which it measures over the whole local join of unlanded branches; measured from the start of this branch the order is clean. `hook_work.py`: Stop, session and guard do no more work; pre-push had one more import and four more file opens for the tool line, no more process starts, and its CPU time was inside the control band. After that measurement the tool line moved into `.hooks/tool_setup.py`, so that a capture reaches no further hook file, and it was not measured again. Still owed: the comparison on real projects and `challenge`.
+Result: Passed
+Evidence: Final place, 24 Dec 2026: this work stands with 13 other issues in one pull request on the newest develop. Static passes. The rest shard passes except `source-freshness`, which this machine refuses with HTTP 403 and CI runs. Each `Regression:` row of the group failed on the code before its fix and the order check found nothing. The changed test files of the group gave 1,348 passed on that place: 1,328 in one run, and the other 20 after the repair of one import that a group before it had moved.
+Earlier: the four new test files pass. The tests for the started program, the package script, a missing Xcode, the project's own pin, the refusal in CI and the further forms of a missing program are in `tests/test_first_launch.py` and `tests/test_tool_copies.py`; they failed on the code before their fix. Each Regression row fails on the code before its fix. The focused files of the changed functions pass, except tests that also fail on the starting code. `check --static` passes. `check --quick` passes each gate and still stops at the commit order, which it measures over the whole local join of unlanded branches; measured from the start of this branch the order is clean. `hook_work.py`: Stop, session and guard do no more work; pre-push had one more import and four more file opens for the tool line, no more process starts, and its CPU time was inside the control band. After that measurement the tool line moved into `.hooks/tool_setup.py`, so that a capture reaches no further hook file, and it was not measured again. Still owed: the comparison on real projects and `challenge`.
 E2E: N/A — no user journey; runs of the check, of a gate and of a real browser session prove the changes in the test files above.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.

@@ -1,6 +1,6 @@
 # A check judges its own change and its own work (#1256, #1455, #1436)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -71,29 +71,29 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: a stale base made the check judge a plan that had landed → `tests/test_request_base.py::test_a_merge_checkout_with_a_stale_base_refuses_no_landed_plan`. The fix changes `.hooks/ci_setup.py`, `.hooks/debt_change.py` and `.hooks/forge.py`.
-- [ ] Logic: a pull request run whose given base is older than the base tip in its merge commit compares with that tip, and prints both commits (the line is a decision of the builder, #1256) → `tests/test_request_base.py::test_the_base_moves_only_for_a_request_merge_that_holds_a_newer_tip`
-- [ ] Logic: the full check and `impact` both take that base, with the command line as it is → `tests/test_request_base.py::test_the_check_and_impact_select_only_the_packages_of_the_request`
-- [ ] Logic: a merge checkout with a stale base refuses no plan that landed on the base → `tests/test_request_base.py::test_a_merge_checkout_with_a_stale_base_refuses_no_landed_plan`
-- [ ] Logic: the branch's own wrong order is still refused in the same checkout → `tests/test_request_base.py::test_a_merge_checkout_still_refuses_the_wrong_order_of_its_own_branch`
-- [ ] Logic: the gate groups, the secret history range and the added lines read the same range → `tests/test_request_base.py::test_the_check_and_impact_select_only_the_packages_of_the_request`, `tests/test_request_base.py::test_the_history_scan_and_the_added_lines_start_at_the_base_tip`
-- [ ] Logic: a run that is not a pull request run starts no Git process for this (the measure of the builder for suggestion 3 of #1256) → `tests/test_request_base.py::test_a_run_that_checks_no_request_asks_git_nothing`
-- [ ] Regression: a run with no base scanned every remote branch and tag → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`. The fix changes `.hooks/gate_runner.py`, `.hooks/gate_times.py` and `.hooks/gitleaks_scan.py`.
-- [ ] Logic: a plain `adopt`, with and without `--update`, scans only the commits since the branch point, once Hard Eng is on the remote base → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
-- [ ] Logic: a run with no plan stage and no `--base` scans only the commits since the branch point → the `check` case of `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
-- [ ] Logic: a whole check with no `--base` scans only the commits since the branch point; it reaches the scan on the path of the row above, because `plan_base` gives both no base → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
-- [ ] Logic: a secret that the branch added and then removed is still found → `tests/test_own_history.py::test_a_run_with_no_base_finds_a_secret_that_its_own_branch_removed`
-- [ ] Logic: the gate loader and the scan still look no branch point up (#1455, comment 3) → `tests/test_own_history.py::test_a_run_without_the_shared_history_gate_asks_git_nothing`, `tests/test_secrets_history_range.py::test_a_first_push_to_an_empty_remote_scans_the_whole_history`
-- [ ] Logic: a push with no base, a CI run with no base, a first install and a clone with no remote base keep the wide scan (the push: #1455, comment 3; the other three: a decision of the builder) → `tests/test_own_history.py::test_every_other_run_keeps_the_wide_scan`, `tests/test_secrets_history_range.py::test_a_first_push_to_an_empty_remote_scans_the_whole_history`
-- [ ] Logic: the session start output with a shared history gate still parses as JSON (#1455, comment 3) → `tests/test_secrets_history_range.py::test_the_session_start_output_with_a_shared_history_gate_is_json`
-- [ ] Logic: the scan still prints the range that it reads → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
-- [ ] Regression: a busy machine failed a gate that was not slow → `tests/test_busy_machine.py::test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes`. The fix changes `.hooks/gate_memory.py`, `.hooks/gate_times.py`, `.hooks/gitleaks_scan.py`, `.hooks/plan_limits.py` and `.hooks/process_group.py`. In `.hooks/gitleaks_scan.py`, `run_gate_command` starts each gate and now says that it is one, so only a gate can go on past its limit.
-- [ ] Logic: on a busy machine a gate goes on past its limit while its CPU time is under its CPU allowance → `tests/test_busy_machine.py::test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes`, `tests/test_busy_machine.py::test_the_seconds_past_a_limit_follow_the_table`
-- [ ] Logic: a gate that the wall guard stops says so, with its CPU time, the load and the cores → `tests/test_busy_machine.py::test_a_gate_that_the_wall_guard_stops_names_its_own_work`
-- [ ] Logic: a gate that used its whole CPU allowance stops at its limit, also on a busy machine → `tests/test_busy_machine.py::test_a_gate_whose_own_work_is_over_the_budget_stops_at_its_limit`
-- [ ] Logic: a gate that does almost no work past its limit stops at the next look (a decision of the builder, #1436) → `tests/test_busy_machine.py::test_a_gate_that_stands_still_stops_at_the_next_look`
-- [ ] Logic: on a machine that is not busy, each gate stops at its limit as before; the same holds in CI, in the check of Stop and on a system that shows no CPU time (these three: a decision of the builder, #1436) → `tests/test_busy_machine.py::test_a_gate_stops_at_its_limit_as_before`
-- [ ] Logic: the CPU time of a gate counts the processes that it already ended → `tests/test_busy_machine.py::test_the_work_of_a_gate_counts_its_ended_children`
+- [x] Regression: a stale base made the check judge a plan that had landed → `tests/test_request_base.py::test_a_merge_checkout_with_a_stale_base_refuses_no_landed_plan`. The fix changes `.hooks/ci_setup.py`, `.hooks/debt_change.py` and `.hooks/forge.py`.
+- [x] Logic: a pull request run whose given base is older than the base tip in its merge commit compares with that tip, and prints both commits (the line is a decision of the builder, #1256) → `tests/test_request_base.py::test_the_base_moves_only_for_a_request_merge_that_holds_a_newer_tip`
+- [x] Logic: the full check and `impact` both take that base, with the command line as it is → `tests/test_request_base.py::test_the_check_and_impact_select_only_the_packages_of_the_request`
+- [x] Logic: a merge checkout with a stale base refuses no plan that landed on the base → `tests/test_request_base.py::test_a_merge_checkout_with_a_stale_base_refuses_no_landed_plan`
+- [x] Logic: the branch's own wrong order is still refused in the same checkout → `tests/test_request_base.py::test_a_merge_checkout_still_refuses_the_wrong_order_of_its_own_branch`
+- [x] Logic: the gate groups, the secret history range and the added lines read the same range → `tests/test_request_base.py::test_the_check_and_impact_select_only_the_packages_of_the_request`, `tests/test_request_base.py::test_the_history_scan_and_the_added_lines_start_at_the_base_tip`
+- [x] Logic: a run that is not a pull request run starts no Git process for this (the measure of the builder for suggestion 3 of #1256) → `tests/test_request_base.py::test_a_run_that_checks_no_request_asks_git_nothing`
+- [x] Regression: a run with no base scanned every remote branch and tag → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`. The fix changes `.hooks/gate_runner.py`, `.hooks/gate_times.py` and `.hooks/gitleaks_scan.py`.
+- [x] Logic: a plain `adopt`, with and without `--update`, scans only the commits since the branch point, once Hard Eng is on the remote base → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
+- [x] Logic: a run with no plan stage and no `--base` scans only the commits since the branch point → the `check` case of `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
+- [x] Logic: a whole check with no `--base` scans only the commits since the branch point; it reaches the scan on the path of the row above, because `plan_base` gives both no base → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
+- [x] Logic: a secret that the branch added and then removed is still found → `tests/test_own_history.py::test_a_run_with_no_base_finds_a_secret_that_its_own_branch_removed`
+- [x] Logic: the gate loader and the scan still look no branch point up (#1455, comment 3) → `tests/test_own_history.py::test_a_run_without_the_shared_history_gate_asks_git_nothing`, `tests/test_secrets_history_range.py::test_a_first_push_to_an_empty_remote_scans_the_whole_history`
+- [x] Logic: a push with no base, a CI run with no base, a first install and a clone with no remote base keep the wide scan (the push: #1455, comment 3; the other three: a decision of the builder) → `tests/test_own_history.py::test_every_other_run_keeps_the_wide_scan`, `tests/test_secrets_history_range.py::test_a_first_push_to_an_empty_remote_scans_the_whole_history`
+- [x] Logic: the session start output with a shared history gate still parses as JSON (#1455, comment 3) → `tests/test_secrets_history_range.py::test_the_session_start_output_with_a_shared_history_gate_is_json`
+- [x] Logic: the scan still prints the range that it reads → `tests/test_own_history.py::test_a_run_with_no_base_skips_the_secret_of_another_branch`
+- [x] Regression: a busy machine failed a gate that was not slow → `tests/test_busy_machine.py::test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes`. The fix changes `.hooks/gate_memory.py`, `.hooks/gate_times.py`, `.hooks/gitleaks_scan.py`, `.hooks/plan_limits.py` and `.hooks/process_group.py`. In `.hooks/gitleaks_scan.py`, `run_gate_command` starts each gate and now says that it is one, so only a gate can go on past its limit.
+- [x] Logic: on a busy machine a gate goes on past its limit while its CPU time is under its CPU allowance → `tests/test_busy_machine.py::test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes`, `tests/test_busy_machine.py::test_the_seconds_past_a_limit_follow_the_table`
+- [x] Logic: a gate that the wall guard stops says so, with its CPU time, the load and the cores → `tests/test_busy_machine.py::test_a_gate_that_the_wall_guard_stops_names_its_own_work`
+- [x] Logic: a gate that used its whole CPU allowance stops at its limit, also on a busy machine → `tests/test_busy_machine.py::test_a_gate_whose_own_work_is_over_the_budget_stops_at_its_limit`
+- [x] Logic: a gate that does almost no work past its limit stops at the next look (a decision of the builder, #1436) → `tests/test_busy_machine.py::test_a_gate_that_stands_still_stops_at_the_next_look`
+- [x] Logic: on a machine that is not busy, each gate stops at its limit as before; the same holds in CI, in the check of Stop and on a system that shows no CPU time (these three: a decision of the builder, #1436) → `tests/test_busy_machine.py::test_a_gate_stops_at_its_limit_as_before`
+- [x] Logic: the CPU time of a gate counts the processes that it already ended → `tests/test_busy_machine.py::test_the_work_of_a_gate_counts_its_ended_children`
 
 ## Baseline + execution
 
@@ -117,12 +117,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Final place, 24 Dec 2026: this work stands with 13 other issues in one pull request on the newest develop. Static passes. The rest shard passes except `source-freshness`, which this machine refuses with HTTP 403 and CI runs. Each `Regression:` row of the group failed on the code before its fix and the order check found nothing. The changed test files of the group gave 1,348 passed on that place: 1,328 in one run, and the other 20 after the repair of one import that a group before it had moved. A second reader proved three faults in the group of these issues; each has a test that failed before its repair.
 E2E: N/A — no user journey; the results are proved by runs of the check in the test files above.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: three faults on the base branch, each with a failing test now: a stale base in a pull request run (#1256) → `tests/test_request_base.py`; a scan of foreign branches (#1455) → `tests/test_own_history.py`; a time limit that a busy machine used up (#1436) → `tests/test_busy_machine.py`. No new rule is needed.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
