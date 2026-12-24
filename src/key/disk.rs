@@ -413,7 +413,7 @@ impl Disk {
             }
         }
         let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
-        eprintln!("disk walk: {} us", started.elapsed().as_micros());
+        work::stat(&format!("disk walk: {} us", started.elapsed().as_micros()));
         let disk = Self {
             digest: current.digest,
             files,

@@ -48,6 +48,7 @@ pub struct Location {
     pub file: String,
     pub line: Option<u32>,
     pub rule: Option<String>,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,7 +176,17 @@ fn sarif_location(result: &Value) -> Option<Location> {
         .get("ruleId")
         .and_then(Value::as_str)
         .map(str::to_owned);
-    Some(Location { file, line, rule })
+    let message = result
+        .get("message")
+        .and_then(|message| message.get("text"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some(Location {
+        file,
+        line,
+        rule,
+        message,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,6 +396,7 @@ fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> 
         file,
         line: Some(line),
         rule,
+        message: None,
     })
 }
 
@@ -415,12 +427,30 @@ fn parse_lint(text: &str, expected: usize) -> Result<Parsed, String> {
             file: file.to_owned(),
             line: Some(line),
             rule: Some(rule.to_owned()),
+            message: joined(
+                item["code"].as_str().and(item["message"].as_str()),
+                item["help"].as_str(),
+            ),
         });
     }
     Ok(Parsed {
         count: locations.len(),
         locations,
     })
+}
+
+/// The message of a tool and its advice, as one text.
+fn joined(message: Option<&str>, advice: Option<&str>) -> Option<String> {
+    let Some(advice) = advice else {
+        return message.map(str::to_owned);
+    };
+    let message = message.unwrap_or_default().trim_end();
+    let stop = if message.is_empty() || message.ends_with(['.', '!', '?', ':']) {
+        ""
+    } else {
+        "."
+    };
+    Some(format!("{message}{stop} {advice}"))
 }
 
 fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
@@ -431,6 +461,7 @@ fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
             file: file.to_owned(),
             line: None,
             rule: Some("format".into()),
+            message: Some("not in the standard format. Run `bun fmt` on it".into()),
         })
         .collect();
     let count = locations.len();
@@ -457,7 +488,7 @@ fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String
     if !matches!(severity, "error" | "warning" | "message") {
         return Ok(None);
     }
-    let Some((code, _)) = after.split_once(": ") else {
+    let Some((code, said)) = after.split_once(": ") else {
         return Ok(None);
     };
     if code.is_empty() || !code.chars().all(|c| c.is_ascii_digit()) {
@@ -478,6 +509,7 @@ fn tsc_diagnostic(line: &str) -> Result<Option<(bool, Option<Location>)>, String
                 file: file.to_owned(),
                 line: Some(number),
                 rule: Some(format!("TS{code}")),
+                message: Some(said.to_owned()),
             })
         }
     };
@@ -609,6 +641,7 @@ struct Case {
     errored: bool,
     skipped: bool,
     kind: Option<String>,
+    said: Option<String>,
 }
 
 fn attributes(start: &BytesStart<'_>) -> Result<BTreeMap<String, String>, String> {
@@ -713,9 +746,14 @@ impl JunitState {
                 match name.as_str() {
                     "failure" => {
                         case.failed = true;
-                        case.kind = attributes(start)?.remove("type");
+                        let mut attrs = attributes(start)?;
+                        case.kind = attrs.remove("type");
+                        case.said = attrs.remove("message");
                     }
-                    "error" => case.errored = true,
+                    "error" => {
+                        case.errored = true;
+                        case.said = attributes(start)?.remove("message");
+                    }
                     _ => case.skipped = true,
                 }
             }
@@ -844,7 +882,12 @@ fn parse_junit(cases: &[Case], folder: &str, needed: &BTreeSet<String>) -> Resul
                 parsed.locations.push(Location {
                     file: crate::covered::in_folder(folder, file),
                     line: case.line,
-                    rule: case.skipped.then(|| format!("skipped test: {}", case.name)),
+                    rule: Some(if case.skipped {
+                        format!("skipped test: {}", case.name)
+                    } else {
+                        format!("failed test: {}", case.name)
+                    }),
+                    message: case.said.clone().or_else(|| case.kind.clone()),
                 });
             }
         }
@@ -884,6 +927,10 @@ fn parse_analyzer(text: &str) -> Result<Parsed, String> {
             file: file.to_owned(),
             line: Some(line),
             rule: Some(rule.to_owned()),
+            message: joined(
+                item["problemMessage"].as_str(),
+                item["correctionMessage"].as_str(),
+            ),
         });
     }
     Ok(Parsed {

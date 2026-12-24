@@ -133,7 +133,7 @@ pub fn ledger(
 pub fn end_line(lines: &[Line]) -> String {
     let mut passed = 0;
     let mut failed = Vec::new();
-    let mut owed = Vec::new();
+    let mut owed: Vec<(String, Vec<String>)> = Vec::new();
     for line in lines {
         match &line.state {
             State::Passed => passed += 1,
@@ -144,20 +144,30 @@ pub fn end_line(lines: &[Line]) -> String {
                     _ => why.word().to_owned(),
                 };
                 let run = if *why == Why::NoHost { "" } else { "run " };
-                owed.push(format!("{} ({reason}) {run}{command}", line.job));
+                let run = format!("{run}{command}");
+                let job = format!("{} ({reason})", line.job);
+                match owed.iter_mut().find(|(known, _)| *known == run) {
+                    Some((_, jobs)) => jobs.push(job),
+                    None => owed.push((run, vec![job])),
+                }
             }
         }
     }
-    counts(passed, &failed, &owed)
+    let count = owed.iter().map(|(_, jobs)| jobs.len()).sum();
+    let owed: Vec<String> = owed
+        .iter()
+        .map(|(run, jobs)| format!("{} {run}", jobs.join(", ")))
+        .collect();
+    counts(passed, &failed, count, &owed)
 }
 
-fn counts(passed: usize, failed: &[&str], owed: &[String]) -> String {
+fn counts(passed: usize, failed: &[&str], count: usize, owed: &[String]) -> String {
     let mut text = format!("{passed} passed here, {} failed", failed.len());
     if !failed.is_empty() {
         text.push_str(": ");
         text.push_str(&failed.join(", "));
     }
-    text.push_str(&format!(", {} owed", owed.len()));
+    text.push_str(&format!(", {count} owed"));
     if !owed.is_empty() {
         text.push_str(": ");
         text.push_str(&owed.join(", "));
@@ -179,7 +189,7 @@ pub(crate) fn refused(
             owed.push(format!("{} (digest-refused)", item.job));
         }
     }
-    let line = counts(0, &failed, &owed);
+    let line = counts(0, &failed, owed.len(), &owed);
     use crate::key::Part;
     let part = match cause.2 {
         Part::Digest => "Digest",

@@ -45,6 +45,7 @@ pub fn read(
                     file,
                     line: None,
                     rule: Some("format".into()),
+                    message: Some("not in the standard format. Run `dart format` on it".into()),
                 })
                 .collect(),
         }

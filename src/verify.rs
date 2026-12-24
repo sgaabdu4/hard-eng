@@ -363,18 +363,24 @@ fn verify_changed(
         .as_ref()
         .filter(|_| reuse.store.is_some())
         .map(key::Unnamed::store_note);
+    let unused = reuse.refused
+        || match &reuse.named {
+            Some(Ok(named)) => reuse.store.is_some() && named.fault().is_some(),
+            Some(Err(_)) => true,
+            None => false,
+        };
     let reason = refused
         .as_deref()
-        .or(note.as_deref().filter(|_| {
-            reuse.refused
-                || match &reuse.named {
-                    Some(Ok(named)) => reuse.store.is_some() && named.fault().is_some(),
-                    Some(Err(_)) => true,
-                    None => false,
-                }
-        }))
+        .or(note.as_deref().filter(|_| unused))
         .or(change.as_deref());
     work::store_reason(&dir, reason)?;
+    let is_told = unused || refused.is_some() || reuse.damaged.is_some();
+    let note = note.filter(|note| {
+        if !is_told {
+            work::stat(note);
+        }
+        is_told
+    });
     let finished = [tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
         let record = if hit {
@@ -1137,6 +1143,7 @@ fn with_vanished(outcome: Outcome, vanished: &[String]) -> Outcome {
                 },
                 line: None,
                 rule: Some(LOST.to_owned()),
+                message: None,
             })
             .collect(),
     )

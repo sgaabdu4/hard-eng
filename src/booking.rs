@@ -5,7 +5,7 @@ pub(crate) use signals::{Hashing, Tool as Program};
 mod tests;
 
 use crate::limits::{self, Meter};
-use crate::work::{CheckError, io, unique};
+use crate::work::{CheckError, io, stat, unique};
 use crate::{jobs, store, tools};
 use linux::Process;
 use serde::{Deserialize, Serialize};
@@ -213,9 +213,10 @@ impl Scheduler {
                         Decision::Wait => {
                             if !waiting {
                                 eprintln!(
-                                    "memory booking: waits, {numbers}, held by {}",
+                                    "memory booking: {job} waits for memory, held by {}",
                                     holders.join(", ")
                                 );
+                                stat(&format!("memory booking: waits, {numbers}"));
                             }
                             return Ok(None);
                         }
@@ -224,8 +225,8 @@ impl Scheduler {
                                 "memory booking: refused, {numbers}"
                             )));
                         }
-                        Decision::Alone => eprintln!("memory booking: runs alone, {numbers}"),
-                        Decision::Start(_) => eprintln!("memory booking: starts, {numbers}"),
+                        Decision::Alone => stat(&format!("memory booking: runs alone, {numbers}")),
+                        Decision::Start(_) => stat(&format!("memory booking: starts, {numbers}")),
                     }
                     table.leases.insert(
                         id.clone(),
@@ -320,10 +321,10 @@ impl Booking<'_> {
                 .get_mut(id)
                 .ok_or_else(|| sys::Error::other("lost memory booking"))?;
             lease.booked = lease.booked.max(raised);
-            eprintln!(
+            stat(&format!(
                 "memory booking: overrun, {} used {live} KiB, raised {} to {} KiB",
                 lease.job, *held, lease.booked
-            );
+            ));
             *held = lease.booked;
             Ok(())
         })
@@ -457,7 +458,7 @@ pub fn run<T>(
 ) -> Result<T, CheckError> {
     if !linux::available() {
         static MESSAGE: std::sync::Once = std::sync::Once::new();
-        MESSAGE.call_once(|| eprintln!("memory booking is off on this platform"));
+        MESSAGE.call_once(|| stat("memory booking is off on this platform"));
         return Booking::unbooked(job).measure(start);
     }
     let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
