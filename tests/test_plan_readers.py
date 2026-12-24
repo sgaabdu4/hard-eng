@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 import change_size
@@ -443,7 +444,8 @@ def test_a_screen_plan_needs_each_role_job_and_proof_row(
     import plans
 
     path = tmp_path / "PLAN.md"
-    ready = ready_plan(visual_plan).replace(
+    bare = re.sub(r"(?ms)^\| Role \|.*?\n\n", "", visual_plan)
+    ready = ready_plan(bare).replace(
         "## Sources + coverage", f"{table}## Sources + coverage"
     )
     path.write_text(ready)
@@ -456,7 +458,7 @@ def test_a_screen_plan_needs_each_role_job_and_proof_row(
         return
     with pytest.raises(ValueError) as error:
         plans.validate_plan(path)
-    assert str(error.value) == (
+    assert str(error.value) == "ux_reference: " + (
         problem
         if problem == NEEDS_JOBS
         else "a role and job row needs a role, a job and exact words of an "

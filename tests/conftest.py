@@ -470,9 +470,18 @@ def ux_rules_block(**verdicts: str) -> str:
     return "\n".join(lines)
 
 
+def with_jobs(plan: str) -> str:
+    """The plan with the role and job table that a plan with a screen change holds."""
+    jobs = (
+        "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+        "| Visitor | Read the account label | Observe the configured command exit |\n\n"
+    )
+    return plan.replace("## Sources + coverage", jobs + "## Sources + coverage")
+
+
 @pytest.fixture
 def visual_plan(completed_plan: str) -> str:
-    return completed_plan.replace(
+    return with_jobs(completed_plan).replace(
         "N/A — fixture commands have no visual interface.",
         "Result: Passed\n"
         "Evidence: Synthetic capture contract for this test, not app acceptance.\n"

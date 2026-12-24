@@ -410,6 +410,12 @@ PARENT, STEP = "features/billing/PLAN.md", "features/billing/spinner/PLAN.md"
 STEP_ROW = "tests/test_spinner.py::test_spinner"
 
 
+JOBS = (
+    "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+    "| Buyer | Wait for the payment | Show it |\n\n"
+)
+
+
 def document(
     line: str = "",
     status: str = "Ready",
@@ -424,6 +430,7 @@ def document(
     named = f"Parent: {parent}\n" if parent else ""
     return (
         NO_SECTION.replace("Status: Complete\n", f"Status: {status}\n{named}")
+        .replace("## Sources + coverage", f"{JOBS}## Sources + coverage")
         .replace("[x] Observe the configured command exit", f"[{tick}] Show it")
         .replace("N/A — fixture plan has no product test.", f"`{STEP_ROW}`")
         .replace(

@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
+from plan_parent import outside_code
 from plans import CHECKBOX_REST
 
 LOGIC = "Logic:"
@@ -16,6 +17,46 @@ ROUTE_PARTS = frozenset({"routes", "pages"})
 ROUTE_STEMS = frozenset({"router", "routes"})
 BACKEND_FOLDERS = ("supabase/", "appwrite/", "functions/")
 REASONED_NA = re.compile(r"N/A — \S")
+JOB_HEAD = ["Role", "Job on the screen", "Proof row"]
+NEEDS_JOBS = (
+    "a plan with a screen change needs a table headed `| Role | Job on the screen | "
+    "Proof row |` with one row for each job of each user role; Proof row holds exact "
+    "words of the Acceptance + steps line that proves the job"
+)
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def screen_job_errors(content: str, acceptance: str) -> list[str]:
+    """The role and job table of a plan with a screen change: each row names a role, a job and words of the acceptance line that proves it."""
+    lines = [line.strip() for _, line in outside_code(content)]
+    heads = (number for number, line in enumerate(lines) if _cells(line) == JOB_HEAD)
+    rows: list[str] = []
+    for line in lines[next(heads, len(lines)) + 1 :]:
+        if not line.startswith("|"):
+            break
+        if not all(cell and not cell.strip("-:") for cell in _cells(line)):
+            rows.append(line)
+    if not rows:
+        return [f"ux_reference: {NEEDS_JOBS}"]
+    proofs = CHECKBOX_REST.findall(acceptance)
+    errors = []
+    for row in rows:
+        cells = _cells(row)
+        words = cells[-1].strip("`")
+        if not (
+            len(cells) == len(JOB_HEAD)
+            and all(cells)
+            and words
+            and any(words in proof for proof in proofs)
+        ):
+            errors.append(
+                "ux_reference: a role and job row needs a role, a job and exact words "
+                f"of an Acceptance + steps line: {row}"
+            )
+    return errors
 
 
 def journey_row_errors(

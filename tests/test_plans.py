@@ -10,7 +10,14 @@ from types import ModuleType
 
 import conftest
 import pytest
-from conftest import SOURCE, commit, git, install_ux_reference, ux_rules_block
+from conftest import (
+    SOURCE,
+    commit,
+    git,
+    install_ux_reference,
+    ux_rules_block,
+    with_jobs,
+)
 from gate_config import GateConfig
 from plans import planning_feedback, ux_proof, validate_plan, validate_plans
 from shipping import ShippingPolicy
@@ -619,17 +626,21 @@ def test_native_cli_plan_stage_and_missing_plan(
     pending_response = json.loads(stopped.stdout)
     assert pending_response["decision"] == "block"
     assert "Baseline + execution" in pending_response["systemMessage"]
-    mock = completed.replace("Status: Complete", "Status: Ready").replace(
-        "N/A — fixture commands have no visual interface.",
-        "Result: Passed\n"
-        "Evidence: Rendered design-system mock inspected.\n"
-        "Surface: Mock — account card in app/ui/account-card.tsx\n"
-        "Before: N/A — design-system mock has no app capture.\n"
-        "Proposed: ![Mock](https://example.test/account-mock.png)\n"
-        "Controls: None — the fixture changes only wording.\n"
-        "Capture: Storybook account-card story rendered at the target viewport.\n"
-        "Review: Inspected the mock with the affected controls and states.\n"
-        + ux_rules_block(),
+    mock = (
+        with_jobs(completed)
+        .replace("Status: Complete", "Status: Ready")
+        .replace(
+            "N/A — fixture commands have no visual interface.",
+            "Result: Passed\n"
+            "Evidence: Rendered design-system mock inspected.\n"
+            "Surface: Mock — account card in app/ui/account-card.tsx\n"
+            "Before: N/A — design-system mock has no app capture.\n"
+            "Proposed: ![Mock](https://example.test/account-mock.png)\n"
+            "Controls: None — the fixture changes only wording.\n"
+            "Capture: Storybook account-card story rendered at the target viewport.\n"
+            "Review: Inspected the mock with the affected controls and states.\n"
+            + ux_rules_block(),
+        )
     )
     plan.write_text(mock)
     assert (
