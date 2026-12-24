@@ -795,6 +795,64 @@ fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
     Ok(())
 }
 
+#[test]
+fn a_made_up_password_in_a_test_or_a_skill_text_is_no_finding() -> Result<(), Box<dyn Error>> {
+    let source = b"one\nconst db = { password: \"Passw0rd\" };\n";
+    let project = Project::new("secrets-password-test")?;
+    let rule = "hard-eng.password";
+    let report = answer(&[("./n/0", 3)], &[copy_size(source)], 1).replace(PAT, rule);
+    project.answer("report.json", &report)?;
+    project.answer("report.exit", "200")?;
+    let found_in = |path: &str| -> Result<bool, Box<dyn Error>> {
+        fs::create_dir_all(project.root.join(path).parent().ok_or("no folder")?)?;
+        project.write(path, source)?;
+        let outcome = project.scan(&added(&[(path, 2)], &[]));
+        if outcome != Outcome::Pass {
+            assert_eq!(outcome, found(vec![at(path, Some(2), rule)]));
+        }
+        Ok(outcome != Outcome::Pass)
+    };
+    for path in [
+        "src/sign-in.test.ts",
+        "src/sign_in_spec.JS",
+        "app/test/sign_in_core.dart",
+        "Tests/CoreTests/PoolTests.swift",
+        "web/__tests__/sign-in.tsx",
+        "tools/test_login.py",
+        "server/login_test.go",
+        ".agents/skills/sign-in/references/guide.md",
+    ] {
+        assert!(!found_in(path)?, "{path}");
+    }
+    for path in [
+        "src/db.ts",
+        "src/latest/db.ts",
+        "src/contest.ts",
+        "src/test.config/db.ts",
+        "tests/settings.json",
+        "tests/.env",
+        "tests/compose.yml",
+        "docs/guide.md",
+        ".agents/skills/sign-in/scripts/run.ts",
+        "skills.md",
+    ] {
+        assert!(found_in(path)?, "{path}");
+    }
+    // A real key stays a finding in a test.
+    let test = "src/sign-in.test.ts";
+    project.answer("report.json", &report.replace(rule, PAT))?;
+    assert_eq!(
+        project.scan(&added(&[(test, 2)], &[])),
+        found(vec![at(test, Some(2), PAT)])
+    );
+    // A made-up password alone starts no scan with the filters.
+    project.answer("report.json", &report)?;
+    let before = project.scans()?;
+    assert_eq!(project.scan(&added(&[(test, 2)], &[])), Outcome::Pass);
+    assert_eq!(project.scans()?, before + 1);
+    Ok(())
+}
+
 const LOCAL: [&str; 17] = [
     "DATABASE_URL=postgres://postgres:{p}@localhost:5432/app",
     r#"url: "postgresql://user:{p}@db:5432/app""#,
