@@ -6,14 +6,14 @@ use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
-use crate::last_message;
 use crate::project::Project;
+use crate::question_card;
 use crate::tools::sha256_hex;
 use crate::work::{Found, Summary};
-use event::{Client, Event, Kind, Reply, Said, Words};
+use event::{Client, Event, Kind, Reply, Words};
 use state::{Last, Run, Slot, Subject};
 use std::fs;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -98,49 +98,18 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         Kind::Card(input) => {
             let root = project(&event).ok()?;
             let is_stored = |text: &str| approval::is_question(&root, text);
-            let fault = last_message::card_fault(input, is_stored)?;
+            let fault = question_card::card_fault(input, is_stored)?;
             Some(Reply::Deny(fault.into()))
         }
         Kind::HelperCard => {
             project(&event).ok()?;
-            Some(Reply::Deny(last_message::HELPER.into()))
+            Some(Reply::Deny(question_card::HELPER.into()))
         }
-        Kind::TurnEnd { has_helper, said } => {
+        Kind::TurnEnd { has_helper } => {
             let has_helper = *has_helper;
-            // Once in a turn, so that a wrong reading costs one step and never a loop.
-            if !event.is_continued && is_empty_promise(&event, said) {
-                return Some(Reply::Block(last_message::PROMISE.into()));
-            }
             turn_end(event, has_helper, check)
         }
     }
-}
-
-/// Whether the last message promises a later look, while the client says that nothing wakes the session.
-fn is_empty_promise(event: &Event, said: &Said) -> bool {
-    said.is_woken == Some(false)
-        && last_message::promises_check(&said.message)
-        && project(event).is_ok()
-        && !is_woken(said.transcript.as_deref())
-}
-
-/// Whether the session called a tool of a cloud session that wakes it. The client does not list these.
-fn is_woken(transcript: Option<&Path>) -> bool {
-    let tools = [
-        "subscribe_pr_activity\"",
-        "send_later\"",
-        "create_trigger\"",
-        "watch_url\"",
-    ];
-    let Some(file) = transcript.and_then(|path| fs::File::open(path).ok()) else {
-        return false;
-    };
-    let lines = BufReader::new(file).split(b'\n').map_while(Result::ok);
-    lines.into_iter().any(|line| {
-        str::from_utf8(&line).is_ok_and(|line| {
-            line.contains("\"tool_use\"") && tools.iter().any(|tool| line.contains(tool))
-        })
-    })
 }
 
 fn session_start(event: &Event, is_new: bool) -> Option<String> {

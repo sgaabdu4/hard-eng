@@ -2144,73 +2144,20 @@ fn antigravity_gets_the_line_at_a_session_start_and_is_not_judged_by_older_chang
     Ok(())
 }
 
-fn said(session: &Session, message: &str) -> Value {
-    let mut input = session.stop(false);
-    input["last_assistant_message"] = json!(message);
-    input
-}
-
 #[test]
-fn a_promised_check_blocks_once_in_a_turn_and_a_question_never() -> Tested {
+fn the_words_of_the_last_message_never_block_a_turn_end() -> Tested {
     let (root, data) = plain("hook-said")?;
     let session = Session::new(Client::Claude, &root, &data);
     session.start("startup")?;
-    let blocks = |input: &Value| -> Result<bool, Box<dyn Error>> {
-        let reply = session.reply(input)?.to_string();
-        Ok(reply.contains("promises a later check"))
-    };
-    let mut input = said(&session, "CI runs. I'll check it when it ends.");
-    assert!(blocks(&input)?);
-    input["stop_hook_active"] = json!(true);
-    assert!(!blocks(&input)?);
-    let question = said(&session, "The cause is the cache. Want me to repair it?");
-    write(&root, "notes.txt", "changed")?;
-    let reply = session.reply(&question)?.to_string();
-    assert!(!reply.contains("asks if a step"), "{reply}");
-    Ok(())
-}
-
-#[test]
-fn a_promised_check_needs_something_that_wakes_the_session() -> Tested {
-    let (root, data) = plain("hook-promise")?;
-    let session = Session::new(Client::Claude, &root, &data);
-    let blocks = |input: &Value| -> Result<bool, Box<dyn Error>> {
-        let reply = session.reply(input)?.to_string();
-        Ok(reply.contains("promises a later check"))
-    };
-    let promise = said(&session, "CI runs. I'll check it when it ends.");
-    assert!(blocks(&promise)?);
-    let mut woken = promise.clone();
-    woken["session_crons"] = json!([{ "id": "c1", "schedule": "* * * * *" }]);
-    assert!(!blocks(&woken)?);
-    let mut old = promise.clone();
-    let fields = old.as_object_mut().ok_or("no object")?;
-    fields.remove("session_crons").ok_or("no field")?;
-    assert!(!blocks(&old)?, "the client does not say it");
-    let transcript = scratch("hook-promise-said")?.join("said.jsonl");
-    fs::write(
-        &transcript,
-        "\u{e9}\n{\"type\":\"tool_use\",\"name\":\"mcp__cloud__subscribe_pr_activity\"}",
-    )?;
-    let mut watched = promise;
-    watched["transcript_path"] = json!(transcript);
-    assert!(!blocks(&watched)?);
-    Ok(())
-}
-
-#[test]
-fn a_turn_end_reads_the_code_blocks_of_the_last_message_as_markdown_does() -> Tested {
-    let (root, data) = plain("hook-fence")?;
-    let session = Session::new(Client::Claude, &root, &data);
-    let blocks = |message: &str| -> Result<bool, Box<dyn Error>> {
-        let reply = session.reply(&said(&session, message))?.to_string();
-        Ok(reply.contains("promises a later check"))
-    };
-    let promise = "I'll check it when it finishes.";
-    assert!(blocks(&format!("````\n```\n````\n{promise}"))?);
-    assert!(blocks(&format!("    ```\n{promise}"))?);
-    assert!(!blocks(&format!("````\n```\n{promise}\n````"))?);
-    assert!(!blocks(&format!("```\n~~~\n{promise}\n```"))?);
+    for message in [
+        "CI runs. I'll check it when it ends.",
+        "Standup note:\n\n- Today: I'm watching the import and will report when it's done.",
+        "The cause is the cache. Want me to repair it?",
+    ] {
+        let mut input = session.stop(false);
+        input["last_assistant_message"] = json!(message);
+        assert_eq!(session.reply(&input)?["decision"], Value::Null, "{message}");
+    }
     Ok(())
 }
 
