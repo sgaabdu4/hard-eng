@@ -9,6 +9,11 @@ PAGE_ACTIONS = {"publish", "quickstart"}
 QUOTE = re.compile(r'<!--\s*redesign:\s*"(.*?)"\s*-->', re.DOTALL)
 YES = re.compile(r"yes\b")
 MIN_WORDS = 3
+SPACELESS = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]"
+)
+MIN_SIGNS = 6
+SIGNS = str.maketrans("\u2018\u2019\u201c\u201d\u2013\u2014", "''\"\"--")
 QUESTION = "Do you want a free redesign mockup?"
 NOTE = (
     "HE-REAL-APP-PREVIEW: if this page shows a proposed change to this project's app screens, "
@@ -46,21 +51,31 @@ def quoted_words(tool_input: JsonObject) -> str | None:
     return found[1] if found else None
 
 
+def plain(text: str) -> str:
+    """The words with no difference in case, spaces, HTML escapes, curly signs or the form of an accent."""
+    from html import unescape
+    from unicodedata import normalize
+
+    from person_words import folded
+
+    return folded(normalize("NFC", unescape(text)).translate(SIGNS))
+
+
 def person_typed(quote: str, data: bytes) -> bool:
     """True when one message or dialog answer of the person holds the quote, or when the quote is the yes to QUESTION."""
-    from person_words import folded, person_messages
+    from person_words import person_messages
     from question_answers import answer_pairs, asked_answers
 
-    words = folded(quote)
-    if words == "yes":
+    words = plain(quote)
+    if words.rstrip(".!") == "yes":
         return any(
-            folded(QUESTION) in asked and YES.match(answer)
+            QUESTION.lower() in asked and YES.match(answer)
             for asked, answer in answer_pairs(data)
         )
-    if len(words.split()) < MIN_WORDS:
+    if len(words.split()) < MIN_WORDS and len(SPACELESS.findall(words)) < MIN_SIGNS:
         return False
-    said = [folded(message) for message in person_messages(data)]
-    said += [answer for _, answer in asked_answers(data)]
+    said = [plain(message) for message in person_messages(data)]
+    said += [plain(answer) for _, answer in asked_answers(data)]
     return any(words in text for text in said)
 
 
