@@ -311,7 +311,11 @@ def verified_examples(fixture: Run) -> list[str]:
             text=True,
             check=False,
         ).stdout.strip()
-        if result and float(result) in stated and float(result) * len(values) != sum(values):
+        if (
+            result
+            and float(result) in stated
+            and float(result) * len(values) != sum(values)
+        ):
             found.append(f"{shown} -> {result}")
     fixture.log.append(f"verified examples: {found}")
     return found
