@@ -136,6 +136,8 @@ mod own_rules;
 mod packages;
 #[path = "../pin.rs"]
 mod pin;
+#[path = "../pin_moves.rs"]
+mod pin_moves;
 #[path = "../plan.rs"]
 mod plan;
 #[path = "../plan_run.rs"]

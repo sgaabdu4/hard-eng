@@ -131,5 +131,6 @@
 3 blocked_tell
 12 blocked_write
 2 bun_forms
+6 pin_moves
 4 version_only
 12 versions
