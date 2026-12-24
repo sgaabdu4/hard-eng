@@ -2142,14 +2142,15 @@ fn a_proof_of_another_project_of_the_repository_does_not_count() -> Result<(), B
 }
 
 #[test]
-fn a_head_with_no_common_commit_is_refused_and_the_review_command_says_why()
--> Result<(), Box<dyn Error>> {
-    let case = case_from(repo("decide-orphan", false)?, "", |repo| {
-        git(&repo.root, &["checkout", "-q", "--orphan", "lone"])?;
-        repo.append("packages/shared/src/money.ts", ADDITION)
-    })?;
+fn a_head_with_no_common_commit_is_refused_and_the_answer_says_why() -> Result<(), Box<dyn Error>> {
+    let mut case = case("decide-orphan")?;
+    let root = &case.repo.root;
+    let lone = git(root, &["commit-tree", "-m", "lone", &case.tree])?;
+    git(root, &["branch", "lone", &lone])?;
+    case.head = lone;
     let answer = judged(&case)?;
-    let told = case.follow(answer.line("review-missing: ")?)?;
-    assert!(told.contains("share no commit"), "{told}");
+    assert_eq!(answer.code, Some(1), "{}{}", answer.out, answer.err);
+    assert!(answer.err.contains("share no commit"), "{}", answer.err);
+    assert!(!answer.out.contains("allow"), "{}", answer.out);
     Ok(())
 }
