@@ -2,11 +2,14 @@ use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::design;
 use crate::evals_run;
-use crate::git::{self, shell_word, shown};
+use crate::git::{self, Edit, shell_word, shown};
+use crate::jobs;
 use crate::review_run::{Stored, is_documents_since, stored};
 use crate::service::{Owed, Step};
 use crate::small_change::{package_folders, small};
 use crate::stored_proof::{self, Fault};
+use crate::version_only::{self, Answer as Moves};
+use crate::whole::some;
 use crate::work::CheckError;
 use std::path::{Path, PathBuf};
 
@@ -151,6 +154,9 @@ impl Place<'_> {
         if may_be_small && let Some(why) = small(&edits, &packages) {
             return Ok(Some(format!("not needed for {why}")));
         }
+        if may_be_small && let Some(why) = self.only_versions(start, edits)? {
+            return Ok(Some(format!("not needed for {why}")));
+        }
         Ok(self
             .waived(WITHOUT_REVIEW)?
             .map(|words| format!("none; {words}")))
@@ -167,6 +173,24 @@ impl Place<'_> {
             )),
             _ => None,
         })
+    }
+
+    /// Each package that a lock brings is new code of other people. So this holds only where the
+    /// job `packages` judges each of them.
+    fn only_versions(&self, start: &str, edits: Vec<Edit>) -> Result<Option<String>, CheckError> {
+        let is_judged = version_only::is_judged_by_packages(self.root, &edits, self.head)?;
+        if !is_judged {
+            return Ok(None);
+        }
+        let Moves::Yes(moves) = version_only::between(self.root, edits, start, self.head)? else {
+            return Ok(None);
+        };
+        let count = version_only::brought(&moves);
+        Ok(Some(format!(
+            "a change of versions only ({}; faults and age are judged by the job {})",
+            some(count, "package"),
+            jobs::PACKAGES
+        )))
     }
 
     fn refusal(&self, found: Stored) -> Result<Option<Reason>, CheckError> {

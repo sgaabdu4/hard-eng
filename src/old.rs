@@ -6,6 +6,7 @@ mod set;
 
 use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
 use crate::git::{self, TreeHasher, shell_word};
+use crate::version_only::{self, Answer};
 use crate::whole::some;
 use crate::work::{CheckError, io};
 use first::FILE;
@@ -21,10 +22,11 @@ use set::{Stored, stored};
 const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
 const TOLD: usize = 20;
 const NO_RUN: &str = "no finished run of hard-eng whole is stored for";
+const VERSION_ONLY: &str = "version-only";
 const KINDS: [(&str, Kind); 4] = [
     ("ordinary", Kind::Ordinary),
     ("small", Kind::Small),
-    ("version-only", Kind::VersionOnly),
+    (VERSION_ONLY, Kind::VersionOnly),
     ("hotfix", Kind::Hotfix),
 ];
 
@@ -38,7 +40,8 @@ struct Asked {
     act: Act,
     root: PathBuf,
     base: String,
-    kind: &'static str,
+    /// None when the program finds the kind by itself.
+    kind: Option<&'static str>,
 }
 
 /// The lines for the person, and whether nothing must go.
@@ -52,6 +55,10 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
+    if let Err(why) = claimed(&asked) {
+        eprintln!("hard-eng: {why}");
+        return ExitCode::from(2);
+    }
     let said = asked
         .root
         .canonicalize()
@@ -79,6 +86,23 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     }
 }
 
+/// A caller cannot give a change the kind `version-only` by the word alone.
+fn claimed(asked: &Asked) -> Result<(), String> {
+    if asked.kind != Some(VERSION_ONLY) {
+        return Ok(());
+    }
+    let root = asked
+        .root
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    match version_only::of_work(&root, &asked.base).map_err(|error| error.0)? {
+        Answer::Yes(_) => Ok(()),
+        Answer::No { file, why } => Err(crate::plain::one_line(&format!(
+            "this change is not of the kind {VERSION_ONLY}: {file} {why}"
+        ))),
+    }
+}
+
 fn parse(words: &[&str]) -> Option<Asked> {
     let (act, words) = match words {
         ["start", rest @ ..] => (Act::Start, rest),
@@ -100,8 +124,10 @@ fn parse(words: &[&str]) -> Option<Asked> {
             return None;
         }
     }
-    let kind = kind.unwrap_or("ordinary");
-    let (kind, _) = KINDS.iter().find(|(name, _)| *name == kind)?;
+    let kind = match kind {
+        Some(kind) => Some(KINDS.iter().find(|(name, _)| *name == kind)?.0),
+        None => None,
+    };
     if base.is_none() && !matches!(act, Act::Start) {
         return None;
     }
@@ -114,9 +140,26 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 impl Asked {
-    fn kind(&self) -> Kind {
-        let found = KINDS.iter().find(|(name, _)| *name == self.kind);
-        found.map_or(Kind::Ordinary, |(_, kind)| *kind)
+    /// The kind that the caller names, or else the one that the changed files show.
+    fn kind(
+        &self,
+        root: &Path,
+        base: &str,
+        tree: &str,
+        lines: &mut Vec<String>,
+    ) -> Result<(&'static str, Kind), CheckError> {
+        if let Some(found) = KINDS.iter().find(|(name, _)| Some(*name) == self.kind) {
+            return Ok(*found);
+        }
+        let edits = git::edits_between(root, base, tree)?;
+        let Answer::Yes(moves) = version_only::between(root, edits, base, tree)? else {
+            return Ok(("ordinary", Kind::Ordinary));
+        };
+        lines.push(format!(
+            "the kind is {VERSION_ONLY}, because this change only moves versions ({})",
+            some(len(&moves), "move")
+        ));
+        Ok((VERSION_ONLY, Kind::VersionOnly))
     }
 
     /// The flag that names the same project in another command.
@@ -461,7 +504,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             now.beyond(base)
         ));
     }
-    let kind = asked.kind();
+    let (named, kind) = asked.kind(root, &base, &tree, &mut lines)?;
     let is_same = present.as_ref() == Some(&cohorts);
     let is_counted = present.as_ref() == Some(&counted_once_more(&cohorts));
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());
@@ -475,10 +518,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(if kind.owes() {
             "It is not known what this request must clear".into()
         } else {
-            free(
-                asked.kind,
-                "It is not known what the next request must clear",
-            )
+            free(named, "It is not known what the next request must clear")
         });
         lines.push(format!("Next step: hard-eng whole{flag}"));
         return Ok(Said {
@@ -497,7 +537,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         format!("This request must clear {must}")
     } else {
         free(
-            asked.kind,
+            named,
             &format!("The next request that owes must clear {must}"),
         )
     });
