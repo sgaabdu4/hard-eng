@@ -277,9 +277,9 @@ fn plans_with_a_gone_test(
         Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
     };
     let holds = |text: &Option<String>, file: &str, name: &str| {
-        text.as_ref().is_some_and(|text| {
-            test_calls::named(file, text, name).is_ok_and(|calls| calls != Calls::None)
-        })
+        // A file that the parser cannot read shows no test as gone. A real fault in it stops the tests.
+        text.as_ref()
+            .is_some_and(|text| test_calls::named(file, text, name) != Ok(Calls::None))
     };
     let mut sources = BTreeMap::new();
     // JSON can spell a path or a key in another way only with a backslash.
