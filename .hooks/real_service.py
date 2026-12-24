@@ -79,12 +79,14 @@ def _session_call(root: Path, tool: str) -> str:
     from person_words import newest_call, seconds, session_logs
 
     try:
-        logs = session_logs(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        logs = session_logs(os.environ.get("CLAUDE_CODE_SESSION_ID", "")) or (
+            session_logs(os.environ.get("CODEX_THREAD_ID", ""))
+        )
     except OSError as error:
         why = f"a log of this session cannot be read ({error.strerror})"
         raise ValueError(why) from None
     if not logs:
-        raise ValueError("no Claude Code log of this session was found")
+        raise ValueError("no Claude Code or Codex log of this session was found")
     if (call := newest_call(logs, tool)) is None:
         raise ValueError(f"this session's logs hold no returned call of {tool}")
     at, fault = call

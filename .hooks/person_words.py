@@ -217,9 +217,66 @@ def seconds(stamp: str) -> float:
         return 0
 
 
+def _model_name(name: str) -> str:
+    """The name as Codex shows it to the model: each character outside letters, digits and `_` becomes `_`."""
+    return "".join(c if c.isascii() and (c.isalnum() or c == "_") else "_" for c in name)
+
+
+def _codex_call(entry: JsonObject, tool: str) -> tuple[str, str, str] | None:
+    """The finished MCP call of the tool that a Codex rollout row holds, in the form of last_call: a row of the `legacy` or of the `paginated` history mode; None for any other row."""
+    from datetime import UTC, datetime
+
+    payload = entry.get("payload")
+    if entry.get("type") != "event_msg" or not isinstance(payload, dict):
+        return None
+    kind, call = payload.get("type"), payload.get("item")
+    if kind == "item_completed" and isinstance(call, dict):
+        if call.get("type") != "McpToolCall":
+            return None
+        replied = call.get("status") == "completed"
+    elif kind == "mcp_tool_call_end":
+        call, result = payload.get("invocation"), payload.get("result")
+        reply = result.get("Ok") if isinstance(result, dict) else None
+        replied = isinstance(reply, dict) and reply.get("isError") in (None, False)
+    else:
+        return None
+    if not isinstance(call, dict):
+        return None
+    named = f"mcp__{call.get('server')}__{call.get('tool')}"
+    if _model_name(named) != _model_name(tool):
+        return None
+    returned = str(entry.get("timestamp", ""))
+    began, took = payload.get("started_at_ms"), payload.get("duration")
+    if not isinstance(began, int) and isinstance(took, dict):
+        ran = took.get("secs", 0) + took.get("nanos", 0) / 1e9
+        began = int((seconds(returned) - ran) * 1000)
+    at = ""
+    if isinstance(began, int) and began > 0:
+        at = datetime.fromtimestamp(began / 1000, UTC).isoformat(
+            timespec="milliseconds"
+        )
+    return at, returned, "" if replied else "returned an error"
+
+
+def last_codex_call(data: bytes, tool: str) -> tuple[str, str, str] | None:
+    """The tool's last finished call in a Codex rollout, in the form of last_call."""
+    found = None
+    for raw in data.splitlines():
+        if b"McpToolCall" not in raw and b"mcp_tool_call_end" not in raw:
+            continue
+        try:
+            entry = json.loads(raw.decode(errors="replace"))
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and (call := _codex_call(entry, tool)):
+            found = call
+    return found
+
+
 def newest_call(logs: list[bytes], tool: str) -> tuple[str, str] | None:
     """The start time and the fault of the tool's call whose result was written last over the logs of one session, at an equal time a faulted one; None when no log holds a call with a result."""
-    calls = [call for data in logs if (call := last_call(data, tool))]
+    reads = (last_call, last_codex_call)
+    calls = [call for data in logs for read in reads if (call := read(data, tool))]
     if not calls:
         return None
     at, _, fault = max(calls, key=lambda call: (seconds(call[1]), bool(call[2])))
