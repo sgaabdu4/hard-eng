@@ -392,11 +392,19 @@ fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> 
                 .to_owned(),
         ),
     };
+    let message = item
+        .get("message")
+        .map(|said| {
+            said.as_str()
+                .ok_or("a finding has a message that is no text")
+        })
+        .transpose()?
+        .map(str::to_owned);
     Ok(Location {
         file,
         line: Some(line),
         rule,
-        message: None,
+        message,
     })
 }
 
