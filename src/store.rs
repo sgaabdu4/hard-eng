@@ -97,6 +97,14 @@ impl Store {
             .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
     }
 
+    /// The inputs beside the files that the last run of this job had here.
+    pub(crate) fn inputs(&self, root: &Path, job: &str) -> PathBuf {
+        let place = [root.as_os_str().as_encoded_bytes(), b"\0", job.as_bytes()].concat();
+        self.dir
+            .with_file_name("last-inputs")
+            .join(sha256_hex(&place))
+    }
+
     pub(crate) fn save_stats(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
