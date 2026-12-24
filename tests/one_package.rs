@@ -121,7 +121,7 @@ fn each_job_refuses_its_planted_fault_in_the_one_package() -> Tested {
             "check",
             "src/flags.ts",
             "export const size = 8;\nexport const seen = new Array(size).fill(false);\n".to_owned(),
-            "src/flags.ts:2 hot-path-bool-array (own-rules)",
+            "src/flags.ts:2 hot-path-bool-array: a list of booleans",
         ),
         ("verify", "src/money.ts", format!("{clean}{COVERED}"), "src/money.ts:20"),
         (
@@ -537,7 +537,7 @@ fn a_test_setting_that_hides_a_result_does_not_reach_the_test_start() -> Tested 
     fs::remove_file(repo.root.join("src/half.test.ts"))?;
     let heard = said(&repo, "verify", 1)?;
     for told in [
-        "src/flaky.test.ts:4 (js-test)",
+        "src/flaky.test.ts:4 failed test: passes only when it runs again: ",
         "src/money.ts:20 no test reaches this line",
     ] {
         assert!(heard.contains(told), "{told}: {heard}");

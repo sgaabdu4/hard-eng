@@ -42,6 +42,7 @@ fn unformatted(files: &[&str]) -> Outcome {
                 file: (*file).to_owned(),
                 line: None,
                 rule: Some("format".into()),
+                message: Some("not in the standard format. Run `dart format` on it".into()),
             })
             .collect(),
     }

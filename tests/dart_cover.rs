@@ -83,6 +83,7 @@ fn one(file: &str, line: u32, rule: &str) -> Outcome {
             file: file.into(),
             line: Some(line),
             rule: Some(rule.into()),
+            message: None,
         }],
     }
 }

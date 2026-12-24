@@ -62,6 +62,7 @@ fn at(file: &str, line: Option<u32>, rule: &str) -> Location {
         file: file.to_owned(),
         line,
         rule: Some(rule.to_owned()),
+        message: Some("looks like a secret. Remove it, read it from the environment, and replace the key if it left this machine".to_owned()),
     }
 }
 

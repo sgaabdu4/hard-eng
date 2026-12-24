@@ -19,7 +19,7 @@ fn say(out: &Output) -> String {
 }
 
 fn run(repo: &Repo) -> Result<(bool, String), Box<dyn Error>> {
-    let out = repo.run("verify")?;
+    let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
     Ok((out.status.success(), say(&out)))
 }
 

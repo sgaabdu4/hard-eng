@@ -46,7 +46,7 @@ impl Said {
     }
 
     fn is_brief(&self, round: u32) {
-        assert_eq!(self.code, Some(1), "{self:?}");
+        assert_eq!(self.code, Some(0), "{self:?}");
         let start = format!("Review brief: round {round} of ");
         assert!(self.first().starts_with(&start), "{self:?}");
     }
@@ -687,6 +687,40 @@ fn a_review_with_an_open_point_does_not_hold_on_another_base() -> Tested {
     lab.git(&["switch", "-q", "work"])?;
     lab.git(&["rebase", "-q", "main"])?;
     lab.review(&[])?.is_brief(2);
+    Ok(())
+}
+
+#[test]
+fn a_later_brief_prints_the_new_commits_and_names_the_command_for_the_whole_diff() -> Tested {
+    let lab = Lab::new("review-newer")?;
+    lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
+    let first = lab.review(&[])?;
+    assert!(first.out.contains("\nThe whole diff, "), "{first:?}");
+    let read = lab.head()?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "repaired\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    let new = format!("\nThe diff of the new commits, {read}..{}, ", lab.head()?);
+    assert!(brief.out.contains(&new), "{brief:?}");
+    assert!(brief.out.contains("\n-first\n+repaired\n"), "{brief:?}");
+    assert!(!brief.out.contains("+a long line"), "{brief:?}");
+    assert!(brief.out.contains("\n  long.txt\n"), "{brief:?}");
+    let whole = brief
+        .out
+        .split('`')
+        .find_map(|part| part.strip_prefix("git diff "))
+        .ok_or("no command for the whole diff")?;
+    let whole = lab.git(&[&["diff"], &whole.split(' ').collect::<Vec<_>>()[..]].concat())?;
+    assert!(whole.contains("\n+a long line") && whole.contains("\n+repaired"));
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["revert", "--no-edit", "HEAD"])?;
+    lab.git(&["revert", "--no-edit", "HEAD~2"])?;
+    let brief = lab.review(&[])?;
+    assert!(
+        brief.out.contains("\nThe whole diff, "),
+        "the whole is shorter: {brief:?}"
+    );
     Ok(())
 }
 

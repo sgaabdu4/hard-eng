@@ -56,10 +56,10 @@ pub fn command(words: &[&str], usage: &str) -> ExitCode {
         return ExitCode::from(2);
     };
     match run(&args) {
-        Ok((text, clean)) => {
+        Ok((text, done)) => {
             let mut out = io::stdout().lock();
             let printed = out.write_all(text.as_bytes()).and_then(|()| out.flush());
-            if clean && printed.is_ok() {
+            if done && printed.is_ok() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -585,7 +585,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 _ => {}
             }
             let text = brief(&change, &objects, life.as_ref(), ended, &left_out)?;
-            Ok((text, false))
+            Ok((text, true))
         }
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
@@ -933,6 +933,7 @@ fn brief(
     let patch = objects.patch(start, head)?;
     let diff = change.diff();
     let round = life.map_or(1, |life| life.rounds.len() + 1);
+    let mut newer = None;
     let mut out = format!(
         "Review brief: round {round} of {head}
 
@@ -956,7 +957,10 @@ Write a file name from the top folder as in the list of changed files. In a name
     }
     if let Some((life, newest)) = life.and_then(|life| Some((life, life.rounds.last()?))) {
         told_open(&mut out, life, change)?;
-        told_focus(&mut out, change, newest)?;
+        if told_focus(&mut out, change, newest)? && objects.lacks(&newest.head, head)?.is_none() {
+            let new = objects.patch(&newest.head, head)?;
+            newer = (new.len() < patch.len()).then_some((&newest.head, new));
+        }
     }
     if !left_out.is_empty() {
         let _ = writeln!(
@@ -973,12 +977,22 @@ Write a file name from the top folder as in the list of changed files. In a name
         };
         line(&mut out, &format!("  {path}{note}"));
     }
+    let (what, shown) = match newer {
+        Some((read, new)) => (
+            format!(
+                "The last round read the rest of {diff}. `git diff --no-ext-diff --no-textconv --no-renames {start} {head}` shows the whole diff, {} bytes.\nThe diff of the new commits, {read}..{head}",
+                patch.len()
+            ),
+            new,
+        ),
+        None => (format!("The whole diff, {diff}"), patch),
+    };
     let _ = write!(
         out,
-        "\nThe whole diff, {diff}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n",
-        patch.len()
+        "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n",
+        shown.len()
     );
-    for bytes in patch.split_inclusive(|byte| *byte == b'\n') {
+    for bytes in shown.split_inclusive(|byte| *byte == b'\n') {
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
         line(&mut out, &data_of_bytes(bytes));
     }
@@ -1017,7 +1031,8 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
     Ok(())
 }
 
-fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<(), Refusal> {
+/// Whether the new commits alone show all that the last round did not read.
+fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<bool, Refusal> {
     let Change {
         top, head, start, ..
     } = change;
@@ -1047,7 +1062,7 @@ fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<(), R
     };
     if let Some(why) = why {
         line(out, &format!("{why}, so read the whole diff.\n"));
-        return Ok(());
+        return Ok(false);
     }
     line(
         out,
@@ -1061,5 +1076,5 @@ fn told_focus(out: &mut String, change: &Change, newest: &Round) -> Result<(), R
         line(out, &format!("  {path}"));
     }
     out.push('\n');
-    Ok(())
+    Ok(true)
 }

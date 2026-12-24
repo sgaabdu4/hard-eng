@@ -18,11 +18,16 @@ struct Ran {
 }
 
 impl Ran {
-    fn own(&self) -> Vec<&str> {
-        self.said
-            .lines()
-            .filter(|line| line.ends_with(" (own-rules)") || line.starts_with("own-rules: "))
-            .collect()
+    /// The place and the rule of each finding, which also has words, and each other line of the job.
+    fn own(&self) -> Vec<String> {
+        let shown = |line: &str| {
+            let Some(finding) = line.strip_suffix(" (own-rules)") else {
+                return line.starts_with("own-rules: ").then(|| line.to_owned());
+            };
+            let (place, _) = finding.split_once(": ")?;
+            Some(format!("{place} (own-rules)"))
+        };
+        self.said.lines().filter_map(shown).collect()
     }
 }
 

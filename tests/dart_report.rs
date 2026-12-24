@@ -63,6 +63,7 @@ fn finding(file: &str, line: Option<u32>, rule: &str) -> Location {
         file: file.into(),
         line,
         rule: Some(rule.into()),
+        message: None,
     }
 }
 
@@ -96,8 +97,14 @@ fn failed_errored_and_skipped_tests_are_told_apart_and_are_findings() {
         Outcome::Findings {
             count: 3,
             locations: vec![
-                finding(file, Some(5), "test failed: wrong"),
-                finding(file, Some(6), "test errored: throws"),
+                Location {
+                    message: Some("Expected: <3>\n  Actual: <2>\n".into()),
+                    ..finding(file, Some(5), "test failed: wrong")
+                },
+                Location {
+                    message: Some("Bad state: boom".into()),
+                    ..finding(file, Some(6), "test errored: throws")
+                },
                 finding(file, Some(7), "test skipped: skipped"),
             ]
         }

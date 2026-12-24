@@ -45,6 +45,7 @@ fn at(file: &str, line: u32) -> Location {
         file: file.into(),
         line: Some(line),
         rule: None,
+        message: None,
     }
 }
 
@@ -52,6 +53,13 @@ fn at_rule(file: &str, line: u32, rule: &str) -> Location {
     Location {
         rule: Some(rule.into()),
         ..at(file, line)
+    }
+}
+
+fn told(place: Location, message: &str) -> Location {
+    Location {
+        message: Some(message.into()),
+        ..place
     }
 }
 
@@ -177,7 +185,7 @@ fn junit_whole_report_with_findings_gives_the_count_and_the_places() -> Result<(
             result,
             Outcome::Findings {
                 count: 2,
-                locations: vec![at("src/a.ts", 7)]
+                locations: vec![told(at_rule("src/a.ts", 7, "failed test: two"), "no")]
             }
         );
     }
@@ -525,6 +533,22 @@ fn lint_needs_every_file_and_rule_and_a_location_for_every_diagnostic() -> Resul
             locations: vec![at_rule("a.ts", 4, "eslint(no-var)")]
         }
     );
+    for (message, help, said) in [
+        ("It is old", Some("Use const."), "It is old. Use const."),
+        ("It is old.", Some("Use const."), "It is old. Use const."),
+        ("It is old", None, "It is old"),
+    ] {
+        let mut full = good.clone();
+        full["diagnostics"][0]["message"] = message.into();
+        full["diagnostics"][0]["help"] = help.into();
+        assert_eq!(
+            outcome("lint-said", &format, Some(1), Some(&full.to_string()))?,
+            Outcome::Findings {
+                count: 1,
+                locations: vec![told(at_rule("a.ts", 4, "eslint(no-var)"), said)]
+            }
+        );
+    }
     for (name, path, value) in [
         ("file", "/number_of_files", serde_json::json!(0)),
         ("rule", "/number_of_rules", serde_json::json!(136)),
@@ -552,6 +576,7 @@ fn format_hit(file: &str) -> Location {
         file: file.into(),
         line: None,
         rule: Some("format".into()),
+        message: Some("not in the standard format. Run `bun fmt` on it".into()),
     }
 }
 
@@ -741,8 +766,14 @@ fn tsc_errors_are_findings_with_file_line_and_code() -> Result<(), Box<dyn Error
         Outcome::Findings {
             count: 3,
             locations: vec![
-                at_rule("packages/app/src/a.ts", 1, "TS2305"),
-                at_rule("packages/lib/src/b.ts", 4, "TS2352"),
+                told(
+                    at_rule("packages/app/src/a.ts", 1, "TS2305"),
+                    "Module has no exported member 'x'."
+                ),
+                told(
+                    at_rule("packages/lib/src/b.ts", 4, "TS2352"),
+                    "Conversion may be a mistake."
+                ),
             ]
         }
     );
@@ -757,7 +788,10 @@ fn tsc_same_error_from_two_runs_counts_once() -> Result<(), Box<dyn Error>> {
         outcome("tsc-twice", &Format::BunCheck, Some(1), Some(&text))?,
         Outcome::Findings {
             count: 1,
-            locations: vec![at_rule("packages/lib/src/b.ts", 4, "TS2352")]
+            locations: vec![told(
+                at_rule("packages/lib/src/b.ts", 4, "TS2352"),
+                "Conversion may be a mistake."
+            )]
         }
     );
     Ok(())
@@ -1033,4 +1067,41 @@ fn each_case_of_a_junit_report_tells_its_name_and_its_end() {
     );
     let cut = text.replace("</testsuites>", "");
     assert!(hard_eng::report::junit_cases(&cut).is_err());
+}
+
+#[test]
+fn a_sarif_result_and_an_analyzer_diagnostic_keep_their_message() -> Result<(), Box<dyn Error>> {
+    let sarif = SARIF_TWO.replace(
+        "\"ruleId\":\"r1\"",
+        "\"ruleId\":\"r1\",\"message\":{\"text\":\"It is unsafe.\"}",
+    );
+    assert_eq!(
+        outcome("sarif-said", &Format::Sarif, Some(1), Some(&sarif))?,
+        Outcome::Findings {
+            count: 2,
+            locations: vec![told(at_rule("src/a.ts", 3, "r1"), "It is unsafe.")]
+        }
+    );
+    let analyzer = serde_json::json!({"version": 1, "diagnostics": [{
+        "code": "unused_import",
+        "location": {"file": "lib/a.dart", "range": {"start": {"line": 2}}},
+        "problemMessage": "Unused import: 'b.dart'.",
+        "correctionMessage": "Try removing the import directive.",
+    }]});
+    assert_eq!(
+        outcome(
+            "analyzer-said",
+            &Format::DartAnalyzer,
+            Some(2),
+            Some(&analyzer.to_string())
+        )?,
+        Outcome::Findings {
+            count: 1,
+            locations: vec![told(
+                at_rule("lib/a.dart", 2, "unused_import"),
+                "Unused import: 'b.dart'. Try removing the import directive."
+            )]
+        }
+    );
+    Ok(())
 }

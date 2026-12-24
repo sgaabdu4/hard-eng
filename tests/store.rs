@@ -31,14 +31,14 @@ fn say(out: &Output) -> String {
 }
 
 fn passed(repo: &Repo) -> Result<String, Box<dyn Error>> {
-    let out = repo.run("verify")?;
+    let out = repo.told("verify")?;
     let said = say(&out);
     assert!(out.status.success(), "{said}");
     Ok(said)
 }
 
 fn failed(repo: &Repo) -> Result<String, Box<dyn Error>> {
-    let out = repo.run("verify")?;
+    let out = repo.told("verify")?;
     let said = say(&out);
     assert!(!out.status.success(), "{said}");
     Ok(said)
@@ -58,17 +58,26 @@ impl Repo {
     fn store(&self) -> PathBuf {
         self.xdg.join("hard-eng/store")
     }
+
+    /// A start that also prints what the store and the booking did.
+    fn told(&self, command: &str) -> Result<Output, Box<dyn Error>> {
+        self.told_with(command, &[])
+    }
+
+    fn told_with(&self, command: &str, env: &[(&str, &str)]) -> Result<Output, Box<dyn Error>> {
+        self.run_with_env(command, &[&[("HARD_ENG_STATS", "1")], env].concat())
+    }
 }
 
 fn assert_fresh_failure(repo: &Repo) -> Fine {
     fs::remove_dir_all(&repo.records)?;
-    let second = repo.run("verify")?;
+    let second = repo.told("verify")?;
     let saved = repo.records(&["js-test", "changed-lines-covered"])?;
     if repo.store().exists() {
         fs::remove_dir_all(repo.store())?;
     }
     fs::remove_dir_all(&repo.records)?;
-    let clean = repo.run("verify")?;
+    let clean = repo.told("verify")?;
     assert_eq!(clean.status.code(), Some(1), "{}", say(&clean));
     assert!(!findings(&say(&clean)).is_empty(), "{}", say(&clean));
     assert_eq!(
@@ -231,7 +240,7 @@ fn every_job_sees_installed_bytes_even_with_restored_mtime() -> Fine {
     ];
     for (step, hit) in [false, true, false, true].into_iter().enumerate() {
         for command in ["verify", "check"] {
-            let out = repo.run(command)?;
+            let out = repo.told(command)?;
             assert!(out.status.success(), "{}", say(&out));
         }
         let records = repo.records(&jobs)?;
@@ -357,27 +366,27 @@ fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() ->
         for path in [b, a] {
             write(&repo.root, path, "old")?;
         }
-        assert!(repo.run(command)?.status.success());
+        assert!(repo.told(command)?.status.success());
         fs::remove_dir_all(&repo.records)?;
         for path in [b, a] {
             write(&repo.root, path, "new")?;
         }
-        assert!(repo.run(command)?.status.success());
+        assert!(repo.told(command)?.status.success());
         let path = records_dir(&repo)?.join("result-store.txt");
         let why = fs::read_to_string(&path)?;
         assert_eq!(why.trim(), format!("result store: miss (S2: {a})"));
-        assert!(repo.run(command)?.status.success());
+        assert!(repo.told(command)?.status.success());
         assert!(!path.exists());
         for dir in ["node_modules/.bun", "packages/shared/node_modules/.bun"] {
             let other = repo.root.join(dir).join("added-folder");
             fs::create_dir_all(&other)?;
-            assert!(repo.run(command)?.status.success());
+            assert!(repo.told(command)?.status.success());
             let why = fs::read_to_string(&path)?;
             assert!(why.contains("S2") && why.contains("added-folder"), "{why}");
-            assert!(repo.run(command)?.status.success());
+            assert!(repo.told(command)?.status.success());
             assert!(!path.exists());
             fs::remove_dir(&other)?;
-            assert!(repo.run(command)?.status.success());
+            assert!(repo.told(command)?.status.success());
             assert!(!path.exists());
         }
     }
@@ -822,7 +831,7 @@ fn a_miss_after_a_changed_environment() -> Fine {
     change(&repo)?;
     passed(&repo)?;
     let path = format!("{}:/nonexistent-store-probe", std::env::var("PATH")?);
-    let out = repo.run_with_env("verify", &[("PATH", &path)])?;
+    let out = repo.told_with("verify", &[("PATH", &path)])?;
     let said = say(&out);
     assert!(out.status.success(), "{said}");
     miss(&said);
@@ -962,7 +971,7 @@ fn a_changed_install_link_is_a_miss() -> Fine {
     let target = fs::read_link(link)?;
     fs::remove_file(link)?;
     std::os::unix::fs::symlink(Path::new("..").join(&target), link)?;
-    let out = repo.run("verify")?;
+    let out = repo.told("verify")?;
     let said = say(&out);
     assert!(!note(&said).starts_with("hit"), "{said}");
     Ok(())
@@ -1269,7 +1278,7 @@ fn a_partial_install_is_a_miss() -> Fine {
     passed(&first)?;
     let second = second_worktree(&first, "store-partial-install-two")?;
     fs::remove_dir_all(second.root.join("packages/consumer/node_modules"))?;
-    let out = second.run("verify")?;
+    let out = second.told("verify")?;
     let said = say(&out);
     assert!(!note(&said).starts_with("hit"), "{said}");
     assert!(!out.status.success(), "{said}");
@@ -1397,7 +1406,7 @@ fn only_empty_false_and_zero_leave_the_store_on() -> Fine {
     change(&repo)?;
     passed(&repo)?;
     for value in ["", "false", "0", "1", "yes", "False", " "] {
-        let out = repo.run_with_env("verify", &[("CI", value)])?;
+        let out = repo.told_with("verify", &[("CI", value)])?;
         let said = say(&out);
         assert!(out.status.success(), "{said}");
         if matches!(value, "" | "false" | "0") {
@@ -1417,7 +1426,7 @@ fn ci_bypass(name: &str, ci: &[(&str, &str)], writer: Writer) -> Fine {
     covered_hit(&repo)?;
     let before = entries(&repo);
     assert!(!before.is_empty());
-    let out = repo.run_with_env("verify", ci)?;
+    let out = repo.told_with("verify", ci)?;
     let said = say(&out);
     assert!(out.status.success(), "{said}");
     assert_eq!(note(&said), "off in CI", "{said}");
@@ -1433,11 +1442,11 @@ fn ci_bypass(name: &str, ci: &[(&str, &str)], writer: Writer) -> Fine {
         "{output}"
     );
     repo.append(MONEY, "export const another = 2;\n")?;
-    let changed = repo.run_with_env("verify", ci)?;
+    let changed = repo.told_with("verify", ci)?;
     assert!(changed.status.success(), "{}", say(&changed));
     assert_eq!(entries(&repo), before);
     fs::remove_dir_all(repo.store())?;
-    let empty = repo.run_with_env("verify", ci)?;
+    let empty = repo.told_with("verify", ci)?;
     assert!(empty.status.success(), "{}", say(&empty));
     assert!(!repo.store().exists());
     Ok(())
@@ -1473,7 +1482,7 @@ fn a_hit_needs_no_tool_on_the_machine() -> Fine {
     passed(&first)?;
     fs::remove_dir_all(first.xdg.join("hard-eng/tools"))?;
     let second = second_worktree(&first, "store-no-tools-two")?;
-    let out = second.run("verify")?;
+    let out = second.told("verify")?;
     let said = say(&out);
     assert!(out.status.success(), "{said}");
     assert!(note(&said).starts_with("hit"), "{said}");
@@ -1610,7 +1619,7 @@ fn bun_reads_no_user_level_bunfig_so_none_is_in_the_key() -> Fine {
             hard_eng::git::shown(&home.join("fail.ts"))
         ),
     )?;
-    let out = repo.run_with_env(
+    let out = repo.told_with(
         "verify",
         &[
             ("HOME", &text(home.as_os_str().as_encoded_bytes())),
@@ -1724,7 +1733,7 @@ fn check_store(repo: &Repo, hit: bool) -> Fine {
     if repo.records.exists() {
         fs::remove_dir_all(&repo.records)?;
     }
-    let out = repo.run("check")?;
+    let out = repo.told("check")?;
     assert!(out.status.success(), "{}", say(&out));
     for name in CHECKED {
         let record = record_of(repo, name)?;
@@ -1824,7 +1833,7 @@ fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     let prior = entries(&repo);
     let ci = || -> Fine {
         fs::remove_dir_all(&repo.records)?;
-        let out = repo.run_with_env("check", &[("CI", "true")])?;
+        let out = repo.told_with("check", &[("CI", "true")])?;
         assert!(out.status.success(), "{}", say(&out));
         for name in CHECKED {
             assert!(matches!(
@@ -1840,7 +1849,7 @@ fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
     ci()?;
     fs::remove_dir_all(repo.root.join("node_modules"))?;
     fs::remove_dir_all(&repo.records)?;
-    repo.run("check")?;
+    repo.told("check")?;
     for name in CHECKED {
         assert!(matches!(
             record_of(&repo, name)?.evidence,
@@ -1856,7 +1865,7 @@ fn a_failing_lint_job_always_runs_again() -> Fine {
     let repo = ready("store-lint-failure")?;
     repo.append(LIST, "\nexport var counter = 1;\n")?;
     for _ in 0..2 {
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         assert!(!out.status.success());
         assert!(say(&out).contains("eslint(no-var)"));
         let record = record_of(&repo, "js-lint")?;
@@ -1948,7 +1957,7 @@ fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fin
     let repo = ready("store-format-failure")?;
     repo.append(LIST, "\nexport const  counter=1\n")?;
     for _ in 0..2 {
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         assert!(!out.status.success());
         assert!(say(&out).contains("list.ts format"));
         let record = record_of(&repo, "js-format")?;
@@ -1969,7 +1978,7 @@ fn an_installed_file_in_the_compiler_list_is_a_check_input() -> Fine {
     check_store(&repo, false)?;
     check_store(&repo, true)?;
     repo.append("node_modules/@types/bun/index.d.ts", "\n")?;
-    let out = repo.run("check")?;
+    let out = repo.told("check")?;
     assert!(out.status.success(), "{}", say(&out));
     assert!(matches!(
         record_of(&repo, "js-types")?.evidence,
@@ -2015,7 +2024,7 @@ fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fi
         r#"{"extends":"./two/config.json"}"#,
     )?;
     for _ in 0..2 {
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         assert!(
             !out.status.success() && say(&out).contains("TS2322"),
             "{}",
@@ -2049,7 +2058,7 @@ fn a_new_ignored_file_can_change_import_resolution() -> Fine {
         "packages/shared/src/resolver/value.ts",
         "export const n = 'bad';\n",
     )?;
-    let out = repo.run("check")?;
+    let out = repo.told("check")?;
     assert!(
         !out.status.success() && say(&out).contains("TS2322"),
         "{}",
@@ -2066,7 +2075,7 @@ fn a_compiled_file_outside_the_project_keeps_types_unstored() -> Fine {
     fs::write(&outside, "export const outside = 1;\n")?;
     repo.append(MONEY,"\nimport { outside } from \"../../../../outside\";\nexport const checked: number = outside;\n")?;
     for _ in 0..2 {
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         let step = "outside.ts is outside the project or in .git, but the type job reads it. Move the file into the project. (js-types)";
         assert!(
             !out.status.success() && say(&out).contains(step),
@@ -2111,7 +2120,7 @@ fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
     check_store(&repo, true)?;
     repo.edit(MONEY, |body| body.replace('\n', "\r\n"))?;
     assert_eq!(hasher.hash()?, tree);
-    let out = repo.run("check")?;
+    let out = repo.told("check")?;
     for name in CHECKED {
         assert!(
             matches!(
@@ -2124,7 +2133,7 @@ fn check_jobs_see_raw_bytes_and_modes_that_git_normalizes() -> Fine {
     }
     let warm = repo.records(CHECKED)?;
     fs::rename(repo.store(), repo.xdg.join("aside"))?;
-    let cold = repo.run("check")?;
+    let cold = repo.told("check")?;
     assert_eq!(out.status.code(), cold.status.code());
     for (name, record) in warm {
         assert_eq!(record.result, record_of(&repo, &name)?.result);
@@ -2206,7 +2215,7 @@ fn type_check_names_empty_folders_and_nested_installs() -> Fine {
             _ => fs::remove_dir_all(&local)?,
         }
         assert_eq!(before, tree.hash()?);
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         assert!(out.status.success(), "{}", say(&out));
         assert!(matches!(
             record_of(&repo, "js-types")?.evidence,
@@ -2230,7 +2239,7 @@ fn a_type_check_reads_the_files_of_a_nested_repository() -> Fine {
     change(&repo)?;
     for (body, runs) in [("one", true), ("one", false), ("two", true)] {
         fs::write(nested.join("data"), body)?;
-        let out = repo.run("check")?;
+        let out = repo.told("check")?;
         assert!(out.status.success(), "{}", say(&out));
         let evidence = record_of(&repo, "js-types")?.evidence;
         assert_eq!(matches!(evidence, Evidence::ToolReport { .. }), runs);
@@ -2253,7 +2262,7 @@ fn a_clean_filter_cannot_hide_a_new_lint_finding() -> Fine {
     let before = tree.hash()?;
     repo.append(MONEY, "\nexport var fail = 1;\n")?;
     assert_eq!(before, tree.hash()?);
-    let out = repo.run("check")?;
+    let out = repo.told("check")?;
     assert!(
         !out.status.success() && say(&out).contains("eslint(no-var)"),
         "{}",
@@ -2551,7 +2560,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
     )?;
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
-    let run = || repo.run_with_env("verify", &[("PATH", &path)]);
+    let run = || repo.told_with("verify", &[("PATH", &path)]);
     let cold = run()?;
     assert!(cold.status.success(), "{}", say(&cold));
     let commands = fs::read_to_string(&log)?;
@@ -2624,7 +2633,7 @@ fn check_again(name: &str, also: &str) -> Result<(Output, Vec<String>), Box<dyn 
     )?;
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
-    let run = || repo.run_with_env("check", &[("PATH", &path)]);
+    let run = || repo.told_with("check", &[("PATH", &path)]);
     let first = run()?;
     assert!(first.status.success(), "{}", say(&first));
     fs::remove_file(&log)?;
@@ -2788,7 +2797,7 @@ fn a_different_test_unit_starts_as_unknown_even_with_warm_costs() -> Fine {
         "packages/app-two/src/words.ts",
         "\nexport const changed = 2;\n",
     )?;
-    let result = repo.run("verify")?;
+    let result = repo.told("verify")?;
     assert!(result.status.success(), "{}", say(&result));
     let output = text(&result.stderr);
     if cfg!(target_os = "macos") {
@@ -2812,11 +2821,11 @@ fn lint_and_format_keep_their_own_peaks_across_changed_file_lists() -> Fine {
     let repo = ready("booking-lint-format")?;
     let table = repo.xdg.join("hard-eng/bookings/table.json");
     change(&repo)?;
-    let first = repo.run("check")?;
+    let first = repo.told("check")?;
     assert!(first.status.success(), "{}", say(&first));
     let prior: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
     repo.append(LIST, "\nexport const changed = 2;\n")?;
-    let second = repo.run("check")?;
+    let second = repo.told("check")?;
     assert!(second.status.success(), "{}", say(&second));
     let after: serde_json::Value = serde_json::from_slice(&fs::read(&table)?)?;
     let log = text(&second.stderr);
@@ -2854,7 +2863,7 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
         ("verify", &["js-test", "changed-lines-covered"][..]),
         ("check", CHECKED),
     ] {
-        let first = repo.run(cmd)?;
+        let first = repo.told(cmd)?;
         assert!(first.status.success(), "{}", say(&first));
         let cold = text(&first.stderr);
         if cfg!(target_os = "macos") {
@@ -2873,7 +2882,7 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
             assert_eq!(value["leases"], serde_json::json!({}));
             fs::write(&path, "broken")?;
         }
-        let warm = repo.run(cmd)?;
+        let warm = repo.told(cmd)?;
         assert!(warm.status.success(), "{}", say(&warm));
         assert!(!say(&warm).contains("memory booking:"), "{}", say(&warm));
         if cfg!(target_os = "macos") {
@@ -2882,7 +2891,7 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
         } else {
             assert_eq!(fs::read(&path)?, b"broken");
         }
-        let ci = repo.run_with_env(cmd, &[("CI", "true")])?;
+        let ci = repo.told_with(cmd, &[("CI", "true")])?;
         assert!(ci.status.success(), "{}", say(&ci));
         if cfg!(target_os = "macos") {
             let log = text(&ci.stderr);

@@ -50,13 +50,14 @@ fn evidence_of(record: &hard_eng::record::Record) -> Result<&Path, Box<dyn Error
 
 #[cfg(target_os = "macos")]
 #[test]
-fn verify_reports_that_booking_is_off_and_still_runs_tests() -> Result<(), Box<dyn Error>> {
+fn verify_reports_on_request_that_booking_is_off_and_still_runs_tests() -> Result<(), Box<dyn Error>>
+{
     let repo = ready("verify-unbooked")?;
     repo.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
     )?;
-    let out = repo.run("verify")?;
+    let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
     let errors = text(&out.stderr);
     assert!(out.status.success(), "{errors}");
     assert!(
@@ -350,7 +351,7 @@ fn a_failing_test_in_a_dependent_package_is_refused_by_verify_and_turn_end_does_
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     let wanted = format!(
-        "packages/consumer/src/summary.test.ts:{} (js-test)",
+        "packages/consumer/src/summary.test.ts:{} failed test: ",
         before + 1
     );
     assert!(errors.contains(&wanted), "{errors}");
@@ -405,7 +406,10 @@ fn a_project_setting_that_hides_a_test_file_hides_no_failure() -> Result<(), Box
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("money.test.ts:17 (js-test)"), "{errors}");
+    assert!(
+        errors.contains("money.test.ts:17 failed test: "),
+        "{errors}"
+    );
     Ok(())
 }
 
