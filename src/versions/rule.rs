@@ -131,6 +131,7 @@ pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -
     if !own.is_empty()
         && let Some(offer) = highest(&|offer| is_repair(offer) && offer.is_old(today))
             .or_else(|| highest(&|offer| is_repair(offer) && is_dated(offer) && !can_wait))
+            .or_else(|| highest(&|offer| is_repair(offer) && !can_wait))
     {
         return Verdict::Fault {
             to: offer.text.to_owned(),
