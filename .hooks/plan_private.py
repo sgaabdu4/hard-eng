@@ -99,7 +99,7 @@ def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
     lost = {word for word in words if any(c.startswith(word) for c in listed)}
     return [
         f"{name}:{number} names commit {word}, which no base branch, release branch or tag in this clone holds; "
-        "cite a commit that one of them holds, or name the change in words"
+        "cite a commit that one of them holds, or name the change in words, as `on the final code, 212 tests passed`"
         for name, number, word in cited
         if word in lost
     ]
