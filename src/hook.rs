@@ -9,7 +9,7 @@ use crate::install::START;
 use crate::project::Project;
 use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
-use event::{Event, Kind, Reply};
+use event::{Client, Event, Kind, Reply};
 use serde_json::Value;
 use state::{Last, Slot, Subject};
 use std::fs;
@@ -32,7 +32,10 @@ pub fn command(check: Check) -> ExitCode {
         .map_err(|error| error.to_string());
     match read.and_then(|_| event::read(&text)) {
         Ok(event) => {
-            let reply = event.and_then(|event| Some(answer(event, check)?.json()));
+            let reply = event.and_then(|event| {
+                let client = event.client;
+                answer(event, check)?.json(client)
+            });
             if let Some(reply) = reply {
                 println!("{reply}");
             }
@@ -40,7 +43,7 @@ pub fn command(check: Check) -> ExitCode {
         }
         Err(why) => {
             eprintln!(
-                "hard-eng hook: the input is not the hook JSON of Claude Code or Codex: {why}. An agent client starts this command. Next step: run `hard-eng check --base <commit>` to check by hand."
+                "hard-eng hook: the input is not the hook JSON of Claude Code, Codex or Antigravity: {why}. An agent client starts this command. Next step: run `hard-eng check --base <commit>` to check by hand."
             );
             ExitCode::from(2)
         }
@@ -122,7 +125,8 @@ fn top(folder: &Path) -> Result<PathBuf, String> {
 
 /// The folders to search from. `CLAUDE_PROJECT_DIR` stays at the first checkout when the agent enters a worktree, and `cwd` follows.
 fn starts(event: &Event) -> Result<Vec<PathBuf>, String> {
-    let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|value| !value.is_empty())
+    let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR")
+        .filter(|value| event.client == Client::ClaudeOrCodex && !value.is_empty())
     else {
         return Ok(vec![real(&event.cwd)?]);
     };

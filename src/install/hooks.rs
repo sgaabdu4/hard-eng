@@ -11,30 +11,30 @@ use std::fmt::Display;
 
 pub(super) const CLAUDE: &str = ".claude/settings.json";
 pub(super) const CODEX: &str = ".codex/hooks.json";
+pub(super) const ANTIGRAVITY: &str = ".agents/hooks.json";
 pub(super) const TRUST: &str = "Codex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.";
 const COMMAND: &str = "hard-eng hook";
+/// The name of the group of events that Antigravity shows for Hard Eng.
+const NAME: &str = "hard-eng";
+const SHORT: u32 = 10;
+
+fn turn_end_seconds() -> String {
+    (hook::LIMIT * 2).as_secs().to_string()
+}
+
+fn handler(seconds: String) -> CstInputValue {
+    json!({ "type": "command", "command": COMMAND, "timeout": (CstInputValue::Number(seconds)) })
+}
+
 fn wanted() -> [(&'static str, CstInputValue); 3] {
-    let turn_end = CstInputValue::Number((hook::LIMIT * 2).as_secs().to_string());
+    let short = || handler(SHORT.to_string());
     [
-        (
-            "SessionStart",
-            json!({
-                "hooks": [{ "type": "command", "command": COMMAND, "timeout": 10 }],
-            }),
-        ),
+        ("SessionStart", json!({ "hooks": [(short())] })),
         (
             "PreToolUse",
-            json!({
-                "matcher": "Bash",
-                "hooks": [{ "type": "command", "command": COMMAND, "timeout": 10 }],
-            }),
+            json!({ "matcher": "Bash", "hooks": [(short())] }),
         ),
-        (
-            "Stop",
-            json!({
-                "hooks": [{ "type": "command", "command": COMMAND, "timeout": (turn_end) }],
-            }),
-        ),
+        ("Stop", json!({ "hooks": [(handler(turn_end_seconds()))] })),
     ]
 }
 
@@ -65,6 +65,10 @@ pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, Instal
             format!("remove disableAllHooks from {name}, or set it to false"),
         ));
     }
+    if name == ANTIGRAVITY {
+        place_antigravity(&object, &value)?;
+        return Ok(root.to_string());
+    }
     check_shape(name, &value)?;
     let hooks = object
         .object_value_or_create("hooks")
@@ -76,6 +80,95 @@ pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, Instal
         place_group(event, &groups, group);
     }
     Ok(root.to_string())
+}
+
+fn antigravity_shape(place: &str) -> InstallError {
+    InstallError::new(
+        format!("{place} in {ANTIGRAVITY} has a shape that install does not know."),
+        "give each name an object, each event in it a list, each entry of PreToolUse and PostToolUse a list of objects named hooks, and make each entry of another event an object"
+            .into(),
+    )
+}
+
+/// The entries of an event hold a matcher and a list of handlers, or are handlers.
+fn is_grouped(event: &str) -> bool {
+    ["PreToolUse", "PostToolUse"].contains(&event)
+}
+
+fn check_antigravity(value: &Value) -> Result<(), InstallError> {
+    for (name, hook) in value.as_object().into_iter().flatten() {
+        let hook = hook.as_object().ok_or_else(|| antigravity_shape(name))?;
+        if name == NAME && hook.get("enabled") == Some(&Value::Bool(false)) {
+            return Err(InstallError::new(
+                format!(
+                    "{ANTIGRAVITY} turns the hooks of Hard Eng off: enabled of {name} is false."
+                ),
+                format!("remove enabled from {name} in {ANTIGRAVITY}, or set it to true"),
+            ));
+        }
+        for (event, entries) in hook.iter().filter(|(event, _)| *event != "enabled") {
+            let place = || antigravity_shape(&format!("{name}.{event}"));
+            for entry in entries.as_array().ok_or_else(place)? {
+                entry.as_object().ok_or_else(place)?;
+                let grouped = entry.get("hooks").and_then(Value::as_array);
+                let handlers = if is_grouped(event) {
+                    grouped.ok_or_else(place)?.iter().collect()
+                } else {
+                    vec![entry]
+                };
+                for handler in handlers {
+                    handler.as_object().ok_or_else(place)?;
+                    refuse_old(ANTIGRAVITY, &format!("{name}.{event}"), handler)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn place_antigravity(object: &CstObject, value: &Value) -> Result<(), InstallError> {
+    check_antigravity(value)?;
+    let hooks = object.properties().into_iter().filter_map(|property| {
+        let name = property.name()?.decoded_value().ok()?;
+        Some((name, property.object_value()?))
+    });
+    let hooks: Vec<_> = hooks.collect();
+    let short = || handler(SHORT.to_string());
+    for (event, wanted) in [
+        ("SessionStart", short()),
+        (
+            "PreToolUse",
+            json!({ "matcher": "run_command", "hooks": [(short())] }),
+        ),
+        ("Stop", handler(turn_end_seconds())),
+    ] {
+        let mut is_there = false;
+        for (name, hook) in &hooks {
+            let Some(entries) = hook.array_value(event) else {
+                continue;
+            };
+            is_there |= self::value(hook).get("enabled") != Some(&Value::Bool(false))
+                && has_wrapper(event, "run_command", &entries);
+            if name != NAME {
+                remove_own(&entries, None);
+            }
+        }
+        if is_there {
+            if let Some(entries) = object
+                .object_value(NAME)
+                .and_then(|own| own.array_value(event))
+            {
+                remove_own(&entries, None);
+            }
+            continue;
+        }
+        let entries = object
+            .object_value_or_create(NAME)
+            .and_then(|own| own.array_value_or_create(event))
+            .ok_or_else(|| antigravity_shape(NAME))?;
+        put_own(&entries, wanted);
+    }
+    Ok(())
 }
 
 fn shape(name: &str, place: &str) -> InstallError {
@@ -96,20 +189,23 @@ fn check_shape(name: &str, value: &Value) -> Result<(), InstallError> {
             let handlers = group.get("hooks").and_then(Value::as_array);
             for handler in handlers.ok_or_else(place)? {
                 handler.as_object().ok_or_else(place)?;
-                if runs_old(handler) {
-                    return Err(InstallError::new(
-                        format!(
-                            "hooks.{event} in {name} runs a file in .hooks/, which is an older Hard Eng. Two of them would check each turn end and guard each command."
-                        ),
-                        format!(
-                            "remove the older Hard Eng first: its groups in {name}, and its .hooks folder"
-                        ),
-                    ));
-                }
+                refuse_old(name, &format!("hooks.{event}"), handler)?;
             }
         }
     }
     Ok(())
+}
+
+fn refuse_old(name: &str, place: &str, handler: &Value) -> Result<(), InstallError> {
+    if !runs_old(handler) {
+        return Ok(());
+    }
+    Err(InstallError::new(
+        format!(
+            "{place} in {name} runs a file in .hooks/, which is an older Hard Eng. Two of them would check each turn end and guard each command."
+        ),
+        format!("remove the older Hard Eng first: its groups in {name}, and its .hooks folder"),
+    ))
 }
 
 /// The files that the settings of the older program run.
@@ -156,58 +252,98 @@ fn is_own(handler: &CstNode) -> bool {
     guard::is_pair(&command) && matches!(&*guard::programs(&command), [only] if is_hook(only))
 }
 
-/// A command of the person that starts the hook among other programs, for shell commands too.
-fn is_wrapped(event: &str, group: &CstObject, handler: &CstNode) -> bool {
-    let group = value(group);
-    let matcher = group.get("matcher").and_then(Value::as_str);
-    let mut tools = matcher.unwrap_or_default().split('|');
-    let programs = guard::programs(&command(&value(handler)));
-    (event == "Stop" || tools.any(|tool| ["", "*", ".*", "Bash"].contains(&tool)))
-        && !is_own(handler)
-        && programs.iter().any(|words| is_hook(words))
+/// Whether the entry runs for each start or end of a session or turn, or for the shell tool of the client.
+fn reaches(event: &str, shell: &str, entry: &Value) -> bool {
+    let matcher = entry.get("matcher").and_then(Value::as_str);
+    let mut parts = matcher.unwrap_or_default().split('|');
+    event == "Stop"
+        || parts
+            .any(|part| ["", "*", ".*"].contains(&part) || event == "PreToolUse" && part == shell)
 }
 
-/// Leaves one group of Hard Eng in the event, in the place of the first one, or none beside a wrapper of the person.
-fn place_group(event: &str, groups: &CstArray, wanted: CstInputValue) {
+/// The handlers of an entry: those in its list, or the entry itself.
+fn handlers(entry: &CstNode) -> Option<Vec<CstNode>> {
+    let group = entry.as_object()?;
+    if group.get("hooks").is_none() && group.get("command").is_some() {
+        return Some(vec![entry.clone()]);
+    }
+    Some(group.array_value("hooks")?.elements())
+}
+
+/// Whether a command of the person starts the hook among other programs.
+fn has_wrapper(event: &str, shell: &str, entries: &CstArray) -> bool {
+    entries.elements().iter().any(|entry| {
+        reaches(event, shell, &value(entry))
+            && handlers(entry).into_iter().flatten().any(|handler| {
+                let programs = guard::programs(&command(&value(&handler)));
+                !is_own(&handler) && programs.iter().any(|words| is_hook(words))
+            })
+    })
+}
+
+/// Removes each handler of Hard Eng, but the entry `wanted`. Gives the place of the first entry that was all its own.
+fn remove_own(entries: &CstArray, wanted: Option<&CstInputValue>) -> Option<Place> {
     let mut own = Vec::new();
-    let mut is_there = false;
-    for group in groups.elements().iter().filter_map(CstNode::as_object) {
-        let Some(handlers) = group.array_value("hooks") else {
+    for entry in entries.elements() {
+        let Some(all) = handlers(&entry) else {
             continue;
         };
-        let all = handlers.elements();
-        is_there |= all.iter().any(|handler| is_wrapped(event, &group, handler));
         let (ours, theirs): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
         if ours.is_empty() {
             continue;
         }
         if theirs.is_empty() {
-            own.push(group);
+            own.push(entry);
         } else {
             ours.into_iter().for_each(CstNode::remove);
         }
     }
-    if is_there {
-        return own.into_iter().for_each(CstObject::remove);
-    }
-    let kept = own.iter().position(|group| is_present(group, &wanted));
-    match (kept, own.first()) {
-        (Some(kept), _) => drop(own.remove(kept)),
-        (None, Some(first)) => {
-            let at = groups
-                .elements()
+    let kept = wanted.and_then(|wanted| own.iter().position(|entry| is_present(entry, wanted)));
+    let place = match kept {
+        Some(kept) => {
+            own.remove(kept);
+            Some(Place::Present)
+        }
+        None => own.first().and_then(|first| {
+            let all = entries.elements();
+            let at = all
                 .iter()
-                .position(|group| group.child_index() == first.child_index());
-            groups.insert(at.unwrap_or_default(), wanted);
-        }
-        (None, None) => {
-            groups.append(wanted);
-        }
-    }
-    own.into_iter().for_each(CstObject::remove);
+                .position(|entry| entry.child_index() == first.child_index());
+            at.map(Place::At)
+        }),
+    };
+    own.into_iter().for_each(CstNode::remove);
+    place
 }
 
-fn is_present(group: &CstObject, wanted: &CstInputValue) -> bool {
+enum Place {
+    Present,
+    At(usize),
+}
+
+/// Leaves one entry of Hard Eng in the event, in the place of the first one.
+fn put_own(entries: &CstArray, wanted: CstInputValue) {
+    match remove_own(entries, Some(&wanted)) {
+        Some(Place::Present) => {}
+        Some(Place::At(at)) => {
+            entries.insert(at, wanted);
+        }
+        None => {
+            entries.append(wanted);
+        }
+    }
+}
+
+/// Leaves one group of Hard Eng in the event, or none beside a wrapper of the person.
+fn place_group(event: &str, groups: &CstArray, wanted: CstInputValue) {
+    if has_wrapper(event, "Bash", groups) {
+        remove_own(groups, None);
+    } else {
+        put_own(groups, wanted);
+    }
+}
+
+fn is_present(group: &CstNode, wanted: &CstInputValue) -> bool {
     parsed("{}").is_ok_and(|root| {
         root.set_value(wanted.clone());
         value(&root) == value(group)

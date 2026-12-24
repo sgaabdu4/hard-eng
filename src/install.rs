@@ -101,7 +101,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         ));
     }
     let mut prepared = Prepared::default();
-    for folder in [".claude", ".codex"] {
+    for folder in [".claude", ".codex", ".agents"] {
         if !is_folder(root, folder)? {
             prepared.missing.push(root.join(folder));
         }
@@ -115,6 +115,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         "AGENTS.override.md",
         hooks::CLAUDE,
         hooks::CODEX,
+        hooks::ANTIGRAVITY,
     ] {
         files.push((name, read(root, name)?));
     }

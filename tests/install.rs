@@ -172,11 +172,12 @@ fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
 
 /// The two hook files with one form.
 const HOOK_FILES: [&str; 2] = [".claude/settings.json", ".codex/hooks.json"];
+const ANTIGRAVITY: &str = ".agents/hooks.json";
 
 /// The tree without the hook files, and without a folder that holds only its hook file.
 fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     let mut found = tree(root)?;
-    for name in HOOK_FILES {
+    for name in HOOK_FILES.into_iter().chain([ANTIGRAVITY]) {
         let path = Path::new(name);
         found.remove(path);
         let folder = path.parent().ok_or("a hook file has a folder")?;
@@ -294,7 +295,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
     assert_eq!(
         said,
-        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
     let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
@@ -378,6 +379,7 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
     for name in ["AGENTS.md", "AGENTS.override.md"]
         .iter()
         .chain(&HOOK_FILES)
+        .chain([&ANTIGRAVITY])
     {
         assert_ne!(
             before.remove(Path::new(name)),
@@ -1967,6 +1969,139 @@ fn a_hook_of_the_person_in_a_hooks_folder_is_not_the_older_program() -> Tested {
     Ok(())
 }
 
+const NEW_ANTIGRAVITY: &str = r#"{
+  "hard-eng": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "hard-eng hook",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "hard-eng hook",
+        "timeout": 20
+      }
+    ]
+  }
+}
+"#;
+
+#[test]
+fn install_writes_the_hooks_of_antigravity_in_its_own_form() -> Tested {
+    let root = scratch::scratch("install-antigravity")?;
+    installed(&root)?;
+    assert_eq!(read(&root, ANTIGRAVITY)?, NEW_ANTIGRAVITY);
+    let ino = fs::metadata(root.join(ANTIGRAVITY))?.ino();
+    installed(&root)?;
+    assert_eq!(fs::metadata(root.join(ANTIGRAVITY))?.ino(), ino);
+
+    let theirs = r#"  "lint": { "enabled": false, "PostToolUse": [{ "matcher": "run_command",   "hooks": [{ "command": "./lint.sh" }] }],
+    "Stop": [{ "command": "echo hard-eng hook" }] }"#;
+    let own = NEW_ANTIGRAVITY.trim_start_matches("{\n");
+    let both = format!("{{\n{theirs},\n{own}");
+    support::write(&root, ANTIGRAVITY, &format!("{{\n{theirs}\n}}\n"))?;
+    installed(&root)?;
+    assert_eq!(read(&root, ANTIGRAVITY)?, both);
+    let older = both.replace("\"timeout\": 20", "\"timeout\": 600");
+    let older = older.replace("\"run_command\",\n", "\"*\",\n");
+    assert_ne!(older, both);
+    support::write(&root, ANTIGRAVITY, &older)?;
+    installed(&root)?;
+    assert_eq!(read(&root, ANTIGRAVITY)?, both);
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
+fn a_wrapper_or_another_place_in_the_file_of_antigravity_leaves_no_second_hook() -> Tested {
+    let root = scratch::scratch("install-antigravity-wrapped")?;
+    let read_back = || -> Result<serde_json::Value, Box<dyn Error>> {
+        Ok(serde_json::from_str(&read(&root, ANTIGRAVITY)?)?)
+    };
+    let wrapped = serde_json::json!({ "command": "env hard-eng hook" });
+    let mine = serde_json::json!({ "command": "./mine.sh" });
+    for (matcher, is_wrapped) in [
+        ("run_command", true),
+        ("*", true),
+        ("write_file", false),
+        ("Bash", false),
+    ] {
+        let text = serde_json::json!({ "mine": {
+            "PreToolUse": [{ "matcher": matcher, "hooks": [wrapped] }],
+            "Stop": [{ "command": "/opt/hard-eng hook" }, mine],
+            "SessionStart": [wrapped],
+        }});
+        support::write(&root, ANTIGRAVITY, &text.to_string())?;
+        installed(&root)?;
+        let now = read_back()?;
+        let guard = now.pointer("/hard-eng/PreToolUse");
+        assert_eq!(guard.is_none(), is_wrapped, "{matcher}: {now}");
+        assert_eq!(now.pointer("/hard-eng/SessionStart"), None, "{now}");
+        assert_eq!(now["mine"]["Stop"], serde_json::json!([mine]), "{now}");
+        assert_eq!(now["hard-eng"]["Stop"][0]["timeout"], 20, "{now}");
+        assert_eq!(now["mine"]["PreToolUse"], text["mine"]["PreToolUse"]);
+        assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    }
+    let mut off = serde_json::json!({ "mine": { "enabled": false, "Stop": [wrapped] } });
+    support::write(&root, ANTIGRAVITY, &off.to_string())?;
+    installed(&root)?;
+    assert_eq!(read_back()?["hard-eng"]["Stop"][0]["timeout"], 20);
+    off["mine"]["enabled"] = true.into();
+    support::write(&root, ANTIGRAVITY, &off.to_string())?;
+    installed(&root)?;
+    assert_eq!(read_back()?["hard-eng"]["Stop"], serde_json::Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_file_of_antigravity_that_cannot_work_is_refused() -> Tested {
+    let root = scratch::scratch("install-antigravity-refused")?;
+    for (text, part) in [
+        (r#"{"mine": []}"#, "mine in .agents/hooks.json has a shape"),
+        (
+            r#"{"mine": {"Stop": {}}}"#,
+            "mine.Stop in .agents/hooks.json has a shape",
+        ),
+        (
+            r#"{"mine": {"Stop": ["a"]}}"#,
+            "mine.Stop in .agents/hooks.json has a shape",
+        ),
+        (
+            r#"{"mine": {"PreToolUse": [{"command": "a"}]}}"#,
+            "mine.PreToolUse in .agents/hooks.json has a shape",
+        ),
+        (
+            r#"{"hard-eng": {"enabled": false}}"#,
+            "turns the hooks of Hard Eng off",
+        ),
+        (
+            r#"{"old": {"Stop": [{"command": "python3 .hooks/hard-eng.py stop agy"}]}}"#,
+            "which is an older Hard Eng",
+        ),
+        ("{ // mine\n}", "is not one strict JSON object"),
+    ] {
+        support::write(&root, ANTIGRAVITY, text)?;
+        let said = refused(&root, text)?;
+        assert!(said.contains(part), "{text}: {said}");
+    }
+    Ok(())
+}
+
 #[test]
 fn each_hook_of_the_older_program_is_refused() -> Tested {
     let root = scratch::scratch("install-hooks-older")?;
@@ -2417,7 +2552,7 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
         return Err(fault.into());
     }
     let left: Vec<PathBuf> = tree_beside_hooks(root)?.into_keys().collect();
-    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json\n")
+    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\n")
         && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
         && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
         && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];
