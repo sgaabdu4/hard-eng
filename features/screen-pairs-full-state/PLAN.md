@@ -84,7 +84,7 @@ The word `full` without `:` and a route stays prose, so no plan of today asks fo
 
 - [x] Logic: a changed page that no Surface route shows is refused by name, and a page in doubt is not (#1712, title) → `tests/test_ui_screen_names.py::test_a_changed_page_that_no_surface_route_shows_is_refused_by_name`; fix in `.hooks/ui_screens.py`
 - [x] Logic: one owner reads the screens for both kinds of plan (#1712, Suggestion) → `tests/test_ui_screen_names.py::test_a_page_in_doubt_or_on_the_surface_line_is_not_refused`; both checks are in `.hooks/ui_screens.py`
-- [x] Logic: the measures of the base still find the scroll and row faults (#1088, Suggestions 1 and 3, both comments) → `tests/test_ui_scroll_box.py`, `tests/test_ui_measure_gaps.py`, `tests/test_ui_row_cue.py`
+- [x] Logic: the measures of the base still find the scroll and row faults (#1088, Suggestions 1 and 3, both comments) → `tests/test_ui_scroll_box.py::test_a_scroll_box_shows_at_least_one_whole_row`, `tests/test_ui_row_cue.py::test_a_row_that_opens_other_content_shows_a_cue`; `tests/test_ui_measure_gaps.py` holds the other measures
 
 ## Baseline + execution
 
