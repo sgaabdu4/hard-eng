@@ -33,6 +33,7 @@ case "$1" in
     if [ ! -f "$STATE/running" ]; then echo "No such container: supabase_db_demo" >&2; exit 1; fi
     printf 'API_URL="http://127.0.0.1:54321"\nSECRET_KEY="sb_secret_PLANTED"\n' ;;
   start)
+    if [ -f "$STATE/start-hangs" ]; then echo starting >>"$STATE/log"; exec sleep 60; fi
     if [ -f "$STATE/start-fails" ]; then cat "$STATE/start-fails" >&2; exit 1; fi
     pwd >"$STATE/containers"; touch "$STATE/running"; echo "Secret key: sb_secret_PLANTED" ;;
   stop) rm -f "$STATE/running" "$STATE/containers" ;;
