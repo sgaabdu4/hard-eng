@@ -2,6 +2,7 @@
 use crate::git;
 use crate::plain::one_line;
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -24,7 +25,11 @@ fn failed<A: AsRef<OsStr>>(args: &[A], told: &Output) -> String {
         .unwrap_or_default();
     let reason = std::str::from_utf8(&told.stderr)
         .map_or_else(|_| told.stderr.escape_ascii().to_string(), str::to_owned);
-    format!("git {verb} failed: {}", one_line(reason.trim()))
+    let reason: Vec<&str> = reason
+        .lines()
+        .filter(|line| !line.starts_with("hint:"))
+        .collect();
+    format!("git {verb} failed: {}", one_line(reason.join(" ").trim()))
 }
 
 pub(crate) fn read<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Vec<u8>, String> {
@@ -130,6 +135,8 @@ pub(crate) fn status(folder: &Path) -> Result<Vec<Entry>, String> {
     let told = read(
         folder,
         &[
+            "-c",
+            "core.untrackedCache=false",
             "status",
             "--porcelain=v1",
             "-z",
@@ -280,25 +287,44 @@ pub(crate) fn only_here(anchor: &Path, git_dir: &Path) -> Result<Option<String>,
 
 /// Git checks the worktree for changed and new files once more, because nothing forces it.
 pub(crate) fn remove(anchor: &Path, tree: &Path) -> Result<(), String> {
-    let mut args: Vec<OsString> = [
+    let words = [
         "-c",
         "status.showUntrackedFiles=all",
+        "-c",
+        "core.untrackedCache=false",
         "worktree",
         "remove",
         "--",
-    ]
-    .iter()
-    .map(OsString::from)
-    .collect();
+    ];
+    let mut args: Vec<OsString> = words.iter().map(OsString::from).collect();
     args.push(tree.into());
     read(anchor, &args).map(drop)
 }
 
-/// Deletes the branch only while it still names `head`.
+/// Whether a rebase or a bisect of some checkout will come back to the branch.
+pub(crate) fn has_work_on(common: &Path, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    let linked = fs::read_dir(common.join("worktrees")).into_iter().flatten();
+    linked
+        .flatten()
+        .map(|one| one.path())
+        .chain([common.to_owned()])
+        .any(|admin| {
+            let says = |file: &str, wanted: &str| {
+                fs::read_to_string(admin.join(file)).is_ok_and(|text| text.trim_end() == wanted)
+            };
+            says("rebase-merge/head-name", &name)
+                || says("rebase-apply/head-name", &name)
+                || says("BISECT_START", branch)
+        })
+}
+
+/// Deletes the branch while it names `head`. Git refuses one that a checkout uses.
 pub(crate) fn delete_branch(anchor: &Path, branch: &str, head: &str) -> Result<(), String> {
     let name = format!("refs/heads/{branch}");
-    read(anchor, &["update-ref", "-d", &name, head])?;
-    let section = format!("branch.{branch}");
-    let _ = output(anchor, &["config", "--remove-section", &section]);
-    Ok(())
+    let tip = text(&read(anchor, &["rev-parse", "--verify", &name])?)?;
+    if tip.trim_end() != head {
+        return Err("it moved while tidy ran".into());
+    }
+    read(anchor, &["branch", "--quiet", "-D", "--", branch]).map(drop)
 }

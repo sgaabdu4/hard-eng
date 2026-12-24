@@ -65,6 +65,7 @@ struct Base {
 struct Repository {
     /// The main checkout, or the bare repository.
     anchor: PathBuf,
+    common: PathBuf,
     main: Option<PathBuf>,
     /// The main checkout first, then each linked worktree.
     trees: Vec<Tree>,
@@ -135,8 +136,10 @@ fn open(root: &Path) -> Result<Repository, String> {
     let start = std::env::current_dir()
         .and_then(|folder| folder.canonicalize())
         .map_err(|error| format!("the folder of the command is not known: {error}"))?;
+    let common = git::common_dir(&anchor).map_err(|error| error.0)?;
     Ok(Repository {
         anchor,
+        common,
         main,
         trees,
         start,
@@ -268,6 +271,7 @@ impl Repository {
 
     fn assess(&self, tree: &Tree) -> Result<Finished, Why> {
         let path = self.place(tree)?;
+        let admin = tidy_work::git_folder(&path, &self.common)?;
         let base = self.base.as_ref().map_err(Why::clone)?;
         if tree.head.bytes().all(|byte| byte == b'0') {
             return Err(why(
@@ -285,7 +289,6 @@ impl Repository {
         tidy_work::contents(&places, Path::new(""))?;
         let made = tidy_git::made_here(&path).map_err(unread)?;
         tidy_work::stash(&path, tree.branch.as_deref(), &made)?;
-        let admin = tidy_git::line(&path, &["rev-parse", "--absolute-git-dir"]).map_err(unread)?;
         tidy_work::submodule_commits(&self.anchor, &path, &admin)?;
         let has_work = matches!(held, Held::Changes) || made.contains(&tree.head);
         if !has_work && !has_rested(&admin) {
@@ -294,8 +297,25 @@ impl Repository {
                 "run `hard-eng tidy` again later",
             ));
         }
+        tidy_work::can_be_removed(&path)?;
         crate::tidy_live::refuse_in_use(&self.anchor, &path, tree.branch.as_deref())?;
         Ok(Finished { path, admin })
+    }
+
+    /// The worktree as Git lists it now. A new commit, branch or lock since the first look counts.
+    fn look_again(&mut self, tree: &Tree) -> Result<Finished, Why> {
+        self.trees = tidy_git::trees(&self.anchor).map_err(unread)?;
+        let now = self.trees.iter().find(|now| now.path == tree.path);
+        let is_same = |now: &&Tree| {
+            now.locked.is_some() || now.head == tree.head && now.branch == tree.branch
+        };
+        let Some(now) = now.filter(is_same).cloned() else {
+            return Err(why(
+                "it changed while tidy looked at it",
+                "run `hard-eng tidy` again",
+            ));
+        };
+        self.assess(&now)
     }
 
     /// The branch that goes with the worktree.
@@ -303,14 +323,16 @@ impl Repository {
         let branch = tree.branch.as_ref()?;
         let is_shared = self
             .others(tree)
-            .any(|other| other.branch.as_ref() == Some(branch));
+            .any(|other| other.branch.as_ref() == Some(branch))
+            || tidy_git::has_work_on(&self.common, branch);
         (!is_shared).then_some(branch.as_str())
     }
 }
 
 /// What became of one worktree.
 enum Fate {
-    Removed(Vec<String>),
+    /// The second value says that a step after the removal failed.
+    Removed(Vec<String>, bool),
     Kept(Why),
     /// A step of the removal failed, and the steps after it did not run.
     Failed(Why),
@@ -353,24 +375,34 @@ impl Run {
             Ok(stacks) => stacks,
             Err(kept) => return Fate::Kept(kept),
         };
-        let mut told = Vec::new();
-        if let Some(branch) = self.repository.own_branch(tree) {
-            told.push(format!("with its branch {branch}"));
-        }
+        let branch = self.repository.own_branch(tree).map(str::to_owned);
+        let with = branch
+            .as_ref()
+            .map(|branch| format!("with its branch {branch}"));
+        let mut told: Vec<String> = with.into_iter().collect();
         told.extend(stacks.told());
+        let mut has_failed = false;
         if !self.is_dry {
-            match self.remove(tree, &stacks) {
-                Ok(()) => {}
-                Err(fate) => return fate,
+            if let Err(fate) = self.remove(tree, &stacks) {
+                return fate;
+            }
+            let anchor = &self.repository.anchor;
+            if let Some(branch) = branch
+                && let Err(problem) = tidy_git::delete_branch(anchor, &branch, &tree.head)
+            {
+                has_failed = true;
+                told[0] = format!(
+                    "its branch {branch} stays: {problem}. Next step: look at that branch, then delete it with `git branch -d`"
+                );
             }
         }
         self.gone.extend(stacks.removed().iter().cloned());
         self.repository.removed.insert(tree.path.clone());
-        Fate::Removed(told)
+        Fate::Removed(told, has_failed)
     }
 
-    /// Containers first, then the checks once more, then Git removes the worktree, then the branch.
-    fn remove(&self, tree: &Tree, stacks: &Stacks) -> Result<(), Fate> {
+    /// Containers first, then the checks once more, then Git removes the worktree.
+    fn remove(&mut self, tree: &Tree, stacks: &Stacks) -> Result<(), Fate> {
         let failed = |problem: String, next: &str| Fate::Failed(why(problem, next));
         if let Some(docker) = &self.docker
             && !stacks.is_empty()
@@ -379,30 +411,22 @@ impl Run {
                 failed(problem, "repair that, then run `hard-eng tidy` again")
             })?;
         }
-        let done = self.repository.assess(tree).map_err(Fate::Kept)?;
+        let done = self.repository.look_again(tree).map_err(Fate::Kept)?;
         let emptied = tidy_work::empty_submodules(&done.path, &done.admin)
             .map_err(|problem| failed(problem, "repair that, then run `hard-eng tidy` again"))?;
-        tidy_git::remove(&self.repository.anchor, &tree.path).map_err(|problem| {
-            let next = if emptied {
+        let anchor = &self.repository.anchor;
+        tidy_git::remove(anchor, &tree.path).map_err(|problem| {
+            let is_listed = tidy_git::trees(anchor)
+                .is_ok_and(|trees| trees.iter().any(|one| one.path == tree.path));
+            let next = if !is_listed {
+                "Git removed a part and no longer lists it, so delete the rest of the folder by hand"
+            } else if emptied {
                 "repair that; `git submodule update --init` in the worktree brings its submodules back"
             } else {
                 "repair that, then run `hard-eng tidy` again"
             };
             failed(problem, next)
-        })?;
-        if let Some(branch) = self.repository.own_branch(tree) {
-            tidy_git::delete_branch(&self.repository.anchor, branch, &tree.head).map_err(
-                |problem| {
-                    failed(
-                        format!(
-                            "the worktree is removed, but its branch {branch} stays: {problem}"
-                        ),
-                        "look at that branch, then delete it with `git branch -d`",
-                    )
-                },
-            )?;
-        }
-        Ok(())
+        })
     }
 
     /// Images are never removed. This counts those that no container needs after the run.
@@ -473,12 +497,10 @@ fn run(asked: &Asked) -> Result<bool, String> {
     for tree in &linked {
         let shown = shell_word(&tree.path);
         let (kept, has_failed) = match run.fate(tree) {
-            Fate::Removed(told) if told.is_empty() => {
-                println!("hard-eng tidy: removed {shown}");
-                continue;
-            }
-            Fate::Removed(told) => {
-                println!("hard-eng tidy: removed {shown}: {}", told.join("; "));
+            Fate::Removed(told, has_failed) => {
+                is_clean &= !has_failed;
+                let colon = if told.is_empty() { "" } else { ": " };
+                println!("hard-eng tidy: removed {shown}{colon}{}", told.join("; "));
                 continue;
             }
             Fate::Kept(kept) => (kept, false),

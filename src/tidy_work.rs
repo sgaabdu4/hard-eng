@@ -3,6 +3,7 @@ use crate::git::{self, shell_word};
 use crate::plain::one_line;
 use crate::tidy_git::{self, Entry, Kind};
 use crate::tidy_ignored::{NAMED, Places};
+use nix::unistd::{AccessFlags, access};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +31,70 @@ pub(crate) fn unread(problem: String) -> Why {
 
 fn named(path: &Path) -> String {
     one_line(&git::shown(path))
+}
+
+/// The Git folder of the linked worktree. A folder that lost or replaced its `.git` file is none.
+pub(crate) fn git_folder(tree: &Path, common: &Path) -> Result<PathBuf, Why> {
+    let admin = tidy_git::line(tree, &["rev-parse", "--absolute-git-dir"]).map_err(unread)?;
+    let real = |path: PathBuf| path.canonicalize().ok();
+    let is_listed = real(common.join("worktrees")).is_some_and(|listed| {
+        real(admin.clone()).is_some_and(|admin| admin.parent() == Some(&listed))
+    });
+    let points_back = fs::read(admin.join("gitdir")).is_ok_and(|bytes| {
+        let named = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+        let found = real(admin.join(tidy_git::path(named)));
+        found.is_some() && found == real(tree.join(".git"))
+    });
+    if is_listed && points_back {
+        Ok(admin)
+    } else {
+        Err(why(
+            "its folder is not the worktree that Git lists here",
+            "look at what is in it, then run `git worktree repair` or delete the folder by hand",
+        ))
+    }
+}
+
+/// The first folder that this account cannot empty. Git would remove what it can, and then
+/// forget the worktree.
+fn fixed_folder(folder: &Path) -> Option<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Some(folder.to_owned());
+    };
+    let mut has_entries = false;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            return Some(folder.to_owned());
+        };
+        has_entries = true;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Some(found) = fixed_folder(&entry.path())
+        {
+            return Some(found);
+        }
+    }
+    (has_entries && !can_change(folder)).then(|| folder.to_owned())
+}
+
+fn can_change(folder: &Path) -> bool {
+    access(folder, AccessFlags::W_OK | AccessFlags::X_OK).is_ok()
+}
+
+/// Refuses a worktree of which Git could remove only a part.
+pub(crate) fn can_be_removed(tree: &Path) -> Result<(), Why> {
+    let outer = tree.parent().filter(|outer| !can_change(outer));
+    let Some(found) = outer.map(Path::to_owned).or_else(|| fixed_folder(tree)) else {
+        return Ok(());
+    };
+    let inside = found.strip_prefix(tree).ok();
+    let shown = inside.filter(|one| !one.as_os_str().is_empty());
+    Err(why(
+        format!(
+            "this account cannot empty the folder {}",
+            named(shown.unwrap_or(&found))
+        ),
+        "take the folder back with `chown` or `chmod`, or delete it with the account that made it",
+    ))
 }
 
 /// Refuses a change that is not committed, a new file, a hidden change, a half done operation and an
