@@ -4,11 +4,12 @@ mod locks;
 mod scratch;
 mod ws;
 
+use hard_eng::check::Keys;
 use hard_eng::covered::{self, Source};
 use hard_eng::record::{Evidence, Kind, Outcome, Writer};
 use hard_eng::report::Outcome as Judged;
 use hard_eng::report::junit_ran_files;
-use hard_eng::verify::{Options, Tools, run};
+use hard_eng::verify::{Options, Reports, Tools, run};
 use hard_eng::work;
 use scratch::scratch;
 use serde::Deserialize;
@@ -1725,5 +1726,214 @@ fn a_test_that_never_ends_is_stopped_by_a_named_limit_and_leaves_no_record()
             assert!(!tree.path().join("js-test.json").exists(), "{told}");
         }
     }
+    Ok(())
+}
+
+const RUN: &str = "200";
+
+fn ci_env(sha: &str) -> [(&str, &str); 7] {
+    [
+        ("CI", "true"),
+        ("GITHUB_ACTIONS", "true"),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "owner/name/.github/workflows/ci.yml@refs/heads/base",
+        ),
+        ("GITHUB_RUN_ID", RUN),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("GITHUB_SHA", sha),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+    ]
+}
+
+fn owner_keys(repo: &Repo, reports: &Reports) -> Result<Keys, Box<dyn Error>> {
+    let bun = ws::command::bun_dir()?;
+    let lock = hard_eng::tools::embedded_lock()?;
+    let platform = hard_eng::tools::platform().ok_or("this platform has no pinned tools")?;
+    let pin = hard_eng::tools::pin(&lock, "bun", platform)?.content_sha256;
+    let options = Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.with_file_name("no-records"),
+        tools: Tools {
+            bun: work::Tool::pinned(
+                move || Err(format!("{} is not started", hard_eng::git::shown(&bun))),
+                move || Ok(pin.clone()),
+            ),
+            store: Some(repo.records.with_file_name("no-store")),
+        },
+    };
+    Ok(hard_eng::verify::keys(&options, reports)?)
+}
+
+fn written_reports(repo: &Repo) -> Result<Reports, Box<dyn Error>> {
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
+    let mut reports = Reports::new();
+    for (start, folder) in [(0, "js-test.coverage"), (1, "js-test.1.coverage")] {
+        match fs::read(tree.join(folder).join("lcov.info")) {
+            Ok(bytes) => {
+                reports.insert(start, bytes);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(reports)
+}
+
+fn written_keys(repo: &Repo) -> Result<BTreeMap<String, Result<String, String>>, Box<dyn Error>> {
+    Ok(repo
+        .records(&JOBS)?
+        .into_iter()
+        .map(|(job, record)| (job, Ok(record.inputs)))
+        .collect())
+}
+
+#[test]
+fn the_owner_keys_of_verify_are_the_inputs_that_a_ci_run_writes_for_each_set_of_starts()
+-> Result<(), Box<dyn Error>> {
+    let mut one = ready("verify-keys-one")?;
+    one.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let two = ready("verify-keys-two")?;
+    own_settings_package(&two)?;
+    two.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let mut silent = ready("verify-keys-silent")?;
+    lone_package(&silent)?;
+    silent.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    locks::commit_matching_lock(&mut silent)?;
+    for (case, repo, starts) in [
+        ("one start", &mut one, vec![0]),
+        ("two starts", &mut { two }, vec![0, 1]),
+        (
+            "a start that wrote no coverage report",
+            &mut silent,
+            vec![0],
+        ),
+    ] {
+        let sha = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let out = repo.run_with_env("verify", &ci_env(&sha))?;
+        assert!(out.status.success(), "{case}: {}", text(&out.stderr));
+        let reports = written_reports(repo)?;
+        assert_eq!(
+            reports.keys().copied().collect::<Vec<_>>(),
+            starts,
+            "{case}"
+        );
+        let written = written_keys(repo)?;
+        let keys = owner_keys(repo, &reports)?;
+        assert_eq!((keys.refused, &keys.jobs), (None, &written), "{case}");
+        let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
+        assert_eq!(tree.file_name(), Some(keys.tree.as_ref()), "{case}");
+
+        for start in starts {
+            let mut changed = reports.clone();
+            changed.entry(start).or_default().push(b'\n');
+            let mut absent = reports.clone();
+            absent.remove(&start);
+            for (fact, given) in [("changed", changed), ("absent", absent)] {
+                let keys = owner_keys(repo, &given)?;
+                assert_eq!(
+                    keys.jobs.get("js-test"),
+                    written.get("js-test"),
+                    "{case}: {fact}"
+                );
+                let coverage = keys.jobs.get("changed-lines-covered").ok_or("no key")?;
+                assert!(coverage.is_ok(), "{case}: {coverage:?}");
+                assert_ne!(
+                    Some(coverage),
+                    written.get("changed-lines-covered"),
+                    "{case}: the report of start {start} is {fact}"
+                );
+            }
+        }
+        assert!(!repo.records.with_file_name("no-records").exists());
+        assert!(!repo.records.with_file_name("no-store").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_owner_refuses_each_verify_key_that_a_run_would_not_write_with_its_cause()
+-> Result<(), Box<dyn Error>> {
+    let edit = |repo: &Repo| {
+        repo.append(
+            "packages/shared/src/money.ts",
+            "\nexport const touched = 1;\n",
+        )
+    };
+    let unchanged = ready("verify-keys-unchanged")?;
+    let bare = repo("verify-keys-bare", false)?;
+    edit(&bare)?;
+    let mut got = Vec::new();
+    for repo in [&unchanged, &bare] {
+        let keys = owner_keys(repo, &Reports::new())?;
+        got.push((keys.refused, keys.jobs.len()));
+    }
+    let want = [
+        "no file changed, so verify writes no record",
+        "nothing is installed",
+    ]
+    .map(|cause| (Some(cause.to_owned()), 0));
+    assert_eq!(got, want);
+
+    let linked = ready("verify-keys-link")?;
+    edit(&linked)?;
+    std::os::unix::fs::symlink("absent", linked.root.join("packages/shared/loose"))?;
+    let mut unread = ready("verify-keys-setting")?;
+    fs::write(
+        unread.root.join("packages/app-two/tsconfig.json"),
+        "{\"extends\": 7}\n",
+    )?;
+    git(&unread.root, &["commit", "-qam", "setting"])?;
+    unread.base = git(&unread.root, &["rev-parse", "HEAD"])?;
+    edit(&unread)?;
+    for (repo, cause) in [
+        (
+            &linked,
+            "R2: the link packages/shared/loose points at nothing",
+        ),
+        (
+            &unread,
+            "packages/app-two/tsconfig.json has an extends value that is not text: 7",
+        ),
+    ] {
+        let keys = owner_keys(repo, &Reports::new())?;
+        assert_eq!(
+            keys.jobs,
+            JOBS.map(|job| (job.to_owned(), Err(cause.to_owned())))
+                .into_iter()
+                .collect()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn with_no_test_to_start_the_test_key_is_the_identity_that_verify_writes_and_coverage_has_no_key()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-keys-no-test")?;
+    fs::remove_file(repo.root.join("packages/consumer/src/summary.test.ts"))?;
+    let sha = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let out = repo.run_with_env("verify", &ci_env(&sha))?;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let written = written_keys(&repo)?;
+    let keys = owner_keys(&repo, &Reports::new())?;
+    assert_eq!(keys.refused, None);
+    assert_eq!(keys.jobs.get("js-test"), written.get("js-test"));
+    assert_eq!(
+        keys.jobs.get("changed-lines-covered"),
+        Some(&Err(
+            "no test starts, so verify makes no coverage key".to_owned()
+        ))
+    );
     Ok(())
 }
