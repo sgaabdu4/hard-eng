@@ -1,6 +1,8 @@
 use crate::git;
 use crate::packages::{self, Lock, Package, Scanner, Stored};
+use crate::registry;
 use crate::supply;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -89,9 +91,9 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         .unwrap_or_else(Lock::default);
     let added = head.published.difference(&old.published);
     let open: Vec<&Package> = added
-        .filter(|package| supply::release_time(&list, package).is_none())
+        .filter(|package| supply::release_time(&list, &root, package).is_none())
         .collect();
-    let faults = ask_all(&root, &list, &open)?;
+    let faults = ask_all(&root, &list, &head, &open)?;
     if let Some(first) = faults.first() {
         let shown: Vec<&str> = faults.iter().take(NAMED).map(String::as_str).collect();
         let more = faults.len().saturating_sub(NAMED);
@@ -112,19 +114,37 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
     Ok(lines)
 }
 
-fn ask_all(root: &Path, list: &Path, open: &[&Package]) -> Result<Vec<String>, String> {
+fn ask_all(
+    root: &Path,
+    list: &Path,
+    head: &Lock,
+    open: &[&Package],
+) -> Result<Vec<String>, String> {
     if open.is_empty() {
         return Ok(Vec::new());
     }
     let bun = supply::program("bun")
         .map_err(|why| format!("{why}. Next step: run hard-eng tools install bun."))?;
+    let mut registries = BTreeMap::new();
+    for package in open {
+        registries
+            .entry(registry::scope(&package.name))
+            .or_insert_with_key(|scope| registry::asked(&bun, root, scope));
+    }
+    let time_of = |package: &Package| {
+        let registry = match registries.get(registry::scope(&package.name)) {
+            Some(Ok(registry)) => registry,
+            Some(Err(why)) => return Err(format!("{}@{}: {why}", package.name, package.version)),
+            None => return Err("a package has no registry".to_owned()),
+        };
+        let time = packages::ask(&bun, root, (head, package), registry)?;
+        supply::keep_release_time(list, root, package, registry, &time)
+    };
     let next = AtomicUsize::new(0);
     let work = || {
         let mut faults = Vec::new();
         while let Some(package) = open.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let asked = packages::ask(&bun, root, package)
-                .and_then(|time| supply::keep_release_time(list, package, &time));
-            faults.extend(asked.err());
+            faults.extend(time_of(package).err());
         }
         faults
     };

@@ -4,6 +4,7 @@ use crate::git::{Added, Change};
 use crate::jobs;
 use crate::owed::Why;
 use crate::packages::{self, Advisory, Lock, Package, Scanner, Stored};
+use crate::registry;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::secrets;
 use crate::store::{Lookup, Store};
@@ -14,6 +15,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Error;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -540,7 +542,7 @@ fn young<'a>(
     let list = list_folder()?;
     let age = packages::setting(run.root)?;
     for package in added {
-        let Some(published) = release_time(&list, package) else {
+        let Some(published) = release_time(&list, run.root, package) else {
             unknown.push(format!("{}@{}", package.name, package.version));
             continue;
         };
@@ -553,23 +555,41 @@ fn young<'a>(
     Ok((found, unknown))
 }
 
-/// One file for each package, because a release time never changes.
-fn release_file(list: &Path, package: &Package) -> PathBuf {
+/// One file for each package, because a release time never changes. `by` is the public registry,
+/// whose answer counts for every project, or the project whose settings chose another one.
+fn release_file(list: &Path, package: &Package, by: &[u8]) -> PathBuf {
     let Package {
         name,
         version,
         integrity,
     } = package;
-    let id = format!("{name}\n{version}\n{integrity}");
-    list.join("releases").join(sha256_hex(id.as_bytes()))
+    let mut id = format!("{name}\n{version}\n{integrity}\n").into_bytes();
+    id.extend(by);
+    list.join("releases").join(sha256_hex(&id))
 }
 
-pub(crate) fn release_time(list: &Path, package: &Package) -> Option<String> {
-    fs::read_to_string(release_file(list, package)).ok()
+pub(crate) fn release_time(list: &Path, root: &Path, package: &Package) -> Option<String> {
+    let time = |by: &[u8]| fs::read_to_string(release_file(list, package, by)).ok();
+    time(registry::PUBLIC.as_bytes()).or_else(|| {
+        let root = root.canonicalize().ok()?;
+        time(root.as_os_str().as_bytes())
+    })
 }
 
-pub(crate) fn keep_release_time(list: &Path, package: &Package, time: &str) -> Result<(), String> {
-    Store::save_stats(&release_file(list, package), time.as_bytes())
+/// `root` is canonical.
+pub(crate) fn keep_release_time(
+    list: &Path,
+    root: &Path,
+    package: &Package,
+    registry: &str,
+    time: &str,
+) -> Result<(), String> {
+    let by = if registry == registry::PUBLIC {
+        registry.as_bytes()
+    } else {
+        root.as_os_str().as_bytes()
+    };
+    Store::save_stats(&release_file(list, package, by), time.as_bytes())
         .map_err(|error| format!("a release time cannot be stored: {error}"))
 }
 

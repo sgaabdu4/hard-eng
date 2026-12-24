@@ -50,6 +50,7 @@ pub mod project;
 mod react_use;
 pub mod record;
 mod refresh;
+mod registry;
 pub mod regression;
 mod regression_run;
 pub mod report;
