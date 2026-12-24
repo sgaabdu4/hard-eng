@@ -31,6 +31,7 @@ RECENT_PASSES = 5
 WALL_GUARD = 3
 LOOK_SECONDS = 30.0
 WORKING_SHARE = 0.01
+HELD_BACK = threading.local()
 LOCK_WAIT_SECONDS = 5.0
 KILL_WAIT_SECONDS = 5.0
 COMMON_FOLDER_LOCK = threading.Lock()
@@ -330,14 +331,22 @@ def seconds_left(
     return min(LOOK_SECONDS, max(0.0, guard - spent))
 
 
+def gate_clock() -> float:
+    """The clock of this thread's gate; it stands still for a run that a busy machine held back, so the runs after it keep the time that was left."""
+    return time.monotonic() - getattr(HELD_BACK, "seconds", 0.0)
+
+
 def past_limit(
     process: "subprocess.Popen[str]", stopped: subprocess.TimeoutExpired
 ) -> tuple[str, str]:
-    """The end of a gate that a busy machine held back; else raise `stopped` with a note of the gate's own work. CI and the check of Stop keep the plain limit, as each has an end of its own; so does a system that shows no CPU time."""
+    """The end of a gate that a busy machine held back, whose time then counts for no later run; else raise `stopped` with a note of the gate's own work. CI and the check of Stop keep the plain limit, as each has an end of its own; so does a system that shows no CPU time."""
+    import math
+
     from gate_memory import session_seconds
     from plan_limits import machine_load
 
     limit = spent = stopped.timeout
+    began = time.monotonic() - limit
     used = session_seconds(process.pid)
     if used is None:
         raise stopped
@@ -349,14 +358,19 @@ def past_limit(
             print(
                 f"Hard Eng: this machine is busy (load {load:.0f} on {cores} cores). "
                 f"`{stopped.cmd[0]}` used {used:.0f} CPU seconds in its limit of "
-                f"{limit:g}s, so it may take up to "
+                f"{math.ceil(limit)}s, so it may take up to "
                 f"{limit * min(WALL_GUARD, load / cores):.0f}s.",
                 flush=True,
             )
         try:
-            return process.communicate(timeout=more)
+            wrote = process.communicate(timeout=more)
         except subprocess.TimeoutExpired:
             spent += more
+        else:
+            HELD_BACK.seconds = (
+                time.monotonic() - began + getattr(HELD_BACK, "seconds", 0.0)
+            )
+            return wrote
         before, used = used, session_seconds(process.pid) or used
         still = 0 <= used - before < more * WORKING_SHARE
     note = f"it used {used:.1f} CPU seconds in {spent:.0f}s"
@@ -391,10 +405,10 @@ def time_left(
     """One limit for all runs of a command: each call answers the exact seconds left, so that a layer below adds nothing, and stops the gate when none are. With `key`, the run of that gate begins here."""
     if key is not None:
         begin_run(key)
-    end = time.monotonic() + limit - spent
+    end = gate_clock() + limit - spent
 
     def left() -> float:
-        if (seconds := end - time.monotonic()) <= 0:
+        if (seconds := end - gate_clock()) <= 0:
             raise subprocess.TimeoutExpired(command, limit)
         return seconds
 
@@ -421,12 +435,12 @@ def start_gate(key: str) -> None:
 
 def begin_run(key: str) -> None:
     """The command of the gate is ready, so its time counts from here."""
-    BEGAN[key] = time.monotonic()
+    BEGAN[key] = gate_clock()
 
 
 def used(key: str) -> float:
     """The seconds that this gate took from its limit; its preparation, before `begin_run`, takes none."""
-    now = time.monotonic()
+    now = gate_clock()
     USED[key] = USED.get(key, 0.0) + now - BEGAN.pop(key, now)
     return USED[key]
 

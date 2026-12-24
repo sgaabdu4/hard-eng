@@ -24,7 +24,8 @@ if TYPE_CHECKING:
 PAIR = re.compile(
     r"!\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — (\S.*?)(?=[;,. ]*!\[[^\]]*\]\([^)\s]+\) !\[|$)"
 )
-PAIR_LINE = re.compile(r"\s*(?:N/A — unchanged: )?!\[")
+PAIR_LINE = re.compile(r"\s*(?:[-*] )?(?:N/A — unchanged: )?!\[")
+UNREAD_PAIR = "the unchanged line names pictures, but no pair can be read; write `N/A — unchanged: ![Before](<picture>) ![After](<picture>) — <route or part>` on one line"
 
 
 class Pair(NamedTuple):
@@ -34,14 +35,29 @@ class Pair(NamedTuple):
     route: str
 
 
+def _pair_lines(reference: str) -> list[str]:
+    """The lines that start a pair, each joined with the lines after it while a picture link of a pair is still open there, as when an editor wraps the line."""
+    found = []
+    lines = iter(reference.splitlines())
+    for line in lines:
+        if not PAIR_LINE.match(line):
+            continue
+        whole = line
+        while whole.count("![") > 2 * len(PAIR.findall(whole)):
+            if not (more := next(lines, "")).strip():
+                break
+            whole = f"{whole.rstrip()} {more.strip()}"
+        found.append(whole)
+    return found
+
+
 def unchanged_pairs(reference: str) -> list[Pair]:
     """Each Before and After pair of the plan's unchanged lines, with the text after its dash and the route that this text names; a later line may start with the pair itself."""
     from local_ui_proof import named_route
 
     return [
         Pair(found[1], found[2], found[3], named_route(found[3]))
-        for line in reference.splitlines()
-        if PAIR_LINE.match(line)
+        for line in _pair_lines(reference)
         for found in PAIR.finditer(line)
     ]
 
@@ -453,7 +469,8 @@ def unchanged_problem(
     """The problems of each pair of the plan's `N/A — unchanged:` line: in a native project, two tracked pictures (see _tracked_pair_problem); else equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
     if UNCHANGED_LINE.match(reference) is None:
         return None
-    pairs = unchanged_pairs(reference)
+    if not (pairs := unchanged_pairs(reference)):
+        return UNREAD_PAIR
     problems = []
     for number, pair in enumerate(pairs, start=1):
         own = routes if len(pairs) == 1 else [pair.route] if pair.route else []

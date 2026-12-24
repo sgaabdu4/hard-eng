@@ -24,6 +24,9 @@ REQUESTS = (
     ".map((entry) => [entry.key, entry.start, entry.end])"
 )
 BUSY = "[aria-busy=true],[role=progressbar],progress"
+WAITING = (
+    "[aria-busy=true],[role=progressbar]:not([aria-valuenow]),progress:not([value])"
+)
 VIEW_SCRIPT = (
     "((shown) => { const all = (root) => [...root.querySelectorAll('*')]"
     ".flatMap((el) => (el.shadowRoot ? [el, ...all(el.shadowRoot)] : [el]));"
@@ -58,6 +61,10 @@ HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}, {REQUESTS}]")
 VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
 LOADED = VIEW_SCRIPT.replace("RESULT", f"[marks, {BONES}, {REQUESTS}]")
 MARKS = VIEW_SCRIPT.replace("RESULT", "marks")
+WAITS = VIEW_SCRIPT.replace(
+    "RESULT",
+    f"[...roots, ...seen].filter((el) => (el.matches({json.dumps(WAITING)}) || spun.has(el)) && shown(el)).map(name)",
+)
 NOT_SHOWN = {"error": "failure-not-shown", "empty": "empty-not-shown"}
 
 Step = Callable[..., str]
