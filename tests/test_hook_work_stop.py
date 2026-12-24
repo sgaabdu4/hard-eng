@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import weakref
 from pathlib import Path
@@ -281,3 +282,67 @@ def test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed(
         monkeypatch.setattr(shutil, "rmtree", stop_then_remove)
     monkeypatch.undo()
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (signal.SIGTERM, signal.SIGHUP),
+        (signal.SIGHUP, signal.SIGTERM),
+        (signal.SIGINT, signal.SIGTERM),
+        (signal.SIGTERM, signal.SIGINT),
+        (signal.SIGINT, signal.SIGINT),
+    ],
+)
+def test_a_second_stop_while_the_run_ends_does_not_keep_the_hook_alive(
+    first: signal.Signals, second: signal.Signals, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kill = subprocess.Popen.kill
+    hooks: list[subprocess.Popen[str]] = []
+
+    def stop_again(hook: subprocess.Popen[str]) -> None:
+        hooks.append(hook)
+        signal.raise_signal(second)
+        kill(hook)
+
+    monkeypatch.setattr(subprocess.Popen, "kill", stop_again)
+    alarm = threading.Timer(1, signal.pthread_kill, (threading.get_ident(), first))
+    raised = KeyboardInterrupt if first == signal.SIGINT else SystemExit
+    began = time.monotonic()
+    with pytest.raises(raised) as stop, hook_work_case.stops_exit():
+        alarm.start()
+        hook_work.run_hook(["sleep", "8"], Path.cwd(), "", dict(os.environ))
+    assert time.monotonic() - began < 6
+    assert [hook.wait(timeout=5) for hook in hooks] == [-signal.SIGKILL]
+    if raised is SystemExit:
+        assert stop.value.args == (128 + first,)
+
+
+def test_a_stop_that_got_through_ends_a_cleanup_with_a_waiting_repeat() -> None:
+    """The repeat that a dropped stop asked for does not cut the cleanup after a second stop."""
+    cleaned = False
+    with pytest.raises(SystemExit), hook_work_case.stops_exit():
+        try:
+            stop_in("del", signal.SIGTERM)
+            signal.raise_signal(signal.SIGHUP)
+        finally:
+            time.sleep(4 * hook_work_case.ASK_AGAIN_SECONDS)
+            cleaned = True
+    assert cleaned
+
+
+def test_a_stop_in_the_cleanup_counts_after_an_ignored_interrupt() -> None:
+    """A shell starts a background job with the interrupt ignored."""
+    earlier = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        with (
+            pytest.raises(SystemExit) as stop,
+            hook_work_case.stops_exit(),
+            hook_work_case.stops_wait(),
+        ):
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGTERM)
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, earlier)
+    assert stop.value.args == (128 + signal.SIGTERM,)
