@@ -20,6 +20,10 @@ pub fn ran_in_child() -> Result<bool, Box<dyn Error>> {
     let child = Command::new(std::env::current_exe()?)
         .args(["--exact", name])
         .env("XDG_DATA_HOME", &data)
+        .env(
+            super::ws::command::SCANNERS.0,
+            super::ws::command::SCANNERS.1,
+        )
         .output()?;
     assert!(
         child.status.success(),
