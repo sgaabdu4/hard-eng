@@ -113,7 +113,12 @@ def test_look_prepare_does_not_take_the_full_state_with_the_normal_data(
     opened = fake_browser(tmp_path, monkeypatch)
     command = ["prepare", "--url", "http://127.0.0.1:9/", "--host", "claude"]
     assert look.look_main(root, command) == 1
-    assert "--name account-full" in capsys.readouterr().out
+    shown = capsys.readouterr().out
+    assert "which only you can load" in shown
+    assert (
+        "browser capture http://127.0.0.1:9/account --session <name> --name account-full`"
+        in shown
+    )
     assert opened == []
 
 
