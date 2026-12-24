@@ -92,7 +92,7 @@ That a real request chain still gives `fetch-waterfall` is proved by the existin
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base `43a6419d3`, the branch `group-c1-1623-1764` that the brief names. On the branch before the first repairs, 12 of the new tests failed, one for each of the six faults at least; before the second repairs, 11 failed, at least one for each of the five faults.
+Evidence: Base: the branch of the busy region and late arrival checks. On the branch before the first repairs, 12 of the new tests failed, one for each of the six faults at least; before the second repairs, 11 failed, at least one for each of the five faults.
 Execution: one builder. Order: this plan, the failing tests, the change, the guide text, the results.
 
 ## Risks + recovery
@@ -119,7 +119,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: Red: the new tests of the tests commits fail without the change. The 53 test files that name a changed module or drive a browser, `-n 2`: 2012 passed. `check --quick` and `--static` with `--base 43a6419d3` pass. `check --shard rest` fails only `source-freshness`, where the registry answers HTTP 403. The red proof from that base: 5 Regression rows red, 0 bad.
+Evidence: Red: the new tests of the tests commits fail without the change. The 53 test files that name a changed module or drive a browser, `-n 2`: 2012 passed. `check --quick` and `--static` against that branch pass. `check --shard rest` fails only `source-freshness`, where the registry answers HTTP 403. The red proof from that base: 5 Regression rows red, 0 bad.
 Not checked: a real screen of an installed project; a model run on the guide text; cold script compilation.
 E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
 Real service: N/A — no outside service is called.

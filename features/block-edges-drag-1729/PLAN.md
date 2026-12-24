@@ -104,7 +104,7 @@ Authority: Autonomous — the coordinator's builder brief authorizes local commi
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base `6f497914e`. The new tests on the tests commit showed each fault before the change.
+Evidence: The new tests on the tests commit showed each fault before the change.
 Execution: One builder. Order: this plan, the failing tests, the change, the guide text, the record of the results.
 
 ## Risks + recovery
