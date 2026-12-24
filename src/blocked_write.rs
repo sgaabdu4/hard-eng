@@ -64,10 +64,7 @@ pub(crate) fn command(words: &[&str], owners: Owners<'_>) -> ExitCode {
         None => tell(&args, owners),
     };
     match done {
-        Ok((text, code)) => {
-            print!("{text}");
-            ExitCode::from(code)
-        }
+        Ok((text, code)) => blocked_tell::said(&text, code),
         Err(why) => {
             eprintln!("hard-eng: {why}");
             ExitCode::from(2)
