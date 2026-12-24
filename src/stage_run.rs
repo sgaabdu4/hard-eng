@@ -697,6 +697,9 @@ fn compared(
             "key equal: no, other base".to_owned()
         }
         Ok(key) if *key == record.inputs => "key equal: yes".to_owned(),
+        Ok(key) if crate::check::proves(job, &record.inputs, key) => {
+            "key equal: yes, and the request also read replaced texts".to_owned()
+        }
         Ok(_) if other_base => "key equal: no, other base".to_owned(),
         Ok(_) => "key equal: no, other inputs".to_owned(),
     }

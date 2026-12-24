@@ -271,7 +271,10 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         Reason::OtherBase,
     )?;
     let key = job.key.as_ref().ok_or(Reason::InputsUnknown)?;
-    check(record.inputs == *key, Reason::OtherInputs)?;
+    check(
+        crate::check::proves(&job.name, &record.inputs, key),
+        Reason::OtherInputs,
+    )?;
     check(!job.scope.is_empty(), Reason::EmptyScope)?;
     let Some(host_scope) = &witness.scope else {
         return Err(Reason::ScopeUnknown);

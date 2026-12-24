@@ -2756,6 +2756,13 @@ pub(crate) struct Passed {
     after: String,
 }
 
+impl Passed {
+    /// The text and what it replaced, without the commit: a rebase on the host gives it another id.
+    pub(crate) fn text(&self) -> String {
+        format!("{:?}", (&self.path, &self.before, &self.after))
+    }
+}
+
 /// The objects of the files under `root`.
 fn objects(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, GitError> {
     let out = git(root, &["ls-tree", "-r", "-z", commit], None)?;
@@ -2782,13 +2789,20 @@ const SHARED: [&str; 11] = [
 ];
 
 /// The shared branches of the remote, each as a side that `git log` leaves out. `named` is the one
-/// that the project names.
-fn shared_branches(root: &Path, named: Option<&str>) -> Result<Vec<String>, GitError> {
+/// that the project names. `pushed` is the one that this run judges after a push: it holds HEAD, and
+/// its new commits are the change.
+fn shared_branches(
+    root: &Path,
+    named: Option<&str>,
+    pushed: Option<&str>,
+) -> Result<Vec<String>, GitError> {
     let args = ["for-each-ref", "--format=%(refname)", "refs/remotes/"];
     let is_shared = |name: &&str| {
         let branch = name.strip_prefix("refs/remotes/");
         let branch = branch.and_then(|name| Some(name.split_once('/')?.1));
-        branch.is_some_and(|branch| SHARED.contains(&branch) || named == Some(branch))
+        branch.is_some_and(|branch| {
+            pushed != Some(branch) && (SHARED.contains(&branch) || named == Some(branch))
+        })
     };
     let out = git(root, &args, None)?;
     let names = utf8(&out)?.lines().filter(is_shared);
@@ -2899,7 +2913,8 @@ fn of_commits(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
     // The settings of the change itself count for nothing here, or it could excuse itself.
     let named = Project::base_branch_at(root, base);
     let mut range = vec![format!("{base}..HEAD")];
-    range.extend(shared_branches(root, named.as_deref())?);
+    let pushed = crate::origin::pushed_branch();
+    range.extend(shared_branches(root, named.as_deref(), pushed.as_deref())?);
     refuse_cut(root, base, &range)?;
     let mut args = vec![
         "log",

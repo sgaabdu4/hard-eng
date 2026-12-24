@@ -972,6 +972,8 @@ The whole input is checked before any decision. If a required string is empty, i
 
 On a push to the base branch, `hard-eng stage` writes `check=run` and `verify=run` to the file that `GITHUB_OUTPUT` names, before it asks the host. At its end it writes `covered` for each part that has a job and whose every job is covered, and `nothing` for each part whose job list was read from the pushed tree and is empty. `verify` never says `nothing` for a project that the analyzer checks or that has no installed packages, because the command fails there. The last printed line says the same. The host job of a part starts unless the stage job passed and said `covered` or `nothing`.
 
+A pass of `secrets` holds for the pushed commits when the request read each text that they wrote and replaced again. The host may rebase, merge or squash the request: a commit id is no part of the answer. A pushed text that the request did not have starts the part.
+
 The same command works on a push to a release branch, with that branch as `--base-branch`: the merge of a release request is then covered by the run of that request. The request itself is not covered by the push to the base branch, because it is judged against the release branch: every job of `check` and `verify` that reads the change has another change to read.
 
 ## Install
