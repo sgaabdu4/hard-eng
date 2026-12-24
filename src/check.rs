@@ -600,6 +600,7 @@ pub(crate) fn run_checks(
         dir: &context.dir,
         changes: &context.changes,
         added: &added,
+        listed: &loaded.listed,
     });
     if others.is_err() && refusal.is_none() {
         context.save_finished(&finished);

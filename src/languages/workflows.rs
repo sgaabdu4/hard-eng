@@ -89,9 +89,7 @@ pub(super) fn judge(
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
-    let all = git::tree_files(run.root, "")?;
-    let own = all.into_iter().filter(|path| !has_modules_folder(path));
-    let workflows: Vec<String> = own.filter(|path| is_workflow(path)).collect();
+    let workflows = run.files(|path| !has_modules_folder(path) && is_workflow(path));
     let actions = files
         .judged
         .iter()
