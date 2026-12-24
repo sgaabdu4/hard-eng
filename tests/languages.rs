@@ -452,6 +452,76 @@ fn a_type_fault_of_python_is_a_finding_in_each_file_that_the_change_breaks() -> 
 }
 
 #[test]
+fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_a_new_one_does()
+-> Tested {
+    let old = "from shop.sizes import double\n\nWIDE: str = double(4)\nLONG: int = double(5)\n";
+    let files = [
+        (
+            "pyproject.toml",
+            "[project]\nname = \"shop\"\nversion = \"1\"\n",
+        ),
+        ("src/shop/__init__.py", ""),
+        ("src/shop/sizes.py", TYPED),
+        ("src/shop/old.py", old),
+    ];
+    let repo = project("types-python-old", &files)?;
+    write(&repo.root, "src/shop/sizes.py", &TYPED.replace("2", "3"))?;
+    let note =
+        "py-types: 1 old fault in files that the change does not touch, left out: src/shop/old.py";
+    has(&said(&repo, "check", 0)?, &["0 failed", note]);
+    let other = "def double(size: int) -> bytes:\n    return bytes(size)\n";
+    write(&repo.root, "src/shop/sizes.py", other)?;
+    let new = [
+        "src/shop/old.py:3 bad-assignment",
+        "src/shop/old.py:4 bad-assignment",
+    ];
+    has(&said(&repo, "check", 1)?, &new);
+    write(&repo.root, "src/shop/sizes.py", TYPED)?;
+    write(&repo.root, "src/shop/old.py", &format!("{old}\nLAST = 1\n"))?;
+    has(&said(&repo, "check", 1)?, &new[..1]);
+    write(&repo.root, "src/shop/old.py", old)?;
+    write(&repo.root, "src/shop/new.py", "SIZE: int = 1\n")?;
+    let list = |place: &str| -> Tested {
+        write(&repo.root, place, "paint==2\n")?;
+        has(&said(&repo, "check", 1)?, &new[..1]);
+        Ok(fs::remove_file(repo.root.join(place))?)
+    };
+    for place in [
+        "pyproject.toml",
+        "requirements/prod.txt",
+        "constraints.txt",
+        "Pipfile.lock",
+        "pdm.lock",
+        "setup.cfg",
+    ] {
+        if place == "pyproject.toml" {
+            let newer = "[project]\nname = \"shop\"\nversion = \"2\"\n";
+            write(&repo.root, place, newer)?;
+            has(&said(&repo, "check", 1)?, &new[..1]);
+            git(&repo.root, &["checkout", "-q", "--", place])?;
+        } else {
+            list(place)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_deleted_link_to_a_module_is_a_new_fault_in_each_file_that_imports_it() -> Tested {
+    let mut repo = project("types-python-link", &[("lib/common.py", TYPED)])?;
+    let old = "from common import double\n\nWIDE: int = double(4)\n";
+    write(&repo.root, "old.py", old)?;
+    std::os::unix::fs::symlink("lib/common.py", repo.root.join("common.py"))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "link"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_file(repo.root.join("common.py"))?;
+    write(&repo.root, "new.py", "SIZE: int = 1\n")?;
+    has(&said(&repo, "check", 1)?, &["old.py:1 missing-import"]);
+    Ok(())
+}
+
+#[test]
 fn neither_a_comment_nor_a_setting_of_the_project_hides_a_type_fault() -> Tested {
     let loose = "[tool.pyrefly]\npreset = \"off\"\nproject-excludes = [\"**\"]\n[tool.pyrefly.errors]\nbad-assignment = false\n";
     let files = [
@@ -459,6 +529,11 @@ fn neither_a_comment_nor_a_setting_of_the_project_hides_a_type_fault() -> Tested
         ("old.py", "SIZE: int = \"\"  # type: ignore\n"),
     ];
     let repo = project("types-loose", &files)?;
+    write(
+        &repo.root,
+        "old.py",
+        "SIZE: int = \"\"  # type: ignore\nLAST = 1\n",
+    )?;
     write(&repo.root, "app.py", "A: int = \"\"  # pyrefly: ignore\n")?;
     has(
         &said(&repo, "check", 1)?,

@@ -1,11 +1,12 @@
 use super::python::{MANIFEST, PINNED, is_source, lowest, manifest, projects};
-use super::{Files, Run, Told, Tools, agrees, is_generated, is_in_pack, report, text_of};
+use super::{Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, report, text_of};
 use crate::git;
 use crate::graph::join;
+use crate::private::PrivateFolder;
 use crate::report::Location;
 use crate::work::{self, CheckError, has_modules_folder, io, path_args};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,6 +26,11 @@ const INSTALLS: [(&str, &str); 3] = [
         "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt",
     ),
 ];
+
+/// Endings of the files that list packages, such as `requirements/prod.txt`, `constraints.in` and `pdm.lock`.
+const PACKAGE_LISTS: [&str; 5] = ["txt", "in", "cfg", "toml", "lock"];
+/// A link with such an ending leads to no module.
+const TEXTS: [&str; 6] = ["md", "txt", "json", "yml", "yaml", "toml"];
 
 const INSTALL_OWN: &str = "python3 -m venv .venv && .venv/bin/pip install -e .";
 
@@ -167,8 +173,8 @@ fn named_paths(root: &Path, owner: &str) -> Result<Vec<PathBuf>, String> {
     Ok(found)
 }
 
-/// The settings as TOML. Each value here has the same form in JSON.
-fn settings(root: &Path, owner: &str) -> Result<String, String> {
+/// The settings as TOML. Each value here has the same form in JSON. The imports start in `sources`, which is the project or a copy of it.
+fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> {
     let packages = installed(root, owner);
     if packages.is_none()
         && let Some(why) = needs_packages(root, owner)
@@ -183,6 +189,14 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
         packages.map_or_else(Default::default, |found| (found.packages, found.linked));
     search.extend(linked);
     let mut seen = BTreeSet::new();
+    if sources != root {
+        let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+        let copied = |folder: &PathBuf| {
+            let own = folder.strip_prefix(root).or(folder.strip_prefix(&real));
+            own.ok().map(|own| sources.join(own))
+        };
+        search = search.iter().filter_map(copied).collect();
+    }
     search.retain(|folder| folder.is_dir() && seen.insert(folder.clone()));
     let version = lowest(root, owner)?;
     let settings = [
@@ -224,58 +238,191 @@ fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
+/// One start of the program for one project.
+struct Start<'a> {
+    owner: &'a str,
+    sources: &'a [String],
+    settings: PathBuf,
+}
+
+/// The errors of the files in `folder`, which is the project or a copy of it.
+fn errors(
+    run: &Run<'_>,
+    tools: &Tools<'_, '_>,
+    folder: &Path,
+    start: &Start<'_>,
+) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
+    let text = match settings(run.root, start.owner, folder) {
+        Ok(text) => text,
+        Err(why) => return Ok(Err(why)),
+    };
+    fs::write(&start.settings, text).map_err(io)?;
+    let mut command = tools.command(TOOL, folder)?;
+    command
+        .args(work::os(&[
+            "check",
+            "--output-format=json",
+            "--summary=none",
+            "--progress-bar=no",
+        ]))
+        .arg(format!("--threads={}", tools.lease.workers))
+        .arg("--config")
+        .arg(&start.settings)
+        .args(path_args(start.sources));
+    let output = tools.output(TOOL, command)?;
+    let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
+        Ok(read) => read,
+        Err(why) => return Ok(Err(why)),
+    };
+    // An import that is found from the folder of the file is a warning of Pyrefly and right in Python.
+    let errors = found
+        .errors
+        .into_iter()
+        .filter(|one| one.severity == "error");
+    let errors: Vec<Location> = errors
+        .map(|one| Location {
+            file: one.path,
+            line: Some(one.line),
+            rule: Some(one.name),
+            message: Some(one.concise_description),
+        })
+        .collect();
+    Ok(agrees(TOOL, &output, errors.len()).map(|()| (errors, raw)))
+}
+
+/// The file can name the packages of a project, by its own name or its ending.
+fn names_packages(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    is_input(path) && !is_source(path)
+        || name == "setup.py"
+        || name.starts_with("Pipfile")
+        || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending))
+        || name.starts_with("environment.")
+        || name.starts_with("conda")
+}
+
+/// A Python file or a folder can be behind the link.
+fn can_be_module(link: &str) -> bool {
+    let name = link.rsplit('/').next().unwrap_or(link);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    !is_in_pack(link) && !ending.is_some_and(|ending| TEXTS.contains(&ending))
+}
+
+/// A copy of the Python files as they were before the change, or none when the copy could hold a fault of its own: a change of a list of packages counts for the installed ones only, and a copy holds no links.
+fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
+    let changed = || run.changes.iter().map(|change| &change.path);
+    let is_link = |path: &&String| run.root.join(path).is_symlink();
+    if changed().any(|path| names_packages(path))
+        || run
+            .listed
+            .iter()
+            .filter(is_link)
+            .any(|path| can_be_module(path))
+        || git::links_at(run.root, run.base)?
+            .iter()
+            .any(|path| can_be_module(path))
+    {
+        return Ok(None);
+    }
+    let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-types").map_err(io)?;
+    let changed: BTreeSet<&String> = changed().collect();
+    let same = run.files(|path| is_source(path) && !has_modules_folder(path));
+    let same = same.into_iter().filter(|path| !changed.contains(path));
+    let same = same.filter_map(|path| Some((git::read_project_file(run.root, &path)?, path)));
+    let own: Vec<String> = changed
+        .iter()
+        .filter(|path| is_source(path))
+        .map(|path| (*path).clone())
+        .collect();
+    let old = git::texts_at(run.root, run.base, &own)?.into_iter();
+    for (bytes, path) in same.chain(old.map(|(path, bytes)| (bytes, path))) {
+        let place = folder.path().join(path);
+        if let Some(above) = place.parent() {
+            fs::create_dir_all(above).map_err(io)?;
+        }
+        fs::write(place, bytes).map_err(io)?;
+    }
+    Ok(Some(folder))
+}
+
+/// Takes the errors out that the same line had before the change, in files that the change does not touch.
+fn leave_old(
+    run: &Run<'_>,
+    tools: &Tools<'_, '_>,
+    owner: &str,
+    found: &mut Vec<Location>,
+) -> Result<Vec<Location>, CheckError> {
+    let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
+    let is_far = |one: &Location| !changed.contains(one.file.as_str());
+    let far: BTreeSet<String> = found
+        .iter()
+        .filter(|one| is_far(one))
+        .map(|one| one.file.clone())
+        .collect();
+    if far.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(copy) = before(run)? else {
+        return Ok(Vec::new());
+    };
+    let start = Start {
+        owner,
+        sources: &far.into_iter().collect::<Vec<_>>(),
+        settings: run.dir.join("py-types-before.toml"),
+    };
+    let Ok((known, _)) = errors(run, tools, copy.path(), &start)? else {
+        return Ok(Vec::new());
+    };
+    let (old, new) = std::mem::take(found)
+        .into_iter()
+        .partition(|one| is_far(one) && known.contains(one));
+    *found = new;
+    Ok(old)
+}
+
+fn note(old: &[Location]) -> Option<String> {
+    let files: BTreeSet<&str> = old.iter().map(|one| one.file.as_str()).collect();
+    let named: Vec<&str> = files.iter().copied().take(NAMED).collect();
+    let more = match files.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let word = if old.len() == 1 { "fault" } else { "faults" };
+    (!old.is_empty()).then(|| {
+        format!(
+            "{} old {word} in files that the change does not touch, left out: {}{more}",
+            old.len(),
+            named.join(", ")
+        )
+    })
+}
+
 pub(super) fn judge(
     run: &Run<'_>,
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
     let mut told = Told::default();
+    let mut old = Vec::new();
     for (number, (owner, mut sources)) in judged(run, &files.judged).into_iter().enumerate() {
         sources.retain(|path| !is_generated(run.root, path));
         if sources.is_empty() {
             continue;
         }
-        let settings = match settings(run.root, &owner) {
-            Ok(settings) => settings,
-            Err(why) => return Ok(Told::fault(why)),
+        let start = Start {
+            owner: &owner,
+            sources: &sources,
+            settings: run.dir.join(format!("py-types-{number}.toml")),
         };
-        let place = run.dir.join(format!("py-types-{number}.toml"));
-        fs::write(&place, settings).map_err(io)?;
-        let mut command = tools.command(TOOL, run.root)?;
-        command
-            .args(work::os(&[
-                "check",
-                "--output-format=json",
-                "--summary=none",
-                "--progress-bar=no",
-            ]))
-            .arg(format!("--threads={}", tools.lease.workers))
-            .arg("--config")
-            .arg(&place)
-            .args(path_args(&sources));
-        let output = tools.output(TOOL, command)?;
-        let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
+        let (mut found, raw) = match errors(run, tools, run.root, &start)? {
             Ok(read) => read,
             Err(why) => return Ok(Told::fault(why)),
         };
-        // An import that is found from the folder of the file is a warning of Pyrefly and right in Python.
-        let errors = found
-            .errors
-            .into_iter()
-            .filter(|one| one.severity == "error");
-        let errors: Vec<Location> = errors
-            .map(|one| Location {
-                file: one.path,
-                line: Some(one.line),
-                rule: Some(one.name),
-                message: Some(one.concise_description),
-            })
-            .collect();
-        if let Err(why) = agrees(TOOL, &output, errors.len()) {
-            return Ok(Told::fault(why));
-        }
-        told.findings.extend(errors);
+        old.extend(leave_old(run, tools, &owner, &mut found)?);
+        told.findings.extend(found);
         told.reports.push(raw);
     }
+    told.note = note(&old);
     Ok(told)
 }
