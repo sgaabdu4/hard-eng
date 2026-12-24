@@ -31,6 +31,7 @@ from gate_config import GateConfig, Group, validate_group, validate_required_che
 from gate_schedule import gate_order
 from swift_setup import add_swift_groups, swift_projects
 from switch_off_forms import SWIFT_DISABLED_CASES, SWIFT_SWITCH_OFFS
+from tool_setup import TOOL_VERSIONS
 
 PUBSPEC = (
     "name: app\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n"
@@ -785,7 +786,8 @@ def test_swift_security_rules(tmp_path: Path) -> None:
     fixtures = sorted((SOURCE / "tests/semgrep").iterdir())
     report = tmp_path / "semgrep.json"
     subprocess.run(
-        ["uvx", "semgrep@latest", "scan", "--config", str(rules), "--metrics=off"]
+        ["uvx", f"semgrep@{TOOL_VERSIONS['semgrep']}", "scan", "--config", str(rules)]
+        + ["--metrics=off"]
         + ["--json", "--output", str(report), *map(str, fixtures)],
         check=True,
         capture_output=True,
