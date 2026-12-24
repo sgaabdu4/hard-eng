@@ -120,3 +120,4 @@
 6 dead_code
 3 planted
 3 planted_run
+3 removed_tests
