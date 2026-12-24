@@ -19,6 +19,10 @@ impl Step {
         }
     }
 
+    pub(crate) fn is_click(&self) -> bool {
+        matches!(self, Step::Click(_))
+    }
+
     /// The browser tool reads a word with `-` at its start as one of its own flags.
     fn is_good(&self) -> bool {
         self.words().iter().all(|word| {
