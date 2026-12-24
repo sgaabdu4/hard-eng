@@ -108,6 +108,7 @@
 1 tools_tls
 1 tsc
 2 evals
+1 made_images
 3 model_calls
 2 clean_store
 11 tidy
