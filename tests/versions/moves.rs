@@ -286,6 +286,29 @@ fn the_words_of_bun_are_cut_and_show_no_password() -> Fine {
 }
 
 #[test]
+fn a_held_repair_of_a_known_fault_waits_and_the_fault_is_still_told() -> Fine {
+    let root = one(r#""young": "^1.0.0""#);
+    let shop = shop("move-held-fault", &[("package.json", &root)])?;
+    hold(&shop, "package", "young", "1.1.0")?;
+    shop.refreshed()?;
+    shop.faulty("young", "1.1.0")?;
+    let out = shop.run(&[])?;
+    let all = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.starts_with("fault package young"), "{all}");
+    let out = shop.run(&["move", "young"])?;
+    let all = said(&out);
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(
+        all.starts_with("held package young: 1.0.0 -> 1.1.0 waits until "),
+        "{all}"
+    );
+    assert!(shop.changed()?.is_empty());
+    assert!(shop.asked().is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_place_that_has_a_higher_version_keeps_it() -> Fine {
     let root =
         one(r#""a": "^1.0.0""#).replace("{ \"name\"", "{ \"workspaces\": [\"apps/*\"], \"name\"");

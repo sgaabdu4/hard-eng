@@ -215,6 +215,69 @@ fn an_entry_that_is_not_understood_is_named_and_holds_nothing() -> Fine {
 }
 
 #[test]
+fn a_hold_on_the_repair_of_a_known_fault_does_not_hide_the_fault() -> Fine {
+    let ground = project("hold-fault", &[("holed", "1.0.0")])?;
+    let old = ("1.0.0", MIDNIGHT - 90 * DAY);
+    let repair = ("1.1.0", MIDNIGHT - 2 * DAY);
+    ground.answers("holed", "1.1.0", &[old, repair])?;
+    ground.list("holed@1.0.0 GHSA-2 CWE-1\nholed@1.0.5 GHSA-2 CWE-1\n", 0)?;
+    ground.refresh()?;
+    let fault = "fault package holed in package.json: 1.0.0 -> 1.1.0, due at once, because 1.0.0 has the known fault GHSA-2\n";
+    let (all, code) = ground.told()?;
+    assert!(all.starts_with(fault) && !all.contains("held"), "{all}");
+    assert_eq!(code, Some(1));
+
+    ground.hold(&[hold("holed", "1.1.0", "2026-12-30")])?;
+    let held = "held package holed in package.json: 1.0.0 -> 1.1.0 waits until 2026-12-30: it breaks the build\n";
+    let end = "hard-eng versions: by the copy of 2026-12-24: 1 fault, 1 held\n";
+    assert_eq!(ground.told()?, (format!("{fault}{held}{end}"), Some(1)));
+
+    // A release with the same fault is still offered beside it.
+    ground.answers(
+        "holed",
+        "1.1.0",
+        &[old, ("1.0.5", MIDNIGHT - 4 * DAY), repair],
+    )?;
+    ground.refresh()?;
+    let (all, code) = ground.told()?;
+    assert!(all.starts_with(fault) && all.contains(held), "{all}");
+    assert!(all.contains("\ndue package holed in package.json: 1.0.0 -> 1.0.5, due since 2026-12-23, and 1.0.0 has the known fault GHSA-2\n"), "{all}");
+    assert_eq!(code, Some(1));
+
+    // With a second repair the hold only changes where the line points to.
+    ground.list("holed@1.0.0 GHSA-2 CWE-1\n", 0)?;
+    ground.refresh()?;
+    let (all, code) = ground.told()?;
+    assert!(
+        all.contains("fault package holed in package.json: 1.0.0 -> 1.0.5"),
+        "{all}"
+    );
+    assert_eq!(code, Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_held_repair_of_malware_that_is_too_young_is_no_missing_repair() -> Fine {
+    let ground = project("hold-malware", &[("bad", "1.0.0")])?;
+    let releases = [
+        ("1.0.0", MIDNIGHT - 90 * DAY),
+        ("1.1.0", MIDNIGHT - 2 * DAY),
+    ];
+    ground.answers("bad", "1.1.0", &releases)?;
+    ground.list("bad@1.0.0 MAL-1 CWE-506\n", 0)?;
+    ground.refresh()?;
+    ground.hold(&[hold("bad", "1.1.0", "2026-12-30")])?;
+    let (all, code) = ground.told()?;
+    assert!(!all.contains("no repair"), "{all}");
+    assert!(
+        all.contains("soon package bad") && all.contains("held package bad"),
+        "{all}"
+    );
+    assert_eq!(code, Some(1));
+    Ok(())
+}
+
+#[test]
 fn another_date_or_reason_gives_a_hold_no_new_days() -> Fine {
     let ground = late("hold-again")?;
     let again = |until: &str, reason: &str| {
