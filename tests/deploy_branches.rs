@@ -603,3 +603,33 @@ fn many_files_and_templates_that_go_in_a_circle_end_soon() -> Result<(), std::fm
     );
     Ok(())
 }
+
+#[test]
+fn a_condition_that_leaves_out_one_name_still_lets_in_other_branches() {
+    let triggers = [
+        "{push: {branches-ignore: ['feature/**', 'x*', 'a*']}}",
+        "{push: {branches-ignore: ['*-*']}}",
+    ];
+    for triggers in triggers {
+        let text = format!("on: {triggers}\njobs:\n  ship:\n{PRODUCTION}");
+        let said = ways(&judged_in(&[(WORKFLOW, &text)], Some("main")));
+        assert_eq!(said, [ANY], "{text}");
+    }
+    for condition in [
+        "\"!startsWith(github.ref_name, 'a')\"",
+        "\"!contains(github.ref_name, 'branch')\"",
+    ] {
+        let text = format!("on: push\njobs:\n  ship:\n    if: {condition}\n{PRODUCTION}");
+        let said = ways(&judged_in(&[(WORKFLOW, &text)], Some("main")));
+        assert_eq!(said, [ANY], "{text}");
+    }
+    for limit in [
+        "rules: [{if: '$CI_COMMIT_BRANCH !~ /-/ && $CI_COMMIT_BRANCH'}]",
+        "rules: [{if: '$CI_COMMIT_BRANCH !~ /(branch|test)/ && $CI_COMMIT_BRANCH'}]",
+        "except: ['/^a/', main]",
+    ] {
+        let text = format!("ship:\n  script: ./deploy.sh\n  environment: production\n  {limit}\n");
+        let said = ways(&judged_in(&[(PIPELINE, &text)], Some("main")));
+        assert_eq!(said, [ANY], "{text}");
+    }
+}
