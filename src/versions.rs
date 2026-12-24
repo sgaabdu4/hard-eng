@@ -1,6 +1,7 @@
 //! Which versions fell behind, told from a dated copy of what the registries said. No job reads it.
 
 mod actions;
+mod holds;
 mod packages;
 mod refresh;
 pub mod rule;

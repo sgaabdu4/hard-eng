@@ -1,10 +1,12 @@
 use super::tools::Source;
 use super::{actions, packages, tools, unread};
 use crate::git;
+use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum Kind {
     Package,
     Action,
