@@ -177,7 +177,7 @@ jobs:
           retention-days: 1
 
   gate:
-    needs: [proved, lint, build, tests, check, verify]
+    needs: [proved, stage, lint, build, tests, check, verify]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -191,6 +191,9 @@ jobs:
           TESTS: ${{ needs.tests.result }}
           CHECK: ${{ needs.check.result }}
           VERIFY: ${{ needs.verify.result }}
+          STAGE: ${{ needs.stage.result }}
+          STAGE_CHECK: ${{ needs.stage.outputs.check }}
+          STAGE_VERIFY: ${{ needs.stage.outputs.verify }}
           PROVED: ${{ needs.proved.outputs.proved }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -201,10 +204,12 @@ jobs:
           test "$BUILD" = "$wanted"
           test "$TESTS" = "$wanted"
           # The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.
-          for result in "$CHECK" "$VERIFY"; do
-            if test "$EVENT" = push && test "$result" = skipped; then continue; fi
-            test "$result" = success
-          done
+          covered() {
+            test "$EVENT" = push && test "$1" = skipped && test "$STAGE" = success || return 1
+            test "$2" = covered || test "$2" = nothing
+          }
+          test "$CHECK" = success || covered "$CHECK" "$STAGE_CHECK"
+          test "$VERIFY" = success || covered "$VERIFY" "$STAGE_VERIFY"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         if: needs.proved.outputs.proved != 'yes'
         with:

@@ -4388,7 +4388,7 @@ fn base_workflow() -> Value {
                 ]
             },
             "gate": {
-                "needs": ["proved", "lint", "build", "tests", "check", "verify"],
+                "needs": ["proved", "stage", "lint", "build", "tests", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4404,10 +4404,13 @@ fn base_workflow() -> Value {
                             "TESTS": "${{ needs.tests.result }}",
                             "CHECK": "${{ needs.check.result }}",
                             "VERIFY": "${{ needs.verify.result }}",
+                            "STAGE": "${{ needs.stage.result }}",
+                            "STAGE_CHECK": "${{ needs.stage.outputs.check }}",
+                            "STAGE_VERIFY": "${{ needs.stage.outputs.verify }}",
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\nfor result in \"$CHECK\" \"$VERIFY\"; do\n  if test \"$EVENT\" = push && test \"$result\" = skipped; then continue; fi\n  test \"$result\" = success\ndone\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
                         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
