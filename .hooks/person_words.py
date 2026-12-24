@@ -83,6 +83,7 @@ def _relayed(start: str) -> bool:
 def _claude_text(entry: JsonObject) -> str:
     if (
         entry.get("isMeta")
+        or entry.get("isSidechain")
         or entry.get("isCompactSummary")
         or ((origin := entry.get("origin")) and origin != HUMAN)
     ):
