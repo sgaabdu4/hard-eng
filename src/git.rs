@@ -2552,6 +2552,7 @@ pub(crate) fn last_change_of(
     Ok(Some(utf8(&out)?.trim().to_owned()).filter(|id| forms::is_object_id(id)))
 }
 
+/// `rev` is a commit ID, because Git before 2.45 takes no `--end-of-options` here.
 /// The files under `root` whose bytes at `rev` hold one of the words, in the names that Git gives from `root`.
 pub(crate) fn files_holding<'a>(
     root: &Path,
@@ -2570,7 +2571,7 @@ pub(crate) fn files_holding<'a>(
     for word in words {
         args.extend(["-e", word]);
     }
-    args.extend(["--end-of-options", rev, "--"]);
+    args.extend([rev, "--"]);
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
         return Ok(Vec::new());
