@@ -108,6 +108,15 @@ A job that the program books, such as `js-test` or `js-types`, has one set of li
 
 The program then stops the whole process group of the tool, and each process below it, before it removes a temporary folder, so the limit is the fault that is told. A process that left the group and still holds the output of the tool does not hold the job. After an interrupt, the group has 10 seconds to clean up when its leader has ended.
 
+## What a killed run leaves behind
+
+A run that is killed with no chance to act can leave processes, temporary folders and checkouts. The next `check`, `verify` or `format`, and each command that reads the working tree, ends and removes them first.
+
+- A run that starts a tool holds the lock of a record, the folder `hard-eng-run-<process ID>-<id>`, and removes it when it ends by itself. A record that stays with no lock and no process with its ID is of a killed run.
+- Each such tool gets the name of the record and the session of the run in the variable `HARD_ENG_RUN`, and the processes that the tool starts inherit it. A process is ended only when it names the record of a killed run and is still in that session. An interrupted run removes its record too.
+- A folder is removed only when its name is `hard-eng-<word>-<process ID>-<id>` or `analyzer-cache-<process ID>-<id>` with the exact ID form of the program, no process has that ID, the same account owns it, it is no link, and no run holds its lock. A link inside it is removed and never followed.
+- Git removes a checkout, so its list of checkouts holds no entry of the killed run. Entries of the person stay, also when their folder is away.
+
 ## Scheduler
 
 Each Linux job reads the same booking table in the data folder beside the result store. The project ID is the digest of the common Git directory, shared by linked worktrees. Different projects compete for the same budget. CI runners book memory too. A result hit skips booking entirely.

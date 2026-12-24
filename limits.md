@@ -451,7 +451,7 @@ The others have limits:
 - Both apps get the same settings, so they share a database that a setting names. A change of its tables by one app can break the other.
 - The port is free when it is picked, and another program can take it before the app does. An app that then moves to another port by itself is not seen to have moved: the program would speak to the other one.
 - The program waits for `/` only. A page that is still being built is the matter of the program that reads it.
-- An app that puts itself into a session of its own is not stopped. When the program itself is killed with no chance to act, a process that the app started can live on, and both checkouts stay in the temporary folder. Remove them with `git worktree remove --force <folder>`.
+- An app that puts itself into a session of its own is not stopped. When the program itself is killed with no chance to act, a process that the app started can live on, and both checkouts stay in the temporary folder. The next start removes them, see "What a killed run leaves behind".
 - A second interrupt within a few milliseconds of the first can stop Git while it removes a checkout. `git worktree prune` removes the entry that stays.
 - A script that itself names another settings file of Bun, starts Bun without the variables that it got, installs packages or fetches a program is not seen. Leave `--closed` out for such an app.
 - A setting that the app prints in another spelling, for example escaped, is not hidden in the last lines. A value that comes from a `--data` file is not hidden at all.
@@ -564,3 +564,16 @@ The others have limits:
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two builds of one commit were not compared byte for byte.
 - The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
+
+## Limits of what a killed run leaves behind
+
+- Processes are ended on Linux only. The folders are removed on macOS too.
+- A run that a test of a killed run had started is ended with it. What that inner run left goes one start later.
+- A process that ends up beside a run that ended by itself stays. The record of a run is in the temporary folder, so a start with another `TMPDIR` finds neither the folders nor the processes.
+- A run of an older version that works in another container with the same temporary folder holds no lock, so its folder can be removed.
+- A process in a session of its own, for example one started with `setsid` or a daemon, stays, because another program can use it by now. So does one that was started with no environment or that changed its own.
+- Git and the browser of `screen` are not marked. Git ends by itself. A browser that is left stays, with the `hs-` folder of its connection for one day.
+- A folder stays while another process has the process ID of the killed run, and while the parent of the killed run has not taken note of its end.
+- A folder below which the account may not delete, for example with the mode 000, stays.
+- A download of a tool or a store entry that was cut off stays in the data folder.
+- An entry in Git's list whose folder is gone already stays. `git worktree prune` removes it.
