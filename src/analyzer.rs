@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 mod excluded;
 mod generated;
+mod kept;
 mod packages;
 pub(crate) use excluded::Excluded;
 use packages::{Packages, Scope};
@@ -500,16 +501,32 @@ impl Run<'_> {
             work::stat("result store: hit");
             return Ok(part(outcome, true, false, None));
         }
-        let cache = work::TempFolder::create("analyzer-cache")?;
         let unit = git::shown(root.strip_prefix(self.project).unwrap_or(root));
-        let output = booking::run(self.project, jobs::ANALYZE, [unit], |lease| {
-            let mut cmd = work::tool_command(&sdk.dart(), root);
-            cmd.args(flags(&sdk.0)?.0)
-                .arg(format!("--cache={}", git::shown(cache.path())));
-            lease.output(cmd).map_err(io)
-        })?;
-        fs::write(&evidence, &output.stdout).map_err(io)?;
-        let mut outcome = read(output.status.code());
+        let start = |cache: &Path| {
+            let output = booking::run(self.project, jobs::ANALYZE, [&unit], |lease| {
+                let mut cmd = work::tool_command(&sdk.dart(), root);
+                cmd.args(flags(&sdk.0)?.0)
+                    .arg(format!("--cache={}", git::shown(cache)));
+                lease.output(cmd).map_err(io)
+            })?;
+            fs::write(&evidence, &output.stdout).map_err(io)?;
+            let outcome = read(output.status.code());
+            Ok::<_, CheckError>((output, outcome))
+        };
+        let kept = kept::Folder::of(sdk);
+        let (mut output, mut outcome) = match &kept {
+            Some(kept) => start(&kept.path)?,
+            None => start(work::TempFolder::create("analyzer-cache")?.path())?,
+        };
+        if let Some(kept) = kept.filter(|kept| kept.is_filled)
+            && matches!(outcome, Outcome::Invalid(_))
+            && output.status.code().is_some()
+        {
+            (output, outcome) = start(work::TempFolder::create("analyzer-cache")?.path())?;
+            if !matches!(outcome, Outcome::Invalid(_)) {
+                kept.remove();
+            }
+        }
         let said = str::from_utf8(&output.stderr).unwrap_or_default();
         if let Outcome::Invalid(why) = &mut outcome
             && output.stdout.is_empty()
