@@ -4,6 +4,7 @@ use crate::booking;
 use crate::fallow::{self, Marked, Place};
 use crate::git::{self, Change, DetachedCheckout};
 use crate::jobs;
+use crate::layers::{self, Layers};
 use crate::owed::Why;
 use crate::own_format::Split;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -22,6 +23,10 @@ use std::thread::JoinHandle;
 
 const TOOL: &str = "fallow";
 const EVIDENCE: &str = "dead-code.evidence.json";
+/// The settings files whose layers the change also changes.
+const LAYERS: &str = "changed_layers";
+/// The settings files whose layers cannot be read.
+const UNREAD_LAYERS: &str = "unread_layers";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
@@ -78,7 +83,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     {
         let job = placed(run, &report)?;
         if !matches!(job.outcome, Outcome::Invalid(_)) {
-            let note = old_note(&report);
+            let note = note_of(&report);
             return Ok(Answer::Done {
                 job,
                 hit: true,
@@ -97,6 +102,8 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             });
         }
     };
+    // The base is judged by the present layers too, so a new rule stops no old import.
+    let layers = Layers::read(&run.root, &run.listed);
     let judged = booking::run(
         &run.root,
         jobs::DEAD_CODE,
@@ -111,7 +118,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     .collect();
                 let all: Vec<String> = sources.iter().cloned().collect();
                 let generated = Split::of(root, &all)?.left.into_iter().collect();
-                fallow::marked(&program, root, &sources, &generated, |command| {
+                fallow::marked(&program, root, (&sources, &generated), &layers, |command| {
                     lease.output(command)
                 })
             };
@@ -124,7 +131,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 let fresh = now.keys().cloned().collect();
                 return Ok(Ok((now, fresh, true)));
             }
-            let Ok(before) = at_base(run, start)? else {
+            let Ok(before) = at_base(run, &layers, start)? else {
                 // A repair of a base that Fallow cannot read must be able to pass.
                 let changed: BTreeSet<&str> = run
                     .changes
@@ -171,12 +178,12 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .filter(|place| !fresh.contains(*place))
         .map(|place| shown(&now, place))
         .collect();
-    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read });
+    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers::changed(&run.root, &run.base, &run.changes)?, UNREAD_LAYERS: layers.unread });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
         hit: false,
-        note: old_note(report.as_bytes()),
+        note: note_of(report.as_bytes()),
     })
 }
 
@@ -199,8 +206,34 @@ fn shown(all: &Marked, place: &Place) -> Value {
     })
 }
 
-fn old_note(report: &[u8]) -> Option<String> {
+fn note_of(report: &[u8]) -> Option<String> {
     let body: Value = serde_json::from_slice(report).ok()?;
+    let of_files = |key: &str, words: &str| {
+        let files = body.get(key).and_then(Value::as_array);
+        let files: Vec<&str> = files
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        (!files.is_empty()).then(|| format!("{}: {words}: {}", jobs::DEAD_CODE, files.join(", ")))
+    };
+    let changed = of_files(
+        LAYERS,
+        "this change also changes the layers of the project, so read that part",
+    );
+    let unread = of_files(
+        UNREAD_LAYERS,
+        "the layers of this file cannot be read, so no import is judged by them",
+    );
+    let notes: Vec<String> = old_note(&body)
+        .into_iter()
+        .chain(changed)
+        .chain(unread)
+        .collect();
+    (!notes.is_empty()).then(|| notes.join("\n"))
+}
+
+fn old_note(body: &Value) -> Option<String> {
     let old = body.get("old")?.as_u64()?;
     if old > 0 && body.get("is_base_read") == Some(&Value::Bool(false)) {
         return Some(format!(
@@ -224,11 +257,21 @@ fn old_note(report: &[u8]) -> Option<String> {
 /// The findings of the base, from the store when they were asked for before.
 fn at_base(
     run: &Run,
+    layers: &Layers,
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let key = run.installed.as_ref().map(|installed| {
         let build = env!("PROGRAM_BUILD");
-        sha256_hex(format!("dead code of a base 1 {build} {} {installed}", run.base).as_bytes())
+        let layers = layers
+            .setting()
+            .map_or_else(String::new, |one| format!(" {one}"));
+        sha256_hex(
+            format!(
+                "dead code of a base 1 {build} {} {installed}{layers}",
+                run.base
+            )
+            .as_bytes(),
+        )
     });
     if let (Some(store), Some(key)) = (&run.store, &key)
         && let Lookup::Report(report) = store.lookup(key)

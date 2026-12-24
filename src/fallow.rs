@@ -1,6 +1,7 @@
 use crate::foreign;
 use crate::git;
 use crate::graph::DEPENDENCY_SECTIONS;
+use crate::layers::Layers;
 use crate::report::{Location, Outcome};
 use crate::tools::sha256_hex;
 use crate::tsc;
@@ -717,19 +718,19 @@ pub fn run(
     generated: &BTreeSet<String>,
     output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
-    Ok(
-        marked(fallow, root, sources, generated, output)?.map_or_else(Outcome::Invalid, |marked| {
+    let layers = Layers::read(root, sources);
+    Ok(marked(fallow, root, (sources, generated), &layers, output)?
+        .map_or_else(Outcome::Invalid, |marked| {
             outcome(marked.into_keys().collect())
-        }),
-    )
+        }))
 }
 
 /// The findings with what a comparison needs. The inner error is a run that is not proved.
 pub(crate) fn marked(
     fallow: &Path,
     root: &Path,
-    sources: &BTreeSet<String>,
-    generated: &BTreeSet<String>,
+    (sources, generated): (&BTreeSet<String>, &BTreeSet<String>),
+    layers: &Layers,
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let sources: BTreeSet<String> = sources
@@ -748,11 +749,31 @@ pub(crate) fn marked(
         own.path().join("history.json"),
     );
     fs::write(&history, NO_HISTORY).map_err(io)?;
-    let read = self::settings(&with_limits(), &sources)?;
+    let mut own_settings: Value = serde_json::from_str(&with_limits())
+        .map_err(|error| CheckError(format!("the settings of Fallow: {error}")))?;
+    let layers_setting = layers.setting();
+    let has_layers = layers_setting.is_some();
+    if let Some(setting) = layers_setting {
+        own_settings["boundaries"] = setting;
+    }
+    let read = self::settings(&own_settings.to_string(), &sources)?;
     fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
-        return Ok(Err(NO_LIST.into()));
+        let said = serde_json::from_slice::<Value>(&listed.stdout).ok();
+        let said = said
+            .as_ref()
+            .and_then(|said| said["message"].as_str())
+            .unwrap_or_default();
+        return Ok(Err(if has_layers {
+            let said: Vec<&str> = said.lines().map(str::trim).collect();
+            format!(
+                "Fallow cannot use the layers of the project, `boundaries` in .fallowrc.json: {}",
+                said.join(" ")
+            )
+        } else {
+            NO_LIST.into()
+        }));
     }
     let mut judge = command(fallow, root, &settings);
     judge
@@ -770,6 +791,7 @@ pub(crate) fn marked(
     };
     Ok(match judged(&answers, &sources, generated, Some(root)) {
         Ok((mut places, unread, listed)) => {
+            places.retain(|(file, _, rule), _| layers.is_asked(file, rule));
             let read = sources.union(&listed);
             let read: BTreeSet<&String> = read
                 .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())

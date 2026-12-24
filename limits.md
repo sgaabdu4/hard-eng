@@ -549,6 +549,8 @@ The others have limits:
 - A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
 - React Doctor is not used. 27 rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
 - The program sets the limits for complexity itself, and Fallow judges copies with its own. A project cannot change them.
+- Of the layers of a project only `zones`, `rules`, `coverage` and `preset` in `.fallowrc.json` or `.fallowrc.jsonc` are read. `calls`, `extends` and a `fallow.toml` are not, and nothing says so. A `preset` is read only in the settings at the root, when no other settings state layers. Else `check` names the file as not read, as it does for a file that is no valid JSON.
+- A change can loosen the layers and use that at once. It passes, and `check` names the settings file.
 - The texts `fallow-ignore` and `@expected-unused` are findings in a string too, not only in a comment.
 - A copy between two test files or two mock files is never named.
 - The branches of an Angular template count for its complexity, but not for the risk score.

@@ -430,6 +430,139 @@ fn a_text_that_hides_a_finding_is_named_in_code_and_not_in_a_record() -> Fine {
     Ok(())
 }
 
+const LAYERS: &str = r#"{
+  // The parts of this package, from the outside in.
+  "ignorePatterns": ["tools/**"],
+  "boundaries": {
+    "coverage": { "requireAllFiles": true },
+    "zones": [
+      { "name": "entry", "patterns": ["src/index.ts", "src/*.test.ts"] },
+      { "name": "text", "patterns": ["src/text.ts"] },
+      { "name": "money", "patterns": ["src/money.ts", "src/list.ts", "src/clock.ts"] }
+    ],
+    "rules": [
+      { "from": "text", "allow": ["money"] },
+      { "from": "money", "allow": [] }
+    ]
+  }
+}
+"#;
+
+fn layered(name: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = Project::new(name)?;
+    project.write("packages/shared/.fallowrc.json", LAYERS)?;
+    project.commit()?;
+    Ok(project)
+}
+
+fn import_text(project: &Project) -> Fine {
+    project.repo.edit(MONEY, |text| {
+        format!("import * as words from \"./text\";\n{text}\nconsole.log(words);\n")
+    })
+}
+
+const AGAINST: &str = "packages/shared/src/money.ts:1 fallow/boundary-violation";
+
+/// The project says in its Fallow settings which part may import which.
+#[test]
+fn an_import_against_the_layers_of_a_package_is_named() -> Fine {
+    let mut project = layered("dead-layers")?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    project.passes()?;
+    import_text(&project)?;
+    project.names(&[AGAINST])?;
+    // An old one stops no other change.
+    project.commit()?;
+    project.repo.append(LIST, "\n// another line\n")?;
+    project.passes()
+}
+
+#[test]
+fn a_new_file_that_no_layer_holds_is_named_only_in_a_package_that_asks_for_it() -> Fine {
+    let project = layered("dead-layers-new")?;
+    let lone = "console.log(1);\n";
+    project.write("packages/shared/tools/one.ts", lone)?;
+    project.write("packages/app-two/tools/one.ts", lone)?;
+    project.write("packages/shared/more/one.ts", lone)?;
+    let (lines, _) = project.judged()?;
+    let of_layers: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("boundary"))
+        .collect();
+    assert_eq!(of_layers.len(), 1, "{lines:#?}");
+    assert!(
+        of_layers[0].starts_with("packages/shared/more/one.ts:1 fallow/boundary-coverage"),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_change_of_the_layers_is_told_and_new_layers_do_not_stop_old_imports() -> Fine {
+    let mut project = Project::new("dead-layers-changed")?;
+    import_text(&project)?;
+    project.commit()?;
+    let told = "dead-code: this change also changes the layers of the project, so read that part: packages/shared/.fallowrc.json";
+    project.write("packages/shared/.fallowrc.json", LAYERS)?;
+    // New ones can take files away from the layers of the root, so they are told too.
+    let out = said(&project.check()?);
+    assert!(out.contains(told) && !out.contains("boundary"), "{out}");
+    project.commit()?;
+    project.write(
+        "packages/shared/.fallowrc.json",
+        &LAYERS.replace("\"allow\": []", "\"allow\": [\"text\"]"),
+    )?;
+    let out = said(&project.check()?);
+    assert!(out.contains(told), "{out}");
+    project.write(
+        "packages/shared/.fallowrc.json",
+        &LAYERS.replace("\"allow\": []", "\"allow\": [\"nothing\"]"),
+    )?;
+    let out = said(&project.check()?);
+    let why =
+        "dead-code: the result cannot be trusted: Fallow cannot use the layers of the project";
+    assert!(out.contains(why) && out.contains("undefined zone"), "{out}");
+    Ok(())
+}
+
+const CANNOT: &str =
+    "dead-code: the layers of this file cannot be read, so no import is judged by them: ";
+
+/// Fallow knows the zones of a preset only for the settings at the root.
+#[test]
+fn a_preset_is_read_at_the_root_and_told_in_a_package() -> Fine {
+    let preset = r#"{ "boundaries": { "preset": "hexagonal",
+      "zones": [{ "name": "money", "patterns": ["packages/shared/src/money.ts"] },
+        { "name": "domain", "root": "./packages/shared", "patterns": ["src/text.ts"] }],
+      "rules": [{ "from": "money", "allow": ["ports"] }] } }"#;
+    let mut project = Project::new("dead-layers-preset")?;
+    project.write(".fallowrc.json", preset)?;
+    project.commit()?;
+    import_text(&project)?;
+    project.names(&[AGAINST])?;
+    project.commit()?;
+    project.write("packages/shared/.fallowrc.json", preset)?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    let out = said(&project.check()?);
+    let both = format!("{CANNOT}.fallowrc.json, packages/shared/.fallowrc.json");
+    assert!(out.contains(&both) && !out.contains("trusted"), "{out}");
+    Ok(())
+}
+
+#[test]
+fn settings_that_are_no_json_or_name_no_zone_are_told() -> Fine {
+    let mut project = Project::new("dead-layers-unread")?;
+    project.write(".fallowrc.json", "{ nope")?;
+    let nameless = r#"{ "boundaries": { "zones": [{ "patterns": ["src/text.ts"] }] } }"#;
+    project.write("packages/shared/.fallowrc.json", nameless)?;
+    project.commit()?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    let out = said(&project.check()?);
+    let both = format!("{CANNOT}.fallowrc.json, packages/shared/.fallowrc.json");
+    assert!(out.contains(&both), "{out}");
+    Ok(())
+}
+
 /// After a change of branch, Git leaves the ignored files of a package that this branch does not have.
 #[test]
 fn a_folder_with_only_ignored_files_is_no_package_that_misses_its_manifest() -> Fine {
