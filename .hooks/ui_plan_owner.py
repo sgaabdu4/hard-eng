@@ -209,6 +209,27 @@ def _surface_items(tail: str, parts: bool = False) -> list[str] | None:
     return [*items, tail[start:]]
 
 
+def full_routes(plan_text: str) -> list[str]:
+    """The routes after `full:` on the plan's `Capture:` line, the pages whose full data state needs its own capture; the word without `:` and a route is prose."""
+    line = next(
+        (
+            line
+            for line in reference_section(plan_text).splitlines()
+            if line.startswith("Capture:")
+        ),
+        "",
+    )
+    _, _, tail = line.replace("`full`", "full").partition(" full: ")
+    routes: list[str] = []
+    for item in _surface_items((_surface_items(tail, parts=True) or [""])[0]) or []:
+        if not (text := item.strip()) or not (route := _route_token(text)).startswith(
+            "/"
+        ):
+            break
+        routes.append(route)
+    return list(dict.fromkeys(routes))
+
+
 def surface_routes_or_problem(plan_text: str) -> tuple[list[str], str | None]:
     """The routes named on the plan's `Surface:` line, or a syntax refusal when a backtick is unclosed or a route item follows a `rendered by` part."""
     return section_routes(reference_section(plan_text))

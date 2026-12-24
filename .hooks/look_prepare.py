@@ -8,6 +8,7 @@ from project_files import keeping
 from ui_needs import (
     RouteGroup,
     UiEvidence,
+    full_command,
     group_page,
     head_evidence,
     missing_text,
@@ -115,6 +116,18 @@ def prepare(root: Path, argv: list[str]) -> int:
 
     args, given = _parse(argv)
     missing = [group for group in _evidence(root).groups if group.problem]
+    if full := [group for group in missing if group.full]:
+        raise ValueError(
+            "look prepare: the plan names a full data state, which only you can load; first "
+            + "; ".join(
+                full_command(
+                    group,
+                    f" --state {args.state}" if args.state else "",
+                    lambda page: page_url(args.url, page),
+                )
+                for group in full
+            )
+        )
     pages = [(group, group_page(group.routes, given)) for group in missing]
     if unset := [group.routes[0] for group, page in pages if page is None]:
         raise ValueError(
