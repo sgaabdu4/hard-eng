@@ -22,7 +22,7 @@ Deliverables: None
 - Task message, "Old gaps must be recordable debt (HE-DEBT-SHRINK-ONLY)" and "new pages are refused": In scope — A recorded page passes and a new page fails
 - Builder rules, "count what it would report on this repository and on its two skill submodules": In scope — The count on this repository and its two submodules is in Verification
 - Issue, "The same project gives the same findings with Claude, Codex and Antigravity.": In scope — The rule reads files only, and no agent name
-- A count of the new rule on installed private projects: In scope — The count is in Verification
+- A count of the new rule on installed private projects: In scope — The count on installed private projects is in Verification
 - Part 4, "exactly one", the page with two templates: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator ruling, 24 Dec 2026: "Each other part of #1718 stays an open row with a reason." Why it is open: a page frame that holds a list with a side panel is two parts of the layer `template`, and one inside the other is right. Two that show in turn, one for loading and one for data, are right too.
 - Part 4, a pop-up uses the one dialog part: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator ruling, 24 Dec 2026: "Each other part of #1718 stays an open row with a reason." Why it is open: it needs its own reader of pop-ups. A base `<dialog>` on a screen is a finding today.
 - Part 4, a page body holds no local component that draws something: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); coordinator ruling, 24 Dec 2026: "Each other part of #1718 stays an open row with a reason." Why it is open: it would refuse most installed pages, so it needs a count first. Styled local components are a finding today.
@@ -109,6 +109,7 @@ A page can use a template in its own package, in a package above it, or in a pac
 - [x] Logic: A recorded page passes and a new page fails → `tests/test_ui_page_template.py::test_a_recorded_page_passes_and_a_new_page_fails`
 - [x] Logic: The rule reads files only, and no agent name → N/A — no agent name is an input of `.hooks/ui_page_template.py`; read the module.
 - [x] Logic: The count on this repository and its two submodules is in Verification → N/A — one run of the rule on the three trees.
+- [x] Logic: The count on installed private projects is in Verification → N/A — one run of the rule on the 34 installed projects.
 - [x] Logic: The rules file tells the new finding → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
 
 ## Baseline + execution
