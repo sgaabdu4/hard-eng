@@ -392,3 +392,33 @@ fn whole_judges_no_file_of_a_skill_but_scans_it_and_names_them() -> Fine {
     }
     Ok(())
 }
+
+#[test]
+fn a_changed_file_of_a_skill_in_a_package_with_no_test_stops_no_run() -> Fine {
+    let mut repo = ws::ready("foreign-no-test")?;
+    let installed = "packages/app-two/.claude/skills/one/a.mjs";
+    for test in ["words.test.ts", "counter.test.ts"] {
+        fs::remove_file(repo.root.join("packages/app-two/src").join(test))?;
+    }
+    put(&repo, &[(installed, "export const one = 1;\n")])?;
+    commit(&mut repo)?;
+    repo.append(installed, "export const two = 2;\n")?;
+    repo.append("packages/shared/src/money.ts", MORE)?;
+    let checked = said(&repo, "check", 0)?;
+    assert!(checked.contains(SKILLS), "{checked}");
+    let verified = said(&repo, "verify", 0)?;
+    assert!(verified.contains(SKILLS), "{verified}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_of_a_skill_that_a_test_imports_gives_no_stored_pass() -> Fine {
+    let repo = lone("foreign-store", &[(SCRIPT, "export const two = 2;\n")])?;
+    let test = "import { expect, test } from \"bun:test\";\nimport { two } from \"../.agents/skills/one/scripts/a.mjs\";\n\ntest(\"two\", () => {\n  expect(two).toBe(2);\n});\n";
+    put(&repo, &[("src/two.test.ts", test)])?;
+    said(&repo, "verify", 0)?;
+    put(&repo, &[(SCRIPT, "export const two = 3;\n")])?;
+    let told = said(&repo, "verify", 1)?;
+    assert!(told.contains("src/two.test.ts"), "{told}");
+    Ok(())
+}
