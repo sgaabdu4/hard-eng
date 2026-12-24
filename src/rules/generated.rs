@@ -40,8 +40,7 @@ const LEADS: [&str; 8] = [
 ];
 
 /// The words of each tool after such a lead. A header line has no further words of a sentence behind them.
-const WORDS: [&str; 22] = [
-    "generated code - do not modify",
+const WORDS: [&str; 21] = [
     "generated code - do not modify by hand",
     "generated code. do not modify",
     "generated file - do not edit",
@@ -98,7 +97,7 @@ fn has_header(comments: &str) -> bool {
     comments.lines().any(|line| {
         let text = line.trim_matches(is_mark);
         let goes_on = is_open && text.starts_with(char::is_lowercase);
-        is_open = !text.is_empty() && !line.trim_start().starts_with("#!") && !line.ends_with("*/");
+        is_open = !text.is_empty() && !line.ends_with("*/");
         !goes_on && is_header(line)
     })
 }
