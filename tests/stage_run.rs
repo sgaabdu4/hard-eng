@@ -8,8 +8,7 @@ use fake_host::{Reply, serve};
 use hard_eng::check::Keys;
 use hard_eng::host::{Host, Limits, Stop};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
-use hard_eng::stage::{Class, identity};
-use hard_eng::stage_host::job_spec;
+use hard_eng::stage::Class;
 use hard_eng::stage_run::{
     Event, Fault, Owners, Place, Push, class_of, event, known_jobs, report, run,
 };
@@ -845,7 +844,21 @@ fn reported_in(
     listed: Option<Vec<&'static str>>,
     project: &Path,
 ) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
-    reported_with(repo, world, push, listed, project, no_owner())
+    let keys = || {
+        Ok(Keys {
+            tree: repo.tree.clone(),
+            jobs: BOTH
+                .iter()
+                .map(|job| ((*job).to_owned(), Ok(record_key(repo, job))))
+                .collect(),
+            refused: None,
+        })
+    };
+    let owners = Owners {
+        check: &|_, _| keys(),
+        verify: &|_, _, _| keys(),
+    };
+    reported_with(repo, world, push, listed, project, owners)
 }
 
 fn reported_with(
@@ -1462,7 +1475,7 @@ fn the_archive_print_says_not_read_for_a_failed_download_and_counts_json_records
             "archive verify attempt 1: expired"
         ]
     );
-    let record = earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?.to_json()?;
+    let record = earlier_record(&repo, "js-lint", &RECORDS_PATHS)?.to_json()?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     writer.add_directory("records/", options)?;
@@ -1515,21 +1528,12 @@ fn a_push_of_more_than_1000_commits_says_more_than_1000() -> Result<(), Box<dyn 
     Ok(())
 }
 
-fn earlier_record(
-    repo: &Repo,
-    job: &str,
-    class: Class,
-    paths: &[&str],
-) -> Result<Record, Box<dyn Error>> {
-    let spec = job_spec(
-        &repo.root,
-        &repo.tree,
-        ".github/workflows/ci.yml",
-        "tools.lock.json",
-        job,
-        class,
-        Vec::new(),
-    )?;
+fn record_key(repo: &Repo, job: &str) -> String {
+    let text = format!("owner {job} {} {}", repo.tree, repo.before);
+    hard_eng::tools::sha256_hex(text.as_bytes())
+}
+
+fn earlier_record(repo: &Repo, job: &str, paths: &[&str]) -> Result<Record, Box<dyn Error>> {
     Ok(Record {
         kind: Kind::CheckJob { job: job.into() },
         writer: Writer::CiRun {
@@ -1542,7 +1546,7 @@ fn earlier_record(
             base: repo.before.clone(),
             paths: paths.iter().map(|path| (*path).to_owned()).collect(),
         },
-        inputs: identity(&spec, &repo.tree, &repo.before),
+        inputs: record_key(repo, job),
         result: Outcome::Success,
         evidence: Evidence::ToolReport {
             path: "report".into(),
@@ -1553,13 +1557,9 @@ fn earlier_record(
 fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
-    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+    for job in BOTH {
         writer.start_file(format!("records/{job}.json"), options)?;
-        writer.write_all(
-            earlier_record(repo, job, class, paths)?
-                .to_json()?
-                .as_bytes(),
-        )?;
+        writer.write_all(earlier_record(repo, job, paths)?.to_json()?.as_bytes())?;
     }
     let job = |name: &str| {
         json!({
@@ -1602,15 +1602,16 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
     })
 }
 
+const BOTH: [&str; 2] = ["js-lint", "js-test"];
 const RECORDS_PATHS: [&str; 1] = ["proj/a.txt"];
 
 fn padded_archive(repo: &Repo, pads: usize, filler: u64) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_level(Some(1));
-    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
+    for job in BOTH {
         writer.start_file(format!("records/{job}.json"), options)?;
         writer.write_all(
-            earlier_record(repo, job, class, &RECORDS_PATHS)?
+            earlier_record(repo, job, &RECORDS_PATHS)?
                 .to_json()?
                 .as_bytes(),
         )?;
@@ -1633,15 +1634,13 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
     let repo = repo("stage-run-caps")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
     let mut records = 0;
-    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
-        records += earlier_record(&repo, job, class, &RECORDS_PATHS)?
-            .to_json()?
-            .len() as u64;
+    for job in BOTH {
+        records += earlier_record(&repo, job, &RECORDS_PATHS)?.to_json()?.len() as u64;
     }
     let cap = 64 * 1024 * 1024;
     let mut good = Vec::new();
-    for (job, class) in [("js-lint", Class::Tree), ("js-test", Class::Diff)] {
-        let record = earlier_record(&repo, job, class, &RECORDS_PATHS)?;
+    for job in BOTH {
+        let record = earlier_record(&repo, job, &RECORDS_PATHS)?;
         good.push((
             format!("records/{job}.json"),
             record.to_json()?.into_bytes(),
@@ -1649,7 +1648,7 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
     }
     let failed = Record {
         result: Outcome::Failure,
-        ..earlier_record(&repo, "js-lint", Class::Tree, &RECORDS_PATHS)?
+        ..earlier_record(&repo, "js-lint", &RECORDS_PATHS)?
     }
     .to_json()?;
     let mut rows = vec![
@@ -1891,16 +1890,14 @@ fn keys_in_place(lines: &[String]) -> bool {
     })
 }
 
-const BOTH: [(&str, Class); 2] = [("js-lint", Class::Tree), ("js-test", Class::Diff)];
-
 fn records_archive(repo: &Repo, folders: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     for folder in folders {
-        for (job, class) in BOTH {
+        for job in BOTH {
             writer.start_file(format!("{folder}/{job}.json"), options)?;
             writer.write_all(
-                earlier_record(repo, job, class, &RECORDS_PATHS)?
+                earlier_record(repo, job, &RECORDS_PATHS)?
                     .to_json()?
                     .as_bytes(),
             )?;
@@ -1952,7 +1949,7 @@ fn each_job_of_the_list_prints_one_key_line_for_its_record_side() -> Result<(), 
             Some(vec!["js-lint", "js-test"]),
             &repo.root,
         )?;
-        let want = BOTH.map(|(job, _)| format!("key {job}: {said}"));
+        let want = BOTH.map(|job| format!("key {job}: {said}"));
         if key_lines(&lines) != want || !keys_in_place(&lines) {
             wrong.push(format!("{case}: got {lines:#?}, want {want:?}"));
         }
@@ -1994,16 +1991,17 @@ fn the_key_line_of_a_job_with_a_record_compares_it_with_the_key_of_its_owner()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-owner")?;
     let mut wrong = Vec::new();
-    for (job, class) in BOTH {
-        wrong.extend(owner_rows(&repo, job, class)?);
+    for job in BOTH {
+        wrong.extend(owner_rows(&repo, job)?);
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
 
-fn owner_rows(repo: &Repo, job: &str, class: Class) -> Result<Vec<String>, Box<dyn Error>> {
+fn owner_rows(repo: &Repo, job: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let push = push_of(repo, &repo.pushed, Some(&repo.before))?;
-    let record = earlier_record(repo, job, class, &RECORDS_PATHS)?;
+    let diff = class_of(job) == Some(Class::Diff);
+    let record = earlier_record(repo, job, &RECORDS_PATHS)?;
     let key = record.inputs.clone();
     let other = "2".repeat(64);
     let tree = repo.tree.clone();
@@ -2044,9 +2042,10 @@ fn owner_rows(repo: &Repo, job: &str, class: Class) -> Result<Vec<String>, Box<d
             "the record names another base and the owner key",
             moved(None, Some(A40)),
             Ok(keys_of(&tree, &[(job, Ok(&key))], None)),
-            match class {
-                Class::Diff => "key equal: no, other base",
-                _ => "key equal: yes",
+            if diff {
+                "key equal: no, other base"
+            } else {
+                "key equal: yes"
             },
         ),
         (
@@ -2118,13 +2117,25 @@ fn owner_rows(repo: &Repo, job: &str, class: Class) -> Result<Vec<String>, Box<d
                 verify: &|project, before, _| owner("js-test", project, before),
             },
         )?;
-        let want = BOTH.map(|(name, _)| {
+        let verdict = match want {
+            "key equal: yes" => "covered by run 200 attempt 1",
+            "key equal: no, other tree" => "run other-tree",
+            "key equal: no, other base" if diff => "run other-base",
+            "key equal: no, other base" | "key equal: no, other inputs" => "run other-inputs",
+            _ => "run inputs-unknown",
+        };
+        let verdict = format!("job {job}: {verdict}");
+        let want = BOTH.map(|name| {
             let said = if name == job { want } else { "no record" };
             format!("key {name}: {said}")
         });
-        if key_lines(&lines) != want || !keys_in_place(&lines) || *asked.borrow() != [job] {
+        if key_lines(&lines) != want
+            || !keys_in_place(&lines)
+            || !lines.contains(&verdict)
+            || *asked.borrow() != [job]
+        {
             wrong.push(format!(
-                "{job}, {case}: asked {:?}, got {lines:#?}, want {want:?}",
+                "{job}, {case}: asked {:?}, got {lines:#?}, want {want:?} and {verdict}",
                 asked.borrow()
             ));
         }
@@ -2137,15 +2148,11 @@ fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-asked")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
-    let checks = [("js-format", Class::Tree), ("js-lint", Class::Tree)];
-    let tests = [
-        ("js-test", Class::Diff),
-        ("changed-lines-covered", Class::Diff),
-    ];
+    let jobs = ["js-format", "js-lint", "js-test", "changed-lines-covered"];
     let mut full = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for (job, class) in checks.into_iter().chain(tests) {
-        let record = earlier_record(&repo, job, class, &RECORDS_PATHS)?;
+    for job in jobs {
+        let record = earlier_record(&repo, job, &RECORDS_PATHS)?;
         let options = zip::write::SimpleFileOptions::default();
         writer.start_file(format!("records/{job}.json"), options)?;
         writer.write_all(record.to_json()?.as_bytes())?;
@@ -2161,12 +2168,7 @@ fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its
             &repo,
             world,
             &push,
-            Some(vec![
-                "js-format",
-                "js-lint",
-                "js-test",
-                "changed-lines-covered",
-            ]),
+            Some(jobs.to_vec()),
             &repo.root,
             Owners {
                 check: &|_, _| ask(&check),
@@ -2193,7 +2195,7 @@ fn the_owner_of_the_verify_keys_gets_the_reports_of_the_run_tree_from_the_verify
         }
         Ok(writer.finish()?.into_inner())
     };
-    let record = earlier_record(&repo, "js-test", Class::Diff, &RECORDS_PATHS)?.to_json()?;
+    let record = earlier_record(&repo, "js-test", &RECORDS_PATHS)?.to_json()?;
     let named = |tree: &str, folder: &str| format!("{tree}/{folder}/lcov.info");
     let mut world = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
     world.blob = Some(archive(&[(
@@ -2474,7 +2476,7 @@ fn a_job_whose_inputs_are_not_read_also_prints_its_key_line() -> Result<(), Box<
     assert!(
         lines.contains(&"job js-lint: run inputs-not-read".to_owned())
             && key_lines(&lines)
-                == BOTH.map(|(job, _)| {
+                == BOTH.map(|job| {
                     format!("key {job}: no record, the job of a request run is not read")
                 })
             && keys_in_place(&lines),
@@ -4673,12 +4675,14 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
         let program = command::program()?;
         let (code, out, err) = stage_program(program, &repo, &project, world.clone(), &dir, keep)?;
         assert_eq!(code, Some(0), "{err}");
-        Ok(key_lines(
-            &out.lines().map(str::to_owned).collect::<Vec<_>>(),
-        ))
+        Ok(out
+            .lines()
+            .filter(|line| line.starts_with("job ") || line.starts_with("key "))
+            .map(str::to_owned)
+            .collect())
     };
-    let said = |word: &str| {
-        [
+    let said = |verdict: &str, word: &str| {
+        let jobs = [
             "js-format",
             "js-lint",
             "switch-offs-added",
@@ -4686,12 +4690,20 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
             "js-types",
             "js-test",
             "changed-lines-covered",
-        ]
-        .map(|job| format!("key {job}: key equal: {word}"))
+        ];
+        let verdicts = jobs.map(|job| format!("job {job}: {verdict}"));
+        let keys = jobs.map(|job| format!("key {job}: key equal: {word}"));
+        [verdicts, keys].concat()
     };
-    assert_eq!(printed("first")?, said("yes"));
+    assert_eq!(
+        printed("first")?,
+        said("covered by run 200 attempt 1", "yes")
+    );
     std::fs::create_dir_all(repo.root.join("target/debug"))?;
     std::fs::write(repo.root.join("target/debug/program"), "built")?;
-    assert_eq!(printed("second")?, said("no, other inputs"));
+    assert_eq!(
+        printed("second")?,
+        said("run other-inputs", "no, other inputs")
+    );
     Ok(())
 }

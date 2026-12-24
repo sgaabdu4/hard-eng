@@ -18,8 +18,13 @@ fn job(name: &str, class: Class) -> JobSpec {
         class,
         definition: format!("definition-of-{name}"),
         tools: "tool-pins-1".into(),
+        key: Some(owner_key(name)),
         scope: vec!["unit-a".into(), "unit-b".into()],
     }
+}
+
+fn owner_key(name: &str) -> String {
+    format!("owner-key-of-{name}")
 }
 
 fn now(stage: Stage, run_id: &str, base: &str) -> Now {
@@ -65,7 +70,7 @@ fn trusted(job: &JobSpec, stage: Stage, run_id: &str, base: &str) -> Prior {
                 base: base.into(),
                 paths: vec!["unit-a/source.txt".into()],
             },
-            inputs: identity(job, TREE, base),
+            inputs: owner_key(&job.name),
             result: Outcome::Success,
             evidence: Evidence::HostRun {
                 url: "https://ci.example.invalid/run".into(),
@@ -172,11 +177,7 @@ fn verdict_words(verdicts: &[Verdict]) -> Vec<String> {
 }
 
 fn rehash(now: &Now, spec: &JobSpec, prior: &mut Prior) {
-    let wanted = identity(spec, &now.tree, &now.base);
-    prior.witness.inputs = Some(wanted.clone());
-    if let Found::Record(record) = &mut prior.found {
-        record.inputs = wanted;
-    }
+    prior.witness.inputs = Some(identity(spec, &now.tree, &now.base));
 }
 
 fn change_record(prior: &mut Prior, change: impl FnOnce(&mut Record)) {
@@ -378,12 +379,9 @@ fn a_changed_tool_pin_runs_again() {
 }
 
 #[test]
-fn a_record_that_names_the_wanted_identity_does_not_cover_other_host_inputs() {
+fn a_record_that_names_the_owner_key_does_not_cover_other_host_inputs() {
     let release_source = job("release-source", Class::Diff);
-    let mut prior = base_push_prior(&release_source);
-    if let Found::Record(record) = &mut prior.found {
-        record.inputs = identity(&release_source, TREE, RELEASE_BASE);
-    }
+    let prior = base_push_prior(&release_source);
     assert_eq!(
         plan(
             &release_request(),
@@ -398,12 +396,7 @@ fn a_record_that_names_the_wanted_identity_does_not_cover_other_host_inputs() {
     ];
     for change in changes {
         assert_eq!(
-            planted(|_, spec, prior| {
-                change(spec);
-                if let Found::Record(record) = &mut prior.found {
-                    record.inputs = identity(spec, TREE, PUSH_BASE);
-                }
-            }),
+            planted(|_, spec, _| change(spec)),
             vec![run("lint", Reason::OtherInputs)]
         );
     }
@@ -414,6 +407,27 @@ fn a_record_whose_inputs_disagree_with_the_host_runs_again() {
     assert_eq!(
         planted_record(|record| record.inputs = "other-identity".into()),
         vec![run("lint", Reason::OtherInputs)]
+    );
+}
+
+#[test]
+fn a_record_that_names_the_host_side_identity_and_not_the_owner_key_runs_again() {
+    for class in [Class::Tree, Class::Diff] {
+        let words = planted(|now, spec, prior| {
+            spec.class = class;
+            rehash(now, spec, prior);
+            let host_side = identity(spec, &now.tree, &now.base);
+            change_record(prior, |record| record.inputs = host_side);
+        });
+        assert_eq!(words, vec![run("lint", Reason::OtherInputs)], "{class:?}");
+    }
+}
+
+#[test]
+fn a_job_whose_owner_gives_no_key_runs() {
+    assert_eq!(
+        planted(|_, spec, _| spec.key = None),
+        vec![run("lint", Reason::InputsUnknown)]
     );
 }
 
@@ -560,9 +574,6 @@ fn as_diff_over_an_empty_base(now: &mut Now, spec: &mut JobSpec, prior: &mut Pri
     spec.class = Class::Diff;
     now.base = String::new();
     prior.witness.inputs = Some(identity(spec, TREE, ""));
-    if let Found::Record(record) = &mut prior.found {
-        record.inputs = identity(spec, TREE, "");
-    }
 }
 
 #[test]
@@ -630,7 +641,7 @@ fn an_empty_required_fact_runs_the_job() {
 
 #[test]
 fn an_empty_field_of_any_type_runs_the_job_beside_a_trusted_run() {
-    let rows: [(&str, PlantedChange); 31] = [
+    let rows: [(&str, PlantedChange); 32] = [
         ("now repository", |now, _, _| now.repo = String::new()),
         ("now workflow", |now, _, _| now.workflow = String::new()),
         ("now run id", |now, _, _| now.run_id = String::new()),
@@ -653,6 +664,10 @@ fn an_empty_field_of_any_type_runs_the_job_beside_a_trusted_run() {
             spec.class = Class::Diff;
             spec.tools = String::new();
             rehash(now, spec, prior);
+        }),
+        ("job key on both sides", |_, spec, prior| {
+            spec.key = Some(String::new());
+            change_record(prior, |record| record.inputs = String::new());
         }),
         ("job scope entry", |_, spec, _| {
             spec.scope.push(String::new())

@@ -279,9 +279,25 @@ fn earlier_identity(name: &str, class: Class, tree: &str, base: &str) -> String 
         class,
         definition: digest_of(tree, WORKFLOW),
         tools: digest_of(tree, TOOL_LOCK),
+        key: None,
         scope: Vec::new(),
     };
     identity(&spec, tree, base)
+}
+
+fn owner_key(name: &str, tree: &str, base: &str) -> String {
+    sha256_hex(format!("owner {name} {tree} {base}").as_bytes())
+}
+
+fn planned(now: &Now, specs: &[JobSpec], priors: &BTreeMap<String, Vec<Prior>>) -> Vec<String> {
+    let keyed: Vec<JobSpec> = specs
+        .iter()
+        .map(|spec| JobSpec {
+            key: Some(owner_key(&spec.name, &now.tree, &now.base)),
+            ..spec.clone()
+        })
+        .collect();
+    words(&plan(now, &keyed, priors))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -375,7 +391,6 @@ fn facts_of(earlier: Earlier) -> Facts {
 
 fn written_record(
     job: &str,
-    class: Class,
     commits: &Commits,
     facts: &Facts,
     result: Outcome,
@@ -393,7 +408,7 @@ fn written_record(
             base: commits.base.clone(),
             paths: vec!["src/a.txt".into()],
         },
-        inputs: earlier_identity(job, class, &head_tree, &commits.base),
+        inputs: owner_key(job, &head_tree, &commits.base),
         result,
         evidence: Evidence::ToolReport {
             path: "report".into(),
@@ -508,8 +523,8 @@ fn world(
     let mut archives: BTreeMap<u64, Vec<(String, Vec<u8>)>> =
         BTreeMap::from([(CHECK_ARCHIVE, Vec::new()), (VERIFY_ARCHIVE, Vec::new())]);
     if let Some(result) = written_override.or(facts.written) {
-        for (job, class) in jobs {
-            let record = written_record(job, *class, commits, &facts, result)?;
+        for (job, _) in jobs {
+            let record = written_record(job, commits, &facts, result)?;
             let id = if hard_eng::jobs::host_job(job) == Some("verify") {
                 VERIFY_ARCHIVE
             } else {
@@ -584,14 +599,9 @@ fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<
     }
     let mut archives: BTreeMap<u64, Vec<(String, Vec<u8>)>> =
         SECOND_ARCHIVES.map(|id| (id, Vec::new())).into();
-    for (job, class) in jobs {
-        let mut record = written_record(
-            job,
-            *class,
-            commits,
-            &facts_of(Earlier::Passed),
-            Outcome::Success,
-        )?;
+    for (job, _) in jobs {
+        let mut record =
+            written_record(job, commits, &facts_of(Earlier::Passed), Outcome::Success)?;
         record.writer = Writer::CiRun {
             workflow: WORKFLOW.into(),
             run_id: SECOND_RUN.to_string(),
@@ -862,7 +872,7 @@ fn decide_through_host(
     let specs = vec![spec.clone()];
     let gathered = gather(&ask(commits, &candidates, &specs), &host);
     assert_eq!(strays(&state), Vec::<String>::new());
-    Ok((words(&plan(now, &specs, &gathered.priors)), gathered.gaps))
+    Ok((planned(now, &specs, &gathered.priors), gathered.gaps))
 }
 
 #[test]
@@ -940,12 +950,12 @@ fn a_changed_input_gives_run_with_the_reason_that_names_it() -> Result<(), Box<d
 }
 
 #[test]
-fn a_record_written_for_a_closed_request_with_another_base_covers_only_a_tree_job()
+fn a_record_written_for_a_closed_request_with_another_base_covers_no_job()
 -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-closed-base")?;
     let head_tree = tree(&commits, &commits.head)?;
     for (class, want) in [
-        (Class::Tree, format!("{LINT}: covered by {RUN} attempt 1")),
+        (Class::Tree, format!("{LINT}: run other-inputs")),
         (Class::Diff, format!("{LINT}: run other-base")),
     ] {
         let spec = wanted(
@@ -964,15 +974,10 @@ fn a_record_written_for_a_closed_request_with_another_base_covers_only_a_tree_jo
             None,
         )?;
         open.pulls[0]["number"] = json!(11);
-        let mut closed = written_record(
-            LINT,
-            class,
-            &commits,
-            &facts_of(Earlier::Passed),
-            Outcome::Success,
-        )?;
+        let mut closed =
+            written_record(LINT, &commits, &facts_of(Earlier::Passed), Outcome::Success)?;
         closed.subject.base = commits.other_base.clone();
-        closed.inputs = earlier_identity(LINT, class, &head_tree, &commits.other_base);
+        closed.inputs = owner_key(LINT, &head_tree, &commits.other_base);
         open.blobs.insert(
             CHECK_ARCHIVE,
             zip_of(&[(
@@ -1062,9 +1067,7 @@ fn oracle_prior(
     let facts = facts_of(earlier);
     let head_tree = tree(commits, &commits.head)?;
     let found = match facts.written {
-        Some(result) => Found::Record(Box::new(written_record(
-            name, class, commits, &facts, result,
-        )?)),
+        Some(result) => Found::Record(Box::new(written_record(name, commits, &facts, result)?)),
         None => Found::NoArtifact,
     };
     let scope = match &found {
@@ -1143,7 +1146,7 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
                         *current = world(&commits, &[(LINT, class)], earlier, shape, None)?;
                     }
                     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-                    let got = words(&plan(&now, &specs, &gathered.priors));
+                    let got = planned(&now, &specs, &gathered.priors);
                     let mut oracle = BTreeMap::new();
                     if shape == Shape::Whole {
                         oracle.insert(
@@ -1151,7 +1154,7 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
                             vec![oracle_prior(&commits, LINT, class, earlier)?],
                         );
                     }
-                    let expected = words(&plan(&now, &specs, &oracle));
+                    let expected = planned(&now, &specs, &oracle);
                     let want_gaps: Vec<Gap> = first_gap(earlier, shape)
                         .into_iter()
                         .map(|(job, fact)| gap_of(&commits.head, job, fact))
@@ -1187,7 +1190,7 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
         "{} of {rows} rows wrong: {wrong:#?}",
         wrong.len()
     );
-    assert_eq!(verdicts.get("covered"), Some(&3), "{verdicts:?}");
+    assert_eq!(verdicts.get("covered"), Some(&2), "{verdicts:?}");
     for reason in [
         "run no-prior",
         "run other-tree",
@@ -1255,7 +1258,7 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
             .collect::<Result<Vec<_>, _>>()?;
         let gathered = gather(&ask(&commits, &heads, &specs), &host);
         assert_eq!(
-            words(&plan(&now, &specs, &gathered.priors)),
+            planned(&now, &specs, &gathered.priors),
             names
                 .iter()
                 .map(|name| format!("{name}: covered by {RUN} attempt 1"))
@@ -1316,13 +1319,7 @@ fn no_record(prior: &mut Prior, found: Found) {
 fn record_blob(commits: &Commits, names: &[(&str, &str)]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut files = Vec::new();
     for (file, job) in names {
-        let record = written_record(
-            job,
-            Class::Tree,
-            commits,
-            &facts_of(Earlier::Passed),
-            Outcome::Success,
-        )?;
+        let record = written_record(job, commits, &facts_of(Earlier::Passed), Outcome::Success)?;
         files.push(((*file).to_owned(), record.to_json()?.into_bytes()));
     }
     zip_of(&files)
@@ -1436,7 +1433,7 @@ fn fact_rows() -> Vec<FactRow> {
                     newest: 2,
                     ..facts_of(Earlier::Passed)
                 };
-                let record = written_record(LINT, Class::Tree, c, &second, Outcome::Success)?;
+                let record = written_record(LINT, c, &second, Outcome::Success)?;
                 w.runs["workflow_runs"][0]["run_attempt"] = json!(2);
                 w.jobs["jobs"][0]["run_attempt"] = json!(2);
                 w.artifacts["artifacts"][0]["name"] = json!("records-check-2");
@@ -1483,13 +1480,7 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the archive holds a report beside the record",
             edit: |w, c| {
-                let record = written_record(
-                    LINT,
-                    Class::Tree,
-                    c,
-                    &facts_of(Earlier::Passed),
-                    Outcome::Success,
-                )?;
+                let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 w.blobs.insert(
                     CHECK_ARCHIVE,
                     zip_of(&[
@@ -1507,13 +1498,7 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the archive holds a JSON file that is not a record beside the record",
             edit: |w, c| {
-                let record = written_record(
-                    LINT,
-                    Class::Tree,
-                    c,
-                    &facts_of(Earlier::Passed),
-                    Outcome::Success,
-                )?;
+                let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 w.blobs.insert(
                     CHECK_ARCHIVE,
                     zip_of(&[
@@ -1531,13 +1516,8 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the record holds fewer paths than the request changed",
             edit: |w, c| {
-                let mut record = written_record(
-                    LINT,
-                    Class::Tree,
-                    c,
-                    &facts_of(Earlier::Passed),
-                    Outcome::Success,
-                )?;
+                let mut record =
+                    written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 record.subject.paths = vec!["src/other.txt".into()];
                 w.blobs.insert(
                     CHECK_ARCHIVE,
@@ -1593,13 +1573,7 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the record entry is longer than the record limit",
             edit: |w, c| {
-                let record = written_record(
-                    LINT,
-                    Class::Tree,
-                    c,
-                    &facts_of(Earlier::Passed),
-                    Outcome::Success,
-                )?;
+                let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 let mut text = vec![b' '; 8 * 1024 * 1024 + 1];
                 text.extend(record.to_json()?.into_bytes());
                 w.blobs.insert(
@@ -1613,13 +1587,7 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the job file is a link entry",
             edit: |w, c| {
-                let record = written_record(
-                    LINT,
-                    Class::Tree,
-                    c,
-                    &facts_of(Earlier::Passed),
-                    Outcome::Success,
-                )?;
+                let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
                 writer.add_symlink(
                     "records/js-lint.json",
@@ -1667,7 +1635,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             *current = changed;
         }
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-        let got = words(&plan(&now, &specs, &gathered.priors));
+        let got = planned(&now, &specs, &gathered.priors);
         let mut oracle = BTreeMap::new();
         let (gap, change) = match row.then {
             Then::Gap(job, fact) => (Some((job, fact)), None),
@@ -1683,7 +1651,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             .into_iter()
             .map(|(job, fact)| gap_of(&commits.head, job, fact))
             .collect();
-        let expected = words(&plan(&now, &specs, &oracle));
+        let expected = planned(&now, &specs, &oracle);
         if gathered.gaps != want_gaps {
             wrong.push(format!(
                 "{}: gaps {:?}, want {want_gaps:?}",
@@ -1757,7 +1725,7 @@ fn a_list_reply_is_whole_only_when_its_link_headers_prove_no_next_page()
             *current = changed;
         }
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-        let got = words(&plan(&now, &specs, &gathered.priors));
+        let got = planned(&now, &specs, &gathered.priors);
         let want = if want_gaps.is_empty() {
             vec![format!("{LINT}: covered by {RUN} attempt 1")]
         } else {
@@ -1797,8 +1765,8 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
     )?];
     let now = now_for(&commits, &commits.head, &commits.base)?;
     let passed = facts_of(Earlier::Passed);
-    let record = written_record(LINT, Class::Tree, &commits, &passed, Outcome::Success)?;
-    let failed = written_record(LINT, Class::Tree, &commits, &passed, Outcome::Failure)?;
+    let record = written_record(LINT, &commits, &passed, Outcome::Success)?;
+    let failed = written_record(LINT, &commits, &passed, Outcome::Failure)?;
     let good = vec![(
         "records/js-lint.json".to_owned(),
         record.to_json()?.into_bytes(),
@@ -1808,11 +1776,11 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
         if let Some(found) = found {
             no_record(&mut prior, found);
         }
-        Ok(words(&plan(
+        Ok(planned(
             &now,
             &specs,
             &BTreeMap::from([(LINT.to_owned(), vec![prior])]),
-        )))
+        ))
     };
     let mut rows = vec![(
         "a stored record of exactly 8 MiB",
@@ -1844,7 +1812,7 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
             *current = changed;
         }
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-        let got = words(&plan(&now, &specs, &gathered.priors));
+        let got = planned(&now, &specs, &gathered.priors);
         if got != want || !gathered.gaps.is_empty() {
             wrong.push(format!(
                 "{fact}: got {got:?} {:?}, want {want:?}",
@@ -1899,7 +1867,7 @@ fn a_job_the_adapter_cannot_judge_from_its_record_alone_runs() -> Result<(), Box
     assert_eq!(strays(&state), Vec::<String>::new());
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
-        words(&plan(&now, &specs, &gathered.priors)),
+        planned(&now, &specs, &gathered.priors),
         vec![
             format!("{analyze}: run record-unreadable"),
             "unknown-job: run no-prior".to_owned()
@@ -1943,7 +1911,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
     };
     let gathered = gather(&absent_pin, &host);
     assert_eq!(
-        words(&plan(&now, &specs, &gathered.priors)),
+        planned(&now, &specs, &gathered.priors),
         vec![format!("{LINT}: run inputs-unknown")]
     );
     assert_eq!(
@@ -1964,7 +1932,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
     let candidates = vec![missing.clone()];
     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
     assert_eq!(
-        words(&plan(&now, &specs, &gathered.priors)),
+        planned(&now, &specs, &gathered.priors),
         vec![format!("{LINT}: run no-prior")]
     );
     assert_eq!(gathered.gaps, vec![gap_of(&missing, None, NOT_LOCAL)]);
@@ -1983,7 +1951,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
             current.runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!(id);
         }
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-        let got = (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps);
+        let got = (planned(&now, &specs, &gathered.priors), gathered.gaps);
         if got
             != (
                 vec![format!("{LINT}: run no-prior")],
@@ -2016,7 +1984,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         &host,
     );
     assert_eq!(
-        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (planned(&now, &specs, &gathered.priors), gathered.gaps),
         (
             vec![format!("{LINT}: run scope-unknown")],
             vec![gap_of(
@@ -2483,7 +2451,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
     }
     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
     assert_eq!(
-        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (planned(&now, &specs, &gathered.priors), gathered.gaps),
         (
             vec![format!("{LINT}: covered by {RUN} attempt 1")],
             Vec::new()
@@ -2507,7 +2475,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
                 *current = changed;
             }
             let gathered = gather(&ask(&commits, &candidates, &specs), &host);
-            let got = words(&plan(&now, &specs, &gathered.priors));
+            let got = planned(&now, &specs, &gathered.priors);
             let want_gaps = vec![gap_of(&commits.head, job_of(gap), gap)];
             if got.len() != 1
                 || !got.iter().all(|word| word.starts_with(&run_verdict))
@@ -2606,7 +2574,7 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
-        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (planned(&now, &specs, &gathered.priors), gathered.gaps),
         (
             vec![format!("{LINT}: covered by {RUN} attempt 1")],
             Vec::new()
@@ -2675,7 +2643,7 @@ fn a_failed_host_job_beside_a_passed_one_gets_its_download_for_the_decision_and_
     let gathered = gather(&ask(&commits, &candidates, &specs), &host);
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
-        (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+        (planned(&now, &specs, &gathered.priors), gathered.gaps),
         (
             vec![
                 format!("{LINT}: run not-success"),
@@ -2766,7 +2734,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
         let host = host_at(fake.address());
         let gathered = gather(&ask(&commits, &candidates, &specs), &host);
         assert_eq!(
-            (words(&plan(&now, &specs, &gathered.priors)), gathered.gaps),
+            (planned(&now, &specs, &gathered.priors), gathered.gaps),
             (
                 vec![format!("{LINT}: run {reason}")],
                 vec![gap_of(&commits.head, Some(LINT), gap)]
@@ -2816,7 +2784,7 @@ fn decide_beside(
     let host = host_at(fake.address());
     let gathered = gather_from(&state, &host, commits, world_now, specs);
     assert_eq!(strays(&state), Vec::<String>::new());
-    Ok((words(&plan(now, specs, &gathered.priors)), gathered.gaps))
+    Ok((planned(now, specs, &gathered.priors), gathered.gaps))
 }
 
 fn gather_from(
@@ -3111,7 +3079,7 @@ fn compare_item(
         for (now, specs) in plans {
             compared
                 .codes
-                .push(code_of(&words(&plan(now, specs, &gathered.priors))));
+                .push(code_of(&planned(now, specs, &gathered.priors)));
             compared.gaps.push(gathered.gaps.clone());
         }
         compared.strays.extend(strays(state));
@@ -3227,8 +3195,8 @@ const WORSE: [(&str, usize); 46] = [
         "DoubledArtifact compare: the reply is missing or unreadable",
         5,
     ),
-    ("DoubledJob jobs.jobs[].name", 89),
-    ("DoubledJob runs.workflow_runs[].conclusion", 16),
+    ("DoubledJob jobs.jobs[].name", 87),
+    ("DoubledJob runs.workflow_runs[].conclusion", 12),
     ("DoubledJob runs.workflow_runs[].head_branch", 3),
     ("DoubledJob runs.workflow_runs[].head_commit.id", 4),
     ("DoubledJob runs.workflow_runs[].head_repository.id", 4),
@@ -3322,6 +3290,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
     }
     let mut better = Vec::new();
     let mut unnamed = Vec::new();
+    let mut other_base = 0;
     let mut worse: BTreeMap<String, usize> = BTreeMap::new();
     let mut strays_seen = Vec::new();
     let mut size = 0;
@@ -3348,6 +3317,12 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
             if now_code == 'c' && then_code != 'c' {
                 better.push(format!("{}: {}, round one {round_one}", row.key, row.codes));
             }
+            let input = INPUTS.get(index % width).filter(|_| width == INPUTS.len());
+            if then_code == 'c' && input == Some(&Input::AnotherBase) {
+                assert_eq!(now_code, 'r', "{}: the owner key names the base", row.key);
+                other_base += 1;
+                continue;
+            }
             if then_code == 'c' && now_code != 'c' {
                 let facts: Vec<&str> = gaps
                     .iter()
@@ -3366,6 +3341,10 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         unnamed.is_empty(),
         "{} worse with no field gap: {unnamed:#?}",
         unnamed.len()
+    );
+    assert_eq!(
+        other_base, 133,
+        "the rows of a tree job over another base that round one covered"
     );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
     assert_eq!(size, 3170);
