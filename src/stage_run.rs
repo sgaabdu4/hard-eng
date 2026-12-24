@@ -484,48 +484,56 @@ pub struct Owners<'a> {
     pub verify: &'a dyn Fn(&Path, &str, &Reports) -> Result<Keys, String>,
 }
 
+fn owner_key(job: &str, owner: &Result<Keys, String>, tree: &str) -> Result<String, String> {
+    let keys = owner.as_ref().map_err(String::clone)?;
+    if let Some(cause) = &keys.refused {
+        return Err(cause.clone());
+    }
+    if keys.tree != tree {
+        return Err("the work tree is not the pushed tree".to_owned());
+    }
+    keys.jobs
+        .get(job)
+        .cloned()
+        .unwrap_or_else(|| Err("the owner makes no key for this job on this tree".to_owned()))
+}
+
 fn compared(
-    record: &Record,
     job: &str,
-    owner: &Result<Keys, String>,
+    record: &Record,
+    key: &Result<String, String>,
     tree: &str,
     before: &str,
 ) -> String {
-    let keys = match owner {
-        Err(cause) => return format!("not computed, {cause}"),
-        Ok(Keys {
-            refused: Some(cause),
-            ..
-        }) => return format!("not computed, {cause}"),
-        Ok(keys) => keys,
-    };
-    if keys.tree != tree {
-        return "not computed, the work tree is not the pushed tree".to_owned();
-    }
     let other_base = record.subject.base != before;
-    match keys.jobs.get(job) {
-        None => "not computed, the owner makes no key for this job on this tree".to_owned(),
-        Some(Err(cause)) => format!("not computed, {cause}"),
-        Some(Ok(_)) if record.subject.tree != keys.tree => "key equal: no, other tree".to_owned(),
-        Some(Ok(_)) if other_base && class_of(job) == Some(Class::Diff) => {
+    match key {
+        Err(cause) => format!("not computed, {cause}"),
+        Ok(_) if record.subject.tree != tree => "key equal: no, other tree".to_owned(),
+        Ok(_) if other_base && class_of(job) == Some(Class::Diff) => {
             "key equal: no, other base".to_owned()
         }
-        Some(Ok(key)) if *key == record.inputs => "key equal: yes".to_owned(),
-        Some(Ok(_)) if other_base => "key equal: no, other base".to_owned(),
-        Some(Ok(_)) => "key equal: no, other inputs".to_owned(),
+        Ok(key) if *key == record.inputs => "key equal: yes".to_owned(),
+        Ok(_) if other_base => "key equal: no, other base".to_owned(),
+        Ok(_) => "key equal: no, other inputs".to_owned(),
     }
+}
+
+fn holds_record(priors: &[Prior]) -> bool {
+    priors
+        .iter()
+        .any(|prior| matches!(prior.found, Found::Record(_)))
 }
 
 fn key_line(
     job: &str,
     priors: Option<&Vec<Prior>>,
-    owner: &dyn Fn(&str) -> Result<Keys, String>,
+    key: &dyn Fn(&str) -> Result<String, String>,
     tree: &str,
     before: &str,
 ) -> String {
     let said = match priors.map(Vec::as_slice) {
         Some([prior]) => match &prior.found {
-            Found::Record(record) => compared(record, job, &owner(job), tree, before),
+            Found::Record(record) => compared(job, record, &key(job), tree, before),
             Found::NoArtifact => "no record".to_owned(),
             Found::Expired => "no record, the archive expired".to_owned(),
             Found::Unreadable(_) => "record not read".to_owned(),
@@ -634,6 +642,23 @@ fn judged(
         },
         host,
     );
+    let none = Reports::new();
+    let reports = head.as_ref().and_then(|head| gathered.reports.get(head));
+    let (check, verify) = (OnceCell::new(), OnceCell::new());
+    let key = |job: &str| {
+        let keys = if jobs::host_job(job) == Some(jobs::VERIFY_HOST) {
+            verify.get_or_init(|| (owners.verify)(place.project, before, reports.unwrap_or(&none)))
+        } else {
+            check.get_or_init(|| (owners.check)(place.project, before))
+        };
+        owner_key(job, keys, tree)
+    };
+    for spec in &mut specs {
+        let held = gathered.priors.get(&spec.name);
+        if held.is_some_and(|priors| holds_record(priors)) {
+            spec.key = key(&spec.name).ok();
+        }
+    }
     let now = Now {
         repo: push.repo().to_owned(),
         stage: Stage::BasePush,
@@ -648,21 +673,10 @@ fn judged(
             .iter()
             .map(verdict_line),
     );
-    let none = Reports::new();
-    let reports = head.as_ref().and_then(|head| gathered.reports.get(head));
-    let (check, verify) = (OnceCell::new(), OnceCell::new());
-    let keys = |job: &str| {
-        let asked = if jobs::host_job(job) == Some(jobs::VERIFY_HOST) {
-            verify.get_or_init(|| (owners.verify)(place.project, before, reports.unwrap_or(&none)))
-        } else {
-            check.get_or_init(|| (owners.check)(place.project, before))
-        };
-        asked.clone()
-    };
     lines.extend(
         names
             .iter()
-            .map(|name| key_line(name, gathered.priors.get(*name), &keys, tree, before)),
+            .map(|name| key_line(name, gathered.priors.get(*name), &key, tree, before)),
     );
     lines.extend(gathered.gaps.iter().map(|gap| {
         format!(
