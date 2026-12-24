@@ -210,7 +210,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: records-${{ matrix.command }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/records/**/*.json
+          path: |
+            ${{ runner.temp }}/records/**/*.json
+            ${{ runner.temp }}/records/**/lcov.info
           if-no-files-found: ignore
           retention-days: 14
       - name: Keep only the built packages for the next run
