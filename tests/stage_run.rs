@@ -2375,8 +2375,21 @@ struct Request {
     world: World,
 }
 
-/// `later`: the base commit is the merge of an earlier release, which the head lacks.
-fn request_run(later: bool, name: &str) -> Result<Request, Box<dyn Error>> {
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// One commit that the host squashed.
+    One,
+    /// The base commit is the merge of an earlier release, which the head lacks.
+    Release,
+    /// Two commits wrote one file, and the host squashed, rebased or merged them.
+    TwoSquashed,
+    TwoRebased,
+    TwoMerged,
+    /// The base branch got another first text than the request had.
+    OtherFirstText,
+}
+
+fn request_run(way: Way, name: &str) -> Result<Request, Box<dyn Error>> {
     let top = scratch::scratch(name)?;
     let project = top.join("ws");
     copy_tree(Path::new(FIXTURE), &project)?;
@@ -2392,17 +2405,49 @@ fn request_run(later: bool, name: &str) -> Result<Request, Box<dyn Error>> {
         "before",
     )?;
     let text = project.join("packages/shared/src/text.ts");
-    let source = std::fs::read_to_string(&text)? + "\nexport const stageKey = 1;\n";
-    let head = commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
-    let tree = git(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
-    let (before, pushed) = if later {
-        let before = release(&top, &shared, None, &shared)?;
-        let pushed = release(&top, &head, Some(&before), &head)?;
-        (before, pushed)
-    } else {
-        let pushed = git(&top, &["commit-tree", &tree, "-p", &shared, "-m", "pushed"])?;
-        (shared.clone(), pushed)
+    let start = std::fs::read_to_string(&text)?;
+    let first_text = |value: u8| -> Result<String, Box<dyn Error>> {
+        let source = format!("{start}\nexport const stageKey = {value};\n");
+        commit(
+            &top,
+            &[("ws/packages/shared/src/text.ts", &source)],
+            "first",
+        )
     };
+    let tree_of = |one: &str| git(&top, &["rev-parse", &format!("{one}^{{tree}}")]);
+    let mut first = None;
+    if !matches!(way, Way::One | Way::Release) {
+        first = Some(tree_of(&first_text(3)?)?);
+    }
+    if way == Way::OtherFirstText {
+        first = Some(tree_of(&first_text(4)?)?);
+        git(&top, &["reset", "-q", "--hard", "HEAD~1"])?;
+    }
+    let source = format!("{start}\nexport const stageKey = 1;\n");
+    let head = commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
+    let tree = tree_of(&head)?;
+    let on = |tree: &str, parents: &[&str]| {
+        let parents = parents.iter().flat_map(|parent| ["-p", *parent]);
+        let words = ["commit-tree", tree, "-m", "pushed"].into_iter();
+        git(&top, &words.chain(parents).collect::<Vec<_>>())
+    };
+    let (before, pushed) = match (way, first) {
+        (Way::Release, _) => {
+            let before = release(&top, &shared, None, &shared)?;
+            let pushed = release(&top, &head, Some(&before), &head)?;
+            (before, pushed)
+        }
+        (Way::TwoMerged, _) => (shared.clone(), on(&tree, &[&shared, &head])?),
+        (Way::TwoRebased | Way::OtherFirstText, Some(first)) => {
+            let first = on(&first, &[&shared])?;
+            (shared.clone(), on(&tree, &[&first])?)
+        }
+        _ => (shared.clone(), on(&tree, &[&shared])?),
+    };
+    git(
+        &top,
+        &["update-ref", "refs/remotes/origin/develop", &before],
+    )?;
     let mut archives = Vec::new();
     for part in ["check", "verify"] {
         let records = scratch::scratch(&format!("{name}-{part}"))?;
@@ -2437,8 +2482,12 @@ fn request_run(later: bool, name: &str) -> Result<Request, Box<dyn Error>> {
         tree,
     };
     let mut world = covering_world(&repo, &repo.head, &[])?;
-    if later {
-        git(&repo.root, &["checkout", "-q", "--detach", &repo.pushed])?;
+    git(&repo.root, &["checkout", "-q", "--detach", &repo.pushed])?;
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/develop", &repo.pushed],
+    )?;
+    if way == Way::Release {
         world.compare = Some(lacking(&repo.before, &shared));
     }
     world.verify = archives.pop();
@@ -2460,7 +2509,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         repo,
         project,
         world,
-    } = request_run(false, "stage-run-key-real")?;
+    } = request_run(Way::One, "stage-run-key-real")?;
     let asked = Cell::new(0);
     let owner = |project: &Path, before: &str| {
         asked.set(asked.get() + 1);
@@ -5242,7 +5291,7 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
         repo,
         project,
         world,
-    } = request_run(false, "stage-run-key-program")?;
+    } = request_run(Way::One, "stage-run-key-program")?;
     let dir = scratch::scratch("stage-run-key-program-files")?;
     let printed = |keep: &str| -> Result<Vec<String>, Box<dyn Error>> {
         let program = command::program()?;
@@ -5426,7 +5475,7 @@ fn a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_ch
         repo,
         project,
         world,
-    } = request_run(true, name)?;
+    } = request_run(Way::Release, name)?;
     let dir = scratch::scratch("stage-run-release-files")?;
     let program = command::program()?;
     let (code, out, err) = stage_program(program, &repo, &project, world, &dir, "keep")?;
@@ -5435,6 +5484,31 @@ fn a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_ch
         out.ends_with("parts: check covered, verify covered\n"),
         "{out}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_text_that_a_later_commit_replaced_keeps_the_base_push_covered_only_when_the_request_had_it()
+-> Result<(), Box<dyn Error>> {
+    for (way, name, check) in [
+        (Way::TwoSquashed, "squashed", "covered"),
+        (Way::TwoRebased, "rebased", "covered"),
+        (Way::TwoMerged, "merged", "covered"),
+        (Way::OtherFirstText, "other", "run"),
+    ] {
+        let name = format!("stage-run-two-{name}");
+        let Request {
+            repo,
+            project,
+            world,
+        } = request_run(way, &name)?;
+        let dir = scratch::scratch(&format!("{name}-files"))?;
+        let program = command::program()?;
+        let (code, out, err) = stage_program(program, &repo, &project, world, &dir, "keep")?;
+        assert_eq!(code, Some(0), "{name}: {err}");
+        let end = format!("parts: check {check}, verify covered\n");
+        assert!(out.ends_with(&end), "{name}: {out}");
+    }
     Ok(())
 }
 
@@ -5625,7 +5699,7 @@ fn a_part_whose_covered_output_is_not_written_is_printed_as_run() -> Result<(), 
         repo,
         project,
         world,
-    } = request_run(false, "stage-run-output-lost")?;
+    } = request_run(Way::One, "stage-run-output-lost")?;
     let fake = serve_world(world)?;
     let mut vars = push_vars(&repo.pushed);
     vars.insert("GITHUB_REPOSITORY", REPO.to_owned());
