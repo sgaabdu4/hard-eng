@@ -68,7 +68,8 @@ CACHE_HIT_GUARD = '{ [ "$MISE_CACHE_HIT" = true ] || '
 CACHE_HIT_VALUE = "${{ steps.mise-cache.outputs.cache-hit }}"
 TRIGGERS = {"pull_request", "workflow_call"}
 JOIN_CONDITION = "if: ${{ !cancelled() }}"
-GREEN = "can end green without a successful `check --shard rest` of the same"
+GREEN = "can end green without a successful `check --shard rest` of the same pipeline"
+UNPROVEN = "does not prove that it ends green only after a successful `check --shard rest` of the same run"
 STATUS_CHECKS = ("success(", "always(", "cancelled(", "failure(")
 GUARD_BLOCK = [
     'if [ "$CHECKS" != success ] || [ "$TESTS" != success ]; then',
@@ -76,6 +77,11 @@ GUARD_BLOCK = [
     "exit 1",
     "fi",
 ]
+APPLE_BLOCK = [
+    'echo "impact: $IMPACT, linux: $LINUX, apple: $APPLE"',
+    '[ "$IMPACT" = success ] && [ "$LINUX" = success ] && { [ "$APPLE" = success ] || [ "$APPLE" = skipped ]; }',
+]
+YAML_WORDS = {"true", "false", "yes", "no", "on", "off", "null", "y", "n"}
 FIX = "the Hard Eng job and its check steps must be blocking and must be the steps that setup generates; restore the generated step or run setup again"
 
 
@@ -342,8 +348,22 @@ def join_lines(name: str, joins: dict[object, list[Choice]]) -> list[str]:
     return lines
 
 
+def yaml_name(job: object) -> str:
+    """The job name as one YAML value, in quotes when YAML reads the bare name as something else."""
+    import json
+
+    name = str(job)
+    plain = (
+        name[:1].isalpha()
+        and name == " ".join(name.split())
+        and all(sign.isalnum() or sign in "_-./ " for sign in name)
+        and name.lower() not in YAML_WORDS
+    )
+    return name if plain else json.dumps(name, ensure_ascii=False)
+
+
 def needs_edit(join: object, *jobs: list[object]) -> str:
-    others = (str(job) for part in jobs for job in part if job != join)
+    others = (yaml_name(job) for part in jobs for job in part if job != join)
     names = ", ".join(dict.fromkeys(others))
     return f"set `needs: [{names}]` in job `{join}`"
 
@@ -367,23 +387,49 @@ def has_shards(config: str | Path | None) -> bool:
     return isinstance(data, dict) and is_sharded(data)
 
 
-def _guards(step: object, job: object) -> bool:
-    """One of the three closed forms of a step that fails when `job` did not succeed."""
+def _runs_for_swift(job: object) -> bool:
+    """The generated condition: the job runs in each run where the impact job does not prove that no Swift check is needed."""
+    return (
+        isinstance(job, dict)
+        and waited(job) == ["impact"]
+        and APPLE_IF.fullmatch(str(job.get("if", "")).strip()) is not None
+    )
+
+
+def _failed(name: object, job: object) -> str:
+    """The condition of a step that must stop the join; a Swift job that the impact job leaves out is no failure."""
+    result = f"needs.{name}.result"
+    if _runs_for_swift(job):
+        return f"needs.impact.result != 'success' || {result} != 'success' && {result} != 'skipped'"
+    return f"{result} != 'success'"
+
+
+def _guards(step: object, name: object, job: object) -> bool:
+    """One of the four closed forms of a step that fails when job `name` did not succeed."""
     if not isinstance(step, dict):
         return False
-    result, run = f"needs.{job}.result", str(step.get("run")).strip()
-    keys = {key for key in step if key != "name"}
+    result, run = f"${{{{ needs.{name}.result }}}}", str(step.get("run")).strip()
+    keys = set(step) - {"name", "id", "timeout-minutes"}
     if keys == {"if", "run"}:
-        return run == "exit 1" and str(step["if"]) == f"{result} != 'success'"
+        condition = str(step["if"]).strip()
+        if condition.startswith("${{") and condition.endswith("}}"):
+            condition = condition[3:-2].strip()
+        return run == "exit 1" and condition in (
+            _failed(name, job),
+            _failed(name, None),
+        )
     if keys == {"run"}:
-        return run == f'test "${{{{ {result} }}}}" = success'
+        return run == f'test "{result}" = success'
     env = step.get("env")
-    return (
-        keys == {"env", "run"}
-        and isinstance(env, dict)
-        and [" ".join(line.split()) for line in run.splitlines()[:4]] == GUARD_BLOCK
-        and f"${{{{ {result} }}}}" in (env.get("CHECKS"), env.get("TESTS"))
-    )
+    if keys != {"env", "run"} or not isinstance(env, dict):
+        return False
+    lines = [" ".join(line.split()) for line in run.splitlines()]
+    if lines == APPLE_BLOCK and env.get("IMPACT") == "${{ needs.impact.result }}":
+        after_impact = isinstance(job, dict) and waited(job) in ([], ["impact"])
+        return env.get("LINUX") == result or (
+            env.get("APPLE") == result and after_impact
+        )
+    return lines[:4] == GUARD_BLOCK and result in (env.get("CHECKS"), env.get("TESTS"))
 
 
 def read_run(step: Mapping[object, object]) -> tuple[str, str]:
@@ -428,9 +474,12 @@ def _rest_sets(
     """Each set of jobs that runs every rest gate in each run: one job, or the jobs that split the check by language."""
     from ci_jobs import job_covers
 
-    def covers(name: object, job: object) -> bool:
+    def covers(name: object, job: dict[object, object]) -> bool:
         whole = scopes[name] & {"rest", ""}
-        return any(job_covers(name, job, jobs, scope) for scope in whole)
+        if _runs_for_swift(job):
+            job = {key: value for key, value in job.items() if key != "if"}
+        judged = {**jobs, name: job}
+        return any(job_covers(name, job, judged, scope) for scope in whole)
 
     alone: list[list[object]] = []
     split: list[object] = []
@@ -438,7 +487,7 @@ def _rest_sets(
     for name, job in jobs.items():
         if not isinstance(job, dict):
             continue
-        if covers(name, job):
+        if not _runs_for_swift(job) and covers(name, job):
             alone.append([name])
             continue
         languages = {
@@ -446,6 +495,8 @@ def _rest_sets(
             for step in _steps(job)
             for flag in LANGUAGE_FLAG.findall(read_run(step)[1])
         }
+        if _runs_for_swift(job) and languages != {("only", "swift")}:
+            continue
         if languages and covers(name, _all_languages(job)):
             split.append(name)
             flags |= languages
@@ -527,6 +578,8 @@ def _join_choice(
     assert isinstance(job, dict)
     parts = [other for other, found in scopes.items() if "part" in found]
     others = [other for other in rest if other != name]
+    swift = any(_runs_for_swift(jobs.get(other)) for other in others)
+    waits = [*(["impact"] if swift else []), *others]
     check = _own_check(scopes[name])
     own = (
         _own_rest_edits(name, job, check, jobs, in_each_run=not missing)
@@ -539,24 +592,26 @@ def _join_choice(
         *missing,
         *own,
         *join_edits(
-            others,
+            waits,
             waited(job),
-            needs_edit(name, waited(job), parts, others),
+            needs_edit(name, waited(job), parts, waits),
             []
             if runs
             else [
                 f"set `{JOIN_CONDITION}` on job `{name}`, because a join that GitHub skips after a failed {either(skips)} counts as passed"
             ],
             [
-                f"add this as the first step of job `{name}`: `- {{if: needs.{other}.result != 'success', run: exit 1}}`"
+                f"add this as the first step of job `{name}`: `- {{if: {_failed(other, jobs.get(other))}, run: exit 1}}`"
                 for other in others
-                if not any(_guards(step, other) for step in _steps(job))
+                if not any(
+                    _guards(step, other, jobs.get(other)) for step in _steps(job)
+                )
             ],
         ),
     ]
     if own and len(edits) == len(own):
         return own_reason(check), edits
-    return f"{GREEN} run", edits
+    return UNPROVEN, edits
 
 
 def _own_check(found: set[str]) -> str:
@@ -650,7 +705,7 @@ def _pipeline_choice(
     edits = join_edits(
         [rest],
         named,
-        f"add `- {rest}` to `needs` of job `{job}`"
+        f"add `- {yaml_name(rest)}` to `needs` of job `{job}`"
         if any(isinstance(entry, dict) for entry in entries)
         else needs_edit(job, named, parts, [rest]),
         [
@@ -660,7 +715,7 @@ def _pipeline_choice(
     )
     if late:
         more = ", so make each of these changes" if len(edits) > 1 else ""
-        return f"{GREEN} pipeline{more}", edits
+        return f"{GREEN}{more}", edits
     check = "check --shard rest" if "rest" in found else "check"
     return (
         f"does not name job `{rest}` of the same pipeline in `needs`, so Hard Eng cannot prove that job `{job}` ends green only after a successful `{check}` in job `{rest}`",
