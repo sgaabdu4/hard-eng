@@ -1,6 +1,7 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
+use super::together::is_sign;
 use super::{Branch, Deploy, Deploys, GITLAB_FILE, OTHERS, Project, Start, is_production};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -643,6 +644,19 @@ impl Job {
         })
     }
 
+    /// If the job brings something to its environment, which can also only hold the secrets of a test.
+    fn brings(&self, name: &str) -> Can {
+        let keys = ["stage", "before_script", "script"];
+        let texts = keys.iter().filter_map(|key| self.fields.get(key));
+        let mut lines = Vec::new();
+        texts.for_each(|it| super::github::texts(it, &mut lines));
+        if is_sign(name) || lines.into_iter().any(is_sign) {
+            Can::YES
+        } else {
+            Can::HIDDEN
+        }
+    }
+
     fn environment(&self, pipeline: &Pipeline, scene: &Scene<'_>) -> Values {
         let hidden = || vec![Value::Hidden];
         let Some(value) = self.fields.get("environment") else {
@@ -874,6 +888,7 @@ pub(super) fn deploys(project: &Project<'_>, text: &Yaml) -> Deploys {
         for start in starts.iter().flat_map(both).filter(|it| flow.has(it)) {
             for default in &defaults {
                 reached(&start, default, &sources, &mut |job, names, can| {
+                    let brings = jobs.get(job).map_or(Can::HIDDEN, |own| own.brings(job));
                     for (place, is_there) in shared(names) {
                         deploys.goes.push(Goes {
                             file: GITLAB_FILE.to_owned(),
@@ -881,7 +896,9 @@ pub(super) fn deploys(project: &Project<'_>, text: &Yaml) -> Deploys {
                             place,
                             start: start.clone(),
                             default: default.clone(),
-                            can: can.and(is_there),
+                            can: can.and(is_there).and(brings),
+                            // One pipeline holds each job one time.
+                            work: job.to_owned(),
                         });
                     }
                 });

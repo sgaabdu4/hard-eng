@@ -761,6 +761,8 @@ The others have limits:
 - The names that are made for a filter or a pattern are examples. Two names stand for each branch that no file names. A deploy that starts only for a branch that two or more conditions narrow in different ways can be missed. A filter or a pattern for which no name fits gives the line `not known`.
 - An environment with a word such as `preview`, `staging` or `pr` beside a part that is not known counts as no production.
 - `deploy-runs-mix` reads one GitHub workflow at a time. Two workflows that deploy to one place with different groups, two jobs of one run, and pipelines of GitLab are not compared. It does not see what a test asks the live service, so it cannot prove that the test reads the revision of its own run, and it does not repair the state that a run stopped by a person leaves.
+- Both rules know a deploy by its words. A job that deploys with a command such as `make staging`, and has no such word in its name, gives the line `not known`. A test with such a word in a step counts as a deploy.
+- GitLab: `deployment_tier` is not read, so an environment with another name and the tier `production` is not seen.
 - `deploy-repeats` compares the names of the environments. A preview of its own for the release request, a job that tests the live staging address and names no environment, and a place whose name is built at run time are not seen. It holds only when `base_branch` in `hard-eng.json` names a branch such as `develop`.
 - YAML reads a branch `1.10` as the number 1.1, so such a branch gives the line `not known`.
 - An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.
