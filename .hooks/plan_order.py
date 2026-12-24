@@ -937,7 +937,7 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
         screens = {
             name for name in changed if any(fnmatchcase(name, p) for p in patterns)
         }
-    from plan_features import feature, screen_key
+    from plan_features import feature, screen_key, unplanned_features
 
     features = {name for name in changed if feature(name, root)}
     features |= {name for name in screens if screen_key(name)}
@@ -961,44 +961,6 @@ def order_problem(root: Path, point: str | None, head: str = "HEAD") -> None:
         from plan_parent import PlanFaults
 
         raise PlanFaults(problems, separator="; ")
-
-
-def unplanned_features(
-    branch: Branch,
-    plans: list[str],
-    features: set[str],
-    patterns: list[str],
-    texts: dict[str, str],
-) -> list[str]:
-    """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names; one that the default branch landed is not new."""
-    from plan_features import routed_screens, rows_text, unplanned
-
-    root = branch.root
-
-    added = {
-        name: index
-        for index, commit in reversed(list(enumerate(branch.commits)))
-        for name, touch in commit.files.items()
-        if name in features and touch.status == "A"
-    }
-    if not added:
-        return []
-    routed = routed_screens(root, set(added), patterns)
-    text = "\n".join(rows_text(judged_text(root, plan, branch.head)) for plan in plans)
-    if not unplanned(sorted(added), text, root, routed):
-        return []
-    moved = _moved(root, branch.point, branch.head)
-    kept = [
-        name
-        for name in sorted(added)
-        if name not in moved and not branch.before_update(added[name])
-    ]
-    problems = unplanned(kept, text, root, routed)
-    unlanded = _landed(branch, texts)[1] if problems else None
-    if unlanded is None:
-        return problems
-    own = [name for name in kept if branch.commits[added[name]].sha in unlanded]
-    return unplanned(own, text, root, routed)
 
 
 def _moved(root: Path, point: str, head: str = "HEAD") -> set[str]:

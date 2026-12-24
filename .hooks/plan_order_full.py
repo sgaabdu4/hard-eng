@@ -559,7 +559,7 @@ def _full_order_problems(
 def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
     """Full-check plan/Regression/Pin commit-order enforcement and Regression candidate caching."""
     from capture_fresh import ui_patterns
-    from plan_features import feature, screen_key
+    from plan_features import feature, screen_key, unplanned_features
     from project_files import KEPT
 
     changed = judged_changed(root, point, head) or set()
@@ -602,7 +602,7 @@ def full_order_problem(root: Path, point: str, head: str = "HEAD") -> None:
     if "references" in KEPT:
         KEPT["references"][("regression_targets", str(root), point)] = candidates
     if features:
-        problems += plan_order.unplanned_features(
+        problems += unplanned_features(
             branch, sorted(mocks), features, patterns, found.texts
         )
     if problems:
