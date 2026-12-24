@@ -365,7 +365,7 @@ Claude Code and Codex use the same fields and accept the same answers:
 
 | | Fields that the command reads | Answer |
 | --- | --- | --- |
-| Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command` | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
+| Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command`, `tool_input.run_in_background` (Claude Code) | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
 | Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active`, and `background_tasks` of Claude Code | `decision: "block"` with `reason`, or `systemMessage` |
 | Session start | `hook_event_name`, `cwd`, `session_id`, `source` | `hookSpecificOutput` with `additionalContext` |
 
@@ -399,12 +399,13 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 - a hook skip: `--no-verify` in each spelling that Git accepts, `-n` of `git commit` and `git am`, and `core.hooksPath` set for one command or saved. Saving a folder inside the repository, such as `.githooks`, passes;
 - a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch, also through `gh api`, `glab api` or `gh repo sync --force`;
-- a direct merge: `gh pr merge`, `glab mr merge`, and the same through `gh api` or `glab api`. `gh pr merge --disable-auto` passes;
+- a direct merge: `gh pr merge`, `glab mr merge`, and the same through `gh api` or `glab api`. `gh pr merge --disable-auto` passes, and so does each merge when the hook finds no Hard Eng project. Every other rule holds there too;
 - a change of the branch rules through `gh api` or `glab api`. A read passes;
 - an approval: `gh pr review --approve`, `glab mr approve`, and the same through `gh api` or `glab api`. A comment review passes;
 - a stop of processes by name: `pkill`, `killall`, and `kill` with PIDs from `pgrep`, `pidof` or a filtered `ps`. A PID, a process group, the children of a PID (`pkill -P`) and the owner of a port (`lsof -ti:3000`) pass, because the agent names them by number;
 - staging without a path: `git add -A`, `git add .`, `git add -u`, `git commit -a` and `git stash -u`, because each also takes the changes of another agent in the folder. A named path passes. So does a command that makes the repository itself with `git init`, `git clone` or `git worktree add`, that goes to a folder for temporary files, or that sets `GIT_INDEX_FILE`;
 - a deploy or a change of production settings with `supabase`, `vercel`, `netlify`, `firebase`, `wrangler`, `fly`, `eas`, `fastlane`, `terraform`, `kubectl` or `gh secret set`, also through a package runner such as `npx`. `src/guard/deploy.rs` holds the list. `--dry-run`, `--help` and local forms pass;
+- a wait in the foreground: a `sleep` of 30 seconds or more, and a loop whose rounds times its `sleep` can come to more than 60 seconds. A command in the background (`&`, or `run_in_background: true`) and one under `timeout` of less than 30 seconds pass;
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 

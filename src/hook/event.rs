@@ -10,7 +10,11 @@ pub(super) enum Client {
 }
 
 pub(super) enum Kind {
-    Guard(String),
+    Guard {
+        command: String,
+        /// The client does not wait for the command, or does not say.
+        in_background: bool,
+    },
     /// `is_new` is false when the session goes on with work of its own.
     Start {
         is_new: bool,
@@ -93,9 +97,10 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
 
 fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
     let kind = match input.hook_event_name.as_str() {
-        "PreToolUse" if input.tool_name == "Bash" => {
-            Kind::Guard(word(input.tool_input.get("command"), "tool_input.command")?)
-        }
+        "PreToolUse" if input.tool_name == "Bash" => Kind::Guard {
+            command: word(input.tool_input.get("command"), "tool_input.command")?,
+            in_background: input.tool_input["run_in_background"] == true,
+        },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
         },
@@ -125,10 +130,13 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
         .termination_reason
         .is_none_or(|reason| reason == "NO_TOOL_CALL");
     let kind = match input.hook_event_name.as_str() {
-        "PreToolUse" if input.tool_call["name"] == "run_command" => Kind::Guard(word(
-            input.tool_call.pointer("/args/CommandLine"),
-            "toolCall.args.CommandLine",
-        )?),
+        "PreToolUse" if input.tool_call["name"] == "run_command" => Kind::Guard {
+            command: word(
+                input.tool_call.pointer("/args/CommandLine"),
+                "toolCall.args.CommandLine",
+            )?,
+            in_background: true,
+        },
         "SessionStart" if is_main => Kind::Start { is_new: true },
         "Stop" if is_main && is_own_end => Kind::TurnEnd { has_helper: false },
         _ => return Ok(None),

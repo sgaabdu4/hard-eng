@@ -2,8 +2,9 @@ use super::shell::{self, Call, Loop, RUN_TIME, Reading, Rounds, Word};
 use super::values;
 use super::{Refusal, SHELLS, program, shell_text, unwrap};
 
-/// The seconds from which a wait is long.
+/// The seconds from which one `sleep` is long, and those that a loop may wait.
 const LONG: f64 = 30.0;
+const LONG_LOOP: f64 = 60.0;
 /// The rounds of a list, and the seconds of a wait, that the text does not give.
 const UNKNOWN_ROUNDS: f64 = 30.0;
 const UNKNOWN_SECONDS: f64 = 5.0;
@@ -42,10 +43,10 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                     continue;
                 };
                 if times == 1.0 && slept.is_some_and(|slept| slept >= LONG) {
-                    return Some(long("This `sleep`"));
+                    return Some(long("This `sleep`", "30 seconds or more"));
                 }
-                if times != 1.0 && slept.unwrap_or(UNKNOWN_SECONDS) * times >= LONG {
-                    return Some(long("This loop with `sleep`"));
+                if times != 1.0 && slept.unwrap_or(UNKNOWN_SECONDS) * times > LONG_LOOP {
+                    return Some(long("This loop with `sleep`", "more than 60 seconds"));
                 }
             }
         }
@@ -53,9 +54,9 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
     None
 }
 
-fn long(what: &str) -> Refusal {
+fn long(what: &str, time: &str) -> Refusal {
     Refusal::Named(format!(
-        "{what} can hold your turn for 30 seconds or more. Run it in the background (`run_in_background: true` in Claude Code, else `<command> &`), or give it an end: `timeout 25 bash -c '<command>'`."
+        "{what} can hold your turn for {time}. Run it in the background (`run_in_background: true` in Claude Code, else `<command> &`), or give it an end: `timeout 25 bash -c '<command>'`."
     ))
 }
 

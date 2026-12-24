@@ -22,7 +22,7 @@ const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
 const KILL: &str = "picks processes by their name";
 const STAGE: &str = "takes every change in the folder";
-const WAIT: &str = "can hold your turn for 30 seconds or more";
+const WAIT: &str = "can hold your turn for ";
 const APPROVE: &str = "approves in the name of the person";
 const DEPLOY: &str = "changes what runs outside this machine";
 const UNREAD: &str = "cannot read the part of this command";
@@ -1881,6 +1881,16 @@ fn a_deploy_from_this_machine_is_refused_and_a_local_form_passes() -> Tested {
 #[test]
 fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
     let refused = [
+        "for i in $(seq 61); do sleep 1; done",
+        "for i in {1..13}; do sleep 5; done",
+        "for ((i=0; i<31; i++)); do sleep 2; done",
+        "for ((i=1; i<=31; i++)); do sleep 2; done",
+        "for f in *.txt; do sleep 3; done",
+        "while read -r f; do sleep 3; done < list",
+        "for a in 1 2 3; do for b in 1 2 3 4; do sleep 6; done; done",
+        "for i in 1 2 3; do bash -c 'sleep 21'; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge 40 ] && break; sleep 2; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge $max ] && break; sleep 3; done",
         "sleep 30",
         "sleep 1m",
         "sleep 20 20",
@@ -1894,18 +1904,7 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "until curl -sf localhost:3000; do sleep 1; done",
         "until [ -f done ]; do sleep 0.2; done",
         "for i in $(seq 1 50); do gh pr checks 5; sleep 10; done",
-        "for i in $(seq 50); do sleep 1; done",
-        "for i in {1..10}; do sleep 5; done",
-        "for i in 1 2 3; do sleep 10; done",
-        "for ((i=0; i<30; i++)); do sleep 1; done",
-        "for ((i=1; i<=30; i++)); do sleep 1; done",
         "for i in $(seq 1 60); do sleep $T; done",
-        "for f in *.txt; do sleep 1; done",
-        "while read -r f; do sleep 1; done < list",
-        "for a in 1 2 3; do for b in 1 2 3 4; do sleep 3; done; done",
-        "for i in 1 2 3; do bash -c 'sleep 12'; done",
-        "n=0; until ok; do n=$((n+1)); [ $n -ge 40 ] && break; sleep 1; done",
-        "n=0; until ok; do n=$((n+1)); [ $n -ge $max ] && break; sleep 1; done",
         "n=0; until ok; do n=$((n+1)); echo $n; sleep 1; done",
         "until [ \"$(wc -l < f)\" -ge 5 ]; do sleep 1; done",
         "until [ $n -ge 5 ]; do n=$(wc -l < f); sleep 1; done",
@@ -1921,6 +1920,18 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "echo x & while true; do sleep 1; done",
     ];
     let passes = [
+        "for i in $(seq 50); do sleep 1; done",
+        "for i in {1..10}; do sleep 5; done",
+        "for i in 1 2 3; do sleep 10; done",
+        "for ((i=0; i<30; i++)); do sleep 1; done",
+        "for ((i=1; i<=30; i++)); do sleep 1; done",
+        "for f in *.txt; do sleep 1; done",
+        "while read -r f; do sleep 1; done < list",
+        "for a in 1 2 3; do for b in 1 2 3 4; do sleep 3; done; done",
+        "for i in 1 2 3; do bash -c 'sleep 12'; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge 40 ] && break; sleep 1; done",
+        "n=0; until ok; do n=$((n+1)); [ $n -ge $max ] && break; sleep 1; done",
+        "for i in $(seq 1 30); do curl -sf localhost:3000 && break; sleep 2; done",
         "sleep 5",
         "sleep 29",
         "sleep 2; sleep 2",
@@ -1967,14 +1978,14 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         is_project: &|| true,
         in_background,
     };
-    let judged = |command: &str| hard_eng::guard::refusal_at(command, &place(false));
+    let judged = |command: &str| hard_eng::guard::refusal(command, &place(false));
     let mut wrong = Vec::new();
     for command in refused {
         let reason = judged(command).unwrap_or_default();
         if !reason.contains(WAIT) {
             wrong.push(format!("passes: {command}\n  {reason}"));
         }
-        let said = hard_eng::guard::refusal_at(command, &place(true));
+        let said = hard_eng::guard::refusal(command, &place(true));
         assert_eq!(said, None, "in the background: {command}");
     }
     for command in passes {
@@ -1993,7 +2004,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
             is_project: &|| is_project,
             in_background: false,
         };
-        hard_eng::guard::refusal_at(command, &place).unwrap_or_default()
+        hard_eng::guard::refusal(command, &place).unwrap_or_default()
     };
     for command in [
         "gh pr merge 5 --rebase --match-head-commit abc",
@@ -2118,5 +2129,37 @@ fn an_input_that_the_guard_cannot_read_refuses_the_call_with_one_line() -> Teste
         assert_eq!(said.lines().count(), 1, "{said}");
         assert!(out.stdout.is_empty());
     }
+    Ok(())
+}
+
+#[test]
+fn a_long_wait_is_refused_unless_the_client_runs_the_command_in_the_background() -> Tested {
+    let cwd = project("guard-wait")?;
+    for command in ["sleep 60", "while true; do sleep 5; done"] {
+        let mut input = claude(command, &cwd);
+        let reason = answer(&input, Some(&cwd))?.unwrap_or_default();
+        assert!(reason.contains(WAIT), "{command}: {reason}");
+        assert_eq!(answer(&codex(command, &cwd), None)?, Some(reason));
+        *input
+            .pointer_mut("/tool_input/run_in_background")
+            .ok_or("no field")? = json!(true);
+        assert_eq!(answer(&input, Some(&cwd))?, None, "{command}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_merge_in_a_repository_without_hard_eng_is_not_refused() -> Tested {
+    let cwd = scratch::scratch("guard-no-project")?;
+    git(&cwd, &["init", "-q"])?;
+    let merge = "gh pr merge 5 --rebase --match-head-commit abc";
+    assert_eq!(answer(&claude(merge, &cwd), Some(&cwd))?, None);
+    assert_eq!(answer(&codex(merge, &cwd), None)?, None);
+    let skip = "git push --no-verify";
+    let reason = answer(&claude(skip, &cwd), Some(&cwd))?.unwrap_or_default();
+    assert!(reason.contains(SKIP), "{reason}");
+    support::write(&cwd, "AGENTS.md", &hard_eng::install::marked_block())?;
+    let reason = answer(&claude(merge, &cwd), Some(&cwd))?.unwrap_or_default();
+    assert!(reason.contains(MERGE), "{reason}");
     Ok(())
 }
