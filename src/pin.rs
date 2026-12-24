@@ -12,6 +12,7 @@ use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
 use crate::plain::one_line;
 use crate::prepared::Prepared;
+use crate::review_run::written_by_install;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
 use crate::version_only::number::Version;
@@ -89,39 +90,88 @@ pub(crate) fn builds(text: &str) -> Result<Builds, String> {
 /// If the program is another one than on the base commit. One release has the builds of all
 /// platforms, so a lock in which only one of them moves is no version.
 fn moves(before: &Builds, after: &Builds) -> Result<bool, String> {
+    let known = |builds: &Builds| -> BTreeSet<Option<(String, String)>> {
+        let read = |(platform, build): (&String, &Build)| {
+            let (repo, version) = of_address(platform, &build.address)?;
+            Some((repo.to_owned(), version.to_owned()))
+        };
+        builds.iter().map(read).collect()
+    };
+    if known(after).len() > 1 {
+        return Err(format!(
+            "{LOCK} names more than one release. {}",
+            whole_release()
+        ));
+    }
     let mut moved = after.iter().filter_map(|(name, build)| {
         let old = before.get(name)?;
         Some(old.program != build.program)
     });
     let Some(first) = moved.next() else {
         return Err(format!(
-            "{LOCK} names no platform that the base commit names too, so the two versions cannot be compared"
+            "{LOCK} names no platform that the base commit names too, so the two versions cannot be compared. {}",
+            whole_release()
         ));
     };
     if moved.any(|other| other != first) {
         return Err(format!(
-            "{LOCK} names one program that moves and one that does not, so it names no single version"
+            "{LOCK} names one program that moves and one that does not, so it names no single version. {}",
+            whole_release()
+        ));
+    }
+    // A platform that comes or goes beside a program that stays is of the same release, or it is
+    // not known what it is.
+    let is_same_release = release(before).is_ok_and(|old| release(after) == Ok(old));
+    if !first && !before.keys().eq(after.keys()) && !is_same_release {
+        return Err(format!(
+            "{LOCK} takes a platform out or adds one, and the program of the others stays, so it names no single version. {}",
+            whole_release()
         ));
     }
     Ok(first)
 }
 
-/// A branch can hold an older lock file than its base, such as after a rebase by hand.
+fn whole_release() -> String {
+    format!("Next step: take each line of {LOCK} from one release")
+}
+
+/// A branch can hold an older lock file than its base, such as after a rebase by hand. When the
+/// base names a release, the order of the two must be known.
 fn refuse_older(before: &Builds, after: &Builds) -> Result<(), String> {
-    let of = |builds: &Builds| release(builds).ok().map(|(_, version)| version);
-    let (Some(old), Some(new)) = (of(before), of(after)) else {
+    let Ok((repo, old)) = release(before) else {
         return Ok(());
     };
-    let is_older = match (Version::read(&old), Version::read(&new)) {
-        (Some(old), Some(new)) => new < old,
-        _ => false,
-    };
-    if !is_older {
+    let Some(before) = Version::read(&old) else {
         return Ok(());
+    };
+    let (new_repo, new) = release(after).map_err(|why| {
+        format!(
+            "the base commit names hard-eng {old} of {repo}, and in {LOCK} of now {why}, so it is not known which is newer. {}",
+            whole_release()
+        )
+    })?;
+    if new_repo != repo {
+        return Err(format!(
+            "{LOCK} names a release of {new_repo}, and the base commit names one of {repo}, so it is not known which is newer. Next step: first name the same program at the new address, in a request of its own"
+        ));
     }
-    Err(format!(
-        "{LOCK} names hard-eng {new}, and the base commit names {old}, which is newer. Next step: take {LOCK} from the base branch"
-    ))
+    let Some(after) = Version::read(&new) else {
+        return Err(format!(
+            "the version {new} in {LOCK} is not of the form 1.2.3, so it is not known if it is newer than {old} of the base commit. {}",
+            whole_release()
+        ));
+    };
+    if after < before {
+        return Err(format!(
+            "{LOCK} names hard-eng {new}, and the base commit names {old}, which is newer. {}",
+            from_base()
+        ));
+    }
+    Ok(())
+}
+
+fn from_base() -> String {
+    format!("Next step: take {LOCK} from the base branch")
 }
 
 /// The repository and the version of the one release that all lines name.
@@ -150,37 +200,114 @@ fn of_address<'a>(platform: &str, address: &'a str) -> Option<(&'a str, &'a str)
     is_ours.then_some((repo, version))
 }
 
-/// If the request moves the program of the lock file, seen from the base commit. When it does,
-/// the running program must be the one that the present file names.
-pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
-    let there = git::file_at(root, base, LOCK).map_err(|error| error.0)?;
+fn read_builds(bytes: Vec<u8>) -> Result<Builds, String> {
+    let text = String::from_utf8(bytes).map_err(|_| "it is no UTF-8 text".to_owned())?;
+    builds(&text)
+}
+
+/// The lock files of the base commit and of now.
+struct Locks {
+    before: Builds,
+    after: Builds,
+    /// The folder of the project on the base commit, when the request renames it.
+    place: Option<String>,
+}
+
+/// What the two lock files say about the version.
+enum Seen {
+    Both(Locks),
+    /// No version can move, and why.
+    Still(&'static str),
+}
+
+const SAME: &str = "the version does not move";
+const FIRST: &str = "the base commit has no lock file of this folder, so no version moves";
+const BROKEN: &str = "the lock file of the base commit cannot be read, so no version moves";
+
+fn seen(root: &Path, base: &str) -> Result<Seen, String> {
+    let of_git = |error: git::GitError| error.0;
+    let mut there = git::file_at(root, base, LOCK).map_err(of_git)?;
     let here = git::read_project_file(root, LOCK);
-    if there == here {
-        return Ok(false);
+    let mut place = None;
+    if there.is_none() && here.is_some() {
+        let top = git::repository(root).map_err(of_git)?;
+        let now = TreeHasher::new(root).hash().map_err(of_git)?;
+        // How many files moved says nothing here: new files in the renamed folder would hide it.
+        let now = git::files_at(&top, &now, ".").map_err(of_git)?;
+        let gone = git::files_at(&top, base, ".")
+            .map_err(of_git)?
+            .into_iter()
+            .filter(|file| file.ends_with(LOCK) && !now.contains(file))
+            .filter_map(|file| Some(file.strip_suffix(LOCK)?.to_owned()))
+            .filter(|from| from.is_empty() || from.ends_with('/'))
+            .collect::<Vec<_>>();
+        if let [from] = &gone[..] {
+            there = git::file_at(&top, base, &format!("{from}{LOCK}")).map_err(of_git)?;
+            place = Some(if from.is_empty() { "./" } else { from }.to_owned());
+        } else if !gone.is_empty() {
+            let names: Vec<String> = gone
+                .iter()
+                .map(|from| one_line(&format!("{from}{LOCK}")))
+                .collect();
+            return Err(format!(
+                "the base commit has no {LOCK} in this folder, and this request takes away {}, so it is not known which one it follows. Next step: move each project folder in a request of its own",
+                names.join(" and ")
+            ));
+        }
     }
-    let read = |bytes: Vec<u8>| {
-        let text = String::from_utf8(bytes);
-        let text = text.map_err(|_| format!("{LOCK} is no UTF-8 text"))?;
-        builds(&text).map_err(|why| format!("{LOCK} is refused: {why}"))
-    };
+    if there == here {
+        return Ok(Seen::Still(SAME));
+    }
     let Some(there) = there else {
-        return Ok(false);
+        return Ok(Seen::Still(FIRST));
     };
     let here = here.ok_or_else(|| {
-        format!("there is no {LOCK} that is a regular file, and the base commit has one")
+        format!(
+            "there is no {LOCK} that is a regular file, and the base commit has one. {}",
+            from_base()
+        )
     })?;
-    let here = read(here)?;
-    let there = read(there).map_err(|why| format!("on the base commit, {why}"))?;
-    if !moves(&there, &here)? {
-        return Ok(false);
+    let after = read_builds(here)
+        .map_err(|why| format!("{LOCK} is refused: {why}. {}", whole_release()))?;
+    // A request that repairs a broken file must be able to pass.
+    let Ok(before) = read_builds(there) else {
+        return Ok(Seen::Still(BROKEN));
+    };
+    Ok(Seen::Both(Locks {
+        before,
+        after,
+        place,
+    }))
+}
+
+/// None when the request moves the program of the lock file, seen from the base commit, and else
+/// why no version moves. When it moves, the running program must be the one that the present file
+/// names.
+fn stays(root: &Path, base: &str) -> Result<Option<&'static str>, String> {
+    let Locks {
+        before,
+        after,
+        place,
+    } = match seen(root, base)? {
+        Seen::Both(locks) => locks,
+        Seen::Still(why) => return Ok(Some(why)),
+    };
+    if !moves(&before, &after)? {
+        return Ok(Some(SAME));
     }
-    refuse_older(&there, &here)?;
+    refuse_older(&before, &after)?;
+    if let Some(place) = place {
+        return Err(format!(
+            "this request moves the program and also the project folder, which was {} on the base commit. Next step: move the folder in a request of its own",
+            one_line(&place)
+        ));
+    }
     const STEP: &str =
         "Next step: sh .he/fetch.sh .he/hard-eng.lock <new file>, then run that program";
     let name = platform().ok_or("this platform has no build of the program")?;
-    let wanted = here
+    let wanted = after
         .get(name)
-        .ok_or_else(|| format!("{LOCK} has no line for {name}"))?;
+        .ok_or_else(|| format!("{LOCK} has no line for {name}. {}", whole_release()))?;
     let own = std::env::current_exe()
         .and_then(std::fs::read)
         .map_err(|error| format!("the running program cannot be read: {}", error.kind()))?;
@@ -191,7 +318,37 @@ pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
             wanted.program
         ));
     }
-    Ok(true)
+    Ok(None)
+}
+
+pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
+    Ok(stays(root, base)?.is_none())
+}
+
+/// What is not known about the order of the two versions. A later commit of the base can name a
+/// newer release than the one where the branch started.
+fn order(root: &Path, from: &str, tip: &str) -> Result<Option<String>, String> {
+    let Some(after) = git::read_project_file(root, LOCK).and_then(|here| read_builds(here).ok())
+    else {
+        return Ok(None);
+    };
+    let at = |commit: &str| -> Result<Option<Builds>, String> {
+        let bytes = git::file_at(root, commit, LOCK).map_err(|error| error.0)?;
+        Ok(bytes.and_then(|bytes| read_builds(bytes).ok()))
+    };
+    if let Some(later) = at(tip)?.filter(|_| tip != from)
+        && refuse_older(&later, &after).is_err()
+    {
+        return Err(format!(
+            "a later commit of the base names another release in {LOCK}, and that of this request is older or its order is not known. Next step: bring the branch up to date"
+        ));
+    }
+    let is_known = at(from)?.is_some_and(|before| {
+        release(&before).is_ok_and(|(_, version)| Version::read(&version).is_some())
+    });
+    Ok((!is_known).then(|| {
+        "It is not known if this version is newer, because the base commit names no release whose version can be read".into()
+    }))
 }
 
 struct Asked {
@@ -274,15 +431,16 @@ fn judge(
     options: impl FnOnce(PathBuf) -> Result<Options, String>,
 ) -> Result<Said, CheckError> {
     let root = asked.root.canonicalize().map_err(io)?;
-    let git::Compared { asked: tip, from } = git::compared(&root, &asked.base)?;
+    let git::Compared {
+        asked: tip, from, ..
+    } = git::compared(&root, &asked.base)?;
     if git::read_project_file(&root, LOCK).is_none() && git::file_at(&root, &from, LOCK)?.is_none()
     {
         return Err(CheckError(format!(
             "there is no {LOCK} in this folder, so no version is named here"
         )));
     }
-    if !is_moved(&root, &from).map_err(CheckError)? {
-        let same = "the version does not move";
+    if let Some(same) = stays(&root, &from).map_err(CheckError)? {
         if asked.is_write {
             return Err(CheckError(format!(
                 "nothing is written, because {same}, and no command raises a first count without that"
@@ -293,6 +451,7 @@ fn judge(
             code: 0,
         });
     }
+    let order = order(&root, &from, &tip).map_err(CheckError)?;
     let ground = old::ground(&root, &from, &tip)?;
     let of_base = match of_commit(&root, &from, options)? {
         Ok(set) => set,
@@ -307,7 +466,15 @@ fn judge(
     let tree = TreeHasher::new(&root).hash()?;
     let of_present = old::known(&root, &tree)?;
     let judged = old::judge(&ground.base, &of_base, of_present.as_ref()).map_err(CheckError)?;
-    let mut said = told(&root, asked, (&from, &of_base), &ground, &judged)?;
+    let is_known = of_present.is_some();
+    let mut said = told(
+        &root,
+        asked,
+        (&from, &of_base),
+        &ground,
+        (&judged, is_known),
+    )?;
+    said.lines.extend(order);
     let others = others(&root, &from, &tree)?;
     if others > 0 {
         said.lines.push(format!(
@@ -322,9 +489,12 @@ fn judge(
 fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
     let place = git::prefix(root)?;
     let changed = git::changed_between(root, from, tree, "")?;
+    let top = git::repository(root)?;
+    let written = written_by_install(&top, root, (from, tree))?;
     let is_own = |file: &String| {
-        let file = file.strip_prefix(&place);
-        file.is_some_and(|file| file == old::FILE || install::is_written(file))
+        let name = file.strip_prefix(&place);
+        written.contains(file)
+            || name.is_some_and(|name| name == old::FILE || install::is_of_pin(name))
     };
     let count = changed.iter().filter(|file| !is_own(file)).count();
     Ok(u64::try_from(count).unwrap_or(u64::MAX))
@@ -365,24 +535,34 @@ fn of_commit(
     if let Some(set) = old::known(root, &tree)? {
         return Ok(Ok(set));
     }
+    let has_changed = TreeHasher::new(prepared.root()).hash()? != tree;
     let is_why =
         |line: &String| line.starts_with("stopped: ") || line.starts_with("old findings: ");
     let mut lines: Vec<String> = summary.lines.into_iter().filter(is_why).collect();
-    if lines.is_empty() {
-        lines.push("the files of the commit changed during the install or the run, so its findings are not stored. Next step: let Git ignore the folders that an install writes".into());
+    if has_changed {
+        lines.insert(0, "the files of the commit changed during the install or the run, so its findings are not stored. Next step: let Git ignore what an install writes, or commit it, in a request that lands before this one".into());
     }
     Ok(Err(lines))
 }
 
-/// The jobs of Dart read the packages that `pub get` names. It starts no code of a package.
+/// The jobs of Dart read the packages that `pub get` names, each package its own list. It starts no
+/// code of a package. A package of a workspace takes the list of the workspace above it.
 fn resolve(
     root: &Path,
     commit: &str,
     mut start: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<(), CheckError> {
-    for folder in dart_jobs::roots(root)? {
+    let is_member = |folder: &String| {
+        let spec = git::read_project_file(&root.join(folder), "pubspec.yaml");
+        spec.is_some_and(|spec| crate::version_only::is_member(&spec))
+    };
+    let (members, own): (Vec<String>, Vec<String>) =
+        dart_jobs::packages(root)?.into_iter().partition(is_member);
+    let own = own.iter().map(|folder| (folder, false));
+    for (folder, is_member) in own.chain(members.iter().map(|folder| (folder, true))) {
         let place = root.join(folder);
-        if dart_format::resolved(&place) {
+        // The `pub get` of a package also gets the packages of its `example` folder.
+        if dart_format::has_list(&place) || is_member && dart_format::resolved(&place) {
             continue;
         }
         let sdk = analyzer::dart_sdk(root, None)?;
@@ -394,7 +574,8 @@ fn resolve(
         }
         if !start(get).map_err(io)?.status.success() {
             return Err(CheckError(format!(
-                "the Dart packages of the commit {commit} cannot be resolved. Next step: check out that commit in another folder with git worktree add, and run {} pub get there to see the reason",
+                "the Dart packages of the commit {commit} cannot be resolved in the folder {}. Next step: check out that commit in another folder with git worktree add, and run {} pub get there to see the reason",
+                if folder.is_empty() { "." } else { folder },
                 if sdk.flutter().is_some() {
                     "flutter"
                 } else {
@@ -434,7 +615,7 @@ fn told(
     asked: &Asked,
     (from, of_base): (&str, &Set),
     ground: &old::Ground,
-    judged: &[Judged],
+    (judged, is_known): (&[Judged], bool),
 ) -> Result<Said, CheckError> {
     let has = |fate: Fate| judged.iter().any(|one| one.fate == fate);
     let mut lines = vec![format!(
@@ -497,6 +678,12 @@ fn told(
     let file = old::FILE;
     let present = ground.present.as_deref().unwrap_or_default();
     let mut is_held = old::fitting(judged, present).is_some();
+    if !is_known {
+        lines.push(format!(
+            "It is not known if this request brings a finding of its own, because no finished run of hard-eng whole is stored for the present files. Next step: hard-eng whole{}, then this command again",
+            asked.root_flag()
+        ));
+    }
     if asked.is_write && !is_held {
         old::renew(root, &wanted)?;
         lines.push(format!(
@@ -517,8 +704,11 @@ fn told(
         lines.push("hard-eng pin: this version finds nothing new on the base commit".into());
     }
     let is_free = is_held && !is_own && !has(Fate::Repair) && !has(Fate::Never);
-    Ok(Said {
-        lines,
-        code: u8::from(!is_free),
-    })
+    // With `--write` the answer is that the file is written, and that changes the present files.
+    let code = if is_free && !is_known && !asked.is_write {
+        NOT_JUDGED
+    } else {
+        u8::from(!is_free)
+    };
+    Ok(Said { lines, code })
 }

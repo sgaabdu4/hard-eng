@@ -33,9 +33,9 @@ pub(crate) const FILES: [&str; 5] = [
     hooks::ANTIGRAVITY,
 ];
 
-/// If install writes this file of the project folder, or if the project takes it with a new program.
-pub(crate) fn is_written(name: &str) -> bool {
-    FILES.contains(&name) || pin::FILES.contains(&name)
+/// If the project takes this file of its folder with a new program.
+pub(crate) fn is_of_pin(name: &str) -> bool {
+    pin::FILES.contains(&name)
 }
 
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.

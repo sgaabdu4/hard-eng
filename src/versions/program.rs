@@ -1,5 +1,5 @@
 //! The program that a lock file of Hard Eng names, by the release in its addresses.
-use super::rule::Known;
+use super::rule::{Known, order};
 use super::tell::date;
 use super::tools::Source;
 use super::tree::{Found, From, Held, Kind, Tree};
@@ -46,9 +46,19 @@ fn held(tree: &Tree<'_>, file: &str) -> Result<Held, String> {
     })
 }
 
-/// The dates of the version in use and of the newest release.
+/// If it is the program itself, whose age is only told.
+pub(super) fn is_own(held: &Held) -> bool {
+    held.kind == Kind::Tool && held.name == NAME && is_lock(&held.file)
+}
+
+/// The dates of the version in use and of the newest release. A host can name another release as
+/// its latest, so one that is older or that cannot be read is not called the newest.
 pub(super) fn age(held: &Held, known: &Known) -> Option<String> {
-    if !is_lock(&held.file) {
+    if !is_own(held) {
+        return None;
+    }
+    let latest = known.latest.as_deref()?;
+    if order(latest)? < order(&held.version)? {
         return None;
     }
     let named = |version: &str| {
@@ -62,6 +72,6 @@ pub(super) fn age(held: &Held, known: &Known) -> Option<String> {
         "{} names {NAME} {}, and the newest release is {}",
         held.file,
         named(&held.version),
-        named(known.latest.as_deref()?)
+        named(latest)
     ))
 }

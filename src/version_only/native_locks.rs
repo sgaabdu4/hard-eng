@@ -60,7 +60,7 @@ pub(crate) fn told(asked: &Path, base: &str, is_project: bool) -> Result<Vec<Str
         let Some((lock, inner)) = above(&spec, LOCK, |lock| files.contains(lock)) else {
             continue;
         };
-        if has_changed(file) || !has_changed(&lock) {
+        if has_changed(file) || !has_changed(&lock) || !has_moved((&top, &from, &tree), &lock)? {
             continue;
         }
         if !inner.is_empty() && !is_member(&git::blob_at(&top, &tree, &spec)?) {
@@ -77,7 +77,11 @@ pub(crate) fn told(asked: &Path, base: &str, is_project: bool) -> Result<Vec<Str
         // From where the caller stands, so that the command works there.
         let folder = match own {
             Some(_) => {
-                let app = format!("{app}/");
+                let app = if app.is_empty() {
+                    String::new()
+                } else {
+                    format!("{app}/")
+                };
                 asked.join(app.strip_prefix(&place).unwrap_or_default())
             }
             None => top.join(app),
@@ -92,8 +96,19 @@ pub(crate) fn told(asked: &Path, base: &str, is_project: bool) -> Result<Vec<Str
     Ok(lines)
 }
 
+/// If a package of the lock differs, and not only the SDK that it asks for.
+fn has_moved((top, from, tree): (&Path, &str, &str), lock: &str) -> Result<bool, CheckError> {
+    let packages = |bytes: Vec<u8>| {
+        let text = String::from_utf8(bytes).ok()?;
+        yaml::read(&text).ok()?.0.get("packages").cloned()
+    };
+    let before = git::file_at(top, from, lock)?.and_then(packages);
+    let after = packages(git::blob_at(top, tree, lock)?);
+    Ok(before.is_none() || before != after)
+}
+
 /// If a package takes the lock of the workspace above it. One that cannot be read counts as such.
-fn is_member(spec: &[u8]) -> bool {
+pub(crate) fn is_member(spec: &[u8]) -> bool {
     let text = std::str::from_utf8(spec).unwrap_or_default();
     yaml::read(text).map_or(true, |(spec, _)| {
         spec.get("resolution")

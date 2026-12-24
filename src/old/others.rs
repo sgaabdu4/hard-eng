@@ -170,7 +170,8 @@ struct Branch {
 fn branches(root: &Path, (from, tip): (&str, &str), place: &str) -> Result<Vec<Branch>, String> {
     let ask = |words: &[&str]| own_git::told(root, &[&["for-each-ref"], words].concat());
     let not_in = format!("--no-merged={tip}");
-    let form = "--format=%(refname)%00%(tree)%00%(worktreepath)%00%(HEAD)%00";
+    let form = "--format=%(refname)%00%(tree)%00%(worktreepath)%00%(objectname)%00";
+    let own = own_git::told(root, &["rev-parse", "HEAD"])?;
     let out = ask(&["--sort=-committerdate", &not_in, form, "refs/heads"])?;
     if out.is_empty() {
         return Ok(Vec::new());
@@ -184,14 +185,15 @@ fn branches(root: &Path, (from, tip): (&str, &str), place: &str) -> Result<Vec<B
     let words: Vec<&[u8]> = out.split(|byte| *byte == 0).collect();
     let (records, _) = words.as_chunks::<4>();
     let mut found = Vec::new();
-    for [name, tree, folder, head] in records {
+    for [name, tree, folder, commit] in records {
         let name = name.strip_prefix(b"\n").unwrap_or(name);
         let tree = std::str::from_utf8(tree).unwrap_or_default();
         let shorter = name.strip_prefix(b"refs/heads/");
         let (Some(shorter), true) = (shorter, crate::forms::is_object_id(tree)) else {
             return Err("git for-each-ref printed a record that cannot be read".into());
         };
-        if *head == b"*" {
+        // Also with no branch checked out, as in a run of the host.
+        if *commit == own.trim_ascii() {
             continue;
         }
         let step = if folder.is_empty() {

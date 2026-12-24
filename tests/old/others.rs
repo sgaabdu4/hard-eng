@@ -95,6 +95,37 @@ fn fewer_free_findings_than_must_go_are_told() -> Fine {
 }
 
 #[test]
+fn a_finding_that_two_branches_cleared_is_taken_one_time_and_the_own_commit_is_no_other_branch()
+-> Fine {
+    let repo = super::plain("old-both-cleared")?;
+    put(&repo, PAGES, &waits(1..=20))?;
+    let base = started(&repo)?;
+    for name in ["one", "two"] {
+        branch(
+            &repo,
+            name,
+            &base,
+            &[(PAGES, &waits(2..=20)), (name, "x\n")],
+        )?;
+        whole(&repo)?;
+    }
+    branch(&repo, "own\u{202e}", &base, &[("notes.txt", "x\n")])?;
+    whole(&repo)?;
+    git(&repo.root, &["switch", "-q", "--detach"])?;
+    let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+    for name in ["one", "two"] {
+        let line = format!("cleared on {name}: 1 finding");
+        assert!(said.has(&line), "{}", said.text);
+    }
+    assert!(said.holds("1 of 20 is taken:"), "{}", said.text);
+    assert!(!said.holds("cleared on own"), "{}", said.text);
+    git(&repo.root, &["switch", "-q", "-c", "next", &base])?;
+    let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+    assert!(said.has("cleared on own : 0 findings"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
 fn a_branch_with_no_stored_run_is_not_known_and_takes_nothing() -> Fine {
     let repo = super::plain("old-not-known")?;
     put(&repo, PAGES, &waits(1..=10))?;

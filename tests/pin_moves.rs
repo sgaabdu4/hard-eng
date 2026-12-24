@@ -18,6 +18,10 @@ const README: &str = "missing starter-readme";
 const VAR: &str = "js-lint eslint(no-var)";
 const FORMAT: &str = "js-format format";
 const PAGES: &str = "tests/pages.py";
+const NO_PRESENT: &str = "It is not known if this request brings a finding of its own, because no finished run of hard-eng whole is stored for the present files. Next step: hard-eng whole, then this command again";
+const UNORDERED: &str = "It is not known if this version is newer, because the base commit names no release whose version can be read";
+const GONE: &str =
+    "hard-eng pin: the base commit has no lock file of this folder, so no version moves";
 
 struct Said {
     code: Option<i32>,
@@ -95,6 +99,23 @@ fn older() -> Result<String, Box<dyn Error>> {
 
 fn newer() -> Result<String, Box<dyn Error>> {
     lock(own()?, &"3".repeat(64))
+}
+
+/// The same with the addresses of a release.
+fn of_release(version: &str, program: &str, other: &str) -> Result<String, Box<dyn Error>> {
+    let release = format!("https://github.com/o/he/releases/download/hard-eng-{version}/");
+    Ok(lock(program, other)?.replace(
+        "https://example.invalid/hard-eng-",
+        &format!("{release}hard-eng-{version}-"),
+    ))
+}
+
+fn older_release(version: &str) -> Result<String, Box<dyn Error>> {
+    of_release(version, &"1".repeat(64), &"2".repeat(64))
+}
+
+fn newer_release(version: &str) -> Result<String, Box<dyn Error>> {
+    of_release(version, own()?, &"3".repeat(64))
 }
 
 /// Each wait is one finding on a line of its own.
@@ -215,7 +236,7 @@ fn with_no_moved_lock_nothing_runs_and_nothing_is_written() -> Fine {
     world.put(LOCK, &newer()?)?;
     let first = world.pin(&[])?;
     first.ends(0);
-    first.shows(&["hard-eng pin: the version does not move"]);
+    first.shows(&[GONE]);
     assert!(!world.has_started_a_job());
     assert!(!world.root.join(FILE).exists());
     Ok(())
@@ -254,10 +275,22 @@ fn a_rule_that_the_file_does_not_know_is_told_then_counted_and_then_owed() -> Fi
     assert_eq!(world.held()?, wanted);
     world.pin(&["--write"])?.ends(0);
     assert_eq!(world.held()?, wanted);
+    let unknown = world.pin(&[])?;
+    unknown.ends(2);
+    unknown.shows(&[NO_PRESENT]);
+    let unknown = world.old()?;
+    unknown.ends(1);
+    unknown.shows(&["Next step: hard-eng whole"]);
+    world.whole()?;
     world.pin(&[])?.ends(0);
-    let old = world.old()?;
-    old.ends(0);
-    old.shows(&["the kind is version-only, because this change moves .he/hard-eng.lock"]);
+    for more in [&[][..], &["--kind", "version-only"]] {
+        let old = world.run(&[&["old", "--base", "HEAD"], more].concat())?;
+        old.ends(0);
+        old.shows(&[
+            "the kind is version-only, because this change moves .he/hard-eng.lock",
+            "Next step: none",
+        ]);
+    }
 
     let base = world.commit()?;
     world.put("notes.txt", "a next change\n")?;
@@ -282,9 +315,12 @@ fn a_rule_that_finds_more_old_places_starts_again_and_the_others_stay() -> Fine 
     ]);
     assert_eq!(world.held()?, entries(&[(README, 7, 9), (WAITS, 8, 0)]));
 
-    let rows = entries(&[(WAITS, 10, 2)]);
+    let rows = entries(&[(WAITS, 10, 1)]);
     let world = World::new("pin-fewer", &[(PAGES, &waits(8)), (FILE, &rows)])?;
     world.put(LOCK, &newer()?)?;
+    // The file allows 9 of them, so one more than on the base commit is not above it.
+    world.put(PAGES, &waits(9))?;
+    world.whole()?;
     for more in [&[][..], &["--write"]] {
         let said = world.pin(more)?;
         said.ends(0);
@@ -311,9 +347,64 @@ fn a_finding_that_the_request_adds_is_not_counted_and_still_told() -> Fine {
         "own-rules fixed-waits-tests: the present files hold 5, so at least 1 finding is not old and is of this request",
     ]);
     assert_eq!(world.held()?, held);
+    let old = world.old()?;
+    old.ends(1);
+    old.shows(&[
+        "own-rules fixed-waits-tests: now 5 is above the first count 4, so at least 1 finding is not old",
+        "Next step: clear the findings that are not old, then hard-eng whole",
+    ]);
+    // A rule that only the present files have is of this request too.
     world.put(PAGES, &waits(4))?;
+    world.put("README.md", "# app\n\nA new Flutter project.\n")?;
+    world.whole()?;
+    let said = world.pin(&[])?;
+    said.ends(1);
+    said.shows(&[
+        "missing starter-readme: the present files hold 1, so at least 1 finding is not old and is of this request",
+    ]);
+    world.old()?.ends(1);
+    fs::remove_file(world.root.join("README.md"))?;
     world.whole()?;
     world.pin(&["--write"])?.ends(0);
+    world.old()?.ends(0);
+    Ok(())
+}
+
+#[test]
+fn a_repair_after_the_count_was_written_leaves_the_count() -> Fine {
+    let world = World::new("pin-later-repair", &[(PAGES, &waits(4))])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    let held = world.held()?;
+    world.put(PAGES, &waits(0))?;
+    world.whole()?;
+    world.pin(&[])?.ends(0);
+    world.old()?.ends(0);
+    assert_eq!(world.held()?, held);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_git_ignores_and_counts_of_a_later_base_are_refused() -> Fine {
+    let world = World::new("pin-ignored", &[(PAGES, &waits(1)), (".gitignore", FILE)])?;
+    world.put(LOCK, &newer()?)?;
+    let said = world.pin(&["--write"])?;
+    said.ends(2);
+    let why = "nothing is written, because Git ignores hard-eng.old.json";
+    assert!(said.text.contains(why), "{}", said.text);
+    assert!(!world.root.join(FILE).exists());
+
+    let world = World::new("pin-later-base", &[(PAGES, &waits(1))])?;
+    git(&world.root, &["switch", "-q", "-c", "main"])?;
+    world.put(FILE, &entries(&[(WAITS, 1, 0)]))?;
+    world.commit()?;
+    git(&world.root, &["switch", "-q", "work"])?;
+    world.put(LOCK, &newer()?)?;
+    let said = world.run(&["pin", "--base", "main", "--write"])?;
+    said.ends(2);
+    let why = "came with a later commit of the base";
+    assert!(said.text.contains(why), "{}", said.text);
+    assert!(!world.root.join(FILE).exists());
     Ok(())
 }
 
@@ -336,21 +427,12 @@ fn a_finding_that_the_request_repairs_needs_no_first_count() -> Fine {
 
 #[test]
 fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
-    let at = |version: &str, program: &str| -> Result<String, Box<dyn Error>> {
-        let text = lock(program, &"3".repeat(64))?;
-        let release = format!("https://github.com/o/he/releases/download/hard-eng-{version}/");
-        Ok(text.replace(
-            "https://example.invalid/hard-eng-",
-            &format!("{release}hard-eng-{version}-"),
-        ))
-    };
     let rows = entries(&[(WAITS, 1, 0)]);
     let world = World::new("pin-older", &[(PAGES, &waits(1)), (FILE, &rows)])?;
-    let old = at("1.10.0", &"1".repeat(64))?.replace(&"3".repeat(64), &"2".repeat(64));
-    world.put(LOCK, &old)?;
+    world.put(LOCK, &older_release("1.10.0")?)?;
     world.commit()?;
     world.whole()?;
-    world.put(LOCK, &at("1.9.0", own()?)?)?;
+    world.put(LOCK, &newer_release("1.9.0")?)?;
     let why = ".he/hard-eng.lock names hard-eng 1.9.0, and the base commit names 1.10.0, which is newer. Next step: take .he/hard-eng.lock from the base branch";
     let said = world.pin(&["--write"])?;
     said.ends(2);
@@ -358,8 +440,213 @@ fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
     let said = world.old()?;
     said.ends(1);
     said.shows(&[why]);
-    world.put(LOCK, &at("1.11.0", own()?)?)?;
-    world.pin(&["--write"])?.ends(0);
+    world.put(LOCK, &newer_release("1.11.0")?)?;
+    let said = world.pin(&["--write"])?;
+    said.ends(0);
+    assert!(!said.has(UNORDERED), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_release_whose_order_is_not_known_is_refused_with_its_reason() -> Fine {
+    let world = World::new("pin-order", &[(PAGES, &waits(1))])?;
+    let base = older_release("1.10.0")?;
+    world.put(LOCK, &base)?;
+    world.commit()?;
+    let newer = newer_release("1.11.0")?;
+    let line = |text: &str, number: usize| text.lines().nth(number).unwrap_or_default().to_owned();
+    let join = |lines: &[String]| format!("hard-eng-lock 1\n{}\n", lines.join("\n"));
+    let not_plain = "is not of the form 1.2.3";
+    let not_named = "no list of its releases is known, so it is not known which is newer";
+    let many = "names more than one release";
+    for (content, why) in [
+        (newer_release("1.9")?, not_plain),
+        (newer_release("1.09.0")?, not_plain),
+        (newer.replace("github.com", "GitHub.com"), not_named),
+        (newer.replace("releases/", "releases//"), not_named),
+        (
+            newer.replace("/o/he/", "/o/fork/"),
+            "names a release of o/fork",
+        ),
+        (
+            join(&[line(&newer, 1), line(&newer_release("1.9.0")?, 2)]),
+            many,
+        ),
+        // One platform goes or comes, and the program of the other stays.
+        (
+            join(&[line(&base, 2), line(&newer_release("1.2.0")?, 1)]),
+            many,
+        ),
+    ] {
+        world.put(LOCK, &content)?;
+        let said = world.pin(&["--write"])?;
+        said.ends(2);
+        assert!(said.text.contains(why), "{why}: {}", said.text);
+        assert!(said.text.contains("Next step: "), "{}", said.text);
+    }
+    world.put(LOCK, &join(&[line(&base, 2)]))?;
+    let said = world.pin(&[])?;
+    said.ends(0);
+    said.shows(&["hard-eng pin: the version does not move"]);
+    assert!(!world.has_started_a_job());
+
+    // With no release to compare, a platform that goes or comes is refused in each step.
+    let world = World::new("pin-order-unknown", &[(PAGES, &waits(1))])?;
+    let (both, one) = (older()?, join(&[line(&older()?, 2)]));
+    for (there, here) in [(&both, &one), (&one, &both)] {
+        world.put(LOCK, there)?;
+        world.put("note.txt", here)?;
+        world.commit()?;
+        world.put(LOCK, here)?;
+        let said = world.pin(&[])?;
+        said.ends(2);
+        let why = "takes a platform out or adds one";
+        assert!(said.text.contains(why), "{}", said.text);
+    }
+    world.put(LOCK, &both)?;
+    world.commit()?;
+    world.put(LOCK, &newer)?;
+    world.pin(&["--write"])?.shows(&[UNORDERED]);
+    Ok(())
+}
+
+#[test]
+fn a_renamed_project_folder_does_not_hide_the_move_of_its_lock_file() -> Fine {
+    let mut world = World::new("pin-renamed", &[])?;
+    for (file, content) in [
+        (LOCK, older_release("1.10.0")?),
+        (PAGES, waits(9)),
+        ("src/a.py", "first = 1\nsecond = 2\n".to_owned()),
+        ("src/b.py", "third = 3\nfourth = 4\n".to_owned()),
+    ] {
+        world.put(&format!("apps/shop/{file}"), &content)?;
+    }
+    world.commit()?;
+    git(&world.root, &["mv", "apps/shop", "apps/web"])?;
+    world.root.push("apps/web");
+    let still = world.pin(&[])?;
+    still.ends(0);
+    still.shows(&["hard-eng pin: the version does not move"]);
+    for (version, why) in [
+        ("1.9.0", "the base commit names 1.10.0, which is newer"),
+        (
+            "1.11.0",
+            "the project folder, which was apps/shop/ on the base commit. Next step: move the folder in a request of its own",
+        ),
+    ] {
+        world.put(LOCK, &newer_release(version)?)?;
+        let said = world.pin(&["--write"])?;
+        said.ends(2);
+        assert!(said.text.contains(why), "{}", said.text);
+    }
+    // New files in the renamed folder do not hide the move.
+    for number in 0..9 {
+        world.put(&format!("src/new{number}.py"), &format!("new = {number}\n"))?;
+    }
+    world.put(LOCK, &newer_release("1.9.0")?)?;
+    let said = world.pin(&[])?;
+    said.ends(2);
+    let why = "the base commit names 1.10.0, which is newer";
+    assert!(said.text.contains(why), "{}", said.text);
+    assert!(!world.has_started_a_job());
+    Ok(())
+}
+
+#[test]
+fn a_new_lock_file_beside_two_that_go_away_is_refused() -> Fine {
+    let mut world = World::new("pin-two-gone", &[])?;
+    for name in ["one", "two"] {
+        world.put(&format!("apps/{name}/{LOCK}"), &older_release("1.10.0")?)?;
+        world.put(&format!("apps/{name}/{PAGES}"), &waits(0))?;
+    }
+    world.commit()?;
+    git(&world.root, &["mv", "apps/one", "apps/web"])?;
+    git(&world.root, &["rm", "-r", "-q", "apps/two"])?;
+    world.root.push("apps/web");
+    world.put(LOCK, &newer_release("1.9.0")?)?;
+    let said = world.pin(&[])?;
+    said.ends(2);
+    let why = "takes away apps/one/.he/hard-eng.lock and apps/two/.he/hard-eng.lock";
+    assert!(said.text.contains(why), "{}", said.text);
+    assert!(!world.has_started_a_job());
+    Ok(())
+}
+
+#[test]
+fn a_later_base_with_a_newer_release_is_told_and_a_broken_lock_can_be_repaired() -> Fine {
+    let world = World::new("pin-later-lock", &[(PAGES, &waits(0))])?;
+    world.put(LOCK, &older_release("1.8.0")?)?;
+    world.commit()?;
+    git(&world.root, &["switch", "-q", "-c", "main"])?;
+    world.put(LOCK, &older_release("1.10.0")?)?;
+    world.commit()?;
+    git(&world.root, &["switch", "-q", "work"])?;
+    world.put(LOCK, &newer_release("1.9.0")?)?;
+    let said = world.run(&["pin", "--base", "main"])?;
+    said.ends(2);
+    let why = "Next step: bring the branch up to date";
+    assert!(said.text.contains(why), "{}", said.text);
+
+    world.put(LOCK, "broken\n")?;
+    world.commit()?;
+    world.put(LOCK, &newer_release("1.9.0")?)?;
+    let said = world.pin(&[])?;
+    said.ends(0);
+    said.shows(&[
+        "hard-eng pin: the lock file of the base commit cannot be read, so no version moves",
+    ]);
+    Ok(())
+}
+
+#[test]
+fn each_dart_package_gets_its_own_packages_on_the_base_commit() -> Fine {
+    let mut world = World::new(
+        "pin-dart-packages",
+        &[
+            ("pubspec.yaml", "name: top\nworkspace:\n  - packages/in\n"),
+            ("pubspec.lock", "packages: {}\n"),
+            (
+                "packages/in/pubspec.yaml",
+                "name: in\nresolution: workspace\n",
+            ),
+            ("packages/foo/pubspec.yaml", "name: foo\n"),
+            (".gitignore", ".dart_tool/\n"),
+        ],
+    )?;
+    let sdk = world.root.with_file_name("sdk");
+    let log = world.root.with_file_name("log");
+    fs::create_dir_all(sdk.join("bin"))?;
+    fs::write(sdk.join("version"), "3.14.2")?;
+    let dart = sdk.join("bin/dart");
+    let shown = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &dart,
+        format!(
+            "#!/bin/sh\n[ $1 = pub ] || {{ echo '{{\"version\":1,\"diagnostics\":[]}}'; exit; }}\necho \"${{PWD##*/}} $*\" >>'{shown}'\nmkdir .dart_tool\necho '{{}}' >.dart_tool/package_config.json\n"
+        ),
+    )?;
+    fs::set_permissions(&dart, fs::Permissions::from_mode(0o755))?;
+    let path = hard_eng::git::path_text(&sdk.join("bin"))?.to_owned();
+    world.env = vec![("PATH".into(), format!("{path}:/usr/bin:/bin"))];
+    world.put(LOCK, &newer()?)?;
+    world.pin(&[])?;
+    let log = fs::read_to_string(log)?;
+    let mut lines: Vec<&str> = log.lines().collect();
+    lines.sort_unstable();
+    assert_eq!(lines, ["foo pub get", "tree pub get --enforce-lockfile"]);
+    Ok(())
+}
+
+#[test]
+fn own_text_in_a_file_of_install_is_an_other_file() -> Fine {
+    let world = World::new("pin-own-text", &[(PAGES, &waits(0))])?;
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    let line = "this request changes 1 other file too. Keep it to the repairs of this version, because it owes no old finding";
+    assert!(!world.pin(&[])?.has(line));
+    let text = fs::read_to_string(world.root.join("AGENTS.md"))?;
+    world.put("AGENTS.md", &format!("{text}\nAn own rule.\n"))?;
+    world.pin(&[])?.shows(&[line]);
     Ok(())
 }
 
@@ -372,6 +659,7 @@ fn pin_reads_the_lock_file_that_install_reads_and_leaves_out_what_install_writes
     world.put(LOCK, &newer()?)?;
     world.run(&["install"])?.ends(0);
     assert!(world.root.join(".he/hard-eng").exists());
+    world.whole()?;
     let said = world.pin(&[])?;
     said.ends(0);
     assert!(!said.text.contains("other file"), "{}", said.text);
@@ -478,6 +766,10 @@ fn another_program_than_the_new_lock_names_and_a_wrong_lock_are_refused() -> Fin
         (good.replace("darwin-arm64 ", "darwin-x64 "), "names"),
         (good.replace(' ', "\t"), "the first line is not"),
         ("hard-eng-lock 1\n".to_owned(), "names no program"),
+        (
+            good.replace("darwin-arm64 ", "linux-x64 "),
+            "it has two lines for linux-x64",
+        ),
     ] {
         world.put(LOCK, &content)?;
         for more in [&[][..], &["--write"]] {
@@ -507,6 +799,7 @@ fn no_first_count_rises_with_no_moved_lock_or_above_the_run_of_the_base() -> Fin
     let world = World::new("pin-raise", &[(PAGES, &waits(4)), (FILE, &rows)])?;
     let raised = entries(&[(WAITS, 4, 0)]);
     let kept = |is_kept: bool| -> Fine {
+        world.whole()?;
         let old = world.old()?;
         let line = "hard-eng.old.json is not that of the base commit";
         assert_eq!(!old.text.contains(line), is_kept, "{}", old.text);
@@ -540,6 +833,7 @@ fn no_first_count_rises_with_no_moved_lock_or_above_the_run_of_the_base() -> Fin
     let unknown = world.old()?;
     unknown.ends(1);
     unknown.shows(&["Next step: hard-eng pin --base HEAD"]);
+    world.whole()?;
     world.pin(&[])?.ends(0);
     kept(true)
 }

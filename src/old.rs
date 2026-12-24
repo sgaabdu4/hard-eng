@@ -14,7 +14,7 @@ use crate::version_only::{self, Answer};
 use crate::whole::some;
 use crate::work::{CheckError, io};
 use others::Others;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -101,6 +101,10 @@ fn claimed(asked: &Asked) -> Result<(), String> {
         .root
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    let from = git::compared(&root, &asked.base).map_err(|error| error.0)?;
+    if pin::is_moved(&root, &from.from) == Ok(true) {
+        return Ok(());
+    }
     match version_only::of_work(&root, &asked.base).map_err(|error| error.0)? {
         Answer::Yes(_) => Ok(()),
         Answer::No { file, why } => Err(crate::plain::one_line(&format!(
@@ -252,25 +256,71 @@ fn started(root: &Path, base: &str, tip: &str, now: &str) -> Result<Start, Check
     Ok(Start::Moved(place, cohorts))
 }
 
+/// The files of the base commit by their object, to find those that stand in more than one project.
+struct Twins(BTreeMap<String, Vec<String>>);
+
+impl Twins {
+    fn read(top: &Path, base: &str) -> Result<(BTreeMap<String, String>, Twins), CheckError> {
+        let objects = git::objects_at(top, base)?;
+        let mut same: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (path, object) in &objects {
+            same.entry(object.clone()).or_default().push(path.clone());
+        }
+        Ok((objects, Twins(same)))
+    }
+
+    /// The folders that hold this content at the path `below` them.
+    fn places(&self, object: Option<&String>, below: &str) -> BTreeSet<&str> {
+        let files = object.and_then(|object| self.0.get(object));
+        let places = files.into_iter().flatten();
+        places
+            .filter_map(|file| file.strip_suffix(below))
+            .filter(|place| place.is_empty() || place.ends_with('/'))
+            .collect()
+    }
+}
+
 /// The folder that gave more than half of the files of this one, when the base commit does not
-/// have this one. The top folder is never such a folder.
+/// have this one. The top folder is never such a folder. Git takes any one of the projects that
+/// hold the same content at the same path, so such a file tells nothing and does not count.
 fn moved_from(top: &Path, here: &str, base: &str, now: &str) -> Result<Option<String>, CheckError> {
     if here.is_empty() || !git::files_at(top, base, here)?.is_empty() {
         return Ok(None);
     }
     let files = git::files_at(top, now, here)?;
     let wanted = files.iter().map(String::as_str).collect();
-    let mut given: BTreeMap<String, usize> = BTreeMap::new();
-    for (to, (from, _)) in git::renamed(top, base, now, &wanted)? {
-        let below = to.strip_prefix(here);
-        let place = below.and_then(|below| from.strip_suffix(below));
+    let renamed = git::renamed(top, base, now, &wanted)?;
+    if renamed.is_empty() {
+        return Ok(None);
+    }
+    let (objects, twins) = Twins::read(top, base)?;
+    let present = git::objects_at(top, now)?;
+    let mut given: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut shared = BTreeSet::new();
+    let mut left = 0;
+    for file in &files {
+        let Some(below) = file.strip_prefix(here) else {
+            continue;
+        };
+        let from = renamed.get(file).map(|(from, _)| from);
+        let object = from.map_or_else(|| present.get(file), |from| objects.get(from));
+        let places = twins.places(object, below);
+        if places.len() > 1 {
+            shared.extend(places.into_iter().filter(|place| !place.is_empty()));
+            continue;
+        }
+        left += 1;
+        let place = from.and_then(|from| from.strip_suffix(below));
         if let Some(place) = place.filter(|place| place.ends_with('/')) {
-            *given.entry(place.to_owned()).or_default() += 1;
+            *given.entry(place).or_default() += 1;
         }
     }
-    let most = given.iter().find(|(_, count)| **count * 2 > files.len());
+    let most = given.iter().find(|(_, count)| **count * 2 > left);
     if let Some((place, _)) = most {
-        return Ok(Some(place.clone()));
+        return Ok(Some((*place).to_owned()));
+    }
+    if left == 0 {
+        given.extend(shared.into_iter().map(|place| (place, 0)));
     }
     if given.len() < 2 {
         return Ok(None);
@@ -437,7 +487,9 @@ fn cut(mut told: Vec<String>) -> Vec<String> {
 }
 
 fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
-    let git::Compared { asked: tip, from } = git::compared(root, &asked.base)?;
+    let git::Compared {
+        asked: tip, from, ..
+    } = git::compared(root, &asked.base)?;
     let tree = TreeHasher::new(root).hash()?;
     let why = match started(root, &from, &tip, &tree)? {
         Start::Here(cohorts) | Start::Moved(_, cohorts) => Ok(cohorts),
@@ -659,6 +711,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let git::Compared {
         asked: tip,
         from: base,
+        ..
     } = git::compared(root, &asked.base)?;
     let flag = asked.root_flag();
     let base_tree = git::tree_of(root, &base)?;
@@ -763,7 +816,8 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         ));
     }
     let renewal = renewal(root, &base, &cohorts, asked)?;
-    let (named, kind) = if asked.kind.is_none() && matches!(renewal, Renewal::Known(..)) {
+    let is_renewed = matches!(renewal, Renewal::Known(..));
+    let (named, kind) = if is_renewed && asked.kind.is_none_or(|kind| kind == VERSION_ONLY) {
         lines.push(format!(
             "the kind is {VERSION_ONLY}, because this change moves {}",
             LOCK
@@ -824,6 +878,10 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         .values()
         .all(|row| row.is_ok_and(|row| row.must_go == 0));
     let is_known = of_present.is_some();
+    // The first counts of a new version are those of the base commit, so what is above them is of
+    // this request, and the next one could not pass with it.
+    let is_open =
+        is_renewed && !kind.owes() && (!is_known || estimate.rows.values().any(Result::is_err));
     lines.push(if kind.owes() && is_known {
         format!("This request must clear {must}")
     } else if kind.owes() {
@@ -852,12 +910,12 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(others.head(now));
         lines.extend(cut(told));
     }
-    lines.push(if !kind.owes() && is_kept {
+    lines.push(if !kind.owes() && is_kept && !is_open {
         "Next step: none".into()
     } else if !is_known {
         format!("Next step: hard-eng whole{flag}")
-    } else if kind.owes() && !is_paid {
-        let clear = if sum > 0 {
+    } else if kind.owes() && !is_paid || is_open {
+        let clear = if sum > 0 && !is_open {
             format!("clear {}", some(sum, "finding"))
         } else {
             "clear the findings that are not old".into()
@@ -870,7 +928,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     });
     Ok(Said {
         lines,
-        is_free: is_kept && ((is_known && is_paid) || !kind.owes()),
+        is_free: is_kept && !is_open && ((is_known && is_paid) || !kind.owes()),
     })
 }
 

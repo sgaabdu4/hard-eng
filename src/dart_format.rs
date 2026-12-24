@@ -12,9 +12,13 @@ struct Formatted {
     source: String,
 }
 
+/// If the package of this folder has its own list of packages.
+pub(crate) fn has_list(dir: &Path) -> bool {
+    dir.join(".dart_tool/package_config.json").is_file()
+}
+
 pub fn resolved(dir: &Path) -> bool {
-    dir.ancestors()
-        .any(|folder| folder.join(".dart_tool/package_config.json").is_file())
+    dir.ancestors().any(has_list)
 }
 
 fn head(bytes: &[u8]) -> String {

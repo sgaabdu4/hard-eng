@@ -1,6 +1,6 @@
 use super::hash::has_npm_word;
 use super::number::{Version, fits};
-use super::overrides::{self, Rule, Wants, wants};
+use super::overrides::{self, Rule, Wants, is_unread, wants};
 use super::package_json::{self, SECTIONS};
 use super::sets;
 use super::tables::{Moved, fields, versions};
@@ -8,7 +8,8 @@ use crate::plain::Object;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const FACTS: [&str; 10] = [
+const SCRIPT: &str = "hasInstallScript";
+const FACTS: [&str; 11] = [
     "dependencies",
     "optionalDependencies",
     "peerDependencies",
@@ -19,6 +20,7 @@ const FACTS: [&str; 10] = [
     "bin",
     "binDir",
     "bundled",
+    SCRIPT,
 ];
 
 struct Entry<'a> {
@@ -45,6 +47,10 @@ impl<'a> Entry<'a> {
             && address.as_str() == Some("")
             && facts.as_object().is_some_and(has_known)
             && digest.as_str().is_some_and(has_npm_word)
+    }
+
+    fn has_script(&self) -> bool {
+        self.facts.is_some_and(|facts| facts.contains_key(SCRIPT))
     }
 
     fn id(&self) -> (&str, &str) {
@@ -368,6 +374,8 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         all
     });
     let hashes: BTreeSet<&str> = old.entries.values().filter_map(Entry::hash).collect();
+    let scripts = old.entries.values().filter(|entry| entry.has_script());
+    let scripts: BTreeSet<&str> = scripts.map(|entry| entry.name).collect();
     let mut brought = BTreeMap::new();
     let changed = |one: &Lock<'_>, key: &str, value: &Value| {
         one.entries
@@ -390,6 +398,10 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         } else if entry.hash().is_some_and(|hash| hashes.contains(hash)) {
             return Err(format!(
                 "gives {name}@{version} the hash of another package"
+            ));
+        } else if entry.has_script() && !scripts.contains(name) {
+            return Err(format!(
+                "brings {name}@{version} with an install script, and no version of it had one"
             ));
         }
     }
@@ -444,6 +456,22 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     let ((before, _), (after, seen)) = (reached(&was)?, reached(&is)?);
     if let Some(key) = is.entries.keys().find(|key| !seen.contains(*key)) {
         return Err(format!("has the entry {key}, which no package needs"));
+    }
+    // A range of a catalog that is not found hides which version it asks for.
+    if ["catalog", "catalogs"]
+        .iter()
+        .any(|one| old.get(*one) != new.get(*one))
+    {
+        let of_links = after
+            .iter()
+            .map(|((_, _, name), link)| (*name, link.wants.range));
+        let of_rules = is.rules.iter().map(|rule| (rule.name, rule.value));
+        let mut all = of_links.chain(of_rules);
+        if let Some((name, range)) = all.find(|(_, range)| is_unread(range)) {
+            return Err(format!(
+                "moves a catalog, and it has none that gives the {range} of {name}"
+            ));
+        }
     }
     for ((place, section, name), link) in &after {
         let held = before.get(&(place.clone(), *section, *name));

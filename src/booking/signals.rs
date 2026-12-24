@@ -172,6 +172,28 @@ impl Hashing {
     }
 }
 
+/// Keeps a signal back while files are half written. Its owner asks for the signal and gives the
+/// files back. With no such question the signal ends the program when this is dropped.
+pub(crate) struct Hold(Hashing);
+
+impl Hold {
+    pub(crate) fn begin() -> io::Result<Self> {
+        Hashing::begin().map(Self)
+    }
+
+    /// If a signal came. After this the program can start others again, to give the files back.
+    pub(crate) fn has_signal(&self) -> bool {
+        active().pending.take().is_some()
+    }
+
+    /// Ends the hold and tells if a signal came. No signal can come between the two unseen.
+    pub(crate) fn end(self) -> bool {
+        let has_signal = active().pending.take().is_some();
+        drop(self.0);
+        has_signal
+    }
+}
+
 impl Drop for Hashing {
     fn drop(&mut self) {
         let mut state = active();

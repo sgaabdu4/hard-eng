@@ -42,9 +42,6 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
         }
         Ok(())
     };
-    if let Err(why) = write() {
-        before.restore()?;
-        return Err(why);
-    }
+    before.or_restore(write)??;
     Ok(done)
 }

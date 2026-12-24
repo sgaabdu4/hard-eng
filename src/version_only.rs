@@ -7,6 +7,7 @@ mod deno;
 mod graph_lock;
 mod hash;
 mod native_locks;
+pub(crate) use native_locks::is_member;
 pub mod number;
 mod overrides;
 mod package_json;

@@ -6,10 +6,16 @@ use std::path::Path;
 /// The changed files that hold exactly what `install` of this program makes of the file at the start.
 /// One other byte or a changed file mode makes such a file one of the project.
 pub(super) fn written(change: &Change, args: &Args) -> Result<Vec<String>, GitError> {
-    let Change {
-        top, start, head, ..
-    } = change;
     let root = Path::new(args.root.as_deref().unwrap_or("."));
+    between(&change.top, root, (&change.start, &change.head))
+}
+
+/// The same for two commits or trees.
+pub(crate) fn between(
+    top: &Path,
+    root: &Path,
+    (start, head): (&str, &str),
+) -> Result<Vec<String>, GitError> {
     let folder = git::prefix(root)?;
     let place = |name: &str| format!("{folder}{name}");
     let pin = git::file_at(top, head, &place(install::pin::LOCK))?;
