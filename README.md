@@ -438,9 +438,9 @@ What `old --base` tells:
 - A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. `old count` writes it again from the base commit.
 - The first counts are read from the base commit. A request that brings the file owes nothing.
 
-`--kind` is `ordinary`, `small`, `version-only` or `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
+`--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds out if the change only moves versions, as `hard-eng version-only` does. When it does, the kind is `version-only`, and a line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
 
-Exit code 0 means that nothing must go. Exit code 1 means that something must go, or that it is not known. Exit code 2 means wrong words.
+Exit code 0 means that nothing must go. Exit code 1 means that something must go, or that it is not known. Exit code 2 means wrong words, or a kind that the change does not have.
 
 When the project has a `hard-eng.old.json`, `hard-eng whole` prints one more line: what the next request that owes must clear.
 
@@ -482,6 +482,7 @@ One form is supported: GitHub Actions on github.com, and a pull request whose he
 
 - `review-missing`: no such round is stored. `review-outdated`: the last round read another tree or base, and the line names the commit that it read. `review-open`: the round has open must-fix points. `review-unreadable`: a stored file is damaged, and the line names each one.
 - A small change needs no review: at most 3 files and 20 added and removed lines, no added, deleted or renamed file, no binary file, no change of a file mode, no protected path and no removed line in a test file. Only source code and Markdown can be small: settings, lock files, scripts, rules, criteria files, dot folders and instructions for agents always need a review. A change of Markdown files only needs none either, except for a protected file and a file inside a package below the top folder. The lists are in `src/small_change.rs`. The `allow` line says when this rule was used. An open must-fix point of the last round refuses a small change too, also when that round read an older commit, and so does a damaged file.
+- A change of versions only needs no review when every changed file is a `package.json` or the `bun.lock` of the project, because the job `packages` judges each package that this lock brings. The `allow` line says `not needed for a change of versions only (N packages; faults and age are judged by the job packages)`. All jobs stay due, and an open must-fix point or a damaged file refuses such a change too. See "A change of versions only".
 - A yes of the person can stand in for a review that is missing, outdated or damaged, never for one whose last round has open points. It is a question of the kind `act` with the act `merge-without-review` and the tree of the head commit (`git rev-parse <head>^{tree}`) as its scope (see Questions and answers). The `allow` line names the question and the words. An answer by the standing rule does not count.
 
 **Proofs of the head.** Each criteria file of the project that the pull request adds or edits must hold as `hard-eng plan --moment verify` judges it: a file named `criteria.json`, or another `.json` file with a `criteria` list and a `schema_version`. A stored result counts for the same files at the head, the same base commit, criteria file and program, so a branch that is joined into one commit with the same files keeps its proof. A criteria file that the change writes with other white space only is not judged again. With none, the program judges the file in a scratch worktree and starts no test. `proof-failed` names the first fault, and `proof-missing` says that a regression row still needs its run. `proof-failed` also names a landed criteria file whose content the change leaves as it is while it renames or removes a test of one of its rows. A pull request with no criteria file is not refused for that, and the `allow` line says so.
@@ -495,6 +496,34 @@ The paths read are `GET /repos/{repo}/pulls/{pr}`, `GET /repos/{repo}/actions/ru
 `check` and `verify` write `CiRun { workflow, run_id, attempt }` as the writer of a record when `GITHUB_ACTIONS` is `true` and `GITHUB_WORKFLOW_REF`, `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT` and `GITHUB_SHA` are well formed, and `DeveloperMachine` when `GITHUB_ACTIONS` is not set or is `false`. A half-set environment is refused by variable name. Each variable has one form: `GITHUB_WORKFLOW_REF` is `<owner>/<name>/.github/workflows/ci.yml@<ref>` with a ref that is not empty, the host's run path is compared with `.github/workflows/ci.yml` as it stands, and a number (`--pr`, `--wait`, a run id, an attempt) is a whole number in plain decimal spelling, with no sign and no leading zero. A value that is not valid UTF-8 is refused by name. Started tools never see these variables.
 
 What this stops, and what it does not. With one login for the person and the agents, this stops a pull request from changing its own judge, and it stops mistakes: a stale run, a moved head, a record from another run. It does not stop an agent that acts with the owner's account, because that account can change the workflow on the default branch, the repository settings and the token's rights.
+
+## A change of versions only
+
+`hard-eng version-only --base <commit> [--root <dir>]` tells if a change only moves versions. It judges the files of now, as `check` does. Exit 0: yes, with one line for each package that moved, came or went. Exit 1: no, with the first file and the reason. Exit 2: not known, or wrong words. It starts no tool of a package manager and reads nothing from the network.
+
+The answer is yes only when each changed file is one of these, and no file is added, deleted, renamed or has another mode:
+
+| Files | What may move |
+| --- | --- |
+| `package.json` | the dependency tables, `catalog`, `catalogs`, `overrides` and `resolutions` |
+| `bun.lock` | the same tables, and the packages |
+| `pubspec.yaml`, `pubspec.lock` | the dependency tables, and the hosted packages |
+| `pyproject.toml`, `uv.lock` | the dependency lists of the project and the groups, and the packages of a registry |
+| `Cargo.toml`, `Cargo.lock` | the dependency tables, also of the workspace and of a target, and the crates of a registry |
+| `requirements*.txt` | lines of the form `name==x.y.z` with their hashes |
+| `deno.json`, `deno.jsonc`, `deno.lock` | `imports` with a `jsr:` or `npm:` address, and the packages |
+
+- Both sides are read with a strict parser and compared as data. So quotes, white space and the order of names do not matter. A name that stands two times is refused. A comment that changes is a no.
+- A version in a package file moves from `x.y.z` to a higher `x.y.z` with the same sign: none, `^`, `~` or `>=`. Cargo has `=` too, and Python has `==`, `>=` and `~=`. The order is by number, so 1.10.0 is higher than 1.9.0. A pre-release is taken only when the old version was one. Each other value, such as `*`, `latest`, `workspace:`, a Git address or a range of two parts, must stay.
+- No package is added to a package file or removed from it. Each other field, such as a script, stays as it was.
+- In a lock file a package can come or go, because another package needs it or needs it no longer. In `bun.lock`, `uv.lock`, `Cargo.lock` and `deno.lock` each package of the new lock must be needed from the project on. In `pubspec.lock` no package can come or go.
+- A package that moves stays on its registry. A hash that changes while its version stays is a no. In each lock but `bun.lock`, a new version with the hash of an old one is a no too.
+- `package.json` must say what `bun.lock` says, also when only one of them changes. An import that moves in `deno.json` must stand in `deno.lock`. The lock is the nearest one at or above the file.
+- In `bun.lock` and `deno.lock` a new version must be in the range that asks for it.
+
+`hard-eng decide` uses the answer for the review, and `hard-eng old` for the kind of a request. For a file of another package manager than Bun the review stays, because no job judges the faults and the age of each package that its lock brings.
+
+For a change with any other file `decide` looks at the names of the changed files only and reads no lock. Measured in December 2026 with the development build on a project of 2,000 files with a stand-in for the host: 206 ms with this rule and 204 ms before it, the medians of 31 runs, with the same 35 starts of Git. A move of one Bun package took 201 ms, and 185 ms before.
 
 ## Merging
 
