@@ -681,7 +681,8 @@ fn a_yaml_file_that_outgrows_the_grammar_is_named_and_does_not_block_or_stop_the
     let rows: String = (0..400)
         .map(|row| format!("- name: n{row}\n  run: |\n    a - b | c\n# note: x\n"))
         .collect();
-    put(&repo, "data/flat.yaml", rows)?;
+    put(&repo, "data/flat.yaml", &rows)?;
+    put(&repo, "data/flat_returns.yaml", rows.replace('\n', "\r"))?;
     assert_own(
         &repo,
         &[

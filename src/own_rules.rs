@@ -105,7 +105,6 @@ fn outgrows(path: &str, text: &str) -> bool {
     }
     let is_blank = |c: char| matches!(c, ' ' | '\t');
     let mut open: Vec<(usize, bool)> = Vec::new();
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for line in text.split(['\r', '\n', '\0']) {
         let body = line.trim_start_matches(' ');
         if body.chars().all(is_blank) {
