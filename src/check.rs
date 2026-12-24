@@ -127,7 +127,11 @@ pub use crate::verify::Tools;
 
 pub type Options = work::Options<Tools>;
 
+type FirstReading = std::thread::JoinHandle<Result<key::Disk, key::Unnamed>>;
+
 struct Context<'a> {
+    /// The first reading of this checkout, which began before the first job.
+    first: std::cell::Cell<Option<FirstReading>>,
     disk: std::cell::OnceCell<Result<key::Disk, key::Unnamed>>,
     judged: std::cell::OnceCell<key::Judged>,
     store: Option<&'a Store>,
@@ -201,6 +205,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
     let bun = &asked.options.tools.bun;
     Ok(Context {
         reformatted: Reformatted::new(&loaded.root, &loaded.base, bun),
+        first: std::cell::Cell::new(None),
         disk: std::cell::OnceCell::new(),
         judged: std::cell::OnceCell::new(),
         store: asked.store,
@@ -538,14 +543,17 @@ pub(crate) fn run_checks(
         let (tree, base) = (&context.tree, &context.base);
         Some(diff_key(name, tree, base, &diff_identity, disk))
     };
-    let first_rules_key = own_rules::reads(&context.root, &context.changes)
-        .then(|| own_key(&context, jobs::OWN_RULES))
-        .flatten();
-
-    if let Ok(disk) = context.disk()
-        && let Some(cause) = context.judged(disk).fault()
-    {
-        refusal.get_or_insert_with(|| cause.clone());
+    // On a machine with no stored result no lookup is worth the wait for all installed files.
+    let is_first = context.start();
+    let own_rules_key = |context: &Context<'_>| {
+        own_rules::reads(&context.root, &context.changes)
+            .then(|| own_key(context, jobs::OWN_RULES))
+            .flatten()
+    };
+    let mut first_rules_key = None;
+    if !is_first {
+        first_rules_key = own_rules_key(&context);
+        refusal = refusal.or_else(|| context.fault());
     }
     for name in [
         jobs::FORMAT,
@@ -559,12 +567,10 @@ pub(crate) fn run_checks(
         {
             continue;
         }
-        let saved = match context.reusable(name).transpose() {
-            Ok(saved) => saved,
-            Err(cause) => {
-                refusal.get_or_insert(cause);
-                None
-            }
+        let saved = if is_first {
+            None
+        } else {
+            context.nameable(name, &mut refusal)
         };
         let restored = match (&store, &saved, &first_rules_key) {
             (Some(store), Some(entry), _) => entry.restore(store, name)?,
@@ -616,6 +622,9 @@ pub(crate) fn run_checks(
                 },
             )
             .inspect_err(|_| {
+                if is_first {
+                    context.name(&mut finished, &mut refusal);
+                }
                 if refusal.is_none() {
                     context.save_finished(&finished);
                 }
@@ -691,7 +700,9 @@ pub(crate) fn run_checks(
         lines.extend(describe(&job));
         finished.push((job, false, None));
     }
-    let secrets_key = own_key(&context, jobs::SECRETS);
+    let mut secrets_key = (!is_first)
+        .then(|| own_key(&context, jobs::SECRETS))
+        .flatten();
     let answers = crate::supply::run(
         &crate::supply::Run {
             root: &context.root,
@@ -719,6 +730,11 @@ pub(crate) fn run_checks(
         &context.reformatted,
     );
     let others = others.ended();
+    if is_first {
+        context.name(&mut finished, &mut refusal);
+        first_rules_key = own_rules_key(&context);
+        secrets_key = own_key(&context, jobs::SECRETS);
+    }
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
@@ -1002,8 +1018,57 @@ impl Context<'_> {
         .ok()
     }
 
+    /// True when the first reading of this checkout now runs beside the jobs.
+    fn start(&self) -> bool {
+        let own = std::slice::from_ref(&self.dir);
+        let first = self
+            .store
+            .and_then(|store| key::Disk::start(&self.root, self.has_package, store, own));
+        let is_first = first.is_some();
+        self.first.set(first);
+        is_first
+    }
+
+    fn fault(&self) -> Option<key::Unnamed> {
+        let disk = self.disk().as_ref().ok()?;
+        self.judged(disk).fault().cloned()
+    }
+
+    /// Gives the finished jobs their keys, by the first reading.
+    fn name(
+        &self,
+        finished: &mut [(Job, bool, Option<Reusable>)],
+        refusal: &mut Option<key::Unnamed>,
+    ) {
+        if refusal.is_none() {
+            *refusal = self.fault();
+        }
+        for (job, _, saved) in finished {
+            *saved = self.nameable(job.name, refusal);
+            if let Some(entry) = saved {
+                job.inputs.clone_from(&entry.named.key);
+            }
+        }
+    }
+
+    /// The key of a job whose result can be reused, or the first reason against it.
+    fn nameable(&self, name: &str, refusal: &mut Option<key::Unnamed>) -> Option<Reusable> {
+        match self.reusable(name).transpose() {
+            Ok(saved) => saved,
+            Err(cause) => {
+                refusal.get_or_insert(cause);
+                None
+            }
+        }
+    }
+
     fn disk(&self) -> &Result<key::Disk, key::Unnamed> {
         self.disk.get_or_init(|| {
+            if let Some(first) = self.first.take() {
+                let lost =
+                    |_| Err(key::Repair::Retry.refuse("the first reading of the files failed"));
+                return first.join().unwrap_or_else(lost);
+            }
             key::Disk::read(
                 &self.root,
                 self.has_package,
