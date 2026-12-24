@@ -864,10 +864,18 @@ fn a_command_that_names_nothing_unread_is_still_judged() -> Tested {
 const PYTEST_START: &str = "import subprocess\n\ndef pytest_sessionstart():\n    subprocess.run([\"supabase\", \"start\"])\n";
 const MISE_TASK: &str = "[tasks.db]\nrun = \"supabase start\"\n";
 
+/// The name, the run text, the file that names the start and the files of the project.
+type NamedCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
 /// The start stands in a file that the job reaches in a way that is not read.
 #[test]
 fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Tested {
-    let cases: [(&str, &str, &str, &[(&str, &str)]); 16] = [
+    let cases: [NamedCase; 16] = [
         (
             "vitest",
             "bunx vitest run",
@@ -961,7 +969,7 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
             "integration_test/db.dart",
             &[(
                 "integration_test/db.dart",
-                "await Process.run('supabase', ['--workdir', '.', 'start']);\n",
+                "Future<void> up() async {\n  await Process.run('supabase', ['--workdir', '.', 'start']);\n}\n",
             )],
         ),
         (
@@ -988,7 +996,9 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
         }
         project.write(WORKFLOW, &step(run))?;
         let ran = project.check()?;
-        let by_name = ran.named("not judged") && ran.named(file) && ran.named("e2e");
+        // `mise r` is read, so that note names the task file alone.
+        let by_job = name == "mise-r" || ran.named("e2e");
+        let by_name = ran.named("not judged") && ran.named(file) && by_job;
         if !(ran.found().is_empty() && by_name) {
             bad.push(format!("{name}: {}", ran.said));
         }

@@ -15,6 +15,7 @@ pub(super) fn is_posix(shell: &str) -> bool {
 }
 
 pub(super) fn other_language(shell: &mut Shell<'_>, run: &str, file: &str) {
+    shell.started.runs = true;
     let anywhere = |(tool, verb): &(&str, &str)| names(run, tool) && names(run, verb);
     if STARTS.iter().any(anywhere) {
         shell.named(file);

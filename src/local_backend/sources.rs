@@ -4,6 +4,7 @@ use super::commands::{DEPTH, STARTS, Shell, is_shell, names};
 use super::paths::{self, PYTHON_END, SCRIPT_ENDS, join};
 use crate::stack::find::{joined, split, upward};
 use crate::test_calls;
+use std::ops::Range;
 use tree_sitter::{Node, Parser};
 
 /// The names under which a path with no ending can be a file.
@@ -23,8 +24,9 @@ const ENDINGS: [&str; 11] = [
 
 /// What a script holds that can lead to a start.
 #[derive(Default)]
-struct Script {
-    literals: Vec<String>,
+pub(super) struct Script {
+    pub(super) literals: Vec<String>,
+    pub(super) comments: Vec<Range<usize>>,
     /// The modules that it imports, as paths or as the names of packages.
     imports: Vec<String>,
     /// True when it imports a module whose name is built at run time.
@@ -59,6 +61,7 @@ impl Script {
     fn visit(&mut self, node: Node<'_>, source: &str) {
         let slice = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default();
         match node.kind() {
+            "comment" => self.comments.push(node.byte_range()),
             "string" | "template_string" => self.literals.push(text_of(node, source)),
             "import_statement" | "export_statement" => {
                 if let Some(from) = node.child_by_field_name("source") {
@@ -113,7 +116,7 @@ fn script(root: Node<'_>, source: &str) -> Script {
 }
 
 /// What a script holds; none for a language that has no reader here.
-fn parsed(path: &str, text: &str) -> Option<Result<Script, ()>> {
+pub(super) fn parsed(path: &str, text: &str) -> Option<Result<Script, ()>> {
     let tree = if path.ends_with(PYTHON_END) {
         let mut parser = Parser::new();
         parser
@@ -157,6 +160,7 @@ impl Shell<'_> {
         let mut probe = self.fresh();
         probe.run(text, dir.clone(), from, depth + 1);
         let started = probe.started;
+        self.started.runs |= started.runs;
         if started.supabase || started.appwrite || started.named {
             self.named(from);
         }

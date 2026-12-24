@@ -2,6 +2,7 @@
 mod actions;
 mod ci;
 mod commands;
+mod named;
 mod paths;
 mod runners;
 mod scripts;
@@ -148,7 +149,13 @@ impl Judging<'_> {
         }
     }
 
-    fn missing(&mut self, backend: &Backend, started: &commands::Started, has_app: bool) {
+    fn missing(
+        &mut self,
+        backend: &Backend,
+        started: &commands::Started,
+        has_app: bool,
+        unreached: &dyn Fn() -> Option<String>,
+    ) {
         let file = backend.file().to_owned();
         if is_started(backend, started) {
             return;
@@ -166,6 +173,10 @@ impl Judging<'_> {
         } else if let Some(unread) = started.unknown.first() {
             self.notes.push(format!(
                 "{file}: whether a CI job starts this local backend is not judged, because {unread} can start it and is not read"
+            ));
+        } else if let Some(why) = unreached() {
+            self.notes.push(format!(
+                "{file}: whether a CI job starts this local backend is not judged, because {why}"
             ));
         } else if is_touched {
             self.findings.insert((file, 1, MISSING.to_owned()));
@@ -225,7 +236,8 @@ pub(crate) fn judge(
             if let Kind::Appwrite { compose, .. } = &backend.kind {
                 judging.shared_names(compose);
             }
-            judging.missing(backend, &started, has_app);
+            let unreached = || named::unreached(&top, &top_files, &started, &backend.kind);
+            judging.missing(backend, &started, has_app, &unreached);
         }
     }
     notes.splice(0..0, judging.notes);

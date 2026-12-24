@@ -108,6 +108,7 @@ impl Shell<'_> {
             let script = |name: &str| manifest.get("scripts")?.get(name)?.as_str();
             let Some(body) = script(name) else { continue };
             is_script = true;
+            self.started.runs = true;
             let path = joined(&at, PACKAGE);
             if let Some(before) = script(&format!("pre{name}")) {
                 self.run(before, Some(at.clone()), &path, depth + 1);
