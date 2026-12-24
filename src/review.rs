@@ -16,6 +16,8 @@ pub struct Reply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     pub diff: Option<String>,
+    /// The mark that stands only at the end of the brief.
+    pub end: Option<String>,
     pub reply: Reply,
 }
 
@@ -179,6 +181,7 @@ struct RawReply {
 #[serde(deny_unknown_fields)]
 struct RawAnswer {
     diff: Option<String>,
+    end: Option<String>,
     findings: Vec<Object<RawFinding>>,
 }
 
@@ -231,6 +234,7 @@ impl TryFrom<RawAnswer> for Answer {
     fn try_from(raw: RawAnswer) -> Result<Answer, Fault> {
         Ok(Answer {
             diff: raw.diff,
+            end: raw.end,
             reply: built(raw.findings).map(Reply::new)?,
         })
     }

@@ -1,7 +1,8 @@
 use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
-use crate::git::{self, ObjectGit, TreeJoin};
+use crate::git::{self, GitError, ObjectGit, TreeJoin};
+use crate::small_change::{is_documents, package_folders};
 use crate::tools::sha256_hex;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ pub(crate) enum Stored {
     Outdated {
         branch: String,
         read: String,
+        start: String,
         points: usize,
     },
     Missing,
@@ -118,17 +120,17 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     let stands_here = |branch: &str| {
         git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == head)
     };
-    let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &String, usize)>);
+    let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &Round, usize)>);
     for Record { branch, lives, .. } in &records {
         for life in lives {
-            let Some(Round {
+            let Some(round) = life.rounds.last() else {
+                continue;
+            };
+            let Round {
                 head: read,
                 start: from,
                 ..
-            }) = life.rounds.last()
-            else {
-                continue;
-            };
+            } = round;
             let is_same = from == start
                 && (read == head || git::tree_of(root, read).is_ok_and(|read| read == tree));
             if is_same {
@@ -145,7 +147,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
             } else if own.contains(read) || stands_here(branch) {
                 let points = open_points(life)?;
                 if outdated.is_none_or(|(.., most)| points >= most) {
-                    outdated = Some((branch, read, points));
+                    outdated = Some((branch, round, points));
                 }
             }
         }
@@ -169,13 +171,23 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
             branch: branch.clone(),
             points,
         },
-        (_, _, Some((branch, read, points))) => Stored::Outdated {
+        (_, _, Some((branch, round, points))) => Stored::Outdated {
             branch: branch.clone(),
-            read: read.clone(),
+            read: round.head.clone(),
+            start: round.start.clone(),
             points,
         },
         _ => Stored::Missing,
     })
+}
+
+/// Whether HEAD holds the read head and has only texts for people beside it.
+pub(crate) fn is_documents_since(root: &Path, read: &str, head: &str) -> Result<bool, GitError> {
+    if git::commits_outside(root, head, &[read])?.contains(read) {
+        return Ok(false);
+    }
+    let edits = git::edits_between(root, read, head)?;
+    Ok(is_documents(&edits, &package_folders(root, head)?))
 }
 
 fn open_points(life: &Life) -> Result<usize, String> {

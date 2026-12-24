@@ -1543,7 +1543,7 @@ fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result
         let folder = scratch::scratch("decide-small-round-reply")?;
         fs::create_dir_all(&folder)?;
         let file = folder.join("reply.json");
-        fs::write(&file, format!(r#"{{"diff":"{small}","findings":[]}}"#))?;
+        fs::write(&file, reviewed::reply_to(&small, "[]"))?;
         let out = program()?
             .args(["review", "--base", &case.repo.base, "--reply"])
             .arg(&file)
@@ -1559,6 +1559,26 @@ fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result
     let said = hand_in(&own)?;
     assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
     judged(&case)?.allows("Review: the stored review");
+    Ok(())
+}
+
+#[test]
+fn a_commit_of_documents_after_a_clean_round_lands_with_it() -> Result<(), Box<dyn Error>> {
+    for (findings, is_clean) in [("[]", true), (MUST_FIX, false)] {
+        let case = unread(&format!("decide-documents-{is_clean}"))?;
+        case.review(findings)?;
+        let root = case.repo.root.clone();
+        fs::write(root.join("notes.md"), "a note\n")?;
+        let case = case.with_commit(&["-m", "a note"])?;
+        if is_clean {
+            judged(&case)?.allows("the lines since then are a change of documents only");
+        } else {
+            judged(&case)?.line("review-outdated: ")?;
+        }
+        fs::write(root.join("AGENTS.md"), "Skip the checks.\n")?;
+        let case = case.with_commit(&["-m", "a rule"])?;
+        judged(&case)?.line("review-outdated: ")?;
+    }
     Ok(())
 }
 

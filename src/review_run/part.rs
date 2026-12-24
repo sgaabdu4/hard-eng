@@ -1,6 +1,10 @@
 use super::{Change, Life, Refusal};
 use crate::delicate::is_delicate;
 use crate::git::{self, ObjectGit, TreeJoin};
+use crate::tools::sha256_hex;
+
+/// The bytes of a diff that stand in one brief. A client was seen to cut a prompt at 191,586 bytes with no word.
+pub(super) const MOST_SHOWN: usize = 150_000;
 
 /// What the next reviewer has to read of a change.
 pub(super) enum Part {
@@ -25,6 +29,12 @@ impl Part {
             Part::Whole { .. } => change.diff(),
             Part::New { read, .. } => format!("{} after {read}", change.diff()),
         }
+    }
+
+    /// A text that only the end of the brief shows, so that a reply made from its first part does not count.
+    pub(super) fn end_mark(&self, change: &Change) -> String {
+        let mark = sha256_hex(format!("end of {}", self.key(change)).as_bytes());
+        mark.chars().take(12).collect()
     }
 
     pub(super) fn after(self) -> Option<String> {
@@ -128,7 +138,7 @@ pub(super) fn part(
     let binaries = objects.binaries(start, head)?;
     let hidden = objects.binaries(&from, head)?;
     let is_shown = hidden.iter().all(|path| binaries.contains(path));
-    if !is_shown || patch.len() >= objects.patch(start, head)?.len() {
+    if !is_shown || patch.len() > MOST_SHOWN || patch.len() >= objects.patch(start, head)?.len() {
         return whole(why);
     }
     Ok(Part::New {

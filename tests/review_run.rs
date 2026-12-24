@@ -221,10 +221,16 @@ impl Lab {
 }
 
 fn with_key(key: &str, json: &str) -> String {
+    let end = end_mark(key);
     json.replace(
         "{\"findings\"",
-        &format!("{{\"diff\":\"{key}\",\"findings\""),
+        &format!("{{\"diff\":\"{key}\",\"end\":\"{end}\",\"findings\""),
     )
+}
+
+fn end_mark(key: &str) -> String {
+    let mark = sha256_hex(format!("end of {key}").as_bytes());
+    mark.chars().take(12).collect()
 }
 
 /// The stored text with one part changed and a true digest for it.
@@ -275,13 +281,20 @@ fn the_example_of_the_brief_is_a_reply_that_the_program_reads() -> Tested {
         .lines()
         .find(|line| line.starts_with("{\"diff\""))
         .ok_or("no example")?;
-    let said = lab.hand_in("main", example)?;
+    lab.hand_in("main", example)?.refuses("its end mark");
+    let mark = |text: &str| {
+        let (_, mark) = brief.out.split_once("\nEnd mark: ")?;
+        Some(text.replace("<end mark>", mark.lines().next()?))
+    };
+    let said = lab.hand_in("main", &mark(example).ok_or("no mark")?)?;
     said.is(1, "repair");
     assert_eq!(said.out.matches("\nPoint ").count(), 1);
     let lab = Lab::new("review-example-empty")?;
     let brief = lab.review(&[])?;
     let empty = brief
         .out
+        .replace("<end mark>", &end_mark(&lab.whole_key("main")?));
+    let empty = empty
         .split_once("With no defect, reply ")
         .and_then(|(_, rest)| rest.split_once(". "))
         .ok_or("no empty form")?;
@@ -1349,7 +1362,7 @@ fn each_name_and_each_content_of_the_change_is_in_the_brief() -> Tested {
         "colour.txt",
         "a\u{1b}[31mb\u{202e}c\u{7f}\u{85}\u{9f}\u{a0}d\n",
     )?;
-    let long: String = (0..30_000).map(|n| format!("row {n}\n")).collect();
+    let long: String = (0..10_000).map(|n| format!("row {n}\n")).collect();
     lab.commit("long.txt", &long)?;
     let brief = lab.review(&[])?;
     brief.is_brief(1);
@@ -1361,7 +1374,7 @@ fn each_name_and_each_content_of_the_change_is_in_the_brief() -> Tested {
         "\n+caf\\xe9\n",
         "\n+a\\u{1b}[31mb\\u{202e}c\\u{7f}\\u{85}\\u{9f}\u{a0}d\n",
         "\n+row 0\n",
-        "\n+row 29999\n",
+        "\n+row 9999\n",
         "\n+* -diff\n",
     ] {
         assert!(brief.out.contains(part), "{part:?}");
@@ -1994,5 +2007,133 @@ fn an_attribute_of_the_project_hides_no_conflict_from_the_next_brief() -> Tested
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     is_whole(&brief);
+    Ok(())
+}
+
+#[test]
+fn a_reply_from_the_first_part_of_a_cut_brief_records_no_round() -> Tested {
+    let lab = Lab::new("review-cut")?;
+    let brief = lab.review(&[])?.out;
+    let mark = end_mark(&lab.whole_key("main")?);
+    assert_eq!(brief.matches(&mark).count(), 1, "{brief}");
+    let (before, after) = brief.split_once(&mark).ok_or("no mark")?;
+    assert!(before.contains("\n+first\n"), "{brief}");
+    assert!(!after.contains("\n+"), "{brief}");
+    let whole = lab.keyed("main", NONE)?;
+    let cut = whole.replace(&format!("\"end\":\"{mark}\","), "");
+    let guessed = whole.replace(&mark, "<end mark>");
+    for bad in [cut, guessed] {
+        let said = lab.hand_in("main", &bad)?;
+        said.refuses("its end mark");
+        assert!(!said.err.contains(&mark), "{said:?}");
+    }
+    lab.review(&[])?.is_brief(1);
+    lab.hand_in("main", &whole)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_change_too_large_for_one_brief_is_told_so_with_a_command_for_each_file() -> Tested {
+    let lab = Lab::new("review-large")?;
+    let long = "a long line of a large change\n".repeat(7_000);
+    lab.commit("large one.txt", &long)?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(brief.out.len() < 10_000, "{}", brief.out.len());
+    assert!(brief.out.contains("too large for one brief"), "{brief:?}");
+    assert!(!brief.out.contains("\n+first\n"), "{brief:?}");
+    let steps = brief.out.lines().filter_map(|line| {
+        let step = line.trim().strip_prefix('`')?.split_once('`')?.0;
+        step.starts_with("git diff ").then(|| step.to_owned())
+    });
+    let mut read = String::new();
+    for step in steps {
+        let ran = std::process::Command::new("bash")
+            .args(["-c", &step])
+            .current_dir(&lab.root)
+            .output()?;
+        assert!(ran.status.success(), "{step}");
+        read.push_str(&String::from_utf8(ran.stdout)?);
+    }
+    assert!(read.contains("\n+first\n"));
+    assert_eq!(read.matches("\n+a long line").count(), 7_000);
+    lab.follow_with(&brief, NONE)?.is(0, "clean");
+    lab.commit("a.txt", "second\n")?;
+    let small = lab.review(&[])?;
+    small.is_brief(2);
+    assert!(small.out.contains("\n+second\n"), "{small:?}");
+    assert!(!small.out.contains("too large"), "{small:?}");
+    Ok(())
+}
+
+#[test]
+fn a_reply_with_faults_in_its_form_names_all_of_them_at_once() -> Tested {
+    let lab = Lab::new("review-form")?;
+    let one = r#"{"place":{"file":"a.txt","row":1},"kind":"must-fix","claim":"It is wrong.","trigger":"A start.","severity":"high"}"#;
+    let good = r#"{"place":{"file":"a.txt"},"kind":"must_fix","claim":"It is wrong.","trigger":"A start.","remedy":"Turn it."}"#;
+    let bad = format!(r#"{{"findings":[{good},{one}],"summary":"x"}}"#);
+    let said = lab.hand_in("main", &bad)?;
+    said.refuses("is not recorded");
+    for part in [
+        "the reply has the unknown field \"summary\"",
+        "finding 2 has the unknown field \"severity\"",
+        "finding 2 has no \"remedy\"",
+        "the kind of finding 2 is \"must-fix\" and not must_fix or worth_fixing",
+        "the place of finding 2 has the unknown field \"row\"",
+    ] {
+        assert!(said.err.contains(part), "{part}: {said:?}");
+    }
+    assert!(!said.err.contains("finding 1"), "{said:?}");
+    let said = lab.hand_in("main", &must_fix("../a.txt"))?;
+    said.refuses(
+        "the file of the place of finding 1 is not a name as the brief writes it: \"../a.txt\"",
+    );
+    let said = lab.hand_in("main", "```json\n{}\n```")?;
+    said.refuses("it is not one JSON object");
+    Ok(())
+}
+
+#[test]
+fn a_commit_of_documents_after_a_clean_round_needs_no_new_round() -> Tested {
+    let lab = Lab::new("review-documents")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("notes.md", "a note\n")?;
+    let said = lab.review(&[])?;
+    said.is(0, "clean");
+    assert!(said.out.contains("documents only"), "{said:?}");
+    lab.commit("a.txt", "second\n")?;
+    lab.review(&[])?.is_brief(2);
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("notes.md", "another note\n")?;
+    lab.review(&[])?.is_brief(3);
+    Ok(())
+}
+
+#[test]
+fn a_repair_step_and_a_brief_say_what_belongs_to_them() -> Tested {
+    let lab = Lab::new("review-words")?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("rule of this project"), "{brief:?}");
+    assert!(!brief.out.contains("--no-textconv"), "{brief:?}");
+    let said = lab.reply(&must_fix("a.txt"))?;
+    assert!(said.out.contains("only the listed points"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_point_of_a_file_that_left_the_change_is_not_asked_again() -> Tested {
+    let lab = Lab::new("review-left")?;
+    lab.commit("gone.txt", "wrong\n")?;
+    let both = must_fix("gone.txt").replace(
+        "\"findings\":[",
+        "\"findings\":[{\"place\":{\"file\":\"a.txt\"},\"kind\":\"must_fix\",\"claim\":\"It stays.\",\"trigger\":\"A start.\",\"remedy\":\"Turn it.\"},",
+    );
+    lab.reply(&both)?.is(1, "repair");
+    lab.git(&["rm", "-q", "gone.txt"])?;
+    lab.git(&["commit", "-q", "-m", "out"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("It stays."), "{brief:?}");
+    assert!(!brief.out.contains("must fix) gone.txt"), "{brief:?}");
     Ok(())
 }

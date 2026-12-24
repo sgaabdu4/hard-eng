@@ -72,8 +72,9 @@ pub(crate) fn package_folders(root: &Path, head: &str) -> Result<BTreeSet<String
         .collect())
 }
 
-pub(crate) fn are_documents(edits: &[Edit], packages: &BTreeSet<String>) -> bool {
-    edits.iter().all(|edit| is_document(edit, packages))
+/// Whether every file of a change is a text for people. A change with no file is none.
+pub fn is_documents(edits: &[Edit], packages: &BTreeSet<String>) -> bool {
+    !edits.is_empty() && edits.iter().all(|edit| is_document(edit, packages))
 }
 
 /// Why a change needs no review, or none for a change that needs one. `packages` are the folders below the top that hold a package.
@@ -81,7 +82,7 @@ pub fn small(edits: &[Edit], packages: &BTreeSet<String>) -> Option<String> {
     if edits.is_empty() {
         return Some("no changed file".into());
     }
-    if are_documents(edits, packages) {
+    if is_documents(edits, packages) {
         return Some("a change of documents only".into());
     }
     let mut lines = 0;
