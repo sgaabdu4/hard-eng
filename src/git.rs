@@ -2684,6 +2684,9 @@ pub(crate) fn passed(
     }
     let prefix = prefix(root)?;
     let head = objects(root, "HEAD")?;
+    // What the base holds is sent already, also under another name.
+    let base = objects(root, base)?;
+    let sent: BTreeSet<&str> = base.values().map(String::as_str).collect();
     let mut seen = BTreeSet::new();
     found.retain_mut(|one| {
         let Some(path) = one.path.strip_prefix(&prefix) else {
@@ -2691,6 +2694,7 @@ pub(crate) fn passed(
         };
         one.path = path.to_owned();
         head.get(&one.path) != Some(&one.after)
+            && !sent.contains(one.after.as_str())
             && seen.insert((one.path.clone(), one.after.clone()))
     });
     Ok(found)
@@ -2749,14 +2753,8 @@ pub(crate) fn earlier(
         return Ok(Vec::new());
     }
     let sides = [objects(root, base)?, objects(root, "HEAD")?];
-    // What the base holds is sent already, also under another name.
-    let sent: BTreeSet<&str> = sides[0].values().map(String::as_str).collect();
-    let new: Vec<&Passed> = passed
-        .iter()
-        .filter(|one| !sent.contains(one.after.as_str()))
-        .collect();
     let mut ids = BTreeSet::new();
-    for one in &new {
+    for one in passed {
         ids.insert(one.after.as_str());
         ids.extend(
             sides
@@ -2789,7 +2787,7 @@ pub(crate) fn earlier(
         Some(lines)
     };
     let mut found = Vec::new();
-    for one in new {
+    for one in passed {
         let lines = added(one);
         if lines.as_ref().is_none_or(|lines| !lines.is_empty()) {
             found.push(Earlier {
