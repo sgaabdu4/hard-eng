@@ -1,16 +1,16 @@
 # Backlog batch 77: the deploy and CI file readers read inline forms, alternatives and quoted braces (#1668, #1644, #1745, #1671)
 
-Status: Draft
+Status: Complete
 
 ## Outcome + scope
 
-The production deploy rule reads a CI file as YAML gives it, judges each `||` alternative, and prints no finding count in its release flow steps; the secret name reader reads past a quoted `}}`. Non-goals: the launcher skip of #1550, a change of what the staging rules refuse, and the condition forms listed as limits below.
+The production deploy rule reads a CI file as YAML gives it, judges each `||` alternative, and prints no finding count in its release flow steps; the secret name reader reads past a quoted `}}`. A push is also accepted where GitHub gives no production name in each push run. Non-goals: the launcher skip of #1550, a change of what the staging rules refuse, and the condition forms listed as limits below.
 Journeys: N/A — a setup check changes; no app screen or message flow changes.
 
 ## Sources + coverage
 
-Sources: the coordinator's builder brief and shared batch rules of 23 Dec 2026, read in full; the batch file of batch 77, read in full; issue #1668, read in full; issue #1644 with its comment, read in full; issue #1745, read in full; issue #1671, read in full; issue #1550, read in full
-Reviewer: a second reader of the plan found five missing rows, two wrong statuses, departures with no Proposal row and places that disagreed, and a reader of the code found seven faults in the rule, three that added a wrong finding, three that lost a true one and one that did both ways for GitLab. Each is repaired below.
+Sources: the coordinator's builder brief and shared batch rules of 23 Dec 2026, read in full; the batch file of batch 77, read in full; issue #1668, read in full; issue #1644 with its comment, read in full; issue #1745, read in full; issue #1671, read in full; issue #1550, read in full; the plan of #1823 (`features/event-picked-environment/PLAN.md`), read in full; the coordinator's design decision on the push cells of that table at 08:38 UTC on 24 Dec 2026, read in full
+Reviewer: a second reader of the plan found five missing rows, two wrong statuses, departures with no Proposal row and places that disagreed, and a reader of the code found seven faults in the rule, three that added a wrong finding, three that lost a true one and one that did both ways for GitLab. Each is repaired below. A later reader attacked the rule with 60,000 generated workflows and found three realistic forms that reach production and that only the base refused: a variable read as a safe name, a pick inside brackets and a negated event group; each is refused again.
 Deliverables: None
 
 - #1668, "Read the whole file through one structure reader, then judge.": In scope — a file that YAML loads gets one verdict from the loaded document
@@ -32,6 +32,10 @@ Deliverables: None
 - #1671, "Find the end of an expression with a small scanner that skips quoted strings": In scope — a quoted string does not end an expression
 - #1671, "Keep the result for every expression that holds no quoted `}}`.": In scope — an expression with no quoted `}}` gives the names it gave before
 - #1671, "Prove it with a generated table": In scope — a quoted string does not end an expression
+- The decision of 24 Dec 2026, a push that GitHub proves safe is accepted: In scope — a push whose every run gives a name that is not production has no finding
+- The decision, "anything not known stays refused": In scope — a part that GitHub evaluates and the reader does not know keeps the finding
+- The decision, a request that picks production stays refused: In scope — a pull request that gives production is still refused
+- A branch test on an event that can run on the release branch: Proposal — a test of `github.ref` no longer drops the pull request finding for `pull_request_target`, `issue_comment`, `workflow_run` or a caller's event, as the ref there can be the release branch; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
 - #1550, all four rows: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the batch file asks for a count of new findings on real projects before landing, and this machine holds none
 - An alternative is judged as the same condition alone, so the answer of `A || B` is the answer of `A` plus the answer of `B`: Proposal — two exceptions, a bare `$CI_COMMIT_BRANCH` and a negated part, have their own rows; an arm that names a branch, a ref or a variable in a way the reader cannot follow adds no way, and an arm with no such word sets no limit; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
 - A test of the event name keeps the other events out, in each condition: Proposal — `github.event_name == 'workflow_dispatch'` no longer reports a push, and a payload test such as `github.event.pull_request.merged` is false on a push; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
@@ -52,13 +56,23 @@ Deliverables: None
 
 Owners: `.hooks/release_deploys.py` (`outline`, `judged`, `chosen`, `github_hits`, `rule_ways`, `release_hits`, `move_steps`); `.hooks/release_staging.py` (`ci_document`, `unwrapped`); `.hooks/ci_secret_upload.py` (`github_secret_names`).
 Same cause: the earlier partial fix of #1644 (PR 1679) joined folded conditions in a file with no `||`; it helped, and this change replaces it. Other places that read a CI file for this rule: the staging reader, which already reads the loaded document and keeps a `||` condition as one arm. This branch changes it: its bracket scan now calls `cut_points` of the deploy rule, and `unwrapped` moved there. The old and new form give the same parts on 200,000 random conditions, so it refuses what it refused before. Other places that cut an expression at the first `}}`, found by a search of `.hooks` for `{{`: `uploads_on_failure` removes the marks and cuts nothing; `suite_shell.EXPRESSION` cuts at the first `}}` of one shell word and reads no secret, so it is not changed.
+The expression scan and the exact push value are in `.hooks/release_expressions.py`, a new module that only `release_deploys` and the staging reader import.
 Single source: one judge in `.hooks/release_deploys.py` serves both readers of a CI file; `unwrapped` moves there from the staging reader, which imports it. The expression pattern has one owner in `.hooks/ci_secret_upload.py`.
 
 ## Decisions + authorization
 
-Blockers: two tests ask for opposite findings on a push to `develop` for `github.event_name == 'pull_request' && 'production' || 'staging'`. `tests/test_production_environment.py` on `develop` expects the finding; `tests/test_production_structure.py` of this branch expects none. The code keeps the verdict of `develop`, so the branch test fails. The owner decides which expectation changes.
-Handoff: Clarification
+Blockers: None
+Handoff: Approval
 Authority: Autonomous — the owner's handover prompt of 23 Dec 2026 orders the backlog batches and their delivery: "Decide design questions yourself."
+Decision: the coordinator, who owns the rule of the #1823 plan, decided on 24 Dec 2026 at 08:38 UTC, as a design decision and not as a new word of the owner: a push cell that GitHub's rules prove safe is accepted. It replaces fact 5 of that plan ("A push verdict never changes") for these cells only.
+Decision: six push cells of `test_an_environment_expression_table` change from refused to accepted, each because of GitHub's operators on a push:
+- `event == 'push'` alone, `'staging' || 'production'`: the test is true, so the value is `'staging'`.
+- `(event == 'push' || main)`, `'staging' || 'production'`: `||` stops at the true event test, so the value is `'staging'`.
+- `event != 'pull_request'` alone, `'staging' || 'production'`: a push is not a pull request, so the value is `'staging'`.
+- `(event != 'pull_request' || main)`, `'staging' || 'production'`: `||` stops at the true event test, so the value is `'staging'`.
+- `event == 'pull_request'` alone, `'production' || 'staging'`: `&&` stops at the false test, so `||` gives `'staging'`. The request cell of the same row stays refused.
+- `event != 'push'` alone, `'production' || 'staging'`: `&&` stops at the false test, so `||` gives `'staging'`.
+Decision: no other expected value of a landed test changes, and no expectation of `tests/test_production_structure.py`.
 Decision: when YAML loads a file, the rule builds its tree from the loaded document and does not read the lines. The line reader stays for a file that does not load, for a run without PyYAML, and for a file with a number in a field that the rule reads.
 Decision: one reader splits an environment expression into its alternatives. It replaces the event reader of `develop` (`expression_arms`, `negated`, `production_tests`, `push_only`, `excludes_event`, `written_name`). A push is judged by the branch tests alone, as on `develop`; a pull request is also judged for each event that a pull request can start.
 Decision: the rule now reports what GitHub and GitLab resolve from anchors, aliases and merge keys, also in a block file.
@@ -79,7 +93,10 @@ Decision: the rule now reports what GitHub and GitLab resolve from anchors, alia
 - [x] Regression: a quoted string does not end an expression, and an expression with no quoted `}}` gives the names it gave before → `tests/test_ci_secret_upload.py::test_a_quoted_string_does_not_end_an_expression`; fixed file `.hooks/ci_secret_upload.py`
 - [x] Regression: a bracketed staging pick, a payload test with `!=` in an `||` arm and a GitLab `when: never` rule that leaves only tags give no wrong finding, and a payload test on another event is not ruled out → `tests/test_production_files.py::test_a_realistic_file_gets_its_written_verdict`; fixed file `.hooks/release_deploys.py`
 - [x] Logic: a bracket that does not close loses no character → `tests/test_production_files.py::test_a_bracket_that_does_not_close_loses_no_character`
-- [ ] Logic: the environment reader of `develop` and of this branch agree on each case ; one case contradicts it → `tests/test_production_environment.py::test_an_environment_expression_table`
+- [x] Regression: a push whose every run gives a name that is not production has no finding, a part that GitHub evaluates and the reader does not know keeps the finding, and a pull request that gives production is still refused → `tests/test_production_environment.py::test_an_environment_expression_table`; fixed files `.hooks/release_deploys.py` and `.hooks/release_expressions.py`
+- [x] Logic: a branch test does not drop the pull request finding for an event that can run on the release branch → `tests/test_production_environment.py::test_a_branch_test_does_not_skip_a_request_that_runs_on_the_release_branch`
+- [x] Logic: a value that only the run knows, and a pick inside brackets, keep the finding when they can give production → `tests/test_production_environment.py::test_a_value_that_only_the_run_knows_and_a_bracketed_pick_stay_refused`
+- [x] Logic: a negated group of event tests, and an event list in another letter case, admit the pushes that they let start → `tests/test_production_environment.py::test_a_negated_event_group_and_an_event_list_let_a_develop_push_start`
 - [x] Stated: GitHub's expression library and actionlint agree with the readers on generated inputs → N/A — the tools are not installed with the project; the counts are in Verification
 - [x] Stated: the hook work measure shows no added work → N/A — a measure of the hook command lines; the result is in Verification
 
@@ -95,6 +112,8 @@ Execution: One builder; the tests first, then the counted steps, the secret read
 - Limit: an arm that the reader does not know, with no branch, ref or variable word, sets no limit, as the same condition alone does.
 - Limit, wrong findings that stay: two tests that cannot both be true, such as two branch names joined by `&&`; a negated group in a condition with no `||`; `github.event.deleted` or a test of a commit author, which the reader takes as possible on each push; a staging pick that joins two `!=` branch tests, or one `!(...)` branch test.
 - Limit, findings that are lost: an arm that names only a repository variable adds no way, so a push that only that arm admits is not reported; some arms with a negated group add no way.
+- Limit: a push is proven safe only from `||`, `&&`, `!(…)`, quoted strings, `true`, `false` and `==` or `!=` tests of `github.event_name`; `main || event == 'push'` in that order keeps the finding.
+- Limit: against `develop`, generated workflows still have accepted cases that give production and that `develop` refuses; the counts are in Verification.
 - Limit: `fromJSON` is read only in `contains(fromJSON('[...]'), github.event_name)`; a branch map, `fromJSON(...)[github.ref_name]`, is a limit that the reader cannot follow.
 - Limit: no comparison ran on CI files of installed projects, because this machine holds none.
 - Recovery: revert the commits of this branch.
@@ -105,19 +124,20 @@ N/A — no screen changes; the change is a setup check.
 
 ## Verification
 
-Result: Pending
-Evidence: Measured on the joined code, against `develop` at 3519891d8.
-- 31 whole CI files with the real pushes and requests written first: 26 right on `develop`, 31 right on this head; this head has no wrong finding that `develop` lacks.
-- GitHub's `@actions/expressions` 0.3.62 on 9000 generated inputs (6000 `if`, 3000 environment expressions). `if`: agreement 2628 on `develop`, 5174 here; inputs with a wrong finding 2036, 220; with a miss 1470, 663; one input has a wrong finding that `develop` does not give, with two tests that cannot both be true; 46 lose a true finding, through a negated group or an arm with a repository variable or `false`. Environment: agreement 1355, 1631; wrong 1499, 1222; miss 192, 190; no wrong finding that `develop` does not give, and no true finding lost.
-- With `CI=true`: the test files that name a changed module and the production rule test files gave 1545 passed and 5 failed, before the last format change, after which the production rule tests alone gave 744 passed and the same 4 failed: the four styles of the one case in Blockers, and `test_a_reftable_clone_still_names_its_default_branch`, which also fails on the base (git here has no `--ref-format` option).
-- The red proof printed `order: None`, 9 `RED` lines and `bad: 0`.
+Result: Passed
+Evidence: Measured on the final code against `develop` at 3519891d8.
+- Red first: six cases of the changed table failed on the code before the fix, and eight cases of the branch test for a request on the release branch.
+- With `CI=true`, the nine test files that name a changed module: 1063 passed, 1 failed, `test_a_reftable_clone_still_names_its_default_branch`, which also fails on the base (git here has no `--ref-format` option).
+- The red proof printed `order: None` and `bad: 0`.
 - `check --base 3519891d8`: `--static` and `--quick` exit 0; `--shard rest` exits 1 for `source-freshness` alone (the registry answers HTTP 403), and it names the 9 regression proofs that only a tests gate gives.
-- `hook_work.py --base 3519891d8 --samples 2 --runs 1 --count-runs 1`: exit 0. Counts for stop, session and both guard entries are not above the base. For pre-push the measure says not at or below the base: calls 33926835 on the base and 33927458 here, inside a noise of 597, and 2 more sampler reads, with a noise of 2. CPU time is inside the control band but for guard-sibling (+0.9 ms, band 0.5 ms), with equal counts there. Only `check` and `adopt` import the changed rule.
+- `hook_work.py --base 3519891d8 --samples 2 --runs 1 --count-runs 1`: exit 0; for all five hook entries the counts are not above the base and the CPU time is inside the control band. Only `check` and `adopt` import the changed rule.
+- 30,000 generated workflows, two ways each (develop push, pull request), judged with GitHub's `@actions/expressions`, base against head: 6,988 wrong findings went, 4,588 missed deploys are found now, 620 wrong findings came, and 625 true findings of the base went. The 45 shortest of those 625 were read: nearly all come from a merge queue trigger beside a negated event test, and the rest from another letter case of a branch name, a variable in an `||` arm or tests that cannot both be true.
+- Earlier in this branch, 31 whole CI files with the real runs written first: 26 right on `develop`, 31 right on the branch; the production file tests still pass.
 E2E: N/A — no user journey; the tests above call the rule as `check` does.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
 Retro: N/A — no new rule or ADR follows.
-Review: owed. No independent review ran on this branch.
+Review: owed. Fresh readers read earlier heads; no review ran through `challenge`.
 Not checked: CI files of installed projects; GitLab conditions against a real GitLab; the skip of a needed job on real GitHub; the secret name reader against actionlint again; the whole test suite.
 
 Delivery target: Merge
