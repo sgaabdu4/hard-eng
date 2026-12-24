@@ -25,19 +25,30 @@ let headRow = pageHead?.parentElement;
 while (headRow && headRow !== document.body && !headRow.querySelector(CONTROLS)) headRow = headRow.parentElement;
 if (headRow === document.body || (headRow?.localName === "header" && banner(headRow))) headRow = null;
 const titleRow = (el, b) => Boolean(headRow?.contains(el)) && !pageHead.contains(el) && headBox.top < b.bottom && headBox.bottom > b.top;
+const boxesOf = (el) => {
+  if (getComputedStyle(el).display !== "contents") return [...el.getClientRects()];
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return [...range.getClientRects()];
+};
 const underTitle = (el, b) => {
   if (!pageHead || pageHead.contains(el) || b.top < headBox.bottom - 1 || el.matches("input:not([type=button],[type=submit],[type=reset],[type=image]),select,textarea,[role=switch],[role=checkbox],[role=radio],[role=slider],[role=combobox]") || el.closest("li,tr,[role=listitem],[role=row],form,fieldset,article,section,aside,[role=region],[role=form]")?.contains(pageHead) === false) return false;
   let block = pageHead;
   while (block.parentElement && !block.parentElement.contains(el)) block = block.parentElement;
-  if (!block.parentElement || block.parentElement.matches("body,main,form,dialog,[role=main]")) return false;
+  const holder = block.parentElement;
+  if (!holder || holder.matches("body,form,dialog") || (holder.matches("main,[role=main]") && block.localName !== "header")) return false;
+  const row = [];
   let next = block.nextElementSibling;
-  while (next && !next.getClientRects().length && getComputedStyle(next).display !== "contents") next = next.nextElementSibling;
-  if (!next?.contains(el)) return false;
-  for (let n = el.parentElement; n !== block.parentElement; n = n.parentElement) {
-    const s = getComputedStyle(n);
-    if (opaque(s.backgroundColor) || s.boxShadow !== "none" || (s.borderTopWidth !== "0px" && s.borderTopStyle !== "none")) return false;
+  for (; next && !next.contains(el); next = next.nextElementSibling) {
+    const boxes = boxesOf(next);
+    if (!boxes.every((r) => r.top < b.bottom - 1 && r.bottom > b.top + 1)) return false;
+    if (boxes.length) row.push(next);
   }
-  return !lines.some((run) => next.contains(run.n) && run.rects.some((r) => r.bottom <= b.top + 1));
+  if (!next) return false;
+  row.push(next);
+  for (let n = el.parentElement; n !== holder; n = n.parentElement) if (boxed(n) || getComputedStyle(n).boxShadow !== "none") return false;
+  const above = (r) => r.bottom <= b.top + 1, inRow = (n) => row.some((part) => part.contains(n));
+  return !lines.some((run) => run.rects.some(above) && inRow(run.n)) && !controls.some((c) => above(c.getBoundingClientRect()) && inRow(c));
 };
 const grouped = (el, b) => {
   if (el.closest("[role=toolbar],[role=menubar],[role=tablist]") || titleRow(el, b) || underTitle(el, b)) return true;
