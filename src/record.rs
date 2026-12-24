@@ -1,3 +1,4 @@
+use crate::verify::report_of;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
@@ -138,9 +139,17 @@ impl Unread {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub tree: String,
+    pub start: usize,
+    pub bytes: Vec<u8>,
+}
+
 pub struct Archive {
     pub files: usize,
     pub records: Vec<(String, String)>,
+    pub reports: Vec<Report>,
 }
 
 fn number(bytes: &[u8], at: usize, width: usize) -> Option<u64> {
@@ -219,12 +228,23 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     let mut found = Archive {
         files: 0,
         records: Vec::new(),
+        reports: Vec::new(),
     };
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|_| Unread::Unopenable)?;
         let name = entry.name().map_err(|_| Unread::Unopenable)?.into_owned();
         let file = entry.is_file();
         found.files += usize::from(file);
+        if let Some((tree, start)) = report_of(&name).filter(|_| file) {
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).map_err(|_| Unread::Broken)?;
+            found.reports.push(Report {
+                tree: tree.to_owned(),
+                start,
+                bytes,
+            });
+            continue;
+        }
         if !name.ends_with(".json") {
             continue;
         }
