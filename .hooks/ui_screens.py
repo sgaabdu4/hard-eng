@@ -189,7 +189,7 @@ def _shown(
         }
         words = _named_words(pair.text, project.changed)
         shown.pages.update(opened)
-        shown.words.update(words)
+        shown.words.update(word for word in words if word not in alone)
         named = [word for word in words if word in alone]
         if named and not opened & alone:
             shown.screens.add(named[0])
