@@ -14,7 +14,7 @@ pub(crate) use impact::{
     relative, script_edges, script_grammar, script_spec, visit, walk,
 };
 use installed::Lock;
-pub(crate) use played::{names_playwright, played};
+pub(crate) use played::{names, names_playwright, played};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

@@ -173,6 +173,7 @@ pub struct Loaded {
     /// The changed tool settings that owe no test.
     pub tool_configs: BTreeSet<String>,
     names_playwright: OnceLock<bool>,
+    untested: OnceLock<crate::covered::Untested>,
     pub(crate) dart: crate::dart_jobs::Scope,
 }
 
@@ -198,6 +199,23 @@ impl Loaded {
         *self
             .names_playwright
             .get_or_init(|| graph::names_playwright(&self.listed, |file| self.text(file)))
+    }
+
+    pub(crate) fn names(&self, package: &str) -> bool {
+        graph::names(&self.listed, |file| self.text(file), package)
+    }
+
+    pub(crate) fn untested(&self) -> &crate::covered::Untested {
+        self.untested.get_or_init(|| crate::covered::untested(self))
+    }
+
+    /// One line for each cause that frees changed scripts from a test.
+    pub(crate) fn freed(&self) -> impl Iterator<Item = String> {
+        self.untested().iter().filter_map(|(why, files)| {
+            let files: Vec<&str> = files.iter().map(String::as_str).collect();
+            let shown = unjudged::places("changed", &files)?;
+            Some(format!("{}tests: {why}, {shown}", unjudged::START))
+        })
     }
 
     pub(crate) fn known_packages(&self) -> BTreeSet<String> {
@@ -244,6 +262,7 @@ impl Loaded {
             &self.dart,
             &languages::untested(self),
         );
+        lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
         lines.extend(self.dart.unjudged(&self.changes));
         lines
@@ -317,6 +336,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             has_package: false,
             untyped: Vec::new(),
             names_playwright: OnceLock::new(),
+            untested: OnceLock::new(),
             dart,
         });
     }
@@ -357,6 +377,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         has_package: true,
         untyped,
         names_playwright: OnceLock::new(),
+        untested: OnceLock::new(),
         dart,
     })
 }
