@@ -168,6 +168,7 @@ fn a_package_of_another_registry_is_never_named_to_the_public_one() -> Fine {
             "https://registry.npmjs.org@npm.acme.test/acme-tool.tgz",
         ),
         ("no-address", "acme-tool", "acme"),
+        ("no-scheme", "acme-tool", "registry.npmjs.org"),
     ] {
         let proxy = Listener::start(OLD)?;
         let repo = adds(&format!("private-names-{case}"), package, address)?;
@@ -183,6 +184,21 @@ fn a_package_of_another_registry_is_never_named_to_the_public_one() -> Fine {
             assert!(said.contains(needle), "{case}: no {needle} in {said}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn the_public_registry_with_a_dot_at_its_end_is_still_the_public_one() -> Fine {
+    let tools = tools("private-names-dot-tools")?;
+    let proxy = Listener::start(OLD)?;
+    let repo = adds("private-names-dot", PRIVATE, AT_ACME)?;
+    fs::write(
+        repo.root.join(".npmrc"),
+        "@acme:registry=https://registry.npmjs.org./\n",
+    )?;
+    let out = refresh(&repo, &tools, Some(&proxy.address))?;
+    assert_eq!(proxy.heard(), Vec::<String>::new());
+    assert!(!out.status.success());
     Ok(())
 }
 
