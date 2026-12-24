@@ -334,22 +334,53 @@ def open_lines(grouped: dict[str, OpenCounts], diffs: OpenCounts) -> list[str]:
     return lines
 
 
-def _stop_as_exit(number: int, _frame: object) -> None:
-    raise SystemExit(128 + number)
+# Long enough for the callback that dropped a stop to end.
+ASK_AGAIN_SECONDS = 0.05
+
+
+class Stopped(SystemExit):
+    """The exit that a stop signal asks for."""
 
 
 @contextlib.contextmanager
 def stops_exit() -> Generator[None]:
-    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers come back after."""
+    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers and deadline come back after. Python drops an exception that leaves a `__del__` or a callback, so such a stop is raised again until it gets through."""
+    dropped: list[BaseException] = []
+    deadline: list[tuple[float, float, float]] = []
+    report = sys.unraisablehook
+
+    def stop(number: int, _frame: object) -> None:
+        if dropped:
+            raise dropped.pop()
+        raise Stopped(128 + number)
+
+    def keep(unraisable: "sys.UnraisableHookArgs") -> None:
+        lost = unraisable.exc_value
+        if not isinstance(lost, Stopped | KeyboardInterrupt):
+            report(unraisable)
+            return
+        dropped[:] = dropped or [lost]
+        outer = signal.setitimer(signal.ITIMER_REAL, ASK_AGAIN_SECONDS)
+        if not deadline:
+            deadline.append((*outer, time.monotonic()))
+
     held = {
-        number: signal.signal(number, _stop_as_exit)
+        number: signal.signal(number, stop)
         for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
     }
+    sys.unraisablehook = keep
     try:
         yield
     finally:
+        if deadline:
+            left, again, armed = deadline[0]
+            left = max(left - (time.monotonic() - armed), 0.001) if left else 0
+            signal.setitimer(signal.ITIMER_REAL, left, again)
+        sys.unraisablehook = report
         for number, handler in held.items():
             signal.signal(number, handler)
+    if dropped:
+        raise dropped.pop()
 
 
 def parser(entries: list[str]) -> argparse.ArgumentParser:
