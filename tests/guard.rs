@@ -21,6 +21,7 @@ const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
 const KILL: &str = "picks processes by their name";
+const ORPHAN: &str = "of every agent whose parent has ended";
 const STAGE: &str = "takes every change in the folder";
 const WAIT: &str = "can hold your turn for ";
 const APPROVE: &str = "approves in the name of the person";
@@ -2025,6 +2026,168 @@ fn a_deploy_from_this_machine_is_refused_and_a_local_form_passes() -> Tested {
         None,
     ));
     judge("deploy", &rows)
+}
+
+#[test]
+fn a_kill_of_the_children_of_the_first_process_is_refused_with_a_true_reason() -> Tested {
+    let mut rows = all(
+        &[
+            "pkill -P 1",
+            "pkill --parent 1",
+            "pkill --parent=1",
+            "pkill -9 -P 1 node",
+            "pkill -P 0",
+            "pkill -P 4711,1",
+            "kill $(pgrep -P 1)",
+            "pgrep -P 1 | xargs kill",
+            "kill $(ps -o pid= --ppid 1)",
+        ],
+        Some(ORPHAN),
+    );
+    rows.extend(all(
+        &[
+            "pkill -P 11",
+            "pkill -P 4711,4712",
+            "pgrep -P 1",
+            "pkill -g 0",
+        ],
+        None,
+    ));
+    judge("kill-orphans", &rows)
+}
+
+#[test]
+fn a_command_that_another_program_starts_is_judged_too() -> Tested {
+    let mut rows = all(
+        &[
+            "setsid git push --no-verify",
+            "setsid -w git push --no-verify",
+            "stdbuf -oL git push --no-verify",
+            "ionice -c 3 git commit -n -m x",
+            "perl -e 'alarm 60; exec @ARGV' git push --no-verify",
+            "caffeinate -i git push --no-verify",
+            "flock /tmp/lock git push --no-verify",
+            "setsid bash -c 'git push --no-verify'",
+            "doppler run -- git push --no-verify",
+            "G=git; my-runner $G push --no-verify",
+            "git push --no-verify&",
+            "git push --no-verify|cat",
+            "git push --no-verify>x",
+        ],
+        Some(SKIP),
+    );
+    rows.extend(all(&["setsid gh pr merge 5"], Some(MERGE)));
+    rows.extend(all(
+        &["setsid pkill node", "stdbuf -oL pkill node"],
+        Some(KILL),
+    ));
+    rows.extend(all(
+        &["find . -name x -exec git add -A ';'", "setsid git add ."],
+        Some(STAGE),
+    ));
+    rows.extend(all(
+        &["doppler run -- vercel --prod", "op run -- supabase db push"],
+        Some(DEPLOY),
+    ));
+    rows.extend(all(&["setsid git \"$x\" --no-verify"], Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "setsid git push origin feature",
+            "man git push --no-verify",
+            "echo git push --no-verify",
+            "grep -rn git push --no-verify docs",
+            "find . -name git -type d",
+            "cp -r git \"$target\"",
+            "mkdir -p git \"$dir\"",
+            "npm install vercel --prod",
+            "brew install git gh",
+            "docker exec app pkill node",
+            "ssh host pkill node",
+            "log() { printf '%s\\n' \"$1\"; }; log git push --no-verify",
+        ],
+        None,
+    ));
+    judge("carried", &rows)
+}
+
+#[test]
+fn text_that_a_pipe_gives_a_shell_is_judged_and_the_text_alone_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "echo 'gh pr merge 5' | sh",
+            "echo gh pr merge 5 | bash -s",
+            "printf 'cd x\\ngh pr merge 5\\n' | bash",
+            "printf '%s\\n' 'gh pr merge 5' | sh",
+        ],
+        Some(MERGE),
+    );
+    rows.extend(all(
+        &[
+            "echo 'gh pr merge 5'",
+            "echo 'gh pr merge 5' | tee notes.md",
+            "echo 'gh pr merge 5' | grep merge",
+            "echo 'gh pr merge 5' | bash script.sh",
+            "echo 'gh pr view 5' | sh",
+            "python3 - <<'E'\nfrom pathlib import Path\nPath('a.md').write_text('gh pr merge 5', 'utf-8')\nE",
+            "python3 - <<'E'\nopen('a.md', 'w', encoding='UTF-8').write('gh pr merge 5')\nE",
+            "python3 - <<'E'\nopen('a.md', 'wb').write(b'gh pr merge 5')\nE",
+        ],
+        None,
+    ));
+    judge("piped", &rows)
+}
+
+#[test]
+fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
+    let refused = [
+        "for i in $(seq 1 50); do ok; perl -e 'select(undef,undef,undef,10)'; done",
+        "for i in $(seq 1 50); do ok; python3 -c 'import time; time.sleep(10)'; done",
+        "while true; do ruby -e 'sleep 2'; done",
+        "python3 -c 'import time; time.sleep(45)'",
+        "perl -e 'sleep 45'",
+        "perl -e 'while (1) { sleep 5 }'",
+        "python3 - <<'E'\nimport time\nwhile True:\n    if ok():\n        break\n    time.sleep(5)\nE",
+        "python3 <<'E'\nfrom time import sleep\nfor i in range(100):\n    sleep(1)\nE",
+        "python3 - <<'E'\nimport time\nend = time.time() + 300\nwhile time.time() < end:\n    time.sleep(5)\nE",
+        "node -e 'await new Promise(r => setTimeout(r, 60000))'",
+        "node --input-type=module - <<'E'\nwhile (true) {\n  await new Promise((done) => setTimeout(done, 5000));\n}\nE",
+        "node - <<'E'\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\n(async () => { for (let i = 0; i < 60; i++) { await sleep(2000); } })();\nE",
+        "bun -e 'await Bun.sleep(40000)'",
+        "setsid -w python3 -c 'import time; time.sleep(45)'",
+    ];
+    let passes = [
+        "perl -e 'select(undef,undef,undef,10)'",
+        "python3 -c 'import time; time.sleep(10)'",
+        "python3 - <<'E'\nimport time\nfor i in range(10):\n    time.sleep(1)\nE",
+        "python3 - <<'E'\nimport time\nfor d in [1, 2, 4]:\n    time.sleep(d)\nE",
+        "python3 - <<'E'\nfor i in range(1000):\n    print(i)\nE",
+        "python3 - <<'E'\ntext = 'while True: time.sleep(50)'\n# while True: time.sleep(50)\nE",
+        "node - <<'E'\nconst s = `while (true) { await sleep(50000) }`\nE",
+        "node -e 'const t = setTimeout(() => process.exit(1), 60000); run().then(() => clearTimeout(t))'",
+        "node -e 'await new Promise(r => setTimeout(r, 2000))'",
+        "perl -e 'print \"while (1) { sleep 50 }\"'",
+        "python3 wait.py <<'E'\nwhile True: time.sleep(50)\nE",
+        "timeout 20 python3 -c 'import time; time.sleep(45)'",
+        "python3 -c 'import time; time.sleep(45)' &",
+        "cat > wait.py <<'E'\nimport time\nwhile True:\n    time.sleep(5)\nE",
+    ];
+    let place = hard_eng::guard::Place {
+        base: &|| None,
+        is_project: &|| true,
+        in_background: false,
+    };
+    let judged = |command: &str| hard_eng::guard::refusal(command, &place).unwrap_or_default();
+    let is_wrong = |command: &&str| !judged(command).contains(WAIT);
+    let missed: Vec<_> = refused.into_iter().filter(is_wrong).collect();
+    let blocked = passes.map(|command| (command, judged(command)));
+    let blocked: Vec<_> = blocked
+        .iter()
+        .filter(|(_, said)| !said.is_empty())
+        .collect();
+    assert!(
+        missed.is_empty() && blocked.is_empty(),
+        "{missed:#?}\n{blocked:#?}"
+    );
 }
 
 #[test]
