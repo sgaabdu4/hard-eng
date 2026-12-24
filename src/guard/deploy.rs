@@ -57,7 +57,6 @@ const TOOLS: [Tool; 11] = [
             "env rm @production",
             "env remove @production",
             "env update @production",
-            "env pull @production",
         ],
     },
     Tool {
@@ -87,7 +86,7 @@ const TOOLS: [Tool; 11] = [
         names: &["wrangler"],
         values: "ce",
         long: &["config", "env", "cwd", "env-file"],
-        acts: &["deploy", "publish"],
+        acts: &["deploy", "publish", "pages deploy"],
     },
     Tool {
         names: &["fly", "flyctl"],
@@ -186,7 +185,9 @@ fn is_act(act: &str, arguments: &[Argument]) -> bool {
     };
     let words: Vec<&str> = act.split(' ').filter(is_word).collect();
     let starts = if words.is_empty() {
-        operands().next().is_none()
+        operands()
+            .next()
+            .is_none_or(|word| word == "." || word.contains('/'))
     } else {
         operands().take(words.len()).eq(words.iter().copied())
     };
@@ -212,38 +213,53 @@ fn is_act(act: &str, arguments: &[Argument]) -> bool {
 }
 
 fn names_production(value: &str) -> bool {
-    value.split(|c: char| !c.is_ascii_alphabetic()).any(|part| {
-        ["prod", "production"]
-            .iter()
-            .any(|name| part.eq_ignore_ascii_case(name))
-    })
+    let parts = || value.split(|c: char| !c.is_ascii_alphabetic());
+    let has = |names: [&str; 2]| {
+        parts().any(|part| names.iter().any(|name| part.eq_ignore_ascii_case(name)))
+    };
+    has(["prod", "production"]) && !has(["non", "pre"])
 }
 
 /// The tool that a package runner starts, or the program itself.
 fn started<'w>(first: &str, words: &'w [Word]) -> Option<(String, &'w [Word])> {
     let form = Form {
-        values: "pcFC",
-        long: &["package", "call", "filter", "dir", "cwd", "prefix"],
+        values: if first.starts_with("np") {
+            "pcwC"
+        } else {
+            "pcFC"
+        },
+        long: &[
+            "package",
+            "call",
+            "filter",
+            "dir",
+            "cwd",
+            "prefix",
+            "workspace",
+        ],
         ..Form::default()
     };
-    let after = |words: &'w [Word]| {
-        let (_, at) = scan(words, form, true);
-        let (first, rest) = words.get(at..)?.split_first()?;
-        Some((first, rest))
-    };
-    let found = match first {
-        "npx" | "bunx" | "pnpx" => after(words)?,
-        "npm" | "pnpm" | "yarn" | "bun" | "bundle" => {
-            let (next, rest) = after(words)?;
-            match &*next.text {
-                "dlx" | "exec" | "x" => after(rest)?,
-                _ if ["pnpm", "yarn"].contains(&first) => (next, rest),
-                _ => return None,
-            }
-        }
+    let mut starts = match first {
+        "npx" | "bunx" | "pnpx" | "pnpm" | "yarn" | "bun" => true,
+        "npm" | "bundle" => false,
         _ => return Some((first.to_owned(), words)),
     };
-    let name = program(&found.0.text);
-    let name = name.split('@').next().unwrap_or(name);
-    Some((name.to_owned(), found.1))
+    let mut words = words;
+    loop {
+        let (_, at) = scan(words, form, true);
+        let (next, rest) = words.get(at..)?.split_first()?;
+        words = match (first, &*next.text) {
+            ("npm" | "pnpm" | "yarn" | "bun" | "bundle", "dlx" | "exec" | "x") => rest,
+            ("yarn" | "bun", "run") => rest,
+            ("yarn", "workspace") => rest.get(1..)?,
+            _ if starts => {
+                let name = program(&next.text).split('@').next().unwrap_or_default();
+                let is_mark = |word: &Word| first == "npm" && word.text == "--";
+                let is_marked = rest.first().is_some_and(is_mark);
+                return Some((name.to_owned(), rest.get(usize::from(is_marked)..)?));
+            }
+            _ => return None,
+        };
+        starts = true;
+    }
 }

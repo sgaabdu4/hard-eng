@@ -17,7 +17,7 @@ const TEMPORARY: [&str; 7] = [
 pub(super) struct Staging {
     /// The text makes the repository itself.
     is_own: bool,
-    is_temporary: bool,
+    pub(super) is_temporary: bool,
     found: Option<Refusal>,
 }
 
@@ -54,6 +54,11 @@ impl Staging {
                 let own_index = |word: &Word| word.text.starts_with("GIT_INDEX_FILE=");
                 let is_apart = call.assignments.iter().chain(&reading.kept).any(own_index);
                 let subcommand = words.get(at).map_or("", |word| &*word.text);
+                let subcommand = if subcommand == "stage" {
+                    "add"
+                } else {
+                    subcommand
+                };
                 let rest = words.get(at + 1..).unwrap_or_default();
                 self.is_own |= matches!(subcommand, "init" | "clone")
                     || subcommand == "worktree"
@@ -102,7 +107,7 @@ fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
                 let is_left_out = [":!", ":^", ":(exclude"]
                     .iter()
                     .any(|start| path.text.starts_with(start));
-                paths.extend((!is_left_out).then_some(&*path.text));
+                paths.extend((!is_left_out).then_some(path));
                 continue;
             }
             Argument::Flag(name) | Argument::Value(name, _) => &**name,
@@ -141,6 +146,13 @@ fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
         }
     }
     let every = paths.iter().find(|path| is_everything(path));
+    let every = every.map(|path| {
+        if path.is_known() {
+            &*path.text
+        } else {
+            &*path.source
+        }
+    });
     let named = !paths.is_empty() && first != "save";
     let what = match (takes, every) {
         (Some(name), None) if !named => name,
@@ -159,7 +171,19 @@ fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
 }
 
 /// A path that names the whole folder or the whole repository.
-fn is_everything(path: &str) -> bool {
+fn is_everything(path: &Word) -> bool {
+    let source = path.source.trim_matches('"');
+    if [
+        "$PWD",
+        "${PWD}",
+        "$(pwd)",
+        "$(git rev-parse --show-toplevel)",
+    ]
+    .contains(&source)
+    {
+        return true;
+    }
+    let path = &*path.text;
     let path = path
         .strip_prefix(":(top)")
         .or_else(|| path.strip_prefix(':'))

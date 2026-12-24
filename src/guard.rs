@@ -48,9 +48,10 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
     let asked = OnceCell::new();
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
-    let mut staged = None;
-    let mut texts = vec![command.to_owned()];
-    while let Some(text) = texts.pop() {
+    let mut staging = Staging::default();
+    let mut texts = vec![(command.to_owned(), false)];
+    while let Some((text, is_temporary)) = texts.pop() {
+        staging.is_temporary = is_temporary;
         let reading = match shell::read(&text) {
             Ok(reading) => reading,
             Err(why) => return Some(format!("The guard cannot read this command: {why}.")),
@@ -58,22 +59,24 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
-        texts.extend(reading.quoted.iter().cloned());
-        let mut staging = Staging::default();
+        texts.extend(reading.quoted.iter().map(|text| (text.clone(), false)));
         for call in &reading.calls {
             if let Some(refusal) = kill::judge(&reading, call) {
                 return Some(refusal.text());
             }
-            for made in values::calls(&reading, call, &mut left) {
+            for mut made in values::calls(&reading, call, &mut left) {
                 staging.see(&reading, call, &made);
-                match judge(made, base, &mut texts) {
+                made.piped = reading.piped(call.at);
+                let mut inner = Vec::new();
+                match judge(made, base, &mut inner) {
                     Some(Refusal::Merge(_)) if !(place.is_project)() => {}
                     Some(refusal) => return Some(refusal.text()),
                     None => {}
                 }
+                let inner = inner.into_iter();
+                texts.extend(inner.map(|text| (text, staging.is_temporary)));
             }
         }
-        staged = staged.or(staging.refusal());
         let mut unread = reading.unread.iter().map(|word| program(word));
         if let Some(name) = unread.find(|word| PROGRAMS.contains(word))
             && unread.any(|word| DECIDING.contains(&word) || word.contains(RUN_TIME))
@@ -84,7 +87,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
         }
     }
     let waits = || wait::refusal(command).filter(|_| !place.in_background);
-    staged.or_else(waits).map(Refusal::text)
+    staging.refusal().or_else(waits).map(Refusal::text)
 }
 
 /// The words of each program that a shell command starts, and of a program that only starts it.
@@ -134,10 +137,12 @@ fn judge(
     let first = call.words.first().cloned().unwrap_or_default();
     let words = call.words.get(1..).unwrap_or_default();
     let name = program(&first.text);
+    let is_fed = call.input.is_empty();
+    let input = if is_fed { &call.piped } else { &call.input };
     let found = match name {
         "git" => return git::judge(words, overridden, base),
-        "gh" => host::judge("gh", words, &call.input, base),
-        "glab" => host::judge("glab", words, &call.input, base),
+        "gh" => host::judge("gh", words, input, base),
+        "glab" => host::judge("glab", words, input, base),
         _ if SHELLS.contains(&name) => {
             texts.extend(shell_text(words, &call.input));
             None
@@ -150,8 +155,8 @@ fn judge(
         _ if name.contains(RUN_TIME) => {
             let judged = [
                 git::judge(words, false, base),
-                host::judge("gh", words, &call.input, base),
-                host::judge("glab", words, &call.input, base),
+                host::judge("gh", words, input, base),
+                host::judge("glab", words, input, base),
             ];
             let named = |found: &Option<Refusal>| {
                 matches!(found, Some(Refusal::Named(_) | Refusal::Merge(_)))
