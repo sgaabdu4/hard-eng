@@ -31,7 +31,7 @@ Add YAML tokens only when actual token values are established in the project. Fr
 
 ## Hierarchy
 
-[TODO: The primary action style (one per screen), what stays quiet, and what a row, card or screen may hold before detail moves one tap away.]
+[TODO: The primary action style (one per group of buttons that sit together), what stays quiet, and what a row, card or screen may hold before detail moves one tap away.]
 
 ## Motion
 

@@ -51,7 +51,7 @@ def old_findings(
             why = (
                 "a clean capture at the branch point has the same bytes and the same findings"
                 if digest in same
-                else "the base capture of the same screen records them, or, for a new page, of its shared header, nav or footer on another route"
+                else "a Decision line of the plan answers them, or the base capture of the same screen records them, or, for a new page, of its shared header, nav or footer on another route"
             )
             print(
                 f"Hard Eng: look: {image.name} has measure findings that are old: {why}. "
