@@ -61,6 +61,33 @@ def outside_code(text: str) -> Iterator[tuple[int, str]]:
         yield number, line
 
 
+def open_block_line(text: str) -> int | None:
+    """The line that opens a code block with no end; None when each block ends."""
+    lines = text.split("\n")
+
+    def is_open(count: int) -> bool:
+        kept = [number for number, _ in outside_code("\n".join([*lines[:count], "."]))]
+        return count + 1 not in kept
+
+    if not is_open(len(lines)):
+        return None
+    first = len(lines)
+    while first > 1 and is_open(first - 1):
+        first -= 1
+    return first
+
+
+def open_block_errors(content: str) -> list[str]:
+    if line := open_block_line(content):
+        return [
+            (
+                f"line {line} opens a code block with no end, so plan readers "
+                "disagree on the lines below it; close the block"
+            )
+        ]
+    return []
+
+
 def without_code(text: str) -> str:
     """`text` with each code block line written over with dots, so a search finds nothing there and each offset stays. A block with no end keeps the text as it is, so it never takes a section out of a plan."""
     kept = {number for number, _ in outside_code(f"{text}\n.")}
