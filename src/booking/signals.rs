@@ -226,9 +226,9 @@ impl Tool {
         self.bound = Some(bound);
     }
 
-    /// Memory can grow by gigabytes in a second, so a tool with a bound is looked at often.
+    /// Memory can grow by gigabytes in a second, so a tool with a bound is looked at often where it is read.
     fn pause(&self) -> Duration {
-        if self.bound.is_some() {
+        if self.bound.is_some() && cfg!(target_os = "linux") {
             LOOK / 20
         } else {
             LOOK
