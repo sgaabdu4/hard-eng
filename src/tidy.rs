@@ -341,6 +341,8 @@ enum Fate {
 struct Run {
     repository: Repository,
     docker: Option<Docker>,
+    /// Why Docker did not answer. It is asked one time in a run.
+    silent: Option<String>,
     is_dry: bool,
     images: BTreeMap<String, String>,
     gone: BTreeSet<String>,
@@ -359,9 +361,15 @@ impl Run {
         let Some(docker) = &self.docker else {
             return Ok(Stacks::default());
         };
-        let stacks = docker
-            .stacks(&done.path, made_at(&done.admin)?)
-            .map_err(|problem| why(problem, "start Docker, then run `hard-eng tidy` again"))?;
+        let made = made_at(&done.admin)?;
+        let answer = match &self.silent {
+            Some(problem) => Err(problem.clone()),
+            None => docker.stacks(&done.path, made),
+        };
+        let stacks = answer.map_err(|problem| {
+            self.silent = Some(problem.clone());
+            why(problem, "start Docker, then run `hard-eng tidy` again")
+        })?;
         self.images.extend(stacks.images.clone());
         Ok(stacks)
     }
@@ -411,7 +419,12 @@ impl Run {
                 failed(problem, "repair that, then run `hard-eng tidy` again")
             })?;
         }
-        let done = self.repository.look_again(tree).map_err(Fate::Kept)?;
+        let done = self.repository.look_again(tree).map_err(|mut kept| {
+            if !stacks.is_empty() {
+                kept.what.push_str("; its containers are already removed");
+            }
+            Fate::Kept(kept)
+        })?;
         let emptied = tidy_work::empty_submodules(&done.path, &done.admin)
             .map_err(|problem| failed(problem, "repair that, then run `hard-eng tidy` again"))?;
         let anchor = &self.repository.anchor;
@@ -488,6 +501,7 @@ fn run(asked: &Asked) -> Result<bool, String> {
         .collect();
     let mut run = Run {
         docker: Docker::on_path(&repository.anchor, &checkouts),
+        silent: None,
         repository,
         is_dry: asked.is_dry,
         images: BTreeMap::new(),
@@ -527,20 +541,22 @@ fn run(asked: &Asked) -> Result<bool, String> {
 }
 
 /// The line that `merge` adds when it was started in a linked worktree whose work is merged.
-pub(crate) fn after_merge(folder: &Path, head: &str) -> Option<String> {
+/// A worktree that stands on a commit of the base before the merge holds none of that work.
+pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<String> {
     let top = git::repository(folder).ok()?.canonicalize().ok()?;
     let trees = tidy_git::trees(&top).ok()?;
     let (main, linked) = trees.split_first()?;
     let own = linked
         .iter()
         .find(|tree| tree.path.canonicalize().is_ok_and(|path| path == top))?;
-    let is_in_merge = own.head == head
-        || tidy_git::read(&top, &["merge-base", "--is-ancestor", &own.head, head]).is_ok();
-    if !is_in_merge {
+    let is_below = |commit: &str| {
+        tidy_git::read(&top, &["merge-base", "--is-ancestor", &own.head, commit]).is_ok()
+    };
+    if own.head != head && (!is_below(head) || is_below(base)) {
         return None;
     }
     let mut line = format!(
-        "hard-eng merge: this worktree is done: run later steps from the main checkout at {}. `git fetch origin` and then `hard-eng tidy` there remove this worktree.",
+        "hard-eng merge: this worktree is done: run later steps from the main checkout at {}. After `git fetch origin`, `hard-eng tidy` there removes this worktree when nothing in it would be lost.",
         shell_word(&main.path)
     );
     let canonical: Vec<PathBuf> = linked

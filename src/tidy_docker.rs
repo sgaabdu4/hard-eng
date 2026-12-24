@@ -143,7 +143,13 @@ impl Docker {
     }
 
     fn run(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
-        let verb = args.first().copied().unwrap_or_default();
+        let words = args.iter().take_while(|word| !word.starts_with('-'));
+        let is_grouped = matches!(args.first(), Some(&("volume" | "network")));
+        let verb: Vec<&str> = words
+            .take(if is_grouped { 2 } else { 1 })
+            .copied()
+            .collect();
+        let verb = verb.join(" ");
         let late = || {
             format!(
                 "docker {verb} did not answer in {} seconds",
