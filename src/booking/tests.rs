@@ -291,6 +291,7 @@ fn two_processes_contend_and_an_orphan_keeps_the_winning_lease() -> Test {
                 "--nocapture",
             ])
             .env(CHILD, &s.dir)
+            .env("HARD_ENG_STATS", "1")
             .stdin(Stdio::piped())
             .stderr(Stdio::piped())
             .stdout(Stdio::null())
