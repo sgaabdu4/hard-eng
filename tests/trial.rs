@@ -292,6 +292,8 @@ fn install_project() -> Result<PathBuf, Box<dyn Error>> {
     .passed()?;
     let wrote = "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json";
     assert_eq!(said.out.lines().next(), Some(wrote));
+    let agents = fs::read_to_string(project.join("AGENTS.md"))?;
+    assert!(agents.contains(include_str!("../text/block.md").trim()));
     git(&project, &["init", "-q", "-b", "main"])?;
     git(&project, &["add", "-A"])?;
     git(&project, &["commit", "-q", "-m", "project"])?;
@@ -820,6 +822,10 @@ fn one_change_goes_from_the_first_edit_to_the_base_branch() -> Tested {
 
     let host = trial.walk(PUSH, None)?.map_err(|no| format!("{no:?}"))?;
 
+    let again = trial.hard_eng("check, unchanged", &["check", "--base", BASE])?;
+    let reach = format!("7 changed files, {} packages)", PACKAGES.len());
+    assert!(again.out.contains(&reach), "{again:?}");
+
     let tree = git(&trial.project, &["rev-parse", "HEAD^{tree}"])?;
     let records = trial.machine.data().join("hard-eng/records").join(&tree);
     let ran = hard_eng::report::junit_ran_files(&records.join("js-test.junit.xml"))?;
@@ -845,9 +851,12 @@ fn one_change_goes_from_the_first_edit_to_the_base_branch() -> Tested {
         stage.contains(&format!("\npushed tree: {tree}\n")),
         "{stage}"
     );
-    for job in JOBS {
-        assert!(stage.contains(&format!("\njob {job}: run ")), "{stage}");
-    }
+    let stage_jobs: Vec<&str> = stage
+        .lines()
+        .filter_map(|line| line.strip_prefix("job ")?.split_once(": "))
+        .map(|(job, _)| job)
+        .collect();
+    assert_eq!(stage_jobs, JOBS);
     for job in ["js-format", "js-lint", "switch-offs-added", "js-types"] {
         let line = format!("\nkey {job}: key equal: yes\n");
         assert!(stage.contains(&line), "{line} is not in {stage}");

@@ -7,6 +7,7 @@
 17 plan_run
 15 rule_variants
 14 hook
+13 trial
 10 stage_run
 10 verify
 9 plan
