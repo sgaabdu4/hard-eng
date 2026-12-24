@@ -471,6 +471,22 @@ fn an_app_in_a_dot_folder_has_no_exception_for_links() -> Fine {
     symlink(project.dep(), links.join("dep"))?;
     project.refused(&[PLUGIN_LINKS, "outside the project"])?;
     fs::remove_file(links.join("dep"))?;
+    let list = fs::read_to_string(project.app.join(CONFIG))?;
+    write(
+        &project.app,
+        CONFIG,
+        &list.replacen(
+            r#""packages":["#,
+            r#""packages":[{"name":"part","rootUri":"../../../part","packageUri":"lib/"},"#,
+            1,
+        ),
+    )?;
+    let links = project.root.join("part").join(PLUGIN_LINKS);
+    fs::create_dir_all(&links)?;
+    project.reused()?;
+    symlink(project.dep(), links.join("dep"))?;
+    project.refused(&["part/windows", "outside the project"])?;
+    fs::remove_file(links.join("dep"))?;
     write(&project.home, "o.yaml", "linter: {rules: []}\n")?;
     symlink(
         project.home.join("o.yaml"),
@@ -602,6 +618,17 @@ fn a_pubspec_that_leads_out_of_the_known_folders_switches_the_store_off() -> Fin
         ),
     ] {
         write(app, "pubspec.yaml", &format!("name: app\n{part}\n"))?;
+        project.refused(&["app/pubspec.yaml", uri])?;
+    }
+    write(root, "shared/a.txt", "x")?;
+    fs::create_dir_all(app.join("a/b"))?;
+    symlink("../../../shared", app.join("a/b/into"))?;
+    for uri in ["gone/../../../outside/foo", "a/b/into/../../outside/i.png"] {
+        write(
+            app,
+            "pubspec.yaml",
+            &format!("name: app\nflutter: {{assets: [{uri}]}}\n"),
+        )?;
         project.refused(&["app/pubspec.yaml", uri])?;
     }
     write(app, "pubspec.yaml", "name: [")?;
