@@ -929,6 +929,115 @@ fn an_install_elsewhere_during_the_first_reading_stops_no_check() -> Fine {
     Ok(())
 }
 
+/// Runs `check` and calls `edit` as soon as the job with that report has ended.
+fn check_while(
+    repo: &ws::Repo,
+    report: &str,
+    edit: impl FnOnce() + Send,
+) -> Result<String, Box<dyn Error>> {
+    let is_over = std::sync::atomic::AtomicBool::new(false);
+    let order = std::sync::atomic::Ordering::SeqCst;
+    let out = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let has_ended = || {
+                let mut trees = fs::read_dir(&repo.records).into_iter().flatten().flatten();
+                trees.any(|tree| tree.path().join(report).exists())
+            };
+            while !has_ended() && !is_over.load(order) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            edit();
+        });
+        let out = repo.run_with_env("check", &[("HARD_ENG_STATS", "1")]);
+        is_over.store(true, order);
+        out.map(|out| said(&out)).map_err(|error| error.to_string())
+    })?;
+    fs::remove_dir_all(&repo.records)?;
+    Ok(out)
+}
+
+#[test]
+fn an_ignored_log_that_grows_during_the_check_stops_nothing_and_stores_nothing() -> Fine {
+    let mut repo = ws::ready("settled-log")?;
+    repo.append(".gitignore", "logs/\n")?;
+    ws::git(&repo.root, &["add", ".gitignore"])?;
+    ws::git(&repo.root, &["commit", "-qm", "ignore the logs"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_owned();
+    let log = repo.root.join("logs/dev.log");
+    put(&log, "start\n")?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    let run = |edit: &str, file: &Path| {
+        check_while(&repo, "js-format.txt", || {
+            let _ = put(file, edit);
+        })
+    };
+    // The first check starts again, because it reads the files beside its jobs.
+    let first = run("one\n", &log)?;
+    assert!(first.contains(", 0 failed"), "{first}");
+    assert!(!first.contains("changed during the run, so"), "{first}");
+    repo.append(INVOICE, "\nexport const more = 1;\n")?;
+    let second = run("two\n", &log)?;
+    assert!(second.contains(", 0 failed"), "{second}");
+    assert!(
+        second.contains("not stored (a file that Git ignores and that no job reads changed"),
+        "{second}"
+    );
+    let again = said(&repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?);
+    assert!(
+        again.contains("memory booking: starts, js-types"),
+        "{again}"
+    );
+    fs::remove_dir_all(&repo.records)?;
+    // An ignored source file is read by the type job.
+    repo.append(INVOICE, "\nexport const last = 1;\n")?;
+    let source = run("export const a = 1;\n", &repo.root.join("logs/a.ts"))?;
+    assert!(source.contains("a file changed during the run"), "{source}");
+    Ok(())
+}
+
+#[test]
+fn an_installed_file_that_holds_its_old_bytes_again_after_a_job_makes_the_check_start_again() -> Fine
+{
+    let repo = ws::ready("settled-back")?;
+    let file = repo.root.join("node_modules/zz.js");
+    put(&file, "module.exports = 1;\n")?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    repo.run("check")?;
+    fs::remove_dir_all(&repo.records)?;
+    repo.append(INVOICE, "\nexport const more = 1;\n")?;
+    let there_and_back = || {
+        let _ = put(&file, "module.exports = 2;\n");
+        let _ = put(&file, "module.exports = 1;\n");
+    };
+    let out = check_while(&repo, "js-format.txt", there_and_back)?;
+    assert_eq!(
+        out.matches("memory booking: starts, js-types").count(),
+        2,
+        "{out}"
+    );
+    assert!(out.contains(", 0 failed"), "{out}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_goes_away_during_the_first_reading_makes_the_check_start_again() -> Fine {
+    let repo = ws::ready("settled-first-gone")?;
+    let modules = repo.root.join("node_modules");
+    fs::File::create(modules.join("zy.bin"))?.set_len(400 << 20)?;
+    let gone = modules.join("zz.tmp");
+    put(&gone, "half\n")?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    std::thread::sleep(std::time::Duration::from_millis(2_200));
+    let out = check_while(&repo, "js-format.txt", || {
+        let _ = fs::remove_file(&gone);
+    })?;
+    assert!(out.contains(", 0 failed"), "{out}");
+    assert!(!out.contains("cannot be read"), "{out}");
+    Ok(())
+}
+
 #[test]
 fn a_verify_with_two_faults_names_the_settings_fault_first() -> Fine {
     let repo = with_settings_fault("settled-two-faults")?;

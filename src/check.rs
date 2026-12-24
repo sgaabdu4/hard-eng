@@ -27,6 +27,7 @@ use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, identity, io, os, unique, write_record,
 };
 pub use crate::work::{CheckError, Summary};
+use crate::written::{self, Look};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -572,6 +573,7 @@ fn attempt(
         store: store.cloned(),
     });
 
+    let mut unkept = None;
     let mut lines = Vec::new();
     let mut passed = true;
     let mut ran = 0;
@@ -871,8 +873,21 @@ fn attempt(
         .iter()
         .any(|(_, hit, entry)| !hit && entry.is_some())
     {
-        context.disk.take();
+        match context.look_again()? {
+            Look::Back if may_start_early => {
+                ledger.begin_again();
+                return attempt(options, by, store, ledger, false);
+            }
+            Look::Back => {
+                let last = finished.last().map_or(jobs::FORMAT, |(job, ..)| job.name);
+                return Ok(changed(last, ledger));
+            }
+            Look::Beside(why) => unkept = Some(why),
+            Look::Same | Look::Changed => {}
+        }
     }
+    // A result that is not stored is still a result for the files at the start of the run.
+    let keeping = store.filter(|_| unkept.is_none());
     for (job, _, entry) in &finished {
         if entry.is_some()
             && context
@@ -910,7 +925,12 @@ fn attempt(
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.and(refusal).map(key::Unnamed::store_note);
-    if let (Some(store), None) = (store, refusal) {
+    if store.is_some()
+        && let Some(why) = &unkept
+    {
+        reason.get_or_insert(format!("result store: not stored ({why})"));
+    }
+    if let (Some(store), None) = (keeping, refusal) {
         for (key, report) in &kept {
             let _ = store.save_report(key, report);
         }
@@ -940,7 +960,7 @@ fn attempt(
             };
             work::write_record_with(&context.stamp(), &job, evidence)?
         } else {
-            if let (Some(entry), None) = (&entry, refusal) {
+            if let (Some(entry), None, None) = (&entry, refusal, &unkept) {
                 context.save(&job, &entry.format, &compiled);
             }
             let own = match job.name {
@@ -949,7 +969,7 @@ fn attempt(
                 jobs::DEAD_CODE => &dead_key,
                 _ => &None,
             };
-            if let (Some(store), Some(key), None) = (store, own, refusal)
+            if let (Some(store), Some(key), None) = (keeping, own, refusal)
                 && !matches!(job.outcome, Outcome::Invalid(_))
                 && let Ok(report) = fs::read(&job.evidence)
             {
@@ -1186,6 +1206,21 @@ impl Context<'_> {
                 std::slice::from_ref(&self.dir),
             )
         })
+    }
+
+    /// Reads the files again. When only files moved that no job reads, the first reading stays.
+    fn look_again(&mut self) -> Result<Look, CheckError> {
+        let Some(Ok(before)) = self.disk.take() else {
+            return Ok(Look::Changed);
+        };
+        let look = match self.disk() {
+            Ok(after) => written::look(&git::repository(&self.root)?, &before, after),
+            Err(_) => Look::Changed,
+        };
+        if matches!(look, Look::Beside(_)) {
+            self.disk = std::cell::OnceCell::from(Ok(before));
+        }
+        Ok(look)
     }
 
     fn judged(&self, disk: &key::Disk) -> &key::Judged {

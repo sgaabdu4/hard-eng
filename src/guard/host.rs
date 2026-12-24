@@ -479,13 +479,84 @@ fn api(
     let is_for_all = parts
         .windows(2)
         .any(|two| two == ["actions", "permissions"]);
-    if is_for_all || matches!(parts, [.., "workflows", _, "disable"]) {
+    let texts: Vec<&Word> = fields.iter().copied().chain(given).collect();
+    if is_for_all {
+        let is_put = method.is_some_and(|method| method.eq_ignore_ascii_case("PUT"));
+        let is_plain = program == "gh" && is_put && !path.text.contains('?');
+        return (!is_plain || !is_safe(parts, &texts)).then(|| permission_refusal(parts));
+    }
+    if matches!(parts, [.., "workflows", _, "disable"]) {
         return Some(disable_refusal());
+    }
+    if matches!(parts, [.., "projects", _])
+        && let Some(refusal) = project_refusal(&path.text, &texts)
+    {
+        return Some(refusal);
     }
     let rules = parts.contains(&"rulesets")
         || parts.contains(&"protected_branches")
         || pair("branches", "protection");
     rules.then(rule_refusal)
+}
+
+/// Fields that switch the workflows on for each action, or give their token fewer rights. A name or a value that is not here is refused.
+fn is_safe(parts: &[&str], texts: &[&Word]) -> bool {
+    let (needed, others): (&str, &[&str]) = match parts {
+        [.., "actions", "permissions"] => (
+            "enabled=true",
+            &["allowed_actions=all", "enabled_repositories=all"],
+        ),
+        [.., "actions", "permissions", "workflow"] => (
+            "default_workflow_permissions=read",
+            &["can_approve_pull_request_reviews=false"],
+        ),
+        _ => return false,
+    };
+    let is_known = |word: &&Word| word.text == needed || others.contains(&&*word.text);
+    texts.iter().any(|word| word.text == needed) && texts.iter().all(is_known)
+}
+
+fn permission_refusal(parts: &[&str]) -> Refusal {
+    if parts.last() == Some(&"workflow") {
+        return Refusal::Named(
+            "This changes the rights that the workflows of the host get. Leave that to the person: say which right and why."
+                .to_owned(),
+        );
+    }
+    disable_refusal()
+}
+
+/// The settings of a GitLab project that switch its pipelines off, or let a merge go past them.
+fn project_refusal(path: &str, texts: &[&Word]) -> Option<Refusal> {
+    let mut given: Vec<(String, String)> = Vec::new();
+    for word in texts {
+        if let Ok(serde_json::Value::Object(body)) = serde_json::from_str(&word.text) {
+            let plain = |value: serde_json::Value| match value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            given.extend(body.into_iter().map(|(name, value)| (name, plain(value))));
+        } else if let Some((name, value)) = word.text.split_once('=') {
+            given.push((name.to_owned(), value.to_owned()));
+        }
+    }
+    let query = path.split_once('?').map_or("", |(_, query)| query);
+    given.extend(url::form_urlencoded::parse(query.as_bytes()).into_owned());
+    let sets = |names: &[&str], fine: &[&str]| {
+        given
+            .iter()
+            .any(|(name, value)| names.contains(&&**name) && !fine.contains(&&**value))
+    };
+    let on = ["true", "1"];
+    if sets(&["builds_access_level"], &["enabled", "private"]) || sets(&["jobs_enabled"], &on) {
+        return Some(disable_refusal());
+    }
+    let merge_rules = [
+        "only_allow_merge_if_pipeline_succeeds",
+        "only_allow_merge_if_all_discussions_are_resolved",
+    ];
+    let skipped = ["allow_merge_on_skipped_pipeline"];
+    (sets(&merge_rules, &on) || sets(&skipped, &["false", "0"])).then(rule_refusal)
 }
 
 fn shown(path: &str) -> String {

@@ -818,8 +818,34 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
             "gh api -X PUT repos/a/b/actions/workflows/1/disable",
             "gh api -X PUT repos/a/b/actions/permissions -F enabled=false",
             "gh api -X PUT repos/a/b/actions/permissions/selected-actions -F github_owned_allowed=false",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=true -F enabled=false",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=true -f allowed_actions=local_only",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=true -F enabled=$on",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=true --input body.json",
+            "gh api -X PUT 'repos/a/b/actions/permissions?enabled=false' -F enabled=true",
+            "gh api -X PUT repos/a/b/actions/permissions -f allowed_actions=all",
+            "gh api -X DELETE repos/a/b/actions/permissions -F enabled=true",
+            "glab api -X PUT projects/1 -f builds_access_level=disabled",
+            "glab api -X PUT projects/a%2Fb -f builds_access_level=$level",
+            "glab api -X PUT 'projects/1?builds_access_level=disabled'",
+            "glab api -X PUT projects/1 -F jobs_enabled=false",
+            "echo '{\"builds_access_level\":\"disabled\"}' | glab api -X PUT projects/1 --input -",
         ],
         Some("turns a workflow of the host off"),
+    ));
+    rows.extend(all(
+        &[
+            "gh api -X PUT repos/a/b/actions/permissions/workflow -f default_workflow_permissions=write",
+            "gh api -X PUT repos/a/b/actions/permissions/workflow -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true",
+        ],
+        Some("changes the rights that the workflows of the host get"),
+    ));
+    rows.extend(all(
+        &[
+            "glab api -X PUT projects/1 -F only_allow_merge_if_pipeline_succeeds=false",
+            "glab api -X PUT projects/1 -F allow_merge_on_skipped_pipeline=true",
+        ],
+        Some("changes the branch rules of the host"),
     ));
     rows.extend(all(
         &[
@@ -828,6 +854,13 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
             "gh api -X POST repos/a/b/check-runs/7/rerequest",
             "gh api -X POST repos/a/b/check-suites/7/rerequest",
             "gh api -X POST repos/a/b/deployments/7/statuses -f state=success",
+            "gh api -X PUT repos/a/b/actions/permissions -F enabled=true -f allowed_actions=all",
+            "gh api -X PUT orgs/a/actions/permissions -f enabled_repositories=all -F enabled=true",
+            "gh api -X PUT repos/a/b/actions/permissions/workflow -f default_workflow_permissions=read",
+            "glab api -X PUT projects/1 -f builds_access_level=enabled",
+            "glab api -X PUT projects/1 -f description=builds_access_level",
+            "glab api -X PUT projects/1 -F only_allow_merge_if_pipeline_succeeds=true",
+            "glab api projects/1",
             "gh api -X PUT repos/a/b/actions/workflows/1/enable",
             "gh api -X POST repos/a/b/actions/workflows/1/dispatches -f ref=main",
             "gh workflow enable ci.yml",

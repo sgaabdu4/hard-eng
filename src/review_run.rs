@@ -637,6 +637,8 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 && round.start == change.start
                 && life.decided(&change)?.0.step == Step::Clean
                 && is_documents_since(&change.top, &round.head, &change.head)?
+                // An open point on this very HEAD asks for a round, as the merge decision says.
+                && !matches!(stored::elsewhere(&change)?, Elsewhere::Open(_))
             {
                 let mut left_out = left_out;
                 let read = Change {
