@@ -712,3 +712,106 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     }
     Ok(())
 }
+
+/// What `check` says about the change since HEAD, with the tools of this machine.
+fn checked(project: &Project) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let mut check = project.command(PROGRAM);
+    match std::env::var_os("XDG_DATA_HOME") {
+        Some(data) => check.env("XDG_DATA_HOME", data),
+        None => check.env_remove("XDG_DATA_HOME"),
+    };
+    let out = check.args(["check", "--base", "HEAD"]).output()?;
+    Ok((out.status.code(), said(&out)))
+}
+
+const STRANGE: &str = "pinned-program-files: this file is not what `install` of the pinned program writes, or it is gone. Run `.he/hard-eng install` and commit what it writes (own-rules)";
+
+#[test]
+fn a_change_of_a_file_that_belongs_to_install_blocks_until_install_writes_it_again() -> Tested {
+    let project = Project::new("pin-strange")?;
+    project.installed()?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "installed"])?;
+    for (name, from, to) in [
+        (LAUNCHER, "exec \"$program\" \"$@\"", "exit 0"),
+        (".he/fetch.sh", "set -eu\n", "set -u\n"),
+        (
+            WORKFLOW,
+            "      - name: Run the command\n",
+            "      - name: Run the command\n        continue-on-error: true\n",
+        ),
+        (LOCK, "example.invalid", "other.invalid:x y"),
+    ] {
+        let good = project.read(name)?;
+        let bad = good.replacen(from, to, 1);
+        assert_ne!(bad, good, "{name}");
+        write(&project.root, name, &bad)?;
+        let (code, told) = checked(&project)?;
+        assert_eq!(code, Some(1), "{told}");
+        assert!(told.contains(&format!("{name}:1 {STRANGE}")), "{told}");
+        if name != LOCK && name != WORKFLOW {
+            project.installed()?;
+            assert_eq!(project.read(name)?, good);
+        }
+        write(&project.root, name, &good)?;
+        fs::remove_file(project.root.join(name))?;
+        let (code, told) = checked(&project)?;
+        assert_eq!(code, Some(1), "{told}");
+        assert!(told.contains(&format!("{name}:1 {STRANGE}")), "{told}");
+        write(&project.root, name, &good)?;
+        if name == LAUNCHER {
+            project.installed()?;
+        }
+    }
+    let quoted = project.read(WORKFLOW)?.replace("\"develop\"", "'develop'");
+    write(&project.root, WORKFLOW, &format!("{quoted}\n# a note\n"))?;
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_new_lock_file_blocks_while_the_files_beside_it_are_of_another_version() -> Tested {
+    let project = Project::new("pin-half")?;
+    let own = project.read(LOCK)?;
+    project.installed()?;
+    let older = project
+        .read(LAUNCHER)?
+        .replace("set -eu", "set -eu # older");
+    write(&project.root, LAUNCHER, &older)?;
+    write(&project.root, LOCK, &own.replace("example", "earlier"))?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "older"])?;
+    write(&project.root, "own.txt", "own\n")?;
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "nothing of the pin moves: {told}");
+    write(&project.root, LOCK, &own)?;
+    let (code, told) = checked(&project)?;
+    assert_eq!(code, Some(1), "{told}");
+    assert!(told.contains(&format!("{LAUNCHER}:1 {STRANGE}")), "{told}");
+    project.installed()?;
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_launcher_that_git_holds_without_its_execute_bit_is_named_with_the_command() -> Tested {
+    let project = Project::new("pin-mode")?;
+    project.git(&["config", "core.fileMode", "false"])?;
+    let step = "git add --chmod=+x .he/hard-eng";
+    assert!(project.installed()?.contains(step));
+    project.git(&["add", "-A"])?;
+    let told = project.installed()?;
+    assert!(told.starts_with("hard-eng install: unchanged\n"), "{told}");
+    assert!(told.contains(step), "{told}");
+    let (code, told) = checked(&project)?;
+    assert_eq!(code, Some(1), "{told}");
+    assert!(told.contains(&format!("{LAUNCHER}:1 {STRANGE}")), "{told}");
+    assert!(told.contains(step), "{told}");
+    project.git(&["add", "--chmod=+x", LAUNCHER])?;
+    assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
