@@ -1,7 +1,7 @@
 use crate::check::Keys;
 use crate::decision::Found;
 use crate::forms::{is_name, is_object_id};
-use crate::git;
+use crate::git::{self, TreeHasher};
 use crate::host::{CommitPull, Host, HostError, Limits, Run, RunRef};
 use crate::jobs;
 use crate::plain::one_line;
@@ -18,8 +18,6 @@ use std::time::Duration;
 
 const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
-const COVERED: &str = "covered";
-const RUN: &str = "run";
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
@@ -394,43 +392,118 @@ fn verdict_line(verdict: &Verdict) -> String {
     }
 }
 
-/// Which host jobs of the workflow need not start, because each of their jobs is covered.
+/// What the stage says about one host job of the workflow. Only `Run` lets it start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Answer {
+    #[default]
+    Run,
+    Covered,
+    Nothing,
+}
+
+impl Answer {
+    fn word(self) -> &'static str {
+        match self {
+            Answer::Run => "run",
+            Answer::Covered => "covered",
+            Answer::Nothing => "nothing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Jobs {
+    Unread,
+    Empty,
+    Named(Vec<&'static str>),
+}
+
+impl Jobs {
+    fn names(&self) -> &[&'static str] {
+        match self {
+            Jobs::Unread | Jobs::Empty => &[],
+            Jobs::Named(names) => names,
+        }
+    }
+}
+
+/// The expected jobs of the push, by the host job that runs them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    check: Jobs,
+    verify: Jobs,
+}
+
+impl Listed {
+    /// A name that no host job runs makes the whole list unread. `verify` does not know a project of the analyzer, so there its part is never read.
+    pub fn of(names: Option<Vec<&'static str>>, analyzer: bool) -> Listed {
+        let names = names.filter(|names| names.iter().all(|name| jobs::host_job(name).is_some()));
+        let part = |host: &str| match &names {
+            None => Jobs::Unread,
+            Some(names) => {
+                let own = |name: &&&'static str| jobs::host_job(name) == Some(host);
+                let own: Vec<&'static str> = names.iter().filter(own).copied().collect();
+                if own.is_empty() {
+                    Jobs::Empty
+                } else {
+                    Jobs::Named(own)
+                }
+            }
+        };
+        Listed {
+            check: part(jobs::CHECK_HOST),
+            verify: if analyzer {
+                Jobs::Unread
+            } else {
+                part(jobs::VERIFY_HOST)
+            },
+        }
+    }
+
+    fn names(&self) -> Vec<&'static str> {
+        [self.check.names(), self.verify.names()].concat()
+    }
+
+    fn holds(&self, state: &Jobs) -> bool {
+        self.check == *state || self.verify == *state
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Parts {
-    pub check: bool,
-    pub verify: bool,
+    pub check: Answer,
+    pub verify: Answer,
 }
 
 impl Parts {
-    pub fn of(names: &[&str], verdicts: &[Verdict], gaps: &[Gap]) -> Parts {
+    /// `same_tree` says that the list was read from the pushed tree. An empty list counts only then.
+    pub fn of(listed: &Listed, same_tree: bool, verdicts: &[Verdict], gaps: &[Gap]) -> Parts {
+        let answer = |part: &Jobs| match part {
+            Jobs::Empty if same_tree => Answer::Nothing,
+            Jobs::Named(own) if covered(own, verdicts, gaps) => Answer::Covered,
+            Jobs::Unread | Jobs::Empty | Jobs::Named(_) => Answer::Run,
+        };
         Parts {
-            check: covered(names, jobs::CHECK_HOST, verdicts, gaps),
-            verify: covered(names, jobs::VERIFY_HOST, verdicts, gaps),
+            check: answer(&listed.check),
+            verify: answer(&listed.verify),
         }
     }
 }
 
 impl fmt::Display for Parts {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let word = |covered| if covered { COVERED } else { RUN };
         write!(
             out,
             "{} {}, {} {}",
             jobs::CHECK_HOST,
-            word(self.check),
+            self.check.word(),
             jobs::VERIFY_HOST,
-            word(self.verify)
+            self.verify.word()
         )
     }
 }
 
-fn of_part<'a>(names: &[&'a str], part: &str) -> Vec<&'a str> {
-    let own = |name: &&str| jobs::host_job(name) == Some(part);
-    names.iter().copied().filter(own).collect()
-}
-
-fn covered(names: &[&str], part: &str, verdicts: &[Verdict], gaps: &[Gap]) -> bool {
-    let own = of_part(names, part);
+fn covered(own: &[&str], verdicts: &[Verdict], gaps: &[Gap]) -> bool {
     let gap = gaps.iter().any(|gap| {
         let job = gap.job.as_deref();
         job.is_none_or(|job| own.contains(&job))
@@ -440,7 +513,7 @@ fn covered(names: &[&str], part: &str, verdicts: &[Verdict], gaps: &[Gap]) -> bo
             .iter()
             .any(|verdict| matches!(verdict, Verdict::Covered { job, .. } if job == name))
     };
-    !own.is_empty() && !gap && own.iter().all(held)
+    !gap && own.iter().all(held)
 }
 
 pub fn limits() -> Limits {
@@ -612,7 +685,7 @@ pub fn report(
     push: &Push,
     place: &Place,
     host: &Host,
-    listed: Option<Vec<&'static str>>,
+    listed: Listed,
     owners: Owners,
 ) -> (Vec<String>, Parts) {
     let Judged {
@@ -624,11 +697,11 @@ pub fn report(
         lines.push(format!("stage: refused, {}", stop.word()));
         parts = Parts::default();
     }
-    for (part, hoped, covered) in [
-        (jobs::CHECK_HOST, hoped.check, parts.check),
-        (jobs::VERIFY_HOST, hoped.verify, parts.verify),
+    for (part, hoped, answer) in [
+        (jobs::CHECK_HOST, hoped.0, parts.check),
+        (jobs::VERIFY_HOST, hoped.1, parts.verify),
     ] {
-        if hoped && !covered {
+        if hoped && answer == Answer::Run {
             lines.push(format!("proof: {part} is not covered, {UNPROVED}"));
         }
     }
@@ -639,7 +712,8 @@ pub fn report(
 struct Judged {
     lines: Vec<String>,
     parts: Parts,
-    hoped: Parts,
+    /// Whether `check` and `verify` have a job that the merged request should have covered.
+    hoped: (bool, bool),
 }
 
 impl Judged {
@@ -651,13 +725,7 @@ impl Judged {
     }
 }
 
-fn judged(
-    push: &Push,
-    place: &Place,
-    host: &Host,
-    listed: Option<Vec<&'static str>>,
-    owners: Owners,
-) -> Judged {
+fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owners) -> Judged {
     let mut lines = vec!["stage: base-push".to_owned()];
     let held = match push.before() {
         None => {
@@ -686,10 +754,11 @@ fn judged(
         lines.push("jobs: not judged".to_owned());
         return Judged::none(lines);
     };
-    let Some(names) = listed else {
+    let names = listed.names();
+    if names.is_empty() && !listed.holds(&Jobs::Empty) {
         lines.push("jobs: not read".to_owned());
         return Judged::none(lines);
-    };
+    }
     let scope = git::prefix(place.project).and_then(|prefix| {
         let paths = git::changed_between(place.top, before, push.after(), &prefix)?;
         Ok((prefix, paths))
@@ -699,6 +768,14 @@ fn judged(
         return Judged::none(lines);
     };
     lines.push(format!("jobs: {}", names.len()));
+    let same_tree = listed.holds(&Jobs::Empty) && {
+        let work_tree = TreeHasher::new(place.project).hash();
+        let same = work_tree.is_ok_and(|hash| hash == *tree);
+        if !same {
+            lines.push("jobs: the work tree is not the pushed tree".to_owned());
+        }
+        same
+    };
     let mut specs = Vec::new();
     for name in names.iter().copied() {
         let spec = class_of(name).and_then(|class| {
@@ -776,14 +853,11 @@ fn judged(
             gap.fact
         )
     }));
-    let hope = |part| held && passed && !of_part(&names, part).is_empty();
+    let hope = |part: &Jobs| held && passed && !part.names().is_empty();
     Judged {
         lines,
-        parts: Parts::of(&names, &verdicts, &gathered.gaps),
-        hoped: Parts {
-            check: hope(jobs::CHECK_HOST),
-            verify: hope(jobs::VERIFY_HOST),
-        },
+        parts: Parts::of(&listed, same_tree, &verdicts, &gathered.gaps),
+        hoped: (hope(&listed.check), hope(&listed.verify)),
     }
 }
 
@@ -817,18 +891,25 @@ fn flags<'a>(words: &[&'a str]) -> Option<Flags<'a>> {
     })
 }
 
-/// The step output first says run for both parts, so a stop at any later place lets both start.
-fn starts(output: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> bool {
-    let text = format!("{}={RUN}\n{}={RUN}\n", jobs::CHECK_HOST, jobs::VERIFY_HOST);
-    output.is_some_and(|path| append(path, &text))
+fn output(part: &str, answer: Answer) -> String {
+    format!("{part}={}\n", answer.word())
 }
 
-fn written(parts: Parts, output: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> Parts {
-    let write =
-        |part: &str| output.is_some_and(|path| append(path, &format!("{part}={COVERED}\n")));
+/// The step output first says run for both parts, so a stop at any later place lets both start.
+fn starts(path: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> bool {
+    let text = [jobs::CHECK_HOST, jobs::VERIFY_HOST].map(|part| output(part, Answer::Run));
+    path.is_some_and(|path| append(path, &text.concat()))
+}
+
+fn written(parts: Parts, path: Option<&Path>, append: &dyn Fn(&Path, &str) -> bool) -> Parts {
+    let write = |part: &str, answer: Answer| {
+        let kept =
+            answer != Answer::Run && path.is_some_and(|path| append(path, &output(part, answer)));
+        if kept { answer } else { Answer::Run }
+    };
     Parts {
-        check: parts.check && write(jobs::CHECK_HOST),
-        verify: parts.verify && write(jobs::VERIFY_HOST),
+        check: write(jobs::CHECK_HOST, parts.check),
+        verify: write(jobs::VERIFY_HOST, parts.verify),
     }
 }
 
@@ -907,6 +988,7 @@ fn pushed(
         let found = jobs::at(project, before).ok()?;
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
+    let listed = Listed::of(listed, crate::analyzer::app(project));
     let place = Place { top: &top, project };
     let (mut lines, parts) = report(push, &place, &host, listed, owners);
     if let Some((kept, faults)) = host.kept() {
