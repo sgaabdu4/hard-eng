@@ -311,10 +311,14 @@ def said(text: str) -> Row:
 
 
 def mcp_record(
-    root: Path, rows: list[Row] | None, tool: str = SQL
+    root: Path,
+    rows: list[Row] | None,
+    tool: str = SQL,
+    config: str = ".claude",
+    **env: str,
 ) -> subprocess.CompletedProcess[str]:
     home = root.parent / "home"
-    log = home / f".claude/projects/repo/{SESSION}.jsonl"
+    log = home / config / f"projects/repo/{SESSION}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.unlink(missing_ok=True)
     if rows is not None:
@@ -326,7 +330,13 @@ def mcp_record(
         capture_output=True,
         text=True,
         check=False,
-        env=os.environ | {"HOME": str(home), "CLAUDE_CODE_SESSION_ID": SESSION},
+        env=os.environ
+        | {
+            "HOME": str(home),
+            "CLAUDE_CODE_SESSION_ID": SESSION,
+            "CLAUDE_CONFIG_DIR": "",
+        }
+        | env,
     )
 
 
@@ -439,12 +449,11 @@ def test_words_and_failed_calls_give_no_record(tmp_path: Path) -> None:
 MOVED = (
     f'MCP tool "{SQL}" is still running after 120s. It was moved to the background as task t1.',
     f'MCP tool "{SQL}" started server-side task t2, running in the background',
+    f'MCP tool "{SQL}" started a task, but it was not moved to the background. A cancel was sent to the server; no result will follow.',
 )
 
 
-@pytest.mark.parametrize(
-    "content", [MOVED[0], MOVED[1], [{"type": "text", "text": MOVED[0]}]]
-)
+@pytest.mark.parametrize("content", [*MOVED, [{"type": "text", "text": MOVED[0]}]])
 def test_a_call_that_moved_to_the_background_gives_no_record(
     tmp_path: Path, content: object
 ) -> None:
@@ -587,6 +596,30 @@ def codex_item(
     )
 
 
+def test_a_call_in_a_moved_claude_config_folder_is_recorded(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    place = str(root.parent / "home/tools")
+    rows = [use("call-1"), result("call-1")]
+    done = mcp_record(root, rows, config="tools", CLAUDE_CONFIG_DIR=place)
+    assert done.returncode == 0, done.stderr
+    assert len(records(root)) == 1
+
+
+def test_an_odd_row_does_not_hide_a_good_call(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    odd = [use("call-9"), result("call-9")]
+    odd[0]["message"] = {"content": [{"type": "tool_use", "id": ["a"], "name": SQL}]}
+    odd[1]["message"] = {"content": [{"type": "tool_result", "tool_use_id": {}}]}
+    good = [use("call-1"), result("call-1")]
+    done = mcp_record(root, [*odd, *good])
+    assert done.returncode == 0, done.stderr
+    log = root.parent / f"home/.claude/projects/repo/{SESSION}/subagents/agent-a.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text('{"tool_result": ' + "[" * 100_000 + "]" * 100_000 + "}\n")
+    done = mcp_record(root, good)
+    assert done.returncode == 0, done.stderr
+
+
 def codex_record(
     root: Path, rows: list[Row], tool: str = SQL
 ) -> subprocess.CompletedProcess[str]:
@@ -626,6 +659,29 @@ def test_a_call_in_the_codex_log_of_the_session_is_recorded(
     assert (entry["commit"], entry["mcp"], entry["called"]) == (head, tool, STARTED)
     stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
     assert SECRET not in stored + done.stdout + done.stderr
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [
+        {"started_at_ms": 10**20},
+        {"duration": {"secs": 10**400, "nanos": 0}},
+        {"duration": {"secs": 10**15, "nanos": 0}},
+    ],
+)
+def test_a_codex_row_with_an_impossible_time_does_not_hide_a_good_call(
+    tmp_path: Path, odd: Row
+) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    row = codex_end()
+    payload = row["payload"]
+    assert isinstance(payload, dict)
+    broken = row | {"payload": payload | odd}
+    done = codex_record(root, [broken])
+    assert done.returncode == 1 and "no record" in done.stderr, done
+    assert records(root) == []
+    done = codex_record(root, [broken, codex_end()])
+    assert done.returncode == 0, done.stderr
 
 
 def test_a_codex_call_that_does_not_count_gives_no_record(tmp_path: Path) -> None:
