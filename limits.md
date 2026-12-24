@@ -663,3 +663,18 @@ The others have limits:
 - Words are compared with no difference in case, spaces, curly signs or HTML escapes of XML. An accent that is written as two signs in one text and as one in the other is another word, and the page is refused.
 - A wrapper of the person that runs `hard-eng hook` for `Bash` alone leaves no own group of install for `PreToolUse`, so no page call reaches the hook.
 - A push of several requests at once, or of a commit with no request, runs all parts.
+- Two builds of one commit were not compared byte for byte.
+- The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
+
+## Push hook limits
+
+- On a branch that needs stored results, the push reads no history. `check` compares the base with the files, so a secret that one pushed commit adds and a later one removes is pushed and not found. The scan of each commit runs only for `proto/` branches and for documents.
+- Tags and other refs that are no branch are not judged, also when they bring new commits. Commit messages are not scanned.
+- A `proto/` branch gets no rule at the push but the secret scan, and `decide` and `merge` do not refuse its head yet.
+- `git push --no-verify` skips the hook, and a clone with no hook runs none. The push hook is no guard on the server.
+- The push reads the records of the default records folder. A `check` or `verify` with `--records` does not count for it.
+- A stored result counts only for the same `PATH`, `HOME` and `TMPDIR`. So a push from a program with another `PATH`, such as a desktop Git client or an agent, is refused until `check` and `verify` run there.
+- A file that only the global ignore list of Git hides makes the files differ from `HEAD`, so the push is refused. Name it in `.gitignore`.
+- The default branch is what this clone knows. The push fetches nothing, so an old state of it can give an older base. A remote that was never fetched, pushed with new branches only, counts as a remote with no branch.
+- The time of the push grows with the files of the project folder, the installed ones too, because the keys of the results read them.
+- A push that is killed can leave the temporary file of the hook line, which holds names of refs and ids of commits.
