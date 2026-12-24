@@ -1,4 +1,5 @@
 //! A start of Git has the limits of a job.
+use super::gather::{self, First};
 use super::processes::{self, Watch};
 use crate::limits::{self, Limit, Limits, Meter, Reached};
 use nix::errno::Errno;
@@ -102,22 +103,39 @@ impl Look<'_> {
     }
 }
 
+/// What a hook or a filter leaves runs on, as with Git by itself, so it is only no longer waited for.
+struct Started<'a, 'b> {
+    child: &'a mut Child,
+    look: &'a mut Look<'b>,
+}
+
+impl First for Started<'_, '_> {
+    fn has_ended(&mut self) -> io::Result<bool> {
+        Ok(self.child.try_wait()?.is_some())
+    }
+
+    fn look(&mut self) -> io::Result<()> {
+        self.look.at(self.child)
+    }
+}
+
 fn finish(child: &mut Child, meter: &Meter) -> io::Result<Output> {
     let out = child.stdout.take().map(OwnedFd::from);
     let err = child.stderr.take().map(OwnedFd::from);
-    let mut pipes = [out, err].map(|pipe| pipe.map(File::from));
-    let mut read = [Vec::new(), Vec::new()];
+    let pipes = [out, err].map(|pipe| pipe.map(File::from));
     let mut look = Look {
         meter,
         watch: Watch::default(),
         next: Instant::now() + LOOK,
     };
-    while pipes.iter().any(Option::is_some) {
-        drain(&mut pipes, &mut read, look.next)?;
-        look.at(child)?;
-    }
+    let [stdout, stderr] = gather::output(
+        pipes,
+        &mut Started {
+            child,
+            look: &mut look,
+        },
+    )?;
     let status = exit(child, &mut look)?;
-    let [stdout, stderr] = read;
     Ok(Output {
         status,
         stdout,
@@ -126,7 +144,11 @@ fn finish(child: &mut Child, meter: &Meter) -> io::Result<Output> {
 }
 
 /// Reads what is there, and waits for more until `end` at the longest.
-fn drain(pipes: &mut [Option<File>; 2], read: &mut [Vec<u8>; 2], end: Instant) -> io::Result<()> {
+pub(super) fn drain(
+    pipes: &mut [Option<File>; 2],
+    read: &mut [Vec<u8>; 2],
+    end: Instant,
+) -> io::Result<()> {
     let mut asked: Vec<PollFd> = pipes
         .iter()
         .flatten()
