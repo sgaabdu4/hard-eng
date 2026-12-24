@@ -135,7 +135,7 @@ pub(super) fn id(word: &str) -> Option<String> {
     is_id.then(|| word.to_lowercase())
 }
 
-const NOTICES: [&str; 7] = [
+const NOTICES: [&str; 9] = [
     "another claude session sent a message",
     "a message from another claude session",
     "this is from another claude session",
@@ -143,13 +143,36 @@ const NOTICES: [&str; 7] = [
     "the coordinator sent a message",
     "activity was observed in the bound conversation",
     "activity in the bound conversation",
+    "delegated task node:delegated-task:",
+    "[request interrupted by user",
 ];
 
+/// What a client says of the sender, in the brackets that open a message.
+const SENDERS: [&str; 7] = [
+    "not the user",
+    "not user input",
+    "not from the user",
+    "sent this message",
+    "sent to claude",
+    "t3 code: scheduled task",
+    "t3 code: the agent in t3 thread",
+];
+
+/// The first line of a harness's news about a pull request, which can hold the words of each comment.
+fn is_news(start: &str) -> bool {
+    let line = start.lines().next().unwrap_or_default();
+    line.starts_with("update on pull request #")
+        && line.ends_with(", which t3 code is watching for you:")
+        || line.starts_with("pull request #") && line.ends_with(", so t3 code stopped watching it.")
+}
+
 /// The tags of a client. Each other tag is text of the person, such as markup.
-const TAGS: [&str; 7] = [
+const TAGS: [&str; 9] = [
     "task-notification",
     "cross-session-message",
     "system-reminder",
+    "system-note",
+    "coordinator-relay",
     "agent-message",
     "teammate-message",
     "channel",
@@ -164,10 +187,7 @@ pub(crate) fn is_notice(words: &str) -> bool {
         .strip_prefix('[')
         .and_then(|text| text.split_once(']'))
     {
-        if ["not the user", "sent this message", "sent to claude"]
-            .iter()
-            .any(|sign| mark.contains(sign))
-        {
+        if SENDERS.iter().any(|sign| mark.contains(sign)) {
             return true;
         }
         rest = after.trim_start();
@@ -176,6 +196,7 @@ pub(crate) fn is_notice(words: &str) -> bool {
     let tag = tag.split(|c: char| c.is_whitespace() || c == '>').next();
     tag.is_some_and(|tag| TAGS.contains(&tag))
         || NOTICES.iter().any(|notice| words.starts_with(notice))
+        || is_news(&words)
 }
 
 /// The prompts that the tool calls of one row of a session record gave.
