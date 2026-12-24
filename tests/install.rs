@@ -1744,7 +1744,7 @@ fn for_client(name: &str, text: &str) -> String {
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
-        "\"matcher\": \"Bash|AskUserQuestion|Artifact\",\n",
+        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact\",\n",
     )
 }
 
