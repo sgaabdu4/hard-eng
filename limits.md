@@ -814,6 +814,11 @@ The others have limits:
 - `--base` compares with the commit where the branch started. When the base has later commits, a line says so, and their numbers need the branch brought up to date. When the branch and its base share more than one such commit, the named commit itself is taken, and no line says that the branch is behind.
 - A line ends only at a line feed. A tool that counts other characters as line ends can name another line of such a file. The finding still counts once.
 - Nothing removes an old entry from the store.
+- What another branch cleared is known only from a finished run of `whole` over the files of its last commit, on this machine. Work there that is not committed is not seen.
+- A local branch that nobody works on any more takes its findings until it is deleted. So does a branch that the host merged as one new commit, as long as the local branch is there.
+- `cleared on` compares the lines. A line that the other branch only edited counts as cleared there, also when the edited line has a new finding.
+- A finding with no line is named by its whole file. When another branch edits that file, the finding counts as cleared there.
+- Two branches that clear equal lines in one file count as one that cleared the larger number of them. Which of the equal lines in one file is taken is not known, and the last ones are shown as taken.
 
 ## Limits of a new version of the program
 
@@ -1052,6 +1057,9 @@ The others have limits:
 - `deno.lock` can hold a package of npm two times with one version and other peers. The program then answers no.
 - A comment that moves to another line, with the same text and in the same order, is not seen.
 - When `decide` cannot order or understand one value, the review stays. A no is never a finding of `check`.
+- The line about a `Podfile.lock` or a `Package.resolved` is no proof that the file is wrong, and a file that changed is not judged. Only Xcode and CocoaPods on a Mac can tell.
+- The documentation of Flutter shows no command that writes `Package.resolved`, so the line gives none. The commands for a `Podfile.lock` come from the documentation of Flutter and CocoaPods and from a test of Flutter itself. This project has not run them on a Mac. `pod install` keeps the versions that the file holds. When a moved package needs a newer pod, it stops, and `pod update <pod>` is the next step.
+- Only a `Podfile.lock` directly in the folder `ios` or `macos` of a folder with a `pubspec.yaml` is looked at. An app of another form, such as a Flutter module in an existing iOS app, gets no line.
 
 ## Limits of versions that fell behind
 
