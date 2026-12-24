@@ -63,7 +63,7 @@ fn project(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
 
 fn setup(repo: &Repo) -> Fine {
     if !repo.xdg.exists() {
-        ws::link_tree(
+        ws::command::link_tree(
             &ws::command::bun_dir()?,
             &repo.xdg.join("hard-eng/tools/bun"),
         )?;
@@ -248,7 +248,7 @@ fn a_type_finding_of_a_reformatted_file_stays() -> Fine {
 ";
     let repo = project("reformatted-types", &[(OLD, wrong)])?;
     let records = hard_eng::git::path_text(&repo.records)?;
-    ws::link_tree(
+    ws::command::link_tree(
         &ws::command::bun_dir()?,
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;

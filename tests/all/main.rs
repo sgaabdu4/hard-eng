@@ -40,6 +40,8 @@ mod delivered;
 mod fallow;
 #[path = "../fixture.rs"]
 mod fixture;
+#[path = "../foreign_files.rs"]
+mod foreign_files;
 #[path = "../format_left.rs"]
 mod format_left;
 #[path = "../forms.rs"]
@@ -60,10 +62,14 @@ mod hook;
 mod index;
 #[path = "../install.rs"]
 mod install;
+#[path = "../languages.rs"]
+mod languages;
 #[path = "../lint_rules.rs"]
 mod lint_rules;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../mockup.rs"]
+mod mockup;
 #[path = "../one_package.rs"]
 mod one_package;
 #[path = "../origin.rs"]
@@ -92,6 +98,8 @@ mod question_card;
 mod reached;
 #[path = "../record.rs"]
 mod record;
+#[path = "../reformatted.rs"]
+mod reformatted;
 #[path = "../regression.rs"]
 mod regression;
 #[path = "../release.rs"]

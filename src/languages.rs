@@ -149,7 +149,7 @@ impl Files {
 }
 
 fn is_in_pack(path: &str) -> bool {
-    PACKS.iter().any(|folder| path.starts_with(folder))
+    PACKS.iter().any(|folder| path.starts_with(folder)) || crate::foreign::is_in_skills(path)
 }
 
 fn is_generated(root: &Path, path: &str) -> bool {

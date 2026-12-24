@@ -312,7 +312,7 @@ fn setup_writes_no_file_of_a_skill() -> Fine {
     )?;
     git(&repo.root, &["switch", "-q", "-c", "prepare"])?;
     commit(&mut repo)?;
-    ws::link_tree(
+    ws::command::link_tree(
         &ws::command::bun_dir()?,
         &repo.xdg.join("hard-eng/tools/bun"),
     )?;
