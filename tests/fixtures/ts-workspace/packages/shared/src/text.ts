@@ -9,7 +9,7 @@ export function slugify(input: string): string {
 export function titleCase(input: string): string {
   return input
     .split(/\s+/)
-    .filter((word) => word.length > 0)
+    .filter((word) => word !== "")
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
 }
