@@ -1093,3 +1093,19 @@ The others have limits:
 - What a person writes into `bun.lock` during a `versions move`, or into a package file in the same moment in which the program writes it, can be lost.
 - A `versions move` that is killed with a signal that no program can catch can leave changed files. The tree was clean before, so `git status` shows them all.
 - The new version was not installed, so `versions move` does not show that it works. The job `packages` judges its faults and its age, as for each change.
+
+## Limits of the Learn records
+
+- A test that fails again is not counted, because a turn end runs no test. Only the findings of `check` count.
+- The program cannot judge an answer. Three texts that differ are accepted.
+- A cause has no line number. So another finding of the same rule in the same file counts as the same cause, when the count did not fall.
+- Each change of the files counts, also one that did not try to repair the cause, such as work in another file or a rebase. After fewer findings, the next sighting is compared with the lower count.
+- Only a passed turn end starts the count again. A pass of `hard-eng check` by hand is not seen, and a turn end with the files of the session start is no pass.
+- A line with no rule, or with a path so long that the cut of the line takes the rule, is counted by its job and file.
+- A record belongs to a branch name in one clone. A renamed branch starts again, and another machine has its own records. A record of a merged or deleted branch stays until it is 30 days old.
+- A path in a report from outside the project is kept by its last part only.
+- Of more than 200 causes in one report, only 200 are kept, so the count of the others starts again.
+- Codex gives the model about 2,500 tokens of a reason and puts the rest in a file. The line of a second sighting comes last, so after a long report the agent can miss it.
+- The line of the question has no `--root`. The agent has to run it inside the repository of the project.
+- `--escaped` does not check that the file of `--now-by` is a test or that it finds the fault. A rule of the Dart analyzer and a TypeScript code are no known rule. No command asks for `--escaped` yet.
+- The records are files of one user. Another program of this user can write them, and the digest shows damage only.

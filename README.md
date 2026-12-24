@@ -755,6 +755,27 @@ Exit 0: the stop is written, or there is no record of a stop. Exit 1: the run is
 
 The stops are in the data folder, in `blocked/`, one file for each branch of a repository, so each worktree of a clone sees them. A file that cannot be read is named with its repair, and never told as no stop. A record file whose own steps differ from its causes is refused.
 
+## The same failure again
+
+The turn end counts what fails again after an edit, and then asks what both fixes assumed.
+
+- A cause is a rule and a file. When a line of the report names no rule, the job stands for it. Line numbers and messages are no part of a cause.
+- A sighting counts when the turn end blocks with findings, the files changed since the last sighting of the cause, and the cause did not get fewer findings. Fewer findings are progress. A stopped run, a result that cannot be trusted, a helper that still works and a half done rebase count nothing.
+- At the first sighting the block is as before. At the second one, one line follows it: `The same failure again after an edit: <rule> in <file>. Both fixes shared an assumption. Name it, test it, then run: hard-eng learn --cause <id> --assumed <text> --seen <text> --result <text>`. From the third one on, the line stands first and says how many times. It adds no block: where there was none before, there is none now.
+- With more than one such cause, the one with the most sightings is named, and the line says how many more there are.
+- An answer ends the question. After two more sightings the question returns and says that the answer was not enough.
+- A passed turn end sets the count since the last pass to 0. The history stays.
+
+The commands:
+
+- `hard-eng learn [--root <dir>]` tells the record of the present branch: each cause with its sightings, dates and answer, and each fault that reached the base branch. Exit 1 when a cause that was seen twice or more has no answer, 2 for a wrong use or a damaged file, else 0.
+- `hard-eng learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>]` stores the answer. Each text has 1 to 300 characters on one line with no control character, and the three differ. An id that is not known is refused with the list of known ones. The texts are the words of an agent: they are printed back in quotes, they prove nothing and they open no gate.
+- `hard-eng learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]` records a fault that reached the base branch. `--missed-by` is a job name. `--now-by` is a file of the change against the base, or the id of an own rule or of a pinned lint rule. `--file` is a file of the project, or one that the change removes. The program checks these facts. It does not run the new test on the tree with the fault: it prints the steps that do, with `git worktree add`.
+
+The records are in the data folder, in `learn/`, one sealed file for each branch of a repository, so each worktree and each session of a clone goes on with the same count. A record holds the rule and the file of a cause, never a message of a report. It holds at most 200 causes and 64 KiB, and the oldest go first. A file that nothing wrote for 30 days is removed. With a detached HEAD nothing is stored. A damaged file is named at the end of a block, with its repair, and nothing else changes. When the folder cannot be written, or another writer holds the lock for 50 ms, the turn end counts nothing and answers as before.
+
+Measured in December 2026 with the release build, on a 4 core Linux machine (load 1 to 2), with the TypeScript workspace of the tests: a turn end that blocks from a stored failure takes 27.1 ms without this count and 29.4 ms with it, the median of 20 runs. A turn end with a stored pass takes 29.7 ms and 28.7 ms, so the difference is inside the noise.
+
 ## Batch
 
 `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>]` judges two or more approved pull requests as one joined tree, so that one check run on the host can answer for all of them. It merges nothing and writes nothing to the host. It works in a workspace.

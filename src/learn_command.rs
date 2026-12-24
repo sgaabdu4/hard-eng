@@ -1,0 +1,362 @@
+//! `hard-eng learn`: the record of this branch, an answer on a cause that came again, and a fault that reached the base branch.
+
+use crate::approval::{date, now};
+use crate::cli::WHOLE_USAGE;
+use crate::hook::repeat;
+use crate::learn::{Answer, Escaped};
+use crate::learn_store::Book;
+use crate::{blocked_write, check, git, jobs, rules};
+use std::path::{Component, Path};
+use std::process::ExitCode;
+use std::time::Duration;
+
+const JOBS: [&str; 10] = [
+    jobs::FORMAT,
+    jobs::LINT,
+    jobs::SWITCH_OFFS,
+    jobs::OWN_RULES,
+    jobs::TYPES,
+    jobs::SECRETS,
+    jobs::PACKAGES,
+    jobs::ANALYZE,
+    jobs::TEST,
+    jobs::COVERED,
+];
+const LONGEST: usize = 300;
+const WAIT: Duration = Duration::from_secs(10);
+const ANSWER: &str = "hard-eng learn --cause <id> --assumed <text> --seen <text> --result <text>";
+
+struct Args<'a> {
+    root: &'a Path,
+    words: Words<'a>,
+}
+
+enum Words<'a> {
+    Tell,
+    Answer { id: &'a str, texts: [&'a str; 3] },
+    Escaped(Fault<'a>),
+}
+
+struct Fault<'a> {
+    rule: &'a str,
+    file: &'a str,
+    job: &'a str,
+    now_by: &'a str,
+}
+
+/// Exit 1: a cause that was seen twice has no answer. Exit 2: wrong use, or nothing is known.
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let Some(Args { root, words }) = parse(words) else {
+        let forms = WHOLE_USAGE.split(" | ");
+        let forms: Vec<_> = forms.filter(|form| form.starts_with("learn")).collect();
+        eprintln!("usage: hard-eng {}", forms.join(" | "));
+        return ExitCode::from(2);
+    };
+    let done = match words {
+        Words::Tell => tell(root),
+        Words::Answer { id, texts } => answer(root, id, texts),
+        Words::Escaped(fault) => escaped(root, &fault),
+    };
+    match done {
+        Ok((text, code)) => crate::blocked_tell::said(&text, code),
+        Err(why) => {
+            eprintln!("hard-eng learn: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
+    let [mut root, mut id, mut assumed, mut seen, mut result] = [None; 5];
+    let [mut rule, mut file, mut job, mut now_by] = [None; 4];
+    let mut is_escaped = false;
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        if *flag == "--escaped" && !is_escaped {
+            is_escaped = true;
+            continue;
+        }
+        let slot = match *flag {
+            "--root" => &mut root,
+            "--cause" => &mut id,
+            "--assumed" => &mut assumed,
+            "--seen" => &mut seen,
+            "--result" => &mut result,
+            "--rule" => &mut rule,
+            "--file" => &mut file,
+            "--missed-by" => &mut job,
+            "--now-by" => &mut now_by,
+            _ => return None,
+        };
+        if slot.replace(*rest.next()?).is_some() {
+            return None;
+        }
+    }
+    let fault = match (rule, file, job, now_by) {
+        (None, None, None, None) if !is_escaped => None,
+        (Some(rule), Some(file), Some(job), Some(now_by)) if is_escaped => Some(Fault {
+            rule,
+            file,
+            job,
+            now_by,
+        }),
+        _ => return None,
+    };
+    let words = match (id, assumed, seen, result, fault) {
+        (None, None, None, None, None) => Words::Tell,
+        (None, None, None, None, Some(fault)) => Words::Escaped(fault),
+        (Some(id), Some(assumed), Some(seen), Some(result), None) => Words::Answer {
+            id,
+            texts: [assumed, seen, result],
+        },
+        _ => return None,
+    };
+    Some(Args {
+        root: Path::new(root.unwrap_or(".")),
+        words,
+    })
+}
+
+fn book(root: &Path) -> Result<Option<Book>, String> {
+    Book::of(root).map_err(|why| {
+        if why.contains("Next step: ") {
+            why
+        } else {
+            format!("{why}\nNext step: repair what Git reports.")
+        }
+    })
+}
+
+fn tell(root: &Path) -> Result<(String, u8), String> {
+    let Some(book) = book(root)? else {
+        let text = "Nothing is stored for a detached HEAD, so there is no Learn record.\n";
+        return Ok((text.to_owned(), 0));
+    };
+    let record = book.read()?;
+    let branch = &book.branch;
+    if record.is_empty() {
+        let text = format!("Nothing is recorded for the branch `{branch}`.\n");
+        return Ok((text, 0));
+    }
+    let mut lines = vec![format!("Learn records of the branch `{branch}`:")];
+    lines.extend(record.told(date));
+    let is_open = record.is_open();
+    if is_open {
+        lines.push(format!(
+            "Next step: for each cause with 2 or more sightings and no answer, run: {ANSWER}"
+        ));
+    }
+    let text = lines.into_iter().map(|line| line + "\n").collect();
+    Ok((text, u8::from(is_open)))
+}
+
+/// The words of an agent, which are only kept and quoted.
+fn one_text<'a>(flag: &str, text: &'a str) -> Result<&'a str, String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > LONGEST {
+        return Err(format!(
+            "{flag} has to hold 1 to {LONGEST} characters. Next step: give it such a text."
+        ));
+    }
+    let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+    if text.contains(breaks) {
+        return Err(format!(
+            "{flag} has to be one line with no control character. Next step: give the text on one line."
+        ));
+    }
+    Ok(text)
+}
+
+fn answer(root: &Path, id: &str, texts: [&str; 3]) -> Result<(String, u8), String> {
+    let [assumed, seen, result] = texts;
+    let assumed = one_text("--assumed", assumed)?;
+    let seen = one_text("--seen", seen)?;
+    let result = one_text("--result", result)?;
+    if assumed == seen || seen == result || assumed == result {
+        return Err("the three texts have to differ: what both fixes assumed, what was observed and what that showed. Next step: write each one.".into());
+    }
+    let Some(book) = book(root)? else {
+        return Err(
+            "nothing is stored for a detached HEAD. Next step: switch to the branch of the work."
+                .into(),
+        );
+    };
+    let _lock = book.lock(WAIT).ok_or_else(no_lock)?;
+    let mut record = book.read()?;
+    let answer = Answer {
+        at: now(),
+        open: 0,
+        assumed: assumed.to_owned(),
+        seen: seen.to_owned(),
+        result: result.to_owned(),
+    };
+    let Some(what) = record.answer(id, answer) else {
+        let known = match record.known() {
+            known if known.is_empty() => "none".to_owned(),
+            known => known.join(", "),
+        };
+        return Err(format!(
+            "no cause of this branch has the id {id:?}. The known causes: {known}. Next step: run `hard-eng learn`."
+        ));
+    };
+    book.save(record)?;
+    Ok((format!("Stored the answer for {what}.\n"), 0))
+}
+
+fn is_word(text: &str) -> bool {
+    let breaks = |c: char| c.is_control() || c.is_whitespace();
+    !text.is_empty() && text.chars().count() <= LONGEST && !text.contains(breaks)
+}
+
+/// A path from the project folder that stays in it.
+fn inside<'a>(flag: &str, mut path: &'a str) -> Result<&'a str, String> {
+    while let Some(rest) = path.strip_prefix("./") {
+        path = rest;
+    }
+    let is_plain = Path::new(path)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    if !is_plain || path.is_empty() || path.contains(char::is_control) {
+        return Err(format!(
+            "{flag} has to be a path inside the project, from the project folder. Next step: give such a path."
+        ));
+    }
+    Ok(path)
+}
+
+fn is_rule(name: &str) -> Result<bool, String> {
+    let settings: serde_json::Value = serde_json::from_str(check::LINT_SETTINGS)
+        .map_err(|error| format!("the pinned lint rules are not JSON: {error}"))?;
+    if settings["rules"].get(name).is_some() {
+        return Ok(true);
+    }
+    Ok(rules::Engine::embedded()?.ids().contains(name))
+}
+
+/// The test or rule has to be there, and a test has to come with the change that repairs the fault.
+fn check_now_by(root: &Path, changes: &[git::Change], now_by: &str) -> Result<bool, String> {
+    if !root.join(now_by).is_file() {
+        if is_rule(now_by)? {
+            return Ok(false);
+        }
+        return Err(format!(
+            "--now-by {now_by:?} is no file of the project and no known rule. Next step: give the new test file, or the id of an own rule or of a pinned lint rule."
+        ));
+    }
+    inside("--now-by", now_by)?;
+    let came = changes.iter().any(|one| one.path == now_by && !one.deleted);
+    if !came {
+        return Err(format!(
+            "--now-by {now_by:?} is not in the change against the base, so it did not come with this repair. Next step: add the case that finds the fault to it, or give another file."
+        ));
+    }
+    Ok(true)
+}
+
+fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
+    let Fault {
+        rule,
+        file,
+        job,
+        now_by,
+    } = *fault;
+    if !is_word(rule) {
+        return Err("--rule has to be one word, the job or the rule of the fault. Next step: give it as the report would name it.".into());
+    }
+    if !JOBS.contains(&job) {
+        return Err(format!(
+            "--missed-by {job:?} is no job. Next step: give one of these jobs: {}.",
+            JOBS.join(", ")
+        ));
+    }
+    let file = inside("--file", file)?;
+    let Some(book) = book(root)? else {
+        return Err(
+            "nothing is stored for a detached HEAD. Next step: switch to the branch of the repair."
+                .into(),
+        );
+    };
+    let base = repeat::base(root)?;
+    let changes = git::changes(root, &base).map_err(|error| error.0)?;
+    if !root.join(file).is_file() && !changes.iter().any(|one| one.path == file) {
+        return Err(format!(
+            "--file {file:?} is no file of the project and none that this change removes. Next step: give the file of the fault."
+        ));
+    }
+    let now_by = now_by.strip_prefix("./").unwrap_or(now_by);
+    let is_test = check_now_by(root, &changes, now_by)?;
+    let project = blocked_write::prefix(root)?;
+    let _lock = book.lock(WAIT).ok_or_else(no_lock)?;
+    let mut record = book.read()?;
+    record.escape(Escaped {
+        at: now(),
+        project: project.clone(),
+        rule: rule.to_owned(),
+        file: file.to_owned(),
+        job: job.to_owned(),
+        now_by: now_by.to_owned(),
+    });
+    book.save(record)?;
+    let proof = Proof {
+        root,
+        project: &project,
+        base: &base,
+        now_by,
+        is_test,
+    };
+    let text = format!(
+        "Stored for the branch `{}`: {rule} in {file} reached the base branch, {job} should have found it, and {now_by} finds it now.\nThese facts were checked. This program did NOT run the test on the faulty tree. Do that now:\n{}",
+        book.branch,
+        proof.steps(rule, file)?
+    );
+    Ok((text, 0))
+}
+
+/// How a person or an agent sees that the new test or rule fails on the tree with the fault.
+struct Proof<'a> {
+    root: &'a Path,
+    project: &'a str,
+    base: &'a str,
+    now_by: &'a str,
+    is_test: bool,
+}
+
+impl Proof<'_> {
+    fn steps(&self, rule: &str, file: &str) -> Result<String, String> {
+        let short = self.base.get(..12).unwrap_or(self.base);
+        let tree = git::temp_dir().join(format!("hard-eng-faulty-{short}"));
+        let project = tree.join(self.project);
+        let (tree, folder) = (git::shell_word(&tree), git::shell_word(&project));
+        let add = format!("git worktree add --detach {tree} {}", self.base);
+        let remove = format!("git worktree remove --force {tree}");
+        if !self.is_test {
+            return Ok(format!(
+                "1. {add}\n2. hard-eng whole --root {folder}\n   It has to name {rule} in {file}. No such line means that {} does not find the fault.\n3. {remove}\n",
+                self.now_by
+            ));
+        }
+        let root = std::path::absolute(self.root).map_err(|error| error.to_string())?;
+        let from = git::shell_word(&root.join(self.now_by));
+        let to = git::shell_word(&project.join(self.now_by));
+        let test = git::shell_word(Path::new(self.now_by));
+        let made = project.join(self.now_by);
+        let made = git::shell_word(made.parent().unwrap_or(&project));
+        let run = match Path::new(self.now_by)
+            .extension()
+            .and_then(|end| end.to_str())
+        {
+            Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts") => format!(
+                "cd {folder} && \"$(hard-eng tools path bun)\" install --frozen-lockfile --ignore-scripts && \"$(hard-eng tools path bun)\" test ./{test}"
+            ),
+            Some("dart") => format!("cd {folder} && dart test {test}"),
+            _ => format!("cd {folder}, and run {test} with the test command of the project"),
+        };
+        Ok(format!(
+            "1. {add}\n2. mkdir -p {made} && cp {from} {to}\n3. {run}\n   It has to fail. A pass means that it does not find the fault.\n4. {remove}\n"
+        ))
+    }
+}
+
+fn no_lock() -> String {
+    "the Learn record of this branch cannot be locked. Next step: make its folder in the data folder writable, then run the same command again.".to_owned()
+}

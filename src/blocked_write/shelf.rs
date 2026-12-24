@@ -2,6 +2,7 @@ use crate::blocked::{Blocked, Facts};
 use crate::git::{self, GitError};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -34,11 +35,35 @@ pub(super) struct Kept {
     pub asked: Option<Asked>,
 }
 
+/// A record with the digest of its own JSON, so that a damaged file is never read as a record.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sealed {
+struct Sealed<T> {
     digest: String,
-    record: Kept,
+    record: T,
+}
+
+fn digest(record: &impl Serialize) -> Option<String> {
+    Some(sha256_hex(&serde_json::to_vec(record).ok()?))
+}
+
+pub(crate) fn seal(record: impl Serialize) -> Option<Vec<u8>> {
+    let digest = digest(&record)?;
+    serde_json::to_vec(&Sealed { digest, record }).ok()
+}
+
+pub(crate) fn unseal<T: Serialize + DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    let sealed: Sealed<T> = serde_json::from_slice(bytes).ok()?;
+    (digest(&sealed.record)? == sealed.digest).then_some(sealed.record)
+}
+
+/// The file of one branch of one repository in a folder of the data folder.
+pub(crate) fn place(root: &Path, folder: &str, branch: &str) -> Result<PathBuf, String> {
+    let data = data_dir_from_env().map_err(|error| error.to_string())?;
+    let common = git::common_dir(root).map_err(|GitError(why)| why)?;
+    let project = sha256_hex(common.as_os_str().as_encoded_bytes());
+    let name = format!("{}.json", sha256_hex(branch.as_bytes()));
+    Ok(data.join(folder).join(project).join(name))
 }
 
 impl Kept {
@@ -52,16 +77,10 @@ impl Kept {
         }
     }
 
-    fn digest(&self) -> Option<String> {
-        let bytes = serde_json::to_vec(self).ok()?;
-        Some(sha256_hex(&bytes))
-    }
-
     fn read(bytes: &[u8], branch: &str) -> Option<Kept> {
-        let Sealed { digest, record } = serde_json::from_slice(bytes).ok()?;
+        let record: Kept = unseal(bytes)?;
         let is_whole = record.format == FORMAT
             && record.branch == branch
-            && record.digest().as_ref() == Some(&digest)
             && record.stops.values().all(|stop| facts(stop).is_some());
         is_whole.then_some(record)
     }
@@ -93,12 +112,8 @@ impl Shelf {
     }
 
     pub(super) fn of(root: &Path, branch: &str) -> Result<Shelf, String> {
-        let data = data_dir_from_env().map_err(|error| error.to_string())?;
-        let common = git::common_dir(root).map_err(|GitError(why)| why)?;
-        let project = sha256_hex(common.as_os_str().as_encoded_bytes());
-        let name = format!("{}.json", sha256_hex(branch.as_bytes()));
         Ok(Shelf {
-            file: data.join("blocked").join(project).join(name),
+            file: place(root, "blocked", branch)?,
             branch: branch.to_owned(),
         })
     }
@@ -157,10 +172,7 @@ impl Held<'_> {
                 removed => removed,
             }
         } else {
-            let digest = self.kept.digest();
-            let record = self.kept;
-            digest
-                .and_then(|digest| serde_json::to_vec(&Sealed { digest, record }).ok())
+            seal(self.kept)
                 .ok_or_else(|| io::Error::other("it has no JSON form"))
                 .and_then(|bytes| Store::save_stats(file, &bytes))
         };
