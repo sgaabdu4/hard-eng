@@ -227,11 +227,11 @@ fn a_missing_tool_is_named_and_the_command_still_asks_for_each_other_one()
         "{done}"
     );
     let text = String::from_utf8(out.stderr)?;
-    for tool in ["agent-browser", "fallow"] {
+    for tool in ["agent-browser", "kingfisher"] {
         let start = format!("{tool} is not installed: the download of ");
         assert!(text.contains(&start), "{text}");
     }
-    let end = "Missing: agent-browser, fallow, kingfisher, osv-scanner. Fix each line above, then run hard-eng tools install again.";
+    let end = "Missing: agent-browser, kingfisher, osv-scanner. Fix each line above, then run hard-eng tools install again.";
     assert_eq!(text.lines().last(), Some(end));
     Ok(())
 }

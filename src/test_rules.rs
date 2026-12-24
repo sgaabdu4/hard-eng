@@ -3,6 +3,7 @@
 
 use crate::booking;
 use crate::covered::{self, Changed, project_path};
+use crate::foreign;
 use crate::git;
 use crate::graph;
 use crate::jobs;
@@ -374,6 +375,7 @@ fn production_files<'a>(
             .iter()
             .filter(|file| {
                 verify::owns(&loaded.head_packages, package, file)
+                    && !foreign::is_foreign(&loaded.root, file)
                     && covered::counted(&one, file)
                     && !settings.contains(*file)
                     && written(&loaded.root, file).is_some()

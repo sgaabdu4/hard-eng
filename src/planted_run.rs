@@ -414,7 +414,7 @@ type Placed = Vec<(String, Fault)>;
 fn changed_faults(loaded: &work::Loaded) -> Result<(Placed, Vec<String>), CheckError> {
     let packages: BTreeSet<&str> = loaded.head_packages.iter().map(String::as_str).collect();
     let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
-        crate::covered::counted(&packages, path) && !loaded.tool_configs.contains(path)
+        crate::covered::owes(loaded, &packages, path)
     })?;
     let mut lines: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in &added.lines {

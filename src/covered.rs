@@ -173,7 +173,7 @@ pub(crate) fn unnamed_configs<'a>(
     found
 }
 
-fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bool {
+pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bool {
     let is_foreign = crate::foreign::is_foreign(&loaded.root, path);
     counted(packages, path) && !is_foreign && !loaded.tool_configs.contains(path)
 }
