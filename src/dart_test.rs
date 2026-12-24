@@ -27,7 +27,7 @@ const CUT: &str = "the report has no final done event, so the run did not finish
 const STATES_RETRY: u32 = 2;
 const NO_RETRY_FIELD: &str =
     "a testDone event of protocol 0.1.2 does not say if the test was retried";
-const SET_UP: &str = "(setUpAll)";
+const ALL_HOOKS: [&str; 2] = ["(setUpAll)", "(tearDownAll)"];
 pub const REPORT: &str = "dart-test.report.jsonl";
 pub const LCOV: &str = "dart-test.lcov.info";
 pub const LOG: &str = "dart-test.output.txt";
@@ -438,10 +438,10 @@ impl Run {
                 } else {
                     entry.again
                 };
-                let set_up = !states_retry && retried && entry.test.name.ends_with(SET_UP);
+                let is_hook = ALL_HOOKS.iter().any(|hook| entry.test.name.ends_with(hook));
                 let end = End {
                     result,
-                    hidden: hidden || set_up,
+                    hidden: hidden || !states_retry && retried && is_hook,
                     skipped,
                     retried,
                 };
