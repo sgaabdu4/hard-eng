@@ -1,5 +1,6 @@
-"""A command that is one Python script text on the input, which starts no program and writes only data files, is no landing; every other script is (#1716)."""
+"""A script text that holds landing words is refused, also one that only writes a text; a read with such words passes (#1716)."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -418,16 +419,10 @@ REFUSED = (
 )
 
 
-@pytest.mark.parametrize("case", DATA)
-def test_a_script_that_only_holds_landing_words_is_no_landing(case: str) -> None:
-    assert problems(DATA[case]) == [None, None]
-
-
-@pytest.mark.parametrize("case", REFUSED)
-def test_a_script_that_can_start_a_program_or_cannot_be_read_stays_refused(
-    case: str,
-) -> None:
-    for problem, tool in zip(problems(REFUSED[case]), ("gh", "glab"), strict=True):
+@pytest.mark.parametrize("case", [*DATA, *REFUSED])
+def test_every_script_text_with_landing_words_is_refused(case: str) -> None:
+    command = {**DATA, **REFUSED}[case]
+    for problem, tool in zip(problems(command), ("gh", "glab"), strict=True):
         assert problem is not None
         assert f"a `{tool}` command that merges, or that cannot be read" in problem
 
@@ -445,57 +440,42 @@ def test_a_read_with_landing_words_passes(command: str) -> None:
     assert merge_problem(command, "/nowhere") is None
 
 
-@pytest.mark.parametrize(
-    ("command", "loaded"),
-    [
-        ("python3 - <<'E'\nprint(1)\nE\ngh pr view 12", False),
-        (f"bash -c '{WORDS}'", False),
-        (f"node -e 'console.log(\"{WORDS}\")'", False),
-        (doc("python3 -", SAY), True),
-    ],
-)
-def test_the_reader_loads_only_for_a_script_with_landing_words(
-    command: str, loaded: bool
-) -> None:
+def test_the_guards_refuse_a_long_script_without_reading_it() -> None:
     script = (
         "import sys; sys.path.insert(0, sys.argv[1]); "
-        "from merge_guard import merge_problem; merge_problem(sys.argv[2], '/nowhere'); "
-        "print({'program_text', 'ast'} & sys.modules.keys() == {'program_text', 'ast'})"
+        "from merge_guard import merge_problem; "
+        "print(merge_problem(sys.stdin.read(), '/nowhere') is not None, "
+        "'ast' in sys.modules)"
     )
+    for text in (SAY, f"{SAY}\n" * 5_000):
+        done = subprocess.run(
+            [sys.executable, "-c", script, str(SOURCE / ".hooks")],
+            input=doc("python3 -", text),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+        )
+        assert done.stdout.split() == ["True", "False"]
+
+
+def test_the_command_hook_refuses_a_script_that_only_writes_a_text(
+    tmp_path: Path,
+) -> None:
+    command = DATA["issue texts"]
+    payload = {
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+        "cwd": str(tmp_path),
+    }
     done = subprocess.run(
-        [sys.executable, "-c", script, str(SOURCE / ".hooks"), command],
+        [sys.executable, str(SOURCE / ".hooks/polling.py")],
+        input=json.dumps(payload),
         capture_output=True,
         text=True,
         check=True,
     )
-    assert done.stdout.strip() == str(loaded)
-
-
-@pytest.mark.parametrize("name", TEXTS)
-def test_a_passed_script_starts_no_program_and_writes_only_data_in_a_real_python(
-    name: str, tmp_path: Path
-) -> None:
-    from program_text import only_works_on_text
-
-    assert only_works_on_text(doc("python3 -", TEXTS[name]))
-    watch = (
-        "import json, pathlib, re, sys, textwrap\n"
-        "code = compile(sys.argv[1], '<input>', 'exec')\n"
-        "starts = ('subprocess', 'os.', 'pty', 'ctypes', 'socket', 'import', 'compile')\n"
-        "fine = ('os.mkdir', 'os.listdir', 'os.scandir')\n"
-        "def seen(event, args):\n"
-        "    if event.startswith(starts) and event not in fine:\n"
-        "        raise SystemExit(f'{event} {args}')\n"
-        "sys.addaudithook(seen)\n"
-        "exec(code)\n"
-    )
-    done = subprocess.run(
-        [sys.executable, "-c", watch, TEXTS[name]],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert (done.returncode, done.stderr) == (0, "")
-    files = [path for path in tmp_path.rglob("*") if path.is_file()]
-    assert {path.suffix for path in files} <= {".md", ".txt", ".json", ".csv"}
+    answer = json.loads(done.stdout)["hookSpecificOutput"]
+    assert answer["permissionDecision"] == "deny"
+    assert "cannot be read" in answer["permissionDecisionReason"]
