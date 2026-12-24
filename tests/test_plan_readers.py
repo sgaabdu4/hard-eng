@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
+import change_size
 import pytest
 from conftest import commit, git, plan_document, ready_plan
-from test_plan_parent import write
+from test_plan_parent import with_parent, write
 
 PLAN = "features/effort/PLAN.md"
 
@@ -13,7 +14,6 @@ PLAN = "features/effort/PLAN.md"
 def test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it(
     repository: Path, stage: str
 ) -> None:
-    import change_size
 
     base = git(repository, "rev-parse", "HEAD")
     text = ready_plan(plan_document()) if stage == "Ready" else plan_document()
@@ -129,3 +129,70 @@ def test_a_row_inside_a_row_is_refused(tmp_path: Path, rows: str) -> None:
         f"judged; put each row on its own line: {rows[:80]}"
     )
     assert plans.validate_plan(path, changed=False) == "Complete"
+
+
+ROW = "Observe the configured command exit → N/A — fixture plan has no product test."
+APP = "tests/test_app.py"
+PROOF = f"The app works → `{APP}::test_works`"
+STEP = "features/effort/step-1/PLAN.md"
+OTHER_STEP = "features/effort/step-2/PLAN.md"
+UNTICKED = (
+    f"Parent {PLAN} line {{}}: rows proven by Complete steps; "
+    "tick them in the change that completes the step"
+)
+
+
+def steps_with_an_unticked_parent(root: Path, parent_row: str) -> str:
+    """A Ready parent, one Complete and one Ready step, and the line of the parent's row."""
+    parent = ready_plan(plan_document()).replace(ROW, PROOF)
+    write(root, APP, "def test_works():\n    pass\n")
+    write(root, PLAN, parent.replace(f"- [ ] {PROOF}", parent_row))
+    write(root, STEP, with_parent(plan_document().replace(ROW, PROOF)))
+    write(root, OTHER_STEP, with_parent(ready_plan(plan_document())))
+    commit(root, "parent and steps")
+    return str((root / PLAN).read_text().split("\n").index(parent_row) + 1)
+
+
+@pytest.mark.parametrize("leaves", ["deleted", "no Parent line", "moved"])
+def test_a_parent_is_checked_when_a_step_leaves_it(
+    repository: Path, leaves: str
+) -> None:
+    line = steps_with_an_unticked_parent(repository, f"- [ ] {PROOF}")
+    base = git(repository, "rev-parse", "HEAD")
+    step = repository / OTHER_STEP
+    if leaves == "deleted":
+        step.unlink()
+    elif leaves == "no Parent line":
+        step.write_text(step.read_text().replace(f"Parent: {PLAN}\n", ""))
+    else:
+        write(repository, "features/other/step/PLAN.md", step.read_text())
+        step.unlink()
+        other = ready_plan(plan_document())
+        write(repository, "features/other/PLAN.md", other)
+        moved = repository / "features/other/step/PLAN.md"
+        moved.write_text(moved.read_text().replace(PLAN, "features/other/PLAN.md"))
+    commit(repository, "a step leaves its parent")
+    with pytest.raises(ValueError) as error:
+        change_size.judged_stage(repository, base, "Ready", quick=False)
+    assert UNTICKED.format(line) in str(error.value)
+
+
+def test_a_stale_reference_and_a_missing_tick_are_printed_together(
+    repository: Path,
+) -> None:
+    line = steps_with_an_unticked_parent(repository, f"- [x] {PROOF}")
+    old = plan_document().replace(ROW, "Old → `tests/test_old.py::test_old`")
+    write(repository, "tests/test_old.py", "def test_old():\n    pass\n")
+    write(repository, "features/old/PLAN.md", old)
+    commit(repository, "an old plan")
+    base = git(repository, "rev-parse", "HEAD")
+    write(repository, "tests/test_old.py", "def test_new():\n    pass\n")
+    parent = repository / PLAN
+    parent.write_text(parent.read_text().replace("- [x]", "- [ ]"))
+    commit(repository, "rename a test and drop a tick")
+    with pytest.raises(ValueError) as error:
+        change_size.judged_stage(repository, base, "Ready", quick=False)
+    assert "features/old/PLAN.md: acceptance names tests that do not exist" in str(
+        error.value
+    )
+    assert UNTICKED.format(line) in str(error.value)
