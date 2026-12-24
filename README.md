@@ -323,6 +323,17 @@ The job `own-rules` also reads the workflows of GitHub and the `.gitlab-ci.yml` 
 - When the files do not tell if a deploy can start, because a condition, a branch filter or a part of the environment name is not known, one line says so and nothing blocks. A changed `.gitlab-ci.yml` also gets one line with the names of what it takes in from a place that is not read.
 - A way that the base has too is old, until the change touches the line with the name of the job. A push to one branch is old too when the base let any branch deploy.
 
+### A backend function that starts itself
+
+A function that runs on events of a table or bucket and writes to it starts itself again with each write. The job `own-rules` compares the `events` of each function in `appwrite.json` and `appwrite.config.json` with the writes of the Appwrite SDK in the JavaScript, TypeScript, Dart and Python code of its folder. It does so when a change touches such a file or the code of such a function, and then judges that function.
+
+- `self-starting-function`: a write fires one of the events of its own function. It blocks at the line of the write, and a line below names the function, the method and the event.
+- A `create` event goes with create and upsert. An `update` event goes with update, upsert, increment and decrement. A `delete` event goes with delete. An event with no action or with `*` goes with each write.
+- An event for all rows of a database, such as `databases.main`, fires for each row in it, and `*` stands for each id.
+- The target of a write is a text, or a name or `Owner.name` that one literal value holds in the folder of the function. When the code does not tell the table or the database, one line says `not known` and nothing blocks. A form of an event that the program does not know is named in one line.
+- No text and no entry clears the finding, because a guard in the code covers only the paths that its author thought of. Write to a separate source that the events of the function do not watch.
+- A write that the base has too is old, until the change touches its line. An event that the change adds makes new findings in code that did not change.
+
 ## A check of a whole project
 
 `hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.
