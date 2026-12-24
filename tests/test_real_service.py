@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -543,3 +544,106 @@ def test_a_log_of_another_session_is_not_read(tmp_path: Path) -> None:
     agent_log(root, ran("call-9", SECOND, is_error=True), session=other)
     done = mcp_record(root, ran("call-1", FIRST))
     assert done.returncode == 0, done.stderr
+
+
+ROLLOUT = f"sessions/2026/12/24/rollout-2026-12-24T10-00-00-{SESSION}.jsonl"
+STARTED = "2998-12-31T23:59:59.000+00:00"
+
+
+def codex_row(at: str, **payload: object) -> Row:
+    return {"timestamp": at, "type": "event_msg", "payload": payload}
+
+
+def codex_end(
+    result: Row | None = None, server: str = "database", at: str = LATER
+) -> Row:
+    """A `legacy` history row of a finished MCP call."""
+    return codex_row(
+        at,
+        type="mcp_tool_call_end",
+        call_id="call-1",
+        invocation={"server": server, "tool": "execute_sql", "arguments": [SECRET]},
+        duration={"secs": 1, "nanos": 0},
+        result=result or {"Ok": {"content": [{"type": "text", "text": SECRET}]}},
+    )
+
+
+def codex_item(
+    status: str = "completed", server: str = "database", at: str = LATER
+) -> Row:
+    """A `paginated` history row of a finished MCP call."""
+    item = {
+        "type": "McpToolCall",
+        "id": "call-1",
+        "server": server,
+        "tool": "execute_sql",
+        "arguments": {"query": SECRET},
+        "status": status,
+        "result": {"content": [{"type": "text", "text": SECRET}]},
+    }
+    started = datetime.fromisoformat(at).timestamp() - 1
+    return codex_row(
+        at, type="item_completed", item=item, started_at_ms=int(started * 1000)
+    )
+
+
+def codex_record(
+    root: Path, rows: list[Row], tool: str = SQL
+) -> subprocess.CompletedProcess[str]:
+    home = root.parent / "home"
+    log = home / ".codex" / ROLLOUT
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    words = ["--plan", PLAN, "--target", "staging", "--", tool]
+    env = os.environ | {"HOME": str(home), "CODEX_HOME": str(home / ".codex")}
+    env.pop("CLAUDE_CODE_SESSION_ID", None)
+    return subprocess.run(
+        [sys.executable, str(SOURCE / ".hooks/hard-eng.py"), "real-service", *words],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env | {"CODEX_THREAD_ID": SESSION},
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "tool"),
+    [
+        (codex_end(), SQL),
+        (codex_item(), SQL),
+        (codex_item(server="my-database"), "mcp__my_database__execute_sql"),
+    ],
+    ids=["legacy", "paginated", "a name that Codex rewrites"],
+)
+def test_a_call_in_the_codex_log_of_the_session_is_recorded(
+    tmp_path: Path, row: Row, tool: str
+) -> None:
+    root, _, head = said_passed(tmp_path)
+    done = codex_record(root, [row], tool)
+    assert done.returncode == 0, done.stderr
+    [entry] = records(root)
+    assert (entry["commit"], entry["mcp"], entry["called"]) == (head, tool, STARTED)
+    stored = (root / ".git/hard-eng/real-service.jsonl").read_text()
+    assert SECRET not in stored + done.stdout + done.stderr
+
+
+def test_a_codex_call_that_does_not_count_gives_no_record(tmp_path: Path) -> None:
+    root, _ = project(tmp_path, LINES[0])
+    claimed = json.dumps(codex_end())
+    cases: dict[str, list[Row]] = {
+        "no reply": [codex_end({"Err": "denied"})],
+        "an error reply": [codex_end({"Ok": {"content": [], "isError": True}})],
+        "a failed item": [codex_item("failed")],
+        "failed last": [codex_end(), codex_item("failed")],
+        "another server": [codex_item(server="other")],
+        "before the head commit": [codex_end(at=EARLIER)],
+        "only words": [
+            codex_row(LATER, type="agent_message", message=claimed),
+            {"timestamp": LATER, "type": "response_item", "payload": codex_end()},
+        ],
+    }
+    for case, rows in cases.items():
+        done = codex_record(root, rows)
+        assert done.returncode == 1 and "no record" in done.stderr, (case, done)
+        assert records(root) == [], case
