@@ -115,6 +115,62 @@ pub(crate) fn with_copy<T>(
 }
 
 impl Bench<'_> {
+    pub(crate) fn files(&self) -> &BTreeSet<String> {
+        &self.loaded.listed
+    }
+
+    pub(crate) fn is_generated(&self, file: &str) -> bool {
+        self.text(file)
+            .is_some_and(|text| crate::rules::is_generated(file, &text))
+    }
+
+    /// Runs `work` while the copy holds these files, and puts back what was there.
+    pub(crate) fn over<T>(
+        &self,
+        files: &BTreeMap<String, Vec<u8>>,
+        work: impl FnOnce() -> Result<T, CheckError>,
+    ) -> Result<T, CheckError> {
+        let mut before = Vec::new();
+        for (file, bytes) in files {
+            let path = self.inside(file)?;
+            let held = match fs::read(&path) {
+                Ok(held) => Some(held),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(io(error)),
+            };
+            if let Some(folder) = path.parent() {
+                fs::create_dir_all(folder).map_err(io)?;
+            }
+            fs::write(&path, bytes).map_err(io)?;
+            before.push((path, held));
+        }
+        let done = work();
+        for (path, held) in before {
+            match held {
+                Some(bytes) => fs::write(path, bytes).map_err(io)?,
+                None => fs::remove_file(path).map_err(io)?,
+            }
+        }
+        done
+    }
+
+    /// The place of a file of the copy. A link on the way could lead out of the copy.
+    fn inside(&self, file: &str) -> Result<PathBuf, CheckError> {
+        let mut path = self.root.clone();
+        for part in std::path::Path::new(file).components() {
+            let std::path::Component::Normal(name) = part else {
+                return Err(CheckError(format!("{file} is no path in the project")));
+            };
+            path.push(name);
+            if fs::symlink_metadata(&path).is_ok_and(|found| found.is_symlink()) {
+                return Err(CheckError(format!(
+                    "{file} lies behind a link, so the copy is not written there"
+                )));
+            }
+        }
+        Ok(path)
+    }
+
     pub(crate) fn text(&self, file: &str) -> Option<String> {
         String::from_utf8(git::read_project_file(self.prepared.root(), file)?).ok()
     }

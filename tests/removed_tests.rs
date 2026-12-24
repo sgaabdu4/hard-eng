@@ -8,6 +8,8 @@ use hard_eng::report::Outcome;
 use hard_eng::work::Tool;
 use planted_project::Project;
 use std::error::Error;
+use std::path::Path;
+use std::process::Command;
 
 type Fine = Result<(), Box<dyn Error>>;
 type Found = Vec<(String, u32, String)>;
@@ -19,6 +21,40 @@ const USE: &str = "import { price } from \"./price\";\n";
 const BULK: &str = "test(\"bulk price\", () => expect(price(11)).toBe(1));\n";
 const EDGE: &str = "test(\"edge price\", () => expect(price(10)).toBe(2));\n";
 const LOOSE: &str = "test(\"some price\", () => expect(price(3)).toBeDefined());\n";
+
+const BUN: &str = "REMOVED_TESTS_BUN";
+
+/// Runs the test again in a process with a data folder of its own, where the memory of a test is
+/// booked. `true`: that process did the test.
+fn ran_apart() -> Result<bool, Box<dyn Error>> {
+    if std::env::var_os(BUN).is_some() {
+        return Ok(false);
+    }
+    let thread = std::thread::current();
+    let name = thread.name().ok_or("a test with no name")?;
+    let data = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("data-{name}"));
+    std::fs::create_dir_all(&data)?;
+    let child = Command::new(std::env::current_exe()?)
+        .args(["--exact", name])
+        .env("XDG_DATA_HOME", data)
+        .env(BUN, tool("bun")?)
+        .output()?;
+    let said = format!(
+        "{}{}",
+        child.stdout.escape_ascii(),
+        child.stderr.escape_ascii()
+    );
+    assert!(
+        child.status.success() && said.contains("1 passed"),
+        "{said}"
+    );
+    Ok(true)
+}
+
+fn bun() -> Result<Tool, Box<dyn Error>> {
+    let path = std::env::var_os(BUN).ok_or("the test did not run apart")?;
+    Ok(Tool::from(std::path::PathBuf::from(path)))
+}
 
 fn file(cases: &[&str]) -> String {
     [HEAD, USE, &cases.concat()].concat()
@@ -34,8 +70,7 @@ fn start(name: &str, cases: &[&str]) -> Result<Project, Box<dyn Error>> {
 /// The findings as file, line and message. The project must be as it was before.
 fn judged(project: &Project) -> Result<Found, Box<dyn Error>> {
     let before = project.state()?;
-    let bun = Tool::from(tool("bun")?);
-    let outcome = judge(&project.root, &project.base, &bun)?;
+    let outcome = judge(&project.root, &project.base, &bun()?)?;
     assert_eq!(project.state()?, before);
     let messages: Vec<String> = match &outcome {
         Outcome::Findings { locations, .. } => locations
@@ -60,6 +95,9 @@ fn finding(file: &str, line: u32, message: &str) -> (String, u32, String) {
 
 #[test]
 fn a_test_whose_faults_nothing_else_catches_cannot_be_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let project = start("removed-alone", &[BULK, EDGE])?;
     project.write("src/price.test.ts", &file(&[BULK]))?;
     let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
@@ -71,6 +109,9 @@ fn a_test_whose_faults_nothing_else_catches_cannot_be_removed() -> Fine {
 
 #[test]
 fn a_test_whose_faults_another_test_catches_can_be_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let project = start("removed-covered", &[BULK, EDGE, LOOSE])?;
     project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
     assert_eq!(judged(&project)?, []);
@@ -97,6 +138,9 @@ fn a_moved_case_is_not_removed_and_no_test_runs() -> Fine {
 
 #[test]
 fn a_copy_that_another_file_already_held_does_not_count_as_a_move() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let other = [HEAD, "import { price } from \"./other\";\n", EDGE].concat();
     let project = Project::new(
         "removed-copy",
@@ -115,6 +159,9 @@ fn a_copy_that_another_file_already_held_does_not_count_as_a_move() -> Fine {
 
 #[test]
 fn the_tests_of_deleted_code_can_be_removed_and_those_of_code_that_stays_cannot() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let both = "import { expect, test } from \"bun:test\";\nimport { price } from \"./price\";\nimport { tax } from \"./tax\";\ntest(\"tax\", () => expect(tax(1)).toBe(true));\ntest(\"edge price\", () => expect(price(10)).toBe(2));\n";
     let project = Project::new(
         "removed-gone",
@@ -138,6 +185,9 @@ fn the_tests_of_deleted_code_can_be_removed_and_those_of_code_that_stays_cannot(
 
 #[test]
 fn a_whole_module_with_its_test_and_its_helper_can_be_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let helper = "export const one = 1;\n";
     let test = "import { expect, test } from \"bun:test\";\nimport { one } from \"./helpers/one\";\nimport { tax } from \"./tax\";\ntest(\"tax\", () => expect(tax(one)).toBe(true));\n";
     let project = Project::new(
@@ -157,6 +207,9 @@ fn a_whole_module_with_its_test_and_its_helper_can_be_removed() -> Fine {
 
 #[test]
 fn removing_a_test_with_its_helper_does_not_make_the_code_gone() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let helper = "export const ten = 10;\n";
     let test = "import { expect, test } from \"bun:test\";\nimport { ten } from \"./helpers/ten\";\nimport { price } from \"./price\";\ntest(\"edge price\", () => expect(price(ten)).toBe(2));\n";
     let project = Project::new(
@@ -179,6 +232,9 @@ fn removing_a_test_with_its_helper_does_not_make_the_code_gone() -> Fine {
 
 #[test]
 fn a_module_that_moved_is_not_gone() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let project = start("removed-renamed", &[BULK, EDGE])?;
     project.remove("src/price.ts")?;
     project.write("src/money/price.ts", PRICE)?;
@@ -196,6 +252,9 @@ fn a_module_that_moved_is_not_gone() -> Fine {
 
 #[test]
 fn a_test_of_old_behaviour_is_removed_only_when_a_test_still_runs_its_lines() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let project = start("removed-changed", &[BULK, EDGE])?;
     project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
     project.remove("src/price.test.ts")?;
@@ -221,6 +280,9 @@ fn a_test_of_old_behaviour_is_removed_only_when_a_test_still_runs_its_lines() ->
 
 #[test]
 fn a_row_that_leaves_a_table_of_cases_is_judged_like_a_case() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let table = |rows: &str| {
         file(&[&format!(
             "test.each([{rows}])(\"price of %i\", (count, wanted) => expect(price(count)).toBe(wanted));\n"
@@ -243,13 +305,15 @@ fn a_row_that_leaves_a_table_of_cases_is_judged_like_a_case() -> Fine {
 
 #[test]
 fn no_removed_case_is_judged_when_the_tests_that_stay_do_not_pass() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
     let project = start("removed-red", &[BULK, EDGE])?;
     project.write(
         "src/price.test.ts",
         &file(&["test(\"bulk price\", () => expect(price(11)).toBe(9));\n"]),
     )?;
-    let bun = Tool::from(tool("bun")?);
-    let outcome = judge(&project.root, &project.base, &bun)?;
+    let outcome = judge(&project.root, &project.base, &bun()?)?;
     let why = "removed-test: the tests that stay prove nothing: the tests do not pass without a fault: src/price.test.ts: bulk price";
     assert_eq!(outcome, Outcome::Invalid(why.to_owned()));
     Ok(())
