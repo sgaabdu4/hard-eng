@@ -1235,7 +1235,7 @@ Time for the other events, on a machine of the same kind that also ran other wor
 
 ### The work of a hook
 
-`tests/hook_work` counts what one hook event costs: the Git starts, and the processor time of the program itself without its tools. The table `MOST` in it holds the limit of each event, and a test fails by name when an event does more. Counts decide and not the clock, so a busy machine gives the same answer. A hook that did not reach its work, for example because a tool is missing, gives no count. Raise a number only with the reason in the commit message.
+`tests/hook_work` counts what seven hook events cost: a command that passes, one that passes after a question to Git, one that is refused, the session start, a turn end with no change, one with a new fault and one with the same fault again. It counts the Git starts, and the processor time of the program itself without its tools. The table `MOST` in it holds the numbers of each event. A test fails by name when an event starts Git more often or uses more processor time, and also when it starts Git less often, so that the lower number is written down. The count of Git starts is the same on a busy machine. Processor time varies a little, so its limit has room. A turn end still stops after its ten seconds, so on a machine that is much too busy the test fails and says that the hook did not finish. A hook that did not reach its work, for example because a tool is missing or because the guard refuses nothing, gives no count. Raise a number only with the reason in the commit message.
 
 ## Rows before and after a change of live data
 
