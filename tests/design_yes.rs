@@ -257,6 +257,14 @@ fn the_rules_pass_only_over_a_line_of_changes_with_a_yes_each() -> Fine {
     assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
     answer(&repo, &first, 1)?;
     passes(&check(&repo)?);
+    // A later no to the same step takes its yes back.
+    git(&repo.root, &["branch", "-q", "task/no", &repo.base])?;
+    git(&repo.root, &["checkout", "-q", "task/no"])?;
+    put(&repo, "DESIGN.md", &text("- Any colour.\n"))?;
+    answer(&repo, &question(&check(&repo)?)?, 2)?;
+    git(&repo.root, &["checkout", "-q", "-f", "develop"])?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
     Ok(())
 }
 
@@ -377,5 +385,27 @@ fn a_page_folder_that_leaves_the_settings_needs_a_yes() -> Fine {
         fs::rename(app_folder, repo.root.join("packages/app-one/src/screens"))?;
     }
     assert_eq!(acts(&check(&repo)?), Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_long_list_of_new_variants_can_be_asked_for() -> Fine {
+    let file = format!("{UI}/kit.tsx");
+    let kit = |count: usize| {
+        let more: String = (0..count).map(|at| format!(", tone{at}: \"z\"")).collect();
+        format!(
+            "import {{ cva }} from \"./cva\";\nconst pillVariants = cva(\"\", {{ variants: {{ look: {{ plain: \"a\"{more} }} }} }});\n{}",
+            part("Pill")
+        )
+    };
+    let repo = tasks("yes-long-list", &[(&file, &kit(0))])?;
+    put(&repo, &file, &kit(60))?;
+    let asked = question(&check(&repo)?)?;
+    assert!(words(&asked).contains(" more ["), "{asked}");
+    answer(&repo, &asked, 1)?;
+    passes(&check(&repo)?);
+    put(&repo, &file, &kit(61))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found().len(), 1, "{}", ran.said);
     Ok(())
 }
