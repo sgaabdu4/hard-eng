@@ -23,6 +23,7 @@ from look_records import (
     _same,
     branch_records,
     failing_names,
+    renamed_problem,
 )
 
 type Record = dict[str, object]
@@ -663,7 +664,9 @@ def clean_read_problem(
     digests: list[str],
     point: str,
 ) -> str | None:
-    """None when each entry of these After images has a counted pass in the record that backs the head: a clean read on this branch at its current content, by a look run after the branch left the base at `point`."""
+    """None when each entry of these After images has a counted pass in the record that backs the head: a clean read on this branch at its current content, by a look run after the branch left the base at `point`. A record that names a renamed picture backs nothing (see `renamed_problem`)."""
+    if renamed := renamed_problem(root, backing):
+        return f"Look review: {renamed}"
     wanted = set(digests)
     entries = {
         digest: [i for i in _images(backing) if i.get("sha256") == digest]

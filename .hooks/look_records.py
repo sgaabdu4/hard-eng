@@ -572,6 +572,29 @@ def owner_prefixes() -> tuple[str, ...]:
     return tuple(f"{kind}:" for kind in sorted(kinds - {"judgement"}))
 
 
+def renamed_problem(root: Path, record: dict[str, object]) -> str | None:
+    """Why a record with equal pictures cannot be used: it names a picture that no capture has now, while another of those bytes is captured under its own name, as after a rename that no look run followed."""
+    entries = cast(list[dict[str, object]], record.get("images", []))
+    digests = [str(item.get("sha256")) for item in entries]
+    if len(set(digests)) == len(digests):
+        return None
+    captures = Pictures.read(root).captures
+    names = {str(capture.get("image")) for capture in captures}
+    held = {(str(c.get("image")), str(c.get("sha256"))) for c in captures}
+    for item, digest in zip(entries, digests, strict=True):
+        name = str(item.get("file"))
+        if name not in names and any(
+            (str(other.get("file")), digest) in held
+            for other in entries
+            if other.get("sha256") == digest
+        ):
+            return (
+                f"the record names the picture {name}, but no capture has that name now; "
+                "run `python3 .hooks/hard-eng.py look <After images>` again at this commit"
+            )
+    return None
+
+
 def lacks_record(root: Path | None, digests: list[str]) -> bool:
     """True when an image has no `.hard-eng/browser` measure record, as a mockup or a native screen has none."""
     if root is None:

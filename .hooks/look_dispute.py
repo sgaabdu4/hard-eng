@@ -31,7 +31,7 @@ from look_ends import block_lines, decisions_of, drop_parts, held
 from look_facts import FACTS, decided_by_code, fact_key
 from look_passes import branch_point, read_notice
 from look_pictures import Pictures, capture_records, measured_of
-from look_records import CODE_STAMP, owner_prefixes
+from look_records import CODE_STAMP, owner_prefixes, renamed_problem
 from look_reviewer import folder_proof, run_first_reviewer
 from plans import is_plan_path, split_rule_line
 from project_files import keep
@@ -819,6 +819,8 @@ def dispute(root: Path, args: argparse.Namespace) -> int:
         )
     if not isinstance(record, dict) or record.get("outcome") != "findings":
         raise problem("no findings record at this head for these images; run `look`")
+    if renamed := renamed_problem(root, record):
+        raise problem(renamed)
     item = " ".join(args.dispute.split())
     decisions = decision_cites(root, record, cites)
     found, items = group_of(record, item, bool(decisions))
