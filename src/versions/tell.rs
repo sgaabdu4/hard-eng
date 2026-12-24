@@ -3,7 +3,7 @@ use super::holds::{self, Hold, Holds, Judged};
 use super::rule::{Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
 use super::tree::{Found, From, Held, Kind, Tree};
-use super::{Asked, now};
+use super::{Asked, now, program};
 use crate::git;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -113,6 +113,7 @@ fn verdict(
     let mut rows = Rows::new();
     let mut is_late = false;
     let mut unjudged = BTreeSet::new();
+    let mut dates = Vec::new();
     for held in &here.held {
         let key = held.key();
         let mut add = |word: Word, detail: String| {
@@ -134,6 +135,7 @@ fn verdict(
             }
             Some(Ok(known)) => known,
         };
+        dates.extend(program::age(held, known));
         let Judged {
             verdict,
             hold,
@@ -173,6 +175,7 @@ fn verdict(
             lines.push(format!("{} {key} in {places}{detail}", word.text()));
         }
     }
+    lines.extend(dates);
     lines.extend(here.notes.iter().chain(&holds.notes).cloned());
     if let Some(why) = &copy.no_faults {
         lines.push(format!("the known faults are not read: {why}"));

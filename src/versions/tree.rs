@@ -1,5 +1,5 @@
 use super::tools::Source;
-use super::{actions, packages, tools, unread};
+use super::{actions, packages, program, tools, unread};
 use crate::git;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -34,7 +34,7 @@ pub(super) enum From {
     },
     /// An action of a repository of the host, pinned to this commit.
     Host { commit: String },
-    /// A tool of `tools.lock.json`.
+    /// A tool of `tools.lock.json`, or the program of `hard-eng.lock`.
     Tool(Vec<Source>),
 }
 
@@ -122,6 +122,7 @@ impl<'a> Tree<'a> {
         packages::read(self, &mut found);
         actions::read(self, &mut found);
         tools::read(self, &mut found);
+        program::read(self, &mut found);
         unread::read(self, &mut found);
         found
     }

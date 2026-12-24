@@ -204,7 +204,6 @@ pub(super) fn ask(host: &Host, repo: &str, held: &[&Held], read: u64) -> Result<
 /// The releases by what their tags hold behind the prefix.
 pub(super) fn listed(host: &Host, repo: &str, prefix: &str) -> Result<Known, String> {
     let releases = host.releases(repo).map_err(|error| error.0)?;
-    let latest = host.latest_release(repo).map_err(|error| error.0)?;
     let version = |tag: &str| tag.strip_prefix(prefix).map(str::to_owned);
     let stable = releases
         .into_iter()
@@ -216,8 +215,13 @@ pub(super) fn listed(host: &Host, repo: &str, prefix: &str) -> Result<Known, Str
                 .is_some_and(|order| order.is_release())
                 .then(|| (version, at.and_then(|at| u64::try_from(at).ok())))
         });
+    let releases: BTreeMap<_, _> = stable.collect();
+    if releases.is_empty() {
+        return Err("no release is known".into());
+    }
+    let latest = host.latest_release(repo).map_err(|error| error.0)?;
     Ok(Known {
-        releases: stable.collect(),
+        releases,
         latest: version(&latest.tag_name),
         ..Known::default()
     })
