@@ -24,10 +24,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self as sys, ErrorKind};
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -282,6 +282,7 @@ impl Scheduler {
                     whole: true,
                     meter: Meter::new(job, limits::limits()),
                     tools: Arc::default(),
+                    peak: Arc::default(),
                 });
             }
             waiting = true;
@@ -301,6 +302,37 @@ pub struct Booking<'a> {
     meter: Meter,
     /// The programs that run under this booking now. Another booking of this process has its own.
     tools: Arc<Mutex<BTreeSet<u32>>>,
+    /// The most memory of all tools at once in KiB, or 0 where nothing measures it.
+    peak: Arc<AtomicU64>,
+}
+
+/// One line when signal 9 ended a tool, which Linux sends when memory runs out.
+fn killed(job: &str, workers: u64, peak: u64, ended: &Output) -> Option<String> {
+    if ended.status.signal() != Some(9) {
+        return None;
+    }
+    let used = if peak == 0 {
+        String::new()
+    } else {
+        format!(" and used at most {} MiB", peak >> 10)
+    };
+    let mut line = format!(
+        "{job}: signal 9 ended a tool, and hard-eng did not send it. It ran with {workers} worker(s){used}. Linux does this when memory runs out. Next step: free memory on this machine, then run the command again"
+    );
+    let said = [ended.stdout.as_slice(), ended.stderr.as_slice()].concat();
+    let said = crate::check::escaped_output(&said);
+    let failed: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("(fail) "))
+        .take(10)
+        .collect();
+    if !failed.is_empty() {
+        line.push_str(&format!(
+            ". These tests failed before that: {}",
+            failed.join("; ")
+        ));
+    }
+    Some(line)
 }
 
 fn running(tools: &Mutex<BTreeSet<u32>>) -> std::sync::MutexGuard<'_, BTreeSet<u32>> {
@@ -335,6 +367,7 @@ impl Booking<'_> {
             whole: false,
             meter: Meter::new(job, limits::limits()),
             tools: Arc::default(),
+            peak: Arc::default(),
         }
     }
 
@@ -379,7 +412,12 @@ impl Booking<'_> {
     }
 
     pub fn output(&self, cmd: Command) -> sys::Result<Output> {
-        self.started_by(cmd, None)
+        let ended = self.started_by(cmd, None)?;
+        let peak = self.peak.load(Ordering::Relaxed);
+        if let Some(line) = killed(&self.meter.job, self.workers, peak, &ended) {
+            eprintln!("{line}");
+        }
+        Ok(ended)
     }
 
     /// `None`: the tool passed the bound and is stopped.
@@ -486,6 +524,7 @@ impl Booking<'_> {
         let id = self.id.clone();
         let booked = self.booked;
         let started = Arc::clone(&self.tools);
+        let most = Arc::clone(&self.peak);
         let (result, measurement) = std::thread::scope(|scope| {
             let monitor = scope.spawn(move || -> sys::Result<Cost> {
                 let mut held = booked;
@@ -493,6 +532,7 @@ impl Booking<'_> {
                 loop {
                     let (shared, tools) = linux::sample(&running(&started));
                     Self::correct(scheduler, &id, shared.saturating_add(tools), &mut held)?;
+                    most.fetch_max(tools, Ordering::Relaxed);
                     peak.shared = peak.shared.max(shared);
                     peak.worker = peak.worker.max(tools.div_ceil(workers));
                     if !matches!(

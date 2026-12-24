@@ -78,7 +78,7 @@ impl fmt::Display for Reached {
 
 /// Counts what one job uses, over each start of a tool in it.
 pub(crate) struct Meter {
-    job: String,
+    pub(crate) job: String,
     limits: Limits,
     begun: Instant,
     state: Mutex<State>,
