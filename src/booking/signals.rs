@@ -1,4 +1,4 @@
-use super::linux;
+use super::processes::{self, Watch};
 use crate::limits::{Meter, Reached};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
@@ -195,7 +195,14 @@ impl Tool {
     }
 
     pub(super) fn wait_within(self, meter: &Meter) -> io::Result<Output> {
-        self.wait_until(|group| meter.reached(linux::work(group)))
+        let watch = Watch::default();
+        self.wait_until(|group| {
+            let seen = watch.look(group);
+            if seen.as_ref().is_some_and(|seen| seen.is_stirring) {
+                meter.stir();
+            }
+            meter.reached(seen.map(|seen| seen.used))
+        })
     }
 
     fn wait_until(mut self, reached: impl Fn(u32) -> Option<Reached>) -> io::Result<Output> {
@@ -270,7 +277,7 @@ impl Tool {
         }
         match reached(self.id()) {
             Some(reached) => {
-                linux::stop(self.id());
+                processes::stop(self.id());
                 Err(io::Error::new(io::ErrorKind::TimedOut, reached))
             }
             None => Ok(()),
