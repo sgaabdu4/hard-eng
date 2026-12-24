@@ -510,3 +510,24 @@ def test_the_two_jobs_have_only_the_permissions_they_need() -> None:
     assert "secrets." not in text
     assert "merge" not in text
     assert dependency_bump.GATE_SECONDS <= move["timeout-minutes"] * 60
+
+
+def test_two_due_copies_list_each_command_that_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = copy_project(tmp_path, monkeypatch, "ahead")
+    second = f"{Path(COPY).parent}/vendor-z"
+    add_copy(root, second, "example/x")
+    commit(root, "a second copy of the same repository")
+    work = tmp_path / "work"
+    work.mkdir()
+
+    assert official_skills.move_due(root, work) == 0
+
+    pin = ".: python3 .hooks/source_pins.py pin"
+    assert (work / "steps.txt").read_text() == (
+        f"{pin} {COPY}/SOURCE.json {TARGET}\n"
+        ".: python3 official_skills.py\n"
+        f"{pin} {second}/SOURCE.json {TARGET}\n"
+        ".: python3 official_skills.py\n"
+    )
