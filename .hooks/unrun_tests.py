@@ -751,6 +751,18 @@ def unsure_config(walk: Walk, name: str, text: str) -> str:
     return ""
 
 
+def file_pattern(root: Path, names: Iterable[str], name: str, path: str) -> str:
+    """The argument of Playwright for one spec. It takes each file whose full path holds the argument, so a path that ends or starts another one is written in full."""
+
+    def escaped(text: str) -> str:
+        return re.escape(text) if set(text) & set("[](){}+$^|?*\\") else text
+
+    pattern = escaped(path)
+    if any(one != name and re.search(pattern, one, re.IGNORECASE) for one in names):
+        return f"{escaped(str(root / name))}$"
+    return pattern
+
+
 def spec_runner(
     root: Path, texts: Mapping[str, str], walk: Walk, name: str
 ) -> tuple[str, list[str], bool]:
@@ -765,7 +777,13 @@ def spec_runner(
     )
     runs = todays_runs(walk, name, texts[name])
     run = next((one for one in runs if config_of(one)[0]), runs[0] if runs else None)
-    if run:
+    config, flags = config_of(run) if run else (None, [])
+    if run and not (root / run.cwd).is_dir():
+        # only CI makes the folder of this job
+        flags = flags and [
+            f"--config={posixpath.relpath(config or '.', folder or '.')}"
+        ]
+    elif run:
         folder, folders = run.cwd, [run.cwd]
         while folders[-1]:
             folders.append(folder_of(folders[-1]))
@@ -791,9 +809,9 @@ def spec_runner(
     )
     if "cy.visit(" in texts[name]:
         return folder, [*start, "cypress", "run", "--spec", path], True
-    pattern = re.escape(path) if set(path) & set("[](){}+$^|?*\\") else path
+    pattern = file_pattern(root, texts, name, path)
     if run:
-        return folder, [*start, "playwright", "test", pattern, *config_of(run)[1]], True
+        return folder, [*start, "playwright", "test", pattern, *flags], True
     configs = [
         each.rpartition("/")[2]
         for each, text in texts.items()
