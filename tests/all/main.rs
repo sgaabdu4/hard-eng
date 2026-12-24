@@ -48,6 +48,8 @@ mod deploy_change;
 mod deploy_repeats;
 #[path = "../deploy_start.rs"]
 mod deploy_start;
+#[path = "../deploy_store.rs"]
+mod deploy_store;
 #[path = "../deploy_together.rs"]
 mod deploy_together;
 #[path = "../design_find.rs"]

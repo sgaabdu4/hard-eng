@@ -172,3 +172,26 @@ fn a_changed_pipeline_names_what_it_takes_in_from_elsewhere() -> Fine {
     repo.edit("notes.yml", |text| text.replace('1', "2"))?;
     assert_said(&repo, &[], Outcome::Success)
 }
+
+#[test]
+fn a_change_that_lets_a_work_branch_release_to_the_store_blocks() -> Fine {
+    const STORE: &str = "codemagic.yaml";
+    let mut repo = ready("deploy-store")?;
+    let release = "workflows:\n  ship:\n    triggering:\n      events: [push]\n      branch_patterns:\n        - pattern: main\n    publishing:\n      google_play:\n        track: production\n";
+    put(&repo, STORE, release)?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        STORE,
+        &release.replace("pattern: main", "pattern: develop"),
+    )?;
+    let found = "codemagic.yaml:2 production-deploy-by-branch: a push to a work branch deploys to production. Let the job run only on the release branch (own-rules)";
+    let named = "own-rules: codemagic.yaml: job `ship` goes to production on a push to `develop`";
+    assert_said(&repo, &[found, named], Outcome::Failure)?;
+    put(
+        &repo,
+        STORE,
+        &release.replace("track: production", "track: beta"),
+    )?;
+    assert_said(&repo, &[], Outcome::Success)
+}

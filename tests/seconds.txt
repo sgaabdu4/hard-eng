@@ -96,6 +96,7 @@
 2 deploy_branches
 1 deploy_change
 1 deploy_repeats
+2 deploy_store
 2 deploy_start
 1 deploy_together
 1 live_data
