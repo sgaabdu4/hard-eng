@@ -41,16 +41,16 @@ Android: the builder's choice. `is_visible` judges a Kotlin or Java file as a sc
 
 ## Acceptance + steps
 
-- [ ] Regression: a call that moved to the background gives no record (#1452) → `tests/test_real_service.py::test_a_call_that_moved_to_the_background_gives_no_record`; fix in `.hooks/person_words.py`
-- [ ] Regression: a call of a subagent of the session is recorded (#1452) → `tests/test_real_service.py::test_a_call_of_a_subagent_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
-- [ ] Logic: the call that returned last over the session log and the subagent logs decides, and a failed later one refuses → `tests/test_real_service.py::test_the_last_returned_call_of_the_session_decides`
-- [ ] Logic: a log of another session is not read → `tests/test_real_service.py::test_a_log_of_another_session_is_not_read`
-- [ ] Regression: a call in the Codex log of the session is recorded, in both history modes (#1452) → `tests/test_real_service.py::test_a_call_in_the_codex_log_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
-- [ ] Logic: a failed Codex call, a call of another tool and a call before the head commit give no record → `tests/test_real_service.py::test_a_codex_call_that_does_not_count_gives_no_record`
-- [ ] Logic: the record refusal still names the exit for a line equal to the base → `tests/test_real_service.py::test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record`
-- [ ] Regression: a native Android project proves an unchanged screen with two tracked pictures (#1468) → `tests/test_native_unchanged.py::test_a_native_android_project_uses_the_tracked_pair`; fix in `.hooks/ui_unchanged.py`
-- [ ] Logic: a JVM project with no Android module, a changed file outside a module and an Android project with web code keep the browser route → `tests/test_native_unchanged.py::test_other_kotlin_and_java_projects_keep_the_browser_route`
-- [ ] Logic: a project with web code keeps the browser route → `tests/test_native_unchanged.py::test_a_project_with_web_code_keeps_the_browser_route`
+- [x] Regression: a call that moved to the background gives no record (#1452) → `tests/test_real_service.py::test_a_call_that_moved_to_the_background_gives_no_record`; fix in `.hooks/person_words.py`
+- [x] Regression: a call of a subagent of the session is recorded (#1452) → `tests/test_real_service.py::test_a_call_of_a_subagent_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
+- [x] Logic: the call that returned last over the session log and the subagent logs decides, and a failed later one refuses → `tests/test_real_service.py::test_the_last_returned_call_of_the_session_decides`
+- [x] Logic: a log of another session is not read → `tests/test_real_service.py::test_a_log_of_another_session_is_not_read`
+- [x] Regression: a call in the Codex log of the session is recorded, in both history modes (#1452) → `tests/test_real_service.py::test_a_call_in_the_codex_log_of_the_session_is_recorded`; fix in `.hooks/person_words.py`
+- [x] Logic: a failed Codex call, a call of another tool and a call before the head commit give no record → `tests/test_real_service.py::test_a_codex_call_that_does_not_count_gives_no_record`
+- [x] Logic: the record refusal still names the exit for a line equal to the base → `tests/test_real_service.py::test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record`
+- [x] Regression: a native Android project proves an unchanged screen with two tracked pictures (#1468) → `tests/test_native_unchanged.py::test_a_native_android_project_uses_the_tracked_pair`; fix in `.hooks/ui_unchanged.py`
+- [x] Logic: a JVM project with no Android module, a changed file outside a module and an Android project with web code keep the browser route → `tests/test_native_unchanged.py::test_other_kotlin_and_java_projects_keep_the_browser_route`
+- [x] Logic: a project with web code keeps the browser route → `tests/test_native_unchanged.py::test_a_project_with_web_code_keeps_the_browser_route`
 
 ## Baseline + execution
 
@@ -73,10 +73,11 @@ N/A — no screen changes; only printed lines of a command.
 ## Verification
 
 Result: Pending
+Evidence: On 24 Dec 2026, with `a3ee395e0` as the base: the 24 test files and test that reach the changed code passed, 1,083 tests. The quick check passed every gate and named one plan fault, the second reader. The rest shard failed `source-freshness` (HTTP 403 on this machine) and named that fault and four `regression first` lines: the earlier commits of batch 91 on this branch change the same files, so each row of this plan is judged against them. With the head before this plan as the base (`0d89a05a4`), the commit order check printed `None` and the red proof gave `bad: 0` for the four rows. `hook_work.py` gave counts at or under the base and CPU inside the band for stop, pre-push, session and guard. The plan check does not change, and no plan in `features/` holds an `N/A — unchanged:` pair, so no plan is newly refused.
 E2E: N/A — no user journey; the tests run the real `git` and the real command.
 Real service: N/A — the changed code calls no outside service; it reads Git and local session logs.
 AI calls: N/A — no model call in the changed code.
-Retro: Pending
+Retro: batch 91 stated as a limit that a call moved to the background was not told apart, so a call with no reply was recorded → `tests/test_real_service.py::test_a_call_that_moved_to_the_background_gives_no_record`. No new rule or check is needed.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
