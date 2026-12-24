@@ -19,7 +19,7 @@ from test_debt_update import NO_GATES, recorded_update
 from test_printed_steps import merged, on_base, repairable, run_the_printed_setup
 from test_submodule_sync import linked_submodule_checkout
 from test_update_base import update_result
-from test_update_pr import BRANCH, FakeGh
+from test_update_pr import BRANCH, FakeGh, newer_release
 from test_update_pr_hygiene import built, gh, remote_branch, world
 from test_update_release_order import NO_NEWER, READY, ROWS, in_row
 from test_update_runner import install_hook
@@ -269,6 +269,9 @@ def test_the_steps_of_update_end_with_the_edits_in_the_tree(
     """From the refusal of `update` to its next run, with no other step."""
     _, target, _ = feature
     in_row(feature, monkeypatch, ROWS["1"])
+    built = git(target, "rev-parse", BRANCH)
+    git(target, "branch", "-qD", BRANCH)
+    assert update_checkout.set_update_branch(target, built, "")
     linked = target.parent / "linked"
     git(target, "worktree", "add", "-q", str(linked), BRANCH)
     (linked / "project.txt").write_text("an edit\n")
@@ -294,6 +297,30 @@ def test_the_step_for_edits_never_drops_a_commit_of_a_person(
     follow(update_result(target))
     assert update_runner.apply_update(target) == 0
     assert ROWS[name].says in update_result(target)
+    assert git(target, "rev-parse", BRANCH) == kept
+    assert (linked / "project.txt").read_text() == "an edit\n"
+
+
+def test_edits_beside_an_amended_update_commit_never_drop_it(
+    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A person amends a fix into the update commit and leaves one more edit; each run keeps the commit on a branch."""
+    source, target, _ = feature
+    newer_release(source, monkeypatch, "first update")
+    assert update_runner.apply_update(target) == 0
+    linked = target.parent / "linked"
+    git(target, "worktree", "add", "-q", str(linked), BRANCH)
+    (linked / "fix.txt").write_text("a fix\n")
+    git(linked, "add", "fix.txt")
+    git(linked, "commit", "-q", "--no-verify", "--amend", "--no-edit")
+    kept = git(target, "rev-parse", BRANCH)
+    (linked / "project.txt").write_text("an edit\n")
+    newer_release(source, monkeypatch, "second update")
+    assert update_runner.apply_update(target) == 0
+    printed = update_result(target)
+    assert f"{linked} holds unfinished work. Preserve its commits" in printed
+    follow(printed.replace("`python3 .hooks/hard-eng.py update`", ""))
+    assert update_runner.apply_update(target) == 0
     assert git(target, "rev-parse", BRANCH) == kept
     assert (linked / "project.txt").read_text() == "an edit\n"
 
