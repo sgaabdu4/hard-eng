@@ -175,8 +175,19 @@ def tool_blocks(data: bytes, mark: bytes) -> Iterator[tuple[JsonObject, JsonObje
                 yield entry, block
 
 
-def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
-    """The start time of the tool's last call in a Claude Code log that has a result, and whether the host did not mark that result as an error; None when no call has one. Only the harness's call and result blocks count, never text."""
+def _moved_to_background(block: JsonObject) -> bool:
+    """True when the result is Claude Code's note of a call that it moved to the background, not the reply of the tool."""
+    content = block.get("content")
+    if isinstance(content, list):
+        content = next((b.get("text") for b in content if isinstance(b, dict)), "")
+    head = str(content).partition("\n")[0]
+    return head.startswith('MCP tool "') and (
+        " the background as task " in head or '" started server-side task ' in head
+    )
+
+
+def last_call(data: bytes, tool: str) -> tuple[str, str] | None:
+    """The start time of the tool's last call in a Claude Code log that has a result, and why that result is no reply of the tool, empty when it is one; None when no call has a result. Only the harness's call and result blocks count, never text."""
     started: dict[object, str] = {}
     found = None
     for entry, block in tool_blocks(data, tool.encode()):
@@ -187,7 +198,12 @@ def last_call(data: bytes, tool: str) -> tuple[str, bool] | None:
             kind == ("user", "tool_result")
             and (at := started.get(block.get("tool_use_id"))) is not None
         ):
-            found = at, block.get("is_error") in (None, False)
+            fault = ""
+            if block.get("is_error") not in (None, False):
+                fault = "returned an error"
+            elif _moved_to_background(block):
+                fault = "moved to the background and the log does not hold its reply"
+            found = at, fault
     return found
 
 

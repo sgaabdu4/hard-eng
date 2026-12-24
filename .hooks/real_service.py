@@ -74,7 +74,7 @@ def command(args: Namespace) -> int:
 
 
 def _session_call(root: Path, tool: str) -> str:
-    """When this session's log shows that the MCP tool's last call started, for a call after the head commit, with no code change left open, that the host did not mark as an error; ValueError says why none counts."""
+    """When this session's log shows that the MCP tool's last call started, for a call after the head commit, with no code change left open, whose result is the reply of the tool and has no error mark; ValueError says why none counts."""
     from capture_fresh import status_entries
     from person_words import cited_log, last_call
 
@@ -83,9 +83,9 @@ def _session_call(root: Path, tool: str) -> str:
         raise ValueError("no Claude Code log of this session was found")
     if (call := last_call(data, tool)) is None:
         raise ValueError(f"this session's log holds no returned call of {tool}")
-    at, returned = call
-    if not returned:
-        raise ValueError(f"the last call of {tool} returned an error")
+    at, fault = call
+    if fault:
+        raise ValueError(f"the last call of {tool} {fault}")
     raw = _git(root, "status", "--porcelain=v1", "-z", "-uall") or ""
     for _, edit in status_entries(raw):
         if not edit.endswith(".md"):
