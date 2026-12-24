@@ -845,6 +845,13 @@ fn a_test_can_hold_risky_code_and_code_that_the_scanner_cannot_read_is_named() -
         &said(&repo, "check", 0)?,
         &["risky-code: opengrep could not read the code at app.py:5\n"],
     );
+    let pickled =
+        "import pickle\n\n\ndef load(data: bytes) -> object:\n    return pickle.loads(data)\n";
+    write(&repo.root, "load.py", pickled)?;
+    let heard = run(&repo, "check")?.stdout;
+    let heard = String::from_utf8(heard)?;
+    assert!(!heard.contains("avoid-pickle"), "{heard}");
+    fs::remove_file(repo.root.join("load.py"))?;
     write(&repo.root, "app.py", &format!("{newer}\n\n{FLASK}"))?;
     has(
         &said(&repo, "check", 1)?,
@@ -896,6 +903,59 @@ fn rules_of_one_name_all_run_and_another_file_of_the_change_takes_none_away() ->
             "shop.py:12 python.flask.security.injection.tainted-sql-string",
             "shop.py:13 python.lang.security.insecure-hash-algorithm-md5",
         ],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_risky_setup_of_a_server_is_a_finding_in_each_kind_of_file() -> Tested {
+    let repo = project("lang-deploy", &[])?;
+    let docker = "FROM alpine:3.20\nUSER root\nCMD [\"sh\"]\n";
+    let bucket = "resource \"aws_s3_bucket\" \"logs\" {\n  bucket = \"logs\"\n  acl    = \"public-read\"\n}\n";
+    let pod = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: web\nspec:\n  hostNetwork: true\n  containers:\n    - name: web\n      image: nginx:1.27\n      securityContext:\n        privileged: true\n";
+    for (file, text, wanted) in [
+        (
+            "Dockerfile",
+            docker,
+            "Dockerfile:2 dockerfile.security.last-user-is-root",
+        ),
+        (
+            "web/Dockerfile.dev",
+            docker,
+            "web/Dockerfile.dev:2 dockerfile.security.last-user-is-root",
+        ),
+        (
+            "web/api.dockerfile",
+            docker,
+            "web/api.dockerfile:2 dockerfile.security.last-user-is-root",
+        ),
+        (
+            "web/Containerfile",
+            docker,
+            "web/Containerfile:2 dockerfile.security.last-user-is-root",
+        ),
+        (
+            "cloud/main.tf",
+            bucket,
+            "cloud/main.tf:3 terraform.lang.security.s3-public-read-bucket",
+        ),
+        (
+            "cloud/web.yml",
+            pod,
+            "cloud/web.yml:6 yaml.kubernetes.security.hostnetwork-pod",
+        ),
+    ] {
+        write(&repo.root, file, text)?;
+        has(&said(&repo, "check", 1)?, &[wanted, "(risky-code)"]);
+        fs::remove_file(repo.root.join(file))?;
+    }
+    let safe = docker.replace("USER root", "USER nobody");
+    write(&repo.root, "Dockerfile", &safe)?;
+    write(&repo.root, "docs/kinds.yml", "kind: Pod\nimage: x\n")?;
+    write(&repo.root, "Dockerfiles.txt", docker)?;
+    has(
+        &said(&repo, "check", 0)?,
+        &["4 passed here, 0 failed, 0 owed"],
     );
     Ok(())
 }
