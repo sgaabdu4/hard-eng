@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import subprocess
 import sys
 import threading
@@ -200,8 +199,6 @@ KINDS = {".toml": "TOML", ".yaml": "YAML", ".yml": "YAML"}
 KEPT: dict[str, dict[tuple[str, ...], object]] = {}
 MAKING: dict[str, dict[tuple[str, ...], threading.Lock]] = {}
 MAKING_LOCK = threading.Lock()
-JSONC = re.compile(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', re.DOTALL)
-TRAILING_COMMA = re.compile(r",(\s*[}\]])")
 # A file watcher answers late on a busy Mac; a listing gains nothing from it.
 GIT_LISTING = ("git", "-c", "core.fsmonitor=")
 SANDBOX_UV_CACHE = "HARD_ENG_SANDBOX_UV_CACHE"
@@ -818,71 +815,6 @@ def dependency_free(directory: Path) -> bool:
         isinstance(manifest, dict)
         and not manifest.get("workspaces")
         and not any(manifest.get(key) for key in fields)
-    )
-
-
-def expanded(value: object) -> bool:
-    if isinstance(value, dict):
-        return bool(value)
-    return isinstance(value, list) and any(expanded(item) for item in value)
-
-
-def json_text(
-    value: object, layout: tuple[str, int, int], indent: str = "", used: int = 0
-) -> str:
-    unit, tab, width = layout
-    if isinstance(value, list) and not expanded(value):
-        flat = json.dumps(value, separators=(", ", ": "))
-        if used + len(flat) <= width:
-            return flat
-    if not isinstance(value, (dict, list)) or not value:
-        return json.dumps(value)
-    inner = indent + unit
-    entries = (
-        [(f"{json.dumps(key)}: ", item) for key, item in value.items()]
-        if isinstance(value, dict)
-        else [("", item) for item in value]
-    )
-    last = len(entries) - 1
-    body = ",\n".join(
-        inner
-        + head
-        + json_text(
-            item,
-            layout,
-            inner,
-            len((inner + head).expandtabs(tab)) + (index < last),
-        )
-        for index, (head, item) in enumerate(entries)
-    )
-    opening, closing = "{}" if isinstance(value, dict) else "[]"
-    return f"{opening}\n{body}\n{indent}{closing}"
-
-
-def biome_formatters(
-    path: Path, seen: set[Path]
-) -> tuple[dict[str, int | str], dict[str, int | str]]:
-    """The formatter and json.formatter options of a Biome file after the local files it extends."""
-    path = path.resolve()
-    if path in seen or not path.is_file():
-        return {}, {}
-    seen.add(path)
-    try:
-        text = JSONC.sub(lambda match: match[1] or "", path.read_text())
-        config = json.loads(TRAILING_COMMA.sub(r"\1", text))
-    except (OSError, ValueError):
-        return {}, {}
-    extends = config.get("extends", [])
-    formatter: dict[str, int | str] = {}
-    own: dict[str, int | str] = {}
-    for name in [extends] if isinstance(extends, str) else extends:
-        if not isinstance(name, str):
-            continue
-        inherited = biome_formatters(path.parent / name, seen)
-        formatter, own = {**formatter, **inherited[0]}, {**own, **inherited[1]}
-    return (
-        {**formatter, **config.get("formatter", {})},
-        {**own, **config.get("json", {}).get("formatter", {})},
     )
 
 
