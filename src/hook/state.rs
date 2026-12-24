@@ -55,7 +55,7 @@ impl Slot {
         Slot::of("turn-other-base", session.as_bytes())
     }
 
-    /// The tree at the start of one session, and the commit after a space.
+    /// The tree at the start of one session, and the commit after a space. `RESUMED` stands for the tree of a session that went on.
     pub(super) fn start(session: &str) -> Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
@@ -271,6 +271,8 @@ impl Subject<'_> {
             jobs::TEST_RULES,
             jobs::DART_TEST,
             jobs::DART_COVERED,
+            jobs::PY_TEST,
+            jobs::PY_COVERED,
         ]
         .into_iter()
         .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))
