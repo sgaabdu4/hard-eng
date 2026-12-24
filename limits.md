@@ -394,6 +394,20 @@ The others have limits:
 - When the merge base holds an eval or a record that cannot be read, only the floors are judged.
 - When the eval of a feature is gone, a file with the same text at a new path counts as moved. Nothing is refused when each file also changed, holds less than 32 bytes, went to another project of the repository, or was copied in an earlier change. The `allow` line then names the eval and its floors.
 
+## Limits of a run against a real service
+
+- Code that calls a service and has no `service` row is not found. A row that is removed or gets another kind asks for nothing, and only the review sees that.
+- The program cannot see which service or environment a script or an MCP call reached. It refuses only the whole names `production`, `prod`, `prd` and `live` in the row, so `production-eu` passes. A script that does not read `HARD_ENG_SERVICE_ENVIRONMENT` can call production.
+- The record says what the script reported. A script that reports a call that it did not make passes, and so does a script that talks to a stand-in. The review reads the script.
+- The environment of the person goes to the script. A variable such as a proxy or a base address can point the script at a stand-in, and so can a `.env` file or a `preload` of `bunfig.toml`, which Bun reads by itself.
+- A record stays good when something changes that the script does not import: a file that it reads by its path, `.env`, `bunfig.toml`, an installed package, the lock file, a generated file that Git ignores, or the service itself.
+- A row that the base holds unchanged needs no run, also when its script or the code that it calls changed since.
+- A record of an MCP call holds while the row is the same, so a later change of the code does not ask for a new call.
+- An MCP tool that tells an error as a normal answer counts as a success. Claude Code starts `PostToolUse` only after a tool that succeeded, except for a hook in managed settings, which also gets some failed calls with the error as text. So do not install this hook as a managed setting.
+- A call in Antigravity writes no record: its documentation does not say that the event of a failed MCP call carries an error.
+- A record lies on the machine that made the run. A merge from another machine, or from CI, asks for a new run.
+- A person or a program that writes a file in `services/` of the data folder with the right digests is not told apart from the program.
+
 ## Review command limits
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
