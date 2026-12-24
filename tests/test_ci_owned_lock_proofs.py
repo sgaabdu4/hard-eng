@@ -33,7 +33,7 @@ def project(
     depends: bool = False,
     lockless: bool = False,
     generated: bool = False,
-) -> list:
+) -> list[gate_config.Group]:
     def command(name: str, role: str) -> dict[str, object]:
         return {"name": f"{role}", "role": role, "command": [name]}
 
@@ -57,13 +57,14 @@ def project(
     for test in TESTS.values():
         (root / test).parent.mkdir(parents=True, exist_ok=True)
         (root / test).write_text("def test_x(): ...\n")
-    return packages
+    text = (root / "hard-eng.gates.json").read_text()
+    return gate_config.config_groups(gate_config.parse_config(text))
 
 
 def run(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
-    packages: list,
+    packages: list[gate_config.Group],
     failed: list[str],
     installs: dict[str, bool],
     paths: list[str],
@@ -154,7 +155,13 @@ def test_only_a_proof_with_its_own_passed_install_runs(
     shape: Shape,
     reached: list[str],
 ) -> None:
-    packages = project(tmp_path, **shape)
+    packages = project(
+        tmp_path,
+        language=shape.get("language", "python"),
+        depends=shape.get("depends", False),
+        lockless=shape.get("lockless", False),
+        generated=shape.get("generated", False),
+    )
     stray = "tests/test_stray.py"
     paths = [*BOTH, stray]
     assert run(tmp_path, monkeypatch, packages, failed, installs, paths) == reached
