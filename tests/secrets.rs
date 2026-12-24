@@ -684,7 +684,11 @@ fn the_first_scan_has_the_pattern_of_each_rule_and_no_filter() -> Result<(), Box
         ] })
     );
 
-    for list in ["[]", "{", r#"[{"id":"a","pattern":"b","confidence":"low","visible":true}]"#] {
+    for list in [
+        "[]",
+        "{",
+        r#"[{"id":"a","pattern":"b","confidence":"low","visible":true}]"#,
+    ] {
         project.answer("rules.json", list)?;
         says(&project.scan(&change), "list of its rules");
     }
