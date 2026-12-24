@@ -74,6 +74,8 @@ mod design_parts;
 mod design_project;
 #[path = "../design_styles.rs"]
 mod design_styles;
+#[path = "../design_yes.rs"]
+mod design_yes;
 #[path = "../evals.rs"]
 mod evals;
 #[path = "../fallow.rs"]
