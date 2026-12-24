@@ -57,8 +57,10 @@ pub fn marked_block() -> String {
     wrap(BODY)
 }
 
+/// Only the words count, because a formatter adds blank lines and wraps long ones.
 fn end_marker(body: &str) -> String {
-    let digest = sha256_hex(body.as_bytes());
+    let words: Vec<&str> = body.split_whitespace().collect();
+    let digest = sha256_hex(words.join(" ").as_bytes());
     format!(
         "{END_MARK} sha256:{} -->",
         digest.get(..16).unwrap_or(&digest)
@@ -70,7 +72,7 @@ fn failed(error: GitError) -> InstallError {
 }
 
 fn wrap(body: &str) -> String {
-    format!("{START}\n{body}{}\n", end_marker(body))
+    format!("{START}\n\n{body}\n{}\n", end_marker(body))
 }
 
 #[derive(Debug)]
