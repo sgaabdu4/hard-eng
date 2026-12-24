@@ -151,6 +151,41 @@ fn a_package_with_no_dependency_needs_no_install_and_one_with_a_dependency_does(
 }
 
 #[test]
+fn a_faulty_project_file_is_refused_by_each_command_that_judges_a_change() -> Tested {
+    let repo = one("one-package-project-file")?;
+    cover(&repo)?;
+    for (content, told) in [
+        (
+            "{\"schema_version\": 1, \"base\": \"main\"}",
+            "unknown field",
+        ),
+        (
+            "{\"schema_version\": 2}",
+            "schema_version 2 is not supported",
+        ),
+        ("{", "EOF"),
+        (
+            "{\"schema_version\": 1, \"deploy_units\": [{\"name\": \"a\", \"path\": \"../a\"}]}",
+            "needs a name and a path inside the project",
+        ),
+    ] {
+        write(&repo.root, "hard-eng.json", content)?;
+        for command in ["check", "verify", "jobs"] {
+            let heard = said(&repo, command, 1)?;
+            assert!(
+                heard.contains("hard-eng.json is not valid: ")
+                    && heard.contains(told)
+                    && heard.contains("Next step: correct hard-eng.json"),
+                "{command} {content}: {heard}"
+            );
+        }
+    }
+    write(&repo.root, "hard-eng.json", "{\"schema_version\": 1}\n")?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
 fn each_job_refuses_its_planted_fault_in_the_one_package() -> Tested {
     let repo = one("one-package-faults")?;
     let clean = fs::read_to_string(repo.root.join("src/money.ts"))?;
