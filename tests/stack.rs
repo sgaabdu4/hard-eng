@@ -181,35 +181,55 @@ fn a_start_that_fails_shows_the_reason_without_a_key_and_runs_nothing() -> Teste
     Ok(())
 }
 
-#[test]
-fn an_interrupt_stops_the_program_and_the_stack() -> Tested {
-    let project = supabase("stack-interrupt")?;
+/// Sends the signal when the log shows the line, and gives the signal that ended the run.
+fn interrupted(
+    project: &Project,
+    words: &[&str],
+    line: &str,
+    signal: &str,
+) -> Result<Option<i32>, Box<dyn std::error::Error>> {
     let mut run = project
-        .command(&[
-            "--",
-            "sh",
-            "-c",
-            "echo program >>\"$STATE/log\"; exec sleep 60",
-        ])?
+        .command(words)?
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()?;
     let end = Instant::now() + Duration::from_secs(30);
-    while !fs::read_to_string(project.state.join("log"))
-        .unwrap_or_default()
-        .contains("program")
-    {
-        assert!(Instant::now() < end, "the program never started");
+    while !project.log().lines().any(|held| held == line) {
+        assert!(Instant::now() < end, "{line} never came");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let interrupt = std::process::Command::new("kill")
-        .args(["-INT", &run.id().to_string()])
+    let sent = std::process::Command::new("kill")
+        .args([signal, &run.id().to_string()])
         .status()?;
-    assert!(interrupt.success());
-    let status = run.wait()?;
-    assert_eq!(status.signal(), Some(2), "{status:?}");
+    assert!(sent.success());
+    Ok(run.wait()?.signal())
+}
+
+#[test]
+fn an_interrupt_stops_the_program_and_the_stack() -> Tested {
+    let project = supabase("stack-interrupt")?;
+    let program = [
+        "--",
+        "sh",
+        "-c",
+        "echo program >>\"$STATE/log\"; exec sleep 60",
+    ];
+    let ended = interrupted(&project, &program, "program", "-INT")?;
+    assert_eq!(ended, Some(2), "{}", project.log());
     assert!(project.log().contains("supabase stop\n"));
     assert!(!project.has("running"));
+    Ok(())
+}
+
+#[test]
+fn a_cancel_while_the_stack_starts_stops_it_and_runs_nothing() -> Tested {
+    let project = supabase("stack-cancel")?;
+    project.mark("start-hangs", "")?;
+    let ended = interrupted(&project, &PROGRAM, "starting", "-TERM")?;
+    let log = project.log();
+    assert_eq!(ended, Some(15), "{log}");
+    assert!(log.contains("supabase stop\n"), "{log}");
+    assert!(!log.contains("program"), "{log}");
     Ok(())
 }
 
