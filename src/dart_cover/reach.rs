@@ -280,7 +280,7 @@ impl<'t> Walk<'t> {
             }
             "if_statement" | "if_element" | "for_statement" | "while_statement"
             | "do_statement" | "try_statement" | "finally_clause" | "for_element" => {
-                self.branches(node, owner, class);
+                self.branches(node, owner, class, text);
             }
             "catch_clause" => {
                 let own = self.region(start(node), Kind::Label, owner);
@@ -436,7 +436,7 @@ impl<'t> Walk<'t> {
         }
     }
 
-    fn branches(&mut self, node: Node<'t>, owner: Owner, class: Option<usize>) {
+    fn branches(&mut self, node: Node<'t>, owner: Owner, class: Option<usize>, text: &str) {
         let mut cursor: TreeCursor<'t> = node.walk();
         let choice = node.kind().starts_with("if_").then_some(node);
         let mut more = cursor.goto_first_child();
@@ -446,7 +446,7 @@ impl<'t> Walk<'t> {
                 Some("consequence" | "alternative" | "body") => true,
                 _ => part.kind() == "block",
             };
-            let row = taken.then(|| arm_row(node, part)).flatten();
+            let row = taken.then(|| arm_row(node, part, text)).flatten();
             let own = if let Some(row) = row {
                 let kind = match (part.kind(), cursor.field_name()) {
                     ("block", _) => Kind::Block,
