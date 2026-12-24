@@ -147,7 +147,8 @@ fn verdict(
         if let Some(detail) = differs(held, known) {
             add(Word::Differs, detail);
         }
-        is_late |= known.malware.contains(&held.version);
+        is_late |= known.malware.contains(&held.version)
+            || word == Word::NotKnown && known.faults.contains_key(&held.version);
         if held.kind == Kind::Package && !known.judged.contains(&held.version) {
             unjudged.insert(format!("{key} {}", held.version));
         }
@@ -282,7 +283,7 @@ fn told(held: &Held, verdict: Verdict, known: &Known) -> (Word, String) {
                 listed(&faults)
             ),
         ),
-        Verdict::NotKnown(why) => (Word::NotKnown, format!(": {why}")),
+        Verdict::NotKnown(why) => (Word::NotKnown, format!(": {why}{stays}")),
     }
 }
 
