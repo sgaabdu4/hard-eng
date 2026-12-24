@@ -482,6 +482,16 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
                 named,
                 added: lines.clone(),
             });
+            if let Some(text) = without_zeros(&text) {
+                let copy = read_as_is(&text);
+                write(folder, &format!("n/{}", files.len()), &copy)?;
+                files.push(File {
+                    path: path.to_owned(),
+                    size: copy.len() as u64,
+                    named: false,
+                    added: None,
+                });
+            }
         }
     }
     Ok(files)
@@ -639,6 +649,29 @@ fn unicode(bytes: Vec<u8>) -> Result<Vec<u8>, &'static str> {
         Ok(text) if odd.is_empty() => Ok(text.into_bytes()),
         _ => Err(WRONG),
     }
+}
+
+// UTF-16 text with no byte order mark, in either order and at any place of a file: the scanner reads
+// it only where it guesses right. `None` where no eight characters have a zero between them.
+fn without_zeros(bytes: &[u8]) -> Option<Vec<u8>> {
+    let is_text = |byte: &u8| byte.is_ascii_graphic() || byte.is_ascii_whitespace();
+    let is_wide = |run: &[u8]| {
+        let mut zeros = run.iter().skip(1).step_by(2);
+        zeros.all(|byte| *byte == 0) && run.iter().step_by(2).all(is_text)
+    };
+    if !bytes.windows(15).any(is_wide) {
+        return None;
+    }
+    let mut text = Vec::new();
+    for run in bytes.chunk_by(|one, next| (*one == 0) == (*next == 0)) {
+        match run {
+            [0] => {}
+            // Two zeros end a text, so they keep it apart from the next one.
+            [0, ..] => text.push(b'\n'),
+            _ => text.extend_from_slice(run),
+        }
+    }
+    Some(text)
 }
 
 // `None` when every line with text changed.
