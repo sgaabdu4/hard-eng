@@ -122,6 +122,9 @@ QUESTION_REFERENCES = {
     "hosted-env-sources": "/tmp/project/.agents/skills/he/references/env-config.md",
     "nightly-e2e-rules": "/tmp/project/.agents/skills/e2e/references/audit-nightly.md",
     "e2e-server-only-failure": "/tmp/project/.agents/skills/e2e/references/server-only.md",
+    "update-removed-lines": "/tmp/project/.agents/skills/he/references/requirements.md",
+    "debt-record-switch-off": "/tmp/project/.agents/skills/he/references/switch-offs.md",
+    "traefik-network-label": "/tmp/project/.agents/skills/he/references/env-config.md",
 }
 
 
