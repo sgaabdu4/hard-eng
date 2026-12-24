@@ -147,7 +147,7 @@ Execution: One builder. Order: this plan, all red tests, then one fix commit for
 - Existing tests: `tests/test_plan_order.py`, `tests/test_plan_order_pin.py`, `tests/test_plan_order_join.py`, `tests/test_plan_order_release.py`, `tests/test_plan_order_gitlab_release.py`, `tests/test_independent_failures.py`, `tests/test_row_rule_invariants.py`, `tests/test_format_only_ui.py`, `tests/test_fold.py` and the `tests/test_regression_red*.py` files reach the changed functions. No expected value changes.
 - Other callers: `fold` calls `row_first_change` and `first_test_commit`; its decision says what it keeps apart.
 - Cost: the repair reads run only after a refusal. The moved-test rule reads the old plan text for a row whose test the branch adds; it reads files and commits only when the old plan names that test at another path.
-- Size: `.hooks/plan_order.py` has 986 lines, `.hooks/plan_order_full.py` 655, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 939 and `.hooks/py_test_boundaries.py` 710.
+- Size: `.hooks/plan_order.py` has 991 lines, `.hooks/plan_order_full.py` 659, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 939 and `.hooks/py_test_boundaries.py` 710.
 - Shared reach: the work on #1807 landed first; this branch is rebased on it, and the fix of #1549 was written again on its code.
 - Paths outside the project: none.
 - Limit: when a language has no replay on the machine that checks, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
