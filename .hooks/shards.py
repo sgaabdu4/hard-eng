@@ -23,6 +23,7 @@ from shard_discovery import (
     discovered_files,
     override_given,
     pytest_addopts,
+    reporting_bases,
     runner_arguments,
 )
 
@@ -549,11 +550,7 @@ def collected(
         stderr=subprocess.STDOUT,
     )
     names = COLLECTED_FILE.findall(result.stdout)
-    bases = [
-        base
-        for base in (root / group["path"], *(root / group["path"]).parents)
-        if all((base / name).is_file() for name in names)
-    ]
+    bases = reporting_bases(root / group["path"], names)
     if (
         result.returncode not in (0, 5)
         or not bases
@@ -803,7 +800,9 @@ def merge_reports(root: Path, group: Group, gate: Gate, command: list[str]) -> N
             coverage.append(json.loads(kept[1].read_text()))
     directory = root / group["path"]
     merge_junit(tests, directory / report["tests"])
-    if stored := _load_shard_times(root, group, root):
+    names = [name for part in lists for name in part]
+    base = next(iter(reporting_bases(directory, names)), root)
+    if stored := _load_shard_times(root, group, base):
         from shard_times import name_slow_files
 
         name_slow_files(stored, lists, directory / report["tests"])
