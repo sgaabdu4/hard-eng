@@ -88,6 +88,10 @@ The CI form of a row does not change: existing tests and installed plans hold ro
 
 ## Acceptance + steps
 
+- [x] Regression: a plan line that only names a skip mark was held (#1472) → `tests/test_plan_skip_marks.py::test_a_line_that_only_names_the_mark_passes`; fixes `.hooks/plan_marks.py`
+- [x] Regression: a promise of a later check with nothing registered passed (#1392) → `tests/test_turn_promises.py::test_a_promise_with_nothing_registered_is_held`; fixes `.hooks/turn_promises.py`
+- [x] Regression: a new `Proposal` row with a yes that nobody gave passed (#1728) → `tests/test_proposal_owner_words.py::test_a_new_yes_of_the_user_is_compared`; fixes `.hooks/decision_lines.py` and `.hooks/plan_coverage.py`
+- [x] Regression: two messages sent the agent to the person first (#1798) → `tests/test_own_test_project.py::test_the_messages_ask_the_person_only_when_no_project_is_named`; fixes `.hooks/plan_runs.py`
 - [x] #1472: a plan line that holds the skip mark only in a code span or in quotes passes Stop; quoted labels of 1, 2 and 3 characters pair with their own closing quote → `tests/test_plan_skip_marks.py::test_a_line_that_only_names_the_mark_passes`
 - [x] #1472: a real skip line is held in each form that the plan check reads → `tests/test_plan_skip_marks.py::test_a_real_skip_is_still_held`
 - [x] #1472: a turn with no skip mark in a plan loads no new module → `tests/test_plan_skip_marks.py::test_the_readers_load_only_for_their_case`
@@ -121,8 +125,9 @@ N/A — no screen changes.
 Result: Pending
 Evidence: The promise rule read each paragraph of the Markdown files of this repository and its two skill submodules as a last message: 39,207 paragraphs, none held. Claude Code 2.1.357 ran on this machine against a local stand-in for the model and gave 5 Stop inputs; the rule held the 2 with both lists empty and passed the one with a background command and the 2 with a wake-up. A count on installed private projects is owed.
 Attack on #1472: 20 made-up plan lines ran through the reader. One real skip passed: a checkbox row whose only proof was a quoted mark. It is held now. A mark in a code span inside a table row still passes, because the plan check reads no table row.
-Attack on #1392: 57 made-up last messages ran through the rule. Four near misses, a habit and a reported text, were held; they pass now.
-Attack on #1728: a row that only mentioned `AGENTS.md` after another place passed. It is compared now.
+Attack on #1392: 58 made-up last messages ran through the rule. Four near misses, a habit and a reported text, were held; they pass now.
+Attack on #1728: a row that only mentioned `AGENTS.md` after another place passed. It is compared now. On this repository the reader compares 8 rows in 68 plans, and each holds quoted words. A count on installed private projects is owed.
+The requirements file was over the size that Codex reads, so the detail of the real-run record moved to `plan-checks.md#real-run-record`, and three sentences that HE-REAL-SERVICE-RUN says twice left.
 Rule text removed from `AGENTS.md`: `Explain additions in updates` (the line "Before done" asks to report expansion) and `apply publication privacy` in the issue line (the privacy line covers each publication). HE Build lost `continue independent authorized work`, which its new line says directly.
 Two tests of `tests/test_push_text_checks.py` and one smudge test of `tests/test_pr_text_local.py` fail on this machine, on the base commit too.
 The Writing Great Skills Reader did not read the changed texts: the builder may start no agent. That read is owed.
