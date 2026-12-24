@@ -118,7 +118,11 @@ fn compared(
     Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
 }
 
-const CLEAN: [(&str, &str); 14] = [
+const CLEAN: [(&str, &str); 15] = [
+    (
+        "/slide",
+        "<div style='width:300px;animation:slide linear both;animation-timeline:scroll()'>a</div><div style='height:3000px'></div>",
+    ),
     (
         "/scroll",
         "<div style='overflow:auto;width:300px'><div class=wide>a</div></div>",
