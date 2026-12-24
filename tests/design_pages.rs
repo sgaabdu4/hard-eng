@@ -1,0 +1,134 @@
+mod scratch;
+mod screens;
+mod ws;
+
+use hard_eng::record::Outcome;
+use screens::{Fine, based, check, put};
+use serde_json::{Value, json};
+use std::fs;
+
+const UI: &str = "packages/shared/src/ui";
+const APP: &str = "packages/app-one/src/app";
+const FRAME: &str = "export function PageFrame() {\n  return <main />;\n}\n";
+const DRAWN: &str = "export default function Page() {\n  return <div>bill</div>;\n}\n";
+const FRAMED: &str = "import { PageFrame } from \"../../../../shared/src/ui/templates/page-frame\";\nexport default function Page() {\n  return (\n    <PageFrame>\n      <div>bill</div>\n    </PageFrame>\n  );\n}\n";
+
+fn folders() -> Value {
+    json!({
+        "pages": [APP, "packages/shared/web/src/routes", "packages/shared/docs/src/pages"],
+        "library": [UI],
+    })
+}
+
+fn base_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("packages/app-one/next.config.mjs", "export default {};\n"),
+        ("packages/shared/src/ui/templates/page-frame.tsx", FRAME),
+        ("packages/app-one/src/app/old/page.tsx", DRAWN),
+        ("packages/app-one/src/app/moving/page.tsx", DRAWN),
+    ]
+}
+
+fn page(route: &str) -> String {
+    format!("{APP}/{route}/page.tsx")
+}
+
+#[test]
+fn a_new_page_that_uses_no_template_blocks_and_an_old_one_is_counted() -> Fine {
+    let repo = based("design-page-new", &folders(), &base_files())?;
+    put(&repo, &page("billing"), DRAWN)?;
+    repo.append(&page("old"), "export const seen = true;\n")?;
+    fs::create_dir_all(repo.root.join(APP).join("moved"))?;
+    fs::rename(repo.root.join(page("moving")), repo.root.join(page("moved")))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{} page-template", page("billing"))],
+        "{}",
+        ran.said
+    );
+    assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
+    let told = ran.told();
+    assert!(
+        told.contains("Use PageFrame (packages/shared/src/ui/templates/page-frame.tsx)"),
+        "{}",
+        ran.said
+    );
+    assert!(told.contains("2 old pages"), "{}", ran.said);
+
+    repo.edit(&page("billing"), |_| FRAMED.to_owned())?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_template_counts_through_a_layout_a_local_part_and_the_index_of_a_package() -> Fine {
+    let repo = based("design-page-through", &folders(), &base_files())?;
+    let index = "export * from \"./ui/templates/page-frame\";\n";
+    repo.append("packages/shared/src/index.ts", index)?;
+    put(&repo, &page("layout"), DRAWN)?;
+    put(&repo, &format!("{APP}/layout/layout.tsx"), "import { PageFrame } from \"../../../../shared/src/ui/templates/page-frame\";\nexport default function Layout({ children }) {\n  return <PageFrame>{children}</PageFrame>;\n}\n")?;
+    put(&repo, &page("local"), "import { View } from \"./view\";\nexport default function Page() {\n  return <View />;\n}\n")?;
+    put(&repo, &format!("{APP}/local/view.tsx"), "import { PageFrame } from \"@fixture/shared\";\nexport function View() {\n  return (\n    <PageFrame>\n      <div />\n    </PageFrame>\n  );\n}\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_page_that_cannot_be_followed_is_named_as_not_judged_and_does_not_block() -> Fine {
+    let repo = based("design-page-unread", &folders(), &base_files())?;
+    put(&repo, &page("alias"), "import { Card } from \"@nowhere/card\";\nexport default function Page() {\n  return (\n    <div>\n      <Card />\n    </div>\n  );\n}\n")?;
+    put(&repo, &page("computed"), "export default async function Page({ name }) {\n  const view = await import(`./${name}`);\n  return <div>{view.text}</div>;\n}\n")?;
+    put(&repo, &page("outside"), "import { SignIn } from \"react\";\nexport default function Page() {\n  return <SignIn />;\n}\n")?;
+    put(&repo, &page("away"), "import { redirect } from \"next/navigation\";\nexport default function Page() {\n  redirect(\"/\");\n}\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    let told = ran.told();
+    for (route, why) in [
+        ("alias", "@nowhere/card"),
+        ("computed", "computed"),
+        ("outside", "outside the project"),
+    ] {
+        assert!(
+            told.lines().any(|line| line.contains(&page(route)) && line.contains(why)),
+            "{route}: {}",
+            ran.said
+        );
+    }
+    assert!(!told.contains(&page("away")), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_svelte_and_an_astro_page_use_a_template_of_their_own_kind() -> Fine {
+    let mut files = base_files();
+    files.extend([
+        ("packages/shared/web/svelte.config.js", "export default {};\n"),
+        ("packages/shared/docs/astro.config.mjs", "export default {};\n"),
+        ("packages/shared/src/ui/templates/Shell.svelte", "<main><slot /></main>\n"),
+        ("packages/shared/src/ui/templates/Doc.astro", "<main><slot /></main>\n"),
+    ]);
+    let repo = based("design-page-svelte", &folders(), &files)?;
+    let svelte = "packages/shared/web/src/routes/about/+page.svelte";
+    let astro = "packages/shared/docs/src/pages/about.astro";
+    put(&repo, svelte, "<h1>About</h1>\n")?;
+    put(&repo, astro, "---\nconst title: string = \"About\";\n---\n<h1>{title}</h1>\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{astro} page-template"), format!("{svelte} page-template")],
+        "{}",
+        ran.said
+    );
+    let told = ran.told();
+    assert!(told.contains("Use Shell (") && told.contains("Use Doc ("), "{}", ran.said);
+
+    put(&repo, "packages/shared/web/src/routes/+layout.svelte", "<script lang=\"ts\">\n  import Shell from \"../../../src/ui/templates/Shell.svelte\";\n  let { children } = $props();\n</script>\n<Shell>{@render children()}</Shell>\n")?;
+    put(&repo, astro, "---\nimport Doc from \"../../../src/ui/templates/Doc.astro\";\n---\n<Doc>\n  <h1>About</h1>\n</Doc>\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    Ok(())
+}
