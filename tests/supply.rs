@@ -288,6 +288,24 @@ fn an_old_fault_is_counted_and_a_new_one_blocks() -> Fine {
 }
 
 #[test]
+fn one_run_names_each_faulty_package_and_the_release_that_fixes_it() -> Fine {
+    let repo = project("supply-all-faults")?;
+    lock(&repo, &[("left-pad", "1.3.0"), ("lodash", "4.17.20")])?;
+    let faults = format!("{LODASH} GHSA-one CWE-79\nleft-pad@1.3.0 GHSA-two CWE-79\n");
+    store_list(&repo, &faults, 0)?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    has(
+        &check(&repo)?,
+        false,
+        &[
+            "lodash@4.17.20: GHSA-one (HIGH), fixed in 99.0.0",
+            "left-pad@1.3.0: GHSA-two (HIGH), fixed in 99.0.0",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_second_faulty_version_of_a_package_is_new() -> Fine {
     let repo = based_on("supply-faults-second", &[("lodash", "4.17.20")])?;
     let faults = format!("{LODASH} GHSA-old CWE-79\nlodash@4.17.21 GHSA-old CWE-79\n");
