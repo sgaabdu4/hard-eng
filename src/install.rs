@@ -1,4 +1,5 @@
 mod hooks;
+mod push_hook;
 
 use crate::git::shown;
 use crate::tools::sha256_hex;
@@ -59,7 +60,9 @@ impl fmt::Display for InstallError {
 impl std::error::Error for InstallError {}
 
 pub struct Outcome {
-    pub written: Vec<&'static str>,
+    pub written: Vec<String>,
+    /// What the person must know about a file that was written.
+    pub note: String,
 }
 
 impl fmt::Display for Outcome {
@@ -68,7 +71,10 @@ impl fmt::Display for Outcome {
             write!(f, "hard-eng install: unchanged")
         } else {
             write!(f, "hard-eng install: wrote {}", self.written.join(", "))?;
-            if self.written.contains(&hooks::CODEX) {
+            if !self.note.is_empty() {
+                write!(f, "\n{}", self.note)?;
+            }
+            if self.written.iter().any(|name| name == hooks::CODEX) {
                 write!(f, "\n{}", hooks::TRUST)?;
             }
             Ok(())
@@ -102,9 +108,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut prepared = Prepared::default();
     for folder in [".claude", ".codex", ".agents"] {
-        if !is_folder(root, folder)? {
-            prepared.missing.push(root.join(folder));
-        }
+        refuse_no_folder(root, folder)?;
     }
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
@@ -117,67 +121,92 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         hooks::CODEX,
         hooks::ANTIGRAVITY,
     ] {
-        files.push((name, read(root, name)?));
-    }
-    let mut changes = Vec::new();
-    for (name, old) in &files {
+        let path = root.join(name);
+        let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
-        let new = match *name {
-            "AGENTS.md" => place(name, &marked_block(), text)?,
-            "AGENTS.override.md" if text.is_none() => continue,
-            "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
-            _ => hooks::place(name, text)?,
+        let new = match name {
+            "AGENTS.md" => Some(place(name, &marked_block(), text)?),
+            "AGENTS.override.md" if text.is_none() => None,
+            "AGENTS.override.md" => Some(place(name, &wrap(OVERRIDE_BODY), text)?),
+            _ => Some(hooks::place(name, text)?),
         };
-        if text != Some(new.as_str()) {
-            changes.push((*name, new, old.as_ref().map(|old| old.permissions.clone())));
+        let mode = old.as_ref().map(|old| old.permissions.clone());
+        let new = new
+            .filter(|new| text != Some(new.as_str()))
+            .map(|new| (new, mode));
+        files.push(Target {
+            name: name.to_owned(),
+            path,
+            old,
+            new,
+        });
+    }
+    let mut note = String::new();
+    if let Some(hook) = push_hook::plan(root)? {
+        note = hook.note;
+        files.push(hook.file);
+    }
+    for file in &files {
+        if let Some((new, mode)) = &file.new {
+            prepared
+                .add(file, new, mode.clone())
+                .map_err(|error| write_failed(&file.name, &error, &[]))?;
         }
-    }
-    if changes.is_empty() {
-        return Ok(Outcome { written: vec![] });
-    }
-    for (name, new, mode) in changes {
-        prepared
-            .add(root, name, &new, mode)
-            .map_err(|error| write_failed(name, &error, &[]))?;
     }
     let mut written = Vec::new();
-    for (name, old) in &files {
-        let now = read(root, name)?.map(|now| now.text);
-        if now != old.as_ref().map(|old| old.text.clone()) {
-            return Err(changed(name, &written));
+    if prepared.temps.is_empty() {
+        return Ok(Outcome { written, note });
+    }
+    for file in &files {
+        let now = read(&file.path, &file.name)?.map(|now| now.text);
+        if now != file.old.as_ref().map(|old| old.text.clone()) {
+            return Err(changed(&file.name, &written));
         }
-        let Some((_, temp)) = prepared.temps.iter().find(|(ready, _)| ready == name) else {
+        let Some((_, temp)) = prepared.temps.iter().find(|(path, _)| *path == file.path) else {
             continue;
         };
-        fs::rename(temp, root.join(name)).map_err(|error| write_failed(name, &error, &written))?;
-        written.push(*name);
+        fs::rename(temp, &file.path).map_err(|error| write_failed(&file.name, &error, &written))?;
+        written.push(file.name.clone());
     }
-    Ok(Outcome { written })
+    Ok(Outcome { written, note })
+}
+
+/// One file that install looks after.
+struct Target {
+    /// The name that a message gives it.
+    name: String,
+    path: PathBuf,
+    old: Option<Existing>,
+    /// The new text and the mode, when the file must be written.
+    new: Option<(String, Option<fs::Permissions>)>,
 }
 
 /// The new files beside their places. What was not moved into place goes away with it.
 #[derive(Default)]
 struct Prepared {
-    missing: Vec<PathBuf>,
     created: Vec<PathBuf>,
-    temps: Vec<(&'static str, PathBuf)>,
+    temps: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Prepared {
-    fn add(
-        &mut self,
-        root: &Path,
-        name: &'static str,
-        text: &str,
-        mode: Option<fs::Permissions>,
-    ) -> io::Result<()> {
-        let path = root.join(name);
-        let folder = path.parent().unwrap_or(root);
-        if let Some(at) = self.missing.iter().position(|missing| missing == folder) {
-            fs::create_dir(folder)?;
-            self.created.push(self.missing.remove(at));
+    fn add(&mut self, file: &Target, text: &str, mode: Option<fs::Permissions>) -> io::Result<()> {
+        let folder = file.path.parent().unwrap_or(&file.path);
+        self.create(folder)?;
+        let temp = prepare(folder, &file.name, text, mode)?;
+        self.temps.push((file.path.clone(), temp));
+        Ok(())
+    }
+
+    /// Makes the folders that are not there yet.
+    fn create(&mut self, folder: &Path) -> io::Result<()> {
+        let absent: Vec<&Path> = folder
+            .ancestors()
+            .take_while(|way| !way.as_os_str().is_empty() && !way.exists())
+            .collect();
+        for way in absent.into_iter().rev() {
+            fs::create_dir(way)?;
+            self.created.push(way.to_owned());
         }
-        self.temps.push((name, prepare(folder, name, text, mode)?));
         Ok(())
     }
 }
@@ -187,20 +216,20 @@ impl Drop for Prepared {
         for (_, temp) in &self.temps {
             fs::remove_file(temp).ok();
         }
-        for folder in &self.created {
+        for folder in self.created.iter().rev() {
             fs::remove_dir(folder).ok();
         }
     }
 }
 
-fn is_folder(root: &Path, name: &str) -> Result<bool, InstallError> {
+fn refuse_no_folder(root: &Path, name: &str) -> Result<(), InstallError> {
     let kind = match fs::symlink_metadata(root.join(name)) {
-        Ok(found) if found.is_dir() => return Ok(true),
+        Ok(found) if found.is_dir() => return Ok(()),
         Ok(found) if found.file_type().is_symlink() => {
             "a symbolic link. Install never writes through a link"
         }
         Ok(_) => "not a folder",
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(unreadable(name, &error)),
     };
     Err(InstallError::new(
@@ -209,7 +238,7 @@ fn is_folder(root: &Path, name: &str) -> Result<bool, InstallError> {
     ))
 }
 
-fn changed(name: &str, written: &[&str]) -> InstallError {
+fn changed(name: &str, written: &[String]) -> InstallError {
     let reason = if written.is_empty() {
         format!("{name} changed while install ran, so install wrote nothing.")
     } else {
@@ -221,7 +250,7 @@ fn changed(name: &str, written: &[&str]) -> InstallError {
     InstallError::new(reason, "let the other edit finish".into())
 }
 
-fn write_failed(name: &str, error: &io::Error, written: &[&str]) -> InstallError {
+fn write_failed(name: &str, error: &io::Error, written: &[String]) -> InstallError {
     let done = if written.is_empty() {
         String::new()
     } else {
@@ -245,8 +274,8 @@ fn unreadable(name: &str, error: &io::Error) -> InstallError {
     )
 }
 
-fn plain_file(root: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallError> {
-    let found = match fs::symlink_metadata(root.join(name)) {
+fn plain_file(path: &Path, name: &str) -> Result<Option<fs::Metadata>, InstallError> {
+    let found = match fs::symlink_metadata(path) {
         Ok(found) => found,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(unreadable(name, &error)),
@@ -323,11 +352,11 @@ fn claude_pointer(root: &Path, name: &str, pointers: &[&str]) -> Result<(), Inst
     ))
 }
 
-fn read(root: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
-    let Some(found) = plain_file(root, name)? else {
+fn read(path: &Path, name: &str) -> Result<Option<Existing>, InstallError> {
+    let Some(found) = plain_file(path, name)? else {
         return Ok(None);
     };
-    let bytes = fs::read(root.join(name)).map_err(|error| unreadable(name, &error))?;
+    let bytes = fs::read(path).map_err(|error| unreadable(name, &error))?;
     let text = String::from_utf8(bytes).map_err(|_| {
         InstallError::new(
             format!("{name} is not valid UTF-8 text."),
