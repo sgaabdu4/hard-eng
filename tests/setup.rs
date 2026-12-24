@@ -44,10 +44,7 @@ fn old_project(name: &str) -> Result<Repo, Box<dyn Error>> {
 
 fn setup(repo: &Repo) -> Result<(Option<i32>, String), Box<dyn Error>> {
     if !repo.xdg.exists() {
-        ws::command::link_tree(
-            &ws::command::bun_dir()?,
-            &repo.xdg.join("hard-eng/tools/bun"),
-        )?;
+        ws::command::link_tools(&repo.xdg.join("hard-eng/tools"))?;
     }
     let out = ws::program()?
         .args([
