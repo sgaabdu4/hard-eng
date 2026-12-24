@@ -55,6 +55,11 @@ OTHER: list[tuple[Files, str | None, list[str]]] = [
     ({"pytest.ini": INI.format("-n auto -n 4")}, None, []),
     ({"pytest.ini": INI.format("-n auto")}, None, ["-n", "4"]),
     ({"pytest.ini": INI.format("-n auto")}, "-n 4", []),
+    ({"pytest.ini": INI.format("-n auto")}, None, ["-vn4"]),
+    ({"pytest.ini": INI.format("-n auto")}, None, ["-xn0"]),
+    ({"pytest.ini": INI.format("-n auto")}, None, ["-vdn4"]),
+    ({"pytest.ini": INI.format("-n auto")}, "-qn4", []),
+    ({"pytest.ini": INI.format("-n auto -qn4")}, None, []),
     ({"pytest.ini": INI.format("-n auto --maxprocesses=2")}, None, []),
     ({"pytest.ini": INI.format("-n auto")}, "--maxprocesses 2", []),
     ({"pytest.ini": INI.format("-n auto")}, None, ["--maxprocesses=2"]),
@@ -171,3 +176,18 @@ def test_a_run_with_no_count_in_its_command_opens_its_settings_file_one_time(
     command = ["pytest", *words]
     started, _, reads = gate_words(plain, tmp_path, 4 * GIB, ("tests", command))
     assert (started, reads, len(read)) == ([command], 0, opened)
+
+
+def test_an_option_value_too_long_for_a_file_name_keeps_the_command(
+    tmp_path: Path, plain: pytest.MonkeyPatch
+) -> None:
+    text = "%(message)s" * 60
+    none: list[str] = []
+    for given, words in (
+        ("-n auto", ["--log-format", text]),
+        (f"-n auto {text}", none),
+    ):
+        (tmp_path / "pytest.ini").write_text(INI.format(given))
+        command = ["pytest", *words]
+        started = gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0]
+        assert started == [command]

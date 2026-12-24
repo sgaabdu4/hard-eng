@@ -110,6 +110,7 @@ def test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds(
             "hard-eng-red-ABCD_123",
             "hard-eng-join-handover",
             "hard-eng-look-fix-pictures",
+            "hard-eng-merge-20261224",
             "my-hard-eng-red-abcd_123",
             "hard-eng-tools",
             "hard-eng-pushes-12345678",
