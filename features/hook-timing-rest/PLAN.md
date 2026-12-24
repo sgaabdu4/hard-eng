@@ -69,7 +69,7 @@ Decisions:
 ## Baseline + execution
 
 Result: Passed
-Evidence: On 24 Dec 2026, together with the other open rests on the head that lands before them: static and quick pass every gate and the plan check; the commit order check printed `None`; the red proof gave `bad: 0` for 9 regression tests; the changed test files passed, 246 tests. The rest shard failed only `source-freshness` (HTTP 403 on this machine). `hook_work.py` gave counts at or under the base and CPU inside the band for guard, session and stop. With no Git identity and no proxy the stop tests pass too, also when a shell starts them with the interrupt ignored.
+Evidence: On 24 Dec 2026, together with the other open rests on the head that lands before them: static and quick pass every gate and the plan check; the commit order check printed `None`; the red proof gave `bad: 0` for 9 regression tests; the changed test files passed, 246 tests. The rest shard failed only `source-freshness` (HTTP 403 on this machine). `hook_work.py` gave counts at or under the base and CPU inside the band for guard, session, stop and pre-push. With no Git identity and no proxy the stop tests pass too, also when a shell starts them with the interrupt ignored.
 Execution: one builder. Commits: this plan; for each fault its test and then its fix; the closing record.
 
 ## Risks + recovery
