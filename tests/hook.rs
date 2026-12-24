@@ -574,6 +574,20 @@ fn a_fault_of_git_is_told_in_the_words_of_git() -> Tested {
             assert!(again.starts_with("hard-eng check still fails: "), "{again}");
         }
     }
+    let blind = top.join("blind");
+    let path = std::env::var("PATH")?;
+    stub(
+        &blind,
+        "git",
+        &format!(
+            "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' ls-tree '*) echo 'fatal: bad object' >&2; exit 128 ;; esac\nexec git \"$@\"\n"
+        ),
+    )?;
+    write(&root, "package.json", "{\"name\": \"a\"}")?;
+    let mut session = Session::new(Client::Codex, &root, &data);
+    session.env = vec![("PATH", blind)];
+    let reason = session.blocked()?;
+    assert!(reason.contains("fatal: bad object"), "{reason}");
     Ok(())
 }
 
@@ -831,6 +845,10 @@ fn a_base_that_left_the_remote_and_a_split_history_have_steps_that_work() -> Tes
     git(&root, &["update-ref", "refs/remotes/origin/main", "right"])?;
     let reason = session.blocked()?;
     assert!(reason.contains("more than one merge base"), "{reason}");
+    assert!(
+        reason.contains("Next step: commit your changes, then run `git rebase "),
+        "{reason}"
+    );
     follow(&root, &reason, &[])?;
     assert_eq!(session.turn_end()?, Value::Null);
     Ok(())
@@ -953,6 +971,41 @@ fn a_project_that_no_check_knows_is_told_so_once_for_each_state() -> Tested {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_takes_the_check_away_blocks_once_in_a_session_and_says_so() -> Tested {
+    let tools = "{\"devDependencies\": {\"husky\": \"9.0.0\"}}";
+    let gone = "With this change the project is no longer of a kind that Hard Eng checks, so nothing was checked.";
+    for (name, file, content) in [
+        ("dart", "pubspec.yaml", "name: app\n"),
+        ("workspace", "package.json", "{\"workspaces\": [\"a\"]}"),
+    ] {
+        let (root, data) = plain(&format!("hook-gone-{name}"))?;
+        fs::remove_file(root.join("package.json"))?;
+        write(&root, file, content)?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-q", "-m", "kind"])?;
+        name_the_base(&root)?;
+        write(&root, "package.json", tools)?;
+        for client in CLIENTS {
+            let session = Session::new(client, &root, &data);
+            let reason = session.blocked()?;
+            assert!(reason.starts_with(gone), "{name}: {reason}");
+            for change in ["one", "two"] {
+                write(&root, "note.txt", change)?;
+                assert_eq!(session.told()?, gone, "{name}");
+            }
+            fs::remove_file(root.join("note.txt"))?;
+        }
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-q", "-m", "tools"])?;
+        name_the_base(&root)?;
+        write(&root, "note.txt", "after")?;
+        let told = Session::new(Client::Codex, &root, &data).told()?;
+        assert!(told.starts_with("Hard Eng has no check"), "{name}: {told}");
     }
     Ok(())
 }
