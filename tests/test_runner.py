@@ -977,14 +977,11 @@ def test_second_check_waits_for_the_first_in_the_same_checkout(
 
 def test_fixture_git_ignores_the_developers_global_config(tmp_path: Path) -> None:
     init(tmp_path / "repo")
-    found = subprocess.run(
-        ["git", "config", "--global", "--list"],
-        cwd=tmp_path / "repo",
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert found.stdout == "user.useconfigonly=true\n"
+    assert git(tmp_path / "repo", "config", "--global", "--list").split() == [
+        "user.useconfigonly=true",
+        "core.compression=0",
+        "core.loosecompression=0",
+    ]
 
 
 def test_fixture_git_guesses_no_commit_name_from_the_account(tmp_path: Path) -> None:
