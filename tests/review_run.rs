@@ -786,7 +786,11 @@ fn each_name_and_each_content_of_the_change_is_in_the_brief() -> Tested {
     write(&lab.root, "with\nline", "seen\n")?;
     write(&lab.root, "picture.bin", "a\0b")?;
     fs::write(lab.root.join("latin.txt"), b"caf\xe9\n")?;
-    write(&lab.root, "colour.txt", "a\u{1b}[31mb\u{202e}c\n")?;
+    write(
+        &lab.root,
+        "colour.txt",
+        "a\u{1b}[31mb\u{202e}c\u{7f}\u{85}\u{9f}\u{a0}d\n",
+    )?;
     let long: String = (0..30_000).map(|n| format!("row {n}\n")).collect();
     lab.commit("long.txt", &long)?;
     let brief = lab.review(&[])?;
@@ -797,7 +801,7 @@ fn each_name_and_each_content_of_the_change_is_in_the_brief() -> Tested {
         "\n  with%0Aline\n",
         "\n+++ b/zwei ü.txt",
         "\n+caf\\xe9\n",
-        "\n+a\\u{1b}[31mb\\u{202e}c\n",
+        "\n+a\\u{1b}[31mb\\u{202e}c\\u{7f}\\u{85}\\u{9f}\u{a0}d\n",
         "\n+row 0\n",
         "\n+row 29999\n",
         "\n+* -diff\n",
@@ -844,12 +848,12 @@ fn the_words_of_a_reviewer_cannot_look_like_the_words_of_the_program() -> Tested
     Ok(())
 }
 
-/// The edges are those of the Default_Ignorable_Code_Point lines and of U+2028 and U+2029.
+/// The edges are those of the Default_Ignorable_Code_Point and Cf lines, and of U+2028 and U+2029.
 #[test]
 fn each_character_that_shows_nothing_is_told_as_an_escape() -> Tested {
     let lab = Lab::new("review-ignorable")?;
-    let hidden = "\u{ad}\u{34f}\u{61c}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\u{180d}\u{180e}\u{180f}\u{200b}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2060}\u{2064}\u{2065}\u{2066}\u{206f}\u{3164}\u{fe00}\u{fe0f}\u{feff}\u{ffa0}\u{fff0}\u{fff8}\u{1bca0}\u{1bca3}\u{1d173}\u{1d17a}\u{e0000}\u{e0001}\u{e0020}\u{e007f}\u{e0100}\u{e01ef}\u{e0fff}";
-    let beside = "\u{ac}\u{ae}\u{34e}\u{350}\u{61b}\u{61d}\u{115e}\u{1161}\u{17b3}\u{17b6}\u{180a}\u{1810}\u{200a}\u{2010}\u{2027}\u{202f}\u{205f}\u{2070}\u{3163}\u{3165}\u{fdff}\u{fe10}\u{fefe}\u{ff00}\u{ff9f}\u{ffa1}\u{ffef}\u{fff9}\u{1bc9f}\u{1bca4}\u{1d172}\u{1d17b}\u{dffff}\u{e1000}";
+    let hidden = "\u{ad}\u{34f}\u{600}\u{605}\u{61c}\u{6dd}\u{70f}\u{890}\u{891}\u{8e2}\u{115f}\u{1160}\u{17b4}\u{17b5}\u{180b}\u{180d}\u{180e}\u{180f}\u{200b}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2060}\u{2064}\u{2065}\u{2066}\u{206f}\u{3164}\u{fe00}\u{fe0f}\u{feff}\u{ffa0}\u{fff0}\u{fff8}\u{fff9}\u{fffb}\u{110bd}\u{110cd}\u{13430}\u{1343f}\u{1bca0}\u{1bca3}\u{1d173}\u{1d17a}\u{e0000}\u{e0001}\u{e0020}\u{e007f}\u{e0100}\u{e01ef}\u{e0fff}";
+    let beside = "\u{ac}\u{ae}\u{34e}\u{350}\u{5ff}\u{606}\u{61b}\u{61d}\u{6dc}\u{6de}\u{70e}\u{710}\u{88f}\u{892}\u{8e1}\u{8e3}\u{115e}\u{1161}\u{17b3}\u{17b6}\u{180a}\u{1810}\u{200a}\u{2010}\u{2027}\u{202f}\u{205f}\u{2070}\u{3163}\u{3165}\u{fdff}\u{fe10}\u{fefe}\u{ff00}\u{ff9f}\u{ffa1}\u{ffef}\u{fffc}\u{110bc}\u{110be}\u{110cc}\u{110ce}\u{1342f}\u{13440}\u{1bc9f}\u{1bca4}\u{1d172}\u{1d17b}\u{dffff}\u{e1000}";
     let put = |text: &str| text.chars().map(|c| format!("<{c}>")).collect::<String>();
     let claim = format!("x {}{}", put(hidden), put(beside));
     let said = lab.reply(&must_fix("a.txt").replace("It is wrong.", &claim))?;
