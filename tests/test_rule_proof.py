@@ -145,6 +145,29 @@ class Proof(unittest.TestCase):
         self.assertEqual(proof.changes(base, [record], [[1]])[0], [record])
         self.assertEqual(proof.changes(None, [record], [[1]])[0], [record])
 
+    def test_only_packages_of_the_engine_bind_the_snapshot(self):
+        def lock(own='0.0.0', parser='1', below='1', other='1'):
+            packages = [('hard-eng', own, ['other', 'tree-parser']), ('other', other, ['shared 2']),
+                        ('shared', below, []), ('shared', '2', []), ('tree-parser', parser, [f'shared {below}'])]
+            return '\n'.join(['version = 4\n', *(
+                f'[[package]]\nname = "{name}"\nversion = "{number}"\n'
+                + (f'dependencies = [\n{names}]\n' if (names := ''.join(f' "{n}",\n' for n in needs)) else '')
+                for name, number, needs in packages)])
+
+        def used(**versions):
+            return proof.engine_packages(lock(**versions), 'use tree_parser::Tree;')
+
+        self.assertEqual(len(used()), 2)
+        self.assertEqual(used(), used(own='1.0.0'))
+        self.assertEqual(used(), used(other='9'))
+        self.assertNotEqual(used(), used(parser='9'))
+        self.assertNotEqual(used(), used(below='9'))
+        with self.assertRaisesRegex(ValueError, 'no package of the engine'):
+            proof.engine_packages(lock(), 'use std::fs;')
+        real = '\n'.join(proof.engine_packages((proof.ROOT / 'Cargo.lock').read_text(), proof.engine_sources()))
+        for name in ('ast-grep-core', 'fancy-regex', 'regex-automata', 'serde-saphyr', 'tree-sitter-dart'):
+            self.assertIn(f'name = "{name}"\n', real)
+
     def test_forgery_of_an_unkeyed_snapshot_also_fails(self):
         base = proof.metadata(self.engine, []), [[[1], False, [1]]]
         with self.assertRaisesRegex(ValueError, 'reference answer'):
