@@ -34,6 +34,8 @@ mod debt;
 mod decide;
 #[path = "../delicate.rs"]
 mod delicate;
+#[path = "../delivered.rs"]
+mod delivered;
 #[path = "../fallow.rs"]
 mod fallow;
 #[path = "../fixture.rs"]
@@ -58,8 +60,6 @@ mod hook;
 mod index;
 #[path = "../install.rs"]
 mod install;
-#[path = "../last_message.rs"]
-mod last_message;
 #[path = "../lint_rules.rs"]
 mod lint_rules;
 #[path = "../merge.rs"]
@@ -86,6 +86,8 @@ mod private_names;
 mod proved;
 #[path = "../push.rs"]
 mod push;
+#[path = "../question_card.rs"]
+mod question_card;
 #[path = "../reached.rs"]
 mod reached;
 #[path = "../record.rs"]
