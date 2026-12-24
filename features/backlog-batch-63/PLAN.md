@@ -1,6 +1,6 @@
 # Backlog batch 63: one failure names every vulnerable package and the fixed releases (#1787)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -121,15 +121,16 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Before the final checks. `tests/test_osv_every_package.py`, `tests/test_osv_unfixed.py`, `tests/test_osv_local_packages.py`, `tests/test_reports.py` and `tests/test_scan_findings.py` gave 320 passed. `tests/test_report_findings.py`, `tests/test_performance_reports.py` and `tests/test_greenfield.py` gave 193 passed.
+Result: Passed
+Evidence: `tests/test_osv_every_package.py`, `tests/test_osv_unfixed.py`, `tests/test_osv_local_packages.py`, `tests/test_reports.py` and `tests/test_scan_findings.py` gave 320 passed. `tests/test_report_findings.py`, `tests/test_performance_reports.py` and `tests/test_greenfield.py` gave 193 passed.
 Red proof: the new test file on the hook files of `56a211d87` gave 21 failed and 16 passed, each failure an assertion. The verdict table and the debt row pass there, as Risks says.
 Rule N: before its fix, 5 rows of the test file failed and 32 passed; after it, 37 passed.
 Base against head: 13,699 orders on each of three paths, 41,097 in all. The pass or fail is equal in 41,097. Of these, 35,229 hold a package with no answer from the registry, and both sides fail each one. The five passing reports print equal text.
 Real report: a saved scanner report with `axios`, `lodash` and `minimist` went through the gate with a stand-in scanner. The head names three packages. The debt entries are equal on base and head: three findings and one scanner line.
 Lookups and best time of 50 runs, stand-in registry: 3 fixable packages, 0 lookups, 0.07 ms (base 0.06). 30 fixable, 0 lookups, 0.38 ms (base 0.20). 3 fixable and 3 unfixed, 3 lookups, 0.11 ms (base 0 lookups, 0.07). 30 and 30, 30 lookups, 0.73 ms (base 0 lookups, 0.37).
 Pattern compiles in a fresh process, head and base equal: `osv_report` 34, `osv_unfixed` 49.
-Not checked: the real `osv-scanner` with the changed gate, and the hook cost comparison, which the coordinator runs.
+After that a reader ran 120,000 made-up reports through the old and the new code: each verdict and each passing text is equal, and no report ends in a crash. The hook cost comparison of the joined branch is in its pull request.
+Not checked: the real `osv-scanner` with the changed gate.
 E2E: N/A — no user journey; the gate tests run the real gate code with a stand-in scanner.
 Real service: N/A — no new call to an outside service; the registry calls are those of the base, and the tests use a stand-in.
 AI calls: N/A — none.
