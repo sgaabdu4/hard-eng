@@ -159,6 +159,13 @@ class Project:
         git(self.root, "add", "-A", "--", DEBT_FILE)
         git(self.root, "commit", "-q", "--amend", "--no-edit", "--allow-empty")
 
+    def recorded(self) -> str:
+        """An update whose record holds the preview's lines; the base it is judged from."""
+        base = self.update("b")
+        assert self.adopt() == DEAD
+        self.amend()
+        return base
+
     def check(self, base: str) -> int:
         debt.OUTPUTS.clear()
         return self.runner.check(base=base, verify_plan=False)
@@ -173,9 +180,7 @@ def test_an_update_record_with_a_failing_tests_gate_is_the_one_its_check_derives
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project(runner, tmp_path, monkeypatch)
-    base = project.update("b")
-    assert project.adopt() == DEAD
-    project.amend()
+    base = project.recorded()
     assert project.refusal(base) == TESTS_LINE
 
 
@@ -241,9 +246,7 @@ def test_a_check_that_the_release_already_proved_derives_the_same_lines(
     runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project(runner, tmp_path, monkeypatch)
-    base = project.update("b")
-    assert project.adopt() == DEAD
-    project.amend()
+    base = project.recorded()
     debt.OUTPUTS.clear()
     with pytest.raises(Failures) as refused:
         runner.adopt(judged=base)
