@@ -16,6 +16,7 @@ from test_updates import select_release
 
 RECORD = ".hooks/hard-eng-source.json"
 EXAMPLE = ".agents/skills/demo/assets/example.json"
+OWN = ".agents/skills/own/config.json"
 EVENT = "Triggered by `databases.<id>.tables.<name>.rows.*.update`.\n"
 
 
@@ -79,7 +80,7 @@ def test_a_symbol_that_the_project_removes_is_found_beside_a_dropped_skill_file(
             + EVENT
             + "Set `own_skill_key`, call `own_hook` and pass `--legacy-mode`.\n",
             EXAMPLE: '{"rows": []}\n',
-            ".agents/skills/own/config.json": '{"own_skill_key": 1}\n',
+            OWN: '{"own_skill_key": 1}\n',
             ".hooks/own.py": "def own_hook() -> int:\n    return 1\n",
             "cli.py": "FLAGS = ['--legacy-mode']\n",
             RECORD: install_record("a", files=True),
@@ -87,7 +88,7 @@ def test_a_symbol_that_the_project_removes_is_found_beside_a_dropped_skill_file(
     )
     base = git(root, "rev-parse", "HEAD")
     drop_the_skill(root)
-    (root / ".agents/skills/own/config.json").write_text("{}\n")
+    (root / OWN).write_text("{}\n")
     (root / ".hooks/own.py").write_text("")
     (root / "cli.py").write_text("FLAGS = []\n")
 
@@ -120,13 +121,31 @@ def test_without_an_install_record_the_hook_folders_hold_the_project_source(
     ]
 
 
+def test_a_record_at_the_base_that_is_no_json_leaves_the_finding(
+    tmp_path: Path,
+) -> None:
+    """HE-LIVING-DOCS: a base record that cannot be read lists nothing, so the line counts."""
+    root = project(
+        tmp_path,
+        {"README.md": "# App\n" + EVENT, EXAMPLE: '{"rows": []}\n', RECORD: "{\n"},
+    )
+    base = git(root, "rev-parse", "HEAD")
+    drop_the_skill(root)
+
+    assert removed_findings(root, base) == [finding("rows", 2)]
+
+
 def update_that_changes_a_workflow(
     release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
 ) -> Path:
     """An installed project, on its update branch, whose release removed the `sparse-checkout` key from a generated workflow."""
     source, target, _ = release
     with (target / "README.md").open("a") as readme:
-        readme.write("\nThe job sets `sparse-checkout`; call `legacy_export`.\n")
+        readme.write(
+            "\nThe job sets `sparse-checkout`; call `legacy_export` with `own_skill_key`.\n"
+        )
+    (target / OWN).parent.mkdir(parents=True)
+    (target / OWN).write_text('{"own_skill_key": 1}\n')
     (target / "tool.py").write_text("def legacy_export() -> int:\n    return 1\n")
     commit(target, "project doc and tool")
     git(target, "update-ref", "refs/heads/main", "HEAD")
@@ -165,11 +184,20 @@ def test_a_key_that_a_verified_update_removes_from_a_workflow_is_no_removed_symb
     assert removed_findings(target, "main") == []
 
     (target / "tool.py").write_text("")
-    commit(target, "project removes its function beside the update")
+    (target / OWN).write_text("{}\n")
+    commit(target, "project removes its own function and key beside the update")
 
+    line = doc_line(target)
     assert removed_findings(target, "main") == [
-        finding("legacy_export", doc_line(target))
+        finding("legacy_export", line),
+        finding("own_skill_key", line),
     ]
+
+    workflow = target / ".github/workflows/pr-text.yml"
+    workflow.write_text(workflow.read_text() + "# The project's own note.\n")
+    commit(target, "project edits the generated workflow")
+
+    assert finding("sparse-checkout", line) in removed_findings(target, "main")
 
 
 def test_a_key_that_an_unproven_update_removes_from_a_workflow_is_still_found(
