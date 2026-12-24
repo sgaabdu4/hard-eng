@@ -63,6 +63,16 @@ COMPARED = re.compile(r"[=!]=\s*$")
 NAME = re.compile(r"[\w-]+")
 BASE_CLASS = re.compile(r"(?<![\w&)\]-])\.([A-Za-z_][\w-]*)")
 PART_TAG = re.compile(r"<([A-Z]\w*)")
+TYPE_NAME = re.compile(r"[A-Za-z][\w-]*(?=$|[.:\[]|#(?!\{))")
+ELEMENT = re.compile(r"<(/?)([A-Za-z_$][\w$.:-]*)")
+NO_COMBINATOR = re.compile(r",\s*|\[[^\[\]]*\]|:nth-[\w-]+\([^()]*\)")
+COMBINATOR = re.compile(r"[\s>+~]")
+PASSED_ON = re.compile(
+    r"\b(?:asChild|Slot|Slottable|createElement|cloneElement|styled|dangerouslySetInnerHTML|innerHTML|useRender|render(?:Props?)?)\b"
+    r"|\bchildren\s*\(|\bexport\s*(?:\*|\{[^{}]*\})\s*from\b"
+    r"|\b(?:const|let)\s+[A-Z]\w*(?:\s*:[^=;\n]*|\s*)=\s*(?:[\w.]+\(\s*)?[A-Z](?=\w*[a-z])[\w.]*[ \t]*[,);\n]"
+)
+CARRIES = re.compile(r"class|\{\s*\.\.\.", re.IGNORECASE)
 PART_STEP = (
     "Add a kind to the part in its own file, or use a kind that the part has. "
     "Outside the library, a stylesheet sets only the place of a part, such as its margin."
@@ -90,6 +100,8 @@ class Parts:
     classes: dict[str, set[str]] = field(default_factory=dict)
     placed: dict[str, set[str]] = field(default_factory=dict)
     texts: list[str] = field(default_factory=list)
+    sources: dict[str, str] = field(default_factory=dict)
+    drawn: dict[str, frozenset[str] | None] = field(default_factory=dict)
 
 
 def nested(outer: list[str], head: str) -> list[str]:
@@ -151,6 +163,49 @@ def classes_of(compound: str) -> set[str]:
     return {hit.replace("\\", "") for hit in CLASS_NAME.findall(plain)}
 
 
+def drawn_tags(name: str, text: str) -> frozenset[str] | None:
+    """The element names that a JSX file draws; none when it may pass a tag on or this reader cannot tell."""
+    if not name.endswith((".tsx", ".jsx")):
+        return None
+    code = LINE_COMMENT.sub("", without_block_comments(text))
+    if PASSED_ON.search(code):
+        return None
+    imported = {
+        word for hit in IMPORT_CLAUSE.finditer(code) for word in NAME.findall(hit[1])
+    }
+    tags: set[str] = set()
+    depth = 0
+    for hit in ELEMENT.finditer(code):
+        closing, tag = hit[1], hit[2]
+        before = code[hit.start() - 1 : hit.start()]
+        if not closing and (before.isalnum() or before in {"_", "$", ".", ")", "]"}):
+            continue
+        if "." in tag or ":" in tag:
+            return None
+        if closing:
+            depth -= tag[0].islower()
+        elif tag[0].islower():
+            tags.add(tag.lower())
+            depth += not _toggle_span(code, hit.end())[0].endswith("/>")
+        elif (
+            not depth
+            or tag not in imported
+            or CARRIES.search(_toggle_span(code, hit.end())[0])
+        ):
+            return None
+    return frozenset(tags) if tags and not depth else None
+
+
+def may_draw(parts: Parts, file: str, tag: str) -> bool:
+    """Whether this part file can draw an element of this name; a selector with no name fits each file."""
+    if not tag:
+        return True
+    if file not in parts.drawn:
+        parts.drawn[file] = drawn_tags(file, parts.sources[file])
+    drawn = parts.drawn[file]
+    return drawn is None or tag in drawn
+
+
 def set_properties(block: Block, wanted: re.Pattern[str]) -> list[str]:
     return [item for item in dict.fromkeys(block.properties) if wanted.fullmatch(item)]
 
@@ -208,6 +263,7 @@ def package_parts(
     for name, text in files.items():
         parts = found.setdefault(package_dir(root, name), Parts())
         parts.texts.append(text)
+        parts.sources[name] = text
         parts.named[name] = ", ".join(holders.get(name, []))
         if name in holders:
             code = without_block_comments(text)
@@ -294,11 +350,11 @@ def root_switch(outer: list[str], on_root: set[str]) -> str | None:
     return None
 
 
-def class_file(classes: set[str], parts: Parts) -> str | None:
-    """The part file that holds all these classes; one that uses them as classes comes before one that holds the words in another string."""
+def class_file(classes: set[str], parts: Parts, tag: str = "") -> str | None:
+    """The part file that holds all these classes and can draw the tag; one that uses them as classes comes before one that holds the words in another string."""
     for held in (parts.placed, parts.classes):
         for file, own in held.items():
-            if classes <= own:
+            if classes <= own and may_draw(parts, file, tag):
                 return file
     return None
 
@@ -308,13 +364,15 @@ def changed_part(
     parts: Parts,
     given: dict[tuple[str, str], set[frozenset[str]]],
     owned: set[str],
+    tag: str,
 ) -> tuple[str, str] | None:
-    """The part, with its file, whose element carries all these classes."""
+    """The part, with its file, whose element carries all these classes and can have this tag."""
     for (part, file), tags in given.items():
         own = parts.classes.get(file, set())
-        if any(classes & tag and classes <= tag | own for tag in tags):
+        fits = any(classes & held and classes <= held | own for held in tags)
+        if fits and may_draw(parts, file, tag):
             return part, file
-    if classes & owned and (file := class_file(classes, parts)):
+    if classes & owned and (file := class_file(classes, parts, tag)):
         return parts.named[file], file
     return None
 
@@ -337,11 +395,15 @@ def page_findings(
         if not (look := set_properties(block, LOOK_PROPERTY)):
             continue
         for selector in block.selectors:
-            last = compounds(selector)[-1:]
-            classes = classes_of(last[0]) if last else set()
-            if classes and (hit := changed_part(classes, parts, given, owned)):
+            last = (compounds(selector) or [""])[-1]
+            classes = classes_of(last)
+            named = TYPE_NAME.match(last)
+            tag = named[0].lower() if named else ""
+            if classes and (hit := changed_part(classes, parts, given, owned, tag)):
+                outer = COMBINATOR.search(NO_COMBINATOR.sub("", selector))
+                verb = "can set" if outer else "sets"
                 found.append(
-                    f"{name}:{block.line}: `{selector}` sets {', '.join(look)} on {part_text(*hit)}. {PART_STEP}"
+                    f"{name}:{block.line}: `{selector}` {verb} {', '.join(look)} on {part_text(*hit)}. {PART_STEP}"
                 )
                 break
     return found
