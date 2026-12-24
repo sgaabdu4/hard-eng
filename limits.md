@@ -622,6 +622,7 @@ The others have limits:
 - A process that is started in another group in the moment of the stop can live on.
 - A tool that waits on purpose for 300 s with no work, for example for a slow host, counts as a hang.
 - A process that left the group of the tool and has no parent in it any more is not counted and not stopped.
+- What a process writes later than the short time after the first program of a tool ended is not read. So a tool whose first program does not wait for its own work has that work stopped, and only what the first program reported counts.
 - The processor time of a process that ended without a parent that waits for it is lost. A job with many such processes can use much more than its limit, and then only the limit for the whole job stops it.
 - The values are fixed. No project can change them, and no run on a very large project has tested them yet.
 - The agent host or CI can stop the program earlier with its own limit. Then no line of the program tells it.
