@@ -23,6 +23,7 @@ const HIDDEN: &str = "cannot read";
 const KILL: &str = "picks processes by their name";
 const STAGE: &str = "takes every change in the folder";
 const WAIT: &str = "can hold your turn for 30 seconds or more";
+const APPROVE: &str = "approves in the name of the person";
 const UNREAD: &str = "cannot read the part of this command";
 
 fn claude(command: &str, cwd: &Path) -> Value {
@@ -1500,6 +1501,14 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
             "`git stash -u` takes every change in the folder, also the files of another agent. Name your own paths: `git stash push -u -- <paths>`.",
         ),
         (
+            "gh pr review 5 -a",
+            "`gh pr review --approve` approves in the name of the person, and only they can give that. Leave a comment: `gh pr review <number> --comment --body-file <file>`.",
+        ),
+        (
+            "glab mr approve 5",
+            "`glab mr approve` approves in the name of the person, and only they can give that. Leave a comment: `glab mr note <number> --message <text>`.",
+        ),
+        (
             "gh pr $x",
             "The guard cannot read the gh subcommand in this command, because a variable or a substitution stands in its place. Write the word itself.",
         ),
@@ -1704,6 +1713,54 @@ fn staging_everything_is_refused_and_a_named_path_passes() -> Tested {
 }
 
 #[test]
+fn an_approval_is_refused_and_a_comment_review_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "gh pr review 5 --approve",
+            "gh pr review --approve",
+            "gh pr review 5 -a -b 'Good'",
+            "gh pr review 5 -ab 'Good'",
+            "gh pr -R a/b review 5 --approve --body-file notes.md",
+            "glab mr approve 5",
+            "glab mr approve",
+            "gh api -X POST repos/a/b/pulls/5/reviews -f event=APPROVE",
+            "gh api repos/a/b/pulls/5/reviews -f body=ok -f event=APPROVE",
+            "gh api \"repos/$R/pulls/$N/reviews/7/events\" -f event=APPROVE",
+            "gh api repos/a/b/pulls/5/reviews --input - <<'EOF'\n{\"event\": \"APPROVE\", \"body\": \"ok\"}\nEOF",
+            "gh api repos/a/b/pulls/5/reviews --input - <<EOF\n{\"event\": \"APPROVE\", \"commit_id\": $SHA}\nEOF",
+            "glab api -X POST projects/1/merge_requests/5/approve",
+            "gh api graphql -f query='mutation { addPullRequestReview(input: {pullRequestId: \"x\", event: APPROVE}) { clientMutationId } }'",
+            "gh api graphql -f event=APPROVE -f query='mutation($event: PullRequestReviewEvent!) { submitPullRequestReview(input: {event: $event}) { clientMutationId } }'",
+        ],
+        Some(APPROVE),
+    );
+    rows.extend(all(
+        &[
+            "gh pr review 5 --comment --body-file notes.md",
+            "gh pr review 5 -c -b '--approve'",
+            "gh pr review 5 -b -a -c",
+            "gh pr review 5 --request-changes -b 'No'",
+            "gh pr review --help",
+            "gh pr review --approve --help",
+            "gh pr review 5 \"$flag\"",
+            "glab mr approvers 5",
+            "glab mr revoke 5",
+            "glab mr note 5 -m approve",
+            "gh pr view 5 --json reviewDecision",
+            "gh api repos/a/b/pulls/5/reviews",
+            "gh api -X POST repos/a/b/pulls/5/reviews -f event=COMMENT -f body=APPROVE",
+            "gh api repos/a/b/pulls/5/reviews --input - <<'EOF'\n{\"event\": \"COMMENT\", \"body\": \"say \\\"APPROVE\\\"\"}\nEOF",
+            "gh api repos/a/b/issues/5/comments -f body='event=APPROVE'",
+            "glab api projects/1/merge_requests/5/approvals",
+            "gh api graphql -f query='mutation { addPullRequestReview(input: {event: COMMENT, body: \"APPROVE\"}) { clientMutationId } }'",
+            "gh api graphql -f query='mutation { addComment(input: {body: \"APPROVE\"}) { clientMutationId } }'",
+        ],
+        None,
+    ));
+    judge("approve", &rows)
+}
+
+#[test]
 fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
     let refused = [
         "sleep 30",
@@ -1832,6 +1889,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
         ("git push --no-verify", SKIP),
         ("git push --force origin main", BASE),
         ("gh pr merge 5; git push --no-verify", SKIP),
+        ("gh pr review 5 --approve", APPROVE),
         ("gh api -X DELETE repos/a/b/rulesets/7", RULES),
         ("pkill node", KILL),
         ("git add -A", STAGE),
