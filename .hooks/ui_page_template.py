@@ -10,16 +10,19 @@ from plan_features import ROUTER_CONFIGS, feature
 from ui_atomic import TEMPLATE_ROLES, part_layer
 from ui_exempt import TAG, USED_NAME, code_of, module_files, module_stem
 from ui_library import (
+    EXPORT_LIST,
     FILE_PARTS,
     LAYOUT_ROLES,
     _layout_role_of,
     component_files,
     library_entry,
+    listed_exports,
+    named_items,
     parts_by_language,
     row_value,
 )
 from ui_loading import without_strings
-from ui_whole import EXPORT_LIST, IMPORT_CLAUSE, inside
+from ui_whole import IMPORT_CLAUSE, inside
 
 NEXT_SUFFIXES = (".tsx", ".jsx", ".js", ".ts")
 NEXT_CONFIGS = tuple(name for name in ROUTER_CONFIGS if name.startswith("next."))
@@ -90,12 +93,6 @@ class Package:
     versions: dict[str, str]
 
 
-def named_items(clause: str) -> list[tuple[str, str]]:
-    """Each name of a `{ a, b as c }` list with the name that it gets; a type gets none."""
-    items = [item.split() for item in clause.split(",")]
-    return [(item[0], item[-1]) for item in items if item and item[0] != "type"]
-
-
 def read_imports(module: Module, code: str) -> str:
     """The code without its import and re-export lines, which join the module."""
 
@@ -119,14 +116,12 @@ def read_imports(module: Module, code: str) -> str:
             module.stars.append(hit[4])
         return ""
 
-    def listed(hit: re.Match[str]) -> str:
-        module.listed.update({own: local for local, own in named_items(hit[1])})
-        return ""
-
     code = IMPORT_CLAUSE.sub(imported, code)
     module.effects = [spec for kind, spec in OTHER_IMPORT.findall(code) if not kind]
     code = OTHER_IMPORT.sub("", code)
-    return EXPORT_LIST.sub(listed, RE_EXPORT.sub(handed, code))
+    code = RE_EXPORT.sub(handed, code)
+    module.listed = {own: local for local, own in listed_exports(code)}
+    return re.sub(EXPORT_LIST, "", code)
 
 
 def read_module(text: str) -> Module:

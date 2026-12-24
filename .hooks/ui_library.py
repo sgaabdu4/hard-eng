@@ -53,6 +53,11 @@ TYPE_PARAMETERS = r"<(?:[^<>]|<(?:[^<>]|<(?:[^<>]|<[^<>]*>)*>)*>)*>"
 LINE_PARAMETERS = TYPE_PARAMETERS.replace("[^<>]", r"[^<>\n]")
 DART_MODIFIERS = "base|final|interface"
 KOTLIN_MODIFIERS = "public|internal|private|inline|expect"
+EXPORT_LIST = r"(?m)^export\s*\{([^}]*)\}(?!\s*from\b)"
+EXPORT_DEFAULT = r"(?m)^export\s+default\s+([A-Z]\w*)[ \t]*(?:;|$|(?:as|satisfies)\b)"
+SCRIPT_DECLARED = (
+    r"(?m)^(?:async\s+)?(?:function\b\s*\*?|class\b|const\b|let\b|var\b)\s*(\w+)"
+)
 DART_PART = re.compile(
     rf"^(?:(?:{DART_MODIFIERS})[ \t]+)?class\s+([A-Z]\w*)(?:{TYPE_PARAMETERS})?"
     r"\s+extends\s+(?:(?P<prefix>\w+)\.)?\w*Widget\b",
@@ -114,10 +119,41 @@ def _pdf_prefix(prefix: str | None, code: str) -> bool:
     )
 
 
+def named_items(clause: str) -> list[tuple[str, str]]:
+    """Each name of a `{ a, b as c }` list with the name that it gets; a type gets none."""
+    items = [item.split() for item in clause.split(",")]
+    return [(item[0], item[-1]) for item in items if item and item[0] != "type"]
+
+
+def listed_exports(code: str) -> list[tuple[str, str]]:
+    """The own name and the exported name of each item in the `export { a, b as c }` lists of a script."""
+    return [pair for hit in re.findall(EXPORT_LIST, code) for pair in named_items(hit)]
+
+
+def _exported_later(text: str) -> list[tuple[str, int]]:
+    """The parts that a script declares first and exports in a line of its own; one declaration is one part, with its own name when a screen can import that one."""
+    if not re.search(r"(?m)^export\s*(?:\{|default\s)", text):
+        return []
+    code = _code(text)
+    names = {local: local for local in re.findall(EXPORT_DEFAULT, code)}
+    for local, own in listed_exports(code):
+        if own in ("default", local) and COMPONENT_NAME.fullmatch(local):
+            names[local] = local
+        elif COMPONENT_NAME.fullmatch(own):
+            names.setdefault(local, own)
+    starts: dict[str, int] = {}
+    for hit in re.finditer(SCRIPT_DECLARED, text) if names else ():
+        starts.setdefault(hit[1], hit.start())
+    return [(own, starts[local]) for local, own in names.items() if local in starts]
+
+
 def _declared(name: str, code: str) -> list[tuple[str, int]]:
     pattern = _declarations(name)
     if pattern is None:
         return []
+    if name.endswith((".tsx", ".jsx", ".js")):
+        held = [(hit[1], hit.start()) for hit in pattern.finditer(code)]
+        return sorted(held + _exported_later(code), key=lambda part: part[1])
     if pattern is KOTLIN_PART:
         return [
             (hit["name"], hit.start())
