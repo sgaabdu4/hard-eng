@@ -59,6 +59,7 @@ CLASS_PLACE = re.compile(
     rf"\bclass(?:Name|List)?\s*=\s*(?:\"[^\"]*\"|'[^']*'|{BRACES}|[\w-]+)"
     rf"|\b(?:cn|cx|clsx|cva|classNames|classnames|twMerge){PARENS}|\bclass:[\w-]+"
 )
+COMPARED = re.compile(r"[=!]=\s*$")
 NAME = re.compile(r"[\w-]+")
 BASE_CLASS = re.compile(r"(?<![\w&)\]-])\.([A-Za-z_][\w-]*)")
 PART_TAG = re.compile(r"<([A-Z]\w*)")
@@ -168,7 +169,7 @@ def class_words(text: str) -> set[str]:
 
 
 def own_classes(head: str) -> frozenset[str]:
-    """The literal class names that an opening tag itself carries, not those of a tag inside one of its values."""
+    """The literal class names that an opening tag itself carries, not those of a tag inside one of its values and not a string that the value compares with."""
     depth = 0
     for token in TAG_TOKEN.finditer(head):
         depth += bool(token["open"]) - bool(token["close"])
@@ -176,7 +177,12 @@ def own_classes(head: str) -> frozenset[str]:
             hit = CLASS_STRING.match(head, token.start("class"))
             if hit is None and (brace := OPEN_BRACE.match(head, token.end())):
                 hit = CLASS_STRING.match(head, brace.end())
-            return frozenset(words(hit[2])) if hit else frozenset()
+            found = words(hit[2]) if hit else set()
+            value = CLASS_PLACE.match(head, token.start("class"))
+            for item in STRING_TOKEN.finditer(value[0]) if value else ():
+                if not COMPARED.search(value[0][: item.start()]):
+                    found |= words(item[2])
+            return frozenset(found)
     return frozenset()
 
 
