@@ -22,6 +22,7 @@ pub(crate) const TABLE: &str = "table.json";
 pub(crate) const BACKUP: &str = "backup.json";
 pub(crate) const WRITING: &str = "writing";
 
+#[derive(Clone)]
 pub struct Store {
     dir: PathBuf,
 }
