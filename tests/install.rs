@@ -103,9 +103,10 @@ fn the_record_sentence_and_its_three_actions_share_one_line() -> Tested {
 #[test]
 fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
     let mut usage = usage_forms(&usage_line()?);
-    // No change needs the commands for a whole project, `merge` names `delivered` itself, and Git runs `push`.
+    // No change needs the commands for a whole project or for live data, `merge` names `delivered` itself, and Git runs `push`.
     let delivered = "delivered --repo <owner>/<name> --pr <number>";
-    for name in ["whole", "setup", "push <remote> <url>", delivered] {
+    let rows = "rows --ids <file> --before <file>";
+    for name in ["whole", "setup", "push <remote> <url>", delivered, rows] {
         assert!(usage.remove(name), "usage forms: {usage:?}");
     }
     assert!(

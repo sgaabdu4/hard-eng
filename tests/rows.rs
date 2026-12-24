@@ -39,7 +39,7 @@ fn a_change_of_the_listed_rows_alone_passes() -> Tested {
     assert_eq!(code, Some(0), "{text}");
     assert_eq!(
         text,
-        "2 rows changed, and each one is in the list. The file before.json holds them as they were.\n"
+        "2 rows changed (0 new, 1 gone), and each one is in the list. The file before.json holds them as they were.\n"
     );
     Ok(())
 }
@@ -90,8 +90,8 @@ fn without_the_rows_after_it_counts_the_listed_rows() -> Tested {
 
 #[test]
 fn a_number_is_compared_digit_by_digit() -> Tested {
-    let before = r#"[{"id": 1, "sum": 0.10000000000000000001}]"#;
-    let after = r#"[{"id": 1, "sum": 0.10000000000000000002}]"#;
+    let before = r#"[{"id": 1, "sum": 0.10000000000000000001}, {"id": 7}]"#;
+    let after = r#"[{"id": 1, "sum": 0.10000000000000000002}, {"id": 7}]"#;
     let root = folder("rows-digits", before, after, "7\n")?;
     let (_, text) = rows(&root, &AFTER)?;
     assert!(
@@ -118,7 +118,8 @@ fn a_file_that_cannot_be_read_as_rows_is_never_a_pass() -> Tested {
         ),
         ("{\"rows\": [{\"id\": 1}]}", "1\n", "a row has no id"),
         ("[1]", "1\n", "before.json"),
-        ("", "1\n", "before.json holds no row"),
+        ("", "1\n", "before.json is empty"),
+        ("[]", "1\n", "before.json holds no row"),
         ("[{\"id\": 1}] x", "1\n", "before.json"),
         (BEFORE, "\n", "ids.txt names no row"),
     ]
@@ -130,6 +131,10 @@ fn a_file_that_cannot_be_read_as_rows_is_never_a_pass() -> Tested {
         assert_eq!(code, Some(1), "{before}: {text}");
         assert!(text.contains(part), "{before}: {text}");
     }
+    let root = folder("rows-empty-after", BEFORE, "\n", "1\n2\nx-3\n")?;
+    let (code, text) = rows(&root, &AFTER)?;
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("after.json is empty"), "{text}");
     let (code, text) = rows(Path::new("/"), &["--other"])?;
     assert_eq!(code, Some(2), "{text}");
     Ok(())
