@@ -296,9 +296,10 @@ def installed_paths(root: Path) -> list[str]:
 
 
 def scan_exclusions(
-    root: Path, *, legacy_hooks: bool = False
+    root: Path, *, legacy_hooks: bool = False, record: dict[str, object] | None = None
 ) -> tuple[set[str], tuple[str, ...]]:
-    if (record := installed_record(root)) is None:
+    """The files and folders that an install record lists: `record`, or the one in the checkout."""
+    if record is None and (record := installed_record(root)) is None:
         return set(), ()
     files = record.get("files")
     if isinstance(files, list):
