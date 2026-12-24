@@ -478,6 +478,7 @@ fn each_reason_has_its_own_word() {
         Reason::OtherWorkflow,
         Reason::OtherJob,
         Reason::OtherTree,
+        Reason::OtherBase,
         Reason::OlderAttempt,
         Reason::ZeroAttempt,
         Reason::NotSuccess,
@@ -1385,6 +1386,25 @@ fn a_record_of_another_tree_runs_again() {
         planted_record(|record| record.subject.tree = "tree-2".into()),
         vec![run("lint", Reason::OtherTree)]
     );
+}
+
+#[test]
+fn a_diff_record_of_another_base_runs_again_though_its_inputs_are_equal() {
+    let now = release_request();
+    for (class, base, want) in [
+        (Class::Diff, RELEASE_BASE, covered("work", "200", 1)),
+        (Class::Diff, PUSH_BASE, run("work", Reason::OtherBase)),
+        (Class::Tree, PUSH_BASE, covered("work", "200", 1)),
+    ] {
+        let spec = job("work", class);
+        let mut prior = trusted(&spec, Stage::BasePush, "200", RELEASE_BASE);
+        change_record(&mut prior, |record| record.subject.base = base.into());
+        assert_eq!(
+            plan(&now, std::slice::from_ref(&spec), &priors_of(vec![prior])),
+            [want],
+            "{class:?} {base}"
+        );
+    }
 }
 
 #[test]
