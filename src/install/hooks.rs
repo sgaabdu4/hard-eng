@@ -65,7 +65,7 @@ pub(super) fn place(name: &str, existing: Option<&str>) -> Result<String, Instal
         let groups = hooks
             .array_value_or_create(event)
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
-        place_group(&groups, group);
+        place_group(event, &groups, group);
     }
     Ok(root.to_string())
 }
@@ -107,28 +107,23 @@ fn check_shape(name: &str, value: &Value) -> Result<(), InstallError> {
 /// The files that the settings of the older program run.
 const OLD_FILES: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
 
-/// The words of each program that a handler starts, by the rules of the shell or as the list `args`.
-fn programs(handler: &Value) -> Vec<Vec<String>> {
+/// The command of a handler for a shell, also when its words stand in the list `args`.
+fn command(handler: &Value) -> String {
     let command = handler.get("command").and_then(Value::as_str);
     let command = command.unwrap_or_default();
     let args = handler.get("args").and_then(Value::as_array);
-    match args.filter(|args| !args.is_empty()) {
-        Some(args) => {
-            let args = args.iter().filter_map(Value::as_str);
-            vec![
-                [command]
-                    .into_iter()
-                    .chain(args)
-                    .map(str::to_owned)
-                    .collect(),
-            ]
-        }
-        None => guard::programs(command),
-    }
+    let Some(args) = args.filter(|args| !args.is_empty()) else {
+        return command.to_owned();
+    };
+    let words = [command].into_iter();
+    let words = words.chain(args.iter().filter_map(Value::as_str));
+    let words = words.map(|word| format!("'{}'", word.replace('\'', "'\\''")));
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn runs_old(handler: &Value) -> bool {
-    programs(handler).iter().flatten().any(|word| {
+    let programs = guard::programs(&command(handler));
+    programs.iter().flatten().any(|word| {
         let mut parts = word.rsplit('/');
         let file = parts.next().unwrap_or_default();
         OLD_FILES.contains(&file) && parts.next() == Some(".hooks")
@@ -149,21 +144,23 @@ fn is_hook(words: &[String]) -> bool {
 }
 
 fn is_own(handler: &CstNode) -> bool {
-    matches!(&*programs(&value(handler)), [only] if is_hook(only))
+    let command = command(&value(handler));
+    guard::is_pair(&command) && matches!(&*guard::programs(&command), [only] if is_hook(only))
 }
 
 /// A command of the person that starts the hook among other programs, for shell commands too.
-fn is_wrapped(group: &CstObject, handler: &CstNode) -> bool {
+fn is_wrapped(event: &str, group: &CstObject, handler: &CstNode) -> bool {
     let group = value(group);
     let matcher = group.get("matcher").and_then(Value::as_str);
     let mut tools = matcher.unwrap_or_default().split('|');
-    tools.any(|tool| ["", "*", "Bash"].contains(&tool))
+    let programs = guard::programs(&command(&value(handler)));
+    (event == "Stop" || tools.any(|tool| ["", "*", ".*", "Bash"].contains(&tool)))
         && !is_own(handler)
-        && programs(&value(handler)).iter().any(|words| is_hook(words))
+        && programs.iter().any(|words| is_hook(words))
 }
 
 /// Leaves one group of Hard Eng in the event, in the place of the first one, or none beside a wrapper of the person.
-fn place_group(groups: &CstArray, wanted: CstInputValue) {
+fn place_group(event: &str, groups: &CstArray, wanted: CstInputValue) {
     let mut own = Vec::new();
     let mut is_there = false;
     for group in groups.elements().iter().filter_map(CstNode::as_object) {
@@ -171,7 +168,7 @@ fn place_group(groups: &CstArray, wanted: CstInputValue) {
             continue;
         };
         let all = handlers.elements();
-        is_there |= all.iter().any(|handler| is_wrapped(&group, handler));
+        is_there |= all.iter().any(|handler| is_wrapped(event, &group, handler));
         let (ours, theirs): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
         if ours.is_empty() {
             continue;

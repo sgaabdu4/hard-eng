@@ -1768,16 +1768,35 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
         "timeout 60 /opt/tools/hard-eng hook",
         "sh -c 'hard-eng hook'",
         "hard-eng hook || true",
+        r#"export PATH="$HOME/.cargo/bin:$PATH"; hard-eng hook"#,
+        r#"PATH="$HOME/bin:$PATH"; hard-eng hook"#,
+        r#"[ -x "$HOME/bin/hard-eng" ] && "$HOME/bin/hard-eng" hook"#,
+        r#"[[ -n "$SKIP" ]] || hard-eng hook"#,
+        "unset GIT_DIR; hard-eng hook",
+        "hard-eng hook 2>>/tmp/log",
+        "! hard-eng hook",
+        "(hard-eng hook)",
+        "hard-eng hook &",
+        "hard-eng hook --quiet",
+        r#""$(dirname "$0")/hard-eng" hook"#,
+        "hard-eng hook <<< x",
     ]
     .iter()
+    .map(|command| serde_json::json!(command).to_string())
+    .chain([
+        r#""env", "args": ["hard-eng", "hook"]"#.to_owned(),
+        r#""bash", "args": ["-c", "hard-eng hook || true"]"#.to_owned(),
+    ])
     .map(|command| {
         [
-            format!(r#"            {{"matcher": "Edit|Bash", "hooks": [{{"type": "command", "command": "{command}"}}, {{"type": "command", "command": "./mine.sh"}}]}}"#),
-            format!(r#"            {{"hooks": [{{"type": "command", "command": "{command}"}}]}}"#),
+            format!(r#"            {{"matcher": "Edit|Bash", "hooks": [{{"type": "command", "command": {command}}}, {{"type": "command", "command": "./mine.sh"}}]}}"#),
+            format!(r#"            {{"hooks": [{{"type": "command", "command": {command}}}]}}"#),
         ]
     })
     .collect();
     let edits = r#"            {"matcher": "Edit", "hooks": [{"type": "command", "command": "env hard-eng hook"}]}"#;
+    let any = r#"            {"matcher": ".*", "hooks": [{"type": "command", "command": "env hard-eng hook"}]}"#;
+    let stop = r#"            {"matcher": "x", "hooks": [{"type": "command", "command": "env hard-eng hook"}]}"#;
     let named =
         r#"            {"hooks": [{"type": "command", "command": "command -v hard-eng hook"}]}"#;
     let bare_guard =
@@ -1832,6 +1851,13 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
             vec![old, bare_stop],
             vec![bare_guard],
             vec![bare_stop],
+        ),
+        (
+            "a wrapper for every tool, and one with a matcher that Stop does not use",
+            vec![any],
+            vec![stop],
+            vec![any],
+            vec![stop],
         ),
         (
             "a wrapper that no shell command reaches, and one that runs nothing",

@@ -161,6 +161,15 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
     Ok(reader.reading)
 }
 
+/// True for a text that is one command of two words and nothing else.
+pub(crate) fn is_pair(source: &str) -> bool {
+    let doc = StrDoc::try_new(source, SupportLang::Bash);
+    doc.is_ok_and(|doc| {
+        let parts = children(doc.tree.root_node());
+        matches!(&*parts, [only] if only.kind() == "command" && only.child_count() == 2)
+    })
+}
+
 /// The end of the part that the shell reaches only when `node` has run.
 fn holds_until(mut node: Node<'_>) -> usize {
     let comes =
